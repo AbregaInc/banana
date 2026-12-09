@@ -115,23 +115,36 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return { [weak self] in
             guard let self, self.accountID == id else { return }
             MacNavigator.shared.section = .mail
-            if self.scope == .email { self.scope = .all }
-            self.draftsOnly = false
+            if MessagesInboxController.shared.accountScope == .email {
+                MessagesInboxController.shared.accountScope = .all
+            }
             self.selected = peer
+            MailApplication.shared.start()
+            MailApplication.shared.session?.send(.openExternal(.whatsApp(account: id, chat: peer.id)))
         }
     }
 
     static let shared = MacWhatsAppAccount()
     enum Connection: Equatable { case idle, linking, qr(String), online, offline, revoked, failed }
-    @Published var scope: MessagesAccountScope = .all
-    @Published var draftsOnly = false { didSet { if draftsOnly != oldValue { selected = nil } } }
-    @Published private(set) var draftChats: [String: WhatsAppChat] = [:]
-    @Published private(set) var connection: Connection = .idle
-    @Published private(set) var chats: [WhatsAppChat] = []
-    @Published private(set) var accountID = UserDefaults.standard.string(forKey: "whatsAppAccount")
-    @Published private(set) var previews: [String: String] = [:]
+    @Published private(set) var draftChats: [String: WhatsAppChat] = [:] {
+        didSet { if draftChats != oldValue { chatsSubject.send() } }
+    }
+    @Published private(set) var connection: Connection = .idle {
+        didSet { if connection != oldValue { chatsSubject.send() } }
+    }
+    @Published private(set) var chats: [WhatsAppChat] = [] {
+        didSet { if chats != oldValue { chatsSubject.send() } }
+    }
+    @Published private(set) var accountID = UserDefaults.standard.string(forKey: "whatsAppAccount") {
+        didSet { if accountID != oldValue { chatsSubject.send() } }
+    }
+    @Published private(set) var previews: [String: String] = [:] {
+        didSet { if previews != oldValue { chatsSubject.send() } }
+    }
     @Published private(set) var moreChats = false
-    @Published private(set) var unreadChats: [WhatsAppChat] = []
+    @Published private(set) var unreadChats: [WhatsAppChat] = [] {
+        didSet { if unreadChats != oldValue { chatsSubject.send() } }
+    }
     @Published private(set) var moreUnreadChats = false
     private static let routingKey = "messages.inbox.routing"
     @Published private(set) var inboxRouting = UserDefaults.standard.data(forKey: routingKey)
@@ -177,7 +190,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var process: Process?
     @Published private(set) var sendingThreads: Set<String> = []
     private var termination: NSObjectProtocol?
-    @Published private(set) var names = WhatsAppNames()
+    @Published private(set) var names = WhatsAppNames() {
+        didSet { if names != oldValue { chatsSubject.send() } }
+    }
+    private let chatsSubject = PassthroughSubject<Void, Never>()
     private var mediaLoads: [String: Task<URL, Error>] = [:]
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
@@ -263,8 +279,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func connect() {
-        scope = .whatsApp
-        draftsOnly = false
+        MessagesInboxController.shared.accountScope = .whatsApp
         startConnection()
     }
 
@@ -278,7 +293,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         stop()
         if let accountID, UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
         else { connection = .idle }
-        if returnToInbox { scope = .all }
+        if returnToInbox { MessagesInboxController.shared.accountScope = .all }
     }
 
     private func stop() {
@@ -638,6 +653,84 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         for task in expires.values { task.cancel() }
         expires.removeAll()
         if !labels.isEmpty { labels.removeAll() }
+    }
+}
+
+extension MacWhatsAppAccount: MessagesChatFeed {
+    var isLinked: Bool { accountID != nil && connection != .revoked }
+    var ownerAccount: String? { accountID }
+    var supportsUnarchive: Bool { false }
+
+    var chatSummaries: [MessagesChatSummary] {
+        chats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+    }
+
+    var unreadChatSummaries: [MessagesChatSummary]? {
+        unreadChats.isEmpty ? nil : unreadChats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+    }
+
+    var draftChatSummaries: [MessagesChatSummary] {
+        draftChats.values.map { summary(for: $0, isDraft: true) }
+    }
+
+    var chatsChanged: AnyPublisher<Void, Never> {
+        chatsSubject.eraseToAnyPublisher()
+    }
+
+    func setArchived(_ archived: Bool, chatJID: String) async throws {
+        guard archived, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
+        try await changeChat(chatJID, action: .archive, account: account)
+        await refresh(account: account)
+    }
+
+    func setRead(_ isRead: Bool, chatJID: String) async throws {
+        guard let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
+        try await changeChat(chatJID, action: isRead ? .read : .unread, account: account)
+        await refresh(account: account)
+    }
+
+    func searchChats(query: String, limit: Int) async -> [MessagesChatSummary] {
+        guard let account = accountID else { return [] }
+        do {
+            let data = try await read(.search(query, limit: limit, cursor: nil), account: account)
+            let records = try WhatsAppInbox.records(data)
+            let chatsByJID = Dictionary(chats.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
+            var result: [MessagesChatSummary] = []
+            var seen = Set<String>()
+            for record in records where seen.insert(record.ChatJID).inserted {
+                if let chat = chatsByJID[record.ChatJID] {
+                    result.append(summary(for: chat, isDraft: draftChats[chat.jid] != nil))
+                } else {
+                    let rawName = record.ChatName ?? ""
+                    result.append(MessagesChatSummary(
+                        jid: record.ChatJID,
+                        title: rawName.isEmpty ? names.person(record.ChatJID, suggested: "") : rawName,
+                        preview: record.body,
+                        lastDate: record.Timestamp ?? Date(),
+                        isUnread: false,
+                        isArchived: false,
+                        isGroup: record.ChatJID.hasSuffix("@g.us"),
+                        isDraft: false
+                    ))
+                }
+            }
+            return result
+        } catch {
+            return []
+        }
+    }
+
+    private func summary(for chat: WhatsAppChat, isDraft: Bool) -> MessagesChatSummary {
+        MessagesChatSummary(
+            jid: chat.jid,
+            title: names.title(chat),
+            preview: previews[names.key(chat.jid)] ?? "",
+            lastDate: chat.last_message_ts,
+            isUnread: chat.unread,
+            isArchived: chat.archived,
+            isGroup: chat.kind == "group",
+            isDraft: isDraft
+        )
     }
 }
 #endif

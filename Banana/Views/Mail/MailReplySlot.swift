@@ -61,20 +61,37 @@ struct MailComposerSheet: View {
     @ObservedObject var model: MailComposerModel
 
     var body: some View {
+        #if os(macOS)
         ScrollView {
             MailComposerView(session: session, model: model, frame: .sheet)
                 .padding(DS.Space.l)
         }
-        .toastHost()
-        #if os(macOS)
+        .toastHost(edge: .top)
         .frame(width: DS.Mail.composerSheetWidth, height: DS.Mail.composerSheetHeight)
         #else
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            MailComposerFooter(session: session, model: model, showsTools: false)
-                .disabled(model.isResolving)
-                .padding(.horizontal, DS.Space.l)
-                .background(.bar)
+        ScrollViewReader { proxy in
+            ScrollView {
+                MailComposerView(session: session, model: model, frame: .sheet)
+                    .padding(DS.Space.l)
+                Color.clear.frame(height: 1).id("composer.bottom")
+            }
+            .onChange(of: model.timePicker != nil, initial: true) { _, open in
+                guard open else { return }
+                DispatchQueue.main.async {
+                    proxy.scrollTo("composer.bottom", anchor: .bottom)
+                }
+            }
         }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if model.timePicker == nil {
+                MailComposerFooter(session: session, model: model, showsTools: false)
+                    .disabled(model.isResolving)
+                    .padding(.horizontal, DS.Space.l)
+                    .padding(.vertical, DS.Space.xs)
+                    .background(.bar)
+            }
+        }
+        .toastHost(edge: .top)
         .presentationDetents([.large])
         #endif
     }

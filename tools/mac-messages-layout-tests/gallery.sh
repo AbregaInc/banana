@@ -9,15 +9,15 @@ trap 'rm -rf "$stage"' EXIT
 source=Banana/Views/Mail/MacMessagesView.swift
 {
     sed -n '/^import /p' "$source"
-    sed -n '/^private struct WhatsAppLinkView:/,/^private struct MacMessagesInbox:/{ /^private struct MacMessagesInbox:/!p; }' "$source"
-    sed -n '/^private struct WhatsAppNewPoll:/,$p' "$source" | sed '/^#endif$/d'
+    sed -n '/^struct WhatsAppLinkView:/,/^struct WhatsAppNewPoll:/{ /^struct WhatsAppNewPoll:/!p; }' "$source"
+    sed -n '/^struct WhatsAppNewPoll:/,$p' "$source" | sed '/^#endif$/d'
 } >"$stage/Gallery.swift"
 python3 - "$stage/Gallery.swift" <<'PYTHON'
 from pathlib import Path
 import sys
 path = Path(sys.argv[1])
 source = path.read_text()
-start = source.index("private struct WhatsAppConversationView:")
+start = source.index("struct WhatsAppConversationView:")
 index = source.index("    var body: some View {", start)
 source = source[:index] + source[index:].replace("    var body: some View {", """    var gallerySheet: String?
     @ViewBuilder var body: some View {

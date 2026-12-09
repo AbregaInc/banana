@@ -124,6 +124,7 @@ final class MailComposerModel: ObservableObject {
         }
     }
     private(set) var awaitingFocus: Bool
+    var hasFocus = false
     private var buffer = ""
     private(set) var problemField: Field = .to
     var identityChange: Task<Void, Never>?

@@ -40,7 +40,7 @@ final class MailComposerBoxUITest: MailUITestCase {
     }
 
     private var answered: XCUIElement {
-        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Good catch, Jane")).firstMatch
+        prose(matching: NSPredicate(format: "label CONTAINS %@", "Good catch, Jane"))
     }
 
     private func assertAnsweredReads(above handle: XCUIElement, _ moment: String,
@@ -76,9 +76,14 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(body.waitForExistence(timeout: 5))
         XCTAssertTrue(waitUntil { (body.value as? String)?.contains(writing) == true })
         assertAnsweredReads(above: element(MailID.composerHandle), "continuing a saved draft")
-        let thread = app.scrollViews.containing(.staticText, identifier: answered.label).firstMatch
+        let textViewThread = app.scrollViews.containing(.textView, identifier: answered.label).firstMatch
+        let thread = textViewThread.exists
+            ? textViewThread
+            : app.scrollViews.containing(NSPredicate(format: "label CONTAINS %@", "Good catch, Jane")).firstMatch
         XCTAssertTrue(thread.exists)
-        XCTAssertFalse(thread.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", writing)).firstMatch.exists,
+        let writingPredicate = NSPredicate(format: "label CONTAINS %@", writing)
+        XCTAssertFalse(thread.staticTexts.matching(writingPredicate).firstMatch.exists
+                       || thread.textViews.matching(writingPredicate).firstMatch.exists,
                        "The unsent reply belongs only in the editor, not a message card")
         snap("draft-only-in-composer")
     }
@@ -174,7 +179,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { self.app.buttons["shell.switcher"].firstMatch.isHittable })
         if !isPad { XCTAssertTrue(app.buttons["shell.reply"].firstMatch.isHittable) }
         XCTAssertFalse(element(MailID.continueDraft).exists)
-        XCTAssertTrue(app.staticTexts["Resumed reply test"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(proseExists(containing: "Resumed reply test", timeout: 5))
         snap("continued-reply-after-send")
     }
 
@@ -188,8 +193,12 @@ final class MailComposerBoxUITest: MailUITestCase {
         let to = app.textFields[MailID.composerTo].firstMatch
         XCTAssertTrue(to.waitForExistence(timeout: 5))
         to.tap(); to.typeText("sam@lee.example,")
+        XCTAssertTrue(element(MailID.chip("sam@lee.example")).waitForExistence(timeout: 3))
         let subject = app.textFields[MailID.composerSubject].firstMatch
-        subject.tap(); subject.typeText("Resumed new message")
+        subject.tap()
+        _ = waitUntil(timeout: 2) { (subject.value(forKey: "hasKeyboardFocus") as? Bool) == true }
+        if (subject.value(forKey: "hasKeyboardFocus") as? Bool) != true { subject.tap() }
+        subject.typeText("Resumed new message")
         type("Keep and send this test draft")
         let handle = element(MailID.composerHandle)
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -231,18 +240,20 @@ final class MailComposerBoxUITest: MailUITestCase {
             XCTAssertGreaterThan(top.frame.minX, switcher.frame.maxX - 1, "the box starts right after the switcher")
         }
         XCTAssertFalse(app.buttons["shell.ai"].exists, "the shell assistant steps away while writing")
-        let one = top.frame.minY
+        let height = { self.element(MailID.send).frame.maxY - top.frame.minY }
+        let one = height()
         type("Thanks \u{2014} I'll look at it tonight.")
         let gap = element(MailID.composerBody).frame.minY - style.frame.maxY
         XCTAssertLessThan(gap, 36, "the text starts under the To line, \(gap) pt below Reply all")
         assertAnsweredReads(above: top, "one line, keyboard up")
         snap("box-one-line")
         type("\nSecond line\nThird line")
-        let three = top.frame.minY
-        XCTAssertGreaterThan(one - three, 20, "the box grows upward as he types (\(one) → \(three))")
+        XCTAssertTrue(waitUntil(timeout: 3) { height() - one > 20 },
+                      "the box grows upward as he types (\(one) → \(height()))")
+        let three = height()
         type("\nFourth\nFifth\nSixth\nSeventh")
-        let capped = top.frame.minY
-        XCTAssertLessThan(three - capped, 60, "four lines at most, then the text scrolls (\(three) → \(capped))")
+        let capped = height()
+        XCTAssertLessThan(capped - three, 60, "four lines at most, then the text scrolls (\(three) → \(capped))")
         assertAnsweredReads(above: top, "four lines, keyboard up")
         snap("box-four-lines")
     }
@@ -273,6 +284,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(folded.label.contains("I'll look at it tonight"), "the field shows the draft: \(folded.label)")
         XCTAssertTrue(app.buttons["shell.switcher"].firstMatch.isHittable, "the switcher is back")
         XCTAssertTrue(element(MailID.composerFoldedSend).exists, "Send is in the field")
+        XCTAssertFalse(element(MailID.sendAndDone).exists, "the folded pill omits Send and Done")
         snap("folded")
         folded.tap()
         XCTAssertTrue(element(MailID.composerBody).waitForExistence(timeout: 5), "a tap resumes")
@@ -289,7 +301,12 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.composerBcc).exists, "and Bcc")
         type("Thanks \u{2014} I'll look at it tonight.")
         let send = element(MailID.send)
+        let sendAndDone = element(MailID.sendAndDone)
         XCTAssertEqual(send.label, "Send", "the word Send, never a round arrow")
+        XCTAssertEqual(sendAndDone.label, "Send and Done")
+        XCTAssertTrue(send.isHittable)
+        XCTAssertTrue(sendAndDone.isHittable)
+        XCTAssertFalse(send.frame.intersects(sendAndDone.frame), "Send and Send and Done must not overlap")
         send.tap()
         XCTAssertTrue(waitForToast(containing: "Sending"), "sent, with Undo\n\(app.debugDescription)")
         XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))

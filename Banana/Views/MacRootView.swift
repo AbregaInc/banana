@@ -257,11 +257,7 @@ struct MacRootView: View {
                         case .plan:      PlannerTab()
                         case .mail:
                             #if BANANA_UNRELEASED
-                            #if BANANA_FEATURE_WHATSAPP
-                            MacMessagesView().frame(minWidth: LayoutClass.regularWidth)
-                            #else
                             MailSection().frame(minWidth: LayoutClass.regularWidth)
-                            #endif
                             #else
                             ContentUnavailableView("Email is coming soon", systemImage: "envelope")
                             #endif
@@ -302,6 +298,7 @@ struct MacRootView: View {
                     }
                     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                     .environment(\.whatsAppDirectory, MacWhatsAppAccount.shared)
+                    .environment(\.whatsAppPhotoSession, MacWhatsAppAccount.shared.portraitSessionID)
                     #endif
                     .environment(\.wideShell, true)
                     .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
@@ -550,9 +547,9 @@ struct MacCommands: Commands {
             Button(newItemTitle) {
                 #if BANANA_UNRELEASED
                 if nav.section == .mail {
-                    #if BANANA_FEATURE_WHATSAPP
-                    MacWhatsAppAccount.shared.scope = .email
-                    #endif
+                    if MessagesInboxController.shared.accountScope == .whatsApp {
+                        MessagesInboxController.shared.accountScope = .all
+                    }
                     MailSession.existing?.compose()
                     return
                 }

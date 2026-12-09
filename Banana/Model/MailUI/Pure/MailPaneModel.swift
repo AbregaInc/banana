@@ -8,11 +8,13 @@ final class MailPaneModel: ObservableObject {
     static let rest: TimeInterval = 0.15
 
     @Published private(set) var reader: MailReaderModel?
+    @Published private(set) var whatsAppID: MailConversationID?
 
     private let source: MailSource
     private let timers: MailTimers
     private let markRead: @MainActor (MailTarget) -> Void
     private weak var model: MailListModel?
+    var onMarkedRead: (@MainActor (MailConversationID) -> Void)?
     private var subscription: AnyCancellable?
     private var cancelRest: (() -> Void)?
     private var cancelDwell: (() -> Void)?
@@ -45,6 +47,7 @@ final class MailPaneModel: ObservableObject {
             cancelDwell?()
             cancelDwell = nil
             reader = nil
+            whatsAppID = nil
         }
     }
 
@@ -62,8 +65,15 @@ final class MailPaneModel: ObservableObject {
         cancelDwell = nil
         guard let model, let id = model.cursorConversation else {
             reader = nil
+            whatsAppID = nil
             return
         }
+        if id.isWhatsApp {
+            reader = nil
+            whatsAppID = id
+            return
+        }
+        whatsAppID = nil
         if reader?.id != id { reader = MailReaderModel(id: id, source: source) }
         guard isUnread(id) else { return }
         cancelDwell = timers.schedule(MailListModel.readDelay) { [weak self] in
@@ -75,6 +85,7 @@ final class MailPaneModel: ObservableObject {
     private func dwelled(on id: MailConversationID) {
         guard isActive, reader?.id == id, isUnread(id) else { return }
         guard let row = model?.rows.first(where: { $0.id == id }) else { return }
+        onMarkedRead?(id)
         markRead(.asShown([row]))
     }
 

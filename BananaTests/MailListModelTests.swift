@@ -2738,4 +2738,46 @@ extension MailListModelTests {
         }
         XCTAssertEqual(readEffectsAfter.count, 0)
     }
+
+    func testKeptReadRemainsDimmedWhileFocusedThenDropsWithoutTouchingCheckingRows() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        let target = h.id("C")
+        h.send(.open(target))
+        h.send(.keptRead(target))
+        XCTAssertTrue(h.model.keptIDs.contains(target))
+        h.outside { rows in
+            if let idx = rows.firstIndex(where: { $0.id == target }) { rows[idx].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(target))
+        XCTAssertNotNil(h.row("C"))
+
+        h.send(.close)
+        XCTAssertTrue(h.model.isDimmed(target))
+        h.send(.dropLeavingKept)
+        XCTAssertFalse(h.model.keptIDs.contains(target))
+        XCTAssertNil(h.row("C"))
+
+        let targetD = h.id("D")
+        h.send(.place(targetD))
+        h.send(.keptRead(targetD))
+        XCTAssertTrue(h.model.keptIDs.contains(targetD))
+        h.outside { rows in
+            if let idx = rows.firstIndex(where: { $0.id == targetD }) { rows[idx].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(targetD))
+        h.send(.move(.older))
+        XCTAssertFalse(h.model.keptIDs.contains(targetD))
+        XCTAssertNil(h.row("D"))
+
+        let checkingHarness = TriageHarness()
+        checkingHarness.send(.place(checkingHarness.id("C")))
+        checkingHarness.model.handle(.act(.toggleStar, on: nil))
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
+        XCTAssertFalse(checkingHarness.model.isDimmed(checkingHarness.id("C")))
+        checkingHarness.model.handle(.dropLeavingKept)
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
+        checkingHarness.model.handle(.move(.older))
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
+    }
 }

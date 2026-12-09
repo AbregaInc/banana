@@ -50,7 +50,26 @@ extension MailSession {
         if let index = arguments.firstIndex(of: "--mail-window-rows"), arguments.indices.contains(index + 1),
            let rows = Int(arguments[index + 1]) { windowRows = rows }
         #endif
-        let session = MailSession(source: source, now: source.now, deviceName: DeviceRole.current.name,
+        let sessionSource: MailSource
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        #if os(iOS)
+        let whatsAppFeed: MessagesChatFeed? = MobileWhatsApp.shared
+        #elseif os(macOS)
+        let whatsAppFeed: MessagesChatFeed? = MacWhatsAppAccount.shared
+        #else
+        let whatsAppFeed: MessagesChatFeed? = nil
+        #endif
+        sessionSource = MessagesCompositeSource(
+            email: source,
+            controller: .shared,
+            whatsApp: whatsAppFeed,
+            sortKeyScale: 1,
+            now: { source.now }
+        )
+        #else
+        sessionSource = source
+        #endif
+        let session = MailSession(source: sessionSource, now: source.now, deviceName: DeviceRole.current.name,
                                   defaults: .standard, isSample: true, windowRows: windowRows,
                                   dismissToast: { if let toastID { ToastCenter.shared.dismiss(ifMatching: toastID) } }) { toast, undo in
             ToastCenter.shared.present(toast.text, actionTitle: toast.action?.title ?? "",
@@ -68,10 +87,49 @@ extension MailSession {
     @MainActor static func installLive(_ source: MailLiveSource) -> MailSession {
         if let made { return made }
         var toastID: UUID?
-        let session = MailSession(source: source, now: Date(), deviceName: DeviceRole.current.name,
+        let sessionSource: MailSource
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        #if os(iOS)
+        let whatsAppFeed: MessagesChatFeed? = MobileWhatsApp.shared
+        #elseif os(macOS)
+        let whatsAppFeed: MessagesChatFeed? = MacWhatsAppAccount.shared
+        #else
+        let whatsAppFeed: MessagesChatFeed? = nil
+        #endif
+        sessionSource = MessagesCompositeSource(
+            email: source,
+            controller: .shared,
+            whatsApp: whatsAppFeed,
+            sortKeyScale: 1_000
+        )
+        #else
+        let whatsAppFeed: MessagesChatFeed? = nil
+        sessionSource = source
+        #endif
+        let session = MailSession(source: sessionSource, now: Date(), deviceName: DeviceRole.current.name,
                                   defaults: .standard, allowsChanges: true, allowsComposing: true,
                                   supportsAction: { $0.isIntegratedGmailAction },
-                                  allowsTarget: { [weak source] in source?.permitsChanges(to: $0) ?? false },
+                                  allowsTarget: { [weak source, weak whatsAppFeed] target in
+                                      switch target {
+                                      case .reading(let rows):
+                                          let emailRows = rows.filter { !$0.id.isWhatsApp }
+                                          let hasWA = rows.contains { $0.id.isWhatsApp }
+                                          let emailOK = emailRows.isEmpty || (source?.permitsChanges(to: .reading(emailRows)) ?? false)
+                                          let waOK = !hasWA || (whatsAppFeed?.isLinked == true)
+                                          return emailOK && waOK
+                                      case .conversations(let ids):
+                                          let emailIDs = ids.filter { !$0.isWhatsApp }
+                                          let hasWA = ids.contains { $0.isWhatsApp }
+                                          let emailOK = emailIDs.isEmpty || (source?.permitsChanges(to: .conversations(emailIDs)) ?? false)
+                                          let waOK = !hasWA || (whatsAppFeed?.isLinked == true)
+                                          return emailOK && waOK
+                                      case .message(let msg):
+                                          if msg.account.hasPrefix(MailConversationID.whatsAppAccountPrefix) { return false }
+                                          return source?.permitsChanges(to: target) ?? false
+                                      case .scope:
+                                          return source?.permitsChanges(to: target) ?? false
+                                      }
+                                  },
                                   dismissToast: { if let toastID { ToastCenter.shared.dismiss(ifMatching: toastID) } }) { toast, undo in
             ToastCenter.shared.present(toast.text, actionTitle: toast.action?.title ?? "",
                 window: toast.lasts.map { .seconds($0) }, action: toast.action == nil ? nil : undo)
@@ -114,6 +172,13 @@ extension MailSession {
         if let text = value(after: "--mail-search") { switchTo(MailScope(place: .search(text))) }
         if let key = value(after: "--mail-cursor") { send(.place(conversation(key))) }
         if let key = value(after: "--mail-open") { send(.open(conversation(key))) }
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if let chatJID = value(after: "--messages-open-chat") {
+            let owner = MobileWhatsApp.shared.ownerAccount ?? "mobile"
+            let targetID = MailConversationID.whatsApp(account: owner, chat: chatJID)
+            send(.openExternal(targetID))
+        }
+        #endif
         guard let state = value(after: "--mail-state") else { return }
         switch state {
         case "done":

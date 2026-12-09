@@ -175,6 +175,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var draftSentMessages: [MailDraftID: MailMessageID] = [:]
     private var draftRemoteMessages: [MailDraftID: MailMessageID] = [:]
     private var draftUndo: [UInt64: MailDraftID] = [:]
+    private var sendDoneUndo: [UInt64: (draft: MailDraftID, done: MailReceipt)] = [:]
+    private var sendArchivedDrafts = Set<MailDraftID>()
     private var draftSaveFailures = Set<MailDraftID>()
     private var draftGenerations: [MailDraftID: Int] = [:]
     private var draftCacheOrder: [MailDraftID] = []
@@ -2514,6 +2516,10 @@ extension MailLiveSource {
             }
             return receipt
         }
+        if let archived = sendDoneUndo.removeValue(forKey: original.sequence) {
+            sendArchivedDrafts.remove(archived.draft)
+            return undo(archived.done)
+        }
         guard (pendingActions.contains(original.sequence) || savedActions[original.sequence] != nil),
               !undoRequested.contains(original.sequence), nextActionSequence > 0, nextActionSequence < Int64.max else {
             return MailReceipt(sequence: 0, count: 0)
@@ -3136,7 +3142,9 @@ extension MailLiveSource {
         }
         if record.state == .sent && previous != nil && previous != .sent {
             emit(.sent(id, draft.conversation))
-            if record.thenDone { _ = apply(.done, to: .conversations([draft.conversation])) }
+            if record.thenDone, sendArchivedDrafts.remove(id) == nil {
+                _ = apply(.done, to: .conversations([draft.conversation]))
+            }
         }
         if record.state == .failed && previous != nil && previous != .failed { emit(.sendFailed(id, .other)) }
         for (token, subscription) in conversationSubscriptions where subscription.id == draft.conversation || subscription.id == previousConversation { refreshConversation(token) }
@@ -3625,13 +3633,35 @@ extension MailLiveSource {
     @discardableResult func send(_ id: MailDraftID, _ options: MailSendOptions) -> MailReceipt {
         guard let driver = draftDriver else { return MailReceipt(sequence: 0, count: 0) }
         let receipt = draftReceipt(), expectedEditToken = draftCache[id]?.editToken
+        if options.thenDone, let conversation = draftCache[id]?.conversation,
+           subscriptions.values.contains(where: { ($0.last?.rows ?? []).contains(where: { $0.id == conversation }) }) {
+            let doneReceipt = apply(.done, to: .conversations([conversation]))
+            if doneReceipt.sequence != 0 {
+                sendDoneUndo[receipt.sequence] = (id, doneReceipt)
+                sendArchivedDrafts.insert(id)
+            }
+        }
         enqueueDraftWork { [weak self] in
-            guard self?.draftSaveFailures.contains(id) == false else { self?.emit(.notSaved(receipt, .unavailable)); return }
+            guard self?.draftSaveFailures.contains(id) == false else {
+                self?.rollbackSendDone(for: receipt.sequence)
+                self?.emit(.notSaved(receipt, .unavailable))
+                return
+            }
             do { try await driver.queueSend(id, options: options, expectedEditToken: expectedEditToken); self?.emit(.applied(receipt, count: 1)) }
-            catch { self?.emit(.notSaved(receipt, .unavailable)); return }
+            catch {
+                self?.rollbackSendDone(for: receipt.sequence)
+                self?.emit(.notSaved(receipt, .unavailable))
+                return
+            }
             self?.resumeDraftDelivery()
         }
         return receipt
+    }
+
+    private func rollbackSendDone(for sendSequence: UInt64) {
+        guard let archived = sendDoneUndo.removeValue(forKey: sendSequence) else { return }
+        sendArchivedDrafts.remove(archived.draft)
+        _ = undo(archived.done)
     }
     func cancelSend(_ id: MailDraftID) async -> Bool {
         await draftWork?.value

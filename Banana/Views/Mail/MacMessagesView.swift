@@ -6,43 +6,6 @@ import QuickLook
 import Contacts
 import ContactsUI
 
-struct MacMessagesView: View {
-    @ObservedObject private var account = MacWhatsAppAccount.shared
-    @ObservedObject private var mail = MailApplication.shared
-
-    private static let previousUnreadOnly = UserDefaults.standard.bool(forKey: "messagesInboxUnreadOnly")
-    @AppStorage("messagesInboxUnreadMail") private var unreadMail = previousUnreadOnly
-    @AppStorage("messagesInboxUnreadWhatsApp") private var unreadWhatsApp = previousUnreadOnly
-    private struct RefreshKey: Equatable { let account: String?; let limit: Int; let unread: Bool; let readRevision: Int }
-    private var needsUnreadChats: Bool { unreadWhatsApp && !account.draftsOnly && account.scope != .email }
-
-    var body: some View {
-        Group {
-            if account.scope.showsMailList(whatsAppLinked: account.accountID != nil) {
-                MailSection()
-            } else if account.scope == .whatsApp && account.accountID == nil {
-                WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() })
-                    .macToolbarLeading { PageTitleText(title: "WhatsApp") }
-            } else {
-                MacMessagesInbox(account: account, mail: account.scope == .all ? mail.session : nil, unreadMail: $unreadMail, unreadWhatsApp: $unreadWhatsApp)
-                    .macToolbarLeading { PageTitleText(title: account.draftsOnly ? "Drafts" : (account.scope == .all ? "Inbox" : "WhatsApp")) }
-            }
-        }
-        .environment(\.whatsAppDirectory, account)
-        .environment(\.whatsAppPhotoSession, account.portraitSessionID)
-        .task { mail.start(); account.resume() }
-        .task(id: RefreshKey(account: account.accountID, limit: account.listLimit, unread: needsUnreadChats, readRevision: account.readRevision)) {
-            guard let id = account.accountID else { return }
-            var first = true
-            while !Task.isCancelled {
-                await account.refresh(account: id, force: first, unreadOnly: needsUnreadChats)
-                first = false
-                do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            }
-        }
-    }
-}
-
 struct MessagesAddAccountMenu: View {
     let source: MailLiveSource
     @Environment(\.openWindow) private var openWindow
@@ -102,7 +65,7 @@ struct WhatsAppSetupWindow: View {
     private func close() { dismissWindow(id: Self.id) }
 }
 
-private struct WhatsAppLinkView: View {
+struct WhatsAppLinkView: View {
     @ObservedObject var account: MacWhatsAppAccount
 
     let retry: () -> Void
@@ -129,288 +92,21 @@ private struct WhatsAppLinkView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private static func image(_ code: String) -> CGImage? {
+    @MainActor private static let qrContext = CIContext()
+    @MainActor private static var cachedQR: (code: String, image: CGImage)?
+
+    @MainActor private static func image(_ code: String) -> CGImage? {
+        if let cached = cachedQR, cached.code == code { return cached.image }
         let filter = CIFilter.qrCodeGenerator()
         filter.message = Data(code.utf8)
-        guard let image = filter.outputImage else { return nil }
-        return CIContext().createCGImage(image, from: image.extent)
+        guard let image = filter.outputImage,
+              let rendered = qrContext.createCGImage(image, from: image.extent) else { return nil }
+        cachedQR = (code, rendered)
+        return rendered
     }
 }
 
-private struct MacMessagesInbox: View {
-    @ObservedObject var account: MacWhatsAppAccount
-    let mail: MailSession?
-    @Binding var unreadMail: Bool
-    @Binding var unreadWhatsApp: Bool
-    @AppStorage("messagesInboxLane") private var lane = MessagesInboxLane.main
-    @State private var rows: [MailRow] = []
-    @State private var moreMail = false
-    @State private var rowError: String?
-    @State private var selectedEmail: MailConversationID?
-    @State private var selectedMailRow: MailRow?
-    private struct MailSubscription: Equatable { let session: ObjectIdentifier?; let drafts: Bool; let limit: Int; let unread: Bool }
-
-    private enum Entry: Identifiable {
-        case email(MailRow), chat(WhatsAppChat)
-        var id: String {
-            switch self { case let .email(row): "mail:" + row.id.text; case let .chat(chat): "wa:" + chat.id }
-        }
-        func key(account: String?) -> MessagesConversationKey? {
-            switch self {
-            case let .email(row): return .mail(account: row.id.account, thread: row.id.thread)
-            case let .chat(chat): return account.map { .whatsApp(account: $0, chat: chat.id) }
-            }
-        }
-        var unread: Bool {
-            switch self { case let .email(row): row.isUnread; case let .chat(chat): chat.unread }
-        }
-        var date: Date {
-            switch self { case let .email(row): row.date; case let .chat(chat): chat.last_message_ts }
-        }
-    }
-
-    private var entries: [Entry] {
-        let chats = account.draftsOnly ? Array(account.draftChats.values) : (unreadWhatsApp ? account.unreadChats : account.chats)
-        var visible = ((mail == nil ? [] : rows.map(Entry.email)) + chats.map(Entry.chat)).filter { entry in
-            if account.draftsOnly { return true }
-            guard let key = entry.key(account: account.accountID) else { return false }
-            return (!key.requiresUnread(mail: unreadMail, whatsApp: unreadWhatsApp) || entry.unread) && account.inboxRouting.includes(key, in: lane)
-        }
-        if !account.draftsOnly {
-            var kept: Entry?
-            if unreadWhatsApp, var chat = account.selected, !chats.contains(where: { $0.id == chat.id && $0.unread }) {
-                chat = account.chats.first(where: { $0.id == chat.id }) ?? chat
-                chat.unread = false
-                kept = .chat(chat)
-            } else if unreadMail, mail != nil, var row = selectedMailRow, row.id == selectedEmail,
-                      !rows.contains(where: { $0.id == row.id && $0.isUnread }) {
-                row.isUnread = false
-                kept = .email(row)
-            }
-            if let kept, let key = kept.key(account: account.accountID), account.inboxRouting.includes(key, in: lane) {
-                visible.append(kept)
-            }
-        }
-        return visible.sorted {
-            $0.date == $1.date ? $0.id < $1.id : $0.date > $1.date
-        }
-    }
-
-    private var hasMore: Bool {
-        let moreWhatsApp = !account.draftsOnly && (unreadWhatsApp ? account.moreUnreadChats : account.moreChats)
-        if account.draftsOnly || lane == .main { return (mail != nil && moreMail) || moreWhatsApp }
-        let chats = unreadWhatsApp ? account.unreadChats : account.chats
-        guard !account.inboxRouting.secondary.isEmpty && (moreMail || moreWhatsApp) else { return false }
-        let loadedMail = Set(rows.map(\.id))
-        let loadedChats = Set(chats.map(\.id))
-        return account.inboxRouting.secondary.contains { key in
-            switch key {
-            case let .mail(owner, thread):
-                return mail != nil && moreMail && !loadedMail.contains(MailConversationID(account: owner, thread: thread))
-            case let .whatsApp(owner, chat):
-                return owner == account.accountID && moreWhatsApp && !loadedChats.contains(chat)
-            }
-        }
-    }
-
-    private func clearSelection() {
-        if selectedEmail != nil { mail?.close(); selectedEmail = nil }
-        account.selected = nil
-    }
-
-    private func closeIfSelected(_ entry: Entry) {
-        switch entry {
-        case let .email(row) where row.id == selectedEmail: clearSelection()
-        case let .chat(chat) where chat.id == account.selected?.id: clearSelection()
-        default: break
-        }
-    }
-
-    private func change(_ entry: Entry, archive: Bool) {
-        if archive || !entry.unread { closeIfSelected(entry) }
-        switch entry {
-        case let .email(row): mail?.send(.actOnRow(archive ? .done : .toggleRead, row))
-        case let .chat(chat):
-            guard let id = account.accountID else { return }
-            Task {
-                do {
-                    try await account.changeChat(chat.id, action: archive ? .archive : (chat.unread ? .read : .unread), account: id)
-                    rowError = nil
-                } catch { rowError = "WhatsApp could not update this conversation. Try again." }
-            }
-        }
-    }
-
-    private func move(_ entry: Entry) {
-        guard let key = entry.key(account: account.accountID) else { return }
-        account.moveConversation(key, to: lane.other)
-        switch entry {
-        case let .email(row) where row.id == selectedEmail: clearSelection()
-        case let .chat(chat) where chat.id == account.selected?.id: clearSelection()
-        default: break
-        }
-    }
-
-    @ViewBuilder private func emailPortrait(_ people: [MailPerson]) -> some View {
-        if let person = MailFace.participant(in: people) {
-            let face = MailFace(person)
-            let portrait = MailFaceView(face: face, size: 20)
-            if face.address.isEmpty {
-                portrait.accessibilityLabel("Email")
-            } else {
-                let reference = EntityReference(endpoint: .email(face.address), name: person.name ?? face.address, context: "Email")
-                EntityNameButton(reference: reference) { portrait }
-                    .accessibilityLabel("Email contact, " + reference.name)
-            }
-        } else {
-            Image(systemName: "envelope").foregroundStyle(.secondary).accessibilityLabel("Email")
-        }
-    }
-
-    var body: some View {
-        let displayedEntries = entries
-        VStack(spacing: 0) {
-            if let rowError { Text(rowError).font(.caption) }
-            if account.connection == .failed || account.connection == .revoked {
-                HStack {
-                    Text("WhatsApp is disconnected.")
-                    Button("Reconnect") { account.connect() }
-                }.padding(8)
-            } else if account.connection == .offline || account.connection == .linking {
-                Text("Connecting to WhatsApp…").foregroundStyle(.secondary).padding(8)
-            }
-            if case .qr = account.connection { WhatsAppLinkView(account: account, retry: account.connect, cancel: { account.cancelPairing() }) }
-            else {
-                if account.readFailed { Text("WhatsApp history couldn’t refresh. Trying again…").font(.caption) }
-                MacMessagesSplit {
-                    VStack(spacing: 0) {
-                        if !account.draftsOnly {
-                            MessagesInboxControls(lane: $lane, showsMail: account.scope == .all, unreadMail: $unreadMail, unreadWhatsApp: $unreadWhatsApp)
-                            Divider()
-                        }
-                        List(selection: Binding(get: {
-                            account.selected.map { "wa:" + $0.id } ?? selectedEmail.map { "mail:" + $0.text }
-                        }, set: { id in
-                            guard let id else { clearSelection(); return }
-                            guard let entry = displayedEntries.first(where: { $0.id == id }) else { return }
-                            switch entry {
-                            case let .chat(chat):
-                                if selectedEmail != nil { mail?.close() }
-                                selectedEmail = nil
-                                account.selected = chat
-                            case let .email(row):
-                                if account.draftsOnly {
-                                    ShellMailOpener.open(row.id, scope: MailScope(place: .mailbox(.drafts)))
-                                } else if let mail {
-                                    account.selected = nil
-                                    selectedMailRow = row
-                                    selectedEmail = row.id
-                                    mail.openFromPush(row.id)
-                                }
-                            }
-                        })) {
-                            ForEach(displayedEntries) { entry in
-                                Group {
-                                    switch entry {
-                                    case let .email(row):
-                                        MacConversationRow(title: MailRowDisplay.who(for: row), subject: row.subject.isEmpty ? "(No subject)" : row.subject,
-                                                           preview: row.snippet, date: row.date, unread: row.isUnread) {
-                                            emailPortrait(row.people)
-                                        }
-                                    case let .chat(chat):
-                                        MacConversationRow(title: account.names.title(chat), subject: nil, preview: account.previews[chat.id] ?? "",
-                                                           date: chat.last_message_ts, unread: chat.unread) {
-                                            let jid = account.names.key(chat.jid)
-                                            WhatsAppProfilePhoto(jid: jid) {
-                                                Image(systemName: jid.hasSuffix("@g.us") ? "person.2.circle.fill" : "person.crop.circle.fill")
-                                                    .resizable().foregroundStyle(.secondary)
-                                            }.clipShape(Circle()).accessibilityLabel("WhatsApp")
-                                        }
-                                    }
-                                }
-                                .tag(entry.id)
-                                .modifier(MessagesRowActions(unread: entry.unread, lane: lane, enabled: !account.draftsOnly,
-                                                            mark: { change(entry, archive: false) }, done: { change(entry, archive: true) },
-                                                            snooze: { date in
-                                    switch entry {
-                                    case let .email(row): mail?.send(.actOnRow(.snooze(until: date, ifNoReply: false), row))
-                                    case .chat: if let key = entry.key(account: account.accountID) { account.snooze(key, until: date) }
-                                    }
-                                    closeIfSelected(entry)
-                                }, move: { move(entry) }))
-                            }
-                            if hasMore {
-                                Button("Show more conversations") { account.listLimit += 50 }
-                                    .selectionDisabled()
-                            }
-                        }
-                        .overlay {
-                            if displayedEntries.isEmpty && !hasMore && !account.readFailed {
-                                if account.refreshID == 0 && !account.draftsOnly { ProgressView("Loading conversations…") }
-                                else { Text(account.draftsOnly ? "No drafts" : unreadWhatsApp && (account.scope == .whatsApp || unreadMail) ? "No unread conversations" : lane == .secondary ? "No secondary conversations" : "No conversations").foregroundStyle(.secondary) }
-                            }
-                        }
-
-                    }
-                } reader: {
-                    if let chat = account.selected, let id = account.accountID {
-                        WhatsAppConversationView(account: account, accountID: id, chat: chat)
-                            .environment(\.whatsAppDirectory, account)
-                            .id(id + ":" + chat.id)
-                    } else if let mail, selectedEmail != nil {
-                        MixedEmailReader(session: mail, navigation: mail.navigation, selection: $selectedEmail)
-                    } else {
-                        ContentUnavailableView("Select a conversation", systemImage: "bubble.left.and.bubble.right")
-                            .frame(minWidth: 240)
-                    }
-                }
-            }
-        }
-        .task(id: account.inboxRouting.nextWake) {
-            guard let wake = account.inboxRouting.nextWake else { return }
-            do { try await Task.sleep(for: .seconds(max(0, wake.timeIntervalSinceNow))) } catch { return }
-            account.wakeSnoozed()
-        }
-        .onChange(of: lane) { clearSelection() }
-        .onChange(of: account.draftsOnly) {
-            selectedEmail = nil
-        }
-        .task(id: MailSubscription(session: mail.map(ObjectIdentifier.init), drafts: account.draftsOnly, limit: account.listLimit, unread: !account.draftsOnly && unreadMail)) {
-            guard let mail else { rows = []; moreMail = false; return }
-            let screen = UUID()
-            mail.enter(screen: screen)
-            let subscription = mail.source.observeList(MailScope(place: .mailbox(account.draftsOnly ? .drafts : .inbox),
-                                                                      filters: !account.draftsOnly && unreadMail ? [.unread] : []),
-                                                       limit: max(account.listLimit, mail.windowRows)) { rows = $0.rows; moreMail = $0.hasMore }
-            defer { subscription.cancel(); mail.leave(screen: screen) }
-            while !Task.isCancelled { do { try await Task.sleep(for: .seconds(3600)) } catch { return } }
-        }
-    }
-}
-
-private struct MixedEmailReader: View {
-    let session: MailSession
-    @ObservedObject var navigation: MailNavigation
-    @Binding var selection: MailConversationID?
-
-    var body: some View {
-        Group {
-            if let reader = navigation.reader {
-                MailConversationScreen(session: session, reader: reader, inlineComposer: true)
-                    .id(reader.id)
-            } else {
-                ContentUnavailableView("Select a conversation", systemImage: "envelope")
-            }
-        }
-        .sheet(isPresented: Binding(get: { navigation.composer.map { $0.host == nil } ?? false },
-                                    set: { if !$0 { session.closeComposer() } })) {
-            if let composer = navigation.composer { MailComposerSheet(session: session, model: composer) }
-        }
-        .onChange(of: navigation.open) { _, open in selection = open }
-    }
-}
-
-private struct WhatsAppNewPoll: View {
+struct WhatsAppNewPoll: View {
     let submit: (String, [String], Bool) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -448,10 +144,11 @@ private struct WhatsAppNewPoll: View {
     }
 }
 
-private struct WhatsAppConversationView: View {
+struct WhatsAppConversationView: View {
     @ObservedObject var account: MacWhatsAppAccount
     let accountID: String
     let chat: WhatsAppChat
+    var onMarkRead: (() -> Void)? = nil
     @State private var messages: [WhatsAppText] = []
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
     @State private var reactions: [String: [String: String]] = [:]
@@ -467,7 +164,7 @@ private struct WhatsAppConversationView: View {
     @Environment(\.controlActiveState) private var windowActivity
     @State private var atLatest = false
     private var readBoundary: String? {
-        guard windowActivity == .key, atLatest, earlierPage == nil, !account.draftsOnly, sheet == nil,
+        guard windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
               account.connection == .online, account.selected?.id == chat.id,
               account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
                 account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
@@ -537,10 +234,11 @@ private struct WhatsAppConversationView: View {
     @AppStorage private var draft: String
     @AppStorage private var unconfirmed: Bool
 
-    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat) {
+    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, onMarkRead: (() -> Void)? = nil) {
         self.account = account
         self.accountID = accountID
         self.chat = chat
+        self.onMarkRead = onMarkRead
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
         _mentionData = AppStorage(wrappedValue: Data(), reply.draftKey + ".mentions")
         _quoteID = AppStorage(wrappedValue: "", reply.draftKey + ".quote")
@@ -744,7 +442,10 @@ private struct WhatsAppConversationView: View {
         .task(id: readBoundary) {
             guard let boundary = readBoundary else { return }
             while !Task.isCancelled {
-                if await account.markRead(chat: chat.id, through: boundary, account: accountID) { return }
+                if await account.markRead(chat: chat.id, through: boundary, account: accountID) {
+                    onMarkRead?()
+                    return
+                }
                 do { try await Task.sleep(for: .seconds(10)) } catch { return }
             }
         }

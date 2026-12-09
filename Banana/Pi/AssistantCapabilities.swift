@@ -845,7 +845,7 @@ enum AssistantCapabilities {
         if ModuleStore.shared.includes(.email),
            FeatureAccessStore.shared.mailContext != nil,
            let session = await MailApplication.shared.readySession(),
-           let mailSource = session.source as? MailLiveSource {
+           let mailSource = session.source.liveMailSource {
             let mailPeople = await mailSource.people(matching: request.query, limit: 15)
             try Task.checkCancellation()
             for person in mailPeople where !person.isMe {

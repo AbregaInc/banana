@@ -245,41 +245,49 @@ private struct ShellSidebarMailPlaces: View {
     let active: Bool
     let open: () -> Void
     let dismiss: () -> Void
-    #if os(macOS) && BANANA_FEATURE_WHATSAPP
+    #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var messaging = MacWhatsAppAccount.shared
+    @ObservedObject private var controller = MessagesInboxController.shared
     #endif
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
 
     var body: some View {
         VStack(spacing: 2) {
-            #if os(macOS) && BANANA_FEATURE_WHATSAPP
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             Menu {
                 Button("All accounts") {
-                    messaging.scope = .all
-                    messaging.draftsOnly = false
+                    controller.accountScope = .all
+                    controller.emailAccount = nil
                     session.switchTo(MailSession.inbox)
                     open()
                 }
                 Button("All Mail") {
-                    messaging.scope = .email
+                    controller.accountScope = .email
+                    controller.emailAccount = nil
                     show(.inbox, account: nil)
                 }
                 ForEach(accounts) { account in
                     Button(account.shortName.isEmpty ? account.id : account.shortName) {
-                        messaging.scope = .email
+                        controller.accountScope = .email
+                        controller.emailAccount = account.id
                         show(.inbox, account: account.id)
                     }
                 }
                 Divider()
                 if messaging.accountID != nil {
-                    Button("WhatsApp") { messaging.scope = .whatsApp; messaging.draftsOnly = false; open() }
+                    Button("WhatsApp") {
+                        controller.accountScope = .whatsApp
+                        controller.emailAccount = nil
+                        session.switchTo(MailSession.inbox)
+                        open()
+                    }
                 }
-                if let source = session.source as? MailLiveSource {
+                if let source = session.source.liveMailSource {
                     MessagesAddAccountMenu(source: source)
                 }
             } label: {
-                Text(messaging.scope.title(email: navigation.scope.account.map { id in
+                Text(controller.accountScope.title(email: controller.emailAccount.map { id in
                     guard let name = accounts.first(where: { $0.id == id })?.shortName, !name.isEmpty else { return id }
                     return name
                 }))
@@ -321,28 +329,21 @@ private struct ShellSidebarMailPlaces: View {
     }
 
     private func isSelected(_ mailbox: MailMailbox) -> Bool {
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP
-        if messaging.scope == .whatsApp { return mailbox == (messaging.draftsOnly ? .drafts : .inbox) }
-        #endif
-        return navigation.scope.mailbox == mailbox
+        navigation.scope.mailbox == mailbox
     }
 
     private var availableMailboxes: [MailMailbox] {
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP
-        if messaging.scope == .whatsApp || (messaging.scope == .all && messaging.accountID != nil) { return [.inbox, .drafts] }
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if controller.accountScope == .whatsApp { return [.inbox, .snoozed, .drafts] }
         #endif
-        return [.inbox, .starred, .sent, .drafts]
+        return [.inbox, .starred, .snoozed, .sent, .drafts]
     }
 
     private func show(_ mailbox: MailMailbox, account: String?) {
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP
-        if messaging.scope == .whatsApp && (mailbox == .inbox || mailbox == .drafts) && account == navigation.scope.account {
-            messaging.draftsOnly = mailbox == .drafts
-            open()
-            return
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if mailbox != .inbox && mailbox != .snoozed && mailbox != .drafts && controller.accountScope == .whatsApp {
+            controller.accountScope = .email
         }
-        if mailbox != .inbox && mailbox != .drafts { messaging.scope = .email }
-        messaging.draftsOnly = mailbox == .drafts
         #endif
         session.switchTo(MailScope(place: .mailbox(mailbox), account: account))
         open()

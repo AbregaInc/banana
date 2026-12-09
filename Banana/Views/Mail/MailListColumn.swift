@@ -7,6 +7,15 @@ struct MailListColumn: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+
+    private var showsInboxLaneControls: Bool {
+        let _ = (macWhatsApp.accountID, macWhatsApp.chats.count, inboxController.lane)
+        return MessagesInboxLanePicker.shows(for: scope)
+    }
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,6 +23,18 @@ struct MailListColumn: View {
                 MailSearchField(session: session, scope: scope)
             }
             MailListHeader(session: session, feed: session.feed, arrangement: arrangement, scope: scope)
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if showsInboxLaneControls {
+                HStack(spacing: DS.Space.s) {
+                    MessagesInboxLanePicker()
+                    Spacer(minLength: 0)
+                    MessagesUnreadToggle(session: session, scope: scope)
+                }
+                .padding(.horizontal, DS.Space.m)
+                .padding(.bottom, DS.Space.xs)
+                if !wideShell { MailDivider(axis: .horizontal) }
+            }
+            #endif
             MailListHost(session: session, style: MailRowStyle(arrangement),
                          opensOnTap: arrangement.tapOpens)
                 .id(scope)
@@ -37,10 +58,31 @@ private struct MailListHeader: View {
     @Environment(\.wideShell) private var wideShell
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    #endif
     #endif
 
     var body: some View {
         if !(bottomBarShell && arrangement.showsPane) { header }
+    }
+
+    private var showsPhoneLanes: Bool {
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = (mobileWhatsApp.status.Linked, mobileWhatsApp.chats.count, inboxController.lane)
+        return bottomBarShell && !wideShell && MessagesInboxLanePicker.shows(for: scope)
+        #else
+        return false
+        #endif
+    }
+
+    private var hidesCountForLanes: Bool {
+        #if os(iOS)
+        return textSize.isAccessibilitySize && showsPhoneLanes
+        #else
+        return false
+        #endif
     }
 
     private var header: some View {
@@ -54,13 +96,16 @@ private struct MailListHeader: View {
                 .accessibilityLabel("Close search")
                 .accessibilityIdentifier("mail.search.close")
             }
-            if feed.shown.hasDelivered {
+            if feed.shown.hasDelivered && !hidesCountForLanes {
                 Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
                     .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
                     .accessibilityIdentifier(MailID.listCount)
             }
             #if os(iOS)
             if let progress = session.source.syncProgress { MailHeaderSyncProgress(progress: progress) }
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if showsPhoneLanes { MessagesInboxLanePicker() }
+            #endif
             #endif
             Spacer(minLength: 0)
             Button { session.compose() } label: {
@@ -125,7 +170,7 @@ private struct MailListHeader: View {
                         Label(place.title, systemImage: place.mailbox == scope.mailbox ? "checkmark" : place.symbol)
                     }
                 }
-                if bottomBarShell, let source = session.source as? MailLiveSource {
+                if bottomBarShell, let source = session.source.liveMailSource {
                     Menu {
                         MailAccountsMenuItems(source: source, accounts: source.accounts)
                     } label: {
@@ -133,6 +178,10 @@ private struct MailListHeader: View {
                     }
                     .accessibilityIdentifier("mail.accounts")
                 }
+                #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                Divider()
+                MessagesFilterMenuItems(session: session, scope: scope)
+                #endif
             } label: {
                 HStack(spacing: DS.Space.xs) {
                     name
@@ -157,8 +206,37 @@ private struct MailEmptyState: View {
     let scope: MailScope
     let isSample: Bool
     var retry: () -> Void
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    #if os(iOS)
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    #elseif os(macOS)
+    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+    #endif
+    #endif
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if inboxController.accountScope == .whatsApp, scope.mailbox == .inbox {
+            #if os(iOS)
+            if !mobileWhatsApp.status.Linked {
+                Button("Link WhatsApp") { mobileWhatsApp.setup = true }
+                    .buttonStyle(.borderedProminent)
+            } else { emptyBody }
+            #elseif os(macOS)
+            if macWhatsApp.accountID == nil {
+                WhatsAppLinkView(account: macWhatsApp, retry: macWhatsApp.connect, cancel: { macWhatsApp.cancelPairing() })
+            } else { emptyBody }
+            #else
+            emptyBody
+            #endif
+        } else { emptyBody }
+        #else
+        emptyBody
+        #endif
+    }
+
+    @ViewBuilder private var emptyBody: some View {
         if case .search = scope.place {
             if !feed.shown.hasDelivered {
                 ProgressView("Searching…")
@@ -179,7 +257,23 @@ private struct MailEmptyState: View {
                     ContentUnavailableView("No matches", systemImage: "magnifyingglass")
                 }
             }
-        } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty, !isSample {
+        } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty {
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if scope.filters.contains(.unread) {
+                emptyCheckmark("No unread messages")
+            } else if scope.mailbox == .inbox && inboxController.lane == .secondary {
+                emptyCheckmark("No conversations")
+            } else {
+                standardEmptyBody
+            }
+            #else
+            standardEmptyBody
+            #endif
+        }
+    }
+
+    @ViewBuilder private var standardEmptyBody: some View {
+        if !isSample {
             if feed.shown.remote == .pending {
                 ProgressView("Downloading mail…")
             } else if feed.shown.remote == .failed {
@@ -188,22 +282,58 @@ private struct MailEmptyState: View {
                 ContentUnavailableView("No downloaded mail", systemImage: "tray",
                     description: Text("Connect Google and allow Mail above. Downloaded messages will appear here."))
             }
-        } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty {
-            VStack(spacing: DS.Space.xs) {
-                Image(systemName: "checkmark.circle")
-                    .font(.largeTitle)
-                    .foregroundStyle(DS.Palette.success)
-                Text(scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))")
-                    .font(.headline)
-                if scope.mailbox == .inbox {
-                    Text("Relaunch for a fresh sample mailbox.")
-                        .font(.subheadline).foregroundStyle(.secondary)
-                }
+        } else {
+            emptyCheckmark(
+                scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))",
+                showSampleReset: scope.mailbox == .inbox && scope.filters.isEmpty
+            )
+        }
+    }
+
+    private func emptyCheckmark(_ title: String, showSampleReset: Bool = false) -> some View {
+        VStack(spacing: DS.Space.xs) {
+            Image(systemName: "checkmark.circle")
+                .font(.largeTitle)
+                .foregroundStyle(DS.Palette.success)
+            Text(title)
+                .font(.headline)
+            if showSampleReset {
+                Text("Relaunch for a fresh sample mailbox.")
+                    .font(.subheadline).foregroundStyle(.secondary)
             }
-            .allowsHitTesting(false)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+#if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MessagesFilterMenuItems: View {
+    let session: MailSession
+    let scope: MailScope
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+
+    var body: some View {
+        Picker("View", selection: $inboxController.lane) {
+            ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
+                Text(lane.title).tag(lane)
+            }
+        }
+        Picker("Source", selection: $inboxController.accountScope) {
+            Text("All accounts").tag(MessagesAccountScope.all)
+            Text("All Mail").tag(MessagesAccountScope.email)
+            Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
+        }
+        Toggle("Unread only", isOn: Binding(
+            get: { scope.filters.contains(.unread) },
+            set: { _ in session.switchTo(MailListModel.scope(toggling: .unread, in: scope)) }
+        ))
+        if !mobileWhatsApp.status.Linked {
+            Button("Link WhatsApp") { mobileWhatsApp.setup = true }
         }
     }
 }
+#endif
 
 struct MailEditSearchButton: View {
     let expression: String

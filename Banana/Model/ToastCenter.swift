@@ -187,12 +187,13 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func toastHost() -> some View {
-        overlay { ToastView() }
+    func toastHost(edge: VerticalEdge = .bottom) -> some View {
+        overlay { ToastView(edge: edge) }
     }
 }
 
 struct ToastView: View {
+    var edge: VerticalEdge = .bottom
     @ObservedObject private var current = ToastCenter.shared.current
     private var center: ToastCenter { .shared }
     @Environment(\.toastBottomInset) private var pageInset
@@ -230,13 +231,14 @@ struct ToastView: View {
                 .floatingCapsule()
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("toast")
-                .padding(.bottom, barInset > 0 ? barInset + DS.Space.s : 18)
+                .padding(.top, edge == .top ? DS.Space.m : 0)
+                .padding(.bottom, edge == .bottom ? (barInset > 0 ? barInset + DS.Space.s : 18) : 0)
                 .padding(.horizontal, DS.Space.l)
-                .transition(.move(edge: .bottom).combined(with: .opacity))
+                .transition(.move(edge: edge == .top ? .top : .bottom).combined(with: .opacity))
                 .id(toast.id)
             }
         }
         .animation(.snappy(duration: 0.22), value: current.toast)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: edge == .top ? .top : .bottom)
     }
 }

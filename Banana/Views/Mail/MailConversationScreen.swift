@@ -456,7 +456,7 @@ struct MailMessageCard: View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(alignment: .top, spacing: DS.Space.s) {
                 #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                EntityNameButton(reference: senderReference, email: composeContact) {
+                EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
                     MailFaceView(face: message.face, size: DS.Mail.face).contentShape(Rectangle())
                 }
                 .accessibilityLabel(message.sender)
@@ -525,7 +525,7 @@ struct MailMessageCard: View {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
                     #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                    EntityNameButton(reference: senderReference, email: composeContact) {
+                    EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
                         senderLabel
                     }
                     .accessibilityIdentifier("mail.sender." + message.id.message)

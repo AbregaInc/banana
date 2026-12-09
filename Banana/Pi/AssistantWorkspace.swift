@@ -789,7 +789,7 @@ enum AssistantWorkspace {
 
     private static func readyMail(_ scope: String) async throws -> MailLiveSource {
         guard let session = await MailApplication.shared.readySession(),
-              let source = session.source as? MailLiveSource,
+              let source = session.source.liveMailSource,
               ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email isn’t ready. Open Email and try again.")
         }
@@ -961,7 +961,7 @@ enum AssistantWorkspace {
 
     static func undoMailTriage(_ receipt: MailReceipt) async {
         guard let session = await MailApplication.shared.readySession(),
-              let source = session.source as? MailLiveSource else { return }
+              let source = session.source.liveMailSource else { return }
         _ = source.undo(receipt)
     }
 

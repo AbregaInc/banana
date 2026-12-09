@@ -57,6 +57,7 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
 struct EntityNameButton<Title: View>: View {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
+    var showDetails: (() -> Void)? = nil
     @ViewBuilder var title: () -> Title
     @State private var showing = false
 
@@ -65,7 +66,7 @@ struct EntityNameButton<Title: View>: View {
             .buttonStyle(.plain)
             .accessibilityHint("Shows contact card")
             .popover(isPresented: $showing) {
-                EntityCard(reference: reference, email: email, close: { showing = false })
+                EntityCard(reference: reference, email: email, showDetails: showDetails, close: { showing = false })
                     .id(reference)
             }
     }
@@ -75,6 +76,7 @@ struct EntityCard: View {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
     var openChat: (() -> Void)? = nil
+    var showDetails: (() -> Void)? = nil
     var close: () -> Void = {}
     @Environment(\.whatsAppDirectory) private var directory
     @Environment(\.whatsAppPhotoSession) private var photoSession
@@ -182,6 +184,13 @@ struct EntityCard: View {
                 return nil
             }()
             if let chatAction { Button { close(); chatAction() } label: { Label("Open chat", systemImage: "bubble.left") } }
+            if let showDetails {
+                Button("Message details") {
+                    close()
+                    showDetails()
+                }
+                .accessibilityIdentifier("contact.card.messageDetails")
+            }
             if reference.allowsMatching {
                 if let entity {
                     HStack {
@@ -246,25 +255,53 @@ private struct EntityContactPicker: NSViewRepresentable {
 import ContactsUI
 import SwiftUI
 
+struct EntityCardRequest: Identifiable {
+    let id = UUID()
+    let reference: EntityReference
+    var email: ((String) -> Void)? = nil
+    var showDetails: (() -> Void)? = nil
+}
+
+private struct OpenEntityCardKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (EntityCardRequest) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openEntityCard: (@MainActor (EntityCardRequest) -> Void)? {
+        get { self[OpenEntityCardKey.self] }
+        set { self[OpenEntityCardKey.self] = newValue }
+    }
+}
+
 struct EntityNameButton<Title: View>: View {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
+    var showDetails: (() -> Void)? = nil
     @ViewBuilder var title: () -> Title
+    @Environment(\.openEntityCard) private var openEntityCard
     @State private var showing = false
 
     var body: some View {
-        Button { showing = true } label: { title().contentShape(Rectangle()) }
+        Button {
+            let request = EntityCardRequest(reference: reference, email: email, showDetails: showDetails)
+            if let openEntityCard {
+                openEntityCard(request)
+            } else {
+                showing = true
+            }
+        } label: { title().contentShape(Rectangle()) }
             .buttonStyle(.borderless)
             .tint(.primary)
             .accessibilityLabel(reference.name)
             .accessibilityHint("Shows contact card")
-            .sheet(isPresented: $showing) { MobileEntityCard(reference: reference, email: email) }
+            .sheet(isPresented: $showing) { MobileEntityCard(reference: reference, email: email, showDetails: showDetails) }
     }
 }
 
 struct MobileEntityCard: View {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
+    var showDetails: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var entity: ContactEntity?
     @State private var saved: CNContact?
@@ -305,6 +342,15 @@ struct MobileEntityCard: View {
                             _ = try? await CNContactStore().requestAccess(for: .contacts)
                             refresh()
                         }
+                    }
+                }
+                if let showDetails {
+                    Section {
+                        Button("Message details") {
+                            dismiss()
+                            Task { @MainActor in showDetails() }
+                        }
+                        .accessibilityIdentifier("contact.card.messageDetails")
                     }
                 }
             }

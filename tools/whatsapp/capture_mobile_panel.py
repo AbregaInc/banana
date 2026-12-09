@@ -1,4 +1,5 @@
 import argparse
+import os
 import pathlib
 import plistlib
 import sqlite3
@@ -25,9 +26,12 @@ def launch(device, section, *args):
 
 
 def seed(device):
-    launch(device, "mail")
     container = pathlib.Path(sim("get_app_container", device, BUNDLE, "data"))
-    database = container / "Library/Application Support/WhatsApp/wacli.db"
+    whatsapp = container / "Library/Application Support/WhatsApp"
+    whatsapp.mkdir(parents=True, exist_ok=True)
+    (whatsapp / "linked").write_text("1@s.whatsapp.net")
+    launch(device, "mail")
+    database = whatsapp / "wacli.db"
     deadline = time.monotonic() + 45
     while not database.exists():
         if time.monotonic() >= deadline:
@@ -46,7 +50,7 @@ def seed(device):
                        "sender_name,ts,from_me,text,display_text) VALUES (?,?,?,?,?,?,?,?,?)",
                        (GROUP, "Study group", str(index), "" if outgoing else "2@lid",
                         "" if outgoing else "Noor Haddad", now - 60 * (2 - index), outgoing, body, body))
-    (database.parent / "linked").write_text("1@s.whatsapp.net")
+    (whatsapp / "linked").write_text("1@s.whatsapp.net")
 
 
 def capture(device, name, output, accessibility):
@@ -90,6 +94,7 @@ def main():
     parser.add_argument("--phone", required=True)
     parser.add_argument("--pad", required=True)
     parser.add_argument("--accessibility", action="store_true")
+    parser.add_argument("--interactions", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(exist_ok=True, parents=True)
     with tempfile.TemporaryDirectory() as work:
@@ -105,6 +110,13 @@ def main():
             sim("install", device, str(app))
             try:
                 capture(device, name, args.output, args.accessibility)
+                if args.interactions and name == "iPhone":
+                    subprocess.run([
+                        "zsh", "-c", 'source tools/config.sh && banana_xcode "$@"', "review",
+                        "-scheme", "BananaUITests", "-configuration", "Debug", "-destination",
+                        "platform=iOS Simulator,id=" + device, "-derivedDataPath", ".build/messages",
+                        "-parallel-testing-enabled", "NO", "-only-testing:BananaUITests/MobileMessagesInteractionTests", "test",
+                    ], env={**os.environ, "TEST_RUNNER_BANANA_MIXED_INBOX_REVIEW": "1"}, check=True)
             finally:
                 if args.accessibility and original_style in {"light", "dark"}:
                     sim("ui", device, "appearance", original_style)

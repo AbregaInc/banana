@@ -124,4 +124,20 @@ final class MailArrangementTests: XCTestCase {
         let noPane = MailArrangement.choose(width: 1_300, wantsPane: false, controlColumn: false)
         XCTAssertEqual(noPane.detailsPlacement(besidePage: true, readerFullWidth: false), .sheet, "pane hidden")
     }
+
+    func testAccessibilityTextGivesTheListTheFullWidthInThreeLineRows() {
+        for width in [402.0, 820, 1_032, 1_300] {
+            let a = MailArrangement.choose(width: width, wantsPane: true, wantsDetails: true,
+                                           controlColumn: true, accessibilityText: true)
+            XCTAssertFalse(a.showsControl, "\(width)")
+            XCTAssertFalse(a.showsPane, "\(width)")
+            XCTAssertFalse(a.showsDetails, "\(width)")
+            XCTAssertFalse(a.canShowPane, "\(width)")
+            XCTAssertFalse(a.canShowDetails, "\(width)")
+            XCTAssertEqual(a.listColumnWidth, width, "\(width)")
+            XCTAssertFalse(a.usesOneLineRows, "\(width)")
+            XCTAssertTrue(a.tapOpens, "\(width)")
+            XCTAssertEqual(a.detailsPlacement(besidePage: true, readerFullWidth: false), .sheet, "\(width)")
+        }
+    }
 }

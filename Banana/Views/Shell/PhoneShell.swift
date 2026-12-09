@@ -397,7 +397,7 @@ private struct ShellMailComposer: View {
             guard wasUp, !isUp else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                if !chrome.keyboardUp, !model.awaitingFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
+                if !chrome.keyboardUp, !model.awaitingFocus, !model.hasFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
             }
         }
     }
@@ -419,7 +419,7 @@ struct MailReaderAware<Content: View>: View {
         @ObservedObject var navigation: MailNavigation
         let session: MailSession
         let content: (MailSession?) -> Content
-        var body: some View { content(navigation.reader == nil ? nil : session) }
+        var body: some View { content((navigation.reader == nil || navigation.reader?.id.isWhatsApp == true) ? nil : session) }
     }
 }
 #endif

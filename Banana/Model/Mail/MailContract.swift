@@ -24,6 +24,25 @@ extension MailConversationID {
         guard !account.isEmpty, !thread.isEmpty else { return nil }
         self.init(account: account, thread: thread)
     }
+
+    static let whatsAppAccountPrefix = "whatsapp:"
+
+    static func whatsApp(account: String, chat: String) -> MailConversationID {
+        MailConversationID(account: whatsAppAccountPrefix + account, thread: chat)
+    }
+
+    var isWhatsApp: Bool {
+        account.hasPrefix(Self.whatsAppAccountPrefix)
+    }
+
+    var whatsAppOwner: String? {
+        guard isWhatsApp else { return nil }
+        return String(account.dropFirst(Self.whatsAppAccountPrefix.count))
+    }
+
+    var whatsAppChatJID: String? {
+        isWhatsApp ? thread : nil
+    }
 }
 
 struct MailMessageID: Hashable, Codable, Sendable {
@@ -786,6 +805,7 @@ enum MailLinkRules {}
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
 @MainActor protocol MailSource: AnyObject {
+    var liveMailSource: MailLiveSource? { get }
     var syncProgress: MailSyncProgress? { get }
 
     func activate()
@@ -871,6 +891,10 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func reconsiderKeptMail(account: String)
 
     func observeEvents(_ onEvent: @escaping @MainActor (MailEvent) -> Void) -> MailObservation
+}
+
+extension MailSource {
+    var liveMailSource: MailLiveSource? { self as? MailLiveSource }
 }
 
 enum MailTuning {

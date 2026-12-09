@@ -25,7 +25,7 @@ import UIKit
             group.addTask { @MainActor in
                 for await (session, failed, account) in app.$session.combineLatest(app.$failed, BananaAccount.shared.$account).values {
                     if failed || Task.isCancelled { return nil }
-                    if let session, account != nil { return session.source as? MailLiveSource }
+                    if let session, account != nil { return session.source.liveMailSource }
                 }
                 return nil
             }

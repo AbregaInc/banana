@@ -68,7 +68,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
 
     private func run(night: MailDraftNight) async {
         guard #available(macOS 26.0, *), !accounts.isEmpty, ModuleStore.shared.includes(.email),
-              let session = await MailApplication.shared.readySession(), let source = session.source as? MailLiveSource else { return }
+              let session = await MailApplication.shared.readySession(), let source = session.source.liveMailSource else { return }
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         await runPass(night: night, source: source, isEditing: { session.composer?.host == $0 },

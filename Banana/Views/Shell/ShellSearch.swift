@@ -336,12 +336,15 @@ final class ShellSearch: ObservableObject {
             #else
             let account = MacWhatsAppAccount.shared
             guard account.accountID == owner else { return }
-            account.scope = .whatsApp
-            account.draftsOnly = false
+            MessagesInboxController.shared.accountScope = .all
             account.selected = chat
             account.searchDestination = .init(account: owner, chat: chat.id, message: message)
             #endif
             Self.show(.mail)
+            #if !BANANA_PUBLIC
+            MailApplication.shared.start()
+            MailApplication.shared.session?.send(.openExternal(.whatsApp(account: owner, chat: chat.id)))
+            #endif
         #endif
         case .plan(let start, let calendarID, let eventID):
             Self.show(.plan)
@@ -353,11 +356,7 @@ final class ShellSearch: ObservableObject {
         case .mail(let id):
             mailSentences = [LiveFilterParser.parse(words, scope: "mail").searchExpression: words]
             Self.show(.mail)
-            #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MobileWhatsApp.shared.destination = .mail(id)
-            #else
             ShellMailOpener.open(id, searchedFor: words)
-            #endif
         #endif
         }
     }
@@ -373,10 +372,8 @@ final class ShellSearch: ObservableObject {
             clear()
             #if !BANANA_PUBLIC
             Self.show(.mail)
-            #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MobileWhatsApp.shared.destination = .mailResults(words)
-            #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MacWhatsAppAccount.shared.scope = .email
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            MessagesInboxController.shared.accountScope = .email
             #endif
             MailApplication.shared.start()
             let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
@@ -448,8 +445,8 @@ enum ShellMailOpener {
     }
 
     static func open(_ id: MailConversationID, scope: MailScope) {
-        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MacWhatsAppAccount.shared.scope = .email
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MessagesInboxController.shared.accountScope = .email
         #endif
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }

@@ -309,7 +309,7 @@ struct RootView: View {
         #endif
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .task(id: scenePhase) {
-            guard scenePhase == .active else { return }
+            guard scenePhase == .active, MobileWhatsApp.shared.hasSavedSession else { return }
             try? await MobileWhatsApp.shared.resume()
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             while !Task.isCancelled {
@@ -606,11 +606,7 @@ struct RootView: View {
 
     #if !BANANA_PUBLIC
     @ViewBuilder private var mobileMailSection: some View {
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MobileMessagesInbox()
-        #else
         MailSection()
-        #endif
     }
     #endif
 

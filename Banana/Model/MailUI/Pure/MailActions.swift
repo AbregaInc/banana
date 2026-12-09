@@ -33,9 +33,17 @@ enum MailAction: Equatable, Sendable {
 
     var isIntegratedGmailAction: Bool {
         switch self {
-        case .done, .trash, .spam, .move, .removeLabel, .backToInbox, .notSpam,
+        case .done, .trash, .spam, .move, .removeLabel, .sendAndDone, .backToInbox, .notSpam,
              .restore, .toggleRead, .toggleStar, .label, .notDone, .snooze, .unsnooze: return true
-        case .sendAndDone, .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
+        case .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
+        }
+    }
+
+    var supportsWhatsApp: Bool {
+        switch self {
+        case .done, .notDone, .toggleRead, .snooze, .unsnooze: return true
+        case .trash, .spam, .move, .removeLabel, .sendAndDone, .backToInbox, .notSpam,
+             .restore, .toggleStar, .label, .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
         }
     }
 

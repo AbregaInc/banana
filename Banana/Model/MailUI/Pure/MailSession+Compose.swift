@@ -41,6 +41,7 @@ extension MailSession {
         } else if pane.isActive, let cursor = model.cursor {
             target = cursor
         } else {
+            guard model.cursor?.isWhatsApp != true else { return }
             switch style {
             case .reply: send(.openAndReply(.reply))
             case .forward: send(.openAndReply(.forward))
@@ -65,6 +66,7 @@ extension MailSession {
 
     private func beginReply(_ style: MailReplyStyle, in conversation: MailConversationID,
                             message: MailMessageID? = nil, requestFocus: Bool = true) {
+        guard !conversation.isWhatsApp else { return }
         let start: MailComposeStart
         switch style {
         case .reply: start = .reply(conversation)
@@ -221,15 +223,20 @@ extension MailSession {
             return
         }
 
-        if thenDone, let host {
-            pendingSend = PendingSend(draft: draft.id, host: host)
+        if thenDone, let host, canPerform(.sendAndDone, on: host) {
             if model.rows.contains(where: { $0.id == host }) {
+                pendingSend = PendingSend(draft: draft.id, host: host)
                 send(.act(.sendAndDone, on: host))
-                guard pendingSend != nil else { return }
+                if pendingSend != nil {
+                    pendingSend = nil
+                    sendAlone(draft)
+                }
+                return
             }
+            pendingSend = PendingSend(draft: draft.id, host: host)
             finishSendAndDone(MailUndoEntry(kind: .change(.sendAndDone, .done),
                 receipt: .init(sequence: 0, count: nil), description: "Sent and marked Done",
-                subjects: [draft.subject], count: 1, scope: scope))
+                subjects: [draft.subject], count: 1, scope: Self.inbox))
             return
         }
         sendAlone(draft)

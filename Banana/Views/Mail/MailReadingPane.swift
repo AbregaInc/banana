@@ -12,7 +12,8 @@ struct MailReadingPane: View {
     var body: some View {
         VStack(spacing: 0) {
             if !bottomBarShell {
-                MailPaneHeader(session: session, arrangement: arrangement, hasConversation: pane.reader != nil)
+                MailPaneHeader(session: session, arrangement: arrangement,
+                               hasConversation: pane.reader != nil || pane.whatsAppID != nil)
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
             if let composer = navigation.composer, composer.host == nil, !bottomBarShell, !wideShell {
@@ -26,13 +27,26 @@ struct MailReadingPane: View {
             } else if let composer = boxComposer, navigation.dock?.mode == .full {
                 box(composer)
             } else {
-                if let reader = pane.reader {
-                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.reader == nil,
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                if let whatsAppID = pane.whatsAppID {
+                    MailWhatsAppPaneReader(session: session, id: whatsAppID)
+                        .id(whatsAppID)
+                } else if let reader = pane.reader {
+                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
                                             titleMenu: bottomBarShell)
                         .id(reader.id)
                 } else {
                     MailPaneEmpty()
                 }
+                #else
+                if let reader = pane.reader {
+                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
+                                            titleMenu: bottomBarShell)
+                        .id(reader.id)
+                } else {
+                    MailPaneEmpty()
+                }
+                #endif
                 if let composer = boxComposer { box(composer) }
             }
         }
@@ -69,7 +83,7 @@ private struct MailPaneHeader: View {
         HStack(spacing: DS.Space.hair) {
             Spacer(minLength: 0)
             MailReplyMenu(session: session)
-                .disabled(!hasConversation)
+                .disabled(!hasConversation || session.pane.whatsAppID != nil)
             button("checkmark", "Done (E)", MailID.done) { session.act(.done) }
                 .disabled(!session.canPerform(.done))
             button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
@@ -288,5 +302,55 @@ private struct MailPaneEmpty: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+private struct MailWhatsAppPaneReader: View {
+    let session: MailSession
+    let id: MailConversationID
+
+    #if os(iOS)
+    @ObservedObject private var account = MobileWhatsApp.shared
+    @State private var anchor: String?
+    #elseif os(macOS)
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    #endif
+
+    private var chat: WhatsAppChat {
+        let jid = id.whatsAppChatJID ?? id.thread
+        #if os(iOS)
+        if let found = account.chats.first(where: { $0.id == jid }) { return found }
+        #elseif os(macOS)
+        if let found = account.chats.first(where: { $0.id == jid })
+            ?? account.unreadChats.first(where: { $0.id == jid })
+            ?? account.draftChats[jid] {
+            return found
+        }
+        #endif
+        let row = session.model.rows.first(where: { $0.id == id })
+        return WhatsAppChat(
+            jid: jid,
+            name: row?.subject ?? jid,
+            kind: jid.hasSuffix("@g.us") ? "group" : "dm",
+            last_message_ts: row?.date ?? Date(),
+            archived: false,
+            unread: row?.isUnread ?? false
+        )
+    }
+
+    var body: some View {
+        #if os(iOS)
+        MobileWhatsAppReader(chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+            .id(chat.id)
+        #elseif os(macOS)
+        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
+            .id(chat.id)
+            .padding()
+            .onAppear { account.selected = chat }
+            .onChange(of: id) { _, _ in account.selected = chat }
+            .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
+        #endif
+    }
+}
+#endif
 
 #endif

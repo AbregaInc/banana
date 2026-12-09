@@ -133,6 +133,8 @@ enum MailListInput {
     case pagedTo(MailVisibleRows)
     case reader(MailReaderFacts)
     case readDelayElapsed(MailConversationID)
+    case keptRead(MailConversationID)
+    case dropLeavingKept
 
     case enter
     case leave
@@ -162,7 +164,7 @@ enum MailListInput {
     fileprivate var isThePersons: Bool {
         switch self {
         case .snapshot, .checkFinished, .performed, .reverted, .idle, .firstRowOnScreen, .reader,
-             .readDelayElapsed:
+             .readDelayElapsed, .keptRead:
             return false
         default:
             return true
@@ -238,7 +240,7 @@ final class MailListModel {
         return isSelected(row)
     }
 
-    func isDimmed(_ id: MailConversationID) -> Bool { kept[id] == true }
+    func isDimmed(_ id: MailConversationID) -> Bool { kept[id] == .dimmed }
 
     var keptIDs: Set<MailConversationID> { Set(kept.keys) }
 
@@ -275,7 +277,13 @@ final class MailListModel {
     private var latest: MailListSnapshot?
     private var readingCount: Int { latest?.rows.count ?? 0 }
     private var pending: MailListSnapshot?
-    private var kept: [MailConversationID: Bool] = [:]
+    private enum KeptState {
+        case checking
+        case leaving
+        case dimmed
+    }
+
+    private var kept: [MailConversationID: KeptState] = [:]
     private var unresolved: Set<MailConversationID> = []
 
     private var cursorKey: MailOrderKey?
@@ -360,6 +368,12 @@ final class MailListModel {
         case .pagedTo(let visible): pagedTo(visible)
         case .reader(let facts): readerSaid(facts, &fx)
         case .readDelayElapsed(let id): readDelayElapsed(id, &fx)
+        case .keptRead(let id):
+            if let index = indexOf(id), rows[index].isUnread {
+                applyToRows(.read(true), ids: [id], disposing: false)
+            }
+        case .dropLeavingKept:
+            dropLeavingKeptRows(except: nil)
 
         case .enter: enter(&fx)
         case .leave: leave()
@@ -490,12 +504,12 @@ final class MailListModel {
         }
 
         if !kept.isEmpty {
-            for (id, dimmed) in Array(kept) {
+            for (id, state) in Array(kept) {
                 if indexInReading[id] != nil {
                     kept[id] = nil
-                    if dimmed { dirty = true }
-                } else if !dimmed {
-                    kept[id] = true
+                    if state == .dimmed { dirty = true }
+                } else if state != .dimmed {
+                    kept[id] = .dimmed
                     dirty = true
                 }
             }
@@ -799,15 +813,21 @@ final class MailListModel {
         guard let current = cursorIndex() else {
             guard cursorIsOutsideWindow, !rows.isEmpty else { return }
             let at = viewport.flatMap { indexByKey($0.key) } ?? 0
-            moveCursor(to: rows[at].id, at: at)
-            fx.append(.reveal(rows[at].id, beyond: nil))
+            let targetID = rows[at].id
+            dropLeavingKeptRows(except: targetID)
+            guard let index = indexOf(targetID) else { return }
+            moveCursor(to: targetID, at: index)
+            fx.append(.reveal(targetID, beyond: nil))
             return
         }
         let target = direction == .older ? current + 1 : current - 1
         guard rows.indices.contains(target) else { return }
+        let targetID = rows[target].id
         self.direction = direction
-        moveCursor(to: rows[target].id, at: target)
-        fx.append(.reveal(rows[target].id, beyond: direction))
+        dropLeavingKeptRows(except: targetID)
+        guard let newIndex = indexOf(targetID) else { return }
+        moveCursor(to: targetID, at: newIndex)
+        fx.append(.reveal(targetID, beyond: direction))
     }
 
     private func jumpToOldest(_ fx: inout [MailListEffect]) {
@@ -840,13 +860,17 @@ final class MailListModel {
     }
 
     private func place(_ id: MailConversationID) {
-        guard open == nil, let index = indexOf(id) else { return }
+        guard open == nil, indexOf(id) != nil else { return }
+        dropLeavingKeptRows(except: id)
+        guard let index = indexOf(id) else { return }
         moveCursor(to: id, at: index)
     }
 
     private func openConversation(_ id: MailConversationID?, reading: MailConversationID? = nil, composer: MailComposerStart?,
                                   _ fx: inout [MailListEffect]) {
-        guard let target = id ?? cursorID, let index = indexOf(target) else { return }
+        guard let target = id ?? cursorID, indexOf(target) != nil else { return }
+        dropLeavingKeptRows(except: target)
+        guard let index = indexOf(target) else { return }
         if cursorID != target { moveCursor(to: target, at: index) }
         let conversation = reading ?? target
         open = MailOpenConversation(id: conversation, facts: .fresh)
@@ -898,12 +922,14 @@ final class MailListModel {
         guard open != nil, !openIsExternal, let index = neighbour(of: cursorKey, in: direction) else { return }
         self.direction = direction
         let id = rows[index].id
-        moveCursor(to: id, at: index)
+        dropLeavingKeptRows(except: id)
+        guard let newIndex = indexOf(id) else { return }
+        moveCursor(to: id, at: newIndex)
         self.open = MailOpenConversation(id: id, facts: .fresh)
-        openSubject = rows[index].subject
+        openSubject = rows[newIndex].subject
         openIsExternal = false
         fx.append(.open(id, composer: nil, at: nil))
-        if rows[index].isUnread { fx.append(.markReadAfter(id, delay: Self.readDelay)) }
+        if rows[newIndex].isUnread { fx.append(.markReadAfter(id, delay: Self.readDelay)) }
         fx.append(.reveal(id, beyond: direction))
         takeInWhatWaited()
     }
@@ -1000,6 +1026,22 @@ final class MailListModel {
         let before = rows.count
         rows.removeAll { kept[$0.id] != nil }
         kept = [:]
+        if rows.count != before {
+            dirty = true
+            rowsLeft()
+        }
+    }
+
+    private func dropLeavingKeptRows(except keep: MailConversationID?) {
+        guard !kept.isEmpty else { return }
+        let dropping = Set(kept.compactMap { id, state in
+            id != keep && (state == .leaving || state == .dimmed) ? id : nil
+        })
+        guard !dropping.isEmpty else { return }
+        endRun()
+        let before = rows.count
+        rows.removeAll { dropping.contains($0.id) }
+        for id in dropping { kept[id] = nil }
         if rows.count != before {
             dirty = true
             rowsLeft()
@@ -1265,17 +1307,17 @@ final class MailListModel {
             switch MailRowRules.apply(change, to: row, in: scope) {
             case .stays(let changed):
                 out.append(changed)
-                if !disposing { kept[row.id] = false }
+                if !disposing { kept[row.id] = .checking }
             case .leaves(let changed):
                 if disposing {
                     unresolved.remove(row.id)
                 } else {
                     out.append(changed)
-                    kept[row.id] = false
+                    kept[row.id] = .leaving
                 }
             case .unknown(let changed):
                 out.append(changed)
-                if disposing { unresolved.insert(row.id) } else { kept[row.id] = false }
+                if disposing { unresolved.insert(row.id) } else { kept[row.id] = .checking }
             }
         }
         let removed = out.count != rows.count
@@ -1584,7 +1626,7 @@ final class MailListModel {
         publishedWindow = shownWindow
         generation += 1
         list.shown = MailListShown(
-            rows: rows, dimmed: Set(kept.filter { $0.value }.map { $0.key }), arrivals: arrivals,
+            rows: rows, dimmed: Set(kept.filter { $0.value == .dimmed }.map(\.key)), arrivals: arrivals,
             total: meta.total, hasMore: meta.hasMore, stillLoading: meta.stillLoading,
             isRebuilding: meta.isRebuilding, remote: meta.remote, coverage: meta.coverage,
             hasDelivered: meta.delivered, generation: generation, paging: paging,

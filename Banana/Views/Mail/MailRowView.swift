@@ -30,19 +30,20 @@ enum MailRowStyle: Equatable {
 struct MailRowView: View, Equatable {
     let id: MailConversationID
     let display: MailRowDisplay
+    var people: [MailPerson] = []
     let style: MailRowStyle
     let height: CGFloat
     let mark: MailRowMark
 
     static func == (a: MailRowView, b: MailRowView) -> Bool {
-        a.id == b.id && a.display == b.display && a.style == b.style && a.height == b.height && a.mark === b.mark
+        a.id == b.id && a.display == b.display && a.people == b.people && a.style == b.style && a.height == b.height && a.mark === b.mark
     }
 
     var body: some View {
         Group {
             switch style {
-            case .oneLine: MailOneLineRow(display: display)
-            case .threeLine: MailThreeLineRow(display: display)
+            case .oneLine: MailOneLineRow(display: display, isWhatsApp: id.isWhatsApp)
+            case .threeLine: MailThreeLineRow(display: display, conversationID: id, people: people)
             }
         }
         .frame(height: height, alignment: .top)
@@ -70,6 +71,7 @@ struct MailRowCursor: View {
 
 private struct MailOneLineRow: View {
     let display: MailRowDisplay
+    var isWhatsApp = false
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -77,6 +79,15 @@ private struct MailOneLineRow: View {
             HStack(spacing: DS.Space.xs) {
                 if let face = display.face {
                     MailFaceView(face: face, size: DS.Mail.faceInline)
+                        .overlay(alignment: .bottomTrailing) {
+                            if isWhatsApp {
+                                Image(systemName: "bubble.left.fill")
+                                    .font(.system(size: DS.Mail.faceInline * 0.42))
+                                    .foregroundStyle(DS.Palette.success)
+                                    .padding(1)
+                                    .background(.background, in: Circle())
+                            }
+                        }
                         .padding(.trailing, DS.Space.xs)
                 }
                 Text(display.who)
@@ -88,7 +99,9 @@ private struct MailOneLineRow: View {
                 Spacer(minLength: 0)
             }
             .frame(width: DS.Mail.senderColumn)
-            Text("\(subject)  \(MailRowSnippet.text(display).foregroundStyle(.secondary))")
+            (isWhatsApp
+             ? MailRowSnippet.text(display).foregroundStyle(.secondary)
+             : Text("\(subject)  \(MailRowSnippet.text(display).foregroundStyle(.secondary))"))
                 .lineLimit(1)
                 .frame(maxWidth: .infinity, alignment: .leading)
             MailGlyphs(display: display)
@@ -109,25 +122,37 @@ private struct MailOneLineRow: View {
 
 struct MailThreeLineRow: View {
     let display: MailRowDisplay
+    var conversationID: MailConversationID? = nil
+    var people: [MailPerson] = []
 
     #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-    var people: [MailPerson] = []
+    @Environment(\.openEntityCard) private var openEntityCard
+
     @ViewBuilder private func contactLabel<Title: View>(_ contacts: [MailPerson], @ViewBuilder label: @escaping () -> Title) -> some View {
         if contacts.count > 1 {
             Menu {
                 ForEach(Array(contacts.enumerated()), id: \.offset) { _, person in
-                    Button(person.name ?? person.address) { showing = reference(person) }
+                    Button(person.name ?? person.address) {
+                        openEntityCard?(EntityCardRequest(reference: reference(person)))
+                    }
                 }
             } label: { label() }.buttonStyle(.borderless).tint(.primary)
         } else if let person = contacts.first {
             EntityNameButton(reference: reference(person), title: label)
         } else { label() }
     }
+
     private func reference(_ person: MailPerson) -> EntityReference {
-        .init(endpoint: .email(person.address), name: person.name ?? person.address, context: "Email")
+        if let conversationID, conversationID.isWhatsApp {
+            let jid = conversationID.whatsAppChatJID ?? person.address
+            return EntityReference.whatsAppChat(jid, name: person.name ?? display.who)
+                ?? EntityReference(endpoint: .whatsApp(jid), name: person.name ?? display.who, context: "WhatsApp", allowsMatching: false)
+        }
+        return .init(endpoint: .email(person.address), name: person.name ?? person.address, context: "Email")
     }
-    @State private var showing: EntityReference?
     #endif
+
+    private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
@@ -137,10 +162,10 @@ struct MailThreeLineRow: View {
                 Group {
                     #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                     contactLabel(MailFace.participant(in: people).map { [$0] } ?? []) {
-                        MailFaceView(face: face, size: DS.Mail.face)
+                        avatar(face)
                     }
                     #else
-                    MailFaceView(face: face, size: DS.Mail.face)
+                    avatar(face)
                     #endif
                 }.padding(.trailing, DS.Space.m)
             }
@@ -160,23 +185,35 @@ struct MailThreeLineRow: View {
                     Spacer(minLength: DS.Space.s)
                     Text(display.date).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
                 }
-                HStack(spacing: DS.Space.s) {
-                    Text(display.subject)
-                        .font(.subheadline.weight(display.isUnread ? .medium : .regular))
-                        .foregroundStyle(display.subjectIsPlaceholder ? .secondary : .primary)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                    MailGlyphs(display: display)
+                if !display.subject.isEmpty || display.hasAttachment || display.isInvitation || display.isStarred {
+                    HStack(spacing: DS.Space.s) {
+                        Text(display.subject)
+                            .font(.subheadline.weight(display.isUnread ? .medium : .regular))
+                            .foregroundStyle(display.subjectIsPlaceholder ? .secondary : .primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        MailGlyphs(display: display)
+                    }
                 }
                 MailRowSnippet.text(display)
-                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(isWhatsApp ? 2 : 1)
             }
             .padding(.trailing, DS.Space.l)
         }
         .padding(.top, DS.Space.s)
-        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .sheet(item: $showing) { MobileEntityCard(reference: $0) }
-        #endif
+    }
+
+    private func avatar(_ face: MailFace) -> some View {
+        MailFaceView(face: face, size: DS.Mail.face)
+            .overlay(alignment: .bottomTrailing) {
+                if isWhatsApp {
+                    Image(systemName: "bubble.left.fill")
+                        .font(.system(size: DS.Mail.face / 3))
+                        .foregroundStyle(DS.Palette.success)
+                        .padding(2)
+                        .background(.background, in: Circle())
+                }
+            }
     }
 }
 
