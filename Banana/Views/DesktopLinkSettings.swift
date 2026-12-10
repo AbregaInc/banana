@@ -16,6 +16,7 @@ struct DesktopLinkSettings: View {
     @State private var code = ""
     @State private var address = ""
     @State private var waiting = false
+    @State private var showingManualPairing = false
     #if DEBUG
     @State private var checkResult: DesktopAssistantLink.ConnectionCheckResult? =
         ProcessInfo.processInfo.arguments.contains("--settings-desktop-link")
@@ -39,61 +40,20 @@ struct DesktopLinkSettings: View {
         Form {
             #if os(macOS)
             LocalModelSettingsSection()
-            Section("Share this Mac’s model") {
-                if let code = link.pairingCode {
-                    LabeledContent("Status", value: link.status)
-                    if let pairing = DesktopPeerLink.Pairing(code: code) {
-                        DisclosureGroup("Pairing QR code", isExpanded: $showingQRCode) {
-                            if let qrImage {
-                                if let detectedAddress { LabeledContent("Tailscale address", value: detectedAddress) }
-                                Image(decorative: qrImage, scale: 1)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .frame(width: 164, height: 164)
-                                    .padding(20)
-                                    .background(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .accessibilityLabel("Desktop link QR code")
-                            } else {
-                                ProgressView("Preparing QR code…")
-                            }
-                        }
-                        .task(id: showingQRCode ? pairing.code : nil) {
-                            qrImage = nil
-                            detectedAddress = nil
-                            guard showingQRCode else { return }
-                            let address = await DesktopTailscaleAddress.detect()
-                            guard !Task.isCancelled else { return }
-                            detectedAddress = address
-                            qrImage = DesktopPairingQRCode.image(for: DesktopPeerLink.PairingQR(pairing: pairing, tailscaleAddress: address).payload)
-                        }
+            Section("This Mac") {
+                Toggle("Share this Mac", isOn: Binding(
+                    get: { link.hostingEnabled },
+                    set: { link.setHostingEnabled($0) }
+                ))
+                if link.hostingEnabled {
+                    LabeledContent("Status", value: link.status.isEmpty ? "Starting…" : link.status)
+                    Toggle("Use Banana Cloud relay", isOn: Binding(
+                        get: { link.cloudEnabled },
+                        set: { link.setCloudRelayEnabled($0) }
+                    ))
+                    if link.cloudEnabled {
+                        LabeledContent("Cloud relay", value: link.cloudConnected ? "Connected" : "Waiting for connection")
                     }
-                    Button(copied ? "Copied" : "Copy pairing code") {
-                        NSPasteboard.general.clearContents()
-                        copied = NSPasteboard.general.setString(code, forType: .string)
-                    }
-                    if !link.hosting {
-                        Button("Try again") { link.startHosting() }
-                    }
-                    Button("Turn off and revoke pairing", role: .destructive) {
-                        update {
-                            try link.forget()
-                            qrImage = nil
-                            showingQRCode = false
-                            copied = false
-                        }
-                    }
-                } else {
-                    Button("Enable desktop link") {
-                        update {
-                            try link.enableHosting()
-                            showingQRCode = true
-                        }
-                    }
-                }
-            }
-            if link.isPaired {
-                Section("Availability") {
                     Toggle("Start Banana at login", isOn: Binding(
                         get: { launchAtLogin },
                         set: { enabled in
@@ -109,69 +69,93 @@ struct DesktopLinkSettings: View {
                                 launchAtLogin = (SMAppService.mainApp.status == .enabled)
                                 self.error = error.localizedDescription
                             }
-                        }))
+                        }
+                    ))
                 }
-                Section("Away from home") {
-                    Toggle("Use Banana Cloud relay", isOn: Binding(
-                        get: { link.cloudEnabled }, set: { link.setCloudRelayEnabled($0) }))
-                    if link.cloudEnabled {
-                        LabeledContent("Cloud relay", value: link.cloudConnected ? "Connected" : "Waiting for connection")
+            }
+            if link.hostingEnabled {
+                Section("Connected devices") {
+                    if link.connectedDevices.isEmpty {
+                        Text("No other devices linked yet.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(link.connectedDevices) { device in
+                            macDeviceRow(device)
+                        }
+                    }
+                }
+                if !link.disconnectedDevices.isEmpty {
+                    Section("Disconnected") {
+                        ForEach(link.disconnectedDevices) { device in
+                            macDeviceRow(device)
+                        }
+                    }
+                }
+                Section("Manual pairing") {
+                    DisclosureGroup("Pairing QR code", isExpanded: $showingQRCode) {
+                        if let qrImage {
+                            if let detectedAddress {
+                                LabeledContent("Tailscale address", value: detectedAddress)
+                            }
+                            Image(decorative: qrImage, scale: 1)
+                                .interpolation(.none)
+                                .resizable()
+                                .frame(width: 164, height: 164)
+                                .padding(20)
+                                .background(.white)
+                                .frame(maxWidth: .infinity)
+                                .accessibilityLabel("Desktop link QR code")
+                        } else {
+                            ProgressView("Preparing QR code…")
+                        }
+                    }
+                    .task(id: showingQRCode ? link.manualPairingCode : nil) {
+                        qrImage = nil
+                        detectedAddress = nil
+                        guard showingQRCode else { return }
+                        let address = await DesktopTailscaleAddress.detect()
+                        guard !Task.isCancelled else { return }
+                        detectedAddress = address
+                        qrImage = DesktopPairingQRCode.image(for: link.qrPayload)
+                    }
+                    Button(copied ? "Copied" : "Copy pairing code") {
+                        NSPasteboard.general.clearContents()
+                        copied = NSPasteboard.general.setString(link.manualPairingCode, forType: .string)
                     }
                 }
             }
             #else
-            Section("Mac model") {
-                if BarcodeScannerView.isSupported {
-                    Button("Scan Mac QR code", systemImage: "qrcode.viewfinder") { openScanner() }
-                        .disabled(waiting || requestingCamera)
-                }
-                PhotosPicker(selection: $qrPhoto, matching: .images) {
-                    Label("Choose Mac QR screenshot", systemImage: "photo")
-                }
-                .disabled(waiting)
-                .task(id: qrPhoto) {
-                    guard let qrPhoto else { return }
-                    defer { self.qrPhoto = nil }
-                    do {
-                        guard let data = try await qrPhoto.loadTransferable(type: Data.self) else { throw DesktopPeerLink.Failure.invalidMessage }
-                        let payload = try await Task.detached(priority: .utility) {
-                            let request = VNDetectBarcodesRequest()
-                            request.symbologies = [.qr]
-                            try VNImageRequestHandler(data: data).perform([request])
-                            return request.results?.compactMap(\.payloadStringValue).first { DesktopPeerLink.PairingQR(payload: $0) != nil }
-                        }.value
-                        guard let payload, let pair = DesktopPeerLink.PairingQR(payload: payload) else {
-                            error = "No Banana Mac pairing code found in this photo."
-                            return
-                        }
-                        pairMac(pair)
-                    } catch { self.error = error.localizedDescription }
-                }
-                if link.isPaired {
+            Section("Connected Mac") {
+                if let host = link.targetHost {
+                    LabeledContent(host.name, value: hostStatusValue)
                     Button("Check connection") { run { try await link.checkConnection() } }
                         .disabled(waiting)
                     #if !BANANA_PUBLIC
                     Toggle("Allow email with Mac model", isOn: Binding(
                         get: { link.allowPeerMail },
-                        set: { enabled in link.setPeerMailAllowed(enabled) }))
-                        .disabled(waiting)
+                        set: { enabled in link.setPeerMailAllowed(enabled) }
+                    ))
+                    .disabled(waiting)
                     #endif
-                    Button("Forget Mac", role: .destructive) {
-                        update {
-                            try link.forget()
-                            address = link.tailscaleAddress
-                        }
+                    Button("Disconnect", role: .destructive) {
+                        link.disconnectFromMac()
+                        checkResult = nil
+                        error = nil
                     }
                     .disabled(waiting)
-                } else {
-                    SecureField("Pairing code", text: $code)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .disabled(waiting)
-                    Button("Connect to Mac") {
-                        connect(code)
+                } else if let disconnectedName = link.disconnectedByHostName {
+                    LabeledContent(disconnectedName, value: "Disconnected on Mac")
+                } else if !link.availableHosts.isEmpty {
+                    ForEach(link.availableHosts) { host in
+                        Button("Connect to \(host.name)") {
+                            link.connectToHost(id: host.id)
+                            checkResult = nil
+                            error = nil
+                        }
                     }
-                    .disabled(code.isEmpty || waiting || requestingCamera)
+                } else {
+                    Text("Sign in to Banana on your Mac to link automatically.")
+                        .foregroundStyle(.secondary)
                 }
                 if waiting {
                     ProgressView(link.isPaired ? "Checking connection…" : "Connecting…")
@@ -213,8 +197,47 @@ struct DesktopLinkSettings: View {
                 if !link.tailscaleAddress.isEmpty {
                     Toggle("Use Tailscale", isOn: Binding(
                         get: { link.allowTailscale },
-                        set: { enabled in update { link.setTailscaleAllowed(enabled) } }))
+                        set: { enabled in update { link.setTailscaleAllowed(enabled) } }
+                    ))
+                    .disabled(waiting)
+                }
+            }
+            Section("Manual pairing") {
+                DisclosureGroup("Pair with QR code", isExpanded: $showingManualPairing) {
+                    if BarcodeScannerView.isSupported {
+                        Button("Scan Mac QR code", systemImage: "qrcode.viewfinder") { openScanner() }
+                            .disabled(waiting || requestingCamera)
+                    }
+                    PhotosPicker(selection: $qrPhoto, matching: .images) {
+                        Label("Choose Mac QR screenshot", systemImage: "photo")
+                    }
+                    .disabled(waiting)
+                    .task(id: qrPhoto) {
+                        guard let qrPhoto else { return }
+                        defer { self.qrPhoto = nil }
+                        do {
+                            guard let data = try await qrPhoto.loadTransferable(type: Data.self) else { throw DesktopPeerLink.Failure.invalidMessage }
+                            let payload = try await Task.detached(priority: .utility) {
+                                let request = VNDetectBarcodesRequest()
+                                request.symbologies = [.qr]
+                                try VNImageRequestHandler(data: data).perform([request])
+                                return request.results?.compactMap(\.payloadStringValue).first { DesktopPeerLink.PairingQR(payload: $0) != nil }
+                            }.value
+                            guard let payload, let pair = DesktopPeerLink.PairingQR(payload: payload) else {
+                                error = "No Banana Mac pairing code found in this photo."
+                                return
+                            }
+                            pairMac(pair)
+                        } catch { self.error = error.localizedDescription }
+                    }
+                    SecureField("Pairing code", text: $code)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                         .disabled(waiting)
+                    Button("Connect to Mac") {
+                        connect(code)
+                    }
+                    .disabled(code.isEmpty || waiting || requestingCamera)
                 }
             }
             #endif
@@ -222,19 +245,86 @@ struct DesktopLinkSettings: View {
         }
         .settingsFormStyle()
         .navigationTitle("Desktop Link")
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear {
+            link.start()
+            #if os(iOS)
             address = link.tailscaleAddress
             if let route = link.lastConnectedRoute, link.isPaired {
                 checkResult = .init(route: route, model: link.lastConnectedModel, modelIssue: link.lastModelError)
             }
+            #else
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            #endif
+        }
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: link.tailscaleAddress) { _, newAddress in
+            if address.isEmpty { address = newAddress }
         }
         .sheet(isPresented: $showingScanner) { scanner }
-        #else
-        .onAppear { launchAtLogin = (SMAppService.mainApp.status == .enabled) }
         #endif
     }
+
+    #if os(macOS)
+    @ViewBuilder
+    private func macDeviceRow(_ device: DesktopAssistantLink.LinkedDevice) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: deviceIcon(device.platform))
+                .foregroundStyle(device.isDisconnected ? .secondary : .primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                Text(macDeviceSubtitle(device))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if device.isDisconnected {
+                Button("Reconnect") {
+                    link.reconnectDevice(id: device.id)
+                }
+                if device.source == .qr {
+                    Button("Remove", role: .destructive) {
+                        link.removeDisconnectedDevice(id: device.id)
+                    }
+                }
+            } else {
+                Button("Disconnect", role: .destructive) {
+                    link.disconnectDevice(id: device.id)
+                }
+            }
+        }
+    }
+
+    private func deviceIcon(_ platform: String) -> String {
+        switch platform {
+        case "ipad": "ipad"
+        case "iphone": "iphone"
+        case "macos": "laptopcomputer"
+        default: "desktopcomputer"
+        }
+    }
+
+    private func macDeviceSubtitle(_ device: DesktopAssistantLink.LinkedDevice) -> String {
+        if device.isDisconnected {
+            return "Disconnected"
+        }
+        let isActive = link.activeDeviceIDs.contains(device.id)
+        if isActive {
+            if let route = device.route {
+                return "Connected · \(route.rawValue)"
+            }
+            return "Connected"
+        }
+        if let seen = device.lastSeenAt {
+            let formatted = seen.formatted(.relative(presentation: .named))
+            if let route = device.route {
+                return "\(route.rawValue) · \(formatted)"
+            }
+            return formatted
+        }
+        return device.source == .account ? "Ready via Banana account" : "Paired"
+    }
+    #endif
 
     private func update(_ operation: () throws -> Void) {
         error = nil
@@ -246,6 +336,13 @@ struct DesktopLinkSettings: View {
     }
 
     #if os(iOS)
+    private var hostStatusValue: String {
+        if let route = checkResult?.route ?? link.lastConnectedRoute {
+            return route.rawValue
+        }
+        return link.targetHost?.source == .account ? "Linked via account" : "Paired"
+    }
+
     private func pairMac(_ pairing: DesktopPeerLink.PairingQR) {
         run {
             let route = try await link.pair(pairing)

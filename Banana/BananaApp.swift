@@ -749,7 +749,7 @@ struct BananaApp: App {
             #endif
             #if os(macOS) && BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             .task {
-                if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+                DesktopAssistantLink.shared.start()
             }
             #endif
             .spaceSyncQuestions()

@@ -82,6 +82,9 @@ enum SyncAdapters {
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MacWhatsAppRelayHost.shared.clearAllLocalData()
         #endif
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        DesktopAssistantLink.shared.clearSyncedPeerDataForAccountChange()
+        #endif
         #if BANANA_MODULE_WORKOUTS
         stores.health.clearForAccountChange()
         stores.removalInbox.clearForAccountChange()

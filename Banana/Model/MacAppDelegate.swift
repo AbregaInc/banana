@@ -24,7 +24,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         #endif
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         MainActor.assumeIsolated {
-            if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+            DesktopAssistantLink.shared.start()
         }
         #endif
         #if BANANA_DIRECT

@@ -49,6 +49,7 @@ extension SyncAdapters {
             WhereaboutsAdapter.adapter(WhereaboutsStore.shared),
             AssistantConversationAdapter.adapter(assistantSyncSource),
             MessagingSyncAdapter.adapter(messagingSyncSource),
+            DesktopPeerSyncAdapter.adapter(desktopPeerSyncSource),
         ]
         #if BANANA_MODULE_PODCASTS && BANANA_MODULE_NOTES
         assert(Set(adapters.flatMap(\.types)) == Set(EverythingElseTypes.all), "EverythingElseTypes is out of date")
@@ -100,6 +101,26 @@ extension SyncAdapters {
     }
 
     private static let emptyMessagingSyncSource = EmptyMessagingRelaySyncSource()
+    #endif
+
+    private static var desktopPeerSyncSource: DesktopPeerSyncSource {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        DesktopAssistantLink.shared
+        #else
+        emptyDesktopPeerSyncSource
+        #endif
+    }
+
+    #if !(BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT)
+    @MainActor
+    private final class EmptyDesktopPeerSyncSource: DesktopPeerSyncSource {
+        func syncSnapshotDesktopPeers() -> [String: DesktopPeerRecord] { [:] }
+        func adoptSyncedDesktopPeers(_ incoming: [(id: String, record: DesktopPeerRecord)]) -> [String: SyncApplied] { [:] }
+        func removeSyncedDesktopPeers(_ ids: [String]) {}
+        func noteMissingDesktopPeerSyncKey() {}
+    }
+
+    private static let emptyDesktopPeerSyncSource = EmptyDesktopPeerSyncSource()
     #endif
 
     static func prepareEverythingElse() async {

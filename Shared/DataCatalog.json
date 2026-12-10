@@ -6,6 +6,7 @@
     { "type": "core.modules",             "tier": "T1", "merge": "field",  "writers": "any", "seed": "default" },
     { "type": "core.hubStatus",           "tier": "T1", "merge": "whole",  "writers": "hub", "seed": "edited" },
     { "type": "core.hubRequest",          "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited" },
+    { "type": "core.desktopPeer",         "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
     { "type": "core.guestPick",           "tier": "T1", "merge": "field",  "writers": "any", "seed": "default" },
     { "type": "core.smartSettings",       "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited" },
     { "type": "core.wakePlan",            "tier": "T2", "merge": "whole",  "writers": "hub", "seed": "edited" },

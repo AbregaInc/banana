@@ -108,6 +108,22 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             }
             .store(in: &cancellables)
 
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        NotificationCenter.default.publisher(for: DesktopAssistantLink.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                if DesktopAssistantLink.shared.isPaired {
+                    Task { [weak self] in
+                        await self?.ensureSyncKeyAndRefresh()
+                    }
+                } else {
+                    self.macReachable = false
+                }
+            }
+            .store(in: &cancellables)
+        #endif
+
         Task { [weak self] in
             await self?.ensureSyncKeyAndRefresh()
         }

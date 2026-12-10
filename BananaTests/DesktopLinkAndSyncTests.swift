@@ -202,4 +202,327 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(try DesktopCloudRelay.openChunk(frame: chunkFrame, id: requestID, challenge: challenge, pairing: pairing), chunk)
         XCTAssertThrowsError(try DesktopCloudRelay.open(DesktopPeerLink.Response.self, frame: chunkFrame, id: requestID, challenge: challenge, pairing: pairing, response: true))
     }
+
+    func testDesktopPeerCryptoPerDeviceNoiseIKRevocationAndChunks() throws {
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
+        let ipadKey = Curve25519.KeyAgreement.PrivateKey()
+
+        let macIdentity = DesktopDeviceIdentity(privateKey: macKey, deviceId: "mac-01")
+        let phoneIdentity = DesktopDeviceIdentity(privateKey: phoneKey, deviceId: "phone-01")
+        let ipadIdentity = DesktopDeviceIdentity(privateKey: ipadKey, deviceId: "ipad-01")
+
+        let challenge = DesktopCloudRelay.nonce()
+        let requestID = DesktopCloudRelay.nonce()
+        let request = DesktopPeerLink.Request("assistant.model.v1", payload: "{\"ping\":true}")
+
+        let (phonePayload, phoneSession) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: requestID,
+            challenge: challenge,
+            clientPrivateKey: phoneIdentity.privateKey,
+            hostPublicKey: macIdentity.publicKey
+        )
+
+        let revokedSet: Set<Data> = [ipadIdentity.publicKeyData]
+        let authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization = { pub in
+            if revokedSet.contains(pub) { return .revoked }
+            if pub == phoneIdentity.publicKeyData { return .allowed }
+            return .unknown
+        }
+
+        let openedPhone = try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: phonePayload,
+            requestID: requestID,
+            challenge: challenge,
+            hostPrivateKey: macIdentity.privateKey,
+            authorize: authorize
+        )
+        XCTAssertEqual(openedPhone.authorization, .allowed)
+        XCTAssertEqual(openedPhone.clientPublicKey, phoneIdentity.publicKeyData)
+        XCTAssertEqual(openedPhone.value.operation, "assistant.model.v1")
+
+        let chunk0 = try DesktopPeerCrypto.sealChunk(
+            DesktopPeerLink.Response(payload: "Hello", error: nil, kind: "delta"),
+            sequence: 0,
+            session: openedPhone.session
+        )
+        let chunk1 = try DesktopPeerCrypto.sealChunk(
+            DesktopPeerLink.Response(payload: " world", error: nil, kind: "delta"),
+            sequence: 1,
+            session: openedPhone.session
+        )
+        XCTAssertEqual(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: chunk0, expectedSequence: 0, session: phoneSession).payload,
+            "Hello"
+        )
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: chunk0, expectedSequence: 1, session: phoneSession)
+        ) { error in
+            XCTAssertEqual(error as? DesktopPeerCrypto.Failure, .outOfOrderChunk)
+        }
+        XCTAssertEqual(
+            try DesktopPeerCrypto.openChunk(DesktopPeerLink.Response.self, payload: chunk1, expectedSequence: 1, session: phoneSession).payload,
+            " world"
+        )
+
+        let finalPayload = try DesktopPeerCrypto.sealResponse(
+            DesktopPeerLink.Response(payload: "done", error: nil, kind: "final"),
+            session: openedPhone.session
+        )
+        XCTAssertEqual(
+            try DesktopPeerCrypto.openResponse(DesktopPeerLink.Response.self, payload: finalPayload, session: phoneSession).payload,
+            "done"
+        )
+
+        let ipadReqID = DesktopCloudRelay.nonce()
+        let (ipadPayload, _) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: ipadReqID,
+            challenge: challenge,
+            clientPrivateKey: ipadIdentity.privateKey,
+            hostPublicKey: macIdentity.publicKey
+        )
+        let openedIPad = try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: ipadPayload,
+            requestID: ipadReqID,
+            challenge: challenge,
+            hostPrivateKey: macIdentity.privateKey,
+            authorize: authorize
+        )
+        XCTAssertEqual(openedIPad.authorization, .revoked)
+        XCTAssertEqual(openedIPad.clientPublicKey, ipadIdentity.publicKeyData)
+
+        var tampered = phonePayload
+        tampered[tampered.count - 1] ^= 0xff
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: tampered,
+                requestID: requestID,
+                challenge: challenge,
+                hostPrivateKey: macIdentity.privateKey,
+                authorize: authorize
+            )
+        )
+        XCTAssertThrowsError(
+            try DesktopPeerCrypto.openRequest(
+                DesktopPeerLink.Request.self,
+                payload: phonePayload,
+                requestID: requestID,
+                challenge: DesktopCloudRelay.nonce(),
+                hostPrivateKey: macIdentity.privateKey,
+                authorize: authorize
+            )
+        )
+
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+        let token = DesktopPeerCrypto.enrollmentToken(bootstrapSecret: secret, clientPublicKey: phoneIdentity.publicKeyData, deviceId: phoneIdentity.deviceId)
+        XCTAssertTrue(DesktopPeerCrypto.verifyEnrollmentToken(token, bootstrapSecret: secret, clientPublicKey: phoneIdentity.publicKeyData, deviceId: phoneIdentity.deviceId))
+        XCTAssertFalse(DesktopPeerCrypto.verifyEnrollmentToken(token, bootstrapSecret: secret, clientPublicKey: ipadIdentity.publicKeyData, deviceId: phoneIdentity.deviceId))
+        XCTAssertFalse(DesktopPeerCrypto.verifyEnrollmentToken(token, bootstrapSecret: secret, clientPublicKey: phoneIdentity.publicKeyData, deviceId: ipadIdentity.deviceId))
+    }
+
+    func testPairingQRv3AndCloudRelayV2Framing() throws {
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
+        let secret = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+
+        let qrWithTS = try XCTUnwrap(DesktopPeerLink.PairingQR(
+            hostPublicKey: macKey.publicKey.rawRepresentation,
+            bootstrapSecret: secret,
+            tailscaleAddress: "100.64.0.12"
+        ))
+        let parsedWithTS = try XCTUnwrap(DesktopPeerLink.PairingQR(payload: qrWithTS.payload))
+        XCTAssertEqual(parsedWithTS, qrWithTS)
+        XCTAssertEqual(parsedWithTS.tailscaleAddress, "100.64.0.12")
+
+        let qrNoTS = try XCTUnwrap(DesktopPeerLink.PairingQR(
+            hostPublicKey: macKey.publicKey.rawRepresentation,
+            bootstrapSecret: secret,
+            tailscaleAddress: nil
+        ))
+        let parsedManual = try XCTUnwrap(DesktopPeerLink.PairingQR(manualCode: qrNoTS.manualCode))
+        XCTAssertEqual(parsedManual, qrNoTS)
+        XCTAssertNil(parsedManual.tailscaleAddress)
+
+        let id = DesktopCloudRelay.nonce()
+        let challenge = DesktopCloudRelay.nonce()
+        let req = DesktopPeerLink.Request("desktop.hello.v1", payload: "hello")
+        let (reqFrame, clientSession) = try DesktopCloudRelay.sealRequestV2(
+            req,
+            id: id,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey
+        )
+        XCTAssertGreaterThanOrEqual(reqFrame.count, 60)
+        XCTAssertNotEqual(reqFrame.first, DesktopPeerCrypto.chunkPrefixByte)
+
+        let opened = try DesktopCloudRelay.openRequestV2(
+            frame: reqFrame,
+            id: id,
+            challenge: challenge,
+            hostPrivateKey: macKey
+        ) { pub in
+            pub == phoneKey.publicKey.rawRepresentation ? .allowed : .unknown
+        }
+        XCTAssertEqual(opened.authorization, .allowed)
+        XCTAssertEqual(opened.value.operation, "desktop.hello.v1")
+
+        let chunkFrame = try DesktopCloudRelay.sealChunkV2(
+            DesktopPeerLink.Response(payload: "chunk", error: nil, kind: "delta"),
+            id: id,
+            sequence: 0,
+            session: opened.session
+        )
+        XCTAssertGreaterThanOrEqual(chunkFrame.count, 61)
+        XCTAssertEqual(chunkFrame.first, DesktopPeerCrypto.chunkPrefixByte)
+        XCTAssertEqual(
+            try DesktopCloudRelay.openChunkV2(frame: chunkFrame, id: id, expectedSequence: 0, session: clientSession).payload,
+            "chunk"
+        )
+
+        let respFrame = try DesktopCloudRelay.sealResponseV2(
+            DesktopPeerLink.Response(payload: "ready", error: nil),
+            id: id,
+            session: opened.session
+        )
+        XCTAssertGreaterThanOrEqual(respFrame.count, 60)
+        XCTAssertEqual(
+            try DesktopCloudRelay.openResponseV2(frame: respFrame, id: id, session: clientSession).payload,
+            "ready"
+        )
+    }
+
+    func testDesktopPeerSyncAdapterEndToEndAndRevocation() async throws {
+        let catalog = try makeCatalog()
+        let entry = try XCTUnwrap(catalog[DesktopPeerSyncAdapter.type])
+        XCTAssertEqual(entry.tier, .t1)
+        XCTAssertEqual(entry.merge, .whole)
+        XCTAssertEqual(entry.writers, .any)
+        XCTAssertEqual(entry.seed, .edited)
+        XCTAssertTrue(EverythingElseTypes.all.contains(DesktopPeerSyncAdapter.type))
+        XCTAssertTrue(LegacyInventory.withoutLegacy.contains(DesktopPeerSyncAdapter.type))
+
+        final class FakePeerSource: DesktopPeerSyncSource {
+            var records: [String: DesktopPeerRecord] = [:]
+            var missingKeyNoted = false
+            var removed: [String] = []
+
+            func syncSnapshotDesktopPeers() -> [String: DesktopPeerRecord] { records }
+            func adoptSyncedDesktopPeers(_ incoming: [(id: String, record: DesktopPeerRecord)]) -> [String: SyncApplied] {
+                var result: [String: SyncApplied] = [:]
+                for (id, record) in incoming {
+                    records[id] = record
+                    result[id] = .taken
+                }
+                return result
+            }
+            func removeSyncedDesktopPeers(_ ids: [String]) {
+                removed.append(contentsOf: ids)
+                for id in ids { records.removeValue(forKey: id) }
+            }
+            func noteMissingDesktopPeerSyncKey() { missingKeyNoted = true }
+        }
+
+        let server = MemorySyncServer(catalog: catalog)
+        server.hubDevices = ["phone-01"]
+
+        let sharedKey = SymmetricKey(size: .bits256)
+        let macCrypto = DesktopPeerSyncCrypto(key: sharedKey)
+        let ipadCrypto = DesktopPeerSyncCrypto(keys: [])
+
+        let macPub = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let phonePub = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+        let ipadPub = Curve25519.KeyAgreement.PrivateKey().publicKey.rawRepresentation.base64EncodedString()
+
+        let macRecord = DesktopPeerRecord(
+            deviceId: "mac-01",
+            name: "Noor's Mac",
+            platform: "macos",
+            role: .host,
+            publicKey: macPub,
+            serviceName: DesktopDeviceIdentity.serviceName(for: Data(base64Encoded: macPub)!),
+            tailscaleAddress: "100.64.0.10",
+            hostingEnabled: true,
+            revokedDeviceIDs: [],
+            revokedPublicKeys: [],
+            updatedAtMS: 1_760_200_000_000
+        )
+        let macID = DesktopPeerSyncAdapter.recordID(for: "mac-01")
+        let macSource = FakePeerSource()
+        macSource.records[macID] = macRecord
+
+        var macConfig = SpaceSync.Configuration(device: "mac-01", isHub: false, catalog: catalog)
+        macConfig.debounce = .seconds(3_600)
+        let macEngine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "mac-01"), config: macConfig)
+        await macEngine.registerAdapter(DesktopPeerSyncAdapter.adapter(macSource, crypto: macCrypto))
+        await macEngine.setHubPresence(.seeded([DesktopPeerSyncAdapter.type]))
+        await macEngine.seed(types: [DesktopPeerSyncAdapter.type])
+        await macEngine.syncNow(reason: "mac-host-publish")
+
+        let serverHost = try XCTUnwrap(server.record(DesktopPeerSyncAdapter.type, macID))
+        XCTAssertEqual(serverHost.fields.keys.sorted(), ["v"])
+        let encodedServerHost = String(decoding: try JSONEncoder().encode(serverHost.fields), as: UTF8.self)
+        XCTAssertFalse(encodedServerHost.contains("Noor's Mac"))
+        XCTAssertFalse(encodedServerHost.contains("100.64.0.10"))
+        XCTAssertFalse(encodedServerHost.contains(macPub))
+
+        let ipadSource = FakePeerSource()
+        var ipadConfig = SpaceSync.Configuration(device: "ipad-01", isHub: false, catalog: catalog)
+        ipadConfig.debounce = .seconds(3_600)
+        let ipadEngine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "ipad-01"), config: ipadConfig)
+        await ipadEngine.registerAdapter(DesktopPeerSyncAdapter.adapter(ipadSource, crypto: ipadCrypto))
+        await ipadEngine.setHubPresence(.seeded([DesktopPeerSyncAdapter.type]))
+        await ipadEngine.seed(types: [DesktopPeerSyncAdapter.type])
+        await ipadEngine.syncNow(reason: "ipad-before-key")
+        XCTAssertTrue(ipadSource.missingKeyNoted)
+        XCTAssertNil(ipadSource.records[macID])
+
+        ipadCrypto.registerTestKey(sharedKey)
+        await ipadEngine.replay(types: [DesktopPeerSyncAdapter.type])
+        XCTAssertEqual(ipadSource.records[macID], macRecord)
+
+        let phoneRecord = DesktopPeerRecord(
+            deviceId: "phone-01",
+            name: "Noor's iPhone",
+            platform: "iphone",
+            role: .client,
+            publicKey: phonePub,
+            serviceName: nil,
+            tailscaleAddress: nil,
+            hostingEnabled: nil,
+            revokedDeviceIDs: nil,
+            revokedPublicKeys: nil,
+            updatedAtMS: 1_760_200_005_000
+        )
+        let phoneID = DesktopPeerSyncAdapter.recordID(for: "phone-01")
+        let phoneSource = FakePeerSource()
+        phoneSource.records[phoneID] = phoneRecord
+        var phoneConfig = SpaceSync.Configuration(device: "phone-01", isHub: true, catalog: catalog)
+        phoneConfig.debounce = .seconds(3_600)
+        let phoneEngine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone-01"), config: phoneConfig)
+        await phoneEngine.registerAdapter(DesktopPeerSyncAdapter.adapter(phoneSource, crypto: DesktopPeerSyncCrypto(key: sharedKey)))
+        await phoneEngine.setHubPresence(.seeded([DesktopPeerSyncAdapter.type]))
+        await phoneEngine.seed(types: [DesktopPeerSyncAdapter.type])
+        await phoneEngine.syncNow(reason: "phone-publish")
+
+        await macEngine.syncNow(reason: "mac-sees-phone")
+        XCTAssertEqual(macSource.records[phoneID], phoneRecord)
+
+        var updatedMac = macRecord
+        updatedMac.revokedDeviceIDs = ["ipad-01"]
+        updatedMac.revokedPublicKeys = [ipadPub]
+        updatedMac.updatedAtMS = 1_760_200_010_000
+        macSource.records[macID] = updatedMac
+        macEngine.changed(type: DesktopPeerSyncAdapter.type, ids: [macID])
+        await macEngine.syncNow(reason: "mac-revokes-ipad")
+
+        await ipadEngine.syncNow(reason: "ipad-receives-revocation")
+        XCTAssertEqual(ipadSource.records[macID]?.revokedDeviceIDs, ["ipad-01"])
+        XCTAssertEqual(ipadSource.records[macID]?.revokedPublicKeys, [ipadPub])
+    }
 }

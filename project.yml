@@ -819,6 +819,7 @@ targets:
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
+      - path: Banana/Model/Sync/Adapters/DesktopPeerSync.swift
       - path: Banana/Model/NotificationRoute.swift
       - path: Banana/Model/PlanOpenRequests.swift
       - path: Banana/Model/VoiceNote.swift

@@ -25,7 +25,7 @@ const RULES = [
   { match: /^core\.guestPick$/, needs: ["Contacts"], why: "names typed and the other person's address chosen" },
   { match: /^core\.smartSettings$/, needs: ["PreciseLocation", "OtherDataTypes"], why: "settings, with saved places' coordinates" },
   { match: /^core\.wakePlan$/, needs: ["Health", "OtherUserContent"], why: "the wake and bed times worked out on the phone, from sleep and recovery" },
-  { match: /^core\.(appSettings|modules|hubStatus|hubRequest)$/, needs: ["OtherDataTypes"], why: "settings and device status" },
+  { match: /^core\.(appSettings|modules|hubStatus|hubRequest|desktopPeer)$/, needs: ["OtherDataTypes"], why: "settings and device status" },
 ];
 
 const CONNECT_NAMES = {

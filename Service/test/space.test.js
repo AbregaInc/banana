@@ -805,3 +805,31 @@ test("messaging relay whole records accept macos and iphone writers under v, rej
   assert.equal(space.list(p, "messaging.thread").length, 0);
   assert.equal(space.list(p, "messaging.action").length, 0);
 });
+
+test("desktop peer whole records accept macos and iphone writers under v, reject plain keys, and tombstone cleanly", () => {
+  const p = port();
+  const hostClock = clock(NOW, 0, "mac-01");
+  const clientClock = clock(NOW + 1, 0, "phone-01");
+  const first = syncAs(p, [
+    { type: "core.desktopPeer", id: "peer:mac-01", set: { v: { v: 1, kid: "k1", sealed: "c1", updatedAt: NOW } }, clocks: { v: hostClock } },
+  ], { platform: "macos", device: "mac-01" });
+  assert.deepEqual(first.answer.rejected, []);
+
+  const bad = syncAs(p, [
+    { type: "core.desktopPeer", id: "peer:bad", set: { plain: "leak" }, clocks: { plain: hostClock } },
+  ], { platform: "macos", device: "mac-01" });
+  assert.equal(bad.answer.rejected[0].reason, "bad");
+
+  const second = syncAs(p, [
+    { type: "core.desktopPeer", id: "peer:phone-01", set: { v: { v: 1, kid: "k1", sealed: "c2", updatedAt: NOW + 1 } }, clocks: { v: clientClock } },
+  ], { platform: "iphone", device: "phone-01", since: 0 });
+  assert.deepEqual(second.answer.rejected, []);
+  assert.equal(second.answer.changes.length, 2);
+
+  const purge = syncAs(p, [
+    { type: "core.desktopPeer", id: "peer:mac-01", set: {}, clocks: {}, delete: clock(NOW + 2, 0, "mac-01") },
+    { type: "core.desktopPeer", id: "peer:phone-01", set: {}, clocks: {}, delete: clock(NOW + 2, 1, "phone-01") },
+  ], { platform: "macos", device: "mac-01", now: NOW + 2 });
+  assert.deepEqual(purge.answer.rejected, []);
+  assert.equal(space.list(p, "core.desktopPeer").length, 0);
+});

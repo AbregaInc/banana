@@ -394,6 +394,9 @@ struct RootView: View {
                 Telemetry.shared.setup = { await TelemetryState.signals() }
                 Telemetry.shared.session = { BananaAccount.shared.authorization }
                 BananaAccount.shared.start()
+                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                DesktopAssistantLink.shared.start()
+                #endif
                 Telemetry.shared.cameForward()
                 DiagnosticReports.shared.send()
                 ProblemReporter.shared.flush()
