@@ -154,6 +154,10 @@ extension MailSession {
 
     func discardComposer() {
         guard let composer else { return }
+        let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
+        if let event = composer.consumeVoiceDraftDiscarded(nowMillis: nowMillis) {
+            recordVoiceFeedback(event)
+        }
         let hadContent = composer.hasContent
         if hadContent { composer.flush() }
         let id = composer.discardNow()
@@ -212,6 +216,10 @@ extension MailSession {
         }
         let host = composer.host
         guard let draft = composer.handOver() else { return }
+        let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
+        if let event = composer.consumeVoiceDraftSent(finalBody: MailPlainText.string(draft.body), nowMillis: nowMillis) {
+            recordVoiceFeedback(event)
+        }
         navigation.setComposer(nil)
         source.save(draft)
         if keptNewDraft == draft.id { keptNewDraft = nil }

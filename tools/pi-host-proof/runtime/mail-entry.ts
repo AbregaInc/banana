@@ -160,10 +160,25 @@ export async function runMailReply(
     const root = await harness.root(context, { agent: { model: { provider: model.provider, modelId: model.id }, thinkingLevel, instructions } });
     const isPickerReply = mode !== 'new' && request.picker !== false;
     const rawTask = request.task?.trim() ?? '';
-    const isBarePickerTask = isPickerReply && (!rawTask || rawTask === 'Write my reply.');
-    const promptText = isBarePickerTask
-      ? 'Decide how to handle this email: call ask_owner if an owner decision, choice, or missing fact is needed; call no_reply_needed if automated, closing, or already answered; or call submit_reply only if all needed facts are already clear.'
-      : rawTask || (mode === 'new' ? 'Write this email.' : 'Write my reply.');
+    const pickerLead =
+      'Decide how to handle this email: call ask_owner if an owner decision, choice, off-thread fix or action, or missing fact is needed; call no_reply_needed if automated, closing, or already answered; or call submit_reply only if all needed facts are already clear.';
+    const bareReplyPattern =
+      /^(?:please\s+)?(?:draft|write|compose|prepare|suggest)?\s*(?:a |an |my |the )?(?:reply|respond|response|answer)(?:\s+(?:to|for)\s+(?:(?:this|the|my)\s+)?(?:selected\s+)?(?:message|email|thread|sender|them|this))?[.!?\s]*$/i;
+    const firstNewline = rawTask.search(/\r?\n/);
+    const firstLine = (firstNewline === -1 ? rawTask : rawTask.slice(0, firstNewline)).trim();
+    const restLines = firstNewline === -1 ? '' : rawTask.slice(firstNewline).trimStart();
+    let promptText: string;
+    if (isPickerReply && !rawTask) {
+      promptText = pickerLead;
+    } else if (
+      isPickerReply &&
+      bareReplyPattern.test(firstLine) &&
+      (!restLines || /^(?:Owner voice|Reply style|Style adjustment|Use the owner|Keep the)/i.test(restLines))
+    ) {
+      promptText = restLines ? `${pickerLead}\n\n${restLines}` : pickerLead;
+    } else {
+      promptText = rawTask || (mode === 'new' ? 'Write this email.' : 'Write my reply.');
+    }
     const dataLabel = mode === 'new' ? 'Reference data (data):' : 'Selected email (data):';
     const submission = await root.submit(
       {

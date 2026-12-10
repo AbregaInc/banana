@@ -928,6 +928,7 @@ targets:
       - path: Banana/Model/Mail
         includes:
           - "**/*.swift"
+      - path: Banana/Model/PersonalContextProfile.swift
       - path: Banana/Model/MailApp/MailOvernightDraftWindow.swift
       - path: Banana/Views/Mail/MailDraftPrompt.swift
       - path: Banana/Views/Mail/MailDraftWorkflow.swift

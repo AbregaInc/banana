@@ -353,6 +353,25 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         return evidence
     }
 
+    func voiceProfile(for conversation: MailConversationID, recipients: [String]) async throws -> MailVoiceProfile? {
+        try checkComposerEvidenceAccess(for: conversation)
+        let ownerDomains = Set(accounts.flatMap { account in
+            ([account.id] + account.identities.map(\.address)).compactMap { address -> String? in
+                guard let at = address.lastIndex(of: "@") else { return nil }
+                let host = address[address.index(after: at)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return host.isEmpty ? nil : host
+            }
+        })
+        let profile = try await MailVoiceReader(stores: stores).profile(
+            account: conversation.account.lowercased(),
+            recipients: recipients,
+            ownerDomains: ownerDomains,
+            nowMillis: Int64(Date().timeIntervalSince1970 * 1000)
+        )
+        try checkComposerEvidenceAccess(for: conversation)
+        return profile
+    }
+
     private static let extractableAttachmentMimes: Set<String> = [
         "application/pdf", "text/plain", "text/csv", "text/markdown",
     ]
