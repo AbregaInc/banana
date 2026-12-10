@@ -56,7 +56,8 @@ struct MailComposerView: View {
             if let request { focused = request.field }
         }
         .task(id: model.focusRequest) { await chaseCaret() }
-        .onChange(of: focused) { _, field in
+        .onChange(of: focused) { previous, field in
+            model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
         .accessibilityElement(children: .contain)

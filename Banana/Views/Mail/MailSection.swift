@@ -354,6 +354,7 @@ private struct MailScreen: View {
     #endif
 
     @State private var detailsSheet: MailReaderModel?
+    @State private var composerHost: MailConversationID?
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
@@ -437,6 +438,11 @@ private struct MailScreen: View {
                     detailsSheet = navigation.reader ?? session.pane.reader
                 }
             }
+            .background {
+                if let composer = navigation.composer {
+                    MailComposerHostObserver(composer: composer, host: $composerHost)
+                }
+            }
             .sheet(isPresented: sheetBinding(for: arrangement)) {
                 if let composer = navigation.composer {
                     MailComposerSheet(session: session, model: composer)
@@ -511,6 +517,7 @@ private struct MailScreen: View {
     #endif
 
     private func sheetBinding(for arrangement: MailArrangement) -> Binding<Bool> {
+        let _ = composerHost
         let needsSheet: Bool
         if bottomBarShell || wideShell {
             needsSheet = false
@@ -522,6 +529,16 @@ private struct MailScreen: View {
         return Binding(get: { needsSheet }, set: { shown in
             if !shown { session.closeComposer() }
         })
+    }
+}
+
+private struct MailComposerHostObserver: View {
+    @ObservedObject var composer: MailComposerModel
+    @Binding var host: MailConversationID?
+
+    var body: some View {
+        Color.clear
+            .onChange(of: composer.host, initial: true) { _, value in host = value }
     }
 }
 

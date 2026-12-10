@@ -16,50 +16,48 @@ struct MailReadingPane: View {
                                hasConversation: pane.reader != nil || pane.whatsAppID != nil)
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
-            if let composer = navigation.composer, composer.host == nil, !bottomBarShell, !wideShell {
-                ScrollView {
-                    MailComposerView(session: session, model: composer, frame: .card)
-                        .id(ObjectIdentifier(composer))
-                        .frame(maxWidth: DS.Mail.readingMeasure, alignment: .leading)
-                        .padding(DS.Space.l)
-                        .frame(maxWidth: .infinity)
-                }
-            } else if let composer = boxComposer, navigation.dock?.mode == .full {
-                box(composer)
+            if let composer = navigation.composer {
+                MailReadingPaneWithComposer(session: session, pane: pane, navigation: navigation, composer: composer)
             } else {
-                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                if let whatsAppID = pane.whatsAppID {
-                    MailWhatsAppPaneReader(session: session, id: whatsAppID)
-                        .id(whatsAppID)
-                } else if let reader = pane.reader {
-                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
-                                            titleMenu: bottomBarShell)
-                        .id(reader.id)
-                } else {
-                    MailPaneEmpty()
-                }
-                #else
-                if let reader = pane.reader {
-                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
-                                            titleMenu: bottomBarShell)
-                        .id(reader.id)
-                } else {
-                    MailPaneEmpty()
-                }
-                #endif
-                if let composer = boxComposer { box(composer) }
+                MailReadingPaneReaderContent(session: session, pane: pane, navigation: navigation)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.pane)
     }
+}
 
-    private var boxComposer: MailComposerModel? {
-        guard wideShell, navigation.reader == nil, let composer = navigation.composer else { return nil }
-        return composer.host == nil || composer.host == pane.reader?.id ? composer : nil
+private struct MailReadingPaneWithComposer: View {
+    let session: MailSession
+    @ObservedObject var pane: MailPaneModel
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject var composer: MailComposerModel
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.wideShell) private var wideShell
+
+    var body: some View {
+        if composer.host == nil, !bottomBarShell, !wideShell {
+            ScrollView {
+                MailComposerView(session: session, model: composer, frame: .card)
+                    .id(ObjectIdentifier(composer))
+                    .frame(maxWidth: DS.Mail.readingMeasure, alignment: .leading)
+                    .padding(DS.Space.l)
+                    .frame(maxWidth: .infinity)
+            }
+        } else if isBoxShown, navigation.dock?.mode == .full {
+            box
+        } else {
+            MailReadingPaneReaderContent(session: session, pane: pane, navigation: navigation)
+            if isBoxShown { box }
+        }
     }
 
-    @ViewBuilder private func box(_ composer: MailComposerModel) -> some View {
+    private var isBoxShown: Bool {
+        guard wideShell, navigation.reader == nil else { return false }
+        return composer.host == nil || composer.host == pane.reader?.id
+    }
+
+    @ViewBuilder private var box: some View {
         Group {
             if navigation.dock?.isFolded == true {
                 MailComposerFoldedField(session: session, model: composer)
@@ -71,6 +69,36 @@ struct MailReadingPane: View {
         .id(ObjectIdentifier(composer))
         .padding(.horizontal, DS.Space.m)
         .padding(.bottom, DS.Space.m)
+    }
+}
+
+private struct MailReadingPaneReaderContent: View {
+    let session: MailSession
+    @ObservedObject var pane: MailPaneModel
+    @ObservedObject var navigation: MailNavigation
+    @Environment(\.bottomBarShell) private var bottomBarShell
+
+    var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if let whatsAppID = pane.whatsAppID {
+            MailWhatsAppPaneReader(session: session, id: whatsAppID)
+                .id(whatsAppID)
+        } else if let reader = pane.reader {
+            MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
+                                    titleMenu: bottomBarShell)
+                .id(reader.id)
+        } else {
+            MailPaneEmpty()
+        }
+        #else
+        if let reader = pane.reader {
+            MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
+                                    titleMenu: bottomBarShell)
+                .id(reader.id)
+        } else {
+            MailPaneEmpty()
+        }
+        #endif
     }
 }
 

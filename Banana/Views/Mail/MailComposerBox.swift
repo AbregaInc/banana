@@ -138,7 +138,8 @@ struct MailComposerBox: View {
         .onChange(of: hasComposerFocus, initial: true) { _, active in
             model.hasFocus = active
         }
-        .onChange(of: focused) { _, field in
+        .onChange(of: focused) { previous, field in
+            model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
         .onDisappear {

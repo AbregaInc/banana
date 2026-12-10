@@ -20,18 +20,9 @@ struct MailConversationScreen: View {
         VStack(spacing: 0) {
             MailConversationHeader(session: session, open: reader.id)
             if !bottomBarShell && !wideShell { MailDivider(axis: .horizontal) }
-            if wideShell, let composer = navigation.composer, composer.answers == reader.id {
-                if navigation.dock?.mode != .full { conversation }
-                Group {
-                    if navigation.dock?.isFolded == true {
-                        MailComposerFoldedField(session: session, model: composer)
-                    } else {
-                        MailComposerBox(session: session, model: composer, navigation: navigation)
-                    }
-                }
-                .id(ObjectIdentifier(composer))
-                .padding(.horizontal, DS.Space.m)
-                .padding(.bottom, DS.Space.m)
+            if wideShell, let composer = navigation.composer {
+                MailConversationWithComposer(session: session, reader: reader, navigation: navigation,
+                                             composer: composer, inlineComposer: inlineComposer)
             } else {
                 conversation
             }
@@ -49,6 +40,41 @@ struct MailConversationScreen: View {
             MailConversationPager(session: session, reader: reader, feed: session.feed,
                                   inlineComposer: inlineComposer)
         }
+        #else
+        MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+        #endif
+    }
+}
+
+private struct MailConversationWithComposer: View {
+    let session: MailSession
+    @ObservedObject var reader: MailReaderModel
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject var composer: MailComposerModel
+    let inlineComposer: Bool
+
+    var body: some View {
+        if composer.answers == reader.id {
+            if navigation.dock?.mode != .full { conversation }
+            Group {
+                if navigation.dock?.isFolded == true {
+                    MailComposerFoldedField(session: session, model: composer)
+                } else {
+                    MailComposerBox(session: session, model: composer, navigation: navigation)
+                }
+            }
+            .id(ObjectIdentifier(composer))
+            .padding(.horizontal, DS.Space.m)
+            .padding(.bottom, DS.Space.m)
+        } else {
+            conversation
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
+        #if os(iOS)
+        MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+            .id(reader.id)
         #else
         MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
         #endif
@@ -213,6 +239,12 @@ struct MailConversationContent: View {
                 showAnswered(proxy)
             }
             .onAppear { DispatchQueue.main.async { showAnswered(proxy) } }
+            .background {
+                if let composer = session.navigation.composer {
+                    MailConversationAnswerObserver(composer: composer, navigation: session.navigation,
+                                                   readerID: reader.id) { showAnswered(proxy) }
+                }
+            }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting, answering { movedWhileAnswering = true }
                 #if os(iOS)
@@ -311,6 +343,23 @@ struct MailConversationContent: View {
         withAnimation(.snappy(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .top)
         }
+    }
+}
+
+private struct MailConversationAnswerObserver: View {
+    @ObservedObject var composer: MailComposerModel
+    @ObservedObject var navigation: MailNavigation
+    let readerID: MailConversationID
+    let onChange: () -> Void
+
+    private var answering: Bool {
+        guard let dock = navigation.dock, !dock.isFolded else { return false }
+        return composer.answers == readerID
+    }
+
+    var body: some View {
+        Color.clear
+            .onChange(of: answering) { _, _ in onChange() }
     }
 }
 

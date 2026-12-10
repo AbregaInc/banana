@@ -91,11 +91,14 @@ final class MailDraftsPlaceTests: XCTestCase {
         await h.session.settle()
         XCTAssertEqual(h.session.openConversation, h.id("q3"), "it opens in its conversation")
         let composer = try XCTUnwrap(h.composer)
+        XCTAssertEqual(composer.host, h.id("q3"))
+        XCTAssertEqual(composer.replyStyle, .reply)
         await composer.waitForDraft()
         XCTAssertEqual(composer.host, h.id("q3"))
         XCTAssertEqual(composer.draftID, ids[1])
         XCTAssertEqual(composer.body, "Will look tonight.")
         XCTAssertEqual(composer.title, "Reply")
+        XCTAssertFalse(composer.to.isEmpty)
     }
 
     func testChoosingANewMessageDraftOpensTheComposerAlone() async throws {

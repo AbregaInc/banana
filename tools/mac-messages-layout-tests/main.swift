@@ -135,6 +135,7 @@ struct Fixture: View {
             }
         }
         try checkLayout()
+        try await checkScrollPinning()
         try checkCard()
         try checkPoll()
         try await checkMedia()
@@ -382,5 +383,227 @@ struct Fixture: View {
             }
             print("Viewport \(width) × \(height), list \(list.bounds.size), selected \(selected)")
         }
+    }
+
+    struct ScrollPinMetrics: Equatable {
+        let bottomGap: CGFloat
+        let topInsetOffset: CGFloat
+        let contentHeight: CGFloat
+    }
+
+    @MainActor final class ScrollPinModel: ObservableObject {
+        @Published var items: [WhatsAppInbox.ChatItem] = []
+        @Published var unconfirmed = true
+        @Published var earlierPage: String?
+        @Published var pinnedToLatest = true
+        @Published var atLatest = false
+        @Published var scrollToLatestTrigger = 0
+        @Published var prependAnchor: String?
+        @Published var lastMetrics = ScrollPinMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
+
+        func setMessages(_ messages: [WhatsAppText], names: WhatsAppNames) {
+            items = WhatsAppInbox.chatItems(messages, names: names)
+        }
+
+        func jumpToLatest() {
+            pinnedToLatest = true
+            prependAnchor = nil
+            earlierPage = nil
+            scrollToLatestTrigger += 1
+        }
+
+        func loadEarlier(_ page: String) {
+            prependAnchor = items.first?.id
+            pinnedToLatest = false
+            earlierPage = page
+        }
+    }
+
+    struct ScrollPinFixture: View {
+        private static let bottomAnchor = "__latest_anchor__"
+        @ObservedObject var model: ScrollPinModel
+        @State private var bottomPinAttempts = 0
+        @State private var lastSeenMetrics = ScrollPinMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
+
+        private func scrollToBottom(_ proxy: ScrollViewProxy) {
+            if model.earlierPage == nil {
+                proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+            } else if let latest = model.items.last?.id {
+                proxy.scrollTo(latest, anchor: .bottom)
+            }
+        }
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 0) {
+                            LazyVStack(alignment: .leading, spacing: 10) {
+                                ForEach(model.items) { item in
+                                    VStack(alignment: .leading, spacing: 10) {
+                                        if item.startsDay, let date = item.message.Timestamp {
+                                            Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                                                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                        }
+                                        MacMessageBubble(message: item.message,
+                                                         sender: item.message.FromMe ? "You" : "Noor Haddad",
+                                                         showsSender: false,
+                                                         showsTime: item.endsSenderRun,
+                                                         reactions: [:],
+                                                         canReact: false) { _ in }
+                                    }
+                                    .id(item.id)
+                                }
+                            }
+                            if model.earlierPage == nil {
+                                Color.clear.frame(height: 1).id(Self.bottomAnchor)
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .onScrollGeometryChange(for: ScrollPinMetrics.self) { geo in
+                        ScrollPinMetrics(
+                            bottomGap: max(0, geo.contentSize.height - geo.visibleRect.maxY),
+                            topInsetOffset: geo.contentOffset.y + geo.contentInsets.top,
+                            contentHeight: geo.contentSize.height
+                        )
+                    } action: { _, metrics in
+                        lastSeenMetrics = metrics
+                        model.lastMetrics = metrics
+                        let nearBottom = metrics.bottomGap <= 8
+                        model.atLatest = nearBottom
+                        if model.pinnedToLatest && model.earlierPage == nil {
+                            if nearBottom {
+                                bottomPinAttempts = 0
+                            } else if metrics.contentHeight > 0 && bottomPinAttempts < 6 {
+                                bottomPinAttempts += 1
+                                DispatchQueue.main.async {
+                                    guard model.pinnedToLatest && model.earlierPage == nil else { return }
+                                    scrollToBottom(proxy)
+                                }
+                            }
+                        }
+                    }
+                    .onChange(of: model.items.map(\.id)) { oldIDs, newIDs in
+                        if model.earlierPage == nil {
+                            if model.pinnedToLatest && !newIDs.isEmpty {
+                                bottomPinAttempts = 0
+                                scrollToBottom(proxy)
+                                DispatchQueue.main.async {
+                                    guard model.pinnedToLatest && model.earlierPage == nil else { return }
+                                    scrollToBottom(proxy)
+                                }
+                            }
+                        } else if let anchor = model.prependAnchor, oldIDs != newIDs, newIDs.contains(anchor) {
+                            model.prependAnchor = nil
+                            proxy.scrollTo(anchor, anchor: .top)
+                        }
+                    }
+                    .onChange(of: model.scrollToLatestTrigger) { _, _ in
+                        bottomPinAttempts = 0
+                        scrollToBottom(proxy)
+                        DispatchQueue.main.async {
+                            guard model.pinnedToLatest && model.earlierPage == nil else { return }
+                            scrollToBottom(proxy)
+                        }
+                    }
+                    .defaultScrollAnchor(.bottom)
+                    .defaultScrollAnchor(.top, for: .alignment)
+                }
+                Divider()
+                if model.unconfirmed {
+                    Text("Send unconfirmed. Check the conversation before sending again.")
+                    Button("I’ve checked the conversation") { model.unconfirmed = false }
+                }
+                TextField("Message via WhatsApp", text: .constant(""))
+                    .padding(10)
+            }
+        }
+    }
+
+    @MainActor static func checkScrollPinning() async throws {
+        let jid = "15550001111@s.whatsapp.net"
+        let base = Date(timeIntervalSince1970: 1_765_000_000)
+        let formatter = ISO8601DateFormatter()
+        let rows: [[String: Any]] = (0..<95).map { index in
+            let date = base.addingTimeInterval(Double(index) * 10_800)
+            let body = index.isMultiple(of: 5)
+                ? String(repeating: "Following up on item \(index) for the rollout. ", count: 3)
+                : "Update \(index) from the scheduling thread."
+            return [
+                "ChatJID": jid,
+                "SenderJID": index.isMultiple(of: 2) ? jid : "15550009999@s.whatsapp.net",
+                "MsgID": String(format: "msg-%03d", index),
+                "SenderName": index.isMultiple(of: 2) ? "Noor Haddad" : "You",
+                "FromMe": !index.isMultiple(of: 2),
+                "Text": body,
+                "DisplayText": body,
+                "Timestamp": formatter.string(from: date),
+                "MediaType": "",
+                "Revoked": false,
+                "DeletedForMe": false,
+            ]
+        }
+        let payload = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+        let all = try WhatsAppInbox.records(payload)
+        let names = WhatsAppNames()
+        let model = ScrollPinModel()
+        let host = NSHostingView(rootView: ScrollPinFixture(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.layoutIfNeeded()
+
+        func settle(_ duration: TimeInterval = 0.25) async throws {
+            let steps = max(1, Int((duration / 0.02).rounded()))
+            for _ in 0..<steps {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            host.layoutSubtreeIfNeeded()
+        }
+
+        try await settle(0.08)
+        let timeline39 = WhatsAppInbox.timeline(records: Array(all[50..<89].reversed()), cursor: "p1", in: jid, names: names)
+        model.setMessages(timeline39.messages, names: names)
+        precondition(model.items.count == 39)
+        try await settle(0.35)
+        precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
+                     "Initial 39 load gap \(model.lastMetrics.bottomGap)")
+
+        let timeline40 = WhatsAppInbox.timeline(records: Array(all[50..<90].reversed()), cursor: "p1", in: jid, names: names)
+        model.setMessages(timeline40.messages, names: names)
+        try await settle(0.2)
+        precondition(model.lastMetrics.bottomGap <= 2,
+                     "Append 1 gap \(model.lastMetrics.bottomGap)")
+
+        let timeline41 = WhatsAppInbox.timeline(records: Array(all[50..<91].reversed()), cursor: "p1", in: jid, names: names)
+        model.setMessages(timeline41.messages, names: names)
+        try await settle(0.2)
+        precondition(model.lastMetrics.bottomGap <= 2,
+                     "Append 2 gap \(model.lastMetrics.bottomGap)")
+
+        model.unconfirmed = false
+        model.jumpToLatest()
+        let timeline42 = WhatsAppInbox.timeline(records: Array(all[50..<92].reversed()), cursor: "p1", in: jid, names: names)
+        precondition(timeline42.messages.last?.id == "msg-091")
+        model.setMessages(timeline42.messages, names: names)
+        try await settle(0.25)
+        precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
+                     "Unconfirmed dismissal gap \(model.lastMetrics.bottomGap)")
+
+        model.loadEarlier("p1")
+        let timeline92 = WhatsAppInbox.timeline(records: Array(all[0..<92].reversed()), cursor: nil, in: jid, names: names)
+        model.setMessages(timeline92.messages, names: names)
+        try await settle(0.3)
+        precondition(model.lastMetrics.bottomGap > 500,
+                     "Prepending 50 earlier items jumped to bottom (gap \(model.lastMetrics.bottomGap))")
+
+        model.jumpToLatest()
+        model.setMessages(timeline42.messages, names: names)
+        try await settle(0.3)
+        precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
+                     "Back to latest gap \(model.lastMetrics.bottomGap)")
+        print("WhatsApp scroll pinning verified (final gap \(model.lastMetrics.bottomGap))")
     }
 }

@@ -1,22 +1,23 @@
 #if !BANANA_PUBLIC
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct MailRecipientsView: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
     var compact = false
 
-    @State private var toSelection: TextSelection?
-    @State private var ccSelection: TextSelection?
-    @State private var bccSelection: TextSelection?
-
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
             ForEach(MailRecipientField.all, id: \.self) { field in
                 if model.shows(field) {
-                    MailRecipientRow(model: model, field: field, focused: focused, selection: selection(field), compact: compact)
-                    if model.suggestionField == field, !model.suggestions.isEmpty {
-                        MailSuggestionList(model: model)
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        MailRecipientRow(model: model, field: field, focused: focused, compact: compact)
+                        if model.suggestionField == field, !model.suggestions.isEmpty {
+                            MailSuggestionList(model: model)
+                        }
                     }
                 }
             }
@@ -25,22 +26,16 @@ struct MailRecipientsView: View {
             }
         }
         .background { MailRecipientShortcuts(model: model) }
+        #if os(macOS)
         .onChange(of: model.caretToEnd) { _, _ in
-            switch focused.wrappedValue {
-            case .to: toSelection = TextSelection(insertionPoint: model.toText.endIndex)
-            case .cc: ccSelection = TextSelection(insertionPoint: model.ccText.endIndex)
-            case .bcc: bccSelection = TextSelection(insertionPoint: model.bccText.endIndex)
-            default: break
+            guard focused.wrappedValue == .to || focused.wrappedValue == .cc || focused.wrappedValue == .bcc else { return }
+            DispatchQueue.main.async {
+                guard let editor = NSApp.keyWindow?.firstResponder as? NSTextView else { return }
+                let end = (editor.string as NSString).length
+                editor.setSelectedRange(NSRange(location: end, length: 0))
             }
         }
-    }
-
-    private func selection(_ field: MailRecipientField) -> Binding<TextSelection?> {
-        switch field {
-        case .to: $toSelection
-        case .cc: $ccSelection
-        case .bcc: $bccSelection
-        }
+        #endif
     }
 }
 
@@ -84,7 +79,6 @@ private struct MailRecipientRow: View {
     @ObservedObject var model: MailComposerModel
     let field: MailRecipientField
     var focused: FocusState<MailComposerModel.Field?>.Binding
-    @Binding var selection: TextSelection?
     var compact = false
 
     var body: some View {
@@ -119,10 +113,22 @@ private struct MailRecipientRow: View {
         }
     }
 
+    private var textBinding: Binding<String> {
+        switch field {
+        case .to: $model.toText
+        case .cc: $model.ccText
+        case .bcc: $model.bccText
+        }
+    }
+
     private var typing: some View {
-        TextField("", text: Binding(get: { model.text(of: field) }, set: { model.setText($0, of: field) }),
-                  selection: $selection)
+        TextField(field == .to && model.people(in: .to).isEmpty ? "Add recipient" : "", text: textBinding)
             .textFieldStyle(.plain)
+            .autocorrectionDisabled(true)
+            #if os(iOS)
+            .textInputAutocapitalization(.never)
+            .keyboardType(.emailAddress)
+            #endif
             .focused(focused, equals: field.field)
             .frame(minWidth: compact ? DS.Mail.composerTypingCompact : DS.Mail.composerTyping)
             .layoutValue(key: MailFlowFills.self, value: true)

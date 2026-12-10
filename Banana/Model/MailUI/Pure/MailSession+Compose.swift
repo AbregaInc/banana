@@ -87,7 +87,7 @@ extension MailSession {
         }
     }
 
-    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil) {
+    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil, host: MailConversationID? = nil, replyStyle: MailReplyStyle? = nil) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         let preferredAccount: String?
         switch scope.place {
@@ -96,7 +96,7 @@ extension MailSession {
         }
         let composer = MailComposerModel(start: start, source: source, timers: timers, clock: clock,
                                          device: deviceName, requestFocus: requestFocus, preferredAccount: account ?? preferredAccount,
-                                         replyToMessage: replyToMessage)
+                                         replyToMessage: replyToMessage, host: host, replyStyle: replyStyle)
         var isNew = false
         switch start {
         case .new: isNew = true

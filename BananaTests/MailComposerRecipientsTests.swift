@@ -190,5 +190,63 @@ final class MailComposerRecipientsTests: XCTestCase {
         composer.focusLanded(on: .bcc)
         XCTAssertEqual(composer.bccText, "j")
     }
+
+    func testEditingAChipPreservesRecipientInDraftAndRestoresChipOnFocusLeave() async throws {
+        let h = MailWriteHarness()
+        let composer = await h.reply(to: "q3")
+        let original = try XCTUnwrap(composer.to.first)
+
+        composer.edit(original)
+        XCTAssertTrue(composer.to.isEmpty)
+        XCTAssertEqual(composer.toText, original.address)
+        XCTAssertEqual(composer.currentDraft()?.to, [original],
+                       "autosave still keeps the edited recipient")
+
+        composer.focusLeft(.to, movingTo: .body)
+        XCTAssertEqual(composer.to, [original], "leaving the field restores the chip and its metadata")
+        XCTAssertEqual(composer.toText, "")
+
+        composer.toText = String(MailFixtureConversations.jane.address.prefix(4))
+        await composer.waitForSuggestions()
+        let expectedSuggestions = composer.suggestions
+        XCTAssertFalse(expectedSuggestions.isEmpty)
+        composer.focusLeft(.to, movingTo: nil)
+        XCTAssertEqual(composer.suggestions, expectedSuggestions,
+                       "losing focus while clicking a suggestion keeps the popup open")
+    }
+
+    func testClosingOrFlushingCommitsTypedRecipientsSoReopeningShowsThem() async throws {
+        let h = MailWriteHarness()
+        let composer = await h.newMessage()
+        let id = try XCTUnwrap(composer.draftID)
+        composer.toText = MailFixtureConversations.jane.address
+        composer.body = "See attached schedule."
+        h.session.closeComposer()
+
+        h.session.begin(.continuing(id), requestFocus: false)
+        let reopened = try XCTUnwrap(h.composer)
+        await reopened.waitForDraft()
+        XCTAssertEqual(reopened.to.map(\.address), [MailFixtureConversations.jane.address])
+    }
+
+    func testContinuingAReplyDraftSetsHostAndStyleBeforeLoadCompletes() async throws {
+        let h = MailWriteHarness()
+        let first = await h.reply(to: "q3")
+        let draftID = try XCTUnwrap(first.draftID)
+        let hostID = try XCTUnwrap(first.host)
+        let expectedRecipients = first.to.map(\.address)
+        first.body = "On it."
+        h.session.closeComposer()
+
+        h.session.begin(.continuing(draftID), requestFocus: false, host: hostID, replyStyle: .reply)
+        let continuing = try XCTUnwrap(h.composer)
+        XCTAssertEqual(continuing.host, hostID)
+        XCTAssertEqual(continuing.answers, hostID)
+        XCTAssertEqual(continuing.replyStyle, .reply)
+        XCTAssertEqual(continuing.title, "Reply")
+
+        await continuing.waitForDraft()
+        XCTAssertEqual(continuing.to.map(\.address), expectedRecipients)
+    }
 }
 #endif

@@ -13,13 +13,28 @@ struct MailReplySlot: View {
 
     var body: some View {
         if let composer = navigation.composer {
-            if composer.host == conversation, inline, !bottomBarShell, !wideShell {
-                MailComposerView(session: session, model: composer, frame: .card)
-                    .id(ObjectIdentifier(composer))
-                    .onAppear { DispatchQueue.main.async(execute: reveal) }
-            }
+            MailReplySlotComposer(session: session, composer: composer, conversation: conversation,
+                                  inline: inline, reveal: reveal)
         } else if let draft {
             MailDraftMarker(session: session, conversation: conversation, draft: draft)
+        }
+    }
+}
+
+private struct MailReplySlotComposer: View {
+    let session: MailSession
+    @ObservedObject var composer: MailComposerModel
+    let conversation: MailConversationID
+    let inline: Bool
+    let reveal: () -> Void
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.wideShell) private var wideShell
+
+    var body: some View {
+        if composer.host == conversation, inline, !bottomBarShell, !wideShell {
+            MailComposerView(session: session, model: composer, frame: .card)
+                .id(ObjectIdentifier(composer))
+                .onAppear { DispatchQueue.main.async(execute: reveal) }
         }
     }
 }
@@ -28,22 +43,31 @@ private struct MailDraftMarker: View {
     let session: MailSession
     let conversation: MailConversationID
     let draft: MailDraftID
+    @State private var loaded: MailDraft?
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             Image(systemName: "square.and.pencil")
                 .foregroundStyle(DS.Palette.danger)
             VStack(alignment: .leading, spacing: DS.Space.hair) {
-                Text("Draft")
+                Text(headerTitle)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(DS.Palette.danger)
-                Text(conversation.thread.hasPrefix("local:")
-                     ? "This message is kept until you send or discard it."
-                     : "You began a reply here. It is kept until you send or discard it.")
-                    .font(.caption).foregroundStyle(.secondary)
+                if let recipientLine {
+                    Text(recipientLine)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if let preview {
+                    Text(preview)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
             }
             Spacer(minLength: DS.Space.s)
-            Button("Continue") { session.begin(.continuing(draft)) }
+            Button("Continue") { resume() }
                 .accessibilityIdentifier(MailID.continueDraft)
             Button("Discard") { session.discardKept(draft) }
                 .accessibilityIdentifier(MailID.discard)
@@ -51,8 +75,40 @@ private struct MailDraftMarker: View {
         .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
         .dsCard()
+        .contentShape(Rectangle())
+        .onTapGesture { resume() }
+        .task(id: draft) { loaded = await session.source.draft(draft) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.draftMarker)
+    }
+
+    private var headerTitle: String {
+        switch loaded.flatMap(MailComposerModel.replyStyle(for:)) {
+        case .forward: "Forward draft"
+        case .replyAll: "Reply to all draft"
+        case .reply: "Reply draft"
+        case nil: "Draft"
+        }
+    }
+
+    private var recipientLine: String? {
+        guard let loaded else { return nil }
+        let people = loaded.to + loaded.cc + loaded.bcc
+        guard !people.isEmpty else { return nil }
+        return "To " + people.map(\.chipLabel).joined(separator: ", ")
+    }
+
+    private var preview: String? {
+        guard let loaded else { return nil }
+        let line = MailPlainText.firstLine(MailPlainText.string(loaded.body))
+        return MailPlainText.isBlank(line) ? nil : line
+    }
+
+    private func resume() {
+        let host: MailConversationID? = loaded.map { $0.isReply || $0.isForward ? $0.conversation : nil }
+            ?? (conversation.thread.hasPrefix("local:") ? nil : conversation)
+        let style = loaded.flatMap(MailComposerModel.replyStyle(for:))
+        session.begin(.continuing(draft), host: host, replyStyle: style)
     }
 }
 
