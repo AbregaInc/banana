@@ -89,9 +89,11 @@ try{
  const gallery=homepage.getByRole('group',{name:'Calendar screenshot device'});
  await gallery.getByRole('button',{name:'Mac',exact:true}).click();
  const currentSlide=homepage.locator('.plan-slide[data-position="current"]');
+ await homepage.locator('.plan-slide[data-position="current"][data-device="Mac"]').waitFor();
  const macShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/mac-plan.webp'&&
   await gallery.getByRole('button',{name:'Mac',exact:true}).getAttribute('aria-pressed')==='true';
  await gallery.getByRole('button',{name:'iPad',exact:true}).click();
+ await homepage.locator('.plan-slide[data-position="current"][data-device="iPad"]').waitFor();
  const ipadShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/ipad-day.webp'&&
   await currentSlide.locator('img').getAttribute('height')==='1090';
  await homepage.getByRole('navigation',{name:'Features'}).getByRole('link',{name:'Booking',exact:true}).click();
@@ -154,6 +156,65 @@ try{
   results.push({case:'device-carousel',width,passed});
   await carouselPage.close();
  }
+ const carouselUrl=base.replace(/\/$/,'')+'/#screenshots';
+ const autoplayPage=await browser.newPage({viewport:{width:1440,height:900}});
+ await autoplayPage.clock.install();
+ await autoplayPage.goto(base);
+ const autoplayStage=autoplayPage.locator('.plan-stage');
+ const autoplaySlide=autoplayStage.locator('[data-position="current"]');
+ await autoplayPage.clock.fastForward(11000);
+ const holdsOffscreen=await autoplaySlide.getAttribute('data-device')==='iPad';
+ await autoplayPage.locator('#screenshots').scrollIntoViewIfNeeded();
+ await autoplayPage.getByRole('button',{name:'Stop carousel autoplay'}).waitFor();
+ await autoplayPage.clock.fastForward(5100);
+ await autoplayStage.locator('[data-position="current"][data-device="Mac"]').waitFor();
+ await autoplayPage.clock.fastForward(5100);
+ await autoplayStage.locator('[data-position="current"][data-device="iPhone"]').waitFor();
+ await autoplayPage.getByRole('button',{name:'Next device'}).click();
+ await autoplayStage.locator('[data-position="current"][data-device="iPad"]').waitFor();
+ await autoplayPage.evaluate(()=>scrollTo(0,0));
+ await autoplayPage.clock.fastForward(11000);
+ await autoplayStage.scrollIntoViewIfNeeded();
+ await autoplayPage.clock.fastForward(11000);
+ results.push({case:'carousel-autoplay-stays-stopped',passed:holdsOffscreen&&
+  await autoplaySlide.getAttribute('data-device')==='iPad'&&
+  await autoplayPage.locator('#plan-stop').isHidden()});
+ const queue=await autoplayStage.evaluate(el=>{
+  const next=document.querySelector('[data-step="1"]');
+  next.click();
+  const motion=el.getAnimations({subtree:true});
+  next.click();
+  next.click();
+  return motion.length===4&&motion.every(animation=>animation.playState==='running');
+ });
+ await autoplayStage.locator('[data-position="current"][data-device="iPad"]').waitFor();
+ await autoplayStage.evaluate(el=>Promise.allSettled(el.getAnimations({subtree:true}).map(animation=>animation.finished)));
+ results.push({case:'carousel-input-preserves-motion',passed:queue&&
+  await autoplayStage.locator('.plan-buffer:not([data-position="parked"])').count()===0});
+ await autoplayPage.close();
+
+ const touchAutoplay=await browser.newPage({viewport:{width:390,height:900},hasTouch:true});
+ await touchAutoplay.clock.install();
+ await touchAutoplay.goto(carouselUrl);
+ await touchAutoplay.getByRole('button',{name:'Stop carousel autoplay'}).waitFor();
+ await touchAutoplay.clock.fastForward(5100);
+ await touchAutoplay.locator('.plan-slide[data-position="current"][data-device="Mac"]').waitFor();
+ await touchAutoplay.getByRole('button',{name:'Next device'}).tap();
+ const touchSlide=touchAutoplay.locator('.plan-slide[data-position="current"][data-device="iPhone"]');
+ await touchSlide.waitFor();
+ await touchAutoplay.clock.fastForward(16000);
+ results.push({case:'carousel-touch-stops-autoplay',passed:await touchSlide.count()===1&&
+  await touchAutoplay.locator('#plan-stop').isHidden()});
+ await touchAutoplay.close();
+
+ const reducedCarousel=await browser.newPage({viewport:{width:390,height:900},reducedMotion:'reduce'});
+ await reducedCarousel.clock.install();
+ await reducedCarousel.goto(carouselUrl);
+ await reducedCarousel.clock.fastForward(16000);
+ results.push({case:'carousel-reduced-motion',passed:
+  await reducedCarousel.locator('#plan-stop').isHidden()&&
+  await reducedCarousel.locator('.plan-slide[data-position="current"]').getAttribute('data-device')==='iPad'});
+ await reducedCarousel.close();
  const compare=await browser.newPage({viewport:{width:320,height:850},reducedMotion:'reduce'});
  await compare.goto(base+'/compare/');
  const comparisons=await compare.locator('.compare-list a').evaluateAll(links=>links.map(link=>link.href));
