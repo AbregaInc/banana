@@ -229,11 +229,9 @@ struct WhatsAppConversationView: View {
 
     private enum ComposeSheet: String, Identifiable { case poll, edit, voice, voters, reactions, original, forward, contact, mention, addOption, timer; var id: Self { self } }
     @State private var sheet: ComposeSheet?
-    @AppStorage private var mentionData: Data
     @State private var memberIDs: [String] = []
     @State private var rosterLoaded = false
     @State private var memberSearch = ""
-    private var draftMentions: [WhatsAppMention] { (try? JSONDecoder().decode([WhatsAppMention].self, from: mentionData)) ?? [] }
 
     @State private var sharedContact: CNContact?
     @State private var importError: String?
@@ -247,22 +245,17 @@ struct WhatsAppConversationView: View {
     @State private var originalError = false
     @State private var target: WhatsAppText?
     @State private var editText = ""
+    @State private var editFocused = false
+    @State private var editFocusRequest = 0
+    @State private var savingEdit = false
     @State private var choosingFile = false
-    @State private var attachment: URL?
     @State private var albumURLs: [URL] = []
     @State private var albumSelection: URL?
     @State private var albumLoad: Task<Void,Never>?
-    @AppStorage private var quoteID: String
-    @AppStorage private var quoteName: String
-    @AppStorage private var quoteSender: String
-    @AppStorage private var quotePreview: String
-    private var canSend: Bool {
-        account.connection == .online && !sending && !unconfirmed &&
-            (attachment != nil || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-    }
     private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
     @State private var drafting = false
-    @AppStorage private var draft: String
+    @StateObject private var draftHolder: MacWhatsAppDraftHolder
+    private var draftController: MacWhatsAppDraftController { draftHolder.controller }
     @AppStorage private var unconfirmed: Bool
 
     init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, onMarkRead: (() -> Void)? = nil) {
@@ -271,12 +264,7 @@ struct WhatsAppConversationView: View {
         self.chat = chat
         self.onMarkRead = onMarkRead
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
-        _mentionData = AppStorage(wrappedValue: Data(), reply.draftKey + ".mentions")
-        _quoteID = AppStorage(wrappedValue: "", reply.draftKey + ".quote")
-        _quoteName = AppStorage(wrappedValue: "", reply.draftKey + ".quoteName")
-        _quoteSender = AppStorage(wrappedValue: "", reply.draftKey + ".quoteSender")
-        _quotePreview = AppStorage(wrappedValue: "", reply.draftKey + ".quotePreview")
-        _draft = AppStorage(wrappedValue: "", reply.draftKey)
+        _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
         _unconfirmed = AppStorage(wrappedValue: false, reply.pendingKey)
     }
 
@@ -467,69 +455,55 @@ struct WhatsAppConversationView: View {
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
             }
-            Divider()
             if let reactionNotice { Text(reactionNotice).font(.callout) }
             if let notice { Text(notice).font(.callout) }
             if unconfirmed && !sending {
-                Text("Send unconfirmed. Check the conversation before sending again.")
-                Button("I’ve checked the conversation") {
-                    unconfirmed = false
-                    jumpToLatest()
-                    Task { await load(page: nil) }
-                }
-            }
-            if !quoteID.isEmpty {
-                HStack {
-                    VStack(alignment: .leading) { Text(quoteName).bold(); Text(quotePreview).lineLimit(1) }.font(.caption)
-                    Spacer()
-                    Button { quoteID = "" } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Cancel reply")
-                }.padding(.leading,8).overlay(alignment: .leading) { Capsule().fill(Color.accentColor).frame(width: 3) }
-            }
-            if let attachment {
-                HStack {
-                    Label(attachment.lastPathComponent,systemImage: "paperclip")
-                    Spacer()
-                    Button { self.attachment = nil } label: { Image(systemName: "xmark.circle.fill") }.accessibilityLabel("Remove attachment")
-                }
-            }
-            HStack {
-                Menu {
-                    Button("Draft reply") { drafting = true; Task { await suggest() } }
-                        .disabled(drafting || !draft.isEmpty || messages.isEmpty)
-                    Divider()
-                    Button("Attach file…") { choosingFile = true }.disabled(!draftMentions.isEmpty)
-                    if chat.kind == "group", attachment == nil {
-                        Button("Mention participant…") { memberSearch = ""; rosterLoaded = false; sheet = .mention }
+                HStack(spacing: 10) {
+                    Text("Send unconfirmed. Check the conversation before sending again.")
+                        .font(.callout)
+                    Spacer(minLength: 8)
+                    Button("I’ve checked the conversation") {
+                        unconfirmed = false
+                        jumpToLatest()
+                        Task { await load(page: nil) }
                     }
-                    Button("Record voice message…") { sheet = .voice }
-                    Button("Create poll…") { sheet = .poll }
-                } label: { Image(systemName: "plus.circle") }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Add to message").disabled(sending)
-                TextField("Message via WhatsApp", text: Binding(get: { draft }, set: { value in
-                    let beginsMention = chat.kind == "group" && attachment == nil && value == draft + "@" && (draft.isEmpty || draft.last?.isWhitespace == true)
-                    save(value)
-                    if beginsMention { memberSearch = ""; rosterLoaded = false; sheet = .mention }
-                }), axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...8).disabled(sending)
-                    .padding(.horizontal, 10).padding(.vertical, 5)
-                    .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
-                if drafting { ProgressView("Drafting reply").labelsHidden().controlSize(.small) }
-                Button {
-                    sendDraft(draft)
-                } label: {
-                    Image(systemName: "arrow.up.circle.fill").font(.title2)
                 }
-                .buttonStyle(.plain).foregroundStyle(canSend ? Color.accentColor : Color.secondary)
-                .accessibilityLabel(sending ? "Sending" : "Send").help("Send (⌘Return)")
-                .keyboardShortcut(.return, modifiers: .command)
-                .disabled(!canSend)
+            }
+            MacWhatsAppComposer(
+                controller: draftController,
+                isGroup: chat.kind == "group",
+                online: account.connection == .online,
+                sending: sending,
+                unconfirmed: unconfirmed,
+                drafting: drafting,
+                onTriggerMention: { memberSearch = ""; rosterLoaded = false; sheet = .mention },
+                onSend: { sendDraft() },
+                onAttachmentBlockedByMentions: { notice = "Remove @mentions before attaching a file." }
+            ) { controller in
+                Button("Draft reply") { drafting = true; Task { await suggest() } }
+                    .disabled(drafting || !controller.text.isEmpty || messages.isEmpty)
+                Divider()
+                Button("Attach file…") { choosingFile = true }.disabled(!controller.mentions.isEmpty)
+                if chat.kind == "group", controller.attachment == nil {
+                    Button("Mention participant…") { memberSearch = ""; rosterLoaded = false; sheet = .mention }
+                }
+                Button("Record voice message…") { sheet = .voice }
+                Button("Create poll…") { sheet = .poll }
             }
         }
-        .padding().frame(minWidth: 260)
+        .padding(.horizontal, 14).padding(.vertical, 10).frame(minWidth: 260)
         .quickLookPreview($albumSelection, in: albumURLs)
-        .onDisappear { albumLoad?.cancel() }
+        .onAppear {
+            draftController.setPresenceHandler { [weak account] hasText in
+                account?.recordDraft(chat, account: accountID, hasText: hasText)
+            }
+        }
+        .onDisappear {
+            albumLoad?.cancel()
+            draftController.flush()
+        }
         .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
-            if case let .success(url) = result { attachment = url }
+            if case let .success(url) = result { draftController.setAttachment(url) }
         }
         .sheet(item: $sheet) { selection in
             VStack(alignment: .leading, spacing: 0) {
@@ -622,16 +596,43 @@ struct WhatsAppConversationView: View {
         case .voice:
             WhatsAppVoiceNote { file in await perform(.voice(chat: chat.id,file: file)) }
         case .edit:
-            VStack(alignment: .leading,spacing: 12) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Edit message").font(.headline)
-                TextField("Message",text: $editText,axis: .vertical)
-                HStack { Button("Cancel") { sheet = nil }; Spacer()
-                    Button("Save") {
-                        guard let target else { return }
-                        Task { if await perform(.edit(chat: target.ChatJID,message: target.id,text: editText)) { sheet = nil } }
-                    }.disabled(sending || unconfirmed || editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                MacWhatsAppEditorSurface(isFocused: editFocused) {
+                    MacWhatsAppTextEditor(
+                        text: $editText,
+                        placeholder: "Message",
+                        minLines: 3,
+                        maxLines: 10,
+                        isDisabled: sending || unconfirmed || savingEdit,
+                        isFocused: $editFocused,
+                        focusRequest: editFocusRequest,
+                        accessibilityLabel: "Edit message",
+                        accessibilityIdentifier: "mail.whatsApp.editMessage",
+                        onSubmit: submitEdit,
+                        onCancel: { if !savingEdit { sheet = nil } }
+                    )
                 }
-            }.padding().frame(width: 360)
+                HStack {
+                    Button("Cancel") { sheet = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(savingEdit)
+                    Spacer()
+                    if savingEdit {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Save") { submitEdit() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!canSaveEdit)
+                }
+            }
+            .padding()
+            .frame(width: 420)
+            .onAppear {
+                savingEdit = false
+                editFocusRequest += 1
+            }
         case .forward:
             VStack(alignment: .leading, spacing: 10) {
                 Text("Forward message").font(.headline)
@@ -662,12 +663,7 @@ struct WhatsAppConversationView: View {
                     if matches.isEmpty { Text("No matching participants").foregroundStyle(.secondary) }
                     List(matches,id: \.self) { jid in
                         Button {
-                            let name = displayName(jid)
-                            let prefix = draft.hasSuffix("@") ? String(draft.dropLast()) : draft + (draft.isEmpty || draft.last?.isWhitespace == true ? "" : " ")
-                            let token = "@" + name
-                            save(prefix + token + " ")
-                            let item = WhatsAppMention(range: NSRange(location: prefix.utf16.count,length: token.utf16.count),jid: jid,name: name)
-                            mentionData = (try? JSONEncoder().encode(draftMentions + [item])) ?? Data()
+                            draftController.insertMention(jid: jid, name: displayName(jid))
                             sheet = nil
                         } label: { Text(displayName(jid)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
                         .buttonStyle(.plain)
@@ -860,9 +856,33 @@ struct WhatsAppConversationView: View {
         jid == "me" || account.names.key(jid) == account.names.linkedJID ? "You" : account.names.person(jid,suggested: "")
     }
 
-    private func sendDraft(_ text: String) {
+    private var canSaveEdit: Bool {
+        !savingEdit && !sending && !unconfirmed && account.connection == .online &&
+            !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            editText != target?.Text
+    }
+
+    private func submitEdit() {
+        guard canSaveEdit, let target else { return }
+        savingEdit = true
+        let updated = editText
+        Task {
+            defer { savingEdit = false }
+            if await perform(.edit(chat: target.ChatJID, message: target.id, text: updated)) {
+                sheet = nil
+            }
+        }
+    }
+
+    private func sendDraft() {
+        let text = draftController.text
+        let attachment = draftController.attachment
+        let mentions = draftController.mentions
+        let canSend = account.connection == .online && !sending && !unconfirmed &&
+            (attachment != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard canSend else { return }
         jumpToLatest()
-        let (outgoing, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: draftMentions)
+        let (outgoing, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
         var stagedURL: URL?
         var attachmentName: String?
         if let attachment {
@@ -887,14 +907,14 @@ struct WhatsAppConversationView: View {
             wireText: outgoing,
             to: chat,
             account: accountID,
-            quoteID: quoteID,
-            quoteSender: quoteSender,
-            quoteAuthor: quoteName.isEmpty ? nil : quoteName,
-            quoteExcerpt: quotePreview.isEmpty ? nil : quotePreview,
+            quoteID: draftController.quoteID,
+            quoteSender: draftController.quoteSender,
+            quoteAuthor: draftController.quoteName.isEmpty ? nil : draftController.quoteName,
+            quoteExcerpt: draftController.quotePreview.isEmpty ? nil : draftController.quotePreview,
             attachmentPath: stagedURL?.path,
             attachmentName: attachmentName,
             mentionJIDs: mentionJIDs,
-            mentions: draftMentions
+            mentions: mentions
         ) != nil else {
             if let stagedURL {
                 try? FileManager.default.removeItem(at: stagedURL)
@@ -902,13 +922,12 @@ struct WhatsAppConversationView: View {
             }
             return
         }
-        attachment = nil
-        quoteID = ""
-        quoteName = ""
-        quoteSender = ""
-        quotePreview = ""
-        mentionData = Data()
-        save("")
+        draftController.clearAfterSend()
+        let pasteRoot = FileManager.default.temporaryDirectory
+            .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path
+        if let attachment, attachment.path.hasPrefix(pasteRoot) {
+            try? FileManager.default.removeItem(at: attachment.deletingLastPathComponent())
+        }
     }
 
     private func perform(_ action: WhatsAppAction) async -> Bool {
@@ -923,10 +942,12 @@ struct WhatsAppConversationView: View {
     @ViewBuilder private func actions(for message: WhatsAppText, sender: String) -> some View {
         if message.canInteract {
             Button("Reply") {
-                quoteID = message.id
-                quoteSender = reactionSender(message) ?? ""
-                quoteName = sender
-                quotePreview = message.body
+                draftController.setQuote(
+                    id: message.id,
+                    sender: reactionSender(message) ?? "",
+                    name: sender,
+                    preview: message.body
+                )
             }
             if message.BananaPoll == nil, message.albumTitle == nil,
                (!message.Text.isEmpty && message.MediaType.isEmpty || ["image","video","document","audio","sticker"].contains(message.MediaType)) {
@@ -937,7 +958,12 @@ struct WhatsAppConversationView: View {
                     .disabled(sending || unconfirmed || account.connection != .online)
             }
             if message.FromMe, let timestamp = message.Timestamp, (0...1200).contains(Date.now.timeIntervalSince(timestamp)), !message.Text.isEmpty, message.MediaType.isEmpty, message.BananaPoll == nil {
-                Button("Edit…") { target = message; editText = message.Text; sheet = .edit }
+                Button("Edit…") {
+                    target = message
+                    editText = message.Text
+                    editFocusRequest += 1
+                    sheet = .edit
+                }
             }
             if reactions[message.id]?.values.contains(where: { !$0.isEmpty }) == true {
                 Button("View reactions") { target = message; sheet = .reactions }
@@ -1014,15 +1040,6 @@ struct WhatsAppConversationView: View {
         }
     }
 
-    private func save(_ text: String) {
-        if !mentionData.isEmpty {
-            let adjusted = WhatsAppMention.afterEditing(draft,to: text,mentions: draftMentions)
-            mentionData = adjusted.isEmpty ? Data() : (try? JSONEncoder().encode(adjusted)) ?? Data()
-        }
-        draft = text
-        account.recordDraft(chat, account: accountID, hasText: !text.isEmpty)
-    }
-
     private func suggest() async {
         defer { drafting = false }
         do {
@@ -1031,7 +1048,7 @@ struct WhatsAppConversationView: View {
             await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
             guard account.accountID == accountID else { return }
             let suggestion = try await DraftContext(source: .whatsApp, thread: chat.id, data: data, names: account.names).draft()
-            if draft.isEmpty { save(suggestion) }
+            draftController.applySuggestion(suggestion)
         } catch { notice = "The on-device model couldn’t prepare a reply." }
     }
 

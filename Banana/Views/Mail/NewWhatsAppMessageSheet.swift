@@ -18,6 +18,10 @@ struct NewWhatsAppMessageSheet: View {
     @State private var contactRecipients: [WhatsAppRecipient] = []
     @State private var sending = false
     @State private var errorMessage: String?
+    #if os(macOS)
+    @State private var messageFocused = false
+    @State private var messageFocusRequest = 0
+    #endif
 
     private var baseChats: [WhatsAppRecipient] {
         #if os(macOS)
@@ -190,6 +194,11 @@ struct NewWhatsAppMessageSheet: View {
         .frame(width: 420, height: 420)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("mail.whatsApp.new")
+        .onChange(of: selectedRecipient) { _, selected in
+            if selected != nil {
+                messageFocusRequest += 1
+            }
+        }
         .task { await loadContactsIfAuthorized() }
         #else
         NavigationStack {
@@ -335,10 +344,21 @@ struct NewWhatsAppMessageSheet: View {
     }
 
     private var messageSection: some View {
-        TextField("Message", text: $messageText, axis: .vertical)
-            .textFieldStyle(.roundedBorder)
-            .lineLimit(4...10)
-            .accessibilityIdentifier("mail.whatsApp.message")
+        MacWhatsAppEditorSurface(isFocused: messageFocused) {
+            MacWhatsAppTextEditor(
+                text: $messageText,
+                placeholder: "Message",
+                minLines: 4,
+                maxLines: 10,
+                isDisabled: sending,
+                isFocused: $messageFocused,
+                focusRequest: messageFocusRequest,
+                accessibilityLabel: "Message",
+                accessibilityIdentifier: "mail.whatsApp.message",
+                onSubmit: { if canSubmit { Task { await send() } } },
+                onCancel: { if !sending { dismiss() } }
+            )
+        }
     }
     #endif
 

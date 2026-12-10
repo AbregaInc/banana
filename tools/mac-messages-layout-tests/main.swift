@@ -141,6 +141,7 @@ struct Fixture: View {
         try checkPoll()
         try await checkMedia()
         try await checkPhotoReconnect()
+        try await checkWhatsAppComposer()
     }
 
     @MainActor final class PhotoDirectory: MacWhatsAppChatDirectory {
@@ -697,5 +698,223 @@ struct Fixture: View {
                          "Missing pending bubble text for \(status): got '\(recognized)'")
         }
         print("Pending WhatsApp bubble rendering verified")
+    }
+
+    @MainActor final class EditorBox: ObservableObject {
+        @Published var text = ""
+        @Published var focused = false
+        @Published var focusRequest = 0
+    }
+
+    private struct EditorHarness: View {
+        @ObservedObject var box: EditorBox
+
+        var body: some View {
+            MacWhatsAppTextEditor(
+                text: $box.text,
+                placeholder: "Message via WhatsApp",
+                minLines: 1,
+                maxLines: 8,
+                isFocused: $box.focused,
+                focusRequest: box.focusRequest
+            )
+            .frame(width: 340)
+        }
+    }
+
+    @MainActor static func checkWhatsAppComposer() async throws {
+        func descendants(_ node: NSView) -> [NSView] {
+            [node] + node.subviews.flatMap(descendants)
+        }
+
+        let box = EditorBox()
+        let host = NSHostingView(rootView: EditorHarness(box: box))
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 340, height: 240),
+            styleMask: .borderless,
+            backing: .buffered,
+            defer: false
+        )
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+
+        let scrollView = descendants(host).compactMap { $0 as? MacWhatsAppScrollView }.first!
+        let textView = scrollView.textView
+        let singleLineHeight = scrollView.fittingSize.height
+        precondition((28...46).contains(singleLineHeight), "Unexpected single-line height \(singleLineHeight)")
+        precondition(!scrollView.hasVerticalScroller)
+
+        box.text = "Line 1\n"
+        try await Task.sleep(for: .milliseconds(40))
+        host.layoutSubtreeIfNeeded()
+        let trailingNewlineHeight = host.fittingSize.height
+        precondition(trailingNewlineHeight > singleLineHeight + 6,
+                     "Trailing newline did not grow (\(trailingNewlineHeight) vs \(singleLineHeight))")
+        precondition(!scrollView.hasVerticalScroller)
+
+        box.text = "Line 1\nLine 2\nLine 3\nLine 4"
+        try await Task.sleep(for: .milliseconds(40))
+        host.layoutSubtreeIfNeeded()
+        let fourLineHeight = host.fittingSize.height
+        precondition(fourLineHeight > trailingNewlineHeight + 12,
+                     "4 lines did not grow (\(fourLineHeight) vs \(trailingNewlineHeight))")
+        precondition(!scrollView.hasVerticalScroller)
+
+        box.text = (1...14).map { "Line \($0)" }.joined(separator: "\n")
+        try await Task.sleep(for: .milliseconds(40))
+        host.layoutSubtreeIfNeeded()
+        let overflowHeight = host.fittingSize.height
+        precondition(overflowHeight > fourLineHeight && overflowHeight <= 195,
+                     "Overflow height out of range: \(overflowHeight)")
+        precondition(scrollView.hasVerticalScroller)
+
+        box.text = ""
+        try await Task.sleep(for: .milliseconds(40))
+        host.layoutSubtreeIfNeeded()
+        let resetHeight = host.fittingSize.height
+        precondition(abs(resetHeight - singleLineHeight) <= 1,
+                     "Reset height mismatch (\(resetHeight) vs \(singleLineHeight))")
+        precondition(!scrollView.hasVerticalScroller)
+
+        var submitCount = 0
+        var cancelCount = 0
+        textView.string = "Hello"
+        textView.setSelectedRange(NSRange(location: 5, length: 0))
+        textView.onSubmit = { submitCount += 1 }
+        textView.onCancel = { cancelCount += 1 }
+        precondition(window.makeFirstResponder(textView))
+
+        func key(_ keyCode: UInt16, chars: String, modifiers: NSEvent.ModifierFlags) {
+            let event = NSEvent.keyEvent(
+                with: .keyDown,
+                location: .zero,
+                modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber,
+                context: nil,
+                characters: chars,
+                charactersIgnoringModifiers: chars,
+                isARepeat: false,
+                keyCode: keyCode
+            )!
+            textView.keyDown(with: event)
+        }
+
+        key(36, chars: "\r", modifiers: [])
+        precondition(submitCount == 1 && textView.string == "Hello")
+
+        key(36, chars: "\r", modifiers: [.shift])
+        precondition(submitCount == 1 && textView.string == "Hello\n")
+
+        key(36, chars: "\r", modifiers: [.option])
+        precondition(submitCount == 1 && textView.string == "Hello\n\n")
+
+        key(36, chars: "\r", modifiers: [.command])
+        precondition(submitCount == 2 && textView.string == "Hello\n\n")
+
+        textView.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0),
+                               replacementRange: NSRange(location: NSNotFound, length: 0))
+        precondition(textView.hasMarkedText())
+        key(36, chars: "\r", modifiers: [])
+        precondition(submitCount == 2)
+        textView.unmarkText()
+
+        key(53, chars: "\u{1B}", modifiers: [])
+        precondition(cancelCount == 1)
+
+        let suite = "test.whatsApp.composer." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
+        var presenceEvents: [Bool] = []
+        let controller = MacWhatsAppDraftController(
+            draftKey: "whatsAppDraft:acct:123@g.us",
+            defaults: defaults
+        ) { presenceEvents.append($0) }
+
+        controller.setQuote(id: "q1", sender: "456@lid", name: "Noor Haddad", preview: "Review tomorrow?")
+        precondition(controller.focusRequest == 1)
+        precondition(defaults.string(forKey: controller.draftKey + ".quote") == "q1")
+        controller.clearQuote()
+        precondition(controller.quoteID.isEmpty && defaults.string(forKey: controller.draftKey + ".quote") == nil)
+
+        _ = controller.applyEdit("Hey ", isGroup: false)
+        precondition(!controller.applyEdit("Hey @", isGroup: false))
+        _ = controller.applyEdit("Hey ", isGroup: true)
+        precondition(controller.applyEdit("Hey @", isGroup: true))
+        controller.insertMention(jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
+        precondition(controller.text == "Hey @Noor Haddad " && controller.mentions.count == 1)
+        precondition(controller.focusRequest == 2 && presenceEvents == [true])
+        precondition(defaults.string(forKey: controller.draftKey) == "Hey @Noor Haddad ")
+
+        _ = controller.applyEdit("Hi! Hey @Noor Haddad ", isGroup: true)
+        precondition(controller.mentions.count == 1 && controller.mentions[0].range.location == 8)
+        _ = controller.applyEdit("Hi! Hey @Noor Haddad there", isGroup: true)
+        precondition(controller.mentions.count == 1 && controller.mentions[0].range.location == 8)
+        controller.flush()
+        precondition(defaults.string(forKey: controller.draftKey) == "Hi! Hey @Noor Haddad there")
+
+        _ = controller.applyEdit("", isGroup: false)
+        controller.applySuggestion("Suggested text")
+        precondition(controller.text == "Suggested text")
+        controller.setQuote(id: "q2", sender: "456@lid", name: "Noor Haddad", preview: "Review tomorrow?")
+        controller.setAttachment(URL(filePath: "/tmp/Proposal.pdf"))
+        _ = controller.applyEdit("First point\nSecond point", isGroup: false)
+
+        for appearance in [NSAppearance.Name.darkAqua, .aqua] {
+            let composer = MacWhatsAppComposer(
+                controller: controller,
+                isGroup: true,
+                online: true,
+                sending: false,
+                unconfirmed: false,
+                drafting: false,
+                onTriggerMention: {},
+                onSend: {},
+                onAttachmentBlockedByMentions: {}
+            ) { _ in
+                Button("Attach file…") {}
+            }
+            .padding()
+            .frame(width: 400)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            let composerHost = NSHostingView(rootView: composer)
+            let composerSize = composerHost.fittingSize
+            precondition((90...280).contains(composerSize.height),
+                         "Unexpected composer height \(composerSize.height)")
+            let composerWindow = NSWindow(
+                contentRect: CGRect(origin: .zero, size: composerSize),
+                styleMask: .borderless,
+                backing: .buffered,
+                defer: false
+            )
+            composerWindow.appearance = NSAppearance(named: appearance)
+            composerWindow.contentView = composerHost
+            composerWindow.layoutIfNeeded()
+            composerHost.layoutSubtreeIfNeeded()
+            let bitmap = composerHost.bitmapImageRepForCachingDisplay(in: composerHost.bounds)!
+            composerHost.cacheDisplay(in: composerHost.bounds, to: bitmap)
+            let recognition = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
+            let ocr = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(
+                ocr.localizedCaseInsensitiveContains("Noor Haddad") &&
+                    ocr.localizedCaseInsensitiveContains("Proposal") &&
+                    ocr.localizedCaseInsensitiveContains("Second point"),
+                "Missing expected composer content in OCR: '\(ocr)'"
+            )
+            if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
+                let suffix = appearance == .darkAqua ? "dark" : "light"
+                try bitmap.representation(using: .png, properties: [:])!
+                    .write(to: URL(filePath: path).appending(path: "composer-" + suffix + ".png"))
+            }
+        }
+
+        controller.clearAfterSend()
+        precondition(controller.text.isEmpty && controller.attachment == nil && controller.quoteID.isEmpty)
+        precondition(defaults.string(forKey: controller.draftKey) == nil && presenceEvents.last == false)
+        print("WhatsApp composer editor and card verified")
     }
 }

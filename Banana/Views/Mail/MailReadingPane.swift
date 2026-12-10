@@ -373,7 +373,6 @@ private struct MailWhatsAppPaneReader: View {
         #elseif os(macOS)
         WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
             .id(chat.id)
-            .padding()
             .onAppear { account.selected = chat }
             .onChange(of: id) { _, _ in account.selected = chat }
             .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
