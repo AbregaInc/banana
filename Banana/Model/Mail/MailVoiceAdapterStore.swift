@@ -576,21 +576,25 @@ struct MailVoiceDataRetention: Sendable {
     static var shared: MailVoiceDataRetention {
         MailVoiceDataRetention(
             adapterStore: MailVoiceAdapterStore(baseDirectory: MailVoiceAdapterStore.defaultDirectory),
-            feedbackStore: MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory)
+            feedbackStore: MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory),
+            personalContextStore: PersonalContextStore.shared
         )
     }
 
     let adapterStore: MailVoiceAdapterStore
     let feedbackStore: MailVoiceFeedbackStore
+    let personalContextStore: PersonalContextStore
     let gracePeriodMillis: Int64
 
     init(
         adapterStore: MailVoiceAdapterStore,
         feedbackStore: MailVoiceFeedbackStore,
+        personalContextStore: PersonalContextStore = PersonalContextStore(baseDirectory: PersonalContextStore.defaultDirectory),
         gracePeriodMillis: Int64 = MailVoiceAdapterStore.disconnectGracePeriodMillis
     ) {
         self.adapterStore = adapterStore
         self.feedbackStore = feedbackStore
+        self.personalContextStore = personalContextStore
         self.gracePeriodMillis = gracePeriodMillis
     }
 
@@ -620,6 +624,7 @@ struct MailVoiceDataRetention: Sendable {
         allAccounts.formUnion(state.adaptersByAccount.keys)
         allAccounts.formUnion(state.pendingPurgeAtMillisByAccount.keys)
         allAccounts.formUnion(feedbackStore.storedAccounts())
+        allAccounts.formUnion(personalContextStore.storedAccounts())
         for account in allAccounts {
             if let existing = state.pendingPurgeAtMillisByAccount[account] {
                 state.pendingPurgeAtMillisByAccount[account] = min(existing, deadline)
@@ -662,11 +667,13 @@ struct MailVoiceDataRetention: Sendable {
             .sorted()
         for account in dueAccounts {
             try feedbackStore.purge(account: account)
+            try personalContextStore.purge(account: account)
             try adapterStore.purgeAccount(account)
         }
         let refreshed = adapterStore.loadState()
         if let allDeadline = refreshed.pendingPurgeAllAtMillis, nowMillis >= allDeadline {
             try feedbackStore.purgeAll()
+            try personalContextStore.purgeAll()
             try adapterStore.resetAll()
         }
         return dueAccounts
@@ -674,6 +681,7 @@ struct MailVoiceDataRetention: Sendable {
 
     func purgeAllImmediately() throws {
         try feedbackStore.purgeAll()
+        try personalContextStore.purgeAll()
         try adapterStore.resetAll()
     }
 

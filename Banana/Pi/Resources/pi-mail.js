@@ -19445,6 +19445,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     "find_free_time",
     "search_contacts",
     "read_booking_link",
+    "read_personal_context",
     "list_notes",
     "read_note",
     "create_note",

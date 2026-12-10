@@ -2312,3 +2312,183 @@ test('routeGeneration enforces multi-category calendar synthesis rules and retri
   assert.equal(seenReqs.length, 2);
   assert.equal(textPart(out).text, completeReply);
 });
+
+test('routeGeneration supports read_personal_context and preserves personal-context block when present', async () => {
+  let seenSelection = '';
+  let seenStage2 = '';
+  let seenSynthesis = '';
+  const profileJSON = JSON.stringify({
+    account: 'noor@plan.example',
+    groundingNote: 'Personal habits and preferences only — always check live calendar, mail, and tasks tools for facts and availability.',
+    workingHours: { typicalStartHour: 9, typicalStartMinute: 0, typicalEndHour: 17, typicalEndMinute: 30 },
+    frequentContacts: [{ email: 'sam.rivera@plan.example', name: 'Sam Rivera' }],
+  });
+
+  const firstReq: NativeModelRequest = {
+    instructions: 'Base\n<personal-context>\nWorking hours: 09:00-17:30 America/New_York\n</personal-context>',
+    messages: [{ role: 'user', text: 'What are my saved working hours and frequent contacts?' }],
+    tools: [
+      {
+        name: 'read_personal_context',
+        parameters: {
+          type: 'object',
+          properties: {
+            section: { type: 'string', enum: ['all', 'working_hours', 'calendar_habits', 'contacts', 'workflows', 'preferences'] },
+            refresh: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
+      },
+      tool('list_calendar_events'),
+    ],
+  };
+
+  let callIndex = 0;
+  const toolCallOut = await routeGeneration(firstReq, async (r) => {
+    if (callIndex++ === 0) {
+      seenSelection = r.instructions;
+      return pick('read_personal_context', { section: 'settings' });
+    }
+    seenStage2 = r.instructions;
+    return response('read_personal_context', { section: 'all' });
+  });
+  assert.equal(callPart(toolCallOut).name, 'read_personal_context');
+  assert.doesNotMatch(seenSelection, /<personal-context>/);
+  assert.match(seenStage2, /<personal-context>/);
+  assert.match(seenStage2, /09:00-17:30/);
+
+  const synthReq: NativeModelRequest = {
+    ...firstReq,
+    messages: [
+      ...firstReq.messages,
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'pc1', name: 'read_personal_context', arguments: { section: 'all' } }] },
+      { role: 'toolResult', toolCallId: 'pc1', toolName: 'read_personal_context', text: profileJSON },
+    ],
+  };
+  const synthOut = await routeGeneration(synthReq, async (r) => {
+    seenSynthesis = r.instructions;
+    return { content: [{ type: 'text', text: 'Working hours are 09:00-17:30 and Sam Rivera is a frequent contact.' }] };
+  });
+  assert.match(seenSynthesis, /local habits\/preferences rather than live calendar availability/);
+  assert.match(seenSynthesis, /<personal-context>/);
+  assert.match(textPart(synthOut).text, /09:00-17:30/);
+
+  let multiCalls = 0;
+  const multiSelectReq = request('Compare my schedule today with my personal context habits.', [
+    'list_calendar_events',
+    'read_personal_context',
+  ]);
+  const multiOut = await routeGeneration(multiSelectReq, async () =>
+    multiCalls++ === 0
+      ? {
+          content: [
+            { type: 'toolCall', id: 's1', name: 'select_capability', arguments: { requestSummary: 'schedule', requirements: [], needsUnavailableData: false, operation: 'list_calendar_events', section: 'plan' } },
+            { type: 'toolCall', id: 's2', name: 'select_capability', arguments: { requestSummary: 'context', requirements: [], needsUnavailableData: false, operation: 'read_personal_context', section: 'settings' } },
+          ],
+        }
+      : response('list_calendar_events', { startDate: 'today' }),
+  );
+  assert.equal(callPart(multiOut).name, 'list_calendar_events');
+  const secondaryFollowUp = await routeGeneration(
+    {
+      ...multiSelectReq,
+      messages: [
+        ...multiSelectReq.messages,
+        { role: 'assistant', content: multiOut.content },
+        { role: 'toolResult', toolCallId: callPart(multiOut).id, toolName: 'list_calendar_events', text: '{"items":[]}' },
+      ],
+    },
+    async (r) => {
+      assert.equal(r.tools.length, 1);
+      assert.equal(r.tools[0]?.name, 'read_personal_context');
+      return response('read_personal_context', { section: 'all' });
+    },
+  );
+  assert.equal(callPart(secondaryFollowUp).name, 'read_personal_context');
+
+  let plainConvInstructions = '';
+  await routeGeneration(
+    {
+      ...request('Say hi', ['read_personal_context']),
+      messages: [
+        { role: 'user', text: 'What is on my schedule?' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'c0', name: 'list_calendar_events', arguments: {} }] },
+        { role: 'toolResult', toolCallId: 'c0', toolName: 'list_calendar_events', text: '{"items":[]}' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Nothing today.' }] },
+        { role: 'user', text: 'Thanks!' },
+      ],
+    },
+    async (r) => {
+      if (r.tools.length === 0) plainConvInstructions = r.instructions;
+      return r.tools.length ? pick('conversation', { section: 'assistant' }) : { content: [{ type: 'text', text: 'You are welcome!' }] };
+    },
+  );
+  assert.doesNotMatch(plainConvInstructions, /<personal-context>/);
+
+  const assistantSectionOut = await routeGeneration(
+    request('What is in my personal context?', ['read_personal_context']),
+    async (r) =>
+      r.tools.some((t) => t.name === 'select_capability')
+        ? pick('read_personal_context', { section: 'assistant' })
+        : response('read_personal_context', { section: 'all' }),
+  );
+  assert.equal(callPart(assistantSectionOut).name, 'read_personal_context');
+
+  const freeTimeRules = synthesisRulesForTools(new Set(['find_free_time']));
+  assert.match(freeTimeRules, /windows is empty/i);
+  assert.match(freeTimeRules, /NEVER say the user is free/i);
+
+  let rawMarkupRetries = 0;
+  const cleanReadOut = await routeGeneration(
+    {
+      ...request('Share my booking link.', ['read_booking_link', 'search_contacts']),
+      messages: [
+        { role: 'user', text: 'Share my booking link.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'b1', name: 'read_booking_link', arguments: { includeTypes: true } }] },
+        { role: 'toolResult', toolCallId: 'b1', toolName: 'read_booking_link', text: '{"url":"https://book.bananatheapp.com/noor"}' },
+      ],
+    },
+    async () => {
+      rawMarkupRetries += 1;
+      return rawMarkupRetries === 1
+        ? { content: [{ type: 'text', text: '<|tool_call>call:search_contacts{query:"Elena"}' }] }
+        : { content: [{ type: 'text', text: 'Your booking link is https://book.bananatheapp.com/noor.' }] };
+    },
+  );
+  assert.equal(rawMarkupRetries, 2);
+  assert.equal(
+    (cleanReadOut.content[0] as { type: 'text'; text: string }).text,
+    'Your booking link is https://book.bananatheapp.com/noor.',
+  );
+
+  let mailMarkupRetries = 0;
+  const cleanMailOut = await routeGeneration(
+    {
+      ...request('Read my Weekly Design Digest email.', ['read_mail_thread', 'prepare_mail_triage']),
+      messages: [
+        { role: 'user', text: 'Read my Weekly Design Digest email.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_thread', arguments: { query: 'Weekly Design Digest' } }] },
+        {
+          role: 'toolResult',
+          toolCallId: 'm1',
+          toolName: 'read_mail_thread',
+          text: JSON.stringify({
+            matches: ['Weekly Design Digest'],
+            messages: [{ sender: 'Digest <digest@plan.example>', sent: '2026-11-28', text: 'Weekly design updates.' }],
+          }),
+        },
+      ],
+    },
+    async () => {
+      mailMarkupRetries += 1;
+      return mailMarkupRetries === 1
+        ? { content: [{ type: 'text', text: '<|tool_call>call:archive_mail{key:"key_newsletter"}' }] }
+        : { content: [{ type: 'text', text: 'Weekly Design Digest covers weekly design updates.' }] };
+    },
+  );
+  assert.equal(mailMarkupRetries, 2);
+  assert.equal(
+    (cleanMailOut.content[0] as { type: 'text'; text: string }).text,
+    'Weekly Design Digest covers weekly design updates.',
+  );
+});

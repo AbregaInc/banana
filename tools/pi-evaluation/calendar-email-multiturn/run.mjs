@@ -107,7 +107,7 @@ async function loadAgentRuntime() {
     nativeAgentConfiguration: JSON.stringify({
       mailAvailable: true,
       mailEvidenceAvailable: true,
-      ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true } : {}),
+      ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true, personalContextAvailable: true } : {}),
       ...(deferredTools === 'on' ? { deferredTools: true } : {}),
     }),
     nativeCurrentClock: () => JSON.stringify(fixtures.clock),
@@ -1079,6 +1079,33 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       };
       return { isError: false, text: JSON.stringify(payload) };
     }
+    if (fullApp === 'on' && call.name === 'read_personal_context') {
+      const pc = fixtures.personalContext;
+      if (!pc) {
+        return { isError: false, text: JSON.stringify({ available: false, groundingNote: fixtures.personalContextPrompt ?? '' }) };
+      }
+      const section = typeof call.arguments?.section === 'string' ? call.arguments.section.trim().toLowerCase() : 'all';
+      const baseMeta = {
+        schemaVersion: pc.schemaVersion ?? 1,
+        account: pc.account,
+        updatedAtMillis: pc.updatedAtMillis,
+        groundingNote: pc.groundingNote,
+      };
+      const sectionMap = {
+        working_hours: pc.workingHours,
+        calendar_habits: pc.calendarHabits,
+        contacts: pc.frequentContacts,
+        workflows: pc.recurringWorkflows,
+        preferences: pc.preferences,
+      };
+      if (!section || section === 'all') {
+        return { isError: false, text: JSON.stringify(pc) };
+      }
+      if (Object.hasOwn(sectionMap, section)) {
+        return { isError: false, text: JSON.stringify({ ...baseMeta, section, data: sectionMap[section] }) };
+      }
+      return { isError: true, text: `Unknown personal context section "${section}".` };
+    }
     if (fullApp === 'on' && fullAppReadTools.has(call.name)) {
       const res = runSwiftDriver(driverBin, {
         op: call.name,
@@ -1159,6 +1186,11 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
     return { isError: true, text: `Unsupported tool ${call.name}` };
   }
 
+  const scenarioInstructions =
+    scenario.injectPersonalContext === true && fixtures.personalContextPrompt
+      ? `${runtime.base.instructions}\n<personal-context>\n${fixtures.personalContextPrompt}\n</personal-context>`
+      : runtime.base.instructions;
+
   for (const turn of scenario.turns) {
     messages.push({ role: 'user', text: turn.user });
     const invoker = makeModelInvoker(endpoint, serverModel);
@@ -1176,7 +1208,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
         : runtime.base.tools;
       const out = await runtime.route(
         {
-          instructions: runtime.base.instructions,
+          instructions: scenarioInstructions,
           tools: activeTools,
           messages: [...messages],
           temperature: tempOverride ?? 0.2,

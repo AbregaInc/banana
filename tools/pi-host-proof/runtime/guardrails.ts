@@ -26,6 +26,26 @@ import type {
 
 const MAX_TOOL_RESULTS_PER_TURN = 8;
 const HOST_ONLY_PARAMS = new Set(['revision', 'batchId', 'batchIndex', 'userInterval', 'afterRead']);
+const PARALLEL_SAFE_READ_TOOLS = new Set([
+  'list_calendar_events',
+  'find_free_time',
+  'check_calendar_interval',
+  'search_contacts',
+  'read_booking_link',
+  'read_personal_context',
+  'list_tasks',
+  'list_notes',
+  'read_note',
+  'read_mail_inbox',
+  'read_mail_thread',
+  'read_mail_attachments',
+  'read_workouts',
+  'read_sleep_health',
+  'read_routines',
+  'read_weather',
+  'read_podcasts',
+  'read_nutrients',
+]);
 
 export function stripHostOnlyToolParams(tools: ReadonlyArray<NativeToolDefinition>): NativeToolDefinition[] {
   return tools.map((tool) => {
@@ -128,6 +148,37 @@ export function extractObservedOpaqueKeys(messages: ReadonlyArray<NativeMessage>
   return { selectionKeys, eventKeys };
 }
 
+function parsePrepareEventClock(raw: string): { day?: string; time?: string } | null {
+  const trimmed = raw.trim();
+  const iso = trimmed.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:[+-]\d{2}:\d{2}|Z)?$/i);
+  if (iso) {
+    const hour = Number(iso[2]);
+    const minute = Number(iso[3]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return { day: iso[1], time: `${iso[2]}:${iso[3]}` };
+    }
+    return null;
+  }
+  const clock = trimmed.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+  if (clock) {
+    const hour = Number(clock[1]);
+    const minute = Number(clock[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
+      return { time: `${String(hour).padStart(2, '0')}:${clock[2]}` };
+    }
+  }
+  return null;
+}
+
+function clockStringToMinutes(clock: string): number | null {
+  const match = clock.trim().match(/^(\d{2}):(\d{2})$/);
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return hour * 60 + minute;
+}
+
 function sanitizeToolArguments(
   call: NativeToolCallPart,
   tools: ReadonlyArray<NativeToolDefinition>,
@@ -162,6 +213,14 @@ function sanitizeToolArguments(
     cleaned[key] = value;
   }
   if (
+    name === 'read_mail_inbox' &&
+    typeof cleaned.mailbox === 'string' &&
+    cleaned.mailbox.trim().toLowerCase() === 'unread'
+  ) {
+    cleaned.mailbox = 'inbox';
+    cleaned.unread = true;
+  }
+  if (
     name === 'find_free_time' &&
     typeof cleaned.date === 'string' &&
     cleaned.date.trim().length > 0 &&
@@ -169,6 +228,65 @@ function sanitizeToolArguments(
     cleaned.period.trim().length > 0
   ) {
     delete cleaned.period;
+  }
+  if (name === 'prepare_event') {
+    if (typeof cleaned.date === 'string') {
+      if (!hasNonEmptyString(cleaned.day) && cleaned.date.trim().length > 0) {
+        cleaned.day = cleaned.date.trim();
+      }
+      delete cleaned.date;
+    }
+    for (const key of ['start', 'startTime'] as const) {
+      if (typeof cleaned[key] !== 'string') continue;
+      const parsed = parsePrepareEventClock(cleaned[key]);
+      if (!parsed) continue;
+      if (parsed.day && !hasNonEmptyString(cleaned.day)) {
+        cleaned.day = parsed.day;
+      }
+      if (parsed.time && !hasNonEmptyString(cleaned.time)) {
+        cleaned.time = parsed.time;
+      }
+      delete cleaned[key];
+    }
+    if (typeof cleaned.durationMinutes === 'string' && /^\s*\d+\s*$/.test(cleaned.durationMinutes)) {
+      const parsedDuration = Number(cleaned.durationMinutes.trim());
+      if (Number.isInteger(parsedDuration) && parsedDuration > 0 && parsedDuration <= 720) {
+        cleaned.durationMinutes = parsedDuration;
+      }
+    }
+    for (const key of ['end', 'endTime'] as const) {
+      if (typeof cleaned[key] !== 'string') continue;
+      const parsed = parsePrepareEventClock(cleaned[key]);
+      if (!parsed) continue;
+      if (
+        cleaned.durationMinutes === undefined &&
+        parsed.time &&
+        typeof cleaned.time === 'string' &&
+        (!parsed.day || !hasNonEmptyString(cleaned.day) || parsed.day === String(cleaned.day).trim())
+      ) {
+        const startMinutes = clockStringToMinutes(cleaned.time);
+        const endMinutes = clockStringToMinutes(parsed.time);
+        if (startMinutes !== null && endMinutes !== null && endMinutes > startMinutes && endMinutes - startMinutes <= 720) {
+          cleaned.durationMinutes = endMinutes - startMinutes;
+        }
+      }
+      delete cleaned[key];
+    }
+    if (cleaned.guests === undefined && Array.isArray(cleaned.attendees)) {
+      const validGuests = cleaned.attendees
+        .filter((x: unknown): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x: string) => x.trim());
+      if (validGuests.length > 0) {
+        cleaned.guests = validGuests;
+      }
+      delete cleaned.attendees;
+    }
+    if (!hasNonEmptyString(cleaned.notes) && typeof cleaned.description === 'string') {
+      if (cleaned.description.trim().length > 0) {
+        cleaned.notes = cleaned.description.trim();
+      }
+      delete cleaned.description;
+    }
   }
   if (
     name === 'list_calendar_events' &&
@@ -525,7 +643,7 @@ function isUncheckedAttachmentRefusal(
 }
 
 const UNSUPPORTED_ACTION_REFUSAL_SEGMENT =
-  /\b(?:send\b[^.!?\n]{0,40}\b(?:without (?:review|letting)|immediately|right now|directly)|complete|finish|mark\b[^.!?\n]{0,20}\b(?:done|complete)|(?:edit|update|change|modify|delete|remove|move|rename|archive)\b[^.!?\n]{0,30}\b(?:tasks?|reminders?|to-?dos?|notes?|routines?|workouts?|meals?|sleep|records?|accounts?|conversations?)|alarm|time ?zone|conver|play|pause|skip|subscribe|setting|preference|transcript|podcast\s+download)\b/i;
+  /\b(?:send\b[^.!?\n]{0,40}\b(?:without (?:review|letting)|immediately|right now|directly)|complete|finish|mark\b[^.!?\n]{0,20}\b(?:done|complete)|(?:edit|update|change|modify|delete|remove|move|rename|archive)\b[^.!?\n]{0,30}\b(?:tasks?|reminders?|to-?dos?|notes?|routines?|workouts?|meals?|sleep|records?|accounts?|conversations?|working hours|habits?)|alarm|time ?zone|conver|play|pause|skip|subscribe|setting|preference|transcript|podcast\s+download)\b/i;
 
 const READ_DOMAINS: ReadonlyArray<{
   readonly tools: ReadonlyArray<string>;
@@ -561,6 +679,13 @@ const READ_DOMAINS: ReadonlyArray<{
     noun: /\b(?:booking link|scheduling link|booking url|booking types?)\b/i,
     label: 'your booking link',
     suggested: 'read_booking_link',
+  },
+  {
+    tools: ['read_personal_context'],
+    retryTools: ['read_personal_context'],
+    noun: /\b(?:personal context|working hours|calendar habits?|meeting habits?|frequent contacts?|recurring workflows?|saved preferences?)\b/i,
+    label: 'your personal context',
+    suggested: 'read_personal_context',
   },
   {
     tools: ['list_tasks'],
@@ -1066,7 +1191,10 @@ export async function guardrailedGeneration(
       const firstSchemaError = sanitizedCalls
         .map((c) => validateToolCall(c, effectiveRequest.tools, observedKeys))
         .find((err): err is string => err !== null);
-      if (firstSchemaError && sanitizedCalls.every((c) => WRITE_DRAFT_TOOLS.has(c.name))) {
+      const allBatchable =
+        sanitizedCalls.every((c) => WRITE_DRAFT_TOOLS.has(c.name)) ||
+        sanitizedCalls.every((c) => PARALLEL_SAFE_READ_TOOLS.has(c.name));
+      if (firstSchemaError && allBatchable) {
         if (!canRetry('schemaError')) {
           return synthesizeWithoutTools(
             rawGenerate,
@@ -1097,7 +1225,11 @@ export async function guardrailedGeneration(
           seen.add(key);
           deduped.push(c);
         }
-        if (deduped.length >= 2 && deduped.every((c) => WRITE_DRAFT_TOOLS.has(c.name))) {
+        if (
+          deduped.length >= 2 &&
+          (deduped.every((c) => WRITE_DRAFT_TOOLS.has(c.name)) ||
+            deduped.every((c) => PARALLEL_SAFE_READ_TOOLS.has(c.name)))
+        ) {
           const thinking = (candidate.content ?? []).filter((p): p is NativeThinkingPart => p.type === 'thinking');
           return { content: [...thinking, ...deduped.slice(0, 4)] };
         }
