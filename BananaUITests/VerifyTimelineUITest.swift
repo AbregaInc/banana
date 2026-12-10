@@ -62,7 +62,7 @@ final class VerifyTimelineUITest: XCTestCase {
         app.launch()
 
         XCTAssertTrue(app.plus("wellness.add").waitForExistence(timeout: 8))
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         let scan = app.buttons["wellness.barcodeMeal"]
         XCTAssertTrue(scan.waitForExistence(timeout: 4))
         scan.tap()
@@ -95,7 +95,7 @@ final class VerifyTimelineUITest: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Taken")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Vitamin D"].waitForExistence(timeout: 1))
         XCTAssertTrue(app.staticTexts["Magnesium"].exists)
-        app.plus("wellness.addSupplement").tap()
+        app.tapAddChoices("wellness.addSupplement")
         let supplement = app.buttons["add.supplement"]
         XCTAssertTrue(supplement.waitForExistence(timeout: 5))
         supplement.tap()
@@ -106,7 +106,7 @@ final class VerifyTimelineUITest: XCTestCase {
         title.tap()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Food")).firstMatch.tap()
 
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         let photo = app.buttons["wellness.photoMeal"]
         XCTAssertTrue(photo.waitForExistence(timeout: 4))
         photo.tap()
@@ -1057,6 +1057,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let add = app.plus("mobile.week.newEvent")
         XCTAssertTrue(add.waitForExistence(timeout: 8), "the plan has no creation entry point")
         add.tap()
+        app.tapShellAddIfShown()
         let newTask = app.buttons["mobile.week.newTask"]
         XCTAssertTrue(newTask.waitForExistence(timeout: 3))
         newTask.tap()
@@ -1091,6 +1092,7 @@ final class VerifyTimelineUITest: XCTestCase {
         let add = app.plus("mobile.week.newEvent")
         XCTAssertTrue(add.waitForExistence(timeout: 8), "the plan has no creation entry point")
         add.tap()
+        app.tapShellAddIfShown()
         let newEvent = app.buttons["mobile.week.add.event"]
         XCTAssertTrue(newEvent.waitForExistence(timeout: 3))
         newEvent.tap()
@@ -1129,7 +1131,7 @@ final class VerifyTimelineUITest: XCTestCase {
                       "More must be dismissed before opening the Add list")
         XCTAssertTrue(app.plus("mobile.week.newEvent").isHittable)
 
-        app.plus("mobile.week.newEvent").tap()
+        app.tapAddChoices("mobile.week.newEvent")
         let newCalendarEvent = app.buttons["mobile.week.add.event"]
         XCTAssertTrue(newCalendarEvent.waitForExistence(timeout: 3), "The + menu should offer an event")
         newCalendarEvent.tap()

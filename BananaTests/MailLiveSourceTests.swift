@@ -269,31 +269,35 @@ import CoreText
         return (stores, intent, source, row)
     }
 
-    func testHeaderProgressTracksEligibleAccountsOnlyWhileObserved() async throws {
-        let (stores, _, _, _) = try await actionSource()
-        let access = Access(); access.grant = .granted
-        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
-        let progress = try XCTUnwrap(source.syncProgress)
-        func ready(_ predicate: () -> Bool) async -> Bool {
-            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
-            while !predicate(), ContinuousClock.now < deadline { await Task.yield() }
-            return predicate()
+    func testAccountStatusReportsAnActualFirstCheckAndItsSuccessfulFinish() async throws {
+        let account = "a@example.com"
+        let feed = PushFeed(holdAccount: account)
+        let clock = ManualMailClock(start: Date())
+        let (source, _) = try await pushSource(feed, clock: clock)
+        let scope = MailScope(place: .mailbox(.inbox), account: account)
+        let checking = expectation(description: "First check is visible")
+        let finished = expectation(description: "Successful check timestamp is available")
+        var reportedCheck = false
+        var reportedFinish = false
+        let observation = source.observeAccounts { accounts in
+            let state = MailHeaderStatus(accounts: accounts, scope: scope, isOnline: true)
+            if state == .checking, !reportedCheck {
+                reportedCheck = true
+                checking.fulfill()
+            }
+            if state == nil, accounts.first(where: { $0.id == account })?.lastSyncAt != nil, !reportedFinish {
+                reportedFinish = true
+                finished.fulfill()
+            }
         }
-        let first = progress.observe()
-        let queued = await ready { progress.value.pending == 1 }
-        XCTAssertTrue(queued, "The live source counts its persisted eligible content queue")
-        XCTAssertTrue(progress.value.checking)
-        XCTAssertNil(progress.value.fraction, "Discovery has not finished")
-        first.cancel()
-        let stopped = await ready { progress.observers == 0 }
-        XCTAssertTrue(stopped)
-        access.grant = .none; source.accessChanged()
-        XCTAssertEqual(progress.value.pending, 1, "No header: policy changes do not publish progress")
-        let second = progress.observe()
-        defer { second.cancel() }
-        let idle = await ready { !progress.value.isVisible }
-        XCTAssertTrue(idle, "A remounted header drops work for accounts without access")
-        XCTAssertEqual(progress.value.pending, 0)
+        defer { observation.cancel(); source.setVisible(false) }
+        XCTAssertNil(MailHeaderStatus(accounts: source.accounts, scope: scope, isOnline: true))
+        source.activate()
+        await fulfillment(of: [checking], timeout: 5)
+        XCTAssertNil(source.accounts.first(where: { $0.id == account })?.lastSyncAt)
+        await feed.release()
+        await fulfillment(of: [finished], timeout: 5)
+        XCTAssertEqual(source.accounts.first(where: { $0.id == account })?.lastSyncAt, clock.now)
     }
 
     #if os(macOS) && BANANA_AI

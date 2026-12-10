@@ -144,6 +144,133 @@ final class MailPiReplyTests: XCTestCase {
         }
     }
 
+    func testGroundingSupportsWeekdayAbbreviationsShorthandCurrencyAndFreeFormOwnerNotes() throws {
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Tuesday at 3pm ET works for me.",
+            suppliedText: "Can you meet tues 24th 3pm et?",
+            authorInstruction: "Write my reply using these owner notes: Tuesday 3pm ET works"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Wednesday or Thursday afternoon works.",
+            suppliedText: "Open weds or thurs?",
+            authorInstruction: "Write my reply using these owner notes: weds or thurs afternoon works"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We are raising $2M at a $20M cap, with $600k to $700k already committed.",
+            suppliedText: "Write my reply using these owner notes: raise 2M at 20M, 600k-700k committed\nWhat are the round terms?",
+            authorInstruction: "Write my reply using these owner notes: raise 2M at 20M, 600k-700k committed"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We are contributing $2M toward the build.",
+            suppliedText: "The ceiling height is 2 m in the hallway.",
+            authorInstruction: "Write my reply."
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I scheduled the interview for Sunday and sent the invite.",
+            suppliedText: "Did you lock the Sunday interview?",
+            authorInstruction: "Write my reply using these owner notes: scheduled interview for sunday; invite sent"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I sent a text and attached the deck.",
+            suppliedText: "Did you follow up?",
+            authorInstruction: "Write my reply using these owner notes: sent text; deck attached"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I sent the invite yesterday.",
+            suppliedText: "Did you follow up?",
+            authorInstruction: "Write my reply.\n\nOwner voice (direct): I sent the invite to Sam last month."
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Hi Sam,\nI'm ready to proceed with all three. I'll include Kai later.\nNoor",
+            suppliedText: "Write my reply using these owner notes: proceed with all three; include kai later\nWhich options would you like?",
+            authorInstruction: "Write my reply using these owner notes: proceed with all three; include kai later"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've sent an invite for tomorrow from 11:30am-12pm ET to discuss onboarding.",
+            suppliedText: "Write my reply using these owner notes: invite sent; tomorrow 11:30am-12pm et; discuss onboarding\nCan we meet tomorrow?",
+            authorInstruction: "Write my reply using these owner notes: invite sent; tomorrow 11:30am-12pm et; discuss onboarding"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Updated. I'll report back if the issues persist.",
+            suppliedText: "Write my reply using these owner notes: updated; will report back\nAny update on the sync?",
+            authorInstruction: "Write my reply using these owner notes: updated; will report back"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Thanks. I will follow up if needed.",
+            suppliedText: "Write my reply using these owner notes: follow up if needed\nPlease keep us posted.",
+            authorInstruction: "Write my reply using these owner notes: follow up if needed"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'll have to pass on the onsite role.",
+            suppliedText: "Write my reply using these owner notes: pass on onsite role; open to remote\nWould you relocate?",
+            authorInstruction: "Write my reply using these owner notes: pass on onsite role; open to remote"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I sent the contract.",
+            suppliedText: "Write my reply using these owner notes: sent the invoice; don't send the contract\nDid you send both?",
+            authorInstruction: "Write my reply using these owner notes: sent the invoice; don't send the contract"
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I will send the quote.",
+            suppliedText: "Write my reply using these owner notes: if they approve, send the quote\nReady for next steps?",
+            authorInstruction: "Write my reply using these owner notes: if they approve, send the quote"
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We are raising a $2M round with a $20M cap and $600k committed.",
+            suppliedText: "Write my reply using these owner notes: 2M round; 20 cap; 600k committed\nWhat are your terms?",
+            authorInstruction: "Write my reply using these owner notes: 2M round; 20 cap; 600k committed"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We are raising $20M.",
+            suppliedText: "Write my reply using these owner notes: 20 people attending\nHow many are joining?",
+            authorInstruction: "Write my reply using these owner notes: 20 people attending"
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "Our accountant is pulling the numbers. I'll let you know once everything is ready.",
+            suppliedText: "Write my reply using these owner notes: accountant pulling numbers\nCan you send financials?",
+            authorInstruction: "Write my reply using these owner notes: accountant pulling numbers"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'll let you know once everything is ready.",
+            suppliedText: "Write my reply.\nCan you send financials?",
+            authorInstruction: "Write my reply."
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've sent the info to the deal flow alias.",
+            suppliedText: "Write my reply using these owner notes: sent to deal flow alias\nCan you share the deck?",
+            authorInstruction: "Write my reply using these owner notes: sent to deal flow alias"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've introduced Alex from Orbit to this thread.",
+            suppliedText: "Write my reply using these owner notes: intro alex from orbit\nWho should I talk to?",
+            authorInstruction: "Write my reply using these owner notes: intro alex from orbit"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'll follow up later regarding the software offer.",
+            suppliedText: "Write my reply using these owner notes: no, follow up re: software offer\nAny thoughts on the buyout?",
+            authorInstruction: "Write my reply using these owner notes: no, follow up re: software offer"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'll follow up later regarding the software offer.",
+            suppliedText: "Write my reply using these owner notes: no, don't follow up re: software offer\nAny thoughts on the buyout?",
+            authorInstruction: "Write my reply using these owner notes: no, don't follow up re: software offer"
+        )) { error in
+            XCTAssertTrue(error is MailDraftPrompt.GroundingIssue)
+        }
+    }
+
     func testValidateDraftStripsSignoffAndRejectsUnsafePatterns() throws {
         let cleaned = try MailPiReply.validateDraft(
             body: "Yes, Tuesday works.\n\nBest regards,\nNoor",
@@ -355,6 +482,217 @@ final class MailPiReplyTests: XCTestCase {
         ]), tools: customTools, passages: .init())
         XCTAssertEqual(badQuote["ok"] as? Bool, false)
         XCTAssertTrue((badQuote["problem"] as? String)?.contains("verbatim") == true)
+    }
+
+    func testValidateDraftRejectsMetaPreambleAndWordSaladLoop() throws {
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "Here's a draft reply:\nYes, Tuesday works.",
+            selectedText: "Can we meet Tuesday?",
+            from: "alex@plan.example",
+            fromName: "Alex",
+            mode: .reply,
+            suppliedText: "Can we meet Tuesday?",
+            authorInstruction: "Say yes.",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "the time is the time is the time is the time",
+            selectedText: "When can we meet?",
+            from: "alex@plan.example",
+            fromName: "Alex",
+            mode: .reply,
+            suppliedText: "When can we meet?",
+            authorInstruction: "Reply.",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+    }
+
+    func testNormalizedSenderNameTitleCasesAllCapsWithoutTouchingMixedCase() {
+        XCTAssertEqual(MailPiReply.normalizedSenderName("JANE DOE"), "Jane Doe")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("SAM"), "Sam")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("McKenna Ross"), "McKenna Ross")
+        XCTAssertEqual(MailPiReply.normalizedSenderName("Noor Haddad"), "Noor Haddad")
+        XCTAssertNil(MailPiReply.normalizedSenderName("   "))
+        XCTAssertNil(MailPiReply.normalizedSenderName(nil))
+    }
+
+    func testConcurrentToolCallsUpdatePassagesWithoutDataRaces() async throws {
+        var configuredTools = tools(read: [
+            evidence("Earlier owner note about capacity.", outgoing: true),
+            evidence("Earlier correspondent question about capacity.", outgoing: false),
+        ])
+        configuredTools.calendar = { _, _ in
+            #"{"available":true,"conflicts":[]}"#
+        }
+        let localTools = configuredTools
+        let passages = MailPiReply.Passages()
+        let timePayload = try call("check_time", ["day": "Tuesday", "start": "15:00"])
+        let readPayload = try call("read_thread", [:])
+        let checkPayload = try call("check_reply", ["body": "Yes, the room is Oak."])
+
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            for idx in 0..<40 {
+                let payload = idx < 20 ? timePayload : (idx < 30 ? readPayload : checkPayload)
+                group.addTask {
+                    _ = try await MailPiReply.handle(payload, tools: localTools, passages: passages)
+                }
+            }
+            try await group.waitForAll()
+        }
+
+        XCTAssertEqual(passages.requested.count, 40)
+        XCTAssertEqual(passages.ownerTexts.count, 10)
+        XCTAssertTrue(passages.calendarAuthorized)
+    }
+
+    func testGroundingSupportsOwnerNotesModifiersHandoffsNominalUndertakingsAndLocalizedError() throws {
+        let issue = MailDraftPrompt.GroundingIssue(message: "Custom grounding failure.")
+        XCTAssertEqual((issue as NSError).localizedDescription, "Custom grounding failure.")
+
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've attached a teaser with more context. Book here: https://cal.example/noor",
+            suppliedText: "Write my reply using these owner notes: pivot to plan.example, teaser attached; book meeting https://cal.example/noor\nCan you send more info?",
+            authorInstruction: "Write my reply using these owner notes: pivot to plan.example, teaser attached; book meeting https://cal.example/noor"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "The 16th at 9am PT works. I've sent the calendar invite.",
+            suppliedText: "Write my reply using these owner notes: 16th 9am PT works; invite sent\nHow about 16th at 9am PT?",
+            authorInstruction: "Write my reply using these owner notes: 16th 9am PT works; invite sent"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've sent a general email to the deal flow alias.",
+            suppliedText: "Write my reply using these owner notes: sent to deal flow alias\nCan you check with the team?",
+            authorInstruction: "Write my reply using these owner notes: sent to deal flow alias"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I've sent the invoice to the team.",
+            suppliedText: "Write my reply using these owner notes: sent documents\nDid you send them?",
+            authorInstruction: "Write my reply using these owner notes: sent documents"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'm introducing Sam from Acme to this thread. I'll let you two take it from here.",
+            suppliedText: "Write my reply using these owner notes: intro sam from acme; let them talk\nWho should I speak with?",
+            authorInstruction: "Write my reply using these owner notes: intro sam from acme; let them talk"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We'll define quiet hours, and we'll balance informal vs formal rules.",
+            suppliedText: "Write my reply using these owner notes: define quiet hours; owners can't dictate deck use; informal vs formal rules\nWhat are the deck rules?",
+            authorInstruction: "Write my reply using these owner notes: define quiet hours; owners can't dictate deck use; informal vs formal rules"
+        ))
+        XCTAssertNoThrow(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'll keep these names for the next network outage contact.",
+            suppliedText: "Write my reply using these owner notes: names for next network outage contact\nCongrats!",
+            authorInstruction: "Write my reply using these owner notes: names for next network outage contact"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "We'll pay for informal vs formal rules.",
+            suppliedText: "Write my reply using these owner notes: define quiet hours; informal vs formal rules\nWhat are the deck rules?",
+            authorInstruction: "Write my reply using these owner notes: define quiet hours; informal vs formal rules"
+        ))
+        XCTAssertThrowsError(try MailDraftPrompt.checkGroundingDetailed(
+            in: "I'm willing to record the extended afternoon session at the warehouse.",
+            suppliedText: "Say I am willing to record the extended afternoon session at the studio.",
+            authorInstruction: "Say I am willing to record the extended afternoon session at the studio."
+        ))
+    }
+
+    func testValidateDraftEnforcesMissingRequiredOwnerLiteralsAndCalendarGuidance() async throws {
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "Yes, please do the intro.",
+            selectedText: "OK to intro u?",
+            from: "sam@plan.example",
+            fromName: "Sam",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: yes, use work@acme.example\nOK to intro u?",
+            authorInstruction: "Write my reply using these owner notes: yes, use work@acme.example",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        )) { error in
+            XCTAssertTrue(error.localizedDescription.contains("work@acme.example"))
+        }
+        XCTAssertNoThrow(try MailPiReply.validateDraft(
+            body: "Yes, please use work@acme.example.",
+            selectedText: "OK to intro u?",
+            from: "sam@plan.example",
+            fromName: "Sam",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: yes, use work@acme.example\nOK to intro u?",
+            authorInstruction: "Write my reply using these owner notes: yes, use work@acme.example",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertNoThrow(try MailPiReply.validateDraft(
+            body: "I've added Sam to CC. We'd prefer you open your own account.",
+            selectedText: "Can you open the account?",
+            from: "bank@plan.example",
+            fromName: "Bank",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: cc sam@acme.example; prefer they open own account\nCan you open the account?",
+            authorInstruction: "Write my reply using these owner notes: cc sam@acme.example; prefer they open own account",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertNoThrow(try MailPiReply.validateDraft(
+            body: "Thanks for the update.",
+            selectedText: "Which email should we use?",
+            from: "sam@plan.example",
+            fromName: "Sam",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: don't use old@acme.example; thanks\nWhich email should we use?",
+            authorInstruction: "Write my reply using these owner notes: don't use old@acme.example; thanks",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "Feel free to schedule a time.",
+            selectedText: "Want to chat?",
+            from: "sam@plan.example",
+            fromName: "Sam",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: book via https://cal.example/noor\nWant to chat?",
+            authorInstruction: "Write my reply using these owner notes: book via https://cal.example/noor",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertNoThrow(try MailPiReply.validateDraft(
+            body: "Feel free to book via cal.example/noor.",
+            selectedText: "Want to chat?",
+            from: "sam@plan.example",
+            fromName: "Sam",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: book via https://cal.example/noor\nWant to chat?",
+            authorInstruction: "Write my reply using these owner notes: book via https://cal.example/noor",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        XCTAssertThrowsError(try MailPiReply.validateDraft(
+            body: "Please send all filed forms for the 23/24 and 25/26 tax years.",
+            selectedText: "Which years do you need?",
+            from: "paul@plan.example",
+            fromName: "Paul",
+            mode: .reply,
+            suppliedText: "Write my reply using these owner notes: send all filed forms for 23/24 to 25/26 tax years\nWhich years do you need?",
+            authorInstruction: "Write my reply using these owner notes: send all filed forms for 23/24 to 25/26 tax years",
+            requestedPassages: [],
+            outgoingAttachmentCount: 0
+        ))
+        for validRange in ["23/24 to 25/26", "23/24, 24/25, and 25/26"] {
+            XCTAssertNoThrow(try MailPiReply.validateDraft(
+                body: "Please send all filed forms for the \(validRange) tax years.",
+                selectedText: "Which years do you need?",
+                from: "paul@plan.example",
+                fromName: "Paul",
+                mode: .reply,
+                suppliedText: "Write my reply using these owner notes: send all filed forms for 23/24 to 25/26 tax years\nWhich years do you need?",
+                authorInstruction: "Write my reply using these owner notes: send all filed forms for 23/24 to 25/26 tax years",
+                requestedPassages: [],
+                outgoingAttachmentCount: 0
+            ))
+        }
+        let calUnavailable = try await MailPiReply.handle(try call("find_free_time", ["date": "today"]), tools: tools(), passages: .init())
+        XCTAssertTrue((calUnavailable["error"] as? String)?.contains("owner's notes") == true)
     }
 }
 #endif

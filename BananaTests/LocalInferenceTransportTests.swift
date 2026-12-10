@@ -243,6 +243,23 @@ final class LocalInferenceTransportTests: XCTestCase {
         let textProps = try XCTUnwrap(variants[1]["properties"] as? [String: Any])
         XCTAssertEqual((textProps["type"] as? [String: Any])?["const"] as? String, "text")
         XCTAssertEqual((textProps["text"] as? [String: Any])?["minLength"] as? Int, 1)
+
+        var toolResultRequest = input([
+            ["role": "user", "text": "Can we approve this?"],
+            ["role": "assistant", "content": [["type": "toolCall", "id": "call_1", "name": "write_reply", "arguments": ["body": "Yes"]]]],
+            ["role": "toolResult", "toolCallId": "call_1", "text": #"{"accepted":false}"#, "isError": false],
+        ])
+        toolResultRequest["tools"] = [tool]
+        toolResultRequest["toolChoice"] = "required"
+        let cappedPayload = try XCTUnwrap(try LocalInferenceTransport.toolRecoveryPayload(
+            toolResultRequest, serverModel: "mlxserve/test", maxTokens: 4096, backend: .mlxServe))
+        XCTAssertEqual(cappedPayload["max_tokens"] as? Int, 768)
+        let cappedMessages = try XCTUnwrap(cappedPayload["messages"] as? [[String: Any]])
+        XCTAssertEqual(cappedMessages.last?["role"] as? String, "user")
+        XCTAssertEqual(
+            cappedMessages.last?["content"] as? String,
+            "Return the next action as a single JSON object matching the response schema."
+        )
     }
 
     func testRecoveredContentTranslatesToolCallAndTextAndFailsClosed() throws {
@@ -426,5 +443,122 @@ final class LocalInferenceTransportTests: XCTestCase {
         let variants = try XCTUnwrap(reqSchema["anyOf"] as? [[String: Any]])
         XCTAssertEqual(variants.count, 2)
         XCTAssertFalse(variants.contains { ((($0["properties"] as? [String: Any])?["type"] as? [String: Any])?["const"] as? String) == "text" })
+
+        let mlxRequired = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(requiredReq, serverModel: "mlxserve/gemma", maxTokens: 512, backend: .mlxServe))
+        let mlxFormat = try XCTUnwrap(mlxRequired["response_format"] as? [String: Any])
+        let mlxSchema = try XCTUnwrap((mlxFormat["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        XCTAssertNil(mlxSchema["anyOf"])
+        XCTAssertEqual(mlxSchema["type"] as? String, "object")
+        let mlxProps = try XCTUnwrap(mlxSchema["properties"] as? [String: Any])
+        XCTAssertEqual((mlxProps["type"] as? [String: Any])?["const"] as? String, "tool_call")
+        XCTAssertEqual((mlxProps["name"] as? [String: Any])?["enum"] as? [String], ["read_mail_inbox", "list_tasks"])
+        XCTAssertEqual((mlxProps["arguments"] as? [String: Any])?["type"] as? String, "object")
+    }
+
+    func testContentRejectsDisallowedToolCallsForRecovery() throws {
+        let disallowedResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "tool_calls",
+                "message": [
+                    "role": "assistant",
+                    "tool_calls": [[
+                        "id": "c1",
+                        "type": "function",
+                        "function": ["name": "submit_reply", "arguments": #"{"body":"Hi"}"#],
+                    ]],
+                ],
+            ]],
+        ]
+        let allowed: Set<String> = ["ask_owner", "no_reply_needed"]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(
+            disallowedResponse, hasTools: true, requiresToolCall: true, allowedTools: allowed
+        )) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .disallowedToolCall(toolName: "submit_reply"))
+        }
+
+        let malformedDisallowedResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "tool_calls",
+                "message": [
+                    "role": "assistant",
+                    "tool_calls": [[
+                        "id": "c1",
+                        "type": "function",
+                        "function": ["name": "submit_reply", "arguments": "{bad"],
+                    ]],
+                ],
+            ]],
+        ]
+        XCTAssertThrowsError(try LocalInferenceTransport.content(
+            malformedDisallowedResponse, hasTools: true, requiresToolCall: true, allowedTools: allowed
+        )) { error in
+            XCTAssertEqual(error as? LocalInferenceTransport.ToolRecoveryError, .disallowedToolCall(toolName: "submit_reply"))
+        }
+
+        let allowedResponse: [String: Any] = [
+            "choices": [[
+                "finish_reason": "tool_calls",
+                "message": [
+                    "role": "assistant",
+                    "tool_calls": [[
+                        "id": "c2",
+                        "type": "function",
+                        "function": ["name": "ask_owner", "arguments": #"{"note":"Confirm?"}"#],
+                    ]],
+                ],
+            ]],
+        ]
+        XCTAssertNoThrow(try LocalInferenceTransport.content(
+            allowedResponse, hasTools: true, requiresToolCall: true, allowedTools: allowed
+        ))
+    }
+
+    func testToolRecoveryAfterExhaustingSubmitReplyRestrictsSchemaToRemainingTools() throws {
+        let req: [String: Any] = [
+            "instructions": "Help the owner.",
+            "tools": [
+                ["name": "ask_owner", "description": "Ask the owner.", "parameters": ["type": "object", "properties": ["note": ["type": "string"]]]],
+                ["name": "no_reply_needed", "description": "No reply needed.", "parameters": ["type": "object", "properties": ["reason": ["type": "string"]]]],
+            ],
+            "toolChoice": "required",
+            "messages": [["role": "user", "text": "Decide how to handle this email."]],
+        ]
+        let mlxRecovery = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(
+            req, serverModel: "mlxserve/gemma", maxTokens: 512, backend: .mlxServe, preferredToolName: nil
+        ))
+        let mlxFormat = try XCTUnwrap(mlxRecovery["response_format"] as? [String: Any])
+        let mlxSchema = try XCTUnwrap((mlxFormat["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let mlxProps = try XCTUnwrap(mlxSchema["properties"] as? [String: Any])
+        XCTAssertEqual((mlxProps["name"] as? [String: Any])?["enum"] as? [String], ["ask_owner", "no_reply_needed"])
+
+        let workerRecovery = try XCTUnwrap(LocalInferenceTransport.toolRecoveryPayload(
+            req, serverModel: "gemma", maxTokens: 512, backend: .worker, preferredToolName: nil
+        ))
+        let workerFormat = try XCTUnwrap(workerRecovery["response_format"] as? [String: Any])
+        let workerSchema = try XCTUnwrap((workerFormat["json_schema"] as? [String: Any])?["schema"] as? [String: Any])
+        let variants = try XCTUnwrap(workerSchema["anyOf"] as? [[String: Any]])
+        let toolNames = variants.compactMap { (($0["properties"] as? [String: Any])?["name"] as? [String: Any])?["const"] as? String }
+        XCTAssertEqual(toolNames, ["ask_owner", "no_reply_needed"])
+    }
+
+    func testMlxServeModelFlagsForHybridAndDenseArchitectures() {
+        XCTAssertEqual(LocalInferenceTransport.mlxServeModelFlags(forModelType: "gemma4"), ["--kv-quant", "8"])
+        XCTAssertEqual(
+            LocalInferenceTransport.mlxServeModelFlags(forModelType: "qwen3_5"),
+            ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+        )
+        XCTAssertEqual(
+            LocalInferenceTransport.mlxServeModelFlags(forModelType: "qwen4_moe"),
+            ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+        )
+        XCTAssertEqual(
+            LocalInferenceTransport.mlxServeModelFlags(forModelType: "inkling2_loop"),
+            ["--kv-quant", "8", "--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+        )
+        XCTAssertEqual(
+            LocalInferenceTransport.mlxServeModelFlags(forModelType: "lfm2"),
+            ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
+        )
+        XCTAssertEqual(LocalInferenceTransport.mlxServeModelFlags(forModelType: "llama"), [])
     }
 }

@@ -290,7 +290,7 @@ export function workspaceExtension(
             : JSON.stringify(brief((actions[0] ?? null) as WorkspaceAction | null));
         return (
           `Revision ${doc?.revision ?? 0}\n` +
-          'Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. Multiple drafts requested together may be emitted together. Workspace: ' +
+          'Draft/confirmation tools open native review and never auto-save or auto-send; never claim saved/sent. When multiple drafts or confirmations are requested in one turn, emit all of them together (up to 4). Workspace: ' +
           workspaceSummary
         );
       }),

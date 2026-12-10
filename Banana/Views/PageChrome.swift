@@ -67,6 +67,8 @@ struct DateLine<Trailing: View>: View {
     let step: (Int) -> Void
     let toCurrent: () -> Void
     @ViewBuilder var trailing: Trailing
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .subheadline) private var accessibleHeight: CGFloat = 44
     #if os(macOS)
     @Environment(\.wideShell) private var wideShell
     #endif
@@ -120,14 +122,7 @@ struct DateLine<Trailing: View>: View {
             arrow("chevron.left", "Previous \(unit)") { step(-1) }
 
             HStack(spacing: 6) {
-                Text(words.name)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                if let dates = words.dates {
-                    Text(dates)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                periodLabel(name: words.name, dates: words.dates)
                 if loading {
                     ProgressView().controlSize(.mini)
                 }
@@ -142,20 +137,17 @@ struct DateLine<Trailing: View>: View {
             }
 
             Spacer(minLength: 0)
-            trailing
-            if !isCurrent {
-                Button(home) { toCurrent() }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityLabel("Return to \(home.lowercased())")
-                    .accessibilityIdentifier("dateLine.home")
+            if isCurrent {
+                homeButton.hidden().accessibilityHidden(true)
+            } else {
+                homeButton.accessibilityIdentifier("dateLine.home")
             }
+            trailing
             arrow("chevron.right", "Next \(unit)") { step(1) }
                 .disabled(!canGoForward)
         }
         .padding(.horizontal, 8)
-        .frame(height: 44)
+        .frame(minHeight: textSize.isAccessibilitySize ? max(44, accessibleHeight) : 44)
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 24).onEnded { value in
             let horizontal = value.translation.width
@@ -163,6 +155,38 @@ struct DateLine<Trailing: View>: View {
             let delta = DateLineWording.step(forSwipe: horizontal)
             if delta < 0 || canGoForward { step(delta) }
         })
+    }
+
+    @ViewBuilder
+    private func periodLabel(name: String, dates: String?) -> some View {
+        let title = Text(name)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.primary)
+        if let dates {
+            let date = Text(dates).font(.caption).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                if !textSize.isAccessibilitySize {
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        title
+                        date
+                    }
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    title
+                    date
+                }
+            }
+        } else {
+            title
+        }
+    }
+
+    private var homeButton: some View {
+        Button(home) { toCurrent() }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Return to \(home.lowercased())")
     }
 
     private func arrow(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> some View {
@@ -217,7 +241,11 @@ private struct AddButton<Items: View>: ViewModifier {
         content.toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { PageChrome.shared.showAssistant = true } label: { BananaAIIcon(placement: .topTrailing, size: 26) }
-                    .accessibilityLabel("Ask or add")
+                    .accessibilityLabel("Ask Banana")
+                    .accessibilityIdentifier("shell.ai")
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button("Add", systemImage: "plus") { PageChrome.shared.showAdd = true }
                     .accessibilityIdentifier(identifier)
             }
         }
@@ -406,11 +434,34 @@ final class PageChrome: ObservableObject {
     var reviewFrom: AppSection = .plan
     @Published var showSettings = false
     @Published var showAdd = false
-    var agentPrefill: String?
+    var agentPrefill: (text: String, submit: Bool)?
     @Published var pendingAdd: AddKind?
+    var pendingEventPhrase: String?
+
+    func takeEventPhrase() -> String? {
+        defer { pendingEventPhrase = nil }
+        return pendingEventPhrase
+    }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
-    @Published var showAssistant = false
+    @Published var workspacePanel: WorkspacePanel?
+    #if os(iOS)
+    @Published private(set) var inspectedPlanEvent: CalendarEventSheet?
+
+    func inspectPlanEvent(_ event: CalendarEventSheet) {
+        inspectedPlanEvent = event
+        workspacePanel = WorkspacePanel.afterSelectingEvent(current: workspacePanel)
+    }
+    #endif
+
+    var showAssistant: Bool {
+        get { workspacePanel == .chat }
+        set {
+            if newValue { workspacePanel = .chat }
+            else if workspacePanel == .chat { workspacePanel = nil }
+        }
+    }
+
     var assistantDestination: AppSection?
 }
 
@@ -449,6 +500,7 @@ struct ReviewToolbarItem: ToolbarContent {
 
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
+    var accessibilityName: LocalizedStringKey = "More"
     @ViewBuilder var items: Items
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -486,7 +538,7 @@ struct MoreMenu<Items: View>: View {
             Image(systemName: "ellipsis")
         }
         .menuIndicator(.hidden)
-        .accessibilityLabel("More")
+        .accessibilityLabel(Text(accessibilityName))
         .accessibilityIdentifier(identifier)
     }
 }
@@ -502,11 +554,17 @@ struct PageTitleMenu<Items: View>: View {
     var subtitle: String? = nil
     var badge = 0
     var identifier = "page.title"
+    var fills = false
+    var labelWidth: CGFloat?
+    var fitLabel = false
     @ViewBuilder var items: Items
 
     var body: some View {
         Menu { items } label: {
-            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true)
+            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills || fitLabel)
+                .frame(maxWidth: fills ? .infinity : nil)
+                .frame(width: labelWidth)
+                .contentShape(Rectangle())
         }
         .menuIndicator(.hidden)
         .tint(.primary)
@@ -532,24 +590,30 @@ private struct PageTitleLabel: View {
     let subtitle: String?
     let badge: Int
     let chevron: Bool
+    var fitsWidth = false
     @Environment(\.layoutClass) private var layoutClass
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             VStack(alignment: .leading, spacing: 0) {
-                Text(title)
-                    .font(.title3.weight(.bold))
-                    .foregroundStyle(.primary)
+                HStack(spacing: DS.Space.s) {
+                    Text(title)
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.primary)
+                    if chevron {
+                        Image(systemName: "chevron.down")
+                            .font(.footnote.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let subtitle, layoutClass == .compact {
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .minimumScaleFactor(fitsWidth ? 0.8 : 1)
                 }
             }
             .lineLimit(1)
-            if chevron {
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .foregroundStyle(.secondary)
-            }
             if let subtitle, layoutClass == .regular {
                 Text(subtitle).font(.title3).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -563,7 +627,7 @@ private struct PageTitleLabel: View {
             }
         }
         .padding(.horizontal, DS.Space.xs)
-        .fixedSize()
+        .fixedSize(horizontal: !fitsWidth, vertical: true)
     }
 }
 

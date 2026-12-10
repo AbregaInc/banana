@@ -10,7 +10,7 @@ import { r2Blobs } from "./adapters/r2.js";
 export class Mailbox extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    const config = configFrom(env);
+    const config = configFrom(env, "mailbox");
     const random = (n) => crypto.getRandomValues(new Uint8Array(n));
     const deps = {
       config, db: d1(env.DB), google: createGoogle(config, (...args) => fetch(...args)),

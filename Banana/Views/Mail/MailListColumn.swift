@@ -13,7 +13,7 @@ struct MailListColumn: View {
             if !bottomBarShell && !wideShell {
                 MailSearchField(session: session, scope: scope)
             }
-            MailListHeader(session: session, feed: session.feed, arrangement: arrangement, scope: scope)
+            MailListHeader(session: session, arrangement: arrangement, scope: scope)
             MailListHost(session: session, style: MailRowStyle(arrangement),
                          opensOnTap: arrangement.tapOpens)
                 .id(scope)
@@ -30,7 +30,6 @@ struct MailListColumn: View {
 
 private struct MailListHeader: View {
     let session: MailSession
-    @ObservedObject var feed: MailListFeed
     let arrangement: MailArrangement
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
@@ -45,24 +44,33 @@ private struct MailListHeader: View {
 
     private var header: some View {
         HStack(alignment: headerAlignment, spacing: DS.Space.s) {
-            if !wideShell { title }
-            if bottomBarShell, case .search = scope.place {
-                Button { session.show(.inbox) } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+            if case .search = scope.place {
+                if wideShell {
+                    MailSearchResultCount(feed: session.feed)
+                } else {
+                    MailSearchHeading(feed: session.feed, titleFont: titleFont) { title }
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Close search")
-                .accessibilityIdentifier("mail.search.close")
+                Spacer(minLength: 0)
+                if bottomBarShell {
+                    Button { session.show(.inbox) } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            #if os(iOS)
+                            .font(.system(size: 20))
+                            #endif
+                            .foregroundStyle(.secondary)
+                            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close search")
+                    .accessibilityIdentifier("mail.search.close")
+                }
+            } else if wideShell {
+                Spacer(minLength: 0)
+            } else {
+                title
+                MailHeaderSyncStatus(source: session.source, scope: scope, titleFont: titleFont)
             }
-            if feed.shown.hasDelivered {
-                Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
-                    .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
-                    .accessibilityIdentifier(MailID.listCount)
-            }
-            #if os(iOS)
-            if let progress = session.source.syncProgress { MailHeaderSyncProgress(progress: progress) }
-            #endif
-            Spacer(minLength: 0)
             Button { session.compose() } label: {
                 Image(systemName: "square.and.pencil")
                     #if os(iOS)
@@ -109,38 +117,10 @@ private struct MailListHeader: View {
     }
 
     @ViewBuilder private var title: some View {
-        let name = Text(MailPlacesModel.title(of: scope))
-            .font(titleFont).lineLimit(1)
         if arrangement.showsControl {
-            name
+            Text(MailPlacesModel.title(of: scope)).font(titleFont).lineLimit(1)
         } else {
-            Menu {
-                if bottomBarShell, case .search(let expression) = scope.place {
-                    MailEditSearchButton(expression: expression)
-                }
-                ForEach(MailPlacesModel.all) { place in
-                    Button {
-                        session.show(place.mailbox)
-                    } label: {
-                        Label(place.title, systemImage: place.mailbox == scope.mailbox ? "checkmark" : place.symbol)
-                    }
-                }
-                if bottomBarShell, let source = session.source as? MailLiveSource {
-                    Menu {
-                        MailAccountsMenuItems(source: source, accounts: source.accounts)
-                    } label: {
-                        Label("Accounts", systemImage: "person.crop.circle")
-                    }
-                    .accessibilityIdentifier("mail.accounts")
-                }
-            } label: {
-                HStack(spacing: DS.Space.xs) {
-                    name
-                    Image(systemName: "chevron.down").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier(MailID.placeMenu)
+            MailPlaceTitleMenu(session: session, font: titleFont)
         }
     }
 
@@ -149,6 +129,59 @@ private struct MailListHeader: View {
         if textSize.isAccessibilitySize { return .headline.weight(.bold) }
         #endif
         return bottomBarShell ? .title.weight(.bold) : .title3.weight(.semibold)
+    }
+}
+
+struct MailSearchHeading<Title: View>: View {
+    let feed: MailListFeed
+    var titleFont: Font = .title3.weight(.bold)
+    @ViewBuilder var title: Title
+    @Environment(\.dynamicTypeSize) private var textSize
+
+    var body: some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                title
+                MailSearchResultCount(feed: feed, reservesLine: true)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        } else {
+            HStack(spacing: DS.Space.s) {
+                title
+                MailSearchResultCount(feed: feed, titleFont: titleFont)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+}
+
+struct MailSearchResultCount: View {
+    @ObservedObject var feed: MailListFeed
+    var titleFont: Font?
+    var reservesLine = false
+
+    var body: some View {
+        if feed.shown.hasDelivered {
+            if let titleFont {
+                label.hidden()
+                    .overlay {
+                        MailTitleBaseline(font: titleFont)
+                            .overlay(alignment: Alignment(horizontal: .center, vertical: .firstTextBaseline)) {
+                                label.fixedSize()
+                            }
+                    }
+            } else {
+                label
+            }
+        } else if reservesLine {
+            Text(verbatim: " ").font(.subheadline).hidden().accessibilityHidden(true)
+        }
+    }
+
+    private var label: some View {
+        Text(MailToastText.number(feed.shown.total.value) + (feed.shown.total.isAtLeast ? "+" : ""))
+            .font(.subheadline).monospacedDigit().foregroundStyle(.secondary)
+            .accessibilityIdentifier(MailID.listCount)
     }
 }
 

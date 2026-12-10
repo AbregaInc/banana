@@ -115,7 +115,7 @@ final class MailFixtureSource: MailSource {
     private var accountObservers: [UUID: @MainActor ([MailAccount]) -> Void] = [:]
 
     let status = MailStatus(MailNotYet.emptyStatus)
-    var syncProgress: MailSyncProgress?
+    private(set) var syncFixture: String?
     let badges = MailBadges(MailBadgeCounts(unreadInFirstSplit: 0, needsAnswer: 0))
 
     var now: Date { MailFixtureConversations.now }
@@ -132,10 +132,8 @@ final class MailFixtureSource: MailSource {
         mirrorsProviderDraftCopies = args.contains("--mail-provider-draft-copy")
         if let index = args.firstIndex(of: "--mail-sync-progress-fixture"), index + 1 < args.count {
             let mode = args[index + 1]
-            let model = MailSyncProgress()
-            model.update(.init(completed: 25, pending: mode == "done" ? 0 : 75,
-                               totalKnown: mode != "unknown", paused: mode == "paused"))
-            syncProgress = model
+            syncFixture = mode
+            status.value.isOnline = mode != "offline"
         }
         #endif
         if gmailDelay != nil {
@@ -215,11 +213,14 @@ final class MailFixtureSource: MailSource {
 
     var accounts: [MailAccount] {
         [MailAccount(id: MailFixtureConversations.account, shortName: "z0",
-                     state: .connected, health: .live, lastSyncAt: MailFixtureConversations.now,
+                     state: .connected, health: syncFixture == "unavailable" ? .offline : .live,
+                     lastSyncAt: MailFixtureConversations.now,
                      identities: Self.identities.filter { $0.account == MailFixtureConversations.account },
-                     keptAfterRemoval: 0),
+                     keptAfterRemoval: 0, checkingForNewMail: syncFixture == "checking",
+                     downloadingOlderMail: syncFixture == "older"),
          MailAccount(id: MailFixtureConversations.secondAccount, shortName: "abrega",
-                     state: .connected, health: .live, lastSyncAt: MailFixtureConversations.now,
+                     state: .connected, health: syncFixture == "unavailable" ? .offline : .live,
+                     lastSyncAt: MailFixtureConversations.now,
                      identities: Self.identities.filter { $0.account == MailFixtureConversations.secondAccount },
                      keptAfterRemoval: 0)]
     }
@@ -269,6 +270,10 @@ final class MailFixtureSource: MailSource {
     }
 
     func conversation(_ id: MailConversationID) async -> MailConversation? {
+        conversationValue(id)
+    }
+
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
         conversationValue(id)
     }
 

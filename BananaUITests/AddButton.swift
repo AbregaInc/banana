@@ -8,4 +8,14 @@ extension XCUIApplication {
         _ = XCTWaiter().wait(for: [ready], timeout: 20)
         return own.exists || !field.exists ? own : field
     }
+    func tapAddChoices(_ page: String) {
+        plus(page).tap()
+        tapShellAddIfShown()
+    }
+
+    func tapShellAddIfShown() {
+        let add = buttons["shell.add"].firstMatch
+        if add.exists { add.tap() }
+    }
+
 }

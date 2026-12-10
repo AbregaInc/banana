@@ -16,13 +16,13 @@ for (let i = 2; i < process.argv.length; ) {
   const k = process.argv[i];
   const v = process.argv[i + 1];
   const validKeys = [
-    '--model-path', '--port', '--mode', '--thinking', '--out', '--scenario',
+    '--model-path', '--mlx-serve', '--port', '--mode', '--thinking', '--out', '--scenario',
     '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
     '--ctx-budget', '--archive', '--deferred-tools',
   ];
   if (!validKeys.includes(k) || !v) {
     throw Error(
-      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
+      'Usage: node run.mjs --model-path DIR [--mlx-serve BIN] --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
     );
   }
   args.set(k, v);
@@ -30,6 +30,7 @@ for (let i = 2; i < process.argv.length; ) {
 }
 
 const modelPath = args.get('--model-path');
+const mlxServeBin = args.get('--mlx-serve') ?? MLX_SERVE;
 const port = Number(args.get('--port'));
 const mode = args.get('--mode');
 const thinking = args.get('--thinking');
@@ -106,7 +107,7 @@ async function loadAgentRuntime() {
     nativeAgentConfiguration: JSON.stringify({
       mailAvailable: true,
       mailEvidenceAvailable: true,
-      ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true } : {}),
+      ...(fullApp === 'on' ? { workoutsAvailable: true, podcastsAvailable: true, personalContextAvailable: true } : {}),
       ...(deferredTools === 'on' ? { deferredTools: true } : {}),
     }),
     nativeCurrentClock: () => JSON.stringify(fixtures.clock),
@@ -1078,6 +1079,33 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
       };
       return { isError: false, text: JSON.stringify(payload) };
     }
+    if (fullApp === 'on' && call.name === 'read_personal_context') {
+      const pc = fixtures.personalContext;
+      if (!pc) {
+        return { isError: false, text: JSON.stringify({ available: false, groundingNote: fixtures.personalContextPrompt ?? '' }) };
+      }
+      const section = typeof call.arguments?.section === 'string' ? call.arguments.section.trim().toLowerCase() : 'all';
+      const baseMeta = {
+        schemaVersion: pc.schemaVersion ?? 1,
+        account: pc.account,
+        updatedAtMillis: pc.updatedAtMillis,
+        groundingNote: pc.groundingNote,
+      };
+      const sectionMap = {
+        working_hours: pc.workingHours,
+        calendar_habits: pc.calendarHabits,
+        contacts: pc.frequentContacts,
+        workflows: pc.recurringWorkflows,
+        preferences: pc.preferences,
+      };
+      if (!section || section === 'all') {
+        return { isError: false, text: JSON.stringify(pc) };
+      }
+      if (Object.hasOwn(sectionMap, section)) {
+        return { isError: false, text: JSON.stringify({ ...baseMeta, section, data: sectionMap[section] }) };
+      }
+      return { isError: true, text: `Unknown personal context section "${section}".` };
+    }
     if (fullApp === 'on' && fullAppReadTools.has(call.name)) {
       const res = runSwiftDriver(driverBin, {
         op: call.name,
@@ -1158,6 +1186,11 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
     return { isError: true, text: `Unsupported tool ${call.name}` };
   }
 
+  const scenarioInstructions =
+    scenario.injectPersonalContext === true && fixtures.personalContextPrompt
+      ? `${runtime.base.instructions}\n<personal-context>\n${fixtures.personalContextPrompt}\n</personal-context>`
+      : runtime.base.instructions;
+
   for (const turn of scenario.turns) {
     messages.push({ role: 'user', text: turn.user });
     const invoker = makeModelInvoker(endpoint, serverModel);
@@ -1175,7 +1208,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
         : runtime.base.tools;
       const out = await runtime.route(
         {
-          instructions: runtime.base.instructions,
+          instructions: scenarioInstructions,
           tools: activeTools,
           messages: [...messages],
           temperature: tempOverride ?? 0.2,
@@ -1325,12 +1358,12 @@ const mlxArgs = [
 if (kvQuant !== 'off') {
   mlxArgs.push('--kv-quant', kvQuant);
 }
-if (modelType.startsWith('qwen3_5')) {
+if (modelType.startsWith('qwen3_5') || modelType.startsWith('qwen4') || modelType.startsWith('inkling2')) {
   mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
 } else if (modelType.startsWith('lfm2')) {
   mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
 }
-const child = spawn(MLX_SERVE, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(mlxServeBin, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
 let stderr = '';
 child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
 const runStartedAt = Date.now();

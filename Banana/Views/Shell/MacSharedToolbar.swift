@@ -4,8 +4,8 @@ import SwiftUI
 struct MacSharedToolbar: ViewModifier {
     let section: AppSection
     let railShown: Bool
-    let rightPanelVisible: Bool
-    let toggleRightPanel: () -> Void
+    let panel: WorkspacePanel?
+    let togglePanel: (WorkspacePanel) -> Void
     @State private var layout = Layout.standard
 
     private enum Layout: Equatable {
@@ -17,7 +17,7 @@ struct MacSharedToolbar: ViewModifier {
             else { self = .wide }
         }
 
-        var leading: CGFloat { self == .narrow ? 248 : 304 }
+        var leading: CGFloat { self == .narrow ? 228 : 294 }
         var search: CGFloat {
             switch self {
             case .narrow: 136
@@ -25,7 +25,7 @@ struct MacSharedToolbar: ViewModifier {
             case .wide: 272
             }
         }
-        var trailing: CGFloat { self == .narrow ? 128 : self == .standard ? 136 : 168 }
+        var trailing: CGFloat { self == .narrow ? 152 : self == .standard ? 176 : 206 }
     }
 
     func body(content: Content) -> some View {
@@ -59,16 +59,12 @@ struct MacSharedToolbar: ViewModifier {
                                 .labelStyle(.iconOnly)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
 
-                                Button(action: toggleRightPanel) {
-                                    Image(systemName: "sidebar.trailing")
-                                        .frame(width: 36, height: 36)
-                                        .contentShape(Rectangle())
+                                if section == .plan {
+                                    panelButton(.details, label: "Details", symbol: panel == .details ? "info.circle.fill" : "info.circle")
                                 }
-                                .buttonStyle(.borderless)
-                                .glassEffect(.regular.interactive(), in: .capsule)
-                                .help(rightPanelVisible ? "Hide Right Panel" : "Show Right Panel")
-                                .accessibilityLabel(rightPanelVisible ? "Hide right panel" : "Show right panel")
-                                .accessibilityIdentifier("shell.rightPanel.toggle")
+                                #if BANANA_AI
+                                panelButton(.chat, label: "Chat", symbol: panel == .chat ? "bubble.left.fill" : "bubble.left")
+                                #endif
                             }
                             .frame(width: layout.trailing, height: 36, alignment: .trailing)
                             .environment(\.wideShell, true)
@@ -82,6 +78,19 @@ struct MacSharedToolbar: ViewModifier {
             .onGeometryChange(for: Layout.self) { geometry in
                 Layout(width: geometry.size.width - (railShown ? 0 : 78))
             } action: { layout = $0 }
+    }
+
+    private func panelButton(_ kind: WorkspacePanel, label: String, symbol: String) -> some View {
+        Button { togglePanel(kind) } label: {
+            Image(systemName: symbol)
+                .frame(width: 36, height: 36)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .help(panel == kind ? "Hide \(label)" : "Show \(label)")
+        .accessibilityLabel(panel == kind ? "Hide \(label.lowercased())" : "Show \(label.lowercased())")
+        .accessibilityIdentifier(kind == .details ? "shell.details" : "shell.ai")
     }
 
     @ViewBuilder private func leading(_ page: AnyView?) -> some View {

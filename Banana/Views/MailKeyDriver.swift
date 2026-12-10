@@ -262,8 +262,9 @@ final class MailKeyDriver {
     }
 
     func snapshot(to url: URL) {
-        guard let view = window?.contentView, view.bounds.width > 0,
-              let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
+        guard let content = window?.contentView else { return }
+        let view = Self.argument("--mail-key-window-frame") == "yes" ? content.superview ?? content : content
+        guard view.bounds.width > 0, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)
         guard let png = bitmap.representation(using: .png, properties: [:]) else { return }
         try? png.write(to: url)

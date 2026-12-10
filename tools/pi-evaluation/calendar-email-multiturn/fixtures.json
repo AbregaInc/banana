@@ -814,6 +814,50 @@
       { "title": "30 min Coffee", "slug": "coffee-30", "durationMinutes": 30, "active": true, "url": "https://book.bananatheapp.com/noor/coffee-30" }
     ]
   },
+  "personalContext": {
+    "schemaVersion": 1,
+    "account": "noor@plan.example",
+    "updatedAtMillis": 1764336600000,
+    "groundingNote": "Personal habits and preferences only — always check live calendar, mail, and tasks tools for facts and availability.",
+    "workingHours": {
+      "timeZoneIdentifier": "America/New_York",
+      "typicalStartHour": 9,
+      "typicalStartMinute": 0,
+      "typicalEndHour": 17,
+      "typicalEndMinute": 30,
+      "defaultWakeMinutes": 390,
+      "prepBufferMinutes": 45,
+      "weekendMode": "hold",
+      "weekStartWeekday": 2,
+      "reserveTaskTime": true,
+      "sampleWeekdayCount": 14
+    },
+    "calendarHabits": {
+      "medianMeetingMinutes": 45,
+      "avgWeekdayMeetings": 2.4,
+      "busiestWeekday": "Wednesday",
+      "lightestWeekday": "Friday",
+      "morningMeetingShare": 0.56,
+      "weekendEventShare": 0.14,
+      "timedEventCount": 24
+    },
+    "frequentContacts": [
+      { "email": "sam.rivera@plan.example", "name": "Sam Rivera", "interactionCount": 6, "lastInteractionDay": "2026-12-09", "contextLabel": "Work", "recencyScore": 5.4 },
+      { "email": "priya@plan.example", "name": "Priya Nair", "interactionCount": 5, "lastInteractionDay": "2026-12-09", "contextLabel": "Work", "recencyScore": 4.6 },
+      { "email": "kyle.patel@harbor.example", "name": "Kyle Patel", "interactionCount": 4, "lastInteractionDay": "2026-12-15", "contextLabel": "Family", "recencyScore": 3.8 },
+      { "email": "alex@plan.example", "name": "Alex Rivera", "interactionCount": 4, "lastInteractionDay": "2026-12-14", "contextLabel": "Work", "recencyScore": 3.7 }
+    ],
+    "recurringWorkflows": [
+      { "title": "Design Standup", "source": "calendar", "cadence": "Every weekday", "typicalTime": "09:30", "durationMinutes": 30, "calendarTitle": "Work", "occurrenceCount": 5 },
+      { "title": "Sprint Planning", "source": "calendar", "cadence": "Every week on Wed", "typicalTime": "09:00", "durationMinutes": 60, "calendarTitle": "Work", "occurrenceCount": 4 },
+      { "title": "Morning Mobility", "source": "routine", "cadence": "07:00 daily", "durationMinutes": 15, "occurrenceCount": 1 }
+    ],
+    "preferences": [
+      { "id": "deep-work", "category": "focus", "text": "Prefer mornings before 11:00 AM for deep work when possible", "updatedAtMillis": 1764336600000 },
+      { "id": "travel-buffer", "category": "scheduling", "text": "Keep 15-minute buffers before offsite appointments", "updatedAtMillis": 1764336600000 }
+    ]
+  },
+  "personalContextPrompt": "Personal habits and preferences only — always check live calendar, mail, and tasks tools for facts and availability.\nWorking hours (America/New_York): 09:00-17:30, prep 45m, weekend hold\nCalendar habits: median meeting 45m, busiest Wednesday, lightest Friday, morning 56%\nFrequent contacts: Sam Rivera <sam.rivera@plan.example>; Priya Nair <priya@plan.example>; Kyle Patel <kyle.patel@harbor.example>; Alex Rivera <alex@plan.example>\nRecurring workflows: Design Standup (Every weekday @ 09:30); Sprint Planning (Every week on Wed @ 09:00); Morning Mobility (07:00 daily)\nPreferences: [focus] Prefer mornings before 11:00 AM for deep work when possible; [scheduling] Keep 15-minute buffers before offsite appointments",
   "workouts": [
     { "id": "wk-1", "activity": "Running", "start": "2026-11-28T07:15:00-05:00", "durationMinutes": 42, "distanceMeters": 8000, "energyKcal": 510, "avgHeartRate": 154, "maxHeartRate": 175, "source": "Apple Watch" },
     { "id": "wk-2", "activity": "Strength Training", "start": "2026-11-26T17:30:00-05:00", "durationMinutes": 50, "energyKcal": 340, "avgHeartRate": 122, "maxHeartRate": 146, "source": "Apple Watch" },

@@ -34,11 +34,25 @@ struct AssistantHistoryFiles {
 
     func bind(_ owner: String) { defaults.set(owner, forKey: "assistant.historyOwner") }
 
+    private static func draftPrefix(_ root: String) -> String { root + ".conversation." }
+
+    static func draftKey(_ root: String, conversation: String) -> String {
+        draftPrefix(root) + conversation
+    }
+
+    static func eraseDrafts(_ root: String, defaults: UserDefaults) {
+        defaults.removeObject(forKey: root)
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(draftPrefix(root)) {
+            defaults.removeObject(forKey: key)
+        }
+    }
+
     func erase(_ owner: String?) throws {
         let url = directory(for: owner)
         if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
-        for setting in ["assistant.selection", "assistant.savedNotes", "assistant.draft"] {
+        for setting in ["assistant.selection", "assistant.savedNotes"] {
             defaults.removeObject(forKey: key(setting, for: owner))
         }
+        Self.eraseDrafts(key("assistant.draft", for: owner), defaults: defaults)
     }
 }

@@ -38,6 +38,25 @@ final class SectionsAdaptiveUITest: XCTestCase {
         capture("workouts-landscape")
     }
 
+    func testReviewSharesPeriodAndDateAndKeepsControlsStableAtLargeText() {
+        let app = launch(["--review", "--dummy-health", "-reviewSpan", "week",
+                          "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        let period = app.descendants(matching: .any)["review.period"].firstMatch
+        let previous = app.buttons["Previous week"]
+        let next = app.buttons["Next week"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(period.label.contains("This week"))
+        XCTAssertTrue(previous.isHittable)
+        XCTAssertGreaterThan(period.frame.height, 44)
+        let previousFrame = previous.frame
+        let nextFrame = next.frame
+        capture("review-period-large-text")
+        previous.tap()
+        XCTAssertTrue(waitUntil { next.isEnabled })
+        XCTAssertEqual(previous.frame, previousFrame)
+        XCTAssertEqual(next.frame, nextFrame)
+    }
+
     func testSleepAndTrends() {
         let app = launch(["--sleep"])
         XCTAssertTrue(app.staticTexts["Last night"].waitForExistence(timeout: 20))

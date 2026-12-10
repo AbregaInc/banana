@@ -109,7 +109,12 @@ final class MailSession {
     let pane: MailPaneModel
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
+    var onVoiceFeedback: ((MailVoiceDraftEvent) -> Void)?
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
+
+    func recordVoiceFeedback(_ event: MailVoiceDraftEvent) {
+        onVoiceFeedback?(event)
+    }
 
     var undoStack = MailUndoStack()
     private(set) var scope: MailScope
@@ -142,6 +147,7 @@ final class MailSession {
     private var cancelIdle: (() -> Void)?
     private var queue: [MailListEffect] = []
     private var isDraining = false
+    private var preparedReaders: [MailConversationID: MailReaderModel] = [:]
 
     init(source: MailSource, now: Date, deviceName: String, defaults: UserDefaults? = nil,
          timers: MailTimers = .live, clock: @escaping () -> Date = Date.init, isSample: Bool = false, allowsChanges: Bool = true,
@@ -493,6 +499,30 @@ final class MailSession {
     func close() { send(.close) }
     func step(_ direction: MailDirection) { send(.step(direction)) }
 
+    func reader(for id: MailConversationID) -> MailReaderModel {
+        if let open = navigation.reader, open.id == id { return open }
+        if let prepared = preparedReaders[id] { return prepared }
+        let made = MailReaderModel(id: id, source: source, prepareOnly: true)
+        preparedReaders[id] = made
+        return made
+    }
+
+    @discardableResult
+    func settle(on id: MailConversationID) -> Bool {
+        guard navigation.composer == nil, let open = navigation.open, open != id else { return false }
+        for direction in [MailDirection.older, .newer] where model.neighbourID(of: open, direction) == id {
+            step(direction)
+            return navigation.open == id
+        }
+        return false
+    }
+
+    func keepPreparedNeighbours() {
+        guard let open = navigation.open else { preparedReaders.removeAll(); return }
+        let wanted = Set([MailDirection.older, .newer].compactMap { model.neighbourID(of: open, $0) })
+        preparedReaders = preparedReaders.filter { wanted.contains($0.key) }
+    }
+
     func act(_ action: MailAction, on id: MailConversationID? = nil) {
         guard !scope.isWriting else { return }
         send(.act(action, on: id))
@@ -605,7 +635,20 @@ final class MailSession {
         case .toast(let toast):
             showToast(toast)
         case .open(let id, let start, _):
-            if navigation.open != id { navigation.reader = MailReaderModel(id: id, source: source) }
+            if navigation.open != id {
+                #if os(iOS)
+                if let leaving = navigation.reader {
+                    leaving.stopObserving()
+                    preparedReaders[leaving.id] = leaving
+                }
+                let reader = preparedReaders.removeValue(forKey: id) ?? MailReaderModel(id: id, source: source)
+                reader.startObserving()
+                navigation.reader = reader
+                keepPreparedNeighbours()
+                #else
+                navigation.reader = MailReaderModel(id: id, source: source)
+                #endif
+            }
             onConversationNotificationClear?(id.account, id.thread, nil)
             if let host = navigation.composer?.host, host != id { closeComposer() }
             switch start {
@@ -615,6 +658,7 @@ final class MailSession {
             }
         case .close:
             navigation.reader = nil
+            preparedReaders.removeAll()
             closeComposer()
         case .reveal(let id, let beyond):
             hostCommands.send(.reveal(id, beyond: beyond))

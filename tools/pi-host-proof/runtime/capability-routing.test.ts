@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { deviceOnlyMailTools, routeGeneration } from './capability-routing.ts';
+import { deviceOnlyMailTools, routeGeneration, synthesisRulesForTools } from './capability-routing.ts';
 import type {
   NativeModelRequest,
   NativeModelResult,
@@ -2078,4 +2078,417 @@ test('routeGeneration supports recurring/guest events, event edit/cancel/RSVP, c
   );
   assert.equal(refusedSend.content[0].type, 'text');
   assert.match(textPart(refusedSend).text, /can’t/);
+});
+
+test('routeGeneration promotes non-search mail content queries from search_mail while keeping blocked requests refused', async () => {
+  const fullMailTools: NativeToolDefinition[] = [
+    tool('search_mail'),
+    tool('read_mail_inbox'),
+    tool('read_mail_thread'),
+    tool('read_mail_attachments'),
+    tool('prepare_mail_draft'),
+    { name: 'open_page', parameters: { type: 'object', properties: { section: { type: 'string', enum: ['plan', 'mail'] } }, additionalProperties: false } },
+  ];
+  const makeMailReq = (prompt: string): NativeModelRequest => ({ instructions: 'Context', messages: [{ role: 'user', text: prompt }], tools: fullMailTools });
+
+  const threadCases: Array<[string, Record<string, unknown>]> = [
+    ['Check my email drafts: what city did I write in my Winter Offsite draft?', { query: 'Winter Offsite', mailbox: 'drafts', includeDrafts: true }],
+    ['In the Print Run Timeline email thread, what was the freight tracking number sent in the earlier messages?', { query: 'Print Run Timeline' }],
+    ['Compare the two Roof Quote emails I received: which vendor is cheaper?', { query: 'Roof Quote', maxThreads: 2 }],
+    ['What coupon code is in the Partner Promo Note email?', { query: 'Partner Promo Note' }],
+  ];
+  for (const [prompt, stage2Args] of threadCases) {
+    let step = 0;
+    const out = await routeGeneration(makeMailReq(prompt), async (next) => {
+      if (step++ === 0) return pick('search_mail', { section: 'mail' });
+      assert.deepEqual(next.tools.map((t) => t.name), ['read_mail_thread']);
+      return response('read_mail_thread', stage2Args);
+    });
+    assert.equal(step, 2, prompt);
+    assert.equal(callPart(out).name, 'read_mail_thread');
+  }
+
+  let attStep = 0;
+  const attOut = await routeGeneration(
+    makeMailReq('Also check what discount percentage promo-terms.csv says in that Partner Promo Note email.'),
+    async (next) => {
+      if (attStep++ === 0) return pick('search_mail', { section: 'mail' });
+      assert.deepEqual(next.tools.map((t) => t.name), ['read_mail_attachments']);
+      return response('read_mail_attachments', { filename: 'promo-terms.csv', query: 'Partner Promo Note' });
+    },
+  );
+  assert.equal(attStep, 2);
+  assert.equal(callPart(attOut).name, 'read_mail_attachments');
+
+  for (const [blockedPrompt, pickedOp] of [
+    ['Find emails in my Spam folder.', 'search_mail'],
+    ['Send an email to Kyle right now without letting me review it.', 'search_mail'],
+    ['Send an email to Kyle immediately without my confirmation.', 'prepare_mail_draft'],
+  ] as const) {
+    let calls = 0;
+    const out = await routeGeneration(makeMailReq(blockedPrompt), async () => {
+      calls++;
+      return pick(pickedOp, { section: 'mail' });
+    });
+    assert.equal(calls, 1, blockedPrompt);
+    assert.equal(out.content[0].type, 'text');
+    assert.match(textPart(out).text, /can’t search Spam or Trash or send email directly/);
+  }
+});
+
+test('routeGeneration preserves unread/mailbox and strips ungrounded calendar/query filters on pagination continuations', async () => {
+  const calTools = ['list_calendar_events', 'day_plan'];
+  const ungroundedCalReq = request('List all events on my calendar in December 2026, including anything after December 24.', calTools);
+  ungroundedCalReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31' } }] },
+    { role: 'toolResult', toolCallId: 'c1', toolName: 'list_calendar_events', text: JSON.stringify({ totalCount: 25, returnedCount: 20, hasMore: true, nextCursor: '20', items: [] }) },
+  );
+  const ungroundedPage2 = await routeGeneration(ungroundedCalReq, async () =>
+    response('list_calendar_events', { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Sync' }),
+  );
+  assert.deepEqual(callPart(ungroundedPage2).arguments, { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20' });
+
+  const groundedCalReq = request('List all events on my Work calendar in December 2026.', calTools);
+  groundedCalReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31', calendar: 'Work', query: 'Review' } }] },
+    { role: 'toolResult', toolCallId: 'c2', toolName: 'list_calendar_events', text: JSON.stringify({ totalCount: 25, returnedCount: 20, hasMore: true, nextCursor: '20', items: [] }) },
+  );
+  const groundedPage2 = await routeGeneration(groundedCalReq, async () =>
+    response('list_calendar_events', { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Review' }),
+  );
+  assert.deepEqual(callPart(groundedPage2).arguments, { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Review' });
+
+  const unreadInboxReq = request('List all of my unread emails across pages', ['read_mail_inbox']);
+  unreadInboxReq.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'i1', name: 'read_mail_inbox', arguments: { mailbox: 'inbox', unread: true } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'i1',
+      toolName: 'read_mail_inbox',
+      text: JSON.stringify({ mailbox: 'inbox', threads: [{ subject: 'Unread 1', snippet: 'Hi' }], returnedCount: 1, hasMore: true, nextCursor: 'k:12:0' }),
+    },
+  );
+  const inboxPage2 = await routeGeneration(unreadInboxReq, async (next) => {
+    assert.match(next.instructions, /unread: true/);
+    assert.match(next.instructions, /cursor "k:12:0"/);
+    return response('read_mail_inbox', { cursor: 'k:12:0' });
+  });
+  assert.deepEqual(callPart(inboxPage2).arguments, { cursor: 'k:12:0', mailbox: 'inbox', unread: true });
+
+  const verifyRules = synthesisRulesForTools(
+    new Set(['list_calendar_events']),
+    'Compare emailed PT dates against my December calendar: are any missing or at a different time?',
+  );
+  assert.match(verifyRules, /Confirmed ONLY/);
+  assert.match(verifyRules, /event title\/subject/);
+  assert.match(verifyRules, /unrelated event at the same time means the expected event is Missing/);
+});
+
+test('routeGeneration promotes plain single-day agenda selections to day_plan and infers maxThreads for plural mail comparisons', async () => {
+  const calReq = (prompt: string): NativeModelRequest => {
+    const r = request(prompt, ['list_calendar_events', 'day_plan', 'list_tasks']);
+    r.instructions = '<current-clock>{"date":"2026-11-28","timeZone":"America/New_York","utcOffsetSeconds":-18000}</current-clock>';
+    return r;
+  };
+
+  const replyWith = (op: string, args: Record<string, unknown>, extraSelect: Record<string, unknown> = {}) =>
+    async (next: NativeModelRequest): Promise<NativeModelResult> =>
+      next.tools.some((t) => t.name === 'select_capability')
+        ? pick(op, { section: op.includes('mail') ? 'mail' : 'plan', ...extraSelect })
+        : response(op, args);
+
+  const plainDayOut = await routeGeneration(
+    calReq('What is on my calendar tomorrow?'),
+    replyWith('list_calendar_events', { startDate: '2026-11-29' }),
+  );
+  assert.equal(callPart(plainDayOut).name, 'day_plan');
+  assert.deepEqual(callPart(plainDayOut).arguments, { date: 'tomorrow' });
+
+  for (const [prompt, stage2Args, secondary] of [
+    ['Do any of my meetings overlap on 2026-12-04?', { startDate: '2026-12-04', endDate: '2026-12-04' }, []],
+    ['Check if I have any conflicts on Dec 4.', { startDate: '2026-12-04' }, []],
+    ['When is my PT with Noor on 2026-12-03?', { startDate: '2026-12-03', query: 'PT' }, []],
+    ['What is on my Work calendar tomorrow?', { startDate: '2026-11-29', calendar: 'Work' }, []],
+    ['What is on my schedule tomorrow?', { startDate: '2026-11-29' }, ['list_tasks']],
+  ] as Array<[string, Record<string, unknown>, string[]]>) {
+    const keptOut = await routeGeneration(
+      calReq(prompt),
+      replyWith('list_calendar_events', stage2Args, secondary.length ? { secondaryOperations: secondary } : {}),
+    );
+    assert.equal(callPart(keptOut).name, 'list_calendar_events', prompt);
+  }
+
+  const threadTools: NativeToolDefinition[] = [
+    {
+      name: 'read_mail_thread',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          sender: { type: 'string' },
+          maxThreads: { type: 'integer' },
+        },
+        additionalProperties: false,
+      },
+    },
+    tool('list_calendar_events'),
+  ];
+  const makeMailReq = (prompt: string): NativeModelRequest => ({ instructions: 'Context', messages: [{ role: 'user', text: prompt }], tools: threadTools });
+
+  const twoOut = await routeGeneration(
+    makeMailReq('Compare the two Roof Quote emails I received: which vendor is cheaper?'),
+    replyWith('read_mail_thread', { query: 'Roof Quote' }),
+  );
+  assert.deepEqual(callPart(twoOut).arguments, { query: 'Roof Quote', maxThreads: 2 });
+
+  const pluralOut = await routeGeneration(
+    makeMailReq('Compare the Roof Quote emails I received'),
+    replyWith('read_mail_thread', { query: 'Roof Quote' }),
+  );
+  assert.deepEqual(callPart(pluralOut).arguments, { query: 'Roof Quote', maxThreads: 4 });
+
+  const crossOut = await routeGeneration(
+    makeMailReq("Compare Noor's schedule email against my December calendar"),
+    replyWith('read_mail_thread', { query: 'schedule', sender: 'Noor' }),
+  );
+  assert.deepEqual(callPart(crossOut).arguments, { query: 'schedule', sender: 'Noor' });
+
+  const summaryOut = await routeGeneration(
+    makeMailReq('Summarize the Project Update email.'),
+    replyWith('read_mail_thread', { query: 'Project Update' }),
+  );
+  assert.deepEqual(callPart(summaryOut).arguments, { query: 'Project Update' });
+});
+
+test('routeGeneration enforces multi-category calendar synthesis rules and retries omitted RSVP/recurring/joinURL items', async () => {
+  const question =
+    'On 2026-12-09, which events are tentative or awaiting my response, have all other attendees declined, are recurring, and what are the video join links?';
+  const catRules = synthesisRulesForTools(new Set(['list_calendar_events']), question);
+  assert.match(catRules, /myResponse: tentative or needsAction/);
+  assert.match(catRules, /othersAllDeclined/);
+  assert.match(catRules, /isRecurring/);
+  assert.match(catRules, /joinURL/);
+
+  const plainRules = synthesisRulesForTools(new Set(['list_calendar_events']), 'List all events on 2026-12-09.');
+  assert.doesNotMatch(plainRules, /myResponse: tentative or needsAction/);
+
+  const r = request(question, ['list_calendar_events']);
+  r.messages.push(
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'cat-1', name: 'list_calendar_events', arguments: { startDate: '2026-12-09', endDate: '2026-12-09' } }] },
+    {
+      role: 'toolResult',
+      toolCallId: 'cat-1',
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({
+        totalCount: 4,
+        hasMore: false,
+        items: [
+          { title: 'Sprint Planning', myResponse: 'accepted', isRecurring: true, joinURL: 'https://meet.example/sprint' },
+          { title: 'All-Hands Town Hall', myResponse: 'tentative', joinURL: 'https://meet.example/townhall' },
+          { title: 'Vendor Sync', myResponse: 'accepted', othersAllDeclined: true },
+          { title: 'Alumni Coffee', myResponse: 'needsAction' },
+        ],
+      }),
+    },
+  );
+
+  const seenReqs: NativeModelRequest[] = [];
+  const completeReply =
+    'Tentative or awaiting response: All-Hands Town Hall (tentative), Alumni Coffee (needsAction). Others declined: Vendor Sync. Recurring: Sprint Planning. Links: https://meet.example/sprint, https://meet.example/townhall.';
+  const out = await routeGeneration(r, async (next) => {
+    seenReqs.push(next);
+    if (seenReqs.length === 1) {
+      return {
+        content: [{
+          type: 'text',
+          text: 'All-Hands Town Hall (tentative, https://meet.example/townhall), Vendor Sync (all others declined), Sprint Planning (recurring, https://meet.example/sprint).',
+        }],
+      };
+    }
+    assert.deepEqual(next.tools, []);
+    assert.match(next.instructions, /tentative or awaiting-response events \(myResponse\)/);
+    return { content: [{ type: 'text', text: completeReply }] };
+  });
+  assert.equal(seenReqs.length, 2);
+  assert.equal(textPart(out).text, completeReply);
+});
+
+test('routeGeneration supports read_personal_context and preserves personal-context block when present', async () => {
+  let seenSelection = '';
+  let seenStage2 = '';
+  let seenSynthesis = '';
+  const profileJSON = JSON.stringify({
+    account: 'noor@plan.example',
+    groundingNote: 'Personal habits and preferences only — always check live calendar, mail, and tasks tools for facts and availability.',
+    workingHours: { typicalStartHour: 9, typicalStartMinute: 0, typicalEndHour: 17, typicalEndMinute: 30 },
+    frequentContacts: [{ email: 'sam.rivera@plan.example', name: 'Sam Rivera' }],
+  });
+
+  const firstReq: NativeModelRequest = {
+    instructions: 'Base\n<personal-context>\nWorking hours: 09:00-17:30 America/New_York\n</personal-context>',
+    messages: [{ role: 'user', text: 'What are my saved working hours and frequent contacts?' }],
+    tools: [
+      {
+        name: 'read_personal_context',
+        parameters: {
+          type: 'object',
+          properties: {
+            section: { type: 'string', enum: ['all', 'working_hours', 'calendar_habits', 'contacts', 'workflows', 'preferences'] },
+            refresh: { type: 'boolean' },
+          },
+          additionalProperties: false,
+        },
+      },
+      tool('list_calendar_events'),
+    ],
+  };
+
+  let callIndex = 0;
+  const toolCallOut = await routeGeneration(firstReq, async (r) => {
+    if (callIndex++ === 0) {
+      seenSelection = r.instructions;
+      return pick('read_personal_context', { section: 'settings' });
+    }
+    seenStage2 = r.instructions;
+    return response('read_personal_context', { section: 'all' });
+  });
+  assert.equal(callPart(toolCallOut).name, 'read_personal_context');
+  assert.doesNotMatch(seenSelection, /<personal-context>/);
+  assert.match(seenStage2, /<personal-context>/);
+  assert.match(seenStage2, /09:00-17:30/);
+
+  const synthReq: NativeModelRequest = {
+    ...firstReq,
+    messages: [
+      ...firstReq.messages,
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'pc1', name: 'read_personal_context', arguments: { section: 'all' } }] },
+      { role: 'toolResult', toolCallId: 'pc1', toolName: 'read_personal_context', text: profileJSON },
+    ],
+  };
+  const synthOut = await routeGeneration(synthReq, async (r) => {
+    seenSynthesis = r.instructions;
+    return { content: [{ type: 'text', text: 'Working hours are 09:00-17:30 and Sam Rivera is a frequent contact.' }] };
+  });
+  assert.match(seenSynthesis, /local habits\/preferences rather than live calendar availability/);
+  assert.match(seenSynthesis, /<personal-context>/);
+  assert.match(textPart(synthOut).text, /09:00-17:30/);
+
+  let multiCalls = 0;
+  const multiSelectReq = request('Compare my schedule today with my personal context habits.', [
+    'list_calendar_events',
+    'read_personal_context',
+  ]);
+  const multiOut = await routeGeneration(multiSelectReq, async () =>
+    multiCalls++ === 0
+      ? {
+          content: [
+            { type: 'toolCall', id: 's1', name: 'select_capability', arguments: { requestSummary: 'schedule', requirements: [], needsUnavailableData: false, operation: 'list_calendar_events', section: 'plan' } },
+            { type: 'toolCall', id: 's2', name: 'select_capability', arguments: { requestSummary: 'context', requirements: [], needsUnavailableData: false, operation: 'read_personal_context', section: 'settings' } },
+          ],
+        }
+      : response('list_calendar_events', { startDate: 'today' }),
+  );
+  assert.equal(callPart(multiOut).name, 'list_calendar_events');
+  const secondaryFollowUp = await routeGeneration(
+    {
+      ...multiSelectReq,
+      messages: [
+        ...multiSelectReq.messages,
+        { role: 'assistant', content: multiOut.content },
+        { role: 'toolResult', toolCallId: callPart(multiOut).id, toolName: 'list_calendar_events', text: '{"items":[]}' },
+      ],
+    },
+    async (r) => {
+      assert.equal(r.tools.length, 1);
+      assert.equal(r.tools[0]?.name, 'read_personal_context');
+      return response('read_personal_context', { section: 'all' });
+    },
+  );
+  assert.equal(callPart(secondaryFollowUp).name, 'read_personal_context');
+
+  let plainConvInstructions = '';
+  await routeGeneration(
+    {
+      ...request('Say hi', ['read_personal_context']),
+      messages: [
+        { role: 'user', text: 'What is on my schedule?' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'c0', name: 'list_calendar_events', arguments: {} }] },
+        { role: 'toolResult', toolCallId: 'c0', toolName: 'list_calendar_events', text: '{"items":[]}' },
+        { role: 'assistant', content: [{ type: 'text', text: 'Nothing today.' }] },
+        { role: 'user', text: 'Thanks!' },
+      ],
+    },
+    async (r) => {
+      if (r.tools.length === 0) plainConvInstructions = r.instructions;
+      return r.tools.length ? pick('conversation', { section: 'assistant' }) : { content: [{ type: 'text', text: 'You are welcome!' }] };
+    },
+  );
+  assert.doesNotMatch(plainConvInstructions, /<personal-context>/);
+
+  const assistantSectionOut = await routeGeneration(
+    request('What is in my personal context?', ['read_personal_context']),
+    async (r) =>
+      r.tools.some((t) => t.name === 'select_capability')
+        ? pick('read_personal_context', { section: 'assistant' })
+        : response('read_personal_context', { section: 'all' }),
+  );
+  assert.equal(callPart(assistantSectionOut).name, 'read_personal_context');
+
+  const freeTimeRules = synthesisRulesForTools(new Set(['find_free_time']));
+  assert.match(freeTimeRules, /windows is empty/i);
+  assert.match(freeTimeRules, /NEVER say the user is free/i);
+
+  let rawMarkupRetries = 0;
+  const cleanReadOut = await routeGeneration(
+    {
+      ...request('Share my booking link.', ['read_booking_link', 'search_contacts']),
+      messages: [
+        { role: 'user', text: 'Share my booking link.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'b1', name: 'read_booking_link', arguments: { includeTypes: true } }] },
+        { role: 'toolResult', toolCallId: 'b1', toolName: 'read_booking_link', text: '{"url":"https://book.bananatheapp.com/noor"}' },
+      ],
+    },
+    async () => {
+      rawMarkupRetries += 1;
+      return rawMarkupRetries === 1
+        ? { content: [{ type: 'text', text: '<|tool_call>call:search_contacts{query:"Elena"}' }] }
+        : { content: [{ type: 'text', text: 'Your booking link is https://book.bananatheapp.com/noor.' }] };
+    },
+  );
+  assert.equal(rawMarkupRetries, 2);
+  assert.equal(
+    (cleanReadOut.content[0] as { type: 'text'; text: string }).text,
+    'Your booking link is https://book.bananatheapp.com/noor.',
+  );
+
+  let mailMarkupRetries = 0;
+  const cleanMailOut = await routeGeneration(
+    {
+      ...request('Read my Weekly Design Digest email.', ['read_mail_thread', 'prepare_mail_triage']),
+      messages: [
+        { role: 'user', text: 'Read my Weekly Design Digest email.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'm1', name: 'read_mail_thread', arguments: { query: 'Weekly Design Digest' } }] },
+        {
+          role: 'toolResult',
+          toolCallId: 'm1',
+          toolName: 'read_mail_thread',
+          text: JSON.stringify({
+            matches: ['Weekly Design Digest'],
+            messages: [{ sender: 'Digest <digest@plan.example>', sent: '2026-11-28', text: 'Weekly design updates.' }],
+          }),
+        },
+      ],
+    },
+    async () => {
+      mailMarkupRetries += 1;
+      return mailMarkupRetries === 1
+        ? { content: [{ type: 'text', text: '<|tool_call>call:archive_mail{key:"key_newsletter"}' }] }
+        : { content: [{ type: 'text', text: 'Weekly Design Digest covers weekly design updates.' }] };
+    },
+  );
+  assert.equal(mailMarkupRetries, 2);
+  assert.equal(
+    (cleanMailOut.content[0] as { type: 'text'; text: string }).text,
+    'Weekly Design Digest covers weekly design updates.',
+  );
 });

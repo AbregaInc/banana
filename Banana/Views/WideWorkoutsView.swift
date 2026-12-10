@@ -98,11 +98,17 @@ struct WideWorkoutsView: View {
         Button {
             withAnimation { showAll.toggle() }
         } label: {
-            Text(showAll ? "Show week" : "Show all")
-                #if os(macOS)
-                .padding(.horizontal, DS.Space.xs)
-                .frame(minWidth: 88, minHeight: 28)
-                #endif
+            ZStack {
+                Text("Show all").opacity(showAll ? 0 : 1)
+                Text("Show week").opacity(showAll ? 1 : 0)
+            }
+            #if os(macOS)
+            .padding(.horizontal, DS.Space.xs)
+            .frame(minWidth: 88, minHeight: 28)
+            #else
+            .frame(minHeight: DS.Row.minHeight)
+            #endif
+            .contentShape(Rectangle())
         }
         #if os(macOS)
         .buttonStyle(.bordered)
@@ -110,6 +116,7 @@ struct WideWorkoutsView: View {
         .buttonStyle(.inline)
         #endif
         .disabled(!filter.isEmpty)
+        .accessibilityLabel(showAll ? "Show week" : "Show all")
         .accessibilityIdentifier("workouts.showAll")
     }
 

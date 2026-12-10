@@ -142,7 +142,9 @@ struct AssistantCard: Decodable, Equatable {
 
 struct AssistantCardView: View, Equatable {
     let card: AssistantCard
-    var onPrompt: ((String) -> Void)? = nil
+    var pickSlot: ((AssistantCard.FreeSlot) -> Void)? = nil
+    @ScaledMetric(relativeTo: .headline) private var headingLineHeight: CGFloat = 20
+    @Environment(\.locale) private var locale
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.card == rhs.card
@@ -155,35 +157,58 @@ struct AssistantCardView: View, Equatable {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .background(.background, in: .rect(cornerRadius: DS.Radius.card))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.card)
+                .strokeBorder(DS.Palette.separator)
+                .allowsHitTesting(false)
+        }
         .textSelection(.enabled)
         .accessibilityIdentifier("assistant.card.\(card.kind)")
     }
 
     private var header: some View {
-        HStack(spacing: DS.Space.s) {
+        HStack(alignment: .top, spacing: DS.Space.s) {
             Image(systemName: symbolName)
                 .foregroundStyle(DS.Palette.accent)
-            Text(card.title)
-                .font(.headline)
-                .lineLimit(1)
-            Spacer(minLength: DS.Space.s)
-            if let summaryBadge {
-                Text(summaryBadge)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+                .frame(minHeight: headingLineHeight)
+            heading
+                .frame(maxWidth: .infinity, alignment: .leading)
             if let section = targetSection {
                 Button {
                     AssistantWorkspace.open(section)
                 } label: {
                     Image(systemName: "arrow.up.right")
                         .font(.caption.weight(.semibold))
+                        .frame(minHeight: headingLineHeight)
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel("Open \(section.title)")
                 .accessibilityIdentifier("assistant.card.\(card.kind).open")
             }
+        }
+    }
+
+    @ViewBuilder private var heading: some View {
+        let title = Text(card.kind == "free_slots" ? "Free time" : card.title).font(.headline)
+        if card.kind != "free_slots", let summaryBadge {
+            let summary = Text(summaryBadge)
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                    title.fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: DS.Space.s)
+                    summary.fixedSize(horizontal: true, vertical: false)
+                }
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    title
+                    summary
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+        } else {
+            title.fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -328,25 +353,28 @@ struct AssistantCardView: View, Equatable {
         ForEach(Array(slots.enumerated()), id: \.offset) { index, slot in
             if index > 0 { Divider() }
             let row = HStack(spacing: DS.Space.s) {
-                Text(dateTimeLabel(date: slot.date, weekday: slot.weekday, time: "\(slot.start)–\(slot.end)"))
-                    .font(.subheadline.monospacedDigit())
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    Text(clockRange(date: slot.date, start: slot.start, end: slot.end))
+                        .font(.body.weight(.medium))
+                    Text(dayLabel(date: slot.date, weekday: slot.weekday))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
                 Spacer(minLength: DS.Space.s)
-                Text("\(slot.durationMinutes) min")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                if onPrompt != nil {
+                if pickSlot != nil, slot.durationMinutes >= 15 {
                     Image(systemName: "plus.circle")
-                        .font(.caption)
                         .foregroundStyle(DS.Palette.accent)
+                        .accessibilityHidden(true)
                 }
             }
-            if let onPrompt {
+            if let pickSlot, slot.durationMinutes >= 15 {
                 Button {
-                    onPrompt("Add an event on \(slot.date) from \(slot.start) to \(slot.end) ")
+                    pickSlot(slot)
                 } label: {
-                    row
+                    row.frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityHint("Use this time")
             } else {
                 row
             }
@@ -629,9 +657,33 @@ struct AssistantCardView: View, Equatable {
     }
 
     private func dateTimeLabel(date: String, weekday: String?, time: String?) -> String {
-        let dayPart = weekday.map { "\($0) \(date)" } ?? date
-        if let time, !time.isEmpty { return "\(dayPart) · \(time)" }
-        return dayPart
+        let day = dayLabel(date: date, weekday: weekday)
+        guard let time, !time.isEmpty else { return day }
+        let clocks = time.components(separatedBy: "–").map { $0.trimmingCharacters(in: .whitespaces) }
+        let shown = clocks.count == 2 ? clockRange(date: date, start: clocks[0], end: clocks[1]) : time
+        return day + " · " + shown
+    }
+
+    private func dayLabel(date: String, weekday: String?) -> String {
+        let calendar = AssistantLocalDay.calendar()
+        guard let day = try? AssistantLocalDay.date(date, calendar: calendar) else {
+            return weekday.map { "\($0) \(date)" } ?? date
+        }
+        let style = Date.FormatStyle(date: .omitted, time: .omitted, locale: locale,
+                                     calendar: calendar, timeZone: calendar.timeZone)
+            .weekday(.abbreviated).month(.abbreviated).day()
+        return day.formatted(calendar.isDate(day, equalTo: .now, toGranularity: .year) ? style : style.year())
+    }
+
+    private func clockRange(date: String, start: String, end: String) -> String {
+        let calendar = AssistantLocalDay.calendar()
+        guard let day = try? AssistantLocalDay.date(date, calendar: calendar),
+              let first = try? AssistantFreeTime.time(start, day: day, calendar: calendar),
+              let last = try? AssistantFreeTime.time(end, day: day, calendar: calendar),
+              first < last else { return start + "–" + end }
+        let style = Date.IntervalFormatStyle(date: .omitted, time: .shortened, locale: locale,
+                                             calendar: calendar, timeZone: calendar.timeZone)
+        return style.format(first..<last)
     }
 
     private func workoutTrailing(_ workout: AssistantCard.WorkoutItem) -> String {
@@ -653,4 +705,23 @@ struct AssistantCardView: View, Equatable {
         return m == 0 ? "\(h)h asleep" : "\(h)h \(m)m asleep"
     }
 }
+
+#if DEBUG && os(iOS)
+struct AssistantCardAlignmentPreview: View {
+    var body: some View {
+        ScrollView {
+            VStack(spacing: DS.Space.m) {
+                AssistantCardView(card: AssistantCard(kind: "tasks", title: "Tasks", openCount: 3))
+                AssistantCardView(card: AssistantCard(kind: "tasks",
+                                                     title: "Tasks to finish before the end of the week",
+                                                     openCount: 6, overdueCount: 2))
+            }
+            .padding()
+            .frame(maxWidth: 360)
+            .frame(maxWidth: .infinity)
+        }
+    }
+}
+#endif
+
 #endif

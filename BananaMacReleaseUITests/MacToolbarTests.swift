@@ -92,9 +92,9 @@ final class MacToolbarTests: XCTestCase {
     func testBodySidebarOpensWorkoutsFoodAndTaken() {
         wait("Sidebar control is available") { self.toggle.isHittable }
         if toggle.label == "Show sidebar" { toggle.click() }
-        let expansion = app.buttons["shell.expand.body"]
-        wait("Body can expand") { expansion.isHittable }
-        if expansion.value as? String == "Collapsed" { expansion.click() }
+        let body = app.buttons["shell.page.body"]
+        wait("Body is a destination") { body.isHittable }
+        body.click()
 
         let toolbar = app.toolbars.firstMatch
         let previousWeek = toolbar.buttons["Previous week"]
@@ -111,21 +111,24 @@ final class MacToolbarTests: XCTestCase {
         }
     }
 
-    func testRightPanelToggleKeepsTheLeftSidebarAndSearch() {
-        let right = app.buttons["shell.rightPanel.toggle"]
+    func testDetailsAndChatKeepTheLeftSidebarAndSearch() {
+        let details = app.buttons["shell.details"]
+        let chat = app.buttons["shell.ai"]
         let search = app.textFields["shell.field"]
-        wait("Both sidebar controls and search are available") {
-            self.toggle.isHittable && right.isHittable && search.isHittable
+        wait("Sidebar, Details, Chat, and search are available") {
+            self.toggle.isHittable && details.isHittable && chat.isHittable && search.isHittable
         }
         let baseline = search.frame
         let sidebarLabel = toggle.label
-        XCTAssertGreaterThan(right.frame.minX, search.frame.maxX)
-        for label in ["Hide right panel", "Show right panel", "Hide right panel"] {
-            right.click()
-            wait("Right panel toggle now says \(label)") { right.label == label && right.isHittable }
-            XCTAssertEqual(toggle.label, sidebarLabel)
-            XCTAssertEqual(search.frame.minX, baseline.minX, accuracy: 1)
-        }
+        XCTAssertGreaterThanOrEqual(details.frame.minX, search.frame.maxX)
+        details.click()
+        wait("Details has a dedicated panel") { details.label == "Hide details" }
+        chat.click()
+        wait("Chat takes the side panel") { chat.label == "Hide chat" && details.label == "Show details" }
+        details.click()
+        wait("Details can be reopened directly") { details.label == "Hide details" && chat.label == "Show chat" }
+        XCTAssertEqual(toggle.label, sidebarLabel)
+        XCTAssertEqual(search.frame.minX, baseline.minX, accuracy: 1)
     }
 
     private func checkRailWidth() {
@@ -147,7 +150,9 @@ final class MacToolbarTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(next.frame.width, 28)
         let date = app.staticTexts["plan.dateRange"]
         XCTAssertTrue(date.exists)
-        XCTAssertLessThanOrEqual(date.frame.maxX, period.frame.minX + 2, "The date precedes the period picker")
+        XCTAssertGreaterThan(date.frame.midY, period.frame.midY, "The date stays below the period picker")
+        XCTAssertGreaterThanOrEqual(date.frame.minX, previous.frame.maxX - 2)
+        XCTAssertLessThanOrEqual(date.frame.maxX, next.frame.minX + 2)
         XCTAssertLessThanOrEqual(next.frame.maxX, window.maxX, "Next is not clipped into overflow")
         let screenshot = XCTAttachment(screenshot: app.screenshot())
         screenshot.name = "mac-toolbar-" + name
@@ -266,15 +271,26 @@ final class MacToolbarTests: XCTestCase {
         checkPlacement("wide")
         if toggle.label == "Show sidebar" { toggle.click() }
         checkRailWidth()
+        let previous = app.buttons["plan.previous"], next = app.buttons["plan.next"]
+        let today = app.buttons["plan.today"], weather = app.buttons["plan.weather"]
+        func frames(_ shortcut: XCUIElement) -> [CGRect] {
+            [previous.frame, next.frame, shortcut.frame]
+        }
         let before = period.value as? String
         XCTAssertNotNil(before)
-        app.buttons["plan.next"].click()
-        wait("Next changes the displayed week") { (self.period.value as? String) != before }
+        wait("Weather is available in the current week") { weather.isHittable }
+        XCTAssertFalse(today.exists)
+        let wideFrames = frames(weather)
+        for _ in 0..<5 {
+            let displayed = period.value as? String
+            next.click()
+            wait("Next changes the displayed week") { (self.period.value as? String) != displayed && today.isHittable }
+            XCTAssertEqual(frames(today), wideFrames)
+        }
         checkPlacement("paged")
-        app.buttons["plan.today"].click()
-        wait("Today restores the original week") { (self.period.value as? String) == before }
-
-        wait("Today stays in place and is disabled in the current period") { !self.app.buttons["plan.today"].isEnabled }
+        today.click()
+        wait("Today restores the original week and Weather") { (self.period.value as? String) == before && weather.isHittable }
+        XCTAssertEqual(frames(weather), wideFrames)
 
         toggle.click()
         wait("Sidebar button remains reachable while collapsed") { self.toggle.isHittable && self.toggle.label == "Show sidebar" }
@@ -292,8 +308,11 @@ final class MacToolbarTests: XCTestCase {
         wait("Window launches at the requested narrow width") { window.frame.width < frame.width - 100 }
         checkPlacement("narrow")
         checkRailWidth()
-        app.buttons["plan.next"].click()
-        wait("Narrow paging enables Today") { self.app.buttons["plan.today"].isHittable && self.app.buttons["plan.today"].isEnabled }
+        wait("Weather is reachable in the narrow toolbar") { weather.isHittable }
+        let narrowFrames = frames(weather)
+        previous.click()
+        wait("Narrow paging shows Today") { today.isHittable && today.isEnabled }
+        XCTAssertEqual(frames(today), narrowFrames)
         checkPlacement("narrow-paged")
     }
 }

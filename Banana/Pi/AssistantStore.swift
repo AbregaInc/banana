@@ -14,6 +14,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationM
     var text: String
     var agenda: AssistantAgenda? = nil
     var card: AssistantCard? = nil
+    var canBranch: Bool? = nil
 }
 
 struct AssistantAgenda: Decodable, Equatable {
@@ -71,6 +72,7 @@ struct AssistantAgenda: Decodable, Equatable {
 struct AssistantConversation: Decodable, Identifiable, Equatable {
     var id: String
     var title: String
+    var isBranch: Bool? = nil
 }
 struct AssistantAvailability: Decodable {
     var available: Bool
@@ -131,6 +133,7 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var selected: String?
     @Published private(set) var busy = false
     @Published private(set) var sending = false
+    @Published private(set) var changingConversation = false
     @Published private(set) var available = false
     @Published private(set) var loadingLocalModel = false
     @Published private(set) var availabilityReason = "Checking Apple Intelligence…"
@@ -237,6 +240,11 @@ final class AssistantStore: ObservableObject {
     }
     private var pendingURL: URL { directory.appendingPathComponent("pending-input.json") }
     private var fixtureDirectory: URL { AppSupport.directory.appendingPathComponent("PiDiagnosticNotes", isDirectory: true) }
+    var legacyDraftKey: String {
+        if AppSupport.isPiVerification { return "assistant.verification.draft" }
+        return diagnostic ? "assistant.test.draft" : historyKey("assistant.draft", owner: historyOwner)
+    }
+
     private var selectionKey: String {
         if AppSupport.isPiVerification { return "assistant.verification.selection" }
         return diagnostic ? "assistant.test.selection" : historyKey("assistant.selection", owner: historyOwner)
@@ -252,7 +260,7 @@ final class AssistantStore: ObservableObject {
             try? FileManager.default.removeItem(at: directory)
             try? FileManager.default.removeItem(at: fixtureDirectory)
             UserDefaults.standard.removeObject(forKey: selectionKey)
-            UserDefaults.standard.removeObject(forKey: "assistant.test.draft")
+            AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: defaults)
             UserDefaults.standard.removeObject(forKey: Self.savedNotesKey(diagnostic: true))
         }
         #endif
@@ -389,6 +397,11 @@ final class AssistantStore: ObservableObject {
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "find_free_time", let args = value["arguments"] as? [String: Any] {
+                #if DEBUG && BANANA_MODULE_NOTES
+                if self.diagnostic && SmartScheduleStore.isStoreCapture {
+                    return try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
+                }
+                #endif
                 return try await AssistantCapabilities.freeTime(args)
             }
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -403,6 +416,12 @@ final class AssistantStore: ObservableObject {
                value["name"] as? String == "read_booking_link", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readBookingLink(args)
             }
+            #if !BANANA_PUBLIC
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_personal_context", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readPersonalContext(args)
+            }
+            #endif
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readWorkouts(args)
@@ -506,6 +525,14 @@ final class AssistantStore: ObservableObject {
             "workoutsAvailable": availability.workouts,
             "podcastsAvailable": availability.podcasts,
         ]
+        #if !BANANA_PUBLIC
+        configuration["personalContextAvailable"] = true
+        if !diagnostic,
+           let account = AssistantCapabilities.activePersonalContextAccount(),
+           let cachedProfile = PersonalContextStore.shared.load(account: account) {
+            configuration["personalContextPrompt"] = cachedProfile.promptGuidance(compact: true)
+        }
+        #endif
         let emitDelta: @MainActor (String) -> Void = { [weak self] text in
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
         }
@@ -599,7 +626,7 @@ final class AssistantStore: ObservableObject {
     }
 
     private func refreshHostIfIdle() {
-        guard refreshHostPending, active, !busy, !sending, !retryingInput, host?.hasPendingRequests != true,
+        guard refreshHostPending, active, !busy, !sending, !changingConversation, !retryingInput, host?.hasPendingRequests != true,
               !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
         refreshHostPending = false
         setActive(true)
@@ -689,6 +716,11 @@ final class AssistantStore: ObservableObject {
                         Task { [weak self] in
                             await self?.postActivateSync()
                         }
+                        #if !BANANA_PUBLIC
+                        Task {
+                            await AssistantCapabilities.refreshPersonalContextIfNeeded()
+                        }
+                        #endif
                     }
                 } else {
                     AssistantStreamingState.shared.clear()
@@ -793,7 +825,7 @@ final class AssistantStore: ObservableObject {
     }
 
     func send(_ text: String) async -> Bool {
-        guard active, available, !sending, !busy, let selected else { return false }
+        guard active, available, !sending, !busy, !changingConversation, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
         let generation = historyGeneration
@@ -870,8 +902,40 @@ final class AssistantStore: ObservableObject {
         return list[list.count - 1 - index]
     }
 
-    func newConversation() async { AssistantStreamingState.shared.clear(); await perform("new") }
-    func select(_ id: String) async { AssistantStreamingState.shared.clear(); await perform("select", ["id": id]) }
+    @discardableResult
+    func newConversation() async -> Bool { await changeConversation("new") }
+
+    func branchConversation(from messageID: String) async -> Bool {
+        guard let selected else { return false }
+        return await changeConversation("branchReply", ["conversationId": selected, "messageId": messageID])
+    }
+
+    private func changeConversation(_ operation: String, _ payload: [String: Any] = [:]) async -> Bool {
+        guard !changingConversation, !sending, !busy else { return false }
+        let generation = historyGeneration
+        changingConversation = true
+        error = nil
+        AssistantStreamingState.shared.clear()
+        defer {
+            if historyGeneration == generation {
+                changingConversation = false
+                refreshHostIfIdle()
+            }
+        }
+        do {
+            _ = try await call(operation, payload)
+            return historyGeneration == generation
+        } catch {
+            if historyGeneration == generation { self.error = Self.message(error) }
+            return false
+        }
+    }
+
+    func select(_ id: String) async {
+        guard !changingConversation else { return }
+        AssistantStreamingState.shared.clear()
+        await perform("select", ["id": id])
+    }
     func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
@@ -913,6 +977,7 @@ final class AssistantStore: ObservableObject {
         active = false
         busy = false
         sending = false
+        changingConversation = false
         retryingInput = false
         selected = nil
         messages = []
@@ -947,7 +1012,7 @@ final class AssistantStore: ObservableObject {
             if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
             UserDefaults.standard.removeObject(forKey: selectionKey)
             UserDefaults.standard.removeObject(forKey: savedNotesKey)
-            UserDefaults.standard.removeObject(forKey: diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+            AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: .standard)
         } else { try historyFiles.erase(owner) }
         if same && started { setActive(true) }
     }
@@ -987,8 +1052,11 @@ final class AssistantStore: ObservableObject {
     #endif
 
     func deleteConversation(_ id: String) async {
+        let draftKey = AssistantHistoryFiles.draftKey(legacyDraftKey, conversation: id)
+        let generation = historyGeneration
         AssistantStreamingState.shared.clear()
         await perform("deleteConversation", ["id": id])
+        if generation == historyGeneration, error == nil { UserDefaults.standard.removeObject(forKey: draftKey) }
         if !diagnostic {
             await postTurnSync()
         }
@@ -1017,7 +1085,7 @@ final class AssistantStore: ObservableObject {
                     if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
                     UserDefaults.standard.removeObject(forKey: self.selectionKey)
                     UserDefaults.standard.removeObject(forKey: self.savedNotesKey)
-                    UserDefaults.standard.removeObject(forKey: self.diagnostic ? "assistant.test.draft" : "assistant.verification.draft")
+                    AssistantHistoryFiles.eraseDrafts(self.legacyDraftKey, defaults: .standard)
                 } else {
                     try self.historyFiles.erase(self.historyOwner)
                 }

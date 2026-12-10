@@ -31,6 +31,127 @@ final class WideShellUITest: XCTestCase {
         try? XCUIScreen.main.screenshot().pngRepresentation.write(to: folder.appendingPathComponent("\(name).png"))
     }
 
+    private func capture(_ name: String) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = name
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
+    func testWorkspaceSidebarKeepsDestinationsFixedAndChatKeepsItsDraft() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "plan", "--plan", "--mail", "--mail-fresh", "--assistant-reset",
+                              "--assistant-test-navigation", "--open-event"])
+        let plan = app.buttons["shell.page.plan"]
+        let mail = app.buttons["shell.page.mail"]
+        let body = app.buttons["shell.page.body"]
+        let notes = app.buttons["shell.page.notes"]
+        let details = app.buttons["shell.details"]
+        let chat = app.buttons["shell.ai"]
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let event = app.staticTexts["Design review with Sam"].firstMatch
+        XCTAssertTrue(waitUntil(timeout: 15) { event.isHittable && details.isHittable && plan.isHittable })
+        XCTAssertTrue(plan.isSelected)
+        capture("iPad-wide-plan-details")
+
+        let frames = [plan, mail, body, notes].map(\.frame)
+        let calendars = app.buttons["shell.expand.plan"]
+        XCTAssertTrue(calendars.isHittable)
+        let expansion = calendars.value as? String
+        calendars.tap()
+        XCTAssertTrue(waitUntil { (calendars.value as? String) != expansion })
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        calendars.tap()
+
+        details.tap()
+        XCTAssertTrue(waitUntil { !event.exists && chat.isHittable })
+        chat.tap()
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("When is my appointment?")
+        mail.tap()
+        let starred = app.buttons["shell.mail.starred"]
+        XCTAssertTrue(waitUntil(timeout: 15) { starred.isHittable && chat.isHittable })
+        starred.tap()
+        XCTAssertTrue(waitUntil { starred.isSelected && (input.value as? String) == "When is my appointment?" })
+        XCTAssertTrue(app.buttons["shell.railToggle"].isHittable)
+        XCTAssertTrue(app.staticTexts["Chat"].isHittable)
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        app.buttons["assistant.panel.close"].tap()
+        XCTAssertTrue(waitUntil { !input.exists && chat.isHittable })
+        chat.tap()
+        XCTAssertTrue(waitUntil { (input.value as? String) == "When is my appointment?" })
+        capture("iPad-wide-mail-chat")
+        plan.tap()
+        XCTAssertTrue(waitUntil { details.isHittable })
+        details.tap()
+        XCTAssertTrue(event.waitForExistence(timeout: 5))
+        details.tap()
+        XCTAssertTrue(waitUntil { !event.exists })
+        body.tap()
+        let workouts = app.buttons["shell.body.workouts"]
+        XCTAssertTrue(workouts.waitForExistence(timeout: 5))
+        XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        capture("iPad-wide-body")
+    }
+
+    func testWorkspaceChatRendersAnEventDraftInOneColumn() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "plan", "--plan", "--assistant-test-navigation", "--assistant-reset",
+                              "--design-capture"])
+        app.buttons["shell.ai"].tap()
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 10))
+        input.tap()
+        input.typeText("Create Pi UI Lunch tomorrow at 13:00 for 30 minutes")
+        app.buttons["assistant.send"].tap()
+        let title = app.textFields["event.title"]
+        XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(title.value as? String, "Pi UI Lunch")
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.conversation.column"].exists)
+        let pane = app.descendants(matching: .any)["assistant.panel"].firstMatch.frame
+        XCTAssertGreaterThanOrEqual(title.frame.minX, pane.minX)
+        XCTAssertLessThanOrEqual(title.frame.maxX, pane.maxX)
+        XCTAssertTrue(app.buttons["assistant.panel.close"].isHittable)
+        capture("iPad inspector Chat event draft")
+    }
+
+    func testWorkspaceChatShowsSampleConversationBesideMail() throws {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = try launch(["--tab", "mail", "--mail", "--mail-fresh", "--assistant-canned", "--design-capture"])
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        if !input.waitForExistence(timeout: 5) { app.buttons["shell.ai"].tap() }
+        let reply = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Tomorrow you're free")).firstMatch
+        XCTAssertTrue(reply.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.buttons["shell.page.mail"].isSelected)
+        XCTAssertTrue(input.isHittable)
+        let mailOptions = app.descendants(matching: .any)["mail.more"].firstMatch
+        let chatOptions = app.descendants(matching: .any)["assistant.options"].firstMatch
+        let panel = app.descendants(matching: .any)["assistant.panel"].firstMatch
+        XCTAssertTrue(mailOptions.isHittable && chatOptions.isHittable)
+        XCTAssertGreaterThanOrEqual(panel.frame.minX - mailOptions.frame.maxX, 4)
+        XCTAssertGreaterThanOrEqual(chatOptions.frame.minX, panel.frame.minX)
+        capture("iPad inspector Chat conversation")
+    }
+
+    func testCompactWorkspaceShowsEventDetailsAndSidebarSeparately() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["--tab", "plan", "--plan", "--open-event", "--mail", "--mail-fresh"])
+        let event = app.staticTexts["Design review with Sam"].firstMatch
+        XCTAssertTrue(event.waitForExistence(timeout: 10))
+        XCTAssertFalse(app.descendants(matching: .any)["shell.rail"].exists)
+        capture("iPad-compact-plan-details")
+
+        app.descendants(matching: .any)["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { !event.exists })
+        app.buttons["shell.switcher"].tap()
+        let plan = app.buttons["shell.page.plan"]
+        XCTAssertTrue(plan.waitForExistence(timeout: 5) && plan.isSelected)
+        capture("iPad-compact-sidebar")
+        app.buttons["shell.page.mail"].tap()
+        XCTAssertTrue(waitUntil { !plan.exists })
+    }
+
     func testSkipNoticeAndUndoClearTheWidePlayer() throws {
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = try launch(["--tab", "plan", "--plan", "--sample-episode", "--skip-notice-preview", "--toast-preview"])
@@ -60,7 +181,9 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["shell.rail"].waitForExistence(timeout: 5),
                       "on its side the rail")
         XCTAssertTrue(waitUntil(timeout: 5) { !app.buttons["shell.switcher"].exists })
-        XCTAssertTrue(app.buttons["shell.page.plan"].isSelected)
+        XCTAssertTrue(waitUntil(timeout: 5) {
+            app.buttons["shell.page.plan"].isSelected || app.buttons["shell.calendar.all"].isSelected
+        }, "Plan or its All calendars row should show the current selection")
         XCTAssertTrue(waitUntil(timeout: 3) { !app.staticTexts["Routines"].firstMatch.exists },
                       "the sidebar came back on turning")
         shot("pad-land-plan")
@@ -104,6 +227,7 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 15), app.debugDescription)
         shot("pad-portrait-notes")
         field.tap()
+        app.tapShellAddIfShown()
         let found = app.buttons["notes.write"].waitForExistence(timeout: 5)
         shot("pad-portrait-notes-add")
         XCTAssertTrue(found, app.debugDescription)
@@ -128,6 +252,29 @@ final class WideShellUITest: XCTestCase {
         shot("pad-land-rail-badge")
     }
 
+    func testDayPagingKeepsItsTargetsUpright() throws {
+        XCUIDevice.shared.orientation = .portrait
+        let app = try launch(["--tab", "plan", "--plan", "-planMode", "day"])
+        let period = app.descendants(matching: .any)["plan.mode"].firstMatch
+        let previous = app.buttons["plan.previous"]
+        let next = app.buttons["plan.next"]
+        let weather = app.buttons["plan.weather"]
+        let today = app.buttons["plan.today"]
+        let more = app.buttons["mobile.week.more"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 10) && weather.isHittable)
+        let frames = [previous.frame, next.frame, weather.frame, more.frame]
+        let nextPoint = app.pointAtCenter(of: next)
+        let start = period.value as? String
+        for _ in 0..<2 {
+            let previousDate = period.value as? String
+            nextPoint.tap()
+            XCTAssertTrue(waitUntil { today.exists && period.value as? String != previousDate })
+            XCTAssertEqual([previous.frame, next.frame, today.frame, more.frame], frames)
+        }
+        today.tap()
+        XCTAssertTrue(waitUntil { !today.exists && period.value as? String == start })
+    }
+
     func testPagingUprightAndOnItsSide() throws {
         XCUIDevice.shared.orientation = .portrait
         let app = try launch(["--tab", "plan", "--plan", "-planMode", "week"])
@@ -148,11 +295,15 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue((title.value as? String)?.contains("\u{2013}") == true, "the week's dates: \(title.value ?? "")")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Show all'")).firstMatch.exists,
                        "no list icon beside the day numbers")
+        let portraitWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(portraitWeather.exists)
+        let portraitFrames = [previous.frame, next.frame, portraitWeather.frame]
         shot("pad-portrait-plan-week")
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists && (title.value as? String) != start })
         XCTAssertEqual(app.buttons.matching(NSPredicate(format: "label == 'Today' OR label BEGINSWITH 'Return to'")).count, 1)
         XCTAssertLessThanOrEqual(next.frame.maxX, today.frame.minX + 1)
+        XCTAssertEqual([previous.frame, next.frame, today.frame], portraitFrames)
         shot("pad-portrait-plan-next")
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { (title.value as? String) == start && !today.exists && title.label.hasPrefix("Week") })
@@ -163,8 +314,12 @@ final class WideShellUITest: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 5) && app.buttons["plan.previous"].exists, "back and forward on its side")
         XCTAssertEqual(next.label, "Next week")
         XCTAssertFalse(today.exists, "no Today on this week")
+        let landscapeWeather = app.buttons["plan.weather"]
+        XCTAssertTrue(landscapeWeather.exists)
+        let landscapeFrames = [previous.frame, next.frame, landscapeWeather.frame]
         next.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists })
+        XCTAssertEqual([previous.frame, next.frame, today.frame], landscapeFrames)
         today.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !today.exists })
     }
@@ -244,13 +399,22 @@ final class WideShellUITest: XCTestCase {
         let step = week ? 7 : 1
         XCTAssertTrue(waitUntil(timeout: 5) { shows(0) }, "today on screen to start")
         let start = period.value as? String
-        next.tap()
+        let weather = app.buttons["plan.weather"]
+        XCTAssertTrue(weather.waitForExistence(timeout: 5))
+        let frames = [previous.frame, next.frame, weather.frame, period.frame]
+        let nextPoint = app.pointAtCenter(of: next)
+        nextPoint.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { shows(step) && !shows(0) }, "\u{203A} steps one \(unit)")
         XCTAssertTrue(waitUntil(timeout: 5) { today.exists })
         XCTAssertNotEqual(period.value as? String, start, "the picker names the dates on screen")
         XCTAssertEqual(count("label == 'Today' OR label BEGINSWITH 'Return to'"), 1, "one Today away from now")
-        XCTAssertLessThanOrEqual(previous.frame.maxX, today.frame.minX + 1)
-        XCTAssertLessThanOrEqual(today.frame.maxX, next.frame.minX + 1)
+        XCTAssertLessThanOrEqual(next.frame.maxX, today.frame.minX + 1)
+        XCTAssertEqual([previous.frame, next.frame, today.frame, period.frame], frames)
+        nextPoint.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { shows(2 * step) && !shows(step) })
+        XCTAssertEqual([previous.frame, next.frame, today.frame, period.frame], frames)
+        previous.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { shows(step) })
         previous.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { shows(0) && !today.exists }, "\u{2039} steps back")
         previous.tap()

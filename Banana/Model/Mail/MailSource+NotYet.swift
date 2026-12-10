@@ -38,7 +38,6 @@ import Foundation
 }
 
 extension MailSource {
-    var syncProgress: MailSyncProgress? { nil }
 
     var supportsSenderBlocking: Bool { MailNotYet.reached(#function); return false }
     func senderPolicyStatus(account: String, sender: String) -> MailSenderPolicyStatus {
@@ -118,6 +117,11 @@ extension MailSource {
     }
 
     func conversation(_ id: MailConversationID) async -> MailConversation? {
+        MailNotYet.reached(#function)
+        return nil
+    }
+
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? {
         MailNotYet.reached(#function)
         return nil
     }

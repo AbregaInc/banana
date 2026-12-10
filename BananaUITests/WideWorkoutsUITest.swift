@@ -6,7 +6,7 @@ final class WideWorkoutsUITest: XCTestCase {
         super.tearDown()
     }
 
-    private func launch() throws -> XCUIApplication {
+    private func launch(showAllWorkouts: Bool = true) throws -> XCUIApplication {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "the wide page is an iPad's")
         XCUIDevice.shared.orientation = .landscapeLeft
         let app = XCUIApplication()
@@ -16,13 +16,30 @@ final class WideWorkoutsUITest: XCTestCase {
         app.launch()
         let showAll = app.buttons["workouts.showAll"]
         XCTAssertTrue(showAll.waitForExistence(timeout: 15))
-        showAll.tap()
+        if showAllWorkouts { showAll.tap() }
         return app
     }
 
     private func yogaRow(_ app: XCUIApplication) -> XCUIElement {
         app.buttons.matching(identifier: "workouts.entry")
             .matching(NSPredicate(format: "label BEGINSWITH %@", "Yoga,")).firstMatch
+    }
+
+    func testShowAllKeepsItsPlaceWhilePagingAndToggling() throws {
+        let app = try launch(showAllWorkouts: false)
+        let all = app.buttons["workouts.showAll"]
+        let previous = app.buttons["Previous week"]
+        let next = app.buttons["Next week"]
+        let today = app.buttons["dateLine.home"]
+        let frames = [previous.frame, next.frame, all.frame]
+        XCTAssertFalse(today.exists, today.debugDescription)
+
+        previous.tap()
+        XCTAssertTrue(today.waitForExistence(timeout: 5))
+        XCTAssertEqual([previous.frame, next.frame, all.frame], frames)
+        all.tap()
+        XCTAssertTrue(waitUntil { all.label == "Show week" && !today.exists }, "\(all.label), \(today.debugDescription)")
+        XCTAssertEqual([previous.frame, next.frame, all.frame], frames)
     }
 
     func testThePlaceIsKept() throws {

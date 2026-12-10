@@ -1,6 +1,33 @@
 import XCTest
 
 final class WatchRecoveryUITests: XCTestCase {
+    func testWorkoutPlaybackTargetsStayPutAsSpeedChanges() {
+        continueAfterFailure = false
+        let app = XCUIApplication(bundleIdentifier: "com.boris.banana.watchkitapp")
+        app.launchArguments = ["--activeworkout", "--media-page"]
+        app.launch()
+        let speed = app.buttons["watch.speed"]
+        let switchEpisode = app.buttons["watch.workout.switchEpisode"]
+        let note = app.buttons["watch.workout.note"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 10) && speed.isHittable)
+        XCTAssertTrue(switchEpisode.isHittable && note.isHittable)
+        let frames = [speed.frame, switchEpisode.frame, note.frame]
+        let initialSpeed = speed.label
+
+        for _ in 0..<2 {
+            let label = speed.label
+            speed.tap()
+            let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in speed.label != label }, object: nil)
+            XCTAssertEqual(XCTWaiter().wait(for: [changed], timeout: 5), .completed)
+            XCTAssertEqual([speed.frame, switchEpisode.frame, note.frame], frames)
+        }
+        XCTAssertNotEqual(speed.label, initialSpeed)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Watch workout with fractional speed"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testInstalledWorkoutPicker() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.boris.banana.watchkitapp")

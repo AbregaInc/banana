@@ -6,6 +6,15 @@ Engineering notes on the calendar, the app, and the tests behind them. What we b
 
 [Follow along with RSS →](https://bananatheapp.com/blog/feed.xml)
 
+December 9, 2026\
+Engineering
+
+## [Fourteen seconds to open Mail](https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/index.md)
+
+Opening Mail on an iPhone took up to 14 seconds. We let a coding agent chase each delay on a physical phone and iPad until disk reads hit 10 ms and only SwiftUI remained.
+
+[Read the post](https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/index.md)
+
 December 5, 2026\
 Engineering
 
@@ -18,9 +27,9 @@ I built a harness for Banana's email agent. Benchmarks showed that Pi off the sh
 October 29, 2026\
 Engineering
 
-## [15 ms to 2.3 ms: an AI-driven hill climb on our calendar renderer](https://bananatheapp.com/blog/optimizing-calendar-rendering-with-ai/index.md)
+## [From 15 ms to 2.3 ms in our calendar renderer](https://bananatheapp.com/blog/optimizing-calendar-rendering-with-ai/index.md)
 
-36,500 events on an iPhone 14 Pro. Replacing the full-day view tree with reusable cells took Week scrolling from 15 ms to 2.3 ms of work per update and cut day preparation by 44%. What the agent changed, what we measured on the device, and what is still slow.
+With 36,500 events on an iPhone 14 Pro, replacing the full-day view tree with reusable cells cut Week scrolling from 15 ms to 2.3 ms per update and cut day preparation by 44 percent.
 
 [Read the post](https://bananatheapp.com/blog/optimizing-calendar-rendering-with-ai/index.md)
 

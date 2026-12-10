@@ -22,3 +22,8 @@ test('unsafe headers, sender substitution and malformed attachment references ar
  }
  const parsed=parseMailComposition({...input(),path:'/etc/passwd',headers:{Bcc:'attacker@plan.example'}},'noor@plan.example');assert.equal(parsed.path,undefined);assert.equal(parsed.headers,undefined);
 });
+test('Gmail draft validation rejects blocked suffixes and preserves ordinary attachment names',()=>{
+ const parse=name=>parseMailComposition({...input(),attachments:[{name,mimeType:'application/octet-stream',bytes:0,chunks:[]}]},'noor@plan.example');
+ for(const name of ['script.Js','report.pdf.EXE','installer.msixbundle','legacy.ex_','script.ps1. '])assert.equal(parse(name),null,name);
+ for(const name of ['report.pdf','README','tax.zip','script.js.txt'])assert.ok(parse(name),name);
+});

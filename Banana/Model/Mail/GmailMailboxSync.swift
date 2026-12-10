@@ -8,6 +8,7 @@ actor GmailMailboxSync {
         var hasMore: Bool
         var checkpoint: UInt64?
         var enumerationComplete: Bool? = nil
+        var downloadingOlderMail = false
     }
     private let stores: MailStores
     private let history: GmailHistorySync
@@ -66,7 +67,7 @@ actor GmailMailboxSync {
                         """, arguments: [account]) == true
                 }
                 if pending { _ = try await verification.verify(account: account, nowMS: nowMS, maximumBatches: 1) }
-                return Progress(hasMore: true, checkpoint: checkpoint)
+                return Progress(hasMore: true, checkpoint: checkpoint, downloadingOlderMail: true)
             case .needsVerification:
                 let outcome = try await verification.verify(account: account, nowMS: nowMS, maximumBatches: 1)
                 return Progress(hasMore: moreHistory || outcome == .more, checkpoint: checkpoint)

@@ -559,7 +559,7 @@ struct MacWeekView: View {
             .onAdd(.event, .reminder, .alarm) { kind in
                 switch kind {
                 case .event:
-                    newEventRequest = MacNewEventRequest(start: defaultNewEventStart(), durationMinutes: 60)
+                    newEventRequest = MacNewEventRequest(start: defaultNewEventStart(), durationMinutes: 60, phrase: PageChrome.shared.takeEventPhrase())
                 case .reminder:
                     newTaskDue = defaultNewEventStart()
                     showingNewTask = true
@@ -569,7 +569,7 @@ struct MacWeekView: View {
             .sheet(item: $newEventRequest) { request in
                 NewCalendarEventSheet(
                     initialStart: request.start,
-                    initialDurationMinutes: request.durationMinutes
+                    initialDurationMinutes: request.durationMinutes, initialPhrase: request.phrase
                 )
             }
             .sheet(isPresented: $showingNewTask, onDismiss: { newTaskDue = nil }) {
@@ -715,6 +715,7 @@ struct MacWeekView: View {
     private var plannerPaging: some View {
         let dates = days.first.map { PlanPaging.dates(start: $0.date, days: visibleDayCount) } ?? ""
         return MacPeriodPagingControls(days: visibleDayCount, dates: dates, isCurrent: weekOffset == 0,
+                                       forecastDay: !dayMode && weekSpan.isAlignedWeek ? Date() : nil,
                                        step: moveWeek, toCurrent: moveToCurrentWeek) {
             PlanPeriodMenu(dates: dates, datesPlace: .hidden)
         }
@@ -723,7 +724,7 @@ struct MacWeekView: View {
     @ViewBuilder private var plannerStatus: some View {
         if dayMode, let day = days.first?.date {
             WeatherChip(day: day)
-        } else if days.contains(where: \.isToday) {
+        } else if !weekSpan.isAlignedWeek, days.contains(where: \.isToday) {
             WeatherChip(day: Date())
         }
         CalendarRefreshStatus(loading: loading) { active in
@@ -1441,7 +1442,7 @@ struct MacWeekView: View {
             if occurrence.pendingWriteID != nil { return }
             if let meeting = occurrence.meeting {
                 #if os(macOS)
-                MacNavigator.shared.inspectedMeeting = meeting
+                MacNavigator.shared.inspect(meeting)
                 #else
                 if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
                     eventSheet = CalendarEventSheet(googleMeeting: meeting)
@@ -1987,7 +1988,7 @@ struct MacWeekView: View {
         }
         guard let meeting else { return }
         if target.start == nil { moveWeek(periodOffset(to: meeting.start) - weekOffset) }
-        MacNavigator.shared.inspectedMeeting = meeting
+        MacNavigator.shared.inspect(meeting)
     }
 
     private func moveToCurrentWeek() {
@@ -2156,6 +2157,7 @@ private struct MacNewEventRequest: Identifiable {
     let id = UUID()
     let start: Date
     let durationMinutes: Int
+    var phrase: String? = nil
 }
 
 private struct MacGridSelection {
@@ -2226,6 +2228,7 @@ private struct MobileNewEventRequest: Identifiable {
     let id = UUID()
     let start: Date
     let durationMinutes: Int
+    var phrase: String? = nil
 }
 
 private struct MobileGridSelection: Identifiable {
@@ -3513,7 +3516,6 @@ private struct MobileDayHeaderStrip: View {
                         Rectangle().fill(Color(.separator).opacity(0.35)).frame(width: 0.5)
                             .allowsHitTesting(false)
                     }
-                    .id(day.id)
                 }
             }
             .scrollTargetLayout()
@@ -3628,8 +3630,6 @@ struct WeekView: View {
     @State private var editingTask: Occurrence?
     @State private var addingExtraFor: Routine?
     @State private var eventSheet: CalendarEventSheet?
-    @State private var planWidth: CGFloat = 0
-    private var eventsOpenBeside: Bool { LayoutClass.opensBeside(width: planWidth) }
     @State private var inspectingCue: Occurrence?
     @State private var afterCueSheet: (() -> Void)?
 
@@ -3775,20 +3775,27 @@ struct WeekView: View {
                     ReviewToolbarItem(section: .plan)
                     PlanPagingToolbar(days: dayMode ? 1 : 7,
                                       dates: PlanPaging.dates(start: mobileVisibleWeekStart, days: dayMode ? 1 : 7),
+                                      day: dayMode ? mobileVisibleWeekStart : Date(),
                                       isCurrent: mobileWeekOffset == 0,
                                       step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() }) {
-                        mobileDayOverflowButton
-                        mobileForecast
+                        if dayMode { mobileDayOverflowSlot }
                         CalendarRefreshStatus(loading: mobileWeekLoading) { active in
                             if active { ProgressView().controlSize(.mini) }
                         }
                     }
                     ToolbarItem(placement: .topBarTrailing) {
-                        MoreMenu(identifier: "mobile.week.more") {
+                        PadPlanDetailsButton()
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
                             planMoreItems
                         }
+                        .font(.title3)
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .glassEffect(.regular.interactive(), in: .circle)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 } else if !bottomBarShell {
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)
@@ -3831,7 +3838,7 @@ struct WeekView: View {
                 case .event:
                     newEventRequest = MobileNewEventRequest(
                         start: mobileDefaultNewEventStart(),
-                        durationMinutes: 60)
+                        durationMinutes: 60, phrase: PageChrome.shared.takeEventPhrase())
                 case .reminder:
                     newTaskDue = mobileDefaultNewEventStart()
                     showingNewTask = true
@@ -3848,24 +3855,12 @@ struct WeekView: View {
                 }
             }
             .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
-            .sheet(item: Binding(get: { eventsOpenBeside ? nil : eventSheet }, set: { eventSheet = $0 })) {
-                eventDetail($0)
-            }
-            .inspector(isPresented: Binding(get: { eventsOpenBeside && eventSheet != nil },
-                                            set: { if !$0 { eventSheet = nil } })) {
-                Group {
-                    if let sheet = eventSheet {
-                        eventDetail(sheet, close: { eventSheet = nil }).id(sheet.id)
-                    }
-                }
-                .inspectorColumnWidth(min: 320, ideal: 380, max: 460)
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { planWidth = $0 }
+            .sheet(item: $eventSheet) { eventDetail($0) }
             #if DEBUG
             .task {
                 if ProcessInfo.processInfo.arguments.contains("--open-event") {
                     try? await Task.sleep(for: .seconds(1))
-                    eventSheet = CalendarEventSheet(googleMeeting: .detailPreview)
+                    presentEvent(CalendarEventSheet(googleMeeting: .detailPreview))
                 }
             }
             #endif
@@ -3920,7 +3915,7 @@ struct WeekView: View {
             .sheet(item: $newEventRequest) { request in
                 NewCalendarEventSheet(
                     initialStart: request.start,
-                    initialDurationMinutes: request.durationMinutes)
+                    initialDurationMinutes: request.durationMinutes, initialPhrase: request.phrase)
             }
             .confirmationDialog(
                 "This event hasn't been saved",
@@ -4064,45 +4059,27 @@ struct WeekView: View {
         }
         .accessibilityIdentifier("mobile.week.briefing")
         CopyBookingLinkButton()
-        Button { showingAvailability = true } label: {
+        Button {
+            if DeviceRole.current == .phone { showingAvailability = true }
+            else { PageChrome.shared.workspacePanel = .availability }
+        } label: {
             Label("Share availability", systemImage: "calendar.badge.checkmark")
         }
         .accessibilityIdentifier("mobile.week.availability")
         SetupMenuItem()
     }
 
-    @ViewBuilder private var mobileForecast: some View {
-        if let day = mobileForecastDay { WeatherChip(day: day) }
-    }
-
-    private var mobileForecastDay: Date? {
-        dayMode ? mobileVisibleWeekStart : mobileWeekOffset == 0 ? Date() : nil
-    }
-
     private var mobileTopRow: some View {
-        let days = dayMode ? 1 : 7
-        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
-        let isCurrent = mobileWeekOffset == 0
-        func row(_ layout: PlanPaging.TopRow) -> some View {
-            let place: PlanPeriodMenu.DatesPlace = switch layout.dates {
-            case .beside: .beside
-            case .under: .under
-            case .hidden: .hidden
+        HStack(spacing: DS.Space.s) {
+            let days = dayMode ? 1 : 7
+            let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
+            PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
+                PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+                    .frame(maxWidth: .infinity)
             }
-            return HStack(spacing: DS.Space.s) {
-                PlanPagingRow(days: days, dates: dates, isCurrent: isCurrent, datesPlace: place, showsToday: layout.today,
-                              step: { moveMobileWeek($0) }, toCurrent: { moveMobileWeekToCurrent() })
-                if layout.forecast { mobileForecast.fixedSize() }
-                Spacer(minLength: 0)
-            }
-        }
-        let hasForecast = mobileForecastDay.map { WeatherChip.hour(on: $0, in: weather) != nil } ?? false
-        let layouts = PlanPaging.topRowLayouts(isCurrent: isCurrent, hasForecast: hasForecast)
-        return HStack(spacing: DS.Space.s) {
-            ViewThatFits(in: .horizontal) {
-                ForEach(layouts.indices, id: \.self) { row(layouts[$0]) }
-            }
-            mobileDayOverflowButton
+            PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
+                               glass: true, toCurrent: moveMobileWeekToCurrent)
+            if dayMode { mobileDayOverflowSlot }
             MoreMenu(identifier: "mobile.week.more") {
                 if booking.canShare { BookingShareButton() }
                 planMoreItems
@@ -4534,6 +4511,14 @@ struct WeekView: View {
         case .alarm, .block:
             break
         }
+    }
+
+    private var mobileDayOverflowSlot: some View {
+        Color.clear
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .frame(width: 44, height: 44)
+            .overlay { mobileDayOverflowButton }
     }
 
     @ViewBuilder private var mobileDayOverflowButton: some View {
@@ -5561,20 +5546,25 @@ struct WeekView: View {
         guard occurrence.behavior == .event, let meeting = occurrence.meeting else { return nil }
         return returnLeg(for: meeting)
     }
-    private func eventDetail(_ sheet: CalendarEventSheet, close: (() -> Void)? = nil) -> some View {
+    private func eventDetail(_ sheet: CalendarEventSheet) -> some View {
         CalendarEventSheetView(sheet: sheet, onComplete: {
             Task {
                 await smart.refreshAgenda()
                 await occurrences.recompute()
             }
-        }, close: close)
+        })
     }
 
     private func openEvent(_ meeting: MeetingInfo) {
         guard meeting.eventID != nil else { return }
         if GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) {
-            eventSheet = CalendarEventSheet(googleMeeting: meeting)
+            presentEvent(CalendarEventSheet(googleMeeting: meeting))
         }
+    }
+
+    private func presentEvent(_ event: CalendarEventSheet) {
+        if DeviceRole.current == .phone { eventSheet = event }
+        else { PageChrome.shared.inspectPlanEvent(event) }
     }
 
     private static let weekdayFmt: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE"; return f }()
@@ -5592,7 +5582,7 @@ private struct OfferedSlotsOverlay: View {
 
     var body: some View {
         let dayStart = Calendar.current.startOfDay(for: day)
-        let slots = (nav.rightPanelVisible ? nav.offeredSlots : []).filter { Calendar.current.isDate($0.start, inSameDayAs: day) }
+        let slots = (nav.showsAvailability ? nav.offeredSlots : []).filter { Calendar.current.isDate($0.start, inSameDayAs: day) }
         ZStack(alignment: .topLeading) {
             ForEach(slots, id: \.start) { slot in
                 let y = CGFloat(slot.start.timeIntervalSince(dayStart) / 3600) * hourHeight

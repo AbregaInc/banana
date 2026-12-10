@@ -18,12 +18,10 @@ struct MailConversationScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            MailConversationHeader(session: session)
+            MailConversationHeader(session: session, open: reader.id)
             if !bottomBarShell && !wideShell { MailDivider(axis: .horizontal) }
             if wideShell, let composer = navigation.composer, composer.answers == reader.id {
-                if navigation.dock?.mode != .full {
-                    MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
-                }
+                if navigation.dock?.mode != .full { conversation }
                 Group {
                     if navigation.dock?.isFolded == true {
                         MailComposerFoldedField(session: session, model: composer)
@@ -35,11 +33,25 @@ struct MailConversationScreen: View {
                 .padding(.horizontal, DS.Space.m)
                 .padding(.bottom, DS.Space.m)
             } else {
-                MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+                conversation
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.conversation)
+    }
+
+    @ViewBuilder private var conversation: some View {
+        #if os(iOS)
+        if navigation.composer != nil {
+            MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+                .id(reader.id)
+        } else {
+            MailConversationPager(session: session, reader: reader, feed: session.feed,
+                                  inlineComposer: inlineComposer)
+        }
+        #else
+        MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+        #endif
     }
 }
 
@@ -93,6 +105,7 @@ struct MailConversationContent: View {
     @ObservedObject var reader: MailReaderModel
     let inlineComposer: Bool
     var titleMenu = false
+    var isShown = true
     @State private var position: ScrollPosition
     @State private var pullStart: CGFloat?
     @State private var movedWhileAnswering = false
@@ -100,11 +113,13 @@ struct MailConversationContent: View {
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.toastBottomInset) private var shellInset
 
-    init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false) {
+    init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
+         isShown: Bool = true) {
         self.session = session
         self.reader = reader
         self.inlineComposer = inlineComposer
         self.titleMenu = titleMenu
+        self.isShown = isShown
         _position = State(initialValue: ScrollPosition(y: reader.scrollOffset))
     }
 
@@ -161,7 +176,9 @@ struct MailConversationContent: View {
                                                 timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
                                                 load: { reader.fetchBody(message.id) },
                                                 reply: { session.reply($0, to: message.id, in: reader.id) })
-                                    .onAppear { reader.revealBody(message.id) }
+                                    .onChange(of: isShown, initial: true) { _, visible in
+                                        if visible { reader.revealBody(message.id) }
+                                    }
                                     .id(message.id)
                             }
                         }
@@ -216,7 +233,7 @@ struct MailConversationContent: View {
         .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
         .modifier(MailAttachmentPreviewHost(opener: reader.opener))
-        .modifier(ProvidesMailReport(reader: reader, source: session.source))
+        .modifier(ProvidesMailReport(reader: reader, source: session.source, active: isShown))
     }
 
     private var answering: Bool {
@@ -239,30 +256,37 @@ struct MailConversationContent: View {
         if reader.messages.count > 1 {
             let count = reader.messages.count
             let current = min(max(focusedMessageIndex, 0), count - 1)
+            #if os(macOS)
+            let target: CGFloat = 32
+            #else
+            let target = DS.Row.minHeight
+            #endif
             HStack(spacing: 2) {
+                Text("\(current + 1)/\(count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.s)
+                    .accessibilityLabel("Message \(current + 1) of \(count)")
+                    .accessibilityIdentifier("mail.thread.position")
+
                 Button {
                     stepMessage(to: max(0, current - 1), proxy: proxy)
                 } label: {
                     Image(systemName: "chevron.up")
                         .font(.caption.weight(.semibold))
-                        .frame(width: 32, height: 32)
+                        .frame(width: target, height: target)
                         .contentShape(Rectangle())
                 }
                 .disabled(current <= 0)
                 .accessibilityLabel("Previous message")
                 .accessibilityIdentifier("mail.thread.newer")
 
-                Text("\(current + 1)/\(count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Space.hair)
-
                 Button {
                     stepMessage(to: min(count - 1, current + 1), proxy: proxy)
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.caption.weight(.semibold))
-                        .frame(width: 32, height: 32)
+                        .frame(width: target, height: target)
                         .contentShape(Rectangle())
                 }
                 .disabled(current >= count - 1)
@@ -315,6 +339,7 @@ struct MailReplyMenu: View {
 
 private struct MailConversationHeader: View {
     let session: MailSession
+    let open: MailConversationID
     @Environment(\.bottomBarShell) private var bottomBarShell
 
     var body: some View {

@@ -10,6 +10,7 @@ final class OptimisticEventUITest: XCTestCase {
         let plus = app.plus("mobile.week.newEvent")
         XCTAssertTrue(plus.waitForExistence(timeout: 20), "no + menu")
         plus.tap()
+        app.tapShellAddIfShown()
         XCTAssertTrue(app.descendants(matching: .any)["page.add.list"].firstMatch.waitForExistence(timeout: 5))
         let item = app.buttons["mobile.week.add.event"]
         XCTAssertTrue(item.waitForExistence(timeout: 6), "menu did not open")

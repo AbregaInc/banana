@@ -29,12 +29,25 @@ extension ProblemReportPageContext {
 
 struct AnswerRating: View {
     let messageID: String
+    let canBranch: Bool
+    let branchDisabled: Bool
+    let branch: () -> Void
     @State private var rated: ProblemReport.Rating?
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             button(.up, "hand.thumbsup", "Good answer")
             button(.down, "hand.thumbsdown", "Bad answer")
+            if canBranch {
+                Button(action: branch) { actionIcon("arrow.triangle.branch") }
+                    .buttonStyle(.borderless)
+                    .disabled(branchDisabled)
+                    .accessibilityLabel("New chat from here")
+                    .accessibilityIdentifier("assistant.branch.\(messageID)")
+                    #if os(macOS)
+                    .help("New chat from here")
+                    #endif
+            }
         }
         .font(.caption)
         .foregroundStyle(DS.Palette.quietText)
@@ -48,16 +61,20 @@ struct AnswerRating: View {
                 ProblemReportCenter.shared.open(context: ProblemReportPageContext.assistant(answer: messageID, rating: "down"), page: .assistant)
             }
         } label: {
-            Image(systemName: rated == rating ? symbol + ".fill" : symbol)
-                #if os(iOS)
-                .frame(minWidth: 44, minHeight: 44)
-                .contentShape(Rectangle())
-                #endif
+            actionIcon(rated == rating ? symbol + ".fill" : symbol)
         }
         .buttonStyle(.borderless)
         .accessibilityLabel(label)
         .accessibilityAddTraits(rated == rating ? .isSelected : [])
         .accessibilityIdentifier("assistant.rate.\(rating.rawValue)")
+    }
+
+    private func actionIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            #if os(iOS)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+            #endif
     }
 }
 #endif

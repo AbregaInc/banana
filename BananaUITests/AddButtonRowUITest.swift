@@ -12,6 +12,8 @@ final class AddButtonRowUITest: XCTestCase {
         XCTAssertGreaterThan(add.frame.midY, app.windows.firstMatch.frame.height * 0.8, "the field is at the bottom")
 
         add.tap()
+
+        app.tapShellAddIfShown()
         XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "page.add.list").firstMatch.waitForExistence(timeout: 5))
         app.buttons["wellness.manualMeal"].tap()
         let typingIntroduction = app.staticTexts.matching(NSPredicate(format:
@@ -27,7 +29,7 @@ final class AddButtonRowUITest: XCTestCase {
     func testDescribeOpensThePhraseEditor() throws {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the phone's global Add list")
         let app = launch()
-        app.plus("wellness.add").tap()
+        app.tapAddChoices("wellness.add")
         let describe = app.buttons["wellness.textMeal"]
         XCTAssertTrue(describe.waitForExistence(timeout: 5))
         describe.tap()

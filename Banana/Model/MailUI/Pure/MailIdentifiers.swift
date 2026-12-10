@@ -4,7 +4,6 @@ import Foundation
 enum MailID {
     static let listCount = "mail.list.count"
     static let syncProgress = "mail.sync.progress"
-    static let syncFraction = "mail.sync.fraction"
     static let list = "mail.list"
     static let listStatus = "mail.list.status"
     static let listRetry = "mail.list.retry"

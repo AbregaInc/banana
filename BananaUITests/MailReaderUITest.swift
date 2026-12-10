@@ -1,6 +1,26 @@
 import XCTest
 
 final class MailReaderUITest: MailUITestCase {
+    func testThreadArrowsStayPutWhenTheMessageNumberGainsADigit() {
+        launch(open: "forty")
+        let position = element("mail.thread.position")
+        let previous = button("mail.thread.newer")
+        let next = button("mail.thread.older")
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil { position.label == "Message 1 of 40" })
+        let frames = [previous.frame, next.frame]
+
+        for message in 2...10 {
+            next.tap()
+            XCTAssertTrue(waitUntil { position.label == "Message \(message) of 40" })
+            XCTAssertEqual([previous.frame, next.frame], frames, "Message \(message)")
+        }
+
+        previous.tap()
+        XCTAssertTrue(waitUntil { position.label == "Message 9 of 40" })
+        XCTAssertEqual([previous.frame, next.frame], frames)
+    }
+
     func testMessageAddressMenuAndLocalTimeAnnotation() {
         launch(open: "newsletter", extra: ["--mail-reader-actions"])
         let time = app.textViews.containing(NSPredicate(format: "label CONTAINS %@", "Banana, your local time")).firstMatch

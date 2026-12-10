@@ -39,7 +39,7 @@ export class DesktopRelayRoom extends DurableObject {
 let ports;
 function shared(env) {
   if (!ports) {
-    const config = configFrom(env);
+    const config = configFrom(env, "worker");
     const fetcher = (...args) => fetch(...args);
     const vault = createVault(config.tokenKey, (n) => crypto.getRandomValues(new Uint8Array(n)));
     ports = { config, google: createGoogle(config, fetcher), apns: createApns(config, fetcher, Date.now, sharedProviderTokens(d1(env.DB), vault)), turnstile: createTurnstile(config.turnstileSecret, fetcher, { required: config.turnstileRequired }) };

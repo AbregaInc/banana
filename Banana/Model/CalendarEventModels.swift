@@ -379,3 +379,17 @@ enum CalendarEditSpan: Equatable {
         }
     }
 }
+
+#if DEBUG
+extension MeetingInfo {
+    static var detailPreview: MeetingInfo {
+        let start = Date().addingTimeInterval(3_600)
+        var meeting = MeetingInfo(start: start, end: start.addingTimeInterval(45 * 60), coordinate: nil,
+                                  address: "Chelsea Piers Fitness, 62 Chelsea Piers, New York, NY 10011",
+                                  isVirtual: false, title: "Design review with Sam",
+                                  joinURL: URL(string: "https://meet.google.com/abc-defg-hij"), platform: .meet)
+        meeting.myResponse = .needsAction
+        return meeting
+    }
+}
+#endif

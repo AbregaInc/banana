@@ -25,6 +25,7 @@ actor MailCloudFeedSync {
         guard running.insert(account).inserted else { throw Failure.busy }
         defer { running.remove(account) }
         var state = try await stores.index.read { try MailCloudFeedIndex.state(account: account, in: $0) }
+        var downloadingOlderMail = state == nil
         var fresh = true
         for _ in 0..<maximumPages {
             try Task.checkCancellation()
@@ -42,6 +43,7 @@ actor MailCloudFeedSync {
                 continue
             }
             unavailableUntil[account] = nil
+            downloadingOlderMail = !page.complete
             fresh = false
             if state?.epoch != page.epoch {
                 let readFromZero = state?.cursor == nil
@@ -54,10 +56,12 @@ actor MailCloudFeedSync {
             if !page.more {
                 var catchingUp = state?.catchUpMaxPK != nil
                 if catchingUp && page.complete { catchingUp = try await check(account: account, nowMS: nowMS) }
-                return GmailMailboxSync.Progress(hasMore: catchingUp, checkpoint: nil, enumerationComplete: page.complete && !catchingUp)
+                return GmailMailboxSync.Progress(hasMore: catchingUp, checkpoint: nil, enumerationComplete: page.complete && !catchingUp,
+                                                 downloadingOlderMail: !page.complete)
             }
         }
-        return GmailMailboxSync.Progress(hasMore: true, checkpoint: nil, enumerationComplete: false)
+        return GmailMailboxSync.Progress(hasMore: true, checkpoint: nil, enumerationComplete: false,
+                                         downloadingOlderMail: downloadingOlderMail)
     }
 
     private func apply(_ page: MailCloudFeedPage, account: String, expected: MailCloudFeedIndex.State,

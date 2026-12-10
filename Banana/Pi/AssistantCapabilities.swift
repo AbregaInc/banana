@@ -946,6 +946,177 @@ enum AssistantCapabilities {
         }
         return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
     }
+
+    #if !BANANA_PUBLIC
+    private static let personalContextRefreshIntervalMillis: Int64 = 6 * 3_600 * 1_000
+
+    static func activePersonalContextAccount(requested: String? = nil) -> String? {
+        let connected = GoogleCalendarService.shared.accounts
+            .map { PersonalContextStore.normalizeAccount($0.email) }
+            .filter { !$0.isEmpty }
+        guard !connected.isEmpty else { return nil }
+        if let raw = requested?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            let normalized = PersonalContextStore.normalizeAccount(raw)
+            return connected.contains(normalized) ? normalized : nil
+        }
+        if let primary = GoogleCalendarService.shared.accountEmail {
+            let normalizedPrimary = PersonalContextStore.normalizeAccount(primary)
+            if connected.contains(normalizedPrimary) { return normalizedPrimary }
+        }
+        return connected.first
+    }
+
+    @discardableResult
+    static func buildAndSavePersonalContextProfile(
+        account: String,
+        now: Date = Date(),
+        store: PersonalContextStore = .shared
+    ) async -> PersonalContextProfile {
+        let normalized = PersonalContextStore.normalizeAccount(account)
+        let settings = SmartScheduleStore.shared.settings
+        let tzIdentifier = Calendar.app.timeZone.identifier
+        let schedule = PersonalContextScheduleInput(
+            timeZoneIdentifier: tzIdentifier,
+            defaultWakeMinutes: settings.defaultWakeMinutes,
+            prepBufferMinutes: settings.prepBufferMinutes,
+            weekendMode: settings.weekendMode.rawValue,
+            weekStartWeekday: settings.weekStartWeekday,
+            reserveTaskTime: settings.reserveTaskTime
+        )
+        let routines = RoutineStore.shared.routines.map { routine in
+            PersonalContextRoutineInput(
+                name: routine.name,
+                schedule: routine.triggerDescription,
+                triggerKind: routine.triggerKind.rawValue,
+                durationMinutes: routine.durationMinutes,
+                enabled: routine.enabled
+            )
+        }
+        let calendars = GoogleCalendarService.shared.calendars
+            .filter { PersonalContextStore.normalizeAccount($0.accountEmail) == normalized && !$0.isDeleted && !$0.isHidden }
+            .map { (id: $0.id, title: $0.displayTitle) }
+        let existingPreferences = store.load(account: normalized)?.preferences ?? []
+        let cacheDirectory = GoogleEventDiskCache.directory
+
+        let profile = await Task.detached(priority: .utility) {
+            var inputs: [PersonalContextEventInput] = []
+            var seen = Set<String>()
+            let fractionalISO = ISO8601DateFormatter()
+            fractionalISO.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let standardISO = ISO8601DateFormatter()
+            standardISO.formatOptions = [.withInternetDateTime]
+            let dayFormatter = DateFormatter()
+            dayFormatter.locale = Locale(identifier: "en_US_POSIX")
+            dayFormatter.calendar = Calendar(identifier: .gregorian)
+            dayFormatter.timeZone = TimeZone(identifier: tzIdentifier) ?? .current
+            dayFormatter.dateFormat = "yyyy-MM-dd"
+
+            func parseDate(_ edge: GoogleEvent.EventDate?) -> (date: Date?, isAllDay: Bool) {
+                if let dt = edge?.dateTime {
+                    return (fractionalISO.date(from: dt) ?? standardISO.date(from: dt), false)
+                }
+                if let d = edge?.date {
+                    return (dayFormatter.date(from: d), true)
+                }
+                return (nil, false)
+            }
+
+            for cal in calendars {
+                guard let snapshot = GoogleEventDiskCache.load(calendarID: cal.id, in: cacheDirectory) else { continue }
+                for event in snapshot.events where event.status != "cancelled" {
+                    let eventKey = (event.iCalUID ?? event.id ?? UUID().uuidString) + "|" + (event.start?.dateTime ?? event.start?.date ?? "")
+                    guard seen.insert(eventKey).inserted else { continue }
+                    let parsedStart = parseDate(event.start)
+                    let parsedEnd = parseDate(event.end)
+                    guard let start = parsedStart.date else { continue }
+                    let isAllDay = parsedStart.isAllDay || parsedEnd.isAllDay
+                    let end = parsedEnd.date ?? start.addingTimeInterval(isAllDay ? 86_400 : 3_600)
+                    let attendees = (event.attendees ?? []).compactMap { att -> PersonalContextAttendeeInput? in
+                        guard let email = att.email else { return nil }
+                        return PersonalContextAttendeeInput(
+                            email: email,
+                            displayName: att.displayName,
+                            isSelf: att.selfAttendee == true
+                        )
+                    }
+                    let isRecurring = !(event.recurrence ?? []).isEmpty || event.recurringEventId != nil
+                    inputs.append(PersonalContextEventInput(
+                        title: event.summary ?? "",
+                        calendarTitle: cal.title,
+                        start: start,
+                        end: end,
+                        isAllDay: isAllDay,
+                        isRecurring: isRecurring,
+                        recurrenceHint: event.recurrence?.first,
+                        attendees: attendees
+                    ))
+                }
+            }
+
+            return PersonalContextProfile.build(
+                account: normalized,
+                schedule: schedule,
+                events: inputs,
+                routines: routines,
+                existingPreferences: existingPreferences,
+                now: now
+            )
+        }.value
+
+        try? store.save(profile)
+        return profile
+    }
+
+    static func refreshPersonalContextIfNeeded(now: Date = Date(), store: PersonalContextStore = .shared) async {
+        guard let account = activePersonalContextAccount() else { return }
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        if let cached = store.load(account: account),
+           nowMillis >= cached.updatedAtMillis,
+           nowMillis - cached.updatedAtMillis < personalContextRefreshIntervalMillis {
+            return
+        }
+        _ = await buildAndSavePersonalContextProfile(account: account, now: now, store: store)
+    }
+
+    static func readPersonalContext(_ args: [String: Any], now: Date = Date(), store: PersonalContextStore = .shared) async throws -> String {
+        let section = args["section"] as? String
+        let requestedAccount = args["account"] as? String
+        let refresh = args["refresh"] as? Bool ?? false
+        let targetAccount: String
+        if let raw = requestedAccount?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+            guard let matched = activePersonalContextAccount(requested: raw) else {
+                throw AssistantFailure(message: "That account is not connected in Banana.")
+            }
+            targetAccount = matched
+        } else if let active = activePersonalContextAccount() {
+            targetAccount = active
+        } else {
+            let payload: [String: Any] = [
+                "available": false,
+                "groundingNote": PersonalContextProfile.groundingBoundaryLine,
+                "note": "Connect a Google account in Settings to build a local personal context profile.",
+            ]
+            return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        }
+
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        let profile: PersonalContextProfile
+        if !refresh,
+           let cached = store.load(account: targetAccount),
+           nowMillis >= cached.updatedAtMillis,
+           nowMillis - cached.updatedAtMillis < personalContextRefreshIntervalMillis {
+            profile = cached
+        } else {
+            profile = await buildAndSavePersonalContextProfile(account: targetAccount, now: now, store: store)
+        }
+        try Task.checkCancellation()
+        do {
+            return try profile.inspectableJSON(section: section)
+        } catch let error as PersonalContextError {
+            throw AssistantFailure(message: error.localizedDescription)
+        }
+    }
+    #endif
 }
 
 #endif

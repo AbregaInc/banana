@@ -89,7 +89,7 @@ final class ScreenAtlasUITest: XCTestCase {
         for (tab, area, plus) in tabs {
             let app = shell(tab: tab)
             let add = app.plus(plus)
-            if add.exists { add.tap(); keep("\(area)/add-menu"); closeMenu(app) } else { missed.append("\(tab) +") }
+            if add.exists { add.tap(); app.tapShellAddIfShown(); keep("\(area)/add-menu"); closeMenu(app) } else { missed.append("\(tab) +") }
             let menu = more(app)
             if menu.waitForExistence(timeout: 10) { menu.tap(); keep("\(area)/more-menu"); closeMenu(app) } else { missed.append("\(tab) …") }
         }

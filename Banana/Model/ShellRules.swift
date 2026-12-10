@@ -80,6 +80,18 @@ enum ShellLayout: Equatable, Sendable {
 
 }
 
+enum WorkspacePanel: Equatable {
+    case details, chat, availability
+
+    static func afterSelectingEvent(current: Self?, explicitlyInspecting: Bool = false) -> Self {
+        current == .chat && !explicitlyInspecting ? .chat : .details
+    }
+
+    static func afterLeavingPlan(current: Self?) -> Self? {
+        current == .chat ? .chat : nil
+    }
+}
+
 enum ShellCalendarRules {
     static func includes(_ calendarID: String?, alsoOn: [String], in calendarIDs: Set<String>) -> Bool {
         guard let calendarID else { return true }
@@ -156,6 +168,40 @@ enum ShellSearchRules {
     static func query(_ text: String) -> String? {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return words.count >= 2 ? words : nil
+    }
+
+    enum Creation {
+        case event(String), reminder, note
+
+        var title: String {
+            switch self {
+            case .event: "Draft event"
+            case .reminder: "Draft reminder"
+            case .note: "Draft note"
+            }
+        }
+    }
+
+    static func creation(_ text: String) -> Creation? {
+        guard let command = text.range(of: #"^\s*(add|create|schedule|remind)\s+"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let verb = text[command].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let subject = String(text[command.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = words(subject)
+        guard !terms.isEmpty, !subject.hasSuffix("?") else { return nil }
+        if verb == "remind" { return terms.count > 2 && terms[0] == "me" ? .reminder : nil }
+        if let kind = subject.range(of: #"^(?:(?:a|an|new)\s+)*(?:calendar\s+)?(event|reminder|note)\b\s*"#, options: [.regularExpression, .caseInsensitive]) {
+            let phrase = String(subject[kind.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !phrase.isEmpty else { return nil }
+            switch words(String(subject[kind])).last {
+            case "event": return .event(phrase)
+            case "reminder": return .reminder
+            case "note": return .note
+            default: return nil
+            }
+        }
+        let timingWords: Set = ["today", "tomorrow", "at", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+        guard terms.count > 1, terms.contains(where: timingWords.contains), !terms.contains("to") else { return nil }
+        return .event(subject)
     }
 
     static func isDirectAsk(_ text: String) -> Bool {
@@ -282,45 +328,13 @@ enum PlanTopRow {
 
 enum PlanPaging {
     enum Shell: Equatable, Sendable { case classic, bottomBar, wide }
-    enum Control: Equatable, Sendable { case previous, period, next, today, dateLine }
 
     static func shell(bottomBar: Bool, wide: Bool) -> Shell {
         wide ? .wide : bottomBar ? .bottomBar : .classic
     }
 
-    static func controls(_ shell: Shell, isCurrent: Bool) -> [Control] {
-        switch shell {
-        case .wide, .bottomBar: [.previous, .period, .next] + (showsToday(isCurrent: isCurrent) ? [.today] : [])
-        case .classic: [.period, .dateLine]
-        }
-    }
-
     static func drawsDateLine(_ shell: Shell) -> Bool {
-        controls(shell, isCurrent: true).contains(.dateLine)
-    }
-
-    static func showsToday(isCurrent: Bool) -> Bool { !isCurrent }
-
-    struct TopRow: Equatable, Sendable {
-        enum Dates: Equatable, Sendable { case beside, under, hidden }
-        var dates: Dates
-        var today: Bool
-        var forecast: Bool
-    }
-
-    static func topRowLayouts(isCurrent: Bool, hasForecast: Bool) -> [TopRow] {
-        let today = showsToday(isCurrent: isCurrent)
-        let widths: [TopRow.Dates] = [.beside, .under, .hidden]
-        if isCurrent {
-            let withForecast = hasForecast ? widths.map { TopRow(dates: $0, today: today, forecast: true) } : []
-            return withForecast + widths.map { TopRow(dates: $0, today: today, forecast: false) }
-        }
-        var layouts: [TopRow] = []
-        for dates in widths {
-            if hasForecast, dates != .hidden { layouts.append(TopRow(dates: dates, today: today, forecast: true)) }
-            layouts.append(TopRow(dates: dates, today: today, forecast: false))
-        }
-        return layouts
+        shell == .classic
     }
 
     static func help(_ text: String, key: String) -> String {

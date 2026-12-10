@@ -44,9 +44,9 @@ final class MacCommandCenter: ObservableObject {
         case .nextEvent, .previousEvent:
             stepInspectedEvent(forward: action == .nextEvent)
         case .closeInspector:
-            nav.inspectedMeeting = nil
+            nav.closeDetails()
         case .respond(let response):
-            guard nav.rightPanelVisible, let meeting = nav.inspectedMeeting else { NSSound.beep(); return }
+            guard nav.showsDetails, let meeting = nav.inspectedMeeting else { NSSound.beep(); return }
             Task { await reply(to: meeting, with: response) }
         case .joinNextMeeting:
             JoinMeetingHotKey.joinNext()
@@ -69,13 +69,13 @@ final class MacCommandCenter: ObservableObject {
             : meetings.last { $0.start < anchor }
         guard let pick else { NSSound.beep(); return }
         nav.section = .plan
-        nav.inspectedMeeting = pick
+        nav.inspect(pick, explicitly: true)
     }
 
     func reply(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async {
         if response == .declined {
             if MacNavigator.shared.inspectedMeeting?.eventID == meeting.eventID {
-                MacNavigator.shared.inspectedMeeting = nil
+                MacNavigator.shared.closeDetails(clearSelection: true)
             }
             await InvitationReply.decline(meeting)
             return
@@ -137,7 +137,7 @@ final class MacKeyMonitor {
         if MacNavigator.shared.section == .mail { return MailKeyDispatch.handle(event) }
         #endif
         if event.keyCode == 53 {
-            if MacNavigator.shared.rightPanelVisible, MacNavigator.shared.inspectedMeeting != nil {
+            if MacNavigator.shared.showsDetails, MacNavigator.shared.inspectedMeeting != nil {
                 center.perform(.closeInspector)
                 return true
             }
@@ -169,7 +169,7 @@ final class MacKeyMonitor {
         case "s": center.perform(.shareAvailability)
         case "?", "/": center.showsShortcuts = true
         case "e":
-            guard MacNavigator.shared.rightPanelVisible, MacNavigator.shared.inspectedMeeting != nil else { return false }
+            guard MacNavigator.shared.showsDetails, MacNavigator.shared.inspectedMeeting != nil else { return false }
             pendingPrefix = ("e", Date())
         default: return false
         }
@@ -227,7 +227,7 @@ struct MacCommand: Identifiable {
             commands.append(.init(id: "span-\(days)", title: "Show \(days) days", symbol: "calendar.day.timeline.left",
                                   shortcut: "\(days)") { center.perform(.span(days)) })
         }
-        if nav.inspectedMeeting != nil {
+        if nav.showsDetails, nav.inspectedMeeting != nil {
             commands.insert(contentsOf: [
                 .init(id: "accept", title: "Reply Yes to this invitation", symbol: "checkmark.circle", shortcut: "E Y") { center.perform(.respond(.accepted)) },
                 .init(id: "decline", title: "Reply No to this invitation", symbol: "xmark.circle", shortcut: "E N") { center.perform(.respond(.declined)) },

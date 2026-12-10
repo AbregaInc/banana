@@ -1,6 +1,32 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testEventSelectionKeepsChatUntilDetailsAreRequested() {
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat), .chat)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat, explicitlyInspecting: true), .details)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: nil), .details)
+        XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .availability), .details)
+    }
+
+    func testOnlyChatFollowsWorkspaceNavigation() {
+        XCTAssertEqual(WorkspacePanel.afterLeavingPlan(current: .chat), .chat)
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: .details))
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: .availability))
+        XCTAssertNil(WorkspacePanel.afterLeavingPlan(current: nil))
+    }
+
+    func testCalendarCreationUsesAnExplicitCommandAndKeepsThePhrase() {
+        guard case .event(let phrase) = ShellSearchRules.creation(" Add Dentist Friday at 4 pm ") else {
+            return XCTFail("Expected a native event draft")
+        }
+        XCTAssertEqual(phrase, "Dentist Friday at 4 pm")
+        XCTAssertEqual(ShellSearchRules.creation("Create a calendar event dentist tomorrow")?.title, "Draft event")
+        XCTAssertEqual(ShellSearchRules.creation("Add a reminder to call")?.title, "Draft reminder")
+        XCTAssertNil(ShellSearchRules.creation("Dentist Friday"))
+        XCTAssertNil(ShellSearchRules.creation("Add Sam to the appointment Friday"))
+        XCTAssertNil(ShellSearchRules.creation("Schedule the appointment tomorrow?"))
+    }
+
     func testOnlyTheModulesThatAreOnAreListedWithSettingsLast() {
         XCTAssertEqual(ShellPage.listed(.init()), [.plan, .settings])
         var on = ShellPage.Modules(mail: true, workouts: true, food: false, notes: true, library: true, review: true)
@@ -123,14 +149,8 @@ final class ShellRulesTests: XCTestCase {
 
     func testPlanPagesFromOnePlacePerShell() {
         for shell in [PlanPaging.Shell.wide, .bottomBar] {
-            XCTAssertEqual(PlanPaging.controls(shell, isCurrent: true), [.previous, .period, .next],
-                           "\(shell): no Today on the current period")
-            XCTAssertEqual(PlanPaging.controls(shell, isCurrent: false), [.previous, .period, .next, .today],
-                           "\(shell): Today away from it")
             XCTAssertFalse(PlanPaging.drawsDateLine(shell), "no date line under \(shell)'s bar")
         }
-        XCTAssertFalse(PlanPaging.showsToday(isCurrent: true))
-        XCTAssertTrue(PlanPaging.showsToday(isCurrent: false))
         XCTAssertTrue(PlanPaging.drawsDateLine(.classic))
         XCTAssertEqual(PlanPaging.shell(bottomBar: false, wide: true), .wide)
         XCTAssertEqual(PlanPaging.shell(bottomBar: true, wide: false), .bottomBar)
@@ -209,23 +229,6 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellPage.notes.symbol, AppSection.notes.outlineSymbol)
         XCTAssertEqual(ShellPage.body.symbol, "heart")
         for page in ShellPage.allCases { XCTAssertFalse(page.symbol.contains(".fill"), page.rawValue) }
-    }
-
-    func testTodayShowsOnlyAwayFromTheCurrentPeriod() {
-        typealias Row = PlanPaging.TopRow
-        let now = PlanPaging.topRowLayouts(isCurrent: true, hasForecast: true)
-        XCTAssertTrue(now.allSatisfy { !$0.today }, "no Today on the current period")
-        XCTAssertEqual(Array(now.prefix(3)), [Row(dates: .beside, today: false, forecast: true),
-                                              Row(dates: .under, today: false, forecast: true),
-                                              Row(dates: .hidden, today: false, forecast: true)])
-        for dates in [Row.Dates.beside, .under, .hidden] {
-            let first = now.firstIndex { $0.dates == dates }!
-            XCTAssertTrue(now[first].forecast, "\(dates): the forecast is not reachable")
-        }
-        let away = PlanPaging.topRowLayouts(isCurrent: false, hasForecast: true)
-        XCTAssertTrue(away.allSatisfy(\.today), "Today, paged away")
-        XCTAssertEqual(away.map(\.dates), [.beside, .beside, .under, .under, .hidden])
-        XCTAssertTrue(PlanPaging.topRowLayouts(isCurrent: true, hasForecast: false).allSatisfy { !$0.today && !$0.forecast })
     }
 
     func testAttentionChipsFoldOnlyPastTheLimit() {

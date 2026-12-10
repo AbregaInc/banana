@@ -57,6 +57,9 @@ export {
   pinConversationOnDevice,
   upgradeConversationPeer,
 } from ${JSON.stringify(resolve(directory, 'peer-inference.ts'))};
+export { branchReply } from ${JSON.stringify(resolve(directory, 'reply-branch.ts'))};
+export { WorkspaceDoc } from ${JSON.stringify(resolve(directory, 'workspace.ts'))};
+export { NutritionDoc } from ${JSON.stringify(resolve(directory, 'nutrition.ts'))};
 `,
   );
   await build({
@@ -92,6 +95,9 @@ export {
       keepEvidenceOnDevice: typeof import('./peer-inference.ts').keepEvidenceOnDevice;
       pinConversationOnDevice: typeof import('./peer-inference.ts').pinConversationOnDevice;
       upgradeConversationPeer: typeof import('./peer-inference.ts').upgradeConversationPeer;
+      branchReply: typeof import('./reply-branch.ts').branchReply;
+      WorkspaceDoc: typeof import('./workspace.ts').WorkspaceDoc;
+      NutritionDoc: typeof import('./nutrition.ts').NutritionDoc;
     },
   };
 }
@@ -118,6 +124,53 @@ function assistantModelMsg(text: string, timestamp: number, thinking?: string) {
     timestamp,
   };
 }
+
+test('branching uses the completed answer boundary, preserves both histories and retires live action state', async () => {
+  const { runtime, cleanup } = await loadSyncRuntime();
+  const ctx = runtime.BACKGROUND_CONTEXT;
+  const harness = await runtime.Harness.open(new runtime.MemoryStorage(), { models: runtime.createModels(), registry: runtime.createRegistry() }, ctx);
+  try {
+    const original = await harness.root(ctx, { agent: agentConfig });
+    const sibling = await harness.createConversation({ ownership: { kind: 'ownerless' }, agent: agentConfig }, ctx);
+    const answer = (text: string, timestamp: number) => ({ ...assistantModelMsg(text, timestamp), content: [{ type: 'text', text }] });
+    const [first, chosen, later, intermediate, foreign] = await harness.commit(async (tx: any) => {
+      const first = await tx.appendEntry(original.id, { kind: runtime.UserEntry.kind, model: [{ role: 'user', content: 'When is my appointment?', timestamp: 1 }] });
+      const chosen = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [answer('Tomorrow at 3.', 2)] });
+      const later = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [answer('It was moved to 4.', 3)] });
+      const intermediate = await tx.appendEntry(original.id, { kind: runtime.AssistantEntry.kind, model: [assistantModelMsg('Checking…', 4)] });
+      const foreign = await tx.appendEntry(sibling.id, { kind: runtime.AssistantEntry.kind, model: [answer('A different chat', 5)] });
+      (await tx.doc(runtime.WorkspaceDoc, original.id)).action = { id: 'pending' };
+      (await tx.doc(runtime.NutritionDoc, original.id)).surface = { id: 'current' };
+      return [first, chosen, later, intermediate, foreign];
+    }, ctx);
+    await runtime.grantFreshConversation(harness, original.id, 'desktop', ctx);
+    const grantedBranch = await runtime.branchReply(harness, original, `${chosen.id}:0`, ctx);
+    assert.equal(await runtime.conversationPeerAllowed(harness, grantedBranch.id, 'desktop', ctx), true);
+    await runtime.pinConversationOnDevice(harness, original.id, ctx);
+    const branch = await runtime.branchReply(harness, original, `${chosen.id}:0`, ctx);
+    assert.equal(await runtime.isConversationLockedLocal(harness, branch.id, ctx), true);
+    assert.equal(await runtime.conversationPeerAllowed(harness, branch.id, 'desktop', ctx), false);
+    assert.deepEqual((await branch.entries({ order: 'ascending' }, 10, undefined, ctx)).items.map((entry: any) => entry.id), [first.id, chosen.id]);
+    assert.deepEqual((await original.entries({ order: 'ascending' }, 10, undefined, ctx)).items.map((entry: any) => entry.id), [first.id, chosen.id, later.id, intermediate.id]);
+    assert.equal((await harness.snapshot(runtime.WorkspaceDoc, original.id, ctx))?.action?.id, 'pending');
+    assert.equal((await harness.snapshot(runtime.NutritionDoc, original.id, ctx))?.surface?.id, 'current');
+    assert.ok(!(await harness.snapshot(runtime.WorkspaceDoc, branch.id, ctx))?.action);
+    assert.ok(!(await harness.snapshot(runtime.NutritionDoc, branch.id, ctx))?.surface);
+
+    const nested = await runtime.branchReply(harness, branch, `${chosen.id}:0`, ctx);
+    assert.notEqual(nested.id, branch.id);
+    for (const invalid of [`${first.id}:0`, `${intermediate.id}:0`, `${foreign.id}:0`, `${chosen.id}:1`]) {
+      await assert.rejects(runtime.branchReply(harness, original, invalid, ctx));
+    }
+    const exported = await runtime.exportSyncedConversations(harness, 'device', ctx);
+    assert.ok(exported.some((item) => item.messages.some((message) => message.text === 'It was moved to 4.')));
+    assert.ok(exported.some((item) => item.messages.map((message) => message.text).join('|') === 'When is my appointment?|Tomorrow at 3.'));
+    assert.equal(new Set(exported.map((item) => item.syncId)).size, exported.length);
+  } finally {
+    await harness.close(ctx);
+    cleanup();
+  }
+});
 
 test('conversation sync exports text-only turns, round-trips idempotently, merges concurrent turns, and respects tombstones', async () => {
   const { runtime, cleanup } = await loadSyncRuntime();

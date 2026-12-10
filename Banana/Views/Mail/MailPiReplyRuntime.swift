@@ -10,10 +10,12 @@ extension MailAIModel {
         LocalModel.shared.refreshStatus()
         if let config = MacLocalInference.shared.resolvedConfiguration(), MacLocalInference.shared.memoryAllows(config) {
             return MailAIModel(provider: "mac-local", modelId: config.modelId, contextWindow: config.contextWindow,
-                         maxTokens: config.maxTokens, generate: { try await MacLocalInference.shared.generate($0) })
+                         maxTokens: config.maxTokens, includeVoiceExemplars: LocalModel.shared.tier != .compact && config.loraAdapterDirectory == nil,
+                         generate: { try await MacLocalInference.shared.generate($0) })
         }
         #endif
-        return MailAIModel(provider: "apple-foundation", generate: { try await AppleFoundationModel.generate($0) })
+        return MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false,
+                           generate: { try await AppleFoundationModel.generate($0) })
     }
 }
 
@@ -73,7 +75,7 @@ extension MailPiReply {
         var request: [String: Any] = [
             "task": task, "provider": model.provider, "thinking": thinking.rawValue, "toolChoice": "required",
             "temperature": 0.4, "picker": picker,
-            "email": ["subject": String(email.subject.prefix(300)), "from": email.from, "fromName": email.fromName as Any,
+            "email": ["subject": String(email.subject.prefix(300)), "from": email.from, "fromName": MailPiReply.normalizedSenderName(email.fromName) as Any,
                       "account": email.account, "to": email.to, "cc": email.cc,
                       "mode": email.mode.rawValue, "email": String(email.text.prefix(emailLimit))],
         ]
