@@ -170,6 +170,9 @@ enum MailPiReply {
         if MailOutgoingFileClaim.contradicts(body: cleaned, outgoingCount: outgoingAttachmentCount) {
             throw Failure(message: "The reply refers to a file on this email, but none is attached. Don’t mention one.")
         }
+        if let missingLiteral = MailDraftPrompt.missingRequiredOwnerLiterals(in: cleaned, authorInstruction: authorInstruction) {
+            throw Failure(message: missingLiteral)
+        }
         try MailDraftPrompt.checkGroundingDetailed(in: cleaned, suppliedText: suppliedText,
                                                  authorInstruction: authorInstruction,
                                                  requestedPassages: requestedPassages)
@@ -184,7 +187,7 @@ enum MailPiReply {
               let name = request["name"] as? String else { return ["error": "bad request"] }
         let arguments = request["arguments"] as? [String: Any] ?? [:]
         if calendarTools.contains(name) {
-            guard let calendar = tools.calendar else { return ["error": "The calendar is unavailable. Ask the owner about the time instead."] }
+            guard let calendar = tools.calendar else { return ["error": "The calendar is unavailable. Do not claim or confirm specific free slots; if the owner's notes already give a day/time proposal or ask the recipient about their availability, draft that reply directly without blocking on ask_owner, otherwise ask the owner."] }
             do {
                 let raw = try await calendar(name, arguments)
                 guard let result = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {

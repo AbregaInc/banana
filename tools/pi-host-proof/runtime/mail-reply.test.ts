@@ -623,8 +623,28 @@ test('instructions enforce owner-note execution, perspective, greeting/sign-off,
   const nonPicker = scripted([call('submit_reply', { body: 'Yes.' }, 's1')]);
   await runMailReply({ email, picker: false, task: 'Write my reply.' }, { native: natives().native, generate: nonPicker.generate });
   assert.match(nonPicker.requests[0].instructions, /authoritative/);
+  assert.match(nonPicker.requests[0].instructions, /In terse owner notes, shorthand/);
+  assert.match(nonPicker.requests[0].instructions, /Address the actual human correspondent in 'from'/);
   assert.match(nonPicker.requests[0].instructions, /thank the recipient for an introduction/);
   assert.match(nonPicker.requests[0].instructions, /Owner voice greeting and sign-off/);
+
+  let retryMessage = '';
+  const interactiveRetry = scripted([
+    call('submit_reply', { body: 'It costs $40.' }, 'r1'),
+    (request) => {
+      retryMessage = (request.messages.at(-1) as { text: string }).text;
+      return call('submit_reply', { body: 'Yes.' }, 'r2');
+    },
+  ]);
+  const retryTools = natives({
+    check_reply: (args) => (String(args.body ?? '').includes('$40') ? { ok: false, problem: 'Unsupported amount.' } : { ok: true, body: args.body }),
+  });
+  const retryResult = await runMailReply(
+    { email, picker: false, task: 'Write my reply using these owner notes: yes' },
+    { native: retryTools.native, generate: interactiveRetry.generate },
+  );
+  assert.match(retryMessage, /Revise the wording to stay faithful to the owner notes and call submit_reply again/);
+  assert.equal(retryResult.body, 'Yes.');
 
   const pickerModel = scripted([call('no_reply_needed', { reason: 'Notice only.' }, 'n1')]);
   await runMailReply({ email, picker: true }, { native: natives().native, generate: pickerModel.generate });

@@ -81,7 +81,10 @@ enum MailDraftPrompt {
 
 extension MailDraftPrompt {
     struct UnverifiedFact: Error {}
-    struct GroundingIssue: Error, Equatable { let message: String }
+    struct GroundingIssue: Error, Equatable, LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
 
     private enum GroundingViolation: Error {
         case link, quantity, fact, action, offer
@@ -118,7 +121,7 @@ extension MailDraftPrompt {
             instructed.contains(claim) || {
                 let parts = claim.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
                 guard parts.count == 3 else { return false }
-                if ownerMentions(verb: parts[1], detail: parts[2], in: authorInstruction) { return true }
+                if ownerMentions(kind: parts[0], verb: parts[1], detail: parts[2], in: authorInstruction) { return true }
                 return parts[0] == "undertaking" && hasConfirmationAuthority(verb: parts[1], detail: parts[2], authorInstruction: authorInstruction, suppliedText: suppliedText)
             }()
         }) else { throw GroundingViolation.action }
@@ -204,7 +207,19 @@ extension MailDraftPrompt {
         return String(instruction[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private static let highStakesActionVerbs: Set<String> = [
+        "pay", "wire", "transfer", "refund", "approve", "authorize", "authorise", "sign",
+        "cancel", "book", "reserve", "schedule", "buy", "purchase", "order", "hire",
+        "send", "attach", "submit", "delete", "terminate", "donate", "commit", "guarantee",
+        "stop", "decline", "confirm", "invite", "forward", "share", "file", "report",
+        "add", "update", "change", "remove"
+    ]
+
     static func ownerMentions(verb: String, detail: String, in instruction: String) -> Bool {
+        ownerMentions(kind: "offer", verb: verb, detail: detail, in: instruction)
+    }
+
+    private static func ownerMentions(kind: String, verb: String, detail: String, in instruction: String) -> Bool {
         let stripped = stripInstructionMetadata(instruction)
         let auxiliaries: Set<String> = ["be", "also", "have", "get", "go", "do", "need", "want", "plan", "going"]
         let ownerStopWords: Set<String> = [
@@ -227,6 +242,7 @@ extension MailDraftPrompt {
         let negative = try! NSRegularExpression(pattern: #"(?i)\b(?:no|not|never|don['’]t|doesn['’]t|won['’]t|can['’]t|cannot|if|unless|only after|once)\b"#)
         let leadingDecline = try! NSRegularExpression(pattern: #"(?i)^(?:no|nope|nah),\s*"#)
         let softCondition = try! NSRegularExpression(pattern: #"(?i)\bif\s+(?:needed|necessary|helpful|applicable|relevant)\b"#)
+        let willingnessClause = try! NSRegularExpression(pattern: #"(?i)\b(?:willing|happy|glad|pleased|delighted|prepared|ready)\s+to\b"#)
         let actionFamilies: [Set<String>] = [
             ["sent", "send", "sending", "emailed", "email", "forwarded", "forward", "passed", "pass", "shared", "share", "texted", "text", "messaged", "message"],
             ["scheduled", "schedule", "booked", "book", "arranged", "arrange", "set", "confirmed", "confirm"],
@@ -265,24 +281,39 @@ extension MailDraftPrompt {
         }
         guard !stripped.isEmpty, !MailDraftWorkflow.isGeneralReply(stripped) else { return false }
         let notesLead = try! NSRegularExpression(pattern: #"(?i)^\s*write my reply using these owner notes:\s*"#)
+        let hasOwnerNotesPrefix = notesLead.firstMatch(in: stripped, range: NSRange(stripped.startIndex..., in: stripped)) != nil
         let notesBody = notesLead.stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: "")
         var nonNegativeClauses: [[String]] = []
         var allNonNegativeWords = Set<String>()
+        var negatedWords = Set<String>()
         for rawClause in notesBody.components(separatedBy: CharacterSet(charactersIn: ".;!\n")) {
             let trimmedClause = rawClause.trimmingCharacters(in: .whitespacesAndNewlines)
             let clause = leadingDecline.stringByReplacingMatches(in: trimmedClause, range: NSRange(trimmedClause.startIndex..., in: trimmedClause), withTemplate: "")
             guard !clause.isEmpty else { continue }
             let checkableClause = softCondition.stringByReplacingMatches(in: clause, range: NSRange(clause.startIndex..., in: clause), withTemplate: "")
-            guard negative.firstMatch(in: checkableClause, range: NSRange(checkableClause.startIndex..., in: checkableClause)) == nil else { continue }
             let clauseTokens = tokenize(clause)
+            if negative.firstMatch(in: checkableClause, range: NSRange(checkableClause.startIndex..., in: checkableClause)) != nil {
+                negatedWords.formUnion(clauseTokens)
+                continue
+            }
+            if kind == "undertaking" && willingnessClause.firstMatch(in: checkableClause, range: NSRange(checkableClause.startIndex..., in: checkableClause)) != nil {
+                continue
+            }
             nonNegativeClauses.append(clauseTokens)
             allNonNegativeWords.formUnion(clauseTokens)
         }
+        let hasNegatedObject = objects.contains { word in
+            let prefix = String(word.prefix(5))
+            return negatedWords.contains(where: { $0.hasPrefix(prefix) }) &&
+                !allNonNegativeWords.contains(where: { $0.hasPrefix(prefix) })
+        }
+        if hasNegatedObject { return false }
         if !nonNegativeClauses.isEmpty {
             let leadingDetails = Array(detailWords.prefix(2))
             let conversationalNotice =
                 (verbWord == "let" && (leadingDetails == ["you", "know"] || leadingDetails == ["them", "know"])) ||
-                (verbWord == "keep" && (leadingDetails == ["you", "posted"] || leadingDetails == ["you", "updated"]))
+                (verbWord == "keep" && (leadingDetails == ["you", "posted"] || leadingDetails == ["you", "updated"])) ||
+                (verbWord == "let" && (detailWords.first == "you" || detailWords.first == "them") && nonNegativeClauses.contains(where: { $0.contains("let") }))
             if conversationalNotice { return true }
             let schedulingWords: Set<String> = [
                 "meet", "meeting", "chat", "call", "connect", "schedule",
@@ -291,9 +322,111 @@ extension MailDraftPrompt {
             if verbWord == "make" && detailWords.first == "time" && !allNonNegativeWords.isDisjoint(with: schedulingWords) {
                 return true
             }
+            if kind == "undertaking", hasOwnerNotesPrefix, !highStakesActionVerbs.contains(verbWord), objects.count >= 2,
+               objects.allSatisfy({ word in allNonNegativeWords.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }) {
+                return true
+            }
         }
-        return nonNegativeClauses.contains(where: { wordsMatchVerb($0) }) &&
-            objects.allSatisfy { word in allNonNegativeWords.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }
+        guard nonNegativeClauses.contains(where: { wordsMatchVerb($0) }) else { return false }
+        if hasOwnerNotesPrefix && kind != "offer" {
+            if objects.isEmpty { return true }
+            return objects.contains { word in allNonNegativeWords.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }
+        }
+        return objects.allSatisfy { word in allNonNegativeWords.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }
+    }
+
+    static func missingRequiredOwnerLiterals(in body: String, authorInstruction: String) -> String? {
+        let stripped = stripInstructionMetadata(authorInstruction)
+        guard !stripped.isEmpty, !MailDraftWorkflow.isGeneralReply(stripped) else { return nil }
+        let notesLead = try! NSRegularExpression(pattern: #"(?i)^\s*write my reply using these owner notes:\s*"#)
+        let leadingDecline = try! NSRegularExpression(pattern: #"(?i)^(?:no|nope|nah),\s*"#)
+        let negative = try! NSRegularExpression(pattern: #"(?i)\b(?:no|not|never|don['’]t|doesn['’]t|won['’]t|can['’]t|cannot|if|unless|only after|once|avoid|without)\b"#)
+        let clauseSplit = try! NSRegularExpression(pattern: #"(?:\s*[;\n!]+\s*|\.(?=\s|$)\s*)"#)
+
+        let rawClauses: [String]
+        if let marker = stripped.range(of: "My answers: ") {
+            rawClauses = stripped[marker.upperBound...]
+                .components(separatedBy: "; ")
+                .compactMap { pair -> String? in
+                    let halves = pair.components(separatedBy: " → ")
+                    return halves.count == 2 ? halves[1] : nil
+                }
+        } else {
+            let notesBody = notesLead.stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: "")
+            let ns = notesBody as NSString
+            var parts: [String] = []
+            var start = 0
+            for match in clauseSplit.matches(in: notesBody, range: NSRange(location: 0, length: ns.length)) {
+                if match.range.location > start {
+                    parts.append(ns.substring(with: NSRange(location: start, length: match.range.location - start)))
+                }
+                start = match.range.location + match.range.length
+            }
+            if start < ns.length {
+                parts.append(ns.substring(with: NSRange(location: start, length: ns.length - start)))
+            }
+            rawClauses = parts
+        }
+
+        let positiveClauses: [String] = rawClauses.compactMap { raw in
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = leadingDecline.stringByReplacingMatches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed), withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty,
+                  negative.firstMatch(in: cleaned, range: NSRange(cleaned.startIndex..., in: cleaned)) == nil else {
+                return nil
+            }
+            return cleaned
+        }
+        guard !positiveClauses.isEmpty else { return nil }
+
+        let bodyLower = body.lowercased()
+        let emailPattern = try! NSRegularExpression(pattern: #"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"#)
+        let ccBeforeEmail = try! NSRegularExpression(pattern: #"(?i)\b(?:cc|bcc)(?:['’]?d|ed)?(?:\s+[^,;\n]{0,30})?$"#)
+        let urlPattern = try! NSRegularExpression(pattern: #"(?i)\b(?:https?://[^\s<>]+|www\.[^\s<>]+|(?:docs\.google\.com|cal\.com|calendly\.com)/[^\s<>]+)"#)
+        let rangePattern = try! NSRegularExpression(pattern: #"(?i)\b([0-9]{1,4}/[0-9]{1,4}|[0-9]{4})\s+(?:to|through|thru)\s+([0-9]{1,4}/[0-9]{1,4}|[0-9]{4})\b"#)
+        let trimPunctuation = CharacterSet(charactersIn: ".,;:!?)]\"'”’")
+
+        for clause in positiveClauses {
+            let clauseRange = NSRange(clause.startIndex..., in: clause)
+            for match in emailPattern.matches(in: clause, range: clauseRange) {
+                guard let r = Range(match.range, in: clause) else { continue }
+                let lead = String(clause[..<r.lowerBound])
+                if ccBeforeEmail.firstMatch(in: lead, range: NSRange(lead.startIndex..., in: lead)) != nil {
+                    continue
+                }
+                let address = String(clause[r])
+                if !bodyLower.contains(address.lowercased()) {
+                    return "Include the email address from the owner’s notes (\(address)) in the reply."
+                }
+            }
+            for match in urlPattern.matches(in: clause, range: clauseRange) {
+                guard let r = Range(match.range, in: clause) else { continue }
+                let rawURL = String(clause[r]).trimmingCharacters(in: trimPunctuation)
+                guard !rawURL.isEmpty else { continue }
+                let lowerURL = rawURL.lowercased()
+                let withoutScheme = lowerURL
+                    .replacingOccurrences(of: #"^https?://"#, with: "", options: .regularExpression)
+                if !bodyLower.contains(lowerURL) && !bodyLower.contains(withoutScheme) {
+                    return "Include the link from the owner’s notes (\(rawURL)) in the reply."
+                }
+            }
+            for match in rangePattern.matches(in: clause, range: clauseRange) {
+                guard let r1 = Range(match.range(at: 1), in: clause),
+                      let r2 = Range(match.range(at: 2), in: clause) else { continue }
+                let startToken = String(clause[r1])
+                let endToken = String(clause[r2])
+                guard let sLead = startToken.split(separator: "/").first.flatMap({ Int($0) }),
+                      let eLead = endToken.split(separator: "/").first.flatMap({ Int($0) }),
+                      eLead - sLead >= 2 else { continue }
+                let brokenPattern = #"(?i)(?<![\d/])"# + NSRegularExpression.escapedPattern(for: startToken) +
+                    #"\s*(?:,|and|&)\s*"# + NSRegularExpression.escapedPattern(for: endToken) + #"(?![\d/])"#
+                if body.range(of: brokenPattern, options: .regularExpression) != nil {
+                    return "Preserve the full range from the owner’s notes (\(startToken) to \(endToken)) instead of replacing 'to' with 'and'."
+                }
+            }
+        }
+        return nil
     }
 
     private static let units: [String: (dimension: String, factor: Int)] = {
@@ -527,6 +660,8 @@ extension MailDraftPrompt {
             let conditions: [String]
         }
 
+        private static let sentenceBoundary = expression(#"(?i)(?:[!?\n]|(?<!\b[a-z])(?<!\b(?:dr|mr|ms|sr|jr|st))(?<!\b(?:mrs|rev))(?<!\bprof)\.(?=\s|$))"#)
+
         static func volunteeredActions(in text: String, authorizing: Bool = false) -> Set<VolunteeredAction> {
             let rule = authorizing ? authorizedOffer : offer
             var result = Set<VolunteeredAction>()
@@ -534,7 +669,15 @@ extension MailDraftPrompt {
                 guard let range = Range(match.range, in: text), let verb = Range(match.range(at: 1), in: text) else { continue }
                 let lead = String(text[..<range.lowerBound])
                 if !captures(indirectOffer, lead).isEmpty { continue }
-                let tail = String(text[range.upperBound...].prefix { !".!?\n".contains($0) }).replacingOccurrences(
+                let afterVerb = text[range.upperBound...]
+                let tailSlice: Substring
+                if let boundary = sentenceBoundary.firstMatch(in: text, range: NSRange(range.upperBound..<text.endIndex, in: text)),
+                   let endRange = Range(boundary.range, in: text) {
+                    tailSlice = text[range.upperBound..<endRange.lowerBound]
+                } else {
+                    tailSlice = afterVerb
+                }
+                let tail = String(tailSlice).replacingOccurrences(
                     of: #"[.!?]\s+(?:thanks|thank you)[.!\s]*$"#, with: "",
                     options: [.regularExpression, .caseInsensitive])
                 var actionText = String(text[verb]) + " " + tail
