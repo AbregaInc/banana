@@ -231,6 +231,8 @@ struct MailListSnapshot: Equatable, Codable, Sendable {
     var coverage: MailCoverage?
     var appliedThrough: UInt64
     var heldSince: Date? = nil
+    var viewKey: String? = nil
+    var forcesStructureMerge: Bool? = nil
 }
 
 enum MailRemoteSearch: Equatable, Codable, Sendable {

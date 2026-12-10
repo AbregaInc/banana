@@ -92,6 +92,28 @@ struct MailShellHeaderStatus: View {
 
 struct MailActionsMenu: View {
     let session: MailSession
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @State private var showsNewWhatsApp = false
+    #if os(macOS)
+    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+    #elseif os(iOS)
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    #endif
+    #endif
+
+    private var whatsAppLinked: Bool {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        #if os(macOS)
+        return macWhatsApp.isLinked
+        #elseif os(iOS)
+        return mobileWhatsApp.isLinked
+        #else
+        return false
+        #endif
+        #else
+        return false
+        #endif
+    }
 
     var body: some View {
         Menu {
@@ -116,6 +138,13 @@ struct MailActionsMenu: View {
                     .accessibilityIdentifier("mail.more.details")
                 Button { session.compose() } label: { Label("New message", systemImage: "square.and.pencil") }
                     .disabled(!session.allowsComposing)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                if whatsAppLinked {
+                    Button { showsNewWhatsApp = true } label: {
+                        Label("New WhatsApp message", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+                #endif
                 MailDiscardDraftItem(session: session)
             }
             ReportProblemMenuItem()
@@ -129,6 +158,11 @@ struct MailActionsMenu: View {
         .menuIndicator(.hidden)
         .accessibilityLabel("More")
         .accessibilityIdentifier("mail.more")
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .sheet(isPresented: $showsNewWhatsApp) {
+            NewWhatsAppMessageSheet(session: session)
+        }
+        #endif
     }
 }
 

@@ -101,6 +101,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var retiredRows: [MailConversationID: UInt64] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var shownViewKey: String?
     private var displayDay: Date?
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
@@ -162,6 +163,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
         updateAccessibilityCount(session.feed.shown)
         shownWindow = session.feed.shown.windowBefore
+        shownViewKey = session.feed.shown.viewKey
         apply(session.feed.shown.rows, animated: false)
         session.feed.$shown.dropFirst().sink { [weak self] shown in
             self?.show(shown)
@@ -204,6 +206,13 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     private func show(_ shown: MailListShown) {
         updateAccessibilityCount(shown)
+        if shown.viewKey != shownViewKey {
+            shownViewKey = shown.viewKey
+            shownWindow = shown.windowBefore
+            apply(shown.rows, animated: false)
+            scrollToTop()
+            return
+        }
         guard shown.windowBefore != shownWindow else { return apply(shown.rows, animated: true) }
         shownWindow = shown.windowBefore
         let anchor = firstRowOnScreen()

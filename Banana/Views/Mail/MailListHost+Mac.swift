@@ -54,6 +54,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var displays: [MailConversationID: MailRowDisplay] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var shownViewKey: String?
     private var displayDay: Date?
     private lazy var statusCell: NSView = {
         let session = self.session
@@ -103,6 +104,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
                                                object: scrollView.contentView)
 
         shownWindow = session.feed.shown.windowBefore
+        shownViewKey = session.feed.shown.viewKey
         load(session.feed.shown.rows)
         table.reloadData()
         session.feed.$shown.dropFirst().sink { [weak self] shown in
@@ -184,6 +186,14 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func show(_ shown: MailListShown) {
+        if shown.viewKey != shownViewKey {
+            shownViewKey = shown.viewKey
+            shownWindow = shown.windowBefore
+            load(shown.rows)
+            table.reloadData()
+            scrollToTop()
+            return
+        }
         guard shown.windowBefore != shownWindow else { return apply(shown.rows) }
         shownWindow = shown.windowBefore
         let visible = table.visibleRect

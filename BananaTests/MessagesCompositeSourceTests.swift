@@ -385,5 +385,148 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertNil(session.navigation.openWhatsApp)
         XCTAssertNil(session.openConversation)
     }
+
+    func testLaneAndAccountSwitchingReplacesListImmediatelyWhileNotIdleAndScrolled() throws {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseNow = MailFixtureConversations.now
+        let email = MailFixtureSource(clock: { baseNow })
+        let waMain = MessagesChatSummary(
+            jid: "14155550101@s.whatsapp.net", title: "Noor Haddad", preview: "Checking in",
+            lastDate: baseNow.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: false, isDraft: false)
+        let waOther = MessagesChatSummary(
+            jid: "14155550102@s.whatsapp.net", title: "Sam Lee", preview: "Tomorrow at noon",
+            lastDate: baseNow.addingTimeInterval(-300), isUnread: false, isArchived: false, isGroup: false, isDraft: false)
+        let feed = MockWhatsAppFeed(chats: [waMain, waOther])
+        let controller = MessagesInboxController(defaults: defaults)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { baseNow })
+
+        var scheduledTimers: [(delay: TimeInterval, work: @MainActor () -> Void, cancelled: Bool)] = []
+        let session = MailSession(
+            source: source, now: baseNow, deviceName: "Mac", defaults: defaults,
+            timers: MailTimers { delay, work in
+                scheduledTimers.append((delay, work, false))
+                let index = scheduledTimers.count - 1
+                return { scheduledTimers[index].cancelled = true }
+            },
+            clock: { baseNow },
+            present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let allMainIDs = session.feed.shown.rows.map(\.id)
+        XCTAssertFalse(allMainIDs.isEmpty)
+        let q3ID = MailConversationID(account: MailFixtureConversations.account, thread: "q3")
+        let waMainID = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: waMain.jid)
+        XCTAssertTrue(allMainIDs.contains(q3ID))
+        XCTAssertTrue(allMainIDs.contains(waMainID))
+
+        if let secondRow = session.feed.shown.rows.dropFirst().first {
+            session.select(secondRow.id)
+            session.send(.scrolled(MailViewport(firstRow: secondRow.id, key: secondRow.key, offset: 0, rowsOnScreen: 5)))
+            session.send(.firstRowOnScreen(false))
+        }
+        XCTAssertFalse(session.model.isIdle)
+        XCTAssertFalse(session.model.firstRowIsOnScreen)
+
+        controller.lane = .secondary
+        XCTAssertEqual(session.feed.shown.rows, [])
+        XCTAssertEqual(session.feed.shown.viewKey, "secondary|all")
+        XCTAssertNil(session.model.cursor)
+        XCTAssertEqual(session.feed.shown.arrivals, 0)
+        XCTAssertFalse(session.model.hasWaitingReading)
+
+        controller.lane = .main
+        XCTAssertEqual(session.feed.shown.rows.map(\.id), allMainIDs)
+        XCTAssertEqual(session.feed.shown.viewKey, "main|all")
+        XCTAssertEqual(session.model.cursor, allMainIDs.first)
+        XCTAssertEqual(session.feed.shown.arrivals, 0)
+        XCTAssertFalse(session.model.hasWaitingReading)
+
+        if let thirdRow = session.feed.shown.rows.dropFirst(2).first {
+            session.select(thirdRow.id)
+            session.send(.firstRowOnScreen(false))
+        }
+        controller.move(q3ID, to: .secondary)
+        XCTAssertFalse(session.feed.shown.rows.contains { $0.id == q3ID })
+        XCTAssertEqual(session.feed.shown.arrivals, 0)
+
+        controller.move(waMainID, to: .secondary)
+        XCTAssertFalse(session.feed.shown.rows.contains { $0.id == waMainID })
+
+        controller.lane = .secondary
+        XCTAssertEqual(Set(session.feed.shown.rows.map(\.id)), Set([q3ID, waMainID]))
+        XCTAssertEqual(session.feed.shown.viewKey, "secondary|all")
+        XCTAssertFalse(session.model.hasWaitingReading)
+
+        controller.accountScope = .whatsApp
+        XCTAssertEqual(session.feed.shown.rows.map(\.id), [waMainID])
+        XCTAssertEqual(session.feed.shown.viewKey, "secondary|wa")
+
+        controller.lane = .main
+        XCTAssertEqual(session.feed.shown.rows.map(\.id).allSatisfy(\.isWhatsApp), true)
+        XCTAssertFalse(session.feed.shown.rows.contains { $0.id == waMainID })
+        XCTAssertEqual(session.feed.shown.viewKey, "main|wa")
+
+        controller.accountScope = .email
+        controller.emailAccount = MailFixtureConversations.account
+        XCTAssertTrue(session.feed.shown.rows.allSatisfy { !$0.id.isWhatsApp })
+        XCTAssertEqual(session.feed.shown.viewKey, "main|email:" + MailFixtureConversations.account.lowercased())
+
+        controller.accountScope = .all
+        controller.lane = .secondary
+        XCTAssertEqual(Set(session.feed.shown.rows.map(\.id)), Set([q3ID, waMainID]))
+
+        for index in scheduledTimers.indices where scheduledTimers[index].delay == MailSession.idleAfter && !scheduledTimers[index].cancelled {
+            scheduledTimers[index].cancelled = true
+            scheduledTimers[index].work()
+        }
+        XCTAssertEqual(Set(session.feed.shown.rows.map(\.id)), Set([q3ID, waMainID]))
+    }
+
+    func testWhatsAppNewMessagePhoneParsingAndRecipientMerging() {
+        XCTAssertEqual(WhatsAppNewMessage.jid(fromPhoneInput: "+1 (415) 555-0199"), "14155550199@s.whatsapp.net")
+        XCTAssertEqual(WhatsAppNewMessage.jid(fromPhoneInput: " 415.555.0199 "), "4155550199@s.whatsapp.net")
+        XCTAssertEqual(WhatsAppNewMessage.jid(fromPhoneInput: "+44 20 7946 0958"), "442079460958@s.whatsapp.net")
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: ""))
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: "01234567"))
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: "123456"))
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: "+1234567890123456"))
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: "1415+5550199"))
+        XCTAssertNil(WhatsAppNewMessage.jid(fromPhoneInput: "noor@plan.example"))
+
+        XCTAssertEqual(WhatsAppNewMessage.displayPhone(for: "14155550199@s.whatsapp.net"), "+14155550199")
+        XCTAssertNil(WhatsAppNewMessage.displayPhone(for: "123@lid"))
+        XCTAssertNil(WhatsAppNewMessage.displayPhone(for: "123@g.us"))
+
+        let chatA = WhatsAppRecipient(jid: "14155550101@s.whatsapp.net", title: "Noor Haddad", detail: "+14155550101", isGroup: false)
+        let chatGroup = WhatsAppRecipient(jid: "99@g.us", title: "Planning", detail: "Group", isGroup: true)
+        let dirDupChat = WhatsAppRecipient(jid: "14155550101:2@s.whatsapp.net", title: "Noor Directory", detail: "+14155550101", isGroup: false)
+        let dirOwner = WhatsAppRecipient(jid: "14155550000:4@s.whatsapp.net", title: "Owner", detail: "+14155550000", isGroup: false)
+        let dirZ = WhatsAppRecipient(jid: "14155550103@s.whatsapp.net", title: "Zed", detail: "+14155550103", isGroup: false)
+        let contactA = WhatsAppRecipient(jid: "14155550104@s.whatsapp.net", title: "Ari", detail: "+14155550104", isGroup: false)
+        let contactDupDir = WhatsAppRecipient(jid: "14155550103@s.whatsapp.net", title: "Zed Contact", detail: "+14155550103", isGroup: false)
+
+        let merged = WhatsAppNewMessage.mergeRecipients(
+            chats: [chatA, chatGroup],
+            directory: [dirDupChat, dirOwner, dirZ],
+            contacts: [contactA, contactDupDir],
+            ownerJID: "14155550000@s.whatsapp.net"
+        )
+        XCTAssertEqual(merged.map(\.jid), [
+            "14155550101@s.whatsapp.net",
+            "99@g.us",
+            "14155550104@s.whatsapp.net",
+            "14155550103@s.whatsapp.net",
+        ])
+
+        XCTAssertEqual(WhatsAppNewMessage.filter(merged, query: "").count, 4)
+        XCTAssertEqual(WhatsAppNewMessage.filter(merged, query: "ari").map(\.jid), ["14155550104@s.whatsapp.net"])
+        XCTAssertEqual(WhatsAppNewMessage.filter(merged, query: "5550103").map(\.jid), ["14155550103@s.whatsapp.net"])
+        XCTAssertEqual(WhatsAppNewMessage.directPhoneRecipient(for: "+14155550199", existing: merged)?.jid, "14155550199@s.whatsapp.net")
+        XCTAssertNil(WhatsAppNewMessage.directPhoneRecipient(for: "+1 415 555 0101", existing: merged))
+        XCTAssertNil(WhatsAppNewMessage.directPhoneRecipient(for: "ari", existing: merged))
+    }
 }
 #endif

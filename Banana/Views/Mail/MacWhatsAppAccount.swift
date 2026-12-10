@@ -110,8 +110,19 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {
-        guard let id = accountID, let peer = chats.first(where: { $0.kind == "dm" && names.key($0.jid) == jid }),
-              selected?.id != peer.id else { return nil }
+        let canonical = names.key(jid)
+        guard let id = accountID,
+              canonical.hasSuffix("@s.whatsapp.net") || canonical.hasSuffix("@lid") else { return nil }
+        let peer = chats.first(where: { $0.kind == "dm" && names.key($0.jid) == canonical })
+            ?? WhatsAppChat(
+                jid: canonical,
+                name: names.person(canonical, suggested: ""),
+                kind: "dm",
+                last_message_ts: Date(),
+                archived: false,
+                unread: false
+            )
+        guard selected?.id != peer.id else { return nil }
         return { [weak self] in
             guard let self, self.accountID == id else { return }
             MacNavigator.shared.section = .mail
@@ -394,7 +405,12 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             try command.run()
             let data = pipe.fileHandleForReading.readDataToEndOfFile()
             command.waitUntilExit()
-            guard command.terminationStatus == 0 else { throw WhatsAppInbox.Failure.invalidResponse }
+            guard command.terminationStatus == 0 else {
+                if let message = WhatsAppInbox.errorMessage(from: data) {
+                    throw NSError(domain: "WhatsApp", code: Int(command.terminationStatus), userInfo: [NSLocalizedDescriptionKey: message])
+                }
+                throw WhatsAppInbox.Failure.invalidResponse
+            }
             switch action {
             case let .context(chat, message):
                 guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -471,6 +487,27 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch {
             return
         }
+    }
+
+    func sendNewMessage(_ text: String, to jid: String, account: String) async throws -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { throw WhatsAppFailure.emptyReply }
+        guard accountID == account, connection == .online else {
+            throw WhatsAppRelayHostError.actionFailed("WhatsApp is offline on this Mac.")
+        }
+        let key = account + ":" + jid
+        guard !sendingThreads.contains(key) else {
+            throw WhatsAppRelayHostError.actionFailed("A message is already sending to this conversation.")
+        }
+        sendingThreads.insert(key)
+        defer { sendingThreads.remove(key) }
+        let data = try await read(.send(jid, text), account: account)
+        guard let resolvedJID = try WhatsAppInbox.acceptedChat(data, in: jid, names: names) else {
+            throw WhatsAppRelayHostError.actionFailed("WhatsApp did not confirm sending this message.")
+        }
+        await refresh(account: account, force: true)
+        refreshID += 1
+        return resolvedJID
     }
 
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {

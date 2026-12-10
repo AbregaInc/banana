@@ -280,3 +280,24 @@ import Testing
     #expect(items.map(\.startsSenderRun) == [true,false,true,true,true,true])
     #expect(history.cursor == "older")
 }
+
+@Test func sendReceiptMatchesCanonicalAliasAndSurfacesErrorMessage() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"14155550199@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+
+    let directData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":"msg-1"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(directData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
+
+    let aliasData = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"msg-2"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(aliasData, in: "14155550199@s.whatsapp.net", names: names) == "456@lid")
+
+    let otherData = Data(#"{"success":true,"data":{"sent":true,"to":"999@s.whatsapp.net","id":"msg-3"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(otherData, in: "14155550199@s.whatsapp.net", names: names) == nil)
+
+    let missingIDData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":""}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(missingIDData, in: "14155550199@s.whatsapp.net", names: names) == nil)
+
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"Not registered on WhatsApp"}"#.utf8)) == "Not registered on WhatsApp")
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":true,"data":{}}"#.utf8)) == nil)
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"   "}"#.utf8)) == nil)
+}

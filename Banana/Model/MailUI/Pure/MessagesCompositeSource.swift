@@ -228,11 +228,11 @@ final class MessagesCompositeSource: MailSource {
             self?.forwardEmailEvent(event)
         }
         controller.changes.sink { [weak self] in
-            self?.republishAll()
+            self?.republishAll(forcesStructureMerge: true)
         }.store(in: &cancellables)
         whatsApp?.chatsChanged.sink { [weak self] in
             self?.reconcileLocalOverrides()
-            self?.republishAll()
+            self?.republishAll(forcesStructureMerge: false)
         }.store(in: &cancellables)
     }
 
@@ -576,7 +576,7 @@ final class MessagesCompositeSource: MailSource {
             }
             if whatsApp?.supportsUnarchive == true { localUndo[seq] = records }
             highestSettledSeq = max(highestSettledSeq, seq)
-            republishAll()
+            republishAll(forcesStructureMerge: true)
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for jid in ids.compactMap(\.whatsAppChatJID) { self?.localArchived.remove(jid) }
                 self?.localUndo.removeValue(forKey: seq)
@@ -598,7 +598,7 @@ final class MessagesCompositeSource: MailSource {
                 localUnarchived.insert(jid)
             }
             highestSettledSeq = max(highestSettledSeq, seq)
-            republishAll()
+            republishAll(forcesStructureMerge: true)
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for jid in ids.compactMap(\.whatsAppChatJID) { self?.localUnarchived.remove(jid) }
             }) { feed in
@@ -620,7 +620,7 @@ final class MessagesCompositeSource: MailSource {
             }
             localUndo[seq] = records
             highestSettledSeq = max(highestSettledSeq, seq)
-            republishAll()
+            republishAll(forcesStructureMerge: true)
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for (jid, prior) in previousStates { self?.localUnread[jid] = prior }
                 self?.localUndo.removeValue(forKey: seq)
@@ -713,7 +713,7 @@ final class MessagesCompositeSource: MailSource {
         }
 
         highestSettledSeq = max(highestSettledSeq, seq)
-        republishAll()
+        republishAll(forcesStructureMerge: true)
 
         if !needsArchivedRevert.isEmpty || !needsReadRevert.isEmpty, let whatsApp {
             Task { @MainActor [weak self] in
@@ -754,14 +754,32 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
-    private func republishAll() {
+    private func republishAll(forcesStructureMerge: Bool = false) {
         for entry in listSubscriptions.values {
             guard let base = entry.lastEmail else { continue }
-            entry.deliver(mergedSnapshot(base, limit: entry.limit))
+            entry.deliver(mergedSnapshot(base, limit: entry.limit, forcesStructureMerge: forcesStructureMerge))
         }
         for entry in placesSubscriptions.values {
             guard let last = entry.last else { continue }
             entry.deliver(mergedPlaces(last))
+        }
+    }
+
+    private func viewKey(for scope: MailScope) -> String {
+        let sourceTag: String
+        switch controller.accountScope {
+        case .all:
+            sourceTag = "all"
+        case .email:
+            sourceTag = "email:" + (controller.emailAccount?.lowercased() ?? "*")
+        case .whatsApp:
+            sourceTag = "wa"
+        }
+        switch scope.place {
+        case .mailbox(.inbox), .split:
+            return controller.lane.rawValue + "|" + sourceTag
+        default:
+            return sourceTag
         }
     }
 
@@ -803,13 +821,15 @@ final class MessagesCompositeSource: MailSource {
         return next
     }
 
-    private func mergedSnapshot(_ base: MailListSnapshot, limit: Int) -> MailListSnapshot {
+    private func mergedSnapshot(_ base: MailListSnapshot, limit: Int, forcesStructureMerge: Bool = false) -> MailListSnapshot {
         for (emailSeq, compositeSeq) in Array(pendingEmailSeqs) where emailSeq <= base.appliedThrough {
             pendingEmailSeqs.removeValue(forKey: emailSeq)
             highestSettledSeq = max(highestSettledSeq, compositeSeq)
         }
         var snapshot = base
         snapshot.appliedThrough = max(base.appliedThrough, highestSettledSeq)
+        snapshot.viewKey = viewKey(for: base.scope)
+        snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 
         let currentNow = clock()
         let lane = controller.lane
@@ -845,6 +865,8 @@ final class MessagesCompositeSource: MailSource {
             snapshot.hasMore = base.hasMore || truncated
             if controller.accountScope == .whatsApp {
                 snapshot.total = MailCount(value: waRows.count, isAtLeast: false)
+            } else if lane == .secondary || controller.emailAccount != nil {
+                snapshot.total = MailCount(value: emailRows.count + waRows.count, isAtLeast: base.hasMore)
             } else {
                 snapshot.total = MailCount(value: base.total.value + waRows.count, isAtLeast: base.total.isAtLeast)
             }

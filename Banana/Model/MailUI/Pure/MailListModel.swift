@@ -77,6 +77,7 @@ struct MailListShown {
     var generation: Int
     var paging: MailPaging.Status = .hidden
     var windowBefore: MailOrderKey? = nil
+    var viewKey: String? = nil
 }
 
 @MainActor
@@ -333,6 +334,8 @@ final class MailListModel {
     private var cursorIsOutsideWindow = false
     private var shownWindow: MailOrderKey?
     private var publishedWindow: MailOrderKey?
+    private var currentViewKey: String?
+    private var publishedViewKey: String?
     private var publishedPaging = MailPaging.Status.hidden
     private var askedEdge = false
     private var hasPaged: Bool {
@@ -461,13 +464,48 @@ final class MailListModel {
                 fx.append(.scrollToTop)
             }
         }
-        let free = isIdle || open != nil || awaitingCheck || answersEntry
+        if snapshot.viewKey != currentViewKey {
+            replaceView(with: snapshot, &fx)
+            reconcileOpenAfterRowsChanged(&fx)
+            return
+        }
+        let free = isIdle || open != nil || awaitingCheck || answersEntry || (snapshot.forcesStructureMerge == true)
         let openedMissingFromRows = openIsExternal && (open.map { current in
             snapshot.rows.contains { $0.id == current.id }
         } ?? false)
         let topShowing = answersEntry ? viewportIsAtTop : (firstRowIsOnScreen || openedMissingFromRows)
         merge(snapshot, structure: free, top: free && topShowing)
         reconcileOpenAfterRowsChanged(&fx)
+    }
+
+    private func replaceView(with snapshot: MailListSnapshot, _ fx: inout [MailListEffect]) {
+        currentViewKey = snapshot.viewKey
+        pending = nil
+        kept = [:]
+        unresolved = []
+        direction = .older
+        viewport = nil
+        firstRowIsOnScreen = true
+        cursorIsOutsideWindow = false
+        setArrivals(0)
+        changeSelection {
+            selectionBase = []
+            scopeSelection = nil
+            runAnchor = nil
+            runAnchorKey = nil
+        }
+        rows = snapshot.rows
+        dirty = true
+        if windowBefore != nil {
+            windowTrail.removeAll()
+            limit = MailTuning.listStep
+            toTopAfterWindow = true
+            moveWindow(to: nil, &fx)
+        }
+        if open == nil {
+            moveCursor(to: rows.first?.id, at: rows.isEmpty ? nil : 0)
+        }
+        fx.append(.scrollToTop)
     }
 
     private func updateMeta(_ snapshot: MailListSnapshot) {
@@ -482,6 +520,7 @@ final class MailListModel {
 
     private func firstReading(_ snapshot: MailListSnapshot) {
         hasHadAReading = true
+        currentViewKey = snapshot.viewKey
         rows = snapshot.rows
         dirty = true
         if let hint {
@@ -1630,18 +1669,19 @@ final class MailListModel {
             loaded: rows.count, hasMore: sourceHasMore,
             loading: meta.remote == .pending,
             failed: edge == .failed, hasPaged: hasPaged)
-        if paging != publishedPaging || shownWindow != publishedWindow { dirty = true }
+        if paging != publishedPaging || shownWindow != publishedWindow || currentViewKey != publishedViewKey { dirty = true }
         guard dirty else { return }
         dirty = false
         publishedPaging = paging
         publishedWindow = shownWindow
+        publishedViewKey = currentViewKey
         generation += 1
         list.shown = MailListShown(
             rows: rows, dimmed: Set(kept.filter { $0.value == .dimmed }.map(\.key)), arrivals: arrivals,
             total: meta.total, hasMore: meta.hasMore, stillLoading: meta.stillLoading,
             isRebuilding: meta.isRebuilding, remote: meta.remote, coverage: meta.coverage,
             hasDelivered: meta.delivered, generation: generation, paging: paging,
-            windowBefore: shownWindow)
+            windowBefore: shownWindow, viewKey: currentViewKey)
     }
 }
 

@@ -246,55 +246,16 @@ private struct ShellSidebarMailPlaces: View {
     let open: () -> Void
     let dismiss: () -> Void
     #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-    @ObservedObject private var messaging = MacWhatsAppAccount.shared
     @ObservedObject private var controller = MessagesInboxController.shared
     #endif
+    #if !os(macOS)
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
+    #endif
 
     var body: some View {
         VStack(spacing: 2) {
-            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            Menu {
-                Button("All accounts") {
-                    controller.accountScope = .all
-                    controller.emailAccount = nil
-                    session.switchTo(MailSession.inbox)
-                    open()
-                }
-                Button("All Mail") {
-                    controller.accountScope = .email
-                    controller.emailAccount = nil
-                    show(.inbox, account: nil)
-                }
-                ForEach(accounts) { account in
-                    Button(account.shortName.isEmpty ? account.id : account.shortName) {
-                        controller.accountScope = .email
-                        controller.emailAccount = account.id
-                        show(.inbox, account: account.id)
-                    }
-                }
-                Divider()
-                if messaging.accountID != nil {
-                    Button("WhatsApp") {
-                        controller.accountScope = .whatsApp
-                        controller.emailAccount = nil
-                        session.switchTo(MailSession.inbox)
-                        open()
-                    }
-                }
-                if let source = session.source.liveMailSource {
-                    MessagesAddAccountMenu(source: source)
-                }
-            } label: {
-                Text(controller.accountScope.title(email: controller.emailAccount.map { id in
-                    guard let name = accounts.first(where: { $0.id == id })?.shortName, !name.isEmpty else { return id }
-                    return name
-                }))
-            }
-            .accessibilityLabel("Account")
-            .accessibilityIdentifier("shell.mail.account")
-            #else
+            #if !os(macOS)
             if !accounts.isEmpty {
                 Picker("Account", selection: Binding(
                     get: { accounts.contains { $0.id == navigation.scope.account } ? navigation.scope.account : nil },
@@ -319,13 +280,18 @@ private struct ShellSidebarMailPlaces: View {
                 .accessibilityIdentifier("shell.mail.\(place.mailbox.rawValue)")
             }
         }
+        #if !os(macOS)
         .onAppear {
             observation = session.source.observeAccounts { new in
                 let usable = new.filter { $0.state != .notConnected }
                 if accounts != usable { accounts = usable }
             }
         }
-        .onDisappear { observation = nil }
+        .onDisappear {
+            observation?.cancel()
+            observation = nil
+        }
+        #endif
     }
 
     private func isSelected(_ mailbox: MailMailbox) -> Bool {

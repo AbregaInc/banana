@@ -555,6 +555,25 @@ public enum WhatsAppInbox {
         guard let receipt = try decode(Receipt.self, data) else { return false }
         return receipt.sent && receipt.to == jid && !receipt.id.isEmpty
     }
+
+    public static func acceptedChat(_ data: Data, in jid: String, names: WhatsAppNames) throws -> String? {
+        guard let receipt = try decode(Receipt.self, data),
+              receipt.sent, !receipt.id.isEmpty, !receipt.to.isEmpty,
+              receipt.to == jid || names.key(receipt.to) == names.key(jid) else { return nil }
+        return receipt.to
+    }
+
+    public static func errorMessage(from data: Data) -> String? {
+        struct FailureEnvelope: Decodable {
+            let success: Bool
+            let error: String?
+        }
+        guard let envelope = try? JSONDecoder().decode(FailureEnvelope.self, from: data),
+              !envelope.success,
+              let message = envelope.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !message.isEmpty else { return nil }
+        return message
+    }
 }
 
 public struct WhatsAppReply {
