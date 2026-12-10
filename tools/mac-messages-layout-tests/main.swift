@@ -136,6 +136,7 @@ struct Fixture: View {
         }
         try checkLayout()
         try await checkScrollPinning()
+        try await checkPendingBubbles()
         try checkCard()
         try checkPoll()
         try await checkMedia()
@@ -393,6 +394,7 @@ struct Fixture: View {
 
     @MainActor final class ScrollPinModel: ObservableObject {
         @Published var items: [WhatsAppInbox.ChatItem] = []
+        @Published var pending: [WhatsAppPendingMessage] = []
         @Published var unconfirmed = true
         @Published var earlierPage: String?
         @Published var pinnedToLatest = true
@@ -454,6 +456,25 @@ struct Fixture: View {
                                     }
                                     .id(item.id)
                                 }
+                                if model.earlierPage == nil {
+                                    ForEach(model.pending) { entry in
+                                        MacMessageBubble(
+                                            message: entry.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net"),
+                                            sender: "You",
+                                            showsSender: false,
+                                            showsTime: true,
+                                            reactions: [:],
+                                            canReact: false,
+                                            statusFooter: AnyView(MacWhatsAppPendingFooter(
+                                                pending: entry,
+                                                onRetry: {},
+                                                onCheck: {},
+                                                onDismiss: {}
+                                            ))
+                                        ) { _ in }
+                                        .id(entry.id)
+                                    }
+                                }
                             }
                             if model.earlierPage == nil {
                                 Color.clear.frame(height: 1).id(Self.bottomAnchor)
@@ -483,7 +504,7 @@ struct Fixture: View {
                             }
                         }
                     }
-                    .onChange(of: model.items.map(\.id)) { oldIDs, newIDs in
+                    .onChange(of: model.items.map(\.id) + (model.earlierPage == nil ? model.pending.map(\.id) : [])) { oldIDs, newIDs in
                         if model.earlierPage == nil {
                             if model.pinnedToLatest && !newIDs.isEmpty {
                                 bottomPinAttempts = 0
@@ -604,6 +625,77 @@ struct Fixture: View {
         try await settle(0.3)
         precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
                      "Back to latest gap \(model.lastMetrics.bottomGap)")
+
+        let optimistic = WhatsAppPendingMessage(
+            id: "pending-opt-1",
+            account: "acct-1",
+            chatJID: jid,
+            text: "Optimistic reply on the way",
+            createdAt: base.addingTimeInterval(95 * 10_800),
+            status: .sending
+        )
+        model.pending = [optimistic]
+        try await settle(0.3)
+        precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
+                     "Optimistic append gap \(model.lastMetrics.bottomGap)")
+
+        model.pending = []
+        let timeline43 = WhatsAppInbox.timeline(records: Array(all[50..<93].reversed()), cursor: "p1", in: jid, names: names)
+        model.setMessages(timeline43.messages, names: names)
+        try await settle(0.25)
+        precondition(model.lastMetrics.bottomGap <= 2 && model.atLatest,
+                     "Optimistic reconcile gap \(model.lastMetrics.bottomGap)")
         print("WhatsApp scroll pinning verified (final gap \(model.lastMetrics.bottomGap))")
+    }
+
+    @MainActor static func checkPendingBubbles() async throws {
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+        let states: [(WhatsAppPendingMessage.Status, String?, [String])] = [
+            (.sending, nil, ["Sending optimistically"]),
+            (.failed, "Offline", ["Not accepted", "Offline", "Retry", "Dismiss"]),
+            (.unconfirmed, nil, ["Needs check", "Unconfirmed", "Check", "Retry", "Dismiss"]),
+        ]
+        for (index, (status, error, expected)) in states.enumerated() {
+            let entry = WhatsAppPendingMessage(
+                id: "p-render-\(index)",
+                account: "acct-1",
+                chatJID: "15550001111@s.whatsapp.net",
+                text: expected[0],
+                createdAt: now,
+                status: status,
+                errorMessage: error
+            )
+            let bubble = MacMessageBubble(
+                message: entry.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net"),
+                sender: "You",
+                showsSender: false,
+                showsTime: true,
+                reactions: [:],
+                canReact: false,
+                statusFooter: AnyView(MacWhatsAppPendingFooter(pending: entry, onRetry: {}, onCheck: {}, onDismiss: {}))
+            ) { _ in }
+            .padding()
+            .frame(width: 360)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            let host = NSHostingView(rootView: bubble)
+            let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: .borderless, backing: .buffered, defer: false)
+            window.appearance = NSAppearance(named: .darkAqua)
+            window.contentView = host
+            window.layoutIfNeeded()
+            if status == .sending {
+                try await Task.sleep(for: .milliseconds(320))
+                host.layoutSubtreeIfNeeded()
+            }
+            let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let request = VNRecognizeTextRequest()
+            try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
+            let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(expected.allSatisfy { recognized.localizedCaseInsensitiveContains($0) },
+                         "Missing pending bubble text for \(status): got '\(recognized)'")
+        }
+        print("Pending WhatsApp bubble rendering verified")
     }
 }

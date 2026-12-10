@@ -200,20 +200,29 @@ struct WhatsAppConversationView: View {
     private enum ChatRow: Identifiable {
         case message(WhatsAppInbox.ChatItem)
         case waiting(WhatsAppRecovery.Notice)
+        case pending(WhatsAppPendingMessage)
 
         var id: String {
             switch self {
             case let .message(message): message.id
             case let .waiting(notice): notice.id
+            case let .pending(pending): pending.id
             }
         }
     }
 
     private var chatRows: [ChatRow] {
         var rows = items.map(ChatRow.message)
-        if earlierPage == nil && !recoveryNotices.isEmpty {
-            var seen = Set(messages.map(\.id))
-            rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
+        if earlierPage == nil {
+            let seenMessages = Set(messages.map(\.id))
+            if !recoveryNotices.isEmpty {
+                var seen = seenMessages
+                rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
+            }
+            for pending in account.pendingMessages(in: chat.id, account: accountID) {
+                if let sid = pending.serverID, seenMessages.contains(sid) { continue }
+                rows.append(.pending(pending))
+            }
         }
         return rows
     }
@@ -347,6 +356,33 @@ struct WhatsAppConversationView: View {
                                                 }.frame(maxWidth: 320)
                                             ))
                                         }
+                                    case let .pending(pending):
+                                        let outgoing = pending.asWhatsAppText(senderJID: account.names.linkedJID ?? "")
+                                        MacMessageBubble(
+                                            message: outgoing,
+                                            sender: "You",
+                                            showsSender: false,
+                                            showsTime: true,
+                                            quote: pending.quote,
+                                            reactions: [:],
+                                            canReact: false,
+                                            online: account.connection == .online,
+                                            statusFooter: AnyView(
+                                                MacWhatsAppPendingFooter(
+                                                    pending: pending,
+                                                    onRetry: { account.retryPending(id: pending.id) },
+                                                    onCheck: {
+                                                        jumpToLatest()
+                                                        Task { await load(page: nil) }
+                                                    },
+                                                    onDismiss: { account.dismissPending(id: pending.id) }
+                                                )
+                                            ),
+                                            loadMedia: { _ in
+                                                guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
+                                                return URL(fileURLWithPath: path)
+                                            }
+                                        ) { _ in }
                                     }
                                 }
                                 .id(row.id)
@@ -479,8 +515,7 @@ struct WhatsAppConversationView: View {
                     .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.separator) }
                 if drafting { ProgressView("Drafting reply").labelsHidden().controlSize(.small) }
                 Button {
-                    let text = draft
-                    Task { await sendDraft(text) }
+                    sendDraft(draft)
                 } label: {
                     Image(systemName: "arrow.up.circle.fill").font(.title2)
                 }
@@ -769,6 +804,9 @@ struct WhatsAppConversationView: View {
             if messages != history.messages { messages = history.messages }
             let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
             if items != grouped { items = grouped }
+            if page == nil {
+                account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
+            }
         } catch { if !Task.isCancelled && page == earlierPage { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
     }
 
@@ -822,25 +860,55 @@ struct WhatsAppConversationView: View {
         jid == "me" || account.names.key(jid) == account.names.linkedJID ? "You" : account.names.person(jid,suggested: "")
     }
 
-    private func sendDraft(_ text: String) async {
+    private func sendDraft(_ text: String) {
         jumpToLatest()
-        let (outgoing, mentions) = WhatsAppMention.outgoing(text, mentions: draftMentions)
+        let (outgoing, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: draftMentions)
+        var stagedURL: URL?
+        var attachmentName: String?
         if let attachment {
             let scoped = attachment.startAccessingSecurityScopedResource()
             defer { if scoped { attachment.stopAccessingSecurityScopedResource() } }
-            if await perform(.attach(chat: chat.id,file: attachment,caption: text,quote: quoteID,sender: quoteSender)) {
-                self.attachment = nil
-                quoteID = ""
-                if draft == text { save("") }
+            let dir = FileManager.default.temporaryDirectory
+                .appending(path: "whatsapp-outbox", directoryHint: .isDirectory)
+                .appending(path: UUID().uuidString.lowercased(), directoryHint: .isDirectory)
+            let dest = dir.appending(path: attachment.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: attachment, to: dest)
+                stagedURL = dest
+                attachmentName = attachment.lastPathComponent
+            } catch {
+                notice = "Couldn’t read the selected file."
+                return
             }
-        } else if !quoteID.isEmpty {
-            if await perform(.reply(chat: chat.id,message: quoteID,sender: quoteSender,text: outgoing, mentions: mentions)) {
-                quoteID = ""
-                if draft == text { save("") }
+        }
+        guard account.enqueueSend(
+            text: text,
+            wireText: outgoing,
+            to: chat,
+            account: accountID,
+            quoteID: quoteID,
+            quoteSender: quoteSender,
+            quoteAuthor: quoteName.isEmpty ? nil : quoteName,
+            quoteExcerpt: quotePreview.isEmpty ? nil : quotePreview,
+            attachmentPath: stagedURL?.path,
+            attachmentName: attachmentName,
+            mentionJIDs: mentionJIDs,
+            mentions: draftMentions
+        ) != nil else {
+            if let stagedURL {
+                try? FileManager.default.removeItem(at: stagedURL)
+                try? FileManager.default.removeItem(at: stagedURL.deletingLastPathComponent())
             }
-        } else if !mentions.isEmpty {
-            if await perform(.send(chat.id, outgoing, mentions: mentions)), draft == text { save("") }
-        } else { await account.send(text, to: chat.id, account: accountID) }
+            return
+        }
+        attachment = nil
+        quoteID = ""
+        quoteName = ""
+        quoteSender = ""
+        quotePreview = ""
+        mentionData = Data()
+        save("")
     }
 
     private func perform(_ action: WhatsAppAction) async -> Bool {

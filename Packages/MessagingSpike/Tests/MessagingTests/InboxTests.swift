@@ -339,3 +339,100 @@ import Testing
     let historyData = Data(#"{"success":true,"data":{"messages":[{"ChatJID":"456@lid","MsgID":"m-alias","SenderName":"Noor","SenderJID":"456@lid","FromMe":false,"Text":"Hello","DisplayText":"Hello","MediaType":"","DeletedForMe":false,"Revoked":false}]}}"#.utf8)
     #expect(try WhatsAppInbox.messages(historyData, in: "14155550199@s.whatsapp.net", names: names).map(\.id) == ["m-alias"])
 }
+
+@Test func whatsAppOutboxTracksOptimisticLifecyclePersistenceFailureRetryAndReconciliation() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"15550001111@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+
+    let mention = WhatsAppMention(range: NSRange(location: 3, length: 12), jid: "15550002222@s.whatsapp.net", name: "Noor Haddad")
+    let quoted = WhatsAppPendingMessage(
+        id: "p-1",
+        account: "acct-1",
+        chatJID: "15550001111@s.whatsapp.net",
+        text: "Hi @Noor Haddad",
+        wireText: "Hi @15550002222",
+        createdAt: now,
+        quoteID: "orig-1",
+        quoteSender: "456@lid",
+        quoteAuthor: "Noor Haddad",
+        quoteExcerpt: "Earlier line",
+        mentionJIDs: ["15550002222@s.whatsapp.net"],
+        mentions: [mention]
+    )
+    #expect(quoted.isProcessing)
+    #expect(!quoted.canRetry)
+    #expect(quoted.previewText == "Hi @Noor Haddad")
+    #expect(quoted.quote?.author == "Noor Haddad")
+    let projected = quoted.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(projected.FromMe)
+    #expect(projected.quoted_msg_id == "orig-1")
+    #expect(projected.mentions == [mention])
+
+    let attachment = WhatsAppPendingMessage(
+        id: "p-file",
+        account: "acct-1",
+        chatJID: "15550001111@s.whatsapp.net",
+        text: "",
+        createdAt: now.addingTimeInterval(5),
+        attachmentPath: "/tmp/Agenda.pdf",
+        attachmentName: "Agenda.pdf"
+    )
+    #expect(attachment.previewText == "Agenda.pdf")
+    let projectedFile = attachment.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(projectedFile.MediaType == "document")
+    #expect(projectedFile.Filename == "Agenda.pdf")
+    #expect(projectedFile.BananaMediaFile == "/tmp/Agenda.pdf")
+
+    var outbox = WhatsAppOutbox()
+    outbox.enqueue(quoted)
+    let data = try JSONEncoder().encode(outbox)
+    var restored = try JSONDecoder().decode(WhatsAppOutbox.self, from: data)
+    restored.markInterruptedAsUnconfirmed()
+    #expect(restored.items.first?.status == .unconfirmed)
+    #expect(restored.items.first?.canRetry == true)
+
+    restored.markFailed(id: "p-1", message: "Offline")
+    #expect(restored.items.first?.status == .failed)
+    #expect(restored.items.first?.errorMessage == "Offline")
+    restored.markSending(id: "p-1")
+    #expect(restored.items.first?.status == .sending)
+    #expect(restored.items.first?.errorMessage == nil)
+
+    let lidSendReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"srv-1"}}"#.utf8)
+    let ackID = try WhatsAppInbox.acceptedMessageID(lidSendReceipt, in: "15550001111@s.whatsapp.net", names: names)
+    #expect(ackID == "srv-1")
+    #expect(WhatsAppAction.send("15550001111@s.whatsapp.net", "Hi").acknowledgedID(lidSendReceipt, in: "15550001111@s.whatsapp.net", names: names) == "srv-1")
+
+    restored.markSent(id: "p-1", serverID: ackID)
+    let dupA = WhatsAppPendingMessage(id: "p-dup-a", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(10), status: .sent)
+    let dupB = WhatsAppPendingMessage(id: "p-dup-b", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(12), status: .unconfirmed)
+    let failedItem = WhatsAppPendingMessage(id: "p-fail", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(14), status: .failed, errorMessage: "Rejected")
+    let otherAccount = WhatsAppPendingMessage(id: "p-other", account: "acct-2", chatJID: "15550001111@s.whatsapp.net", text: "Ok", createdAt: now.addingTimeInterval(10), status: .sent, serverID: "srv-1")
+    restored.enqueue(dupA)
+    restored.enqueue(dupB)
+    restored.enqueue(failedItem)
+    restored.enqueue(otherAccount)
+
+    let serverAck = quoted.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    let serverExact = WhatsAppText(
+        ChatJID: "456@lid", MsgID: "srv-1", SenderName: "You", SenderJID: "15550009999@s.whatsapp.net",
+        Timestamp: now.addingTimeInterval(1), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+        MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: true,
+        DisplayText: serverAck.DisplayText, Text: serverAck.Text, MediaType: "", Revoked: false, DeletedForMe: false,
+        BananaLocation: nil, BananaPollTarget: nil, BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil,
+        BananaMediaFile: nil, Buttons: nil, ReadBy: nil, DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil
+    )
+    let serverOk = WhatsAppText(
+        ChatJID: "15550001111@s.whatsapp.net", MsgID: "srv-ok", SenderName: "You", SenderJID: "15550009999@s.whatsapp.net",
+        Timestamp: now.addingTimeInterval(15), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+        MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: true,
+        DisplayText: "Ok", Text: "Ok", MediaType: "", Revoked: false, DeletedForMe: false,
+        BananaLocation: nil, BananaPollTarget: nil, BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil,
+        BananaMediaFile: nil, Buttons: nil, ReadBy: nil, DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil
+    )
+
+    let changed = restored.reconcile(with: [serverExact, serverOk], in: "15550001111@s.whatsapp.net", account: "acct-1", names: names)
+    #expect(changed)
+    #expect(restored.items.map(\.id) == ["p-dup-b", "p-fail", "p-other"])
+}

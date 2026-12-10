@@ -64,6 +64,14 @@ extension WhatsAppAction {
         default: return false
         }
     }
+
+    public func acknowledgedID(_ data: Data, in chat: String, names: WhatsAppNames) -> String? {
+        guard acknowledged(data, in: chat, names: names),
+              let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let receipt = envelope["data"] as? [String: Any],
+              let id = receipt["id"] as? String, !id.isEmpty else { return nil }
+        return id
+    }
 }
 
 public enum WhatsAppFailure: Error {

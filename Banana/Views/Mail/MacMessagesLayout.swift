@@ -170,6 +170,70 @@ struct MacPollView: View {
     }
 }
 
+struct MacWhatsAppPendingFooter: View {
+    let pending: WhatsAppPendingMessage
+    let onRetry: () -> Void
+    let onCheck: () -> Void
+    let onDismiss: () -> Void
+    @State private var showSpinner = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(pending.createdAt.formatted(date: .omitted, time: .shortened))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            switch pending.status {
+            case .sending:
+                if showSpinner {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel("Sending")
+                }
+            case .sent:
+                EmptyView()
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                Text(pending.errorMessage ?? "Not sent")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.semibold))
+                Button("Dismiss", action: onDismiss)
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .unconfirmed:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Text("Unconfirmed")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Button("Check", action: onCheck)
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.semibold))
+                Button("Retry", action: onRetry)
+                    .buttonStyle(.plain)
+                    .font(.caption2.weight(.semibold))
+                Button("Dismiss", action: onDismiss)
+                    .buttonStyle(.plain)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: pending.status) {
+            showSpinner = false
+            guard pending.status == .sending else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            if pending.status == .sending { showSpinner = true }
+        }
+    }
+}
+
 struct MacMessageBubble: View {
     let message: WhatsAppText
     let sender: String
@@ -185,6 +249,7 @@ struct MacMessageBubble: View {
     var controls: AnyView? = nil
     var ballot: AnyView? = nil
     var album: AnyView? = nil
+    var statusFooter: AnyView? = nil
     var tile = false
     var loadMedia: ((Bool) async throws -> URL)? = nil
     let react: (String) -> Void
@@ -244,7 +309,7 @@ struct MacMessageBubble: View {
     }
 
     @ViewBuilder private var reactionMenu: some View {
-        if !tile && message.canInteract && message.content != nil {
+        if statusFooter == nil && !tile && message.canInteract && message.content != nil {
             Menu { choices } label: {
                 Image(systemName: "face.smiling").frame(width: 24, height: 24)
             }
@@ -329,7 +394,9 @@ struct MacMessageBubble: View {
                         }
                         if !tile {
                             if let controls { controls }
-                            if (showsTime && message.Timestamp != nil) || message.Edited == true || message.receiptLabel != nil {
+                            if let statusFooter {
+                                statusFooter
+                            } else if (showsTime && message.Timestamp != nil) || message.Edited == true || message.receiptLabel != nil {
                                 Text([message.Timestamp?.formatted(date: .omitted, time: .shortened),message.Edited == true ? "Edited" : nil,message.receiptLabel].compactMap { $0 }.joined(separator: " · "))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
@@ -349,7 +416,7 @@ struct MacMessageBubble: View {
                 .help(message.Timestamp?.formatted() ?? sender)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
-                .contextMenu { if let actions { actions }; if canReact && !message.Revoked && message.content != nil { choices } }
+                .contextMenu { if statusFooter == nil { if let actions { actions }; if canReact && !message.Revoked && message.content != nil { choices } } }
 
             }
             if !tile && !message.FromMe { Spacer(minLength: 8) }

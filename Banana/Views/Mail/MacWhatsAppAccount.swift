@@ -212,6 +212,16 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
     @Published private(set) var recovery = WhatsAppRecovery()
+    private static let outboxKey = "whatsAppOutbox.v1"
+    @Published private(set) var outbox: WhatsAppOutbox = {
+        guard let data = UserDefaults.standard.data(forKey: outboxKey),
+              var decoded = try? JSONDecoder().decode(WhatsAppOutbox.self, from: data) else {
+            return WhatsAppOutbox()
+        }
+        decoded.markInterruptedAsUnconfirmed()
+        return decoded
+    }()
+    private var sendQueues: [String: Task<Void, Never>] = [:]
     private var lastCheckpoint: String?
     @Published private(set) var desktopAccessNeeded = false
     private var desktopFolder: URL?
@@ -392,13 +402,191 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch { connection = .failed }
     }
 
+    private struct WhatsAppRejectedError: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    private func saveOutbox() {
+        if outbox.items.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.outboxKey)
+        } else if let data = try? JSONEncoder().encode(outbox) {
+            UserDefaults.standard.set(data, forKey: Self.outboxKey)
+        }
+    }
+
+    private func removeStagedAttachment(at path: String?) {
+        guard let path else { return }
+        let outboxRoot = FileManager.default.temporaryDirectory.appending(path: "whatsapp-outbox", directoryHint: .isDirectory).standardizedFileURL.path
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        guard url.path.hasPrefix(outboxRoot + "/") else { return }
+        try? FileManager.default.removeItem(at: url)
+        let parent = url.deletingLastPathComponent()
+        if parent.path != outboxRoot {
+            try? FileManager.default.removeItem(at: parent)
+        }
+    }
+
+    func pendingMessages(in chatJID: String, account: String) -> [WhatsAppPendingMessage] {
+        outbox.items(in: chatJID, account: account, names: names)
+    }
+
+    @discardableResult
+    func enqueueSend(
+        text: String,
+        wireText: String? = nil,
+        to chat: WhatsAppChat,
+        account: String,
+        quoteID: String = "",
+        quoteSender: String = "",
+        quoteAuthor: String? = nil,
+        quoteExcerpt: String? = nil,
+        attachmentPath: String? = nil,
+        attachmentName: String? = nil,
+        mentionJIDs: [String] = [],
+        mentions: [WhatsAppMention] = []
+    ) -> WhatsAppPendingMessage? {
+        guard accountID == account else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard attachmentPath != nil || !trimmed.isEmpty else { return nil }
+        let item = WhatsAppPendingMessage(
+            account: account,
+            chatJID: chat.id,
+            text: text,
+            wireText: wireText ?? text,
+            createdAt: Date(),
+            quoteID: quoteID,
+            quoteSender: quoteSender,
+            quoteAuthor: quoteAuthor,
+            quoteExcerpt: quoteExcerpt,
+            attachmentPath: attachmentPath,
+            attachmentName: attachmentName,
+            mentionJIDs: mentionJIDs,
+            mentions: mentions,
+            status: .sending
+        )
+        outbox.enqueue(item)
+        saveOutbox()
+
+        let canonical = names.key(chat.jid)
+        let preview = item.previewText
+        if !preview.isEmpty {
+            previews[canonical] = "You: " + preview
+        }
+        var updatedChats = chats
+        if let index = updatedChats.firstIndex(where: { names.key($0.jid) == canonical }) {
+            let existing = updatedChats[index]
+            updatedChats[index] = WhatsAppChat(
+                jid: existing.jid,
+                name: existing.name,
+                kind: existing.kind,
+                last_message_ts: max(existing.last_message_ts, item.createdAt),
+                archived: existing.archived,
+                unread: existing.unread
+            )
+            updatedChats.sort { $0.last_message_ts > $1.last_message_ts }
+            if updatedChats != chats { chats = updatedChats }
+        }
+        if draftChats[chat.id] != nil {
+            recordDraft(chat, account: account, hasText: false)
+        }
+        scheduleSend(item)
+        return item
+    }
+
+    func retryPending(id: String) {
+        guard let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
+        outbox.markSending(id: id)
+        saveOutbox()
+        scheduleSend(item)
+    }
+
+    func dismissPending(id: String) {
+        if let item = outbox.items.first(where: { $0.id == id }) {
+            removeStagedAttachment(at: item.attachmentPath)
+        }
+        outbox.remove(id: id)
+        saveOutbox()
+    }
+
+    func reconcileOutbox(with messages: [WhatsAppText], in chatJID: String, account: String) {
+        if outbox.reconcile(with: messages, in: chatJID, account: account, names: names) {
+            saveOutbox()
+        }
+    }
+
+    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
+        let queueKey = pending.account + ":" + names.key(pending.chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await self?.deliverPending(id: pending.id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    private func deliverPending(id: String) async {
+        guard let item = outbox.items.first(where: { $0.id == id }), item.status == .sending else { return }
+        guard accountID == item.account else {
+            outbox.markUnconfirmed(id: id)
+            saveOutbox()
+            return
+        }
+        guard connection == .online else {
+            outbox.markFailed(id: id, message: "WhatsApp is offline")
+            saveOutbox()
+            return
+        }
+        let action: WhatsAppAction
+        if let path = item.attachmentPath {
+            action = .attach(chat: item.chatJID, file: URL(fileURLWithPath: path), caption: item.wireText,
+                             quote: item.quoteID, sender: item.quoteSender)
+        } else if !item.quoteID.isEmpty {
+            action = .reply(chat: item.chatJID, message: item.quoteID, sender: item.quoteSender,
+                            text: item.wireText, mentions: item.mentionJIDs)
+        } else {
+            action = .send(item.chatJID, item.wireText, mentions: item.mentionJIDs)
+        }
+        do {
+            let data = try await read(action, account: item.account)
+            await resolveReceiptIdentity(data, target: item.chatJID, account: item.account)
+            if accountID == item.account, let serverID = action.acknowledgedID(data, in: item.chatJID, names: names) {
+                removeStagedAttachment(at: item.attachmentPath)
+                outbox.markSent(id: id, serverID: serverID)
+            } else {
+                outbox.markUnconfirmed(id: id)
+            }
+            saveOutbox()
+            if accountID == item.account { refreshID += 1 }
+        } catch let rejected as WhatsAppRejectedError {
+            outbox.markFailed(id: id, message: rejected.message)
+            saveOutbox()
+            if accountID == item.account { refreshID += 1 }
+        } catch is WhatsAppFailure {
+            outbox.markFailed(id: id, message: "Message couldn’t be sent")
+            saveOutbox()
+            if accountID == item.account { refreshID += 1 }
+        } catch {
+            outbox.markUnconfirmed(id: id)
+            saveOutbox()
+            if accountID == item.account { refreshID += 1 }
+        }
+    }
+
     func read(_ action: WhatsAppAction, account: String) async throws -> Data {
         guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
         let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
         let directory = names
         let owner = names.linkedJID
-        return try await Task.detached(priority: .utility) {
+        let priority: TaskPriority
+        switch action {
+        case .changes, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
+            priority = .utility
+        default:
+            priority = .userInitiated
+        }
+        return try await Task.detached(priority: priority) {
             let pipe = Pipe()
             command.standardOutput = pipe
             command.standardError = FileHandle.nullDevice
@@ -407,7 +595,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             command.waitUntilExit()
             guard command.terminationStatus == 0 else {
                 if let message = WhatsAppInbox.errorMessage(from: data) {
-                    throw NSError(domain: "WhatsApp", code: Int(command.terminationStatus), userInfo: [NSLocalizedDescriptionKey: message])
+                    throw WhatsAppRejectedError(message: message)
                 }
                 throw WhatsAppInbox.Failure.invalidResponse
             }
@@ -695,6 +883,18 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 reconcileRecovery(records)
                 let recent = try WhatsAppInbox.previews(recentData, names: names)
                 guard accountID == account, !Task.isCancelled else { return }
+                var groupedByChat: [String: [WhatsAppText]] = [:]
+                for row in records where !row.DeletedForMe {
+                    groupedByChat[names.key(row.ChatJID), default: []].append(row)
+                }
+                var reconciled = false
+                for (canonicalChat, chatRecords) in groupedByChat where !outbox.items(in: canonicalChat, account: account, names: names).isEmpty {
+                    let normalized = WhatsAppInbox.timeline(records: chatRecords, cursor: nil, in: canonicalChat, names: names).messages
+                    if outbox.reconcile(with: normalized, in: canonicalChat, account: account, names: names) {
+                        reconciled = true
+                    }
+                }
+                if reconciled { saveOutbox() }
                 if recent != previews { previews = recent }
                 refreshID += 1
             }

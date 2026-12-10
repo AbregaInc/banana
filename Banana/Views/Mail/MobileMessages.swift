@@ -104,6 +104,17 @@ private actor MobileWhatsAppTransport {
     @Published var names = WhatsAppNames() {
         didSet { if names != oldValue { chatsSubject.send() } }
     }
+    private static let outboxKey = "whatsapp.mobile.outbox.v1"
+    @Published private(set) var outbox: WhatsAppOutbox = {
+        guard let data = UserDefaults.standard.data(forKey: outboxKey),
+              var decoded = try? JSONDecoder().decode(WhatsAppOutbox.self, from: data) else {
+            return WhatsAppOutbox()
+        }
+        decoded.markInterruptedAsUnconfirmed()
+        return decoded
+    }()
+    @Published private(set) var sendCompletionRevision = 0
+    private var sendQueues: [String: Task<Void, Never>] = [:]
     private let chatsSubject = PassthroughSubject<Void, Never>()
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
@@ -361,9 +372,115 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: "send", chat: chat, text: text))
     }
 
+    private var outboxAccountKey: String { ownerAccount ?? "mobile" }
+
+    private func saveOutbox() {
+        if outbox.items.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.outboxKey)
+        } else if let data = try? JSONEncoder().encode(outbox) {
+            UserDefaults.standard.set(data, forKey: Self.outboxKey)
+        }
+    }
+
+    func pendingMessages(in chatJID: String) -> [WhatsAppPendingMessage] {
+        outbox.items(in: chatJID, account: outboxAccountKey, names: names)
+    }
+
+    @discardableResult
+    func enqueueSend(_ text: String, in chatJID: String) -> WhatsAppPendingMessage? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let item = WhatsAppPendingMessage(
+            account: outboxAccountKey,
+            chatJID: chatJID,
+            text: text,
+            wireText: text,
+            createdAt: Date(),
+            status: .sending
+        )
+        outbox.enqueue(item)
+        saveOutbox()
+
+        let canonical = names.key(chatJID)
+        let preview = item.previewText
+        if !preview.isEmpty {
+            previews[canonical] = "You: " + preview
+        }
+        var updatedChats = chats
+        if let index = updatedChats.firstIndex(where: { names.key($0.jid) == canonical }) {
+            let existing = updatedChats[index]
+            updatedChats[index] = WhatsAppChat(
+                jid: existing.jid,
+                name: existing.name,
+                kind: existing.kind,
+                last_message_ts: max(existing.last_message_ts, item.createdAt),
+                archived: existing.archived,
+                unread: existing.unread
+            )
+            updatedChats.sort { $0.last_message_ts > $1.last_message_ts }
+            if updatedChats != chats { chats = updatedChats }
+        }
+        scheduleSend(item)
+        return item
+    }
+
+    func retryPending(id: String) {
+        guard let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
+        outbox.markSending(id: id)
+        saveOutbox()
+        scheduleSend(item)
+    }
+
+    func dismissPending(id: String) {
+        outbox.remove(id: id)
+        saveOutbox()
+    }
+
+    func reconcileOutbox(with messages: [WhatsAppText], in chatJID: String) {
+        if outbox.reconcile(with: messages, in: chatJID, account: outboxAccountKey, names: names) {
+            saveOutbox()
+        }
+    }
+
+    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
+        let queueKey = pending.account + ":" + names.key(pending.chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await self?.deliverPending(id: pending.id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    private func deliverPending(id: String) async {
+        guard let item = outbox.items.first(where: { $0.id == id }), item.status == .sending else { return }
+        do {
+            try await send(item.wireText, in: item.chatJID)
+            if isUsingMacHub, relayClient.queuedActions(for: item.chatJID).contains(where: { $0.text == item.wireText }) {
+                outbox.remove(id: id)
+            } else {
+                outbox.markSent(id: id, serverID: nil)
+            }
+            saveOutbox()
+            sendCompletionRevision += 1
+        } catch {
+            if error is URLError {
+                outbox.markUnconfirmed(id: id)
+            } else {
+                outbox.markFailed(id: id, message: error.localizedDescription)
+            }
+            saveOutbox()
+            sendCompletionRevision += 1
+        }
+    }
+
     func unlink() async throws {
         let folder = URL.applicationSupportDirectory.appending(path: "WhatsApp")
         _ = try await transport.run(.init(op: "unlink", directory: folder.path))
+        sendQueues.values.forEach { $0.cancel() }
+        sendQueues.removeAll()
+        outbox = WhatsAppOutbox()
+        saveOutbox()
         opened = false
         directLinking = false
         directStatus = Status()
@@ -598,6 +715,25 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(item.id)
                     }
+                    let pendingList = account.pendingMessages(in: chat.id)
+                    ForEach(pendingList) { pending in
+                        HStack(alignment: .top, spacing: 0) {
+                            Spacer(minLength: 32)
+                            VStack(alignment: .trailing, spacing: 3) {
+                                Text(pending.text)
+                                    .textSelection(.enabled)
+                                MobileWhatsAppPendingFooter(
+                                    pending: pending,
+                                    onRetry: { account.retryPending(id: pending.id) },
+                                    onCheck: { Task { await refreshHistoryPage() } },
+                                    onDismiss: { account.dismissPending(id: pending.id) }
+                                )
+                            }
+                            .padding(10)
+                            .background(Color.accentColor.opacity(0.18), in: RoundedRectangle(cornerRadius: 14))
+                        }
+                        .id(pending.id)
+                    }
                     let queued = account.queuedActions(for: chat.id)
                     ForEach(queued, id: \.id) { pending in
                         HStack(alignment: .top, spacing: 0) {
@@ -648,6 +784,10 @@ struct MobileWhatsAppReader: View {
                     proxy.scrollTo(latest, anchor: .bottom)
                 }
             }
+            .onChange(of: account.pendingMessages(in: chat.id).last?.id) { _, last in
+                guard anchor == nil, let last else { return }
+                proxy.scrollTo(last, anchor: .bottom)
+            }
             .onChange(of: anchor) { _, target in
                 if let target,
                    let match = items.first(where: { $0.id == target || $0.photos.contains(where: { $0.id == target }) }) {
@@ -687,6 +827,10 @@ struct MobileWhatsAppReader: View {
             guard account.isUsingMacHub, inFront, phase == .active else { return }
             Task { await refreshHistoryPage() }
         }
+        .onChange(of: account.sendCompletionRevision) { _, _ in
+            guard inFront, phase == .active else { return }
+            Task { await refreshHistoryPage() }
+        }
         .task(id: "\(phase)-\(limit)-\(inFront)-\(anchor ?? "")") {
             guard inFront && phase == .active else { return }
             account.startHubSync()
@@ -704,6 +848,7 @@ struct MobileWhatsAppReader: View {
             if error != nil { error = nil }
             hasEarlier = page.cursor != nil
             if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
+            account.reconcileOutbox(with: messages, in: chat.id)
             if quotes != page.quotes { quotes = page.quotes }
             if reactions != page.reactions { reactions = page.reactions }
             if anchor == nil, atBottom, let id = messages.last(where: \.isInboundReadBoundary)?.id, acknowledged != id, account.canSendNow {
@@ -715,10 +860,81 @@ struct MobileWhatsAppReader: View {
     private func send() async {
         guard !sending, !uncertain else { return }
         let text = draft
-        sending = true; uncertain = true
+        if !account.isUsingMacHub || account.status.Online {
+            guard account.enqueueSend(text, in: chat.id) != nil else { return }
+            if draft == text { draft = "" }
+            error = nil
+            return
+        }
+        sending = true
         defer { sending = false }
-        do { try await account.send(text, in: chat.id); uncertain = false; if draft == text { draft = "" }; error = nil }
-        catch { self.error = error.localizedDescription }
+        do {
+            try await account.send(text, in: chat.id)
+            uncertain = false
+            if draft == text { draft = "" }
+            error = nil
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+private struct MobileWhatsAppPendingFooter: View {
+    let pending: WhatsAppPendingMessage
+    let onRetry: () -> Void
+    let onCheck: () -> Void
+    let onDismiss: () -> Void
+    @State private var showSpinner = false
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(pending.createdAt, style: .time)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            switch pending.status {
+            case .sending:
+                if showSpinner {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .accessibilityLabel("Sending")
+                }
+            case .sent:
+                EmptyView()
+            case .failed:
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                Text(pending.errorMessage ?? "Not sent")
+                    .font(.caption2)
+                    .foregroundStyle(.red)
+                    .lineLimit(1)
+                Button("Retry", action: onRetry)
+                    .font(.caption2.weight(.semibold))
+                Button("Dismiss", action: onDismiss)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            case .unconfirmed:
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Text("Unconfirmed")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                Button("Check", action: onCheck)
+                    .font(.caption2.weight(.semibold))
+                Button("Retry", action: onRetry)
+                    .font(.caption2.weight(.semibold))
+                Button("Dismiss", action: onDismiss)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: pending.status) {
+            showSpinner = false
+            guard pending.status == .sending else { return }
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            if pending.status == .sending { showSpinner = true }
+        }
     }
 }
 
