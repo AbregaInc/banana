@@ -24,6 +24,7 @@
     var olderData = Data()
     func read(_ action: WhatsAppAction, account: String) async throws -> Data { if case .earlier = action { return olderData }; return data }
     func resolveNames(_ ids: Set<String>, account: String) async {}
+    func resolveReceiptIdentity(_ data: Data, target: String, account: String) async {}
     func rememberHistory(_ records: [WhatsAppText]) { names.rememberSenders(records) }
     func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }

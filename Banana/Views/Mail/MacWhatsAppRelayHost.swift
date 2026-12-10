@@ -236,7 +236,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     throw WhatsAppRelayHostError.invalidMessage
                 }
                 let data = try await account.read(.send(action.chatJID, text), account: accountID)
-                guard try WhatsAppInbox.accepted(data, in: action.chatJID) else {
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
+                guard try WhatsAppInbox.accepted(data, in: action.chatJID, names: account.names) else {
                     throw WhatsAppRelayHostError.actionFailed("Message send failed")
                 }
             case .react:
@@ -247,7 +248,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     .react(chat: action.chatJID, message: messageID, sender: action.senderJID ?? "", emoji: emoji),
                     account: accountID
                 )
-                guard try WhatsAppInbox.acceptedReaction(data, in: action.chatJID, target: messageID, emoji: emoji) else {
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
+                guard try WhatsAppInbox.acceptedReaction(data, in: action.chatJID, target: messageID, emoji: emoji, names: account.names) else {
                     throw WhatsAppRelayHostError.actionFailed("Reaction failed")
                 }
             case .vote:
@@ -255,6 +257,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     throw WhatsAppRelayHostError.invalidMessage
                 }
                 let data = try await account.read(.vote(chat: action.chatJID, poll: messageID, options: options), account: accountID)
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
                 guard try WhatsAppInbox.acceptedVote(data, in: action.chatJID, target: messageID, options: options, names: account.names) else {
                     throw WhatsAppRelayHostError.actionFailed("Vote failed")
                 }
@@ -610,11 +613,11 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private func findMessage(chatJID: String, messageID: String, accountID: String) async throws -> WhatsAppText {
         let account = MacWhatsAppAccount.shared
         if let contextData = try? await account.read(.context(chat: chatJID, message: messageID), account: accountID),
-           let row = (try? WhatsAppInbox.messages(contextData, in: chatJID))?.first(where: { $0.id == messageID }) {
+           let row = (try? WhatsAppInbox.messages(contextData, in: chatJID, names: account.names))?.first(where: { $0.id == messageID }) {
             return row
         }
         let historyData = try await account.read(.history(chatJID), account: accountID)
-        if let row = try WhatsAppInbox.messages(historyData, in: chatJID).first(where: { $0.id == messageID }) {
+        if let row = try WhatsAppInbox.messages(historyData, in: chatJID, names: account.names).first(where: { $0.id == messageID }) {
             return row
         }
         throw WhatsAppRelayHostError.invalidMessage

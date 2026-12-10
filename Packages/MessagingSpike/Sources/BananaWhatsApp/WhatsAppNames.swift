@@ -170,7 +170,7 @@ public struct WhatsAppNames: Equatable, Sendable {
         return key(sender) == key(linkedJID)
     }
 
-    static func userIdentity(_ jid: String) -> String {
+    public static func userIdentity(_ jid: String) -> String {
         guard let colon = jid.firstIndex(of: ":"), let at = jid.lastIndex(of: "@"), colon < at,
               jid.hasSuffix("@s.whatsapp.net") || jid.hasSuffix("@lid") else { return jid }
         let device = jid[jid.index(after: colon)..<at]

@@ -407,9 +407,11 @@ public enum WhatsAppInbox {
         return result
     }
 
-    public static func messages(_ data: Data, in jid: String) throws -> [WhatsAppText] {
+    public static func messages(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> [WhatsAppText] {
         guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
-        return (page.messages ?? []).reversed().filter { $0.ChatJID == jid && !$0.DeletedForMe && !$0.isProtocolOnly }
+        return (page.messages ?? []).reversed().filter {
+            ($0.ChatJID == jid || names.key($0.ChatJID) == names.key(jid)) && !$0.DeletedForMe && !$0.isProtocolOnly
+        }
     }
 
     public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
@@ -546,21 +548,30 @@ public enum WhatsAppInbox {
         return result.sent && !result.id.isEmpty && names.key(result.to) == names.key(chat) && result.target == target && Set(result.selected ?? []) == Set(options)
     }
 
-    public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String) throws -> Bool {
-        guard let receipt = try decode(Receipt.self, data) else { return false }
-        return receipt.sent && receipt.to == chat && !receipt.id.isEmpty && receipt.target == target && receipt.reaction == emoji
+    public static func receiptDestination(_ data: Data) -> String? {
+        guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              envelope["success"] as? Bool == true,
+              let receipt = envelope["data"] as? [String: Any] else { return nil }
+        if let to = receipt["to"] as? String, !to.isEmpty { return to }
+        if let chat = receipt["chat"] as? String, !chat.isEmpty { return chat }
+        return nil
     }
 
-    public static func accepted(_ data: Data, in jid: String) throws -> Bool {
+    public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String, names: WhatsAppNames = .init()) throws -> Bool {
         guard let receipt = try decode(Receipt.self, data) else { return false }
-        return receipt.sent && receipt.to == jid && !receipt.id.isEmpty
+        return receipt.sent && !receipt.id.isEmpty && (receipt.to == chat || names.key(receipt.to) == names.key(chat)) && receipt.target == target && receipt.reaction == emoji
+    }
+
+    public static func accepted(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> Bool {
+        guard let receipt = try decode(Receipt.self, data) else { return false }
+        return receipt.sent && !receipt.id.isEmpty && (receipt.to == jid || names.key(receipt.to) == names.key(jid))
     }
 
     public static func acceptedChat(_ data: Data, in jid: String, names: WhatsAppNames) throws -> String? {
         guard let receipt = try decode(Receipt.self, data),
               receipt.sent, !receipt.id.isEmpty, !receipt.to.isEmpty,
               receipt.to == jid || names.key(receipt.to) == names.key(jid) else { return nil }
-        return receipt.to
+        return names.key(receipt.to)
     }
 
     public static func errorMessage(from data: Data) -> String? {

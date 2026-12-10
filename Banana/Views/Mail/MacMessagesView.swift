@@ -175,6 +175,7 @@ struct WhatsAppConversationView: View {
     @State private var userScrolling = false
     @Environment(\.controlActiveState) private var windowActivity
     @State private var atLatest = false
+    @State private var scrollToLatest = false
     private var readBoundary: String? {
         guard windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
               account.connection == .online, account.selected?.id == chat.id,
@@ -286,79 +287,95 @@ struct WhatsAppConversationView: View {
             }
             Divider()
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 10) {
-                    if let cursor {
-                        Button("Earlier messages") { loadEarlier(cursor) }
-                            .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity)
-                    }
-                    ForEach(chatRows) { row in
-                        switch row {
-                        case let .waiting(notice):
-                            WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
-                        case let .message(item):
-                            if item.startsDay, let date = item.message.Timestamp {
-                                Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
-                                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                            }
-                            if let notice = item.message.BananaNotice {
-                                if let id = item.message.BananaPollTarget {
-                                    MacPollUpdateNotice(description: notice) {
-                                        originalID = id; target = nil; originalError = false; sheet = .original
-                                    }
-                                } else if item.message.PayloadKind == "desktopUnavailable" {
-                                    Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                                } else {
-                                    Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        if let cursor {
+                            Button("Earlier messages") { loadEarlier(cursor) }
+                                .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity)
+                        }
+                        ForEach(chatRows) { row in
+                            switch row {
+                            case let .waiting(notice):
+                                WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
+                            case let .message(item):
+                                if item.startsDay, let date = item.message.Timestamp {
+                                    Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                                        .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                                 }
-                            } else if item.photos.isEmpty {
-                                bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
-                            } else {
-                                bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
-                                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
-                                        ForEach(item.photos) { photo in bubble(photo, tile: true) }
-                                    }
-                                    .environment(\.openWhatsAppAlbum) { file in
-                                        albumLoad?.cancel()
-                                        albumURLs = [file]
-                                        albumSelection = file
-                                        albumLoad = Task {
-                                            var urls = [URL]()
-                                            for photo in item.photos {
-                                                guard !Task.isCancelled else { return }
-                                                if let url = try? await account.inlineMedia(photo,account: accountID,recover: false) { urls.append(url) }
-                                            }
-                                            if !Task.isCancelled, albumSelection != nil, urls.contains(file) { albumURLs = urls }
+                                if let notice = item.message.BananaNotice {
+                                    if let id = item.message.BananaPollTarget {
+                                        MacPollUpdateNotice(description: notice) {
+                                            originalID = id; target = nil; originalError = false; sheet = .original
                                         }
-                                    }.frame(maxWidth: 320)
-                                ))
+                                    } else if item.message.PayloadKind == "desktopUnavailable" {
+                                        Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                    } else {
+                                        Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                    }
+                                } else if item.photos.isEmpty {
+                                    bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
+                                } else {
+                                    bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
+                                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
+                                            ForEach(item.photos) { photo in bubble(photo, tile: true) }
+                                        }
+                                        .environment(\.openWhatsAppAlbum) { file in
+                                            albumLoad?.cancel()
+                                            albumURLs = [file]
+                                            albumSelection = file
+                                            albumLoad = Task {
+                                                var urls = [URL]()
+                                                for photo in item.photos {
+                                                    guard !Task.isCancelled else { return }
+                                                    if let url = try? await account.inlineMedia(photo,account: accountID,recover: false) { urls.append(url) }
+                                                }
+                                                if !Task.isCancelled, albumSelection != nil, urls.contains(file) { albumURLs = urls }
+                                            }
+                                        }.frame(maxWidth: 320)
+                                    ))
+                                }
                             }
                         }
-                    }
-                }.scrollTargetLayout().frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .scrollPosition(id: $visibleMessage, anchor: .top)
-            .onScrollGeometryChange(for: Bool.self) {
-                $0.visibleRect.maxY >= $0.contentSize.height - 1
-            } action: { _, bottom in atLatest = bottom }
-            .onScrollPhaseChange { _, phase in userScrolling = phase == .interacting || phase == .decelerating }
-            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 24 } action: { _, nearTop in
-                if nearTop && userScrolling, let cursor { loadEarlier(cursor) }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if earlierPage != nil {
-                    Button {
-                        visibleMessage = messages.last?.id
-                        newerRecords = []
-                        cursor = nil
-                        earlierPage = nil
-                    } label: { Image(systemName: "arrow.down.circle.fill").font(.title2) }
-                    .buttonStyle(.plain).help("Back to latest").accessibilityLabel("Back to latest")
+                    }.scrollTargetLayout().frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .scrollPosition(id: $visibleMessage, anchor: .top)
+                .onScrollGeometryChange(for: Bool.self) {
+                    $0.visibleRect.maxY >= $0.contentSize.height - 8
+                } action: { _, bottom in atLatest = bottom }
+                .onScrollPhaseChange { _, phase in
+                    userScrolling = phase == .interacting || phase == .decelerating
+                    if userScrolling { scrollToLatest = false }
+                }
+                .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.contentInsets.top <= 24 } action: { _, nearTop in
+                    if nearTop && userScrolling, let cursor { loadEarlier(cursor) }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if earlierPage != nil {
+                        Button {
+                            scrollToLatest = true
+                            visibleMessage = messages.last?.id
+                            newerRecords = []
+                            cursor = nil
+                            earlierPage = nil
+                            if let latest = chatRows.last?.id {
+                                proxy.scrollTo(latest, anchor: .bottom)
+                            }
+                        } label: { Image(systemName: "arrow.down.circle.fill").font(.title2) }
+                        .buttonStyle(.plain).help("Back to latest").accessibilityLabel("Back to latest")
+                    }
+                }
+                .onChange(of: chatRows.last?.id) { oldID, newID in
+                    guard earlierPage == nil, let newID, newID != oldID else { return }
+                    if scrollToLatest || (oldID != nil && atLatest) {
+                        scrollToLatest = false
+                        proxy.scrollTo(newID, anchor: .bottom)
+                    }
+                }
+                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.top, for: .alignment)
             }
-            .defaultScrollAnchor(.bottom)
-            .defaultScrollAnchor(.top, for: .alignment)
             Divider()
             if let reactionNotice { Text(reactionNotice).font(.callout) }
             if let notice { Text(notice).font(.callout) }
@@ -614,7 +631,7 @@ struct WhatsAppConversationView: View {
             .task(id: PageRequest(refresh: account.refreshID, cursor: originalID)) {
                 do {
                     let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
-                    let records = try WhatsAppInbox.messages(data, in: chat.id)
+                    let records = try WhatsAppInbox.messages(data, in: chat.id, names: account.names)
                     guard let poll = records.first(where: { $0.id == originalID && !$0.DeletedForMe }) else {
                         throw WhatsAppInbox.Failure.invalidResponse
                     }
@@ -687,12 +704,13 @@ struct WhatsAppConversationView: View {
                 AnyView(MacPollView(poll: poll, mine: poll.selection(names: account.names), online: account.connection == .online,
                                     ballotKey: "whatsApp.pendingVote." + accountID + ":" + message.ChatJID + ":" + message.id) { options in
                     let result = try await account.read(.vote(chat: message.ChatJID, poll: message.id, options: options), account: accountID)
+                    await account.resolveReceiptIdentity(result, target: message.ChatJID, account: accountID)
                     guard try WhatsAppInbox.acceptedVote(result, in: message.ChatJID, target: message.id, options: options, names: account.names) else {
                         throw WhatsAppInbox.Failure.invalidResponse
                     }
                     if sheet == .original, originalID == message.id {
                         let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
-                        target = try WhatsAppInbox.messages(data, in: chat.id).first { $0.id == originalID }
+                        target = try WhatsAppInbox.messages(data, in: chat.id, names: account.names).first { $0.id == originalID }
                     }
                     await load(page: earlierPage)
                 })
@@ -724,6 +742,12 @@ struct WhatsAppConversationView: View {
     }
 
     private func sendDraft(_ text: String) async {
+        scrollToLatest = true
+        if earlierPage != nil {
+            newerRecords = []
+            cursor = nil
+            earlierPage = nil
+        }
         let (outgoing, mentions) = WhatsAppMention.outgoing(text, mentions: draftMentions)
         if let attachment {
             let scoped = attachment.startAccessingSecurityScopedResource()
@@ -744,7 +768,17 @@ struct WhatsAppConversationView: View {
     }
 
     private func perform(_ action: WhatsAppAction) async -> Bool {
-        await account.perform(action, in: chat.id, account: accountID)
+        switch action {
+        case .createPoll, .voice:
+            scrollToLatest = true
+            if earlierPage != nil {
+                newerRecords = []
+                cursor = nil
+                earlierPage = nil
+            }
+        default: break
+        }
+        return await account.perform(action, in: chat.id, account: accountID)
     }
 
     @ViewBuilder private func actions(for message: WhatsAppText, sender: String) -> some View {
@@ -830,7 +864,8 @@ struct WhatsAppConversationView: View {
         defer { reacting.remove(message.id) }
         do {
             let data = try await account.read(.react(chat: chat.id, message: message.id, sender: sender, emoji: emoji), account: accountID)
-            guard try WhatsAppInbox.acceptedReaction(data, in: chat.id, target: message.id, emoji: emoji) else {
+            await account.resolveReceiptIdentity(data, target: chat.id, account: accountID)
+            guard try WhatsAppInbox.acceptedReaction(data, in: chat.id, target: message.id, emoji: emoji, names: account.names) else {
                 throw WhatsAppInbox.Failure.invalidResponse
             }
             reactions[message.id, default: [:]]["me"] = emoji

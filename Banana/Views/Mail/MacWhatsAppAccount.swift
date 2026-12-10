@@ -415,7 +415,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             case let .context(chat, message):
                 guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                       envelope["success"] as? Bool == true, let rows = envelope["data"] as? [[String: Any]],
-                      let row = rows.first(where: { $0["ChatJID"] as? String == chat && $0["MsgID"] as? String == message }) else {
+                      let row = rows.first(where: { ($0["ChatJID"] as? String).map { $0 == chat || directory.key($0) == directory.key(chat) } == true && $0["MsgID"] as? String == message }) else {
                     throw WhatsAppInbox.Failure.invalidResponse
                 }
                 let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
@@ -479,12 +479,17 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         defer { sendingThreads.remove(key) }
         do {
             let data = try await read(.send(jid, text), account: account)
-            guard try WhatsAppInbox.accepted(data, in: jid) else { return }
+            await resolveReceiptIdentity(data, target: jid, account: account)
+            guard accountID == account, try WhatsAppInbox.accepted(data, in: jid, names: names) else {
+                if accountID == account { refreshID += 1 }
+                return
+            }
             if reply.accepted(text: text), let chat = draftChats[jid] {
                 recordDraft(chat, account: account, hasText: false)
             }
             refreshID += 1
         } catch {
+            if accountID == account { refreshID += 1 }
             return
         }
     }
@@ -502,12 +507,15 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         let data = try await read(.send(jid, text), account: account)
-        guard let resolvedJID = try WhatsAppInbox.acceptedChat(data, in: jid, names: names) else {
+        await resolveReceiptIdentity(data, target: jid, account: account)
+        guard accountID == account,
+              let resolvedJID = try WhatsAppInbox.acceptedChat(data, in: jid, names: names) else {
             throw WhatsAppRelayHostError.actionFailed("WhatsApp did not confirm sending this message.")
         }
         await refresh(account: account, force: true)
         refreshID += 1
-        return resolvedJID
+        let canonical = names.key(resolvedJID)
+        return chats.first(where: { names.key($0.jid) == canonical })?.jid ?? canonical
     }
 
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
@@ -520,11 +528,18 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let data = try await read(action, account: account)
             let destination: String
             if case let .forward(_, _, to) = action { destination = to } else { destination = chat }
-            guard action.acknowledged(data, in: destination, names: names) else { return false }
+            await resolveReceiptIdentity(data, target: destination, account: account)
+            guard accountID == account, action.acknowledged(data, in: destination, names: names) else {
+                if accountID == account { refreshID += 1 }
+                return false
+            }
             UserDefaults.standard.removeObject(forKey: pending.pendingKey)
             refreshID += 1
             return true
-        } catch { return false }
+        } catch {
+            if accountID == account { refreshID += 1 }
+            return false
+        }
     }
 
     func resolveNames(_ ids: Set<String>, account: String) async {
@@ -560,30 +575,49 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let missing = Array(ids.subtracting(checkedIdentities).filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
         for offset in stride(from: 0, to: missing.count, by: 128) {
             let batch = Array(missing[offset..<min(offset + 128, missing.count)])
-            let data = try? await read(.identities(batch), account: account)
-            guard accountID == account else { return }
-            var updated = names
-            let aliases = data.flatMap { try? updated.mergePairs($0) } ?? []
-            if updated != names { names = updated }
-            let identities = Set(batch).union(aliases)
-            let owner = names.linkedJID
-            let database = root.appending(path: account).appending(path: "session.db")
-            let profiles = await Task.detached(priority: .utility) {
-                WhatsAppSessionContacts.read(database: database, owner: owner, identities: identities)
-            }.value
-            guard accountID == account else { return }
-            updated = names
-            updated.mergeProfiles(profiles)
-            if updated != names { names = updated }
-            if data != nil { checkedIdentities.formUnion(batch) }
+            await refreshIdentities(batch, account: account)
         }
+    }
+
+    private func refreshIdentities(_ ids: [String], account: String) async {
+        let data = try? await read(.identities(ids), account: account)
+        guard accountID == account else { return }
+        var updated = names
+        let aliases = data.flatMap { try? updated.mergePairs($0) } ?? []
+        if updated != names { names = updated }
+        let identities = Set(ids).union(aliases)
+        let owner = names.linkedJID
+        let database = root.appending(path: account).appending(path: "session.db")
+        let profiles = await Task.detached(priority: .utility) {
+            WhatsAppSessionContacts.read(database: database, owner: owner, identities: identities)
+        }.value
+        guard accountID == account else { return }
+        updated = names
+        updated.mergeProfiles(profiles)
+        if updated != names { names = updated }
+        if data != nil { checkedIdentities.formUnion(ids) }
+    }
+
+    func resolveReceiptIdentity(_ data: Data, target: String, account: String) async {
+        guard accountID == account,
+              let returned = WhatsAppInbox.receiptDestination(data),
+              returned != target,
+              names.key(returned) != names.key(target) else { return }
+        let candidates = Array(Set([WhatsAppNames.userIdentity(returned), WhatsAppNames.userIdentity(target)]).filter {
+            $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net")
+        })
+        guard !candidates.isEmpty else { return }
+        await refreshIdentities(candidates, account: account)
     }
 
     func changeChat(_ chat: String, action: WhatsAppAction.ChatChange, account: String) async throws {
         let data = try await read(.changeChat(chat, action), account: account)
+        await resolveReceiptIdentity(data, target: chat, account: account)
         guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               envelope["success"] as? Bool == true, let receipt = envelope["data"] as? [String: Any],
-              receipt["ok"] as? Bool == true, receipt["chat"] as? String == chat,
+              receipt["ok"] as? Bool == true,
+              let receiptChat = receipt["chat"] as? String,
+              receiptChat == chat || names.key(receiptChat) == names.key(chat),
               receipt["action"] as? String == action.rawValue, accountID == account else { throw WhatsAppInbox.Failure.invalidResponse }
         readRevision += 1
     }
@@ -591,10 +625,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func markRead(chat: String, through message: String, account: String) async -> Bool {
         do {
             let data = try await read(.markRead(chat: chat, through: message), account: account)
+            await resolveReceiptIdentity(data, target: chat, account: account)
             guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let result = envelope["data"] as? [String: Any], envelope["success"] as? Bool == true,
                   result["ok"] as? Bool == true, result["action"] as? String == "mark-read",
-                  result["chat"] as? String == chat, accountID == account else { return false }
+                  let receiptChat = result["chat"] as? String,
+                  receiptChat == chat || names.key(receiptChat) == names.key(chat),
+                  accountID == account else { return false }
             readRevision += 1
             return true
         } catch { return false }

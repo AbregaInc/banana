@@ -289,7 +289,13 @@ import Testing
     #expect(try WhatsAppInbox.acceptedChat(directData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
 
     let aliasData = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"msg-2"}}"#.utf8)
-    #expect(try WhatsAppInbox.acceptedChat(aliasData, in: "14155550199@s.whatsapp.net", names: names) == "456@lid")
+    #expect(try WhatsAppInbox.acceptedChat(aliasData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
+
+    let unmappedData = Data(#"{"success":true,"data":{"sent":true,"to":"789@lid","id":"msg-4"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(unmappedData, in: "789@lid", names: names) == "789@lid")
+
+    let deviceData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199:0@s.whatsapp.net","id":"msg-5"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(deviceData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
 
     let otherData = Data(#"{"success":true,"data":{"sent":true,"to":"999@s.whatsapp.net","id":"msg-3"}}"#.utf8)
     #expect(try WhatsAppInbox.acceptedChat(otherData, in: "14155550199@s.whatsapp.net", names: names) == nil)
@@ -300,4 +306,36 @@ import Testing
     #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"Not registered on WhatsApp"}"#.utf8)) == "Not registered on WhatsApp")
     #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":true,"data":{}}"#.utf8)) == nil)
     #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"   "}"#.utf8)) == nil)
+}
+
+@Test func sendAndReactionReceiptsMatchCanonicalAliases() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"14155550199@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+
+    let lidReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"msg-1"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(lidReceipt, in: "14155550199@s.whatsapp.net", names: names))
+    #expect(try !WhatsAppInbox.accepted(lidReceipt, in: "14155550100@s.whatsapp.net", names: names))
+
+    let phoneReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":"msg-2"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(phoneReceipt, in: "456@lid", names: names))
+
+    let deviceReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199:2@s.whatsapp.net","id":"msg-3"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(deviceReceipt, in: "14155550199@s.whatsapp.net", names: names))
+
+    let unrelatedLid = Data(#"{"success":true,"data":{"sent":true,"to":"789@lid","id":"msg-4"}}"#.utf8)
+    #expect(try !WhatsAppInbox.accepted(unrelatedLid, in: "14155550199@s.whatsapp.net", names: names))
+
+    let reactionLidReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"react-1","target":"orig-1","reaction":"👍"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "orig-1", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "999@s.whatsapp.net", target: "orig-1", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "other", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "orig-1", emoji: "❤️", names: names))
+
+    #expect(WhatsAppInbox.receiptDestination(lidReceipt) == "456@lid")
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":true,"data":{"ok":true,"chat":"14155550199@s.whatsapp.net"}}"#.utf8)) == "14155550199@s.whatsapp.net")
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":false,"data":{"to":"456@lid"}}"#.utf8)) == nil)
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":true,"data":{"to":""}}"#.utf8)) == nil)
+
+    let historyData = Data(#"{"success":true,"data":{"messages":[{"ChatJID":"456@lid","MsgID":"m-alias","SenderName":"Noor","SenderJID":"456@lid","FromMe":false,"Text":"Hello","DisplayText":"Hello","MediaType":"","DeletedForMe":false,"Revoked":false}]}}"#.utf8)
+    #expect(try WhatsAppInbox.messages(historyData, in: "14155550199@s.whatsapp.net", names: names).map(\.id) == ["m-alias"])
 }
