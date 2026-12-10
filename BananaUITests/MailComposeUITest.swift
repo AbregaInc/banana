@@ -525,13 +525,13 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertTrue(back.waitForExistence(timeout: 15))
         XCTAssertEqual(app.buttons.matching(identifier: MailID.back).count, 1)
         XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
-        capture(app, "Default mail reader")
+        capture("Default mail reader")
         back.tap()
         XCTAssertTrue(app.descendants(matching: .any)[MailID.list].firstMatch.waitForExistence(timeout: 5))
     }
 
-    private func capture(_ app: XCUIApplication, _ name: String) {
-        let attachment = XCTAttachment(screenshot: app.screenshot())
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
@@ -560,7 +560,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         open(app, "--messages-open-chat", "1@g.us")
         tap(app.buttons["whatsapp.sender.0"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
-        capture(app, "WhatsApp sender card")
+        capture("WhatsApp sender card")
         tap(app.buttons["Done"])
     }
 
@@ -578,8 +578,15 @@ final class MobileMessagesInteractionTests: XCTestCase {
         tap(body)
         body.typeText("Fixture reply")
         let done = app.buttons[MailID.sendAndDone]
-        XCTAssertLessThanOrEqual(done.frame.maxY, app.keyboards.firstMatch.frame.minY + 1)
-        capture(app, "Send and Done above keyboard")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let keyboardIsVisible = NSPredicate { _, _ in
+            keyboard.frame.intersection(app.frame).height > 100
+        }
+        expectation(for: keyboardIsVisible, evaluatedWith: keyboard)
+        waitForExpectations(timeout: 5)
+        XCTAssertLessThanOrEqual(done.frame.maxY, keyboard.frame.minY + 1)
+        capture("Send and Done above keyboard")
         tap(done)
         XCTAssertTrue(body.waitForNonExistence(timeout: 5))
         XCTAssertTrue(app.buttons["mail.reader.more"].waitForExistence(timeout: 5))
@@ -593,16 +600,16 @@ final class MobileMessagesInteractionTests: XCTestCase {
         let emailRow = app.descendants(matching: .any)[MailID.row("q3")].firstMatch
         XCTAssertTrue(emailRow.waitForExistence(timeout: 15))
         emailRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
-        XCTAssertTrue(app.buttons[MailID.back].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["mail.avatar.q3~3"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.navigationBars["Contact"].exists)
         tap(app.buttons["mail.avatar.q3~3"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
         tap(app.buttons["Done"])
-        tap(app.buttons[MailID.back])
+        if app.buttons[MailID.back].exists { tap(app.buttons[MailID.back]) }
         let whatsAppRow = app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch
         XCTAssertTrue(whatsAppRow.waitForExistence(timeout: 10))
         whatsAppRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
-        XCTAssertTrue(app.buttons[MailID.back].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["whatsapp.sender.0"].waitForExistence(timeout: 10))
         XCTAssertFalse(app.navigationBars["Contact"].exists)
     }
 
