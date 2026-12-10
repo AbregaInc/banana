@@ -1,8 +1,6 @@
 # Banana's website
 
-`site/` is the whole of bananatheapp.com, live since 18 Oct 2026: the front page (HTML with its
-own styles and one script that draws and animates the calendar scene), the Privacy Policy, Terms,
-fonts and images. No runtime framework. Blog posts are generated from Markdown; what is in the folder is what is served.
+`site/` contains the static website for bananatheapp.com. The homepage uses HTML, CSS, and one script for the Email and Calendar story, booking example, and device carousel. Blog posts, guides, and comparison pages are generated from Markdown.
 
 | File | What it is |
 | --- | --- |
@@ -26,6 +24,19 @@ LandingPage/publish.sh                # builds/checks content, then deploys (Wra
 ```
 
 To look at it first: `cd LandingPage/site && python3 -m http.server 8000`.
+
+## Email launch homepage
+
+The opening animation follows a scheduling email through a calendar check, a reply, and the Busy blocks that update across calendars. The feature sections use native Email, Plan, and Ask Banana captures. The Ask Banana section shows the iPhone conversation on smaller screens and Chat next to Calendar on wider screens.
+
+The screenshot carousel loops through iPhone, iPad, and Mac. It advances every five seconds while in view and stops autoplay for the rest of the page visit after interaction. It honors reduced motion. Open `/#screenshots` in the local preview to check the carousel.
+
+For changes to the homepage or launch copy, build the content and run the site checks.
+
+```sh
+uv run --locked LandingPage/build_content.py
+python3 LandingPage/check_site.py
+```
 
 Current visual identity: IBM Plex Mono, the dimensional yellow mascot, cream/ink/yellow and pastel
 scene panels. The earlier editorial-serif concept is historical. `Brand/README.md` and the
@@ -51,10 +62,7 @@ after updating the captures.
 - **The policy and the terms are dated 9 November 2026.** Change the date with any change to them.
   The policy describes the Banana account and its service; keep it in step with
   `docs/design/ACCOUNTS.md` and `Service/`.
-- **Platforms** under the last button: iPhone and iPad on iOS 26.1, Mac on macOS 26
-  (`project.yml`). The App Store version carries the calendar alone (`Config/Modules.json`,
-  `tools/app-store/metadata/calendar-only/`); the site names no Apple Watch app and shows the
-  modules as coming later.
+- The download area lists iPhone and iPad on iOS 26.1 and Mac on macOS 26. The published App Store configuration and the prepared Email launch media have their own listing profiles. [Platform targets](../project.yml) · [Store media](../tools/app-store/README.md)
 - The copy rules are `HANDOFF.md`'s: no App Store link until `store.json` names one, price, testimonial, user count or
   launch date; nothing under “Claims to avoid”; podcast ad skipping is not mentioned.
 
