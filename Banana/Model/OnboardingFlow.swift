@@ -109,12 +109,12 @@ struct OnboardingReceipt: Equatable {
     }
 
     var calendar: [String]
-    var email: Bool?
+    var email: EmailSetup.Outcome?
     var shown: [String]
     var busy: [String]
     var copies: Copies
 
-    init(choices: [CalendarChoice], copies: Copies, accounts: [String] = [], email: Bool? = nil) {
+    init(choices: [CalendarChoice], copies: Copies, accounts: [String] = [], email: EmailSetup.Outcome? = nil) {
         calendar = accounts
         self.email = email
         shown = choices.filter(\.shown).map(\.title)
@@ -123,7 +123,15 @@ struct OnboardingReceipt: Equatable {
     }
 
     var calendarLine: String { Self.line(calendar) }
-    var emailLine: String? { email.map { $0 ? "On" : "Off" } }
+    var emailLine: String? {
+        switch email {
+        case .none, .off(.notInBuild): nil
+        case .on: "Connected"
+        case .off(.eligibilityUnknown): "Setting up"
+        case .off(.notEligible): "Unavailable"
+        case .off(.notGranted): "Not connected"
+        }
+    }
 
     static func line(_ names: [String]) -> String {
         names.isEmpty ? "None" : names.joined(separator: ", ")
@@ -173,11 +181,9 @@ struct DayAnchors: Equatable {
 }
 
 enum EmailSetup {
-    #if BANANA_PUBLIC
-    static let gmailScope = ""
-    #else
-    static let gmailScope = "https://www.googleapis.com/auth/gmail.modify"
-    #endif
+    static func signInRequest(inBuild: Bool) -> GoogleScopes.SignInRequest {
+        inBuild ? .calendarAndEmail : .calendarOnly
+    }
 
     enum Outcome: Equatable {
         case on
@@ -199,6 +205,20 @@ enum EmailSetup {
         case false?: return .off(.notEligible)
         case nil: return .off(.eligibilityUnknown)
         }
+    }
+
+    static func activation(for outcome: Outcome) -> Activation {
+        switch outcome {
+        case .on: .enable
+        case .off(.eligibilityUnknown): .wait
+        case .off: .none
+        }
+    }
+
+    enum Activation: Equatable {
+        case enable
+        case wait
+        case none
     }
 }
 

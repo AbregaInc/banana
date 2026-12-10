@@ -162,10 +162,23 @@ final class OnboardingFlowTests: XCTestCase {
     }
 
     func testTheReceiptNamesTheCalendarAndEmail() {
-        let receipt = OnboardingReceipt(choices: [], copies: .off, accounts: ["noor@plan.example"], email: true)
+        let receipt = OnboardingReceipt(choices: [], copies: .off, accounts: ["noor@plan.example"], email: .on)
         XCTAssertEqual(receipt.calendarLine, "noor@plan.example")
-        XCTAssertEqual(receipt.emailLine, "On")
-        XCTAssertEqual(OnboardingReceipt(choices: [], copies: .off, accounts: [], email: false).emailLine, "Off")
+        XCTAssertEqual(receipt.emailLine, "Connected")
+        XCTAssertEqual(OnboardingReceipt(choices: [], copies: .off, email: .off(.notGranted)).emailLine, "Not connected")
+        XCTAssertEqual(OnboardingReceipt(choices: [], copies: .off, email: .off(.eligibilityUnknown)).emailLine, "Setting up")
+    }
+
+    func testGoogleConnectionRequestsOnlyScopesAvailableInTheBuild() {
+        XCTAssertEqual(EmailSetup.signInRequest(inBuild: true).scopes, GoogleScopes.all)
+        XCTAssertEqual(Set(EmailSetup.signInRequest(inBuild: false).scopes), Set(GoogleScopes.Permission.calendar.scopes))
+    }
+
+    func testEmailSetupCanResolveAfterOnboarding() {
+        let waiting = EmailSetup.outcome(inBuild: true, gmailGranted: true, eligible: nil)
+        let connected = EmailSetup.outcome(inBuild: true, gmailGranted: true, eligible: true)
+        XCTAssertEqual(EmailSetup.activation(for: waiting), .wait)
+        XCTAssertEqual(EmailSetup.activation(for: connected), .enable)
     }
 
     func testNothingIsDrawnOverBananaOnAnyPage() {

@@ -34,6 +34,7 @@ struct OnboardingView: View {
             #endif
             await onboarding.refresh()
             onboarding.step = OnboardingFlow.resume(onboarding.step, in: situation)
+            if onboarding.step == .done { onboarding.settleEmail() }
         }
         .onChange(of: google.isConnected) { _, connected in
             if connected, onboarding.step == .connect, !connecting { writeBack.refreshCalendars() }
@@ -58,15 +59,15 @@ struct OnboardingView: View {
 
     private var situation: OnboardingFlow.Situation {
         OnboardingFlow.Situation(accounts: accountEmails.count,
-                                 copiesSettled: writeBack.questionSettled,
+                                 copiesSettled: Self.isSample ? onboarding.copiesAnswer != nil : writeBack.questionSettled,
                                  ownsWritableCalendar: Self.isSample || writeBack.writableCalendars.contains(where: \.isOwner),
-                                 offersModules: !ModuleStore.shared.selectable.isEmpty)
+                                 offersModules: ModuleStore.shared.selectable.contains { $0 != .email })
     }
 
     private var welcome: some View {
         FirstRunPage(title: "Your day.\nA little lighter.", wordmark: true) {
             ArtCanvas(top: FirstRunArt.welcome.top, bottom: FirstRunArt.welcome.bottom) { art in
-                WelcomeScene(art: art)
+                WelcomeScene(art: art, mail: OnboardingStore.emailInBuild)
             }
         } actions: {
             Button("Build my day") { advance() }
@@ -142,9 +143,6 @@ struct OnboardingView: View {
             ArtCanvas(top: FirstRunArt.connect.top, bottom: FirstRunArt.connect.bottom) { art in
                 ConnectScene(art: art, mail: withEmail)
             }
-            if withEmail {
-                ConnectRows()
-            }
             if !emails.isEmpty {
                 AccountRows(emails: emails, adding: connecting) { Task { await addAccount() } }
             }
@@ -154,26 +152,24 @@ struct OnboardingView: View {
             }
             if emails.isEmpty {
                 GoogleButton(working: connecting, cornerRadius: FirstRun.buttonRadius) { Task { await connectGoogle() } }
-                Button("Not now") {
-                    Telemetry.shared.record(.onboarding(.calendar, .skipped))
-                    finish()
-                }
-                .buttonStyle(FirstRun.quiet)
-                .accessibilityIdentifier("onboarding.notNow")
-                #if os(macOS)
-                permissionGuideButton
-                #endif
-            } else {
-                Button {
-                    Task {
-                        await onboarding.settleEmail()
-                        advance()
+                if !withEmail {
+                    Button("Not now") {
+                        Telemetry.shared.record(.onboarding(.calendar, .skipped))
+                        finish()
                     }
-                } label: {
-                    if onboarding.settlingEmail { ProgressView() } else { Text("Continue") }
+                    .buttonStyle(FirstRun.quiet)
+                    .accessibilityIdentifier("onboarding.notNow")
+                    #if os(macOS)
+                    permissionGuideButton
+                    #endif
+                }
+            } else {
+                Button("Continue") {
+                    onboarding.settleEmail()
+                    advance()
                 }
                 .buttonStyle(FirstRun.primary)
-                .disabled(connecting || onboarding.settlingEmail)
+                .disabled(connecting)
                 .accessibilityIdentifier("onboarding.continue")
             }
         }
@@ -253,7 +249,7 @@ struct OnboardingView: View {
             choices: calendarRows,
             copies: onboarding.copiesAnswer ?? (writeBack.enabled ? .on(count: nil, to: []) : .off),
             accounts: accountEmails,
-            email: OnboardingStore.emailInBuild ? ModuleStore.shared.choice.includes(.email) : nil)
+            email: onboarding.emailOutcome)
         return FirstRunPage(title: "Your day is ready") {
             ArtCanvas(top: FirstRunArt.done.top, bottom: FirstRunArt.done.bottom) { art in DoneScene(art: art) }
             ReceiptRows(receipt: receipt, copyProblem: writeBack.enabled ? writeBack.lastError : nil)
@@ -264,6 +260,11 @@ struct OnboardingView: View {
             Button("Open my day") { finish() }
                 .buttonStyle(FirstRun.primary)
                 .accessibilityIdentifier("onboarding.open")
+            if receipt.email == .on {
+                Button("Open Email") { finish(open: .mail) }
+                    .buttonStyle(FirstRun.quiet)
+                    .accessibilityIdentifier("onboarding.openEmail")
+            }
         }
     }
 
@@ -276,7 +277,10 @@ struct OnboardingView: View {
     #endif
 
     private var accountEmails: [String] {
-        Self.isSample ? ["noor@plan.example"] : google.accounts.map(\.email)
+        #if DEBUG
+        if Self.isSample { return onboarding.sampleConnected ? ["noor@plan.example"] : [] }
+        #endif
+        return google.accounts.map(\.email)
     }
 
     @MainActor
@@ -294,7 +298,7 @@ struct OnboardingView: View {
         guard !connecting else { return }
         connecting = true
         problem = nil
-        await google.connect()
+        await google.connect(request: EmailSetup.signInRequest(inBuild: OnboardingStore.emailInBuild))
         writeBack.refreshCalendars()
         connecting = false
         problem = google.lastError
@@ -318,8 +322,13 @@ struct OnboardingView: View {
         if let previous = OnboardingFlow.previous(before: onboarding.step, in: situation) { onboarding.step = previous }
     }
 
-    private func finish() {
+    private func finish(open section: AppSection = .plan) {
         Telemetry.shared.record(.onboarding(.done, .shown))
+        #if os(macOS)
+        MacNavigator.shared.section = section
+        #else
+        ShellNavigation.shared.state.tab = section
+        #endif
         onboarding.finish()
     }
 
@@ -704,43 +713,6 @@ private struct ModuleChooser: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-    }
-}
-
-private struct ConnectRows: View {
-
-    var body: some View {
-        VStack(spacing: 0) {
-            row("Calendar", symbol: "calendar", tint: FirstRun.lilac.dot) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(FirstRun.ink)
-                    .accessibilityLabel("Always on")
-            }
-            Divider()
-            row("Email", symbol: "envelope", tint: FirstRun.mint.dot) {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(FirstRun.ink)
-                    .accessibilityLabel("Always on")
-            }
-        }
-        .tint(FirstRun.ink)
-    }
-
-    private func row<Control: View>(_ title: String, symbol: String, tint: Color,
-                                    @ViewBuilder control: () -> Control) -> some View {
-        HStack(spacing: DS.Space.m) {
-            Image(systemName: symbol)
-                .font(.title3)
-                .foregroundStyle(tint)
-                .frame(width: DS.Row.iconTile)
-                .accessibilityHidden(true)
-            Text(title).font(.body).foregroundStyle(FirstRun.ink)
-            Spacer(minLength: DS.Space.s)
-            control()
-        }
-        .frame(minHeight: 52)
     }
 }
 

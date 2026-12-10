@@ -310,7 +310,7 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     @discardableResult
-    func connect() async -> Set<String>? {
+    func connect(request: GoogleScopes.SignInRequest = .standard) async -> Set<String>? {
         guard isConfigured else {
             lastError = "Google Calendar isn’t configured for this Banana build."
             return nil
@@ -320,13 +320,18 @@ final class GoogleCalendarService: ObservableObject {
         defer { isWorking = false }
 
         do {
-            let result = try await interactiveSignIn(hint: accounts.isEmpty ? suggestedAccountEmail : nil)
+            let result = try await interactiveSignIn(hint: accounts.isEmpty ? suggestedAccountEmail : nil, request: request)
+            let granted = Set(result.user.grantedScopes ?? [])
+            if request != .standard, !Set(GoogleScopes.Permission.calendar.scopes).isSubset(of: granted) {
+                lastError = "Allow Calendar access in Google to connect your calendars."
+                return nil
+            }
             try accept(result.user)
             await BananaAccount.shared.googleSignedIn(code: result.serverAuthCode)
             if let email = result.user.profile?.email { await grantChanged(email: email) }
             try await loadCalendars()
             Telemetry.shared.record(.feature(.calendarConnected))
-            return Set(result.user.grantedScopes ?? [])
+            return granted
         } catch is CancellationError {
         } catch {
             lastError = Self.friendlyMessage(for: error)
@@ -2078,18 +2083,18 @@ final class GoogleCalendarService: ObservableObject {
         return error
     }
 
-    private func interactiveSignIn(hint: String?, askAgain: Bool = true) async throws -> GIDSignInResult {
+    private func interactiveSignIn(hint: String?, askAgain: Bool = true,
+                                   request: GoogleScopes.SignInRequest = .standard) async throws -> GIDSignInResult {
         var hint = hint
         while true {
-            let result = try await presentGoogleSignIn(hint: hint)
+            let result = try await presentGoogleSignIn(hint: hint, scopes: request.scopes)
             let missing = GoogleScopes.missing(granted: Set(result.user.grantedScopes ?? []))
-            guard askAgain, !missing.isEmpty, await GoogleConsentRetry.ask(missing) else { return result }
+            guard request == .standard, askAgain, !missing.isEmpty, await GoogleConsentRetry.ask(missing) else { return result }
             hint = result.user.profile?.email ?? hint
         }
     }
 
-    private func presentGoogleSignIn(hint: String?) async throws -> GIDSignInResult {
-        let scopes = GoogleScopes.all
+    private func presentGoogleSignIn(hint: String?, scopes: [String]) async throws -> GIDSignInResult {
         #if os(iOS)
         guard let presenter = Self.presentingViewController() else {
             throw GoogleCalendarError.noPresentationContext
