@@ -90,7 +90,7 @@ Open a conversation with the Banana button. Use local AI to check your schedule,
 
 Booking
 
-## Send a link. Let them pick a time.
+## Scheduling built in
 
 Your booking page offers available times from the calendars you include. Guests see times in their own time zone, and the booking goes straight onto your calendar.
 

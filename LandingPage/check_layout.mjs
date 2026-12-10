@@ -43,7 +43,13 @@ try{
      return cells.length===2&&times[0]&&times[0]===times[1]&&
       labels.every((label,column)=>label&&(label==='Busy')===(column===blockerColumn));
     }));
-   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length&&scene&&calendarSync;
+   const bookingLayout=path!=='/'||await page.locator('#booking-feature').evaluate(section=>{
+    const illustration=section.querySelector('.booking-art').getBoundingClientRect();
+    const copy=section.querySelector('.feature-copy').getBoundingClientRect();
+    return section.querySelector('h2').textContent==='Scheduling built in'&&
+     (matchMedia('(max-width:680px)').matches ? copy.bottom<=illustration.top : illustration.right<=copy.left);
+   });
+   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length&&scene&&calendarSync&&bookingLayout;
    results.push({width,path,status:response.status(),passed,...check,errors});
    if(['/blog/','/blog/optimizing-calendar-rendering-with-ai/'].includes(path)&&(width===375||width===1440))await page.screenshot({path:new URL(`blog${path==='/blog/'?'-index':'-article'}-${width}.png`,out).pathname,fullPage:true});
    if(path==='/blog/'){

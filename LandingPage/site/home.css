@@ -125,9 +125,9 @@ header nav a:hover,header nav a:focus-visible{text-decoration-color:currentColor
 .feature figcaption{margin-top:9px;color:var(--dim);font-size:11px}
 .feature-art{min-width:0;padding:clamp(15px,3vw,32px);border:1px solid #d8cce1;border-radius:9px;background:#eee3f4}
 .email-art img{display:block;width:100%;height:auto;border:1px solid #d9cadd;border-radius:7px;box-shadow:0 4px 0 #866a9524}
-.plan-feature{grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr)}
-.plan-feature figure{grid-area:1/1}
-.plan-feature .feature-copy{grid-area:1/2}
+:is(.plan-feature,.booking-feature){grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr)}
+:is(.plan-feature,.booking-feature) figure{grid-area:1/1}
+:is(.plan-feature,.booking-feature) .feature-copy{grid-area:1/2}
 .plan-art{background:#e1efdf;border-color:#c7dac8}
 .plan-art img{display:block;width:100%;height:auto;border-radius:5px;box-shadow:0 4px 0 #3d716225}
 .ask-feature{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
@@ -138,7 +138,6 @@ header nav a:hover,header nav a:focus-visible{text-decoration-color:currentColor
 @media(min-width:1024px){.ask-art picture{width:100%}.ask-art img{border-radius:7px}}
 .ask-prompts{list-style:none;padding:0;margin:17px 0 0}
 .ask-prompts li{max-width:44ch;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
-.booking-feature{grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr)}
 .booking-art{background:#f9e7d9;border-color:#e5cfbc}
 .booking-story{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:center;gap:12px}
 .booking-window,.booking-result{min-width:0;border:1px solid #dfcabd;border-radius:6px;background:#fffcf5;padding:12px;box-shadow:0 4px 0 #8d64461f;font-size:11px}
@@ -181,7 +180,7 @@ button:focus-visible{outline:3px solid #7460ac;outline-offset:3px}
   header{flex-wrap:wrap;column-gap:10px;row-gap:4px;padding-block:11px 8px}
   header nav{order:1;width:100%;font-size:11px;gap:9px;justify-content:space-between}
   .feature{grid-template-columns:minmax(0,1fr);padding-block:31px}
-  .plan-feature figure,.plan-feature .feature-copy{grid-area:auto}
+  :is(.plan-feature,.booking-feature) :is(figure,.feature-copy){grid-area:auto}
   .feature-copy>p:not(.feature-label){margin-top:10px}
   .ask-art picture{width:min(72%,215px)}
   .booking-story{grid-template-columns:minmax(0,1fr)}
