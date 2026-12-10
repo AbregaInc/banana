@@ -155,5 +155,60 @@ final class MailVoiceCandidateSelectorTests: XCTestCase {
         XCTAssertTrue(rulesOnly.contains("Owner voice ("))
         XCTAssertFalse(rulesOnly.contains("Owner voice reference"))
     }
+
+    func testOnRejectedCapturesDisplacedAndViolatingDraftsAndSkipsCleanEarlyAccept() async throws {
+        var cleanRejected: [String] = []
+        _ = try await MailVoiceCandidateSelector.choose(
+            inboundText: "Does Tuesday work?",
+            profile: sampleProfile(),
+            draftText: { (item: MailAIOutcome) in
+                if case .draft(let text) = item { return text }
+                return nil
+            },
+            onRejected: { draft, _ in cleanRejected.append(draft) },
+            generate: { _, _ in MailAIOutcome.draft("Tuesday at 2pm works.") }
+        )
+        XCTAssertTrue(cleanRejected.isEmpty)
+
+        var retryRejected: [String] = []
+        let candidates: [MailAIOutcome] = [
+            .draft("Happy to help with that! Tuesday works."),
+            .draft("Hope this finds you well! Thank you for reaching out — Happy to help with that!"),
+            .draft("Tuesday works for me."),
+        ]
+        let chosen = try await MailVoiceCandidateSelector.choose(
+            maxCandidates: 3,
+            inboundText: "Does Tuesday work?",
+            profile: sampleProfile(),
+            draftText: { (item: MailAIOutcome) in
+                if case .draft(let text) = item { return text }
+                return nil
+            },
+            onRejected: { draft, _ in retryRejected.append(draft) },
+            generate: { attempt, _ in candidates[attempt] }
+        )
+        XCTAssertEqual(chosen, .draft("Tuesday works for me."))
+        XCTAssertEqual(retryRejected, [
+            "Hope this finds you well! Thank you for reaching out — Happy to help with that!",
+            "Happy to help with that! Tuesday works.",
+        ])
+
+        var hardRejected: [String] = []
+        let hardFallback = try await MailVoiceCandidateSelector.choose(
+            maxCandidates: 2,
+            inboundText: "When?",
+            profile: sampleProfile(),
+            draftText: { (item: MailAIOutcome) in
+                if case .draft(let text) = item { return text }
+                return nil
+            },
+            onRejected: { draft, _ in hardRejected.append(draft) },
+            generate: { attempt, _ in
+                attempt == 0 ? MailAIOutcome.draft("See [Insert Date].") : MailAIOutcome.note("Ask owner.")
+            }
+        )
+        XCTAssertEqual(hardFallback, .note("Ask owner."))
+        XCTAssertEqual(hardRejected, ["See [Insert Date]."])
+    }
 }
 #endif

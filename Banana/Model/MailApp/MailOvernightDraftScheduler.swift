@@ -72,7 +72,12 @@ final class MailOvernightDraftScheduler: ObservableObject {
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         await runPass(night: night, source: source, isEditing: { session.composer?.host == $0 },
-            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider)
+            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider,
+            onVoiceFeedback: { event in
+                Task.detached(priority: .utility) {
+                    try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
+                }
+            })
         guard !Task.isCancelled, !accounts.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
         await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: accounts.sorted(), now: clock())
     }
@@ -88,7 +93,8 @@ final class MailOvernightDraftScheduler: ObservableObject {
     func runPass(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
                  invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> (([String: Any]) async throws -> String),
                  makeWriter: (() -> MailAIModel)? = nil,
-                 calendarAuthorized: (String) -> Bool = MailOvernightDraftScheduler.defaultCalendarAuthorized) async {
+                 calendarAuthorized: (String) -> Bool = MailOvernightDraftScheduler.defaultCalendarAuthorized,
+                 onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)? = nil) async {
         let suite = suiteName
         let clock = self.clock
         for account in accounts.sorted() {
@@ -154,6 +160,20 @@ final class MailOvernightDraftScheduler: ObservableObject {
                             draftText: { candidate in
                                 if case .draft(let text) = candidate.outcome { return text }
                                 return nil
+                            },
+                            onRejected: { rejectedDraft, _ in
+                                let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
+                                let register = voiceProfile?.register.rawValue ?? MailVoiceRegister.external.rawValue
+                                let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: nil, quotedEmail: quotedText)
+                                if let event = MailVoiceFeedbackClassifier.gateRejectedEvent(
+                                    account: account,
+                                    register: register,
+                                    inboundPrompt: inboundPrompt,
+                                    generatedDraft: rejectedDraft,
+                                    nowMillis: nowMillis
+                                ) {
+                                    onVoiceFeedback?(event)
+                                }
                             },
                             generate: { _, retryHint in
                                 try await MailDraftAssistant.replyRun(

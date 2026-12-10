@@ -57,6 +57,7 @@ enum MailVoiceCandidateSelector {
         profile: MailVoiceProfile?,
         shouldContinue: () -> Bool = { true },
         draftText: (Run) -> String?,
+        onRejected: ((_ draft: String, _ evaluation: MailVoiceGate.Evaluation) -> Void)? = nil,
         generate: (_ attempt: Int, _ retryHint: String?) async throws -> Run
     ) async throws -> Run {
         let attempts = max(1, maxCandidates)
@@ -66,6 +67,7 @@ enum MailVoiceCandidateSelector {
         }
 
         var bestRun = first
+        var bestDraft = firstDraft
         var bestEvaluation = MailVoiceGate.evaluate(firstDraft, inboundText: inboundText, profile: profile)
         if bestEvaluation.passedHardChecks && bestEvaluation.score >= earlyAcceptScore && bestEvaluation.violations.isEmpty {
             return bestRun
@@ -87,6 +89,7 @@ enum MailVoiceCandidateSelector {
 
             guard let nextDraft = draftText(nextRun) else {
                 if !bestEvaluation.passedHardChecks {
+                    onRejected?(bestDraft, bestEvaluation)
                     return nextRun
                 }
                 continue
@@ -94,11 +97,15 @@ enum MailVoiceCandidateSelector {
 
             let nextEvaluation = MailVoiceGate.evaluate(nextDraft, inboundText: inboundText, profile: profile)
             if MailVoiceGate.isBetter(nextEvaluation, than: bestEvaluation) {
+                onRejected?(bestDraft, bestEvaluation)
                 bestRun = nextRun
+                bestDraft = nextDraft
                 bestEvaluation = nextEvaluation
                 if bestEvaluation.passedHardChecks && bestEvaluation.score >= earlyAcceptScore && bestEvaluation.violations.isEmpty {
                     break
                 }
+            } else if !nextEvaluation.passedHardChecks || !nextEvaluation.violations.isEmpty {
+                onRejected?(nextDraft, nextEvaluation)
             }
         }
 

@@ -217,7 +217,8 @@ enum MailDraftAssistant {
                     throw NeedsInput(message: "The generated reply refers to a file on this email. Attach it or ask for a reply without it.")
                 }
                 return MailAIRun(outcome: .draft(draft), model: chosen.modelId ?? chosen.provider,
-                                 thinking: thinking, tools: tally.snapshot)
+                                 thinking: thinking, tools: tally.snapshot,
+                                 voiceRegister: effectiveVoiceProfile?.register.rawValue)
             }
             let selected = envelope.selectedMessage
             let validate: (String, [String], [String], Bool) throws -> String = { draft, passages, ownerTexts, calendarAuthorized in
@@ -282,7 +283,8 @@ enum MailDraftAssistant {
             if case .draft(let text) = outcome, MailOutgoingFileClaim.contradicts(body: text, outgoingCount: context.outgoingAttachmentCount) {
                 throw NeedsInput(message: "The generated reply refers to a file on this email. Attach it or ask for a reply without it.")
             }
-            return MailAIRun(outcome: outcome, model: chosen.modelId ?? chosen.provider, thinking: thinking, tools: tally.snapshot)
+            return MailAIRun(outcome: outcome, model: chosen.modelId ?? chosen.provider, thinking: thinking,
+                             tools: tally.snapshot, voiceRegister: effectiveVoiceProfile?.register.rawValue)
         }
         #endif
         throw Unavailable()

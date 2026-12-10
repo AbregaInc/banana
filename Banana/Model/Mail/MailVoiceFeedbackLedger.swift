@@ -24,6 +24,14 @@ struct MailVoiceDraftEvent: Codable, Equatable, Sendable {
     let createdAtMillis: Int64
 }
 
+struct MailVoiceDraftTracking: Equatable, Sendable {
+    let id: String
+    let account: String
+    let register: String
+    let inboundPrompt: String
+    let generatedDraft: String
+}
+
 struct MailVoiceKTORecord: Codable, Equatable, Sendable {
     let prompt: String
     let completion: String
@@ -112,6 +120,92 @@ enum MailVoiceFeedbackClassifier {
             return (.sentHeavilyRewritten, ratio)
         }
         return (.sentModeratelyEdited, ratio)
+    }
+
+    static func boundedInboundPrompt(instruction: String?, quotedEmail: String) -> String {
+        let clippedInstruction = (instruction ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let boundedInstruction = clippedInstruction.isEmpty
+            ? ""
+            : MailVoiceProfile.clipAtWordBoundary(clippedInstruction, maxCharacters: 300)
+        let clippedQuoted = quotedEmail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let boundedQuoted = clippedQuoted.isEmpty
+            ? ""
+            : MailVoiceProfile.clipAtWordBoundary(clippedQuoted, maxCharacters: 700)
+        return [boundedInstruction, boundedQuoted]
+            .filter { !$0.isEmpty }
+            .joined(separator: "\n\n")
+    }
+
+    static func sentEvent(
+        tracking: MailVoiceDraftTracking,
+        finalSentBody: String,
+        nowMillis: Int64
+    ) -> MailVoiceDraftEvent {
+        let trimmedFinal = finalSentBody.trimmingCharacters(in: .whitespacesAndNewlines)
+        let classified = classifySentDraft(generated: tracking.generatedDraft, finalSent: trimmedFinal)
+        return MailVoiceDraftEvent(
+            id: tracking.id,
+            account: MailVoiceFeedbackStore.normalizeAccount(tracking.account),
+            register: tracking.register,
+            inboundPrompt: tracking.inboundPrompt,
+            generatedDraft: tracking.generatedDraft,
+            finalSentBody: trimmedFinal,
+            outcome: classified.outcome,
+            editRatio: classified.editRatio,
+            createdAtMillis: nowMillis
+        )
+    }
+
+    static func regeneratedEvent(tracking: MailVoiceDraftTracking, nowMillis: Int64) -> MailVoiceDraftEvent {
+        MailVoiceDraftEvent(
+            id: tracking.id,
+            account: MailVoiceFeedbackStore.normalizeAccount(tracking.account),
+            register: tracking.register,
+            inboundPrompt: tracking.inboundPrompt,
+            generatedDraft: tracking.generatedDraft,
+            finalSentBody: nil,
+            outcome: .regenerated,
+            editRatio: nil,
+            createdAtMillis: nowMillis
+        )
+    }
+
+    static func deletedWithoutReplyEvent(tracking: MailVoiceDraftTracking, nowMillis: Int64) -> MailVoiceDraftEvent {
+        MailVoiceDraftEvent(
+            id: tracking.id,
+            account: MailVoiceFeedbackStore.normalizeAccount(tracking.account),
+            register: tracking.register,
+            inboundPrompt: tracking.inboundPrompt,
+            generatedDraft: tracking.generatedDraft,
+            finalSentBody: nil,
+            outcome: .deletedWithoutReply,
+            editRatio: nil,
+            createdAtMillis: nowMillis
+        )
+    }
+
+    static func gateRejectedEvent(
+        account: String,
+        register: String,
+        inboundPrompt: String,
+        generatedDraft: String,
+        nowMillis: Int64
+    ) -> MailVoiceDraftEvent? {
+        let normalizedAccount = MailVoiceFeedbackStore.normalizeAccount(account)
+        let trimmedDraft = generatedDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedAccount.isEmpty, !trimmedDraft.isEmpty else { return nil }
+        return MailVoiceDraftEvent(
+            id: UUID().uuidString,
+            account: normalizedAccount,
+            register: register,
+            inboundPrompt: inboundPrompt,
+            generatedDraft: trimmedDraft,
+            finalSentBody: nil,
+            outcome: .gateRejected,
+            editRatio: nil,
+            createdAtMillis: nowMillis
+        )
     }
 
     static func ktoRecords(

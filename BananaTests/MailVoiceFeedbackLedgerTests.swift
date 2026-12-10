@@ -319,6 +319,28 @@ final class MailVoiceFeedbackLedgerTests: XCTestCase {
         XCTAssertTrue(store.storedAccounts().isEmpty)
         XCTAssertTrue(try store.loadEvents(account: "noor@plan.example", nowMillis: nowMillis).isEmpty)
         XCTAssertTrue(try store.loadEvents(account: "work@acme.example", nowMillis: nowMillis).isEmpty)
+
+        let bounded = MailVoiceFeedbackClassifier.boundedInboundPrompt(
+            instruction: String(repeating: "a ", count: 220),
+            quotedEmail: String(repeating: "b ", count: 500)
+        )
+        XCTAssertLessThanOrEqual(bounded.count, 1_010)
+        XCTAssertNil(MailVoiceFeedbackClassifier.gateRejectedEvent(
+            account: "   ",
+            register: "external",
+            inboundPrompt: "Ping?",
+            generatedDraft: "Hope this finds you well!",
+            nowMillis: nowMillis
+        ))
+        let gateEvent = MailVoiceFeedbackClassifier.gateRejectedEvent(
+            account: "  Noor@Plan.Example ",
+            register: "external",
+            inboundPrompt: "Ping?",
+            generatedDraft: "Hope this finds you well!",
+            nowMillis: nowMillis
+        )
+        XCTAssertEqual(gateEvent?.account, "noor@plan.example")
+        XCTAssertEqual(gateEvent?.outcome, .gateRejected)
     }
 }
 #endif

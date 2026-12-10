@@ -6,6 +6,7 @@ struct MailAIRun: Equatable {
     var model: String?
     var thinking: MailAIThinking
     var tools: [String: Int] = [:]
+    var voiceRegister: String? = nil
 }
 
 struct MailAIPicture: Equatable {
@@ -143,12 +144,14 @@ struct MailAIStoredOutcome: Codable, Equatable {
     var thinking: String
     var tools: [String: Int]
     var anchor: String
+    var voiceRegister: String?
 
     init(_ run: MailAIRun, anchor: String) {
         self.anchor = anchor
         model = run.model
         thinking = run.thinking.rawValue
         tools = run.tools
+        voiceRegister = run.voiceRegister
         questions = []
         switch run.outcome {
         case .draft(let body): kind = .draft; text = body
@@ -175,7 +178,13 @@ struct MailAIStoredOutcome: Codable, Equatable {
             guard !parsed.isEmpty else { return nil }
             outcome = .questions(.init(reply: .needed, questions: parsed))
         }
-        return MailAIRun(outcome: outcome, model: model, thinking: MailAIThinking(rawValue: thinking) ?? .off, tools: tools)
+        return MailAIRun(
+            outcome: outcome,
+            model: model,
+            thinking: MailAIThinking(rawValue: thinking) ?? .off,
+            tools: tools,
+            voiceRegister: voiceRegister
+        )
     }
 
     var data: Data? { try? JSONEncoder().encode(self) }

@@ -118,6 +118,13 @@ import Combine
             guard let self, let created else { return }
             self.loadConversation(in: created, id: id, hintMessageID: hintMessageID, reader: reader)
         }
+        if created.source is MailLiveSource {
+            created.onVoiceFeedback = { event in
+                Task.detached(priority: .utility) {
+                    try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
+                }
+            }
+        }
         if let pending = pendingPushOpen {
             pendingPushOpen = nil
             created.openFromPush(pending.conversation, hintMessageID: pending.messageID)
