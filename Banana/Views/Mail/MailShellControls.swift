@@ -190,28 +190,131 @@ struct MessagesInboxLanePicker: View {
         guard isInbox else { return false }
         #if os(macOS)
         return MacWhatsAppAccount.shared.accountID != nil || !MacWhatsAppAccount.shared.chats.isEmpty
-            || controller.lane == .secondary || controller.accountScope != .all
+            || controller.lane == .secondary || controller.accountScope != .all || controller.inboxFilter.isEnabled
         #elseif os(iOS)
         let whatsApp = MobileWhatsApp.shared
         return whatsApp.isLinked || !whatsApp.chats.isEmpty
-            || controller.lane == .secondary || controller.accountScope != .all
+            || controller.lane == .secondary || controller.accountScope != .all || controller.inboxFilter.isEnabled
         #else
         return false
         #endif
     }
 }
 
-struct MessagesUnreadToggle: View {
+struct MessagesInboxFilterMenuItems: View {
     let session: MailSession
     let scope: MailScope
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+
+    private var scopeUnread: Bool { scope.filters.contains(.unread) }
+    private var isActive: Bool {
+        inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread)
+    }
+
+    var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { isActive },
+            set: { enabled in
+                if !enabled, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterEnabled(enabled)
+            }
+        )
+    }
+
+    var unreadMailBinding: Binding<Bool> {
+        Binding(
+            get: { scopeUnread || inboxController.inboxFilter.unreadMail },
+            set: { value in
+                if !value, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterUnreadMail(value)
+            }
+        )
+    }
+
+    var unreadWhatsAppBinding: Binding<Bool> {
+        Binding(
+            get: { scopeUnread || inboxController.inboxFilter.unreadWhatsApp },
+            set: { value in
+                if !value, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterUnreadWhatsApp(value)
+            }
+        )
+    }
 
     var body: some View {
-        Toggle("Unread", isOn: Binding(
-            get: { scope.filters.contains(.unread) },
-            set: { _ in session.switchTo(MailListModel.scope(toggling: .unread, in: scope)) }
-        ))
-        .toggleStyle(.button)
-        .controlSize(.small)
+        Toggle("Filter enabled", isOn: enabledBinding)
+        Divider()
+        Section("Filter config") {
+            Toggle("Unread email only", isOn: unreadMailBinding)
+            Toggle("Unread WhatsApp only", isOn: unreadWhatsAppBinding)
+        }
+    }
+}
+
+struct MessagesInboxFilterControl: View {
+    let session: MailSession
+    let scope: MailScope
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+
+    private var scopeUnread: Bool { scope.filters.contains(.unread) }
+    private var isActive: Bool {
+        inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread)
+    }
+
+    var body: some View {
+        let menuItems = MessagesInboxFilterMenuItems(session: session, scope: scope)
+        HStack(spacing: 0) {
+            Button { menuItems.enabledBinding.wrappedValue = !isActive } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Text("Filter")
+                }
+                .padding(.leading, DS.Space.s)
+                .padding(.trailing, DS.Space.xs)
+                .padding(.vertical, DS.Space.xs)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isActive ? DS.Palette.accent : Color.primary)
+            .accessibilityLabel("Filter")
+            .accessibilityValue(isActive ? "On" : "Off")
+            .accessibilityIdentifier("messages.inbox.filter.toggle")
+            .help(isActive ? "Filter on: \(inboxController.inboxFilter.summary)" : "Filter off (\(inboxController.inboxFilter.summary))")
+
+            Rectangle()
+                .fill(DS.Palette.separator)
+                .frame(width: 1, height: 14)
+
+            Menu {
+                menuItems
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, DS.Space.xs + 2)
+                    .padding(.vertical, DS.Space.xs)
+                    .contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(isActive ? DS.Palette.accent : Color.secondary)
+            .accessibilityLabel("Filter config")
+            .accessibilityIdentifier("messages.inbox.filter.config")
+            .help("Filter config")
+        }
+        .font(.caption.weight(.medium))
+        .background(isActive ? DS.Palette.accent.opacity(0.14) : Color.primary.opacity(0.06), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(isActive ? DS.Palette.accent.opacity(0.45) : DS.Palette.separator.opacity(0.6))
+        }
     }
 }
 #endif
@@ -225,10 +328,11 @@ private struct MessagesWideInboxControls: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane,
+                 inboxController.accountScope, inboxController.inboxFilter)
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
-            MessagesUnreadToggle(session: session, scope: navigation.scope)
+            MessagesInboxFilterControl(session: session, scope: navigation.scope)
         }
     }
 }

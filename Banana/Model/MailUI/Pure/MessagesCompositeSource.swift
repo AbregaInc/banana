@@ -43,6 +43,7 @@ final class MessagesInboxController: ObservableObject {
     private static let laneKey = "messagesInboxLane"
     private static let routingKey = "messages.inbox.routing"
     private static let legacyMobileRoutingKey = "messagesMobileRouting"
+    private static let filterKey = "messages.inbox.filter"
 
     private let defaults: UserDefaults?
     private let changeSubject = PassthroughSubject<Void, Never>()
@@ -71,6 +72,16 @@ final class MessagesInboxController: ObservableObject {
         }
     }
 
+    @Published var inboxFilter: MessagesInboxFilter {
+        didSet {
+            guard inboxFilter != oldValue else { return }
+            if let defaults, let data = try? JSONEncoder().encode(inboxFilter) {
+                defaults.set(data, forKey: Self.filterKey)
+            }
+            changeSubject.send()
+        }
+    }
+
     @Published private(set) var routing: MessagesInboxRouting {
         didSet {
             guard routing != oldValue else { return }
@@ -84,7 +95,7 @@ final class MessagesInboxController: ObservableObject {
 
     var changes: AnyPublisher<Void, Never> { changeSubject.eraseToAnyPublisher() }
 
-    init(defaults: UserDefaults? = .standard, lane: MessagesInboxLane? = nil, routing: MessagesInboxRouting? = nil) {
+    init(defaults: UserDefaults? = .standard, lane: MessagesInboxLane? = nil, routing: MessagesInboxRouting? = nil, inboxFilter: MessagesInboxFilter? = nil) {
         self.defaults = defaults
         let initialLane = lane
             ?? defaults?.string(forKey: Self.laneKey).flatMap(MessagesInboxLane.init(rawValue:))
@@ -98,8 +109,18 @@ final class MessagesInboxController: ObservableObject {
         } else {
             loadedRouting = MessagesInboxRouting()
         }
+        let loadedFilter: MessagesInboxFilter
+        if let inboxFilter {
+            loadedFilter = inboxFilter
+        } else if let data = defaults?.data(forKey: Self.filterKey),
+                  let decoded = try? JSONDecoder().decode(MessagesInboxFilter.self, from: data) {
+            loadedFilter = decoded
+        } else {
+            loadedFilter = MessagesInboxFilter()
+        }
         self.lane = initialLane
         self.routing = loadedRouting
+        self.inboxFilter = loadedFilter
         scheduleWake()
     }
 
@@ -124,6 +145,42 @@ final class MessagesInboxController: ObservableObject {
         var next = routing
         next.move(id.messagesConversationKey, to: target)
         routing = next
+    }
+
+    func setFilterEnabled(_ enabled: Bool) {
+        var next = inboxFilter
+        if enabled {
+            if !next.hasRules {
+                if accountScope == .email { next.unreadMail = true }
+                else { next.unreadWhatsApp = true }
+            }
+            if accountScope == .email && !next.unreadMail { next.unreadMail = true }
+            if accountScope == .whatsApp && !next.unreadWhatsApp { next.unreadWhatsApp = true }
+            next.isEnabled = true
+        } else {
+            next.isEnabled = false
+        }
+        inboxFilter = next
+    }
+
+    func toggleFilter(scopeHasUnread: Bool) {
+        setFilterEnabled(!inboxFilter.isActive(for: accountScope, scopeHasUnread: scopeHasUnread))
+    }
+
+    func setFilterUnreadMail(_ unreadOnly: Bool) {
+        var next = inboxFilter
+        next.unreadMail = unreadOnly
+        if unreadOnly { next.isEnabled = true }
+        else if !next.hasRules { next.isEnabled = false }
+        inboxFilter = next
+    }
+
+    func setFilterUnreadWhatsApp(_ unreadOnly: Bool) {
+        var next = inboxFilter
+        next.unreadWhatsApp = unreadOnly
+        if unreadOnly { next.isEnabled = true }
+        else if !next.hasRules { next.isEnabled = false }
+        inboxFilter = next
     }
 
     func snooze(_ id: MailConversationID, until date: Date) {
@@ -173,13 +230,17 @@ final class MessagesCompositeSource: MailSource {
 
     private final class ListSubscription {
         var scope: MailScope
+        var upstreamScope: MailScope
         var limit: Int
         var lastEmail: MailListSnapshot?
+        var needsStructureMerge = false
         let deliver: @MainActor (MailListSnapshot) -> Void
         var upstream: MailObservation?
 
-        init(scope: MailScope, limit: Int, deliver: @escaping @MainActor (MailListSnapshot) -> Void) {
+        init(scope: MailScope, upstreamScope: MailScope, limit: Int,
+             deliver: @escaping @MainActor (MailListSnapshot) -> Void) {
             self.scope = scope
+            self.upstreamScope = upstreamScope
             self.limit = limit
             self.deliver = deliver
         }
@@ -277,24 +338,19 @@ final class MessagesCompositeSource: MailSource {
     }
 
     func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
-        guard let base = email.cachedFirstPage(scope) else { return nil }
-        return mergedSnapshot(base, limit: base.rows.count)
+        guard let base = email.cachedFirstPage(emailScope(for: scope)) else { return nil }
+        return mergedSnapshot(base, requestedScope: scope, limit: base.rows.count)
     }
 
     func observeList(_ scope: MailScope, limit: Int,
                      _ onChange: @escaping @MainActor (MailListSnapshot) -> Void) -> MailObservation {
         let token = UUID()
-        let entry = ListSubscription(scope: scope, limit: limit, deliver: onChange)
+        let entry = ListSubscription(scope: scope, upstreamScope: emailScope(for: scope), limit: limit, deliver: onChange)
         listSubscriptions[token] = entry
         if case .search(let query) = scope.place {
             triggerWhatsAppSearch(query: query, limit: limit)
         }
-        entry.upstream = email.observeList(scope, limit: limit) { [weak self] snapshot in
-            guard let self else { return }
-            entry.lastEmail = snapshot
-            let merged = self.mergedSnapshot(snapshot, limit: limit)
-            entry.deliver(merged)
-        }
+        subscribeUpstream(for: entry)
         return MailObservation { [weak self] in
             guard let self else { return }
             self.listSubscriptions.removeValue(forKey: token)?.upstream?.cancel()
@@ -451,7 +507,7 @@ final class MessagesCompositeSource: MailSource {
     func finishSends(within limit: TimeInterval) async { await email.finishSends(within: limit) }
     func answer(_ question: MailQuestion.ID, _ choice: MailChoice) { email.answer(question, choice) }
     func checkNow() { email.checkNow() }
-    func askGmail(_ scope: MailScope) { email.askGmail(scope) }
+    func askGmail(_ scope: MailScope) { email.askGmail(emailScope(for: scope)) }
     func wants(_ ids: [MailConversationID]) {
         let filtered = ids.filter { !$0.isWhatsApp }
         if !filtered.isEmpty { email.wants(filtered) }
@@ -754,10 +810,47 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
+    private func isInboxPlace(_ place: MailPlace) -> Bool {
+        switch place {
+        case .mailbox(.inbox), .split: true
+        default: false
+        }
+    }
+
+    private func emailScope(for scope: MailScope) -> MailScope {
+        guard isInboxPlace(scope.place),
+              controller.inboxFilter.hidesReadMail(scopeHasUnread: scope.filters.contains(.unread)),
+              !scope.filters.contains(.unread) else { return scope }
+        var updated = scope
+        updated.filters.insert(.unread)
+        return updated
+    }
+
+    private func subscribeUpstream(for entry: ListSubscription) {
+        entry.upstream?.cancel()
+        entry.upstream = email.observeList(entry.upstreamScope, limit: entry.limit) { [weak self] snapshot in
+            guard let self else { return }
+            entry.lastEmail = snapshot
+            let force = entry.needsStructureMerge
+            entry.needsStructureMerge = false
+            let merged = self.mergedSnapshot(snapshot, requestedScope: entry.scope, limit: entry.limit,
+                                             forcesStructureMerge: force)
+            entry.deliver(merged)
+        }
+    }
+
     private func republishAll(forcesStructureMerge: Bool = false) {
-        for entry in listSubscriptions.values {
-            guard let base = entry.lastEmail else { continue }
-            entry.deliver(mergedSnapshot(base, limit: entry.limit, forcesStructureMerge: forcesStructureMerge))
+        for entry in Array(listSubscriptions.values) {
+            let desired = emailScope(for: entry.scope)
+            if desired != entry.upstreamScope {
+                entry.upstreamScope = desired
+                entry.lastEmail = nil
+                entry.needsStructureMerge = true
+                subscribeUpstream(for: entry)
+            } else if let base = entry.lastEmail {
+                entry.deliver(mergedSnapshot(base, requestedScope: entry.scope, limit: entry.limit,
+                                             forcesStructureMerge: forcesStructureMerge))
+            }
         }
         for entry in placesSubscriptions.values {
             guard let last = entry.last else { continue }
@@ -777,7 +870,11 @@ final class MessagesCompositeSource: MailSource {
         }
         switch scope.place {
         case .mailbox(.inbox), .split:
-            return controller.lane.rawValue + "|" + sourceTag
+            let scopeUnread = scope.filters.contains(.unread)
+            let um = controller.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
+            let uw = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+            let suffix = um && uw ? "|um+uw" : um ? "|um" : uw ? "|uw" : ""
+            return controller.lane.rawValue + "|" + sourceTag + suffix
         default:
             return sourceTag
         }
@@ -821,19 +918,21 @@ final class MessagesCompositeSource: MailSource {
         return next
     }
 
-    private func mergedSnapshot(_ base: MailListSnapshot, limit: Int, forcesStructureMerge: Bool = false) -> MailListSnapshot {
+    private func mergedSnapshot(_ base: MailListSnapshot, requestedScope: MailScope, limit: Int,
+                                forcesStructureMerge: Bool = false) -> MailListSnapshot {
         for (emailSeq, compositeSeq) in Array(pendingEmailSeqs) where emailSeq <= base.appliedThrough {
             pendingEmailSeqs.removeValue(forKey: emailSeq)
             highestSettledSeq = max(highestSettledSeq, compositeSeq)
         }
         var snapshot = base
+        snapshot.scope = requestedScope
         snapshot.appliedThrough = max(base.appliedThrough, highestSettledSeq)
-        snapshot.viewKey = viewKey(for: base.scope)
+        snapshot.viewKey = viewKey(for: requestedScope)
         snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 
         let currentNow = clock()
         let lane = controller.lane
-        let scope = base.scope
+        let scope = requestedScope
 
         switch scope.place {
         case .mailbox(.inbox), .split:
@@ -946,7 +1045,7 @@ final class MessagesCompositeSource: MailSource {
               !scope.filters.contains(.important),
               !scope.filters.contains(.noReply) else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
-        let unreadOnly = scope.filters.contains(.unread)
+        let unreadOnly = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scope.filters.contains(.unread))
         let pool: [MessagesChatSummary]
         if unreadOnly, let explicitUnread = whatsApp.unreadChatSummaries {
             let baseByJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })

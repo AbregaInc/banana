@@ -12,7 +12,8 @@ struct MailListColumn: View {
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
 
     private var showsInboxLaneControls: Bool {
-        let _ = (macWhatsApp.accountID, macWhatsApp.chats.count, inboxController.lane)
+        let _ = (macWhatsApp.accountID, macWhatsApp.chats.count, inboxController.lane,
+                 inboxController.accountScope, inboxController.inboxFilter)
         return MessagesInboxLanePicker.shows(for: scope)
     }
     #endif
@@ -28,7 +29,7 @@ struct MailListColumn: View {
                 HStack(spacing: DS.Space.s) {
                     MessagesInboxLanePicker()
                     Spacer(minLength: 0)
-                    MessagesUnreadToggle(session: session, scope: scope)
+                    MessagesInboxFilterControl(session: session, scope: scope)
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.bottom, DS.Space.xs)
@@ -515,8 +516,15 @@ private struct MailEmptyState: View {
             }
         } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty {
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            if scope.filters.contains(.unread) {
-                emptyCheckmark("No unread messages")
+            let scopeUnread = scope.filters.contains(.unread)
+            if inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread) {
+                let onlyEmailUnread = inboxController.accountScope == .email
+                    && inboxController.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
+                let onlyWhatsAppUnread = inboxController.accountScope == .whatsApp
+                    && inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+                let bothUnread = inboxController.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
+                    && inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+                emptyCheckmark(onlyEmailUnread || onlyWhatsAppUnread || bothUnread ? "No unread messages" : "No matching messages")
             } else if scope.mailbox == .inbox && inboxController.lane == .secondary {
                 emptyCheckmark("No conversations")
             } else {
@@ -580,10 +588,12 @@ struct MessagesFilterMenuItems: View {
             Text("All Mail").tag(MessagesAccountScope.email)
             Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
         }
-        Toggle("Unread only", isOn: Binding(
-            get: { scope.filters.contains(.unread) },
-            set: { _ in session.switchTo(MailListModel.scope(toggling: .unread, in: scope)) }
-        ))
+        let filterMenu = MessagesInboxFilterMenuItems(session: session, scope: scope)
+        Toggle("Filter enabled", isOn: filterMenu.enabledBinding)
+        Menu("Filter config") {
+            Toggle("Unread email only", isOn: filterMenu.unreadMailBinding)
+            Toggle("Unread WhatsApp only", isOn: filterMenu.unreadWhatsAppBinding)
+        }
         if !mobileWhatsApp.isLinked {
             Button("Link WhatsApp") { mobileWhatsApp.setup = true }
         }

@@ -48,6 +48,39 @@ struct MessagesInboxRouting: Codable, Equatable {
     }
 }
 
+struct MessagesInboxFilter: Codable, Equatable {
+    var isEnabled = false
+    var unreadMail = false
+    var unreadWhatsApp = true
+
+    var hasRules: Bool { unreadMail || unreadWhatsApp }
+
+    func hidesReadMail(scopeHasUnread: Bool) -> Bool {
+        scopeHasUnread || (isEnabled && unreadMail)
+    }
+
+    func hidesReadWhatsApp(scopeHasUnread: Bool) -> Bool {
+        scopeHasUnread || (isEnabled && unreadWhatsApp)
+    }
+
+    func isActive(for accountScope: MessagesAccountScope, scopeHasUnread: Bool) -> Bool {
+        switch accountScope {
+        case .email: hidesReadMail(scopeHasUnread: scopeHasUnread)
+        case .whatsApp: hidesReadWhatsApp(scopeHasUnread: scopeHasUnread)
+        case .all: hidesReadMail(scopeHasUnread: scopeHasUnread) || hidesReadWhatsApp(scopeHasUnread: scopeHasUnread)
+        }
+    }
+
+    var summary: String {
+        switch (unreadMail, unreadWhatsApp) {
+        case (true, true): "Unread email & WhatsApp"
+        case (true, false): "Unread email"
+        case (false, true): "Unread WhatsApp"
+        case (false, false): "No rules"
+        }
+    }
+}
+
 public enum MessagesAccountScope: Equatable {
     case all, email, whatsApp
 

@@ -528,5 +528,90 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertNil(WhatsAppNewMessage.directPhoneRecipient(for: "+1 415 555 0101", existing: merged))
         XCTAssertNil(WhatsAppNewMessage.directPhoneRecipient(for: "ari", existing: merged))
     }
+
+    func testInboxFilterSupportsIndependentEmailAndWhatsAppUnreadWithEnableToggleAndPersistence() throws {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let baseNow = MailFixtureConversations.now
+        let email = MailFixtureSource(clock: { baseNow })
+        let waRead = MessagesChatSummary(
+            jid: "15550001111@s.whatsapp.net", title: "Noor Haddad", preview: "See you then",
+            lastDate: baseNow.addingTimeInterval(-60), isUnread: false, isArchived: false, isGroup: false, isDraft: false)
+        let waUnread = MessagesChatSummary(
+            jid: "15550002222@s.whatsapp.net", title: "Sam Lee", preview: "Updated slides",
+            lastDate: baseNow.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: false, isDraft: false)
+        let waOlderUnread = MessagesChatSummary(
+            jid: "15550003333@s.whatsapp.net", title: "Pat Quinn", preview: "Earlier question",
+            lastDate: baseNow.addingTimeInterval(-3600), isUnread: true, isArchived: false, isGroup: false, isDraft: false)
+        let waDraft = MessagesChatSummary(
+            jid: "15550004444@s.whatsapp.net", title: "Draft thread", preview: "Pending text",
+            lastDate: baseNow, isUnread: false, isArchived: false, isGroup: false, isDraft: true)
+
+        let feed = MockWhatsAppFeed(chats: [waRead, waUnread], drafts: [waDraft])
+        feed.unreadChatSummaries = [waUnread, waOlderUnread]
+
+        let controller = MessagesInboxController(defaults: defaults)
+        XCTAssertEqual(controller.inboxFilter, MessagesInboxFilter(isEnabled: false, unreadMail: false, unreadWhatsApp: true))
+
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { baseNow })
+
+        var delivered: MailListSnapshot?
+        let obs = source.observeList(MailSession.inbox, limit: 200) { delivered = $0 }
+        defer { obs.cancel() }
+
+        let initial = try XCTUnwrap(delivered)
+        let initialEmailRows = initial.rows.filter { !$0.id.isWhatsApp }
+        let allEmailIDs = Set(initialEmailRows.map(\.id))
+        let unreadEmailIDs = Set(initialEmailRows.filter(\.isUnread).map(\.id))
+        XCTAssertFalse(unreadEmailIDs.isEmpty)
+        XCTAssertLessThan(unreadEmailIDs.count, allEmailIDs.count)
+        XCTAssertEqual(initial.viewKey, "main|all")
+        XCTAssertEqual(initial.scope, MailSession.inbox)
+        XCTAssertEqual(Set(initial.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waRead.jid, waUnread.jid])
+
+        controller.setFilterEnabled(true)
+        let whatsappUnreadOnlyAllEmail = try XCTUnwrap(delivered)
+        XCTAssertEqual(whatsappUnreadOnlyAllEmail.scope, MailSession.inbox)
+        XCTAssertEqual(whatsappUnreadOnlyAllEmail.viewKey, "main|all|uw")
+        XCTAssertEqual(Set(whatsappUnreadOnlyAllEmail.rows.filter { !$0.id.isWhatsApp }.map(\.id)), allEmailIDs)
+        XCTAssertEqual(Set(whatsappUnreadOnlyAllEmail.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waUnread.jid, waOlderUnread.jid])
+
+        controller.setFilterUnreadMail(true)
+        let bothUnread = try XCTUnwrap(delivered)
+        XCTAssertEqual(bothUnread.scope, MailSession.inbox)
+        XCTAssertEqual(bothUnread.viewKey, "main|all|um+uw")
+        XCTAssertEqual(Set(bothUnread.rows.filter { !$0.id.isWhatsApp }.map(\.id)), unreadEmailIDs)
+        XCTAssertEqual(Set(bothUnread.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waUnread.jid, waOlderUnread.jid])
+
+        controller.setFilterUnreadWhatsApp(false)
+        let mailUnreadOnlyAllWA = try XCTUnwrap(delivered)
+        XCTAssertEqual(mailUnreadOnlyAllWA.viewKey, "main|all|um")
+        XCTAssertTrue(controller.inboxFilter.isEnabled)
+        XCTAssertEqual(Set(mailUnreadOnlyAllWA.rows.filter { !$0.id.isWhatsApp }.map(\.id)), unreadEmailIDs)
+        XCTAssertEqual(Set(mailUnreadOnlyAllWA.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waRead.jid, waUnread.jid])
+
+        var draftsSnapshot: MailListSnapshot?
+        let draftsObs = source.observeList(MailScope(place: .mailbox(.drafts)), limit: 50) { draftsSnapshot = $0 }
+        defer { draftsObs.cancel() }
+        let drafts = try XCTUnwrap(draftsSnapshot)
+        XCTAssertEqual(drafts.viewKey, "all")
+        XCTAssertTrue(drafts.rows.contains { $0.id.thread == waDraft.jid })
+
+        controller.setFilterEnabled(false)
+        let disabled = try XCTUnwrap(delivered)
+        XCTAssertEqual(disabled.viewKey, "main|all")
+        XCTAssertEqual(Set(disabled.rows.filter { !$0.id.isWhatsApp }.map(\.id)), allEmailIDs)
+        XCTAssertEqual(Set(disabled.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waRead.jid, waUnread.jid])
+
+        let reloaded = MessagesInboxController(defaults: defaults)
+        XCTAssertEqual(reloaded.inboxFilter, MessagesInboxFilter(isEnabled: false, unreadMail: true, unreadWhatsApp: false))
+
+        controller.setFilterEnabled(true)
+        XCTAssertTrue(controller.inboxFilter.isEnabled)
+        controller.setFilterUnreadMail(false)
+        XCTAssertFalse(controller.inboxFilter.isEnabled)
+        XCTAssertEqual(controller.inboxFilter.summary, "No rules")
+    }
 }
 #endif

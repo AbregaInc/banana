@@ -8,13 +8,18 @@ struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
     @Environment(\.wideShell) private var wideShell
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var scenePhase
     #elseif os(macOS)
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
-    @ObservedObject private var inboxController = MessagesInboxController.shared
     #endif
+    private var wantsWhatsAppUnreadRefresh: Bool {
+        let scopeUnread = application.session?.navigation.scope.filters.contains(.unread) ?? false
+        return inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+            && inboxController.accountScope != .email
+    }
     #endif
 
     var body: some View {
@@ -46,10 +51,10 @@ struct MailSection: View {
         .modifier(GooglePermissionUpgradePrompt())
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .sheet(isPresented: $mobileWhatsApp.setup) { MobileWhatsAppSetup() }
-        .task(id: "\(scenePhase == .active)-\(application.session?.navigation.scope.filters.contains(.unread) ?? false)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
+        .task(id: "\(scenePhase == .active)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
             guard scenePhase == .active, mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
             mobileWhatsApp.startHubSync()
-            let unreadOnly = application.session?.navigation.scope.filters.contains(.unread) ?? false
+            let unreadOnly = wantsWhatsAppUnreadRefresh
             while !Task.isCancelled {
                 try? await mobileWhatsApp.refresh(unread: unreadOnly, limit: 50)
                 let interval = mobileWhatsApp.isUsingMacHub ? 10 : 3
@@ -60,9 +65,9 @@ struct MailSection: View {
         .environment(\.whatsAppDirectory, macWhatsApp)
         .environment(\.whatsAppPhotoSession, macWhatsApp.portraitSessionID)
         .task { macWhatsApp.resume() }
-        .task(id: "\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(application.session?.navigation.scope.filters.contains(.unread) ?? false)-\(inboxController.accountScope == .email)-\(macWhatsApp.readRevision)") {
+        .task(id: "\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
             guard let id = macWhatsApp.accountID else { return }
-            let unread = (application.session?.navigation.scope.filters.contains(.unread) ?? false) && inboxController.accountScope != .email
+            let unread = wantsWhatsAppUnreadRefresh
             var first = true
             while !Task.isCancelled {
                 await macWhatsApp.refresh(account: id, force: first, unreadOnly: unread)
