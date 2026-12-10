@@ -46,12 +46,14 @@ struct MailSection: View {
         .modifier(GooglePermissionUpgradePrompt())
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .sheet(isPresented: $mobileWhatsApp.setup) { MobileWhatsAppSetup() }
-        .task(id: "\(scenePhase == .active)-\(application.session?.navigation.scope.filters.contains(.unread) ?? false)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.status.Linked)") {
-            guard scenePhase == .active, mobileWhatsApp.hasSavedSession || mobileWhatsApp.status.Linked else { return }
+        .task(id: "\(scenePhase == .active)-\(application.session?.navigation.scope.filters.contains(.unread) ?? false)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
+            guard scenePhase == .active, mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
+            mobileWhatsApp.startHubSync()
             let unreadOnly = application.session?.navigation.scope.filters.contains(.unread) ?? false
             while !Task.isCancelled {
                 try? await mobileWhatsApp.refresh(unread: unreadOnly, limit: 50)
-                do { try await Task.sleep(for: .seconds(3)) } catch { return }
+                let interval = mobileWhatsApp.isUsingMacHub ? 10 : 3
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             }
         }
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED

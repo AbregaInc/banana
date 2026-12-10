@@ -11,6 +11,7 @@ enum EverythingElseTypes {
         "plan.taskDuration", "plan.reminderAnchor", "plan.reminderAnchorUsual", "plan.missedRepeat",
         "plan.declinedSuggestion", "plan.notNow", "core.guestPick",
         "plan.bookingType", "plan.whereabouts", "assistant.conversation",
+        "messaging.state", "messaging.thread", "messaging.action",
     ]
 
     static let withoutAdapter: [String] = []

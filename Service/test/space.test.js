@@ -773,3 +773,35 @@ test("upload capacity transfers between retained files and outstanding leases wi
   assert.ok(plan.some(detail=>detail.includes("SEARCH blob_uploads USING INDEX")));
   assert.ok(plan.every(detail=>!detail.includes("SCAN")));
 });
+
+test("messaging relay whole records accept macos and iphone writers under v, reject plain keys, and tombstone cleanly", () => {
+  const p = port();
+  const stateClock = clock(NOW, 0, "mac-01");
+  const actionClock = clock(NOW + 1, 0, "phone-01");
+  const first = syncAs(p, [
+    { type: "messaging.state", id: "whatsapp", set: { v: { v: 1, kid: "k1", sealed: "c1", updatedAt: NOW } }, clocks: { v: stateClock } },
+    { type: "messaging.thread", id: "wa:hash1", set: { v: { v: 1, kid: "k1", sealed: "c2", updatedAt: NOW } }, clocks: { v: stateClock } },
+  ], { platform: "macos", device: "mac-01" });
+  assert.deepEqual(first.answer.rejected, []);
+
+  const bad = syncAs(p, [
+    { type: "messaging.state", id: "bad", set: { plain: "leak" }, clocks: { plain: stateClock } },
+  ], { platform: "macos", device: "mac-01" });
+  assert.equal(bad.answer.rejected[0].reason, "bad");
+
+  const second = syncAs(p, [
+    { type: "messaging.action", id: "act:a1", set: { v: { v: 1, kid: "k1", sealed: "c3", updatedAt: NOW + 1 } }, clocks: { v: actionClock } },
+  ], { platform: "iphone", device: "phone-01", since: 0 });
+  assert.deepEqual(second.answer.rejected, []);
+  assert.equal(second.answer.changes.length, 3);
+
+  const purge = syncAs(p, [
+    { type: "messaging.state", id: "whatsapp", set: {}, clocks: {}, delete: clock(NOW + 2, 0, "mac-01") },
+    { type: "messaging.thread", id: "wa:hash1", set: {}, clocks: {}, delete: clock(NOW + 2, 1, "mac-01") },
+    { type: "messaging.action", id: "act:a1", set: {}, clocks: {}, delete: clock(NOW + 2, 2, "phone-01") },
+  ], { platform: "macos", device: "mac-01", now: NOW + 2 });
+  assert.deepEqual(purge.answer.rejected, []);
+  assert.equal(space.read(p, "messaging.state", "whatsapp"), null);
+  assert.equal(space.list(p, "messaging.thread").length, 0);
+  assert.equal(space.list(p, "messaging.action").length, 0);
+});

@@ -210,5 +210,31 @@ public struct WhatsAppNames: Equatable, Sendable {
         }
         return "Unknown contact"
     }
+
+    public func relayDirectory() -> (names: [String: String], groups: [String: String], aliases: [String: String]) {
+        var resolvedNames: [String: String] = [:]
+        let allIDs = Set(names.keys).union(profiles.keys).union(senderNames.keys)
+        for rawID in allIDs {
+            let id = key(rawID)
+            if let display = names[id] ?? profiles[id]?.text ?? senderNames[id] {
+                resolvedNames[id] = display
+            }
+        }
+        return (resolvedNames, groups, canonical)
+    }
+
+    public mutating func applyRelayDirectory(owner: String, names incomingNames: [String: String],
+                                             groups incomingGroups: [String: String],
+                                             aliases incomingAliases: [String: String]) {
+        linkedJID = owner.isEmpty ? nil : Self.userIdentity(owner)
+        canonical.removeAll(keepingCapacity: true)
+        portraitAliases.removeAll(keepingCapacity: true)
+        for (lid, jid) in incomingAliases {
+            canonical[lid] = jid
+            portraitAliases[jid] = lid
+        }
+        self.names = incomingNames
+        self.groups = incomingGroups
+    }
 }
 #endif

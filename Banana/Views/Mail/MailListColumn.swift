@@ -69,7 +69,7 @@ private struct MailListHeader: View {
 
     private var showsPhoneLanes: Bool {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        let _ = (mobileWhatsApp.status.Linked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
         return bottomBarShell && !wideShell && MessagesInboxLanePicker.shows(for: scope)
         #else
         return false
@@ -240,7 +240,7 @@ private struct MailEmptyState: View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if inboxController.accountScope == .whatsApp, scope.mailbox == .inbox {
             #if os(iOS)
-            if !mobileWhatsApp.status.Linked {
+            if !mobileWhatsApp.isLinked {
                 Button("Link WhatsApp") { mobileWhatsApp.setup = true }
                     .buttonStyle(.borderedProminent)
             } else { emptyBody }
@@ -349,7 +349,7 @@ struct MessagesFilterMenuItems: View {
             get: { scope.filters.contains(.unread) },
             set: { _ in session.switchTo(MailListModel.scope(toggling: .unread, in: scope)) }
         ))
-        if !mobileWhatsApp.status.Linked {
+        if !mobileWhatsApp.isLinked {
             Button("Link WhatsApp") { mobileWhatsApp.setup = true }
         }
     }

@@ -84,12 +84,20 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     }
 }
 
-public struct WhatsAppPoll: Decodable, Equatable, Sendable {
+public struct WhatsAppPoll: Codable, Equatable, Sendable {
     public let question: String
     public let options: [String]
     public let limit: Int
     public let ballots: [String: [String]]
     public let incomplete: Bool
+
+    public init(question: String, options: [String], limit: Int, ballots: [String: [String]], incomplete: Bool) {
+        self.question = question
+        self.options = options
+        self.limit = limit
+        self.ballots = ballots
+        self.incomplete = incomplete
+    }
 
     public func count(for option: String) -> Int { ballots.values.filter { $0.contains(option) }.count }
 
@@ -99,12 +107,20 @@ public struct WhatsAppPoll: Decodable, Equatable, Sendable {
     }
 }
 
-public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
+public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
     public let ChatJID: String
-    public struct Location: Decodable, Equatable, Sendable {
+    public struct Location: Codable, Equatable, Sendable {
         public let latitude, longitude: Double
         public let name, address: String
         public let live: Bool
+
+        public init(latitude: Double, longitude: Double, name: String, address: String, live: Bool) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.name = name
+            self.address = address
+            self.live = live
+        }
         public var mapsURL: URL? {
             guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
             var components = URLComponents(string: "https://maps.apple.com/")
@@ -180,9 +196,15 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     }
     public let BananaMediaFile: String?
     public let MsgID: String
-    public struct ButtonChoice: Decodable, Equatable, Sendable {
+    public struct ButtonChoice: Codable, Equatable, Sendable {
         public let type, display_text: String
         public let id: String?
+
+        public init(type: String, display_text: String, id: String?) {
+            self.type = type
+            self.display_text = display_text
+            self.id = id
+        }
     }
     public let Buttons: [ButtonChoice]?
     public let ReadBy, DeliveredTo: Int?
@@ -221,6 +243,70 @@ public struct WhatsAppText: Decodable, Identifiable, Equatable, Sendable {
     public let Revoked: Bool
     public let DeletedForMe: Bool
     public fileprivate(set) var mentions: [WhatsAppMention]?
+
+    public init(
+        ChatJID: String,
+        MsgID: String,
+        SenderName: String,
+        SenderJID: String,
+        Timestamp: Date?,
+        ChatName: String?,
+        quoted_msg_id: String?,
+        quoted_sender_jid: String?,
+        MediaCaption: String?,
+        Filename: String?,
+        ReactionToID: String?,
+        ReactionEmoji: String?,
+        FromMe: Bool,
+        DisplayText: String,
+        Text: String,
+        MediaType: String,
+        Revoked: Bool,
+        DeletedForMe: Bool,
+        BananaLocation: Location?,
+        BananaPollTarget: String?,
+        BananaPoll: WhatsAppPoll?,
+        BananaArchiveNotice: String?,
+        PayloadKind: String?,
+        BananaMediaFile: String?,
+        Buttons: [ButtonChoice]?,
+        ReadBy: Int?,
+        DeliveredTo: Int?,
+        Edited: Bool?,
+        IsForwarded: Bool?,
+        mentions: [WhatsAppMention]?
+    ) {
+        self.ChatJID = ChatJID
+        self.MsgID = MsgID
+        self.SenderName = SenderName
+        self.SenderJID = SenderJID
+        self.Timestamp = Timestamp
+        self.ChatName = ChatName
+        self.quoted_msg_id = quoted_msg_id
+        self.quoted_sender_jid = quoted_sender_jid
+        self.MediaCaption = MediaCaption
+        self.Filename = Filename
+        self.ReactionToID = ReactionToID
+        self.ReactionEmoji = ReactionEmoji
+        self.FromMe = FromMe
+        self.DisplayText = DisplayText
+        self.Text = Text
+        self.MediaType = MediaType
+        self.Revoked = Revoked
+        self.DeletedForMe = DeletedForMe
+        self.BananaLocation = BananaLocation
+        self.BananaPollTarget = BananaPollTarget
+        self.BananaPoll = BananaPoll
+        self.BananaArchiveNotice = BananaArchiveNotice
+        self.PayloadKind = PayloadKind
+        self.BananaMediaFile = BananaMediaFile
+        self.Buttons = Buttons
+        self.ReadBy = ReadBy
+        self.DeliveredTo = DeliveredTo
+        self.Edited = Edited
+        self.IsForwarded = IsForwarded
+        self.mentions = mentions
+    }
     public var id: String { MsgID }
     fileprivate var embeddedReply: (quote: Substring, response: Substring)? {
         guard let quoted_msg_id, !quoted_msg_id.isEmpty, DisplayText.hasPrefix("> ") else { return nil }

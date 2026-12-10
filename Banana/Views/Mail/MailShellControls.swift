@@ -191,7 +191,7 @@ private struct MessagesWideInboxControls: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (mobileWhatsApp.status.Linked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
             MessagesUnreadToggle(session: session, scope: navigation.scope)
@@ -205,7 +205,7 @@ private struct MessagesShellInboxControls: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (mobileWhatsApp.status.Linked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
         }

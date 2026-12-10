@@ -1,0 +1,108 @@
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+import Foundation
+
+extension MessagingRelayChat {
+    init(_ chat: WhatsAppChat, title: String, preview: String) {
+        self.init(
+            jid: chat.jid,
+            name: chat.name,
+            title: title,
+            kind: chat.kind,
+            lastMessageMS: Int64((chat.last_message_ts.timeIntervalSince1970 * 1_000).rounded()),
+            archived: chat.archived,
+            unread: chat.unread,
+            preview: preview
+        )
+    }
+
+    var whatsAppChat: WhatsAppChat {
+        WhatsAppChat(
+            jid: jid,
+            name: name.isEmpty ? title : name,
+            kind: kind,
+            last_message_ts: Date(timeIntervalSince1970: Double(lastMessageMS) / 1_000),
+            archived: archived,
+            unread: unread
+        )
+    }
+}
+
+extension MessagingRelayMessage {
+    init(_ row: WhatsAppText) {
+        self.init(
+            chatJID: row.ChatJID,
+            msgID: row.MsgID,
+            senderName: row.SenderName,
+            senderJID: row.SenderJID,
+            timestampMS: row.Timestamp.map { Int64(($0.timeIntervalSince1970 * 1_000).rounded()) },
+            chatName: row.ChatName,
+            quotedMsgID: row.quoted_msg_id,
+            quotedSenderJID: row.quoted_sender_jid,
+            mediaCaption: row.MediaCaption,
+            filename: row.Filename,
+            reactionToID: row.ReactionToID,
+            reactionEmoji: row.ReactionEmoji,
+            fromMe: row.FromMe,
+            displayText: row.DisplayText,
+            text: row.Text,
+            mediaType: row.MediaType,
+            revoked: row.Revoked,
+            deletedForMe: row.DeletedForMe,
+            location: row.BananaLocation.map {
+                MessagingRelayLocation(latitude: $0.latitude, longitude: $0.longitude, name: $0.name, address: $0.address, live: $0.live)
+            },
+            pollTarget: row.BananaPollTarget,
+            poll: row.BananaPoll.map {
+                MessagingRelayPoll(question: $0.question, options: $0.options, limit: $0.limit, ballots: $0.ballots, incomplete: $0.incomplete)
+            },
+            archiveNotice: row.BananaArchiveNotice,
+            payloadKind: row.PayloadKind,
+            buttons: row.Buttons?.map { MessagingRelayButton(type: $0.type, displayText: $0.display_text, id: $0.id) },
+            readBy: row.ReadBy,
+            deliveredTo: row.DeliveredTo,
+            edited: row.Edited,
+            isForwarded: row.IsForwarded,
+            mentions: row.mentions?.map { MessagingRelayMention(location: $0.range.location, length: $0.range.length, jid: $0.jid, name: $0.name) }
+        )
+    }
+
+    func whatsAppText(localMediaPath: String? = nil) -> WhatsAppText {
+        WhatsAppText(
+            ChatJID: chatJID,
+            MsgID: msgID,
+            SenderName: senderName,
+            SenderJID: senderJID,
+            Timestamp: timestampMS.map { Date(timeIntervalSince1970: Double($0) / 1_000) },
+            ChatName: chatName,
+            quoted_msg_id: quotedMsgID,
+            quoted_sender_jid: quotedSenderJID,
+            MediaCaption: mediaCaption,
+            Filename: filename,
+            ReactionToID: reactionToID,
+            ReactionEmoji: reactionEmoji,
+            FromMe: fromMe,
+            DisplayText: displayText,
+            Text: text,
+            MediaType: mediaType,
+            Revoked: revoked,
+            DeletedForMe: deletedForMe,
+            BananaLocation: location.map {
+                WhatsAppText.Location(latitude: $0.latitude, longitude: $0.longitude, name: $0.name, address: $0.address, live: $0.live)
+            },
+            BananaPollTarget: pollTarget,
+            BananaPoll: poll.map {
+                WhatsAppPoll(question: $0.question, options: $0.options, limit: $0.limit, ballots: $0.ballots, incomplete: $0.incomplete)
+            },
+            BananaArchiveNotice: archiveNotice,
+            PayloadKind: payloadKind,
+            BananaMediaFile: localMediaPath,
+            Buttons: buttons?.map { WhatsAppText.ButtonChoice(type: $0.type, display_text: $0.displayText, id: $0.id) },
+            ReadBy: readBy,
+            DeliveredTo: deliveredTo,
+            Edited: edited,
+            IsForwarded: isForwarded,
+            mentions: mentions?.map { WhatsAppMention(range: NSRange(location: $0.location, length: $0.length), jid: $0.jid, name: $0.name) }
+        )
+    }
+}
+#endif

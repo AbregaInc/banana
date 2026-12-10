@@ -49,9 +49,11 @@ final class AppSettings: ObservableObject {
     @Published var mealPhotoScanSince: Date? { didSet { save(); Self.mealPhotoScanChanged() } }
     @Published var mealPhotoAskEnabled: Bool { didSet { save(); Self.mealPhotoScanChanged() } }
     @Published var mailNotificationsEnabled: Bool { didSet { save(); Self.mailNotificationsChanged() } }
+    @Published var whatsAppCloudSyncEnabled: Bool { didSet { save(); Self.whatsAppCloudSyncChanged() } }
 
     static let mealPhotoScanDidChange = Notification.Name("AppSettings.mealPhotoScanDidChange")
     static let mailNotificationsDidChange = Notification.Name("AppSettings.mailNotificationsDidChange")
+    static let whatsAppCloudSyncDidChange = Notification.Name("AppSettings.whatsAppCloudSyncDidChange")
 
     private(set) static weak var live: AppSettings?
 
@@ -81,6 +83,7 @@ final class AppSettings: ObservableObject {
         var mealPhotoScanSince: Date?
         var mealPhotoAskEnabled: Bool?
         var mailNotificationsEnabled: Bool?
+        var whatsAppCloudSyncEnabled: Bool?
     }
 
     init() {
@@ -103,6 +106,7 @@ final class AppSettings: ObservableObject {
         mealPhotoScanSince = snapshot?.mealPhotoScanSince
         mealPhotoAskEnabled = snapshot?.mealPhotoAskEnabled ?? true
         mailNotificationsEnabled = snapshot?.mailNotificationsEnabled ?? true
+        whatsAppCloudSyncEnabled = snapshot?.whatsAppCloudSyncEnabled ?? true
 
         LegacyKVS.observeExternalChanges(tier: .personal) { [weak self] in self?.applyFromCloud() }
         Task { @MainActor [weak self] in
@@ -153,6 +157,18 @@ final class AppSettings: ObservableObject {
         NotificationCenter.default.post(name: mailNotificationsDidChange, object: nil)
     }
 
+    static var currentWhatsAppCloudSyncEnabled: Bool {
+        if let live { return live.whatsAppCloudSyncEnabled }
+        let cloud = LegacyKVS.shared.data(forKey: storageKey)
+            .flatMap { try? JSONDecoder().decode(Snapshot.self, from: $0) }
+        let local = load(key: storageKey)
+        return cloud?.whatsAppCloudSyncEnabled ?? local?.whatsAppCloudSyncEnabled ?? true
+    }
+
+    private static func whatsAppCloudSyncChanged() {
+        NotificationCenter.default.post(name: whatsAppCloudSyncDidChange, object: nil)
+    }
+
     private func save() {
         guard !applyingRemote else { return }
         let snapshot = Snapshot(distanceUnit: distanceUnit, poolLength: poolLength,
@@ -166,7 +182,8 @@ final class AppSettings: ObservableObject {
                                 mealPhotoScanEnabled: mealPhotoScanEnabled,
                                 mealPhotoScanSince: mealPhotoScanSince,
                                 mealPhotoAskEnabled: mealPhotoAskEnabled,
-                                mailNotificationsEnabled: mailNotificationsEnabled)
+                                mailNotificationsEnabled: mailNotificationsEnabled,
+                                whatsAppCloudSyncEnabled: whatsAppCloudSyncEnabled)
         if let data = try? JSONEncoder().encode(snapshot) {
             UserDefaults.standard.set(data, forKey: key)
             cloud.set(data, forKey: key)
@@ -196,6 +213,7 @@ final class AppSettings: ObservableObject {
         if let v = snap.mealPhotoScanEnabled, v != mealPhotoScanEnabled { mealPhotoScanEnabled = v; changed = true }
         if let v = snap.mealPhotoAskEnabled, v != mealPhotoAskEnabled { mealPhotoAskEnabled = v; changed = true }
         if let v = snap.mailNotificationsEnabled, v != mailNotificationsEnabled { mailNotificationsEnabled = v; changed = true }
+        if let v = snap.whatsAppCloudSyncEnabled, v != whatsAppCloudSyncEnabled { whatsAppCloudSyncEnabled = v; changed = true }
         applyingRemote = false
         guard changed else { return }
         UserDefaults.standard.set(data, forKey: key)
@@ -214,7 +232,8 @@ final class AppSettings: ObservableObject {
                  autoSleepAfterHour: autoSleepAfterHour, macMorningBriefing: macMorningBriefing,
                  mealPhotoScanEnabled: mealPhotoScanEnabled,
                  mealPhotoScanSince: mealPhotoScanSince, mealPhotoAskEnabled: mealPhotoAskEnabled,
-                 mailNotificationsEnabled: mailNotificationsEnabled)
+                 mailNotificationsEnabled: mailNotificationsEnabled,
+                 whatsAppCloudSyncEnabled: whatsAppCloudSyncEnabled)
     }
 
     static var syncDefault: Snapshot {
@@ -223,7 +242,8 @@ final class AppSettings: ObservableObject {
                  mapsProvider: nil, sleepTimerMinutes: 45, autoSleepTimer: true, autoSleepAfterHour: 21,
                  macMorningBriefing: true, mealPhotoScanEnabled: false,
                  mealPhotoScanSince: nil, mealPhotoAskEnabled: true,
-                 mailNotificationsEnabled: true)
+                 mailNotificationsEnabled: true,
+                 whatsAppCloudSyncEnabled: true)
     }
 
     func resetForAccountChange() {
@@ -244,6 +264,7 @@ final class AppSettings: ObservableObject {
         mealPhotoScanEnabled = fresh.mealPhotoScanEnabled ?? false
         mealPhotoAskEnabled = fresh.mealPhotoAskEnabled ?? true
         mailNotificationsEnabled = fresh.mailNotificationsEnabled ?? true
+        whatsAppCloudSyncEnabled = fresh.whatsAppCloudSyncEnabled ?? true
         applyingRemote = false
         UserDefaults.standard.removeObject(forKey: key)
         onChange?()
@@ -274,6 +295,7 @@ final class AppSettings: ObservableObject {
         take(snap.mealPhotoScanEnabled, &mealPhotoScanEnabled)
         take(snap.mealPhotoAskEnabled, &mealPhotoAskEnabled)
         take(snap.mailNotificationsEnabled, &mailNotificationsEnabled)
+        take(snap.whatsAppCloudSyncEnabled, &whatsAppCloudSyncEnabled)
         applyingRemote = false
         guard changed else { return }
         save()

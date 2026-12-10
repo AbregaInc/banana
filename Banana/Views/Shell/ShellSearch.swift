@@ -65,7 +65,12 @@ final class ShellSearch: ObservableObject {
     private func searchWhatsApp(_ query: String, more: Bool = false) async {
         #if os(iOS)
         let account = MobileWhatsApp.shared
-        guard ModuleStore.shared.includes(.email), (try? await account.refreshStatus()) != nil, let owner = account.status.linked_jid, !owner.isEmpty else { return }
+        guard ModuleStore.shared.includes(.email) else { return }
+        account.startHubSync()
+        if account.ownerAccount == nil {
+            _ = try? await account.refreshStatus()
+        }
+        guard let owner = account.ownerAccount, !owner.isEmpty else { return }
         #else
         let account = MacWhatsAppAccount.shared
         guard ModuleStore.shared.includes(.email), let owner = account.accountID else { return }
@@ -76,17 +81,24 @@ final class ShellSearch: ObservableObject {
         whatsAppRequest = request
         if more { groups.more.remove(.whatsApp) }
         do {
+            let rows: [WhatsAppText]
+            let nextCursor: String?
             #if os(iOS)
-            let data = try await account.search(query, limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup, cursor: cursor)
-            guard account.status.linked_jid == owner else { return }
+            (rows, nextCursor) = try await account.searchMessages(
+                query,
+                limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup,
+                cursor: cursor
+            )
+            guard account.ownerAccount == owner else { return }
             #else
             account.resume()
             let data = try await account.read(.search(query, limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup, cursor: cursor), account: owner)
             guard account.accountID == owner else { return }
+            rows = try WhatsAppInbox.records(data)
+            nextCursor = try WhatsAppInbox.cursor(data)
             #endif
             guard !Task.isCancelled, whatsAppRequest == request, answered == query,
                   ShellSearchRules.query(text) == query else { return }
-            let rows = try WhatsAppInbox.records(data)
             let hits: [ShellSearchHit] = rows.compactMap { row in
                 guard !row.DeletedForMe, !row.Revoked, !row.isProtocolOnly, row.PayloadKind != "viewOnce",
                       row.ChatJID.hasSuffix("@g.us") || row.ChatJID.hasSuffix("@lid") || row.ChatJID.hasSuffix("@s.whatsapp.net") else { return nil }
@@ -97,7 +109,7 @@ final class ShellSearch: ObservableObject {
             }
             let seen = more ? Set(groups.whatsApp.map(\.id)) : []
             groups.whatsApp = (more ? groups.whatsApp : []) + hits.filter { !seen.contains($0.id) }
-            whatsAppCursor = try WhatsAppInbox.cursor(data)
+            whatsAppCursor = nextCursor
             if whatsAppCursor != nil { groups.more.insert(.whatsApp) }
         } catch {
             guard whatsAppRequest == request, answered == query, ShellSearchRules.query(text) == query else { return }
@@ -331,7 +343,7 @@ final class ShellSearch: ObservableObject {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         case let .whatsApp(owner, chat, message):
             #if os(iOS)
-            guard owner == MobileWhatsApp.shared.status.linked_jid else { return }
+            guard owner == MobileWhatsApp.shared.ownerAccount else { return }
             MobileWhatsApp.shared.destination = .chat(chat, message)
             #else
             let account = MacWhatsAppAccount.shared
