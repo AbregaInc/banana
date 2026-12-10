@@ -164,16 +164,18 @@ class StoreSwitchTests(unittest.TestCase):
         from PIL import Image
 
         for filename, selectors in (
-            ('index.html', '#email-feature img, #screenshots figure img, #ask-banana figure img'),
+            ('index.html', '#email-feature img, #screenshots figure img, #ask-banana figure img, #ask-banana source'),
             ('email/index.html', '.email-proof img'),
         ):
             page = BeautifulSoup((self.SITE / filename).read_text(), 'html.parser')
             images = page.select(selectors)
-            self.assertEqual(len(images), 4 if filename == 'index.html' else 2)
+            self.assertEqual(len(images), 5 if filename == 'index.html' else 2)
             for image in images:
-                with self.subTest(filename=filename, source=image['src']):
-                    self.assertTrue(image['alt'])
-                    with Image.open(self.SITE / image['src'].lstrip('/')) as asset:
+                source = image.get('src') or image['srcset']
+                with self.subTest(filename=filename, source=source):
+                    if image.name == 'img':
+                        self.assertTrue(image['alt'])
+                    with Image.open(self.SITE / source.lstrip('/')) as asset:
                         self.assertEqual(asset.format, 'WEBP')
                         self.assertEqual(asset.size, (int(image['width']), int(image['height'])))
 

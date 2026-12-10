@@ -31,6 +31,7 @@ CAPTURES = [
     ("ipad-plan", "ipad/01-plan.png", 1500),
     ("mac-plan", "mac/01-plan.png", 1320),
     ("phone-assistant", "iphone/05-assistant.png", 660),
+    ("ipad-assistant", "ipad/05-assistant.png", 1500),
     ("ipad-email", "ipad/02-email.png", 1500),
     ("mac-email-draft", "mac/03-reply.png", 1320),
     ("guides/event-details", "ipad/06-event.png", 1500),

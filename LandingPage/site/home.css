@@ -133,7 +133,9 @@ header nav a:hover,header nav a:focus-visible{text-decoration-color:currentColor
 .ask-feature{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr)}
 .ask-feature figure{text-align:center}
 .ask-art{background:#e6edf8;border-color:#ccd7ec;display:grid;place-items:center}
-.ask-art img{width:min(72%,245px);height:auto;border-radius:18px;box-shadow:0 5px 0 #635b812a}
+.ask-art picture{display:block;width:min(72%,245px)}
+.ask-art img{display:block;width:100%;height:auto;border-radius:18px;box-shadow:0 5px 0 #635b812a}
+@media(min-width:1024px){.ask-art picture{width:100%}.ask-art img{border-radius:7px}}
 .ask-prompts{list-style:none;padding:0;margin:17px 0 0}
 .ask-prompts li{max-width:44ch;padding:8px 0;border-top:1px solid var(--line);font-size:13px}
 .booking-feature{grid-template-columns:minmax(0,.8fr) minmax(0,1.4fr)}
@@ -181,7 +183,7 @@ button:focus-visible{outline:3px solid #7460ac;outline-offset:3px}
   .feature{grid-template-columns:minmax(0,1fr);padding-block:31px}
   .plan-feature figure,.plan-feature .feature-copy{grid-area:auto}
   .feature-copy>p:not(.feature-label){margin-top:10px}
-  .ask-art img{width:min(72%,215px)}
+  .ask-art picture{width:min(72%,215px)}
   .booking-story{grid-template-columns:minmax(0,1fr)}
 }
 #status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

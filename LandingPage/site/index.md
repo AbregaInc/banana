@@ -81,16 +81,13 @@ Assistant
 
 ## Ask Banana
 
-Use local AI to see what’s on your calendar, find time across accounts, or prepare a reminder. [How local AI works](https://bananatheapp.com/local-ai/index.md).
+Open a conversation with the Banana button. Use local AI to check your schedule, find time across calendars, or prepare a reminder. [How local AI works](https://bananatheapp.com/local-ai/index.md).
 
 - “What’s on my schedule today?”
 - “Find an open half hour tomorrow.”
 - “Remind me to send the deck on Friday.”
 
-![Banana’s Assistant showing tomorrow’s schedule and answering when there’s time available](https://bananatheapp.com/assets/img/phone-assistant.webp)
-
-
-Ask or add on iPhone
+![A conversation with Banana showing tomorrow’s schedule and available times](https://bananatheapp.com/assets/img/phone-assistant.webp)
 
 Booking
 
