@@ -159,6 +159,24 @@ class StoreSwitchTests(unittest.TestCase):
         text = home.main.get_text(' ', strip=True).lower()
         self.assertNotRegex(text, r'\b(?:workouts|sleep|food|notes|podcasts)\b')
 
+    def test_launch_screenshots_use_the_served_images_at_their_native_ratio(self):
+        from bs4 import BeautifulSoup
+        from PIL import Image
+
+        for filename, selectors in (
+            ('index.html', '#email-feature img, #screenshots figure img, #ask-banana figure img'),
+            ('email/index.html', '.email-proof img'),
+        ):
+            page = BeautifulSoup((self.SITE / filename).read_text(), 'html.parser')
+            images = page.select(selectors)
+            self.assertEqual(len(images), 4 if filename == 'index.html' else 2)
+            for image in images:
+                with self.subTest(filename=filename, source=image['src']):
+                    self.assertTrue(image['alt'])
+                    with Image.open(self.SITE / image['src'].lstrip('/')) as asset:
+                        self.assertEqual(asset.format, 'WEBP')
+                        self.assertEqual(asset.size, (int(image['width']), int(image['height'])))
+
     def test_comparison_hub_groups_email_and_calendar(self):
         from bs4 import BeautifulSoup
 

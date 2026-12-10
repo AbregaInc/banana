@@ -12,13 +12,7 @@ iPhone · iPad · Mac
 
 Banana checks open time on your calendars when it needs to draft a scheduling reply. You can edit the draft before you send it.
 
-**Design review**
-
-Noor Haddad · Can we move the review to 2 PM?
-
-**Drafted by Banana**
-
-2 PM works. See you then!
+[![Banana on Mac with a reply draft open beneath the original calendar invitation.](https://bananatheapp.com/assets/img/mac-email-draft.webp)](https://bananatheapp.com/assets/img/mac-email-draft.webp)
 
 ## Keep the inbox moving
 
@@ -34,11 +28,15 @@ Turn on **Prepare reply drafts overnight** for a connected account. While Banana
 
 [How local AI works](https://bananatheapp.com/local-ai/index.md) · [Email setup](https://bananatheapp.com/support#email)
 
-## Answer the part only you know.
+## Your inbox alongside your calendars.
+
+Open your inbox, find the conversation you need, then switch to your plan to check your availability.
+
+[![Banana’s iPad inbox with Calendar and Email accessible from the same sidebar.](https://bananatheapp.com/assets/img/ipad-email.webp)](https://bananatheapp.com/assets/img/ipad-email.webp)
+
+## Answer the part only you know
 
 If Banana needs a decision, it can ask a specific question before it drafts. Pick an option or give it the missing detail, then review the reply.
-
-![Banana asks which day works, whether to cancel a pickup, and which address to use.](https://bananatheapp.com/assets/blog/building-my-own-agent-harness/ask-owner-iphone.png)
 
 ## Make plans from an email
 

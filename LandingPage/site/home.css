@@ -124,19 +124,7 @@ header nav a:hover,header nav a:focus-visible{text-decoration-color:currentColor
 .feature figure{margin:0}
 .feature figcaption{margin-top:9px;color:var(--dim);font-size:11px}
 .feature-art{min-width:0;padding:clamp(15px,3vw,32px);border:1px solid #d8cce1;border-radius:9px;background:#eee3f4}
-.inbox-window{min-width:0;border:1px solid #d9cadd;border-radius:7px;background:#fffcf6;box-shadow:0 4px 0 #866a9524}
-.inbox-window .bar{--bar:#f6d6dc;font-size:12px;font-weight:700}
-.inbox-list{list-style:none;padding:0;margin:0}
-.inbox-list li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:11px 13px;border-top:1px solid #eadddf}
-.inbox-list li:first-child{border:0;background:#fff6dc}
-.inbox-list .avatar{width:27px;height:27px}
-.inbox-list li:nth-child(2) .avatar{background:#ddedf6}
-.inbox-list li:nth-child(3) .avatar{background:#d6efe4}
-.inbox-list p{font-size:11px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.inbox-list strong{font-size:12px}
-.inbox-list small{color:var(--dim);font-size:10px}
-.inbox-list .draft-mark{border:1px solid #e7c36c;background:#fff1c5;color:#594728;border-radius:3px;padding:3px 6px;text-align:center}
-.inbox-list .snooze-mark{color:#525376;text-align:right}
+.email-art img{display:block;width:100%;height:auto;border:1px solid #d9cadd;border-radius:7px;box-shadow:0 4px 0 #866a9524}
 .plan-feature{grid-template-columns:minmax(0,1.5fr) minmax(0,.85fr)}
 .plan-feature figure{grid-area:1/1}
 .plan-feature .feature-copy{grid-area:1/2}
@@ -195,7 +183,6 @@ button:focus-visible{outline:3px solid #7460ac;outline-offset:3px}
   .feature-copy>p:not(.feature-label){margin-top:10px}
   .ask-art img{width:min(72%,215px)}
   .booking-story{grid-template-columns:minmax(0,1fr)}
-  .inbox-list li{padding-inline:8px;gap:7px}
 }
 #status{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .playback-bar{justify-content:flex-end}

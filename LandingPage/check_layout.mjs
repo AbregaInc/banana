@@ -57,7 +57,7 @@ try{
  }
  const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:375,height:900}});
  const page=await context.newPage();await page.goto(base+'/blog/optimizing-calendar-rendering-with-ai/');
- results.push({case:'blog-no-javascript',passed:await page.getByRole('heading',{level:1,name:'15 ms to 2.3 ms: an AI-driven hill climb on our calendar renderer'}).isVisible()});
+ results.push({case:'blog-no-javascript',passed:await page.getByRole('heading',{level:1,name:'From 15 ms to 2.3 ms in our calendar renderer'}).isVisible()});
  await page.goto(base);
  results.push({case:'homepage-no-javascript',passed:
   await page.getByText('Reply sent',{exact:true}).isVisible() &&

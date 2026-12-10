@@ -40,23 +40,7 @@ Turn on overnight drafts and Banana prepares replies for review while it runs on
 
 [Explore Email](https://bananatheapp.com/email/index.md)
 
-Inbox
-
-- **Design review**
-
-  Noor Haddad · Can we move the review to 2 PM?
-
-  Draft ready
-- **Print proofs**
-
-  Print studio · The proofs are ready to review.
-
-  Snoozed to 4 PM
-- **Train tickets**
-
-  Rail operator · Your tickets are ready.
-
-  8:42 AM
+[![Banana on Mac with a reply draft open beneath the original calendar invitation](https://bananatheapp.com/assets/img/mac-email-draft.webp)](https://bananatheapp.com/assets/img/mac-email-draft.webp)
 
 Calendar
 
@@ -103,7 +87,7 @@ Use local AI to see what’s on your calendar, find time across accounts, or pre
 - “Find an open half hour tomorrow.”
 - “Remind me to send the deck on Friday.”
 
-![Banana’s Ask or add screen showing tomorrow’s schedule and answering when there’s time available](https://bananatheapp.com/assets/img/phone-assistant.webp)
+![Banana’s Assistant showing tomorrow’s schedule and answering when there’s time available](https://bananatheapp.com/assets/img/phone-assistant.webp)
 
 
 Ask or add on iPhone

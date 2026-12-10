@@ -466,7 +466,6 @@ def capture_mac_offscreen(manifest: dict, output: Path, app: Path) -> None:
     executable = mac_executable(app)
     product = product_code(executable)
     captured_binary = binary_hash(product)
-    width, height = manifest["capture"]["mac_window"].split("x")
     with tempfile.TemporaryDirectory(prefix="banana-store-mac-") as folder:
         work = Path(folder)
         script = work / "capture.txt"
@@ -474,6 +473,7 @@ def capture_mac_offscreen(manifest: dict, output: Path, app: Path) -> None:
             scene_id = scene["id"]
             destination = work / scene_id
             settle = scene.get("settle_seconds", manifest["capture"]["settle_seconds"])
+            width, height = scene.get("window", manifest["capture"]["mac_window"]).split("x")
             script.write_text(f"size {width} {height}\nwait {settle}\nshot store\n")
             run([
                 str(executable), "--ui-audit", "--ui-preview", "--disable-icloud", "--no-space-sync", STORE_CAPTURE,

@@ -20,7 +20,7 @@ fonts and images. No runtime framework. Blog posts are generated from Markdown; 
 ## Change it and publish it
 
 ```sh
-python3 LandingPage/build_site.py      # only after new screenshots (tools/app-store/generate.py)
+python3 LandingPage/build_site.py      # after tools/app-store/generate.py --flavour email-launch
 python3 LandingPage/check_site.py      # must pass
 LandingPage/publish.sh                # builds/checks content, then deploys (Wrangler login required)
 ```
@@ -39,12 +39,11 @@ iPhone and iPad TestFlight beta. Set it to the address App Store Connect gives t
 (`https://apps.apple.com/app/…/id…`), run `uv run --locked LandingPage/build_content.py` and
 `check_site.py`: the App Store becomes the first button in the header, hero and footer, structured
 data and Support and About follow, and the Mac download and the beta stay. `store_links.py` holds
-the copy for both states. Before switching, replace the iPhone, iPad and Mac screenshots with
-captures of the calendar-only App Store build.
+the copy for both states.
 
-The homepage's Calendar screenshots come from `assets/screenshots/calendar-only/*/raw/`
-(listed in `build_site.py`'s `CAPTURES`). The Assistant capture comes from `docs/readme/assets/`.
-Run `python3 LandingPage/build_site.py captures` after updating their sources.
+The Calendar, Email, and Assistant images use the native captures in
+`AppStore/Generated/email-launch/raw/`. Run `python3 LandingPage/build_site.py captures`
+after updating the listing captures.
 
 ## Lines that will go out of date
 
