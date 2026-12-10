@@ -193,10 +193,15 @@ struct BananaApp: App {
         #if DEBUG && os(macOS)
         if ProcessInfo.processInfo.arguments.contains("--ui-audit") {
             MainActor.assumeIsolated {
-                injectMacVisualAuditSamples()
-                OccurrenceStore.shared.injectSampleForPreview(
-                    meetings: smart.todayMeetings,
-                    lateCueHour: 20)
+                if SmartScheduleStore.isStoreCapture && MailKeyDriver.requested {
+                    smart.calendarAuthorized = true
+                    injectInstalledMacVisualAuditSamples()
+                } else {
+                    injectMacVisualAuditSamples()
+                    OccurrenceStore.shared.injectSampleForPreview(
+                        meetings: smart.todayMeetings,
+                        lateCueHour: 20)
+                }
             }
         }
         #endif

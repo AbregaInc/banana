@@ -102,6 +102,12 @@ enum MailFixtureConversations {
 
     nonisolated static func threads() -> [Sample] {
         var all: [Sample] = []
+        if ProcessInfo.processInfo.arguments.contains("--store-capture") {
+            all.append(Sample(key: "review-time", subject: "Can we move the design review?", messages: [
+                Message(from: jane, hour: 9, minute: 26, unread: true,
+                        body: ["Could we move our design review to 2 PM? I have a client call at 1."])
+            ]))
+        }
         all += today()
         all += yesterday()
         all += thisWeek()

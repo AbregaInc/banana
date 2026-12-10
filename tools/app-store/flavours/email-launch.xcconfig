@@ -1,0 +1,6 @@
+BANANA_MODULES[sdk=iphonesimulator*] = BANANA_MODULE_EMAIL
+BANANA_LOCAL_EMAIL[sdk=iphonesimulator*] = YES
+BANANA_LOCAL_AI[sdk=iphonesimulator*] = YES
+BANANA_MODULES[sdk=macosx*] = BANANA_MODULE_EMAIL
+BANANA_LOCAL_EMAIL[sdk=macosx*] = YES
+BANANA_LOCAL_AI[sdk=macosx*] = YES

@@ -25,6 +25,9 @@ struct MailAIPicture: Equatable {
         case "ai-picker": return .init(run: .init(outcome: .questions(picker), model: "sample", thinking: .off, tools: tools))
         case "ai-note": return .init(run: .init(outcome: .note("They already paid the invoice on Monday."), model: "sample", thinking: .off))
         case "ai-noreply": return .init(run: .init(outcome: .noReply("A shipping notice; nothing to answer."), model: "sample", thinking: .off))
+        case "ai-scheduling-draft":
+            return .init(run: .init(outcome: .draft("2 PM works for me, Jane. See you at the design review!"),
+                                    model: "sample", thinking: .off, tools: tools))
         case "ai-draft", "ai-draft-down":
             return .init(run: .init(outcome: .draft("Yes, please cancel Friday too. Thursday after lunch works for the swap."),
                                     model: "sample", thinking: .off, tools: tools), noting: state == "ai-draft-down")
