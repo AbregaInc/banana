@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 26 November 2026.
+Last updated 6 December 2026.
 
 Banana is made by Abrega, Inc. (“we”). This policy says what the app and this website do with information, in plain words. We are responsible for the information described here; write to [support@abrega.com](mailto:support@abrega.com) about any of it.
 
@@ -85,17 +85,19 @@ When Banana crashes, freezes, or uses too much battery or storage, your device's
 
 ## Problem reports
 
-When Banana stalls, uses too much battery or memory, or crashes, and Share usage is on, the app sends us a report: the device model, system and app version, the page in front, the readings that triggered it and the last lines of the app's log with names, titles, addresses and typed words removed. When you use Report a Problem, it sends what you write, the same log, and a screenshot unless you untick it. A report about an assistant answer can include that conversation; in the separate Beta app, a report from the mail reader can include that email. Reports carry no account or device id and no IP address, and we delete them after 90 days.
+When Banana stalls, uses too much battery or memory, or crashes, and Share usage is on, the app sends us a report: the device model, system and app version, the page in front, the readings that triggered it and the last lines of the app's log with names, titles, addresses and typed words removed. When you use Report a Problem, it sends what you write, the same log, and a screenshot unless you untick it. A report about an assistant answer can include that conversation; a report from the mail reader can include that email. Reports carry no account or device id and no IP address, and we delete them after 90 days.
 
-## Email in the separate Banana Beta app
+## Email
 
-Email is unavailable in the main Banana app and its public TestFlight build. When you connect Google in the separate Banana Beta app, Google’s screen asks in one go for your calendar, for permission to read, change and send your Gmail, and for your contacts’ addresses and photos; you can untick any of them. Email works only on Google accounts we have enabled for testing; for other accounts our server keeps no Gmail permission and no mail.
+When you connect Google, its permission screen can ask for access to your calendar, to read, change and send your Gmail, and to use your contacts’ addresses and photos. You can leave individual permissions unchecked. Email requires Gmail permission.
 
 - **What our server keeps.** Google’s permission, the same one your calendar uses, stored encrypted with the key kept apart from the data. A copy of your mailbox, so each message is downloaded from Google once and all your devices get it from our server: for each message its id, conversation, labels and date, and its content (headers, body, and the attachments a device opened), each message encrypted on its own. Content no device has opened for 90 days is dropped and fetched again when needed. A message deleted in Gmail goes from our copy too.
 - **Staying current.** Gmail tells our server when your mailbox changes; the server reads what changed and passes it on to your devices.
 - **What you do goes to Gmail.** Marking read, starring, labels, Done (archive), spam, Trash and restoring from it, and snooze, which is a label Banana adds and takes off again when the conversation comes back to your inbox. Banana never permanently deletes mail. Replies and new messages are saved as drafts in your Gmail and sent through Gmail when you send them; discarding one deletes that draft.
 - **On your devices.** Each device keeps a copy of the mail it shows, for reading and searching offline, until you delete Banana there.
 - **Not shared.** Your mail is not part of guest sharing.
+
+**Overnight drafts.** If you turn this on, Banana uses a model on your Mac to prepare replies, using the email conversation and calendar availability when needed. The suggestions stay in Banana until you edit or send them.
 
 **Sender pictures.** To show a picture beside a sender, our server, never your device, looks one up by a fingerprint (hash) of the sender’s address or by the sender’s domain: the brand logo the domain publishes (BIMI), Gravatar, the site’s own icon for automated mail, and, if you allowed contacts with email, the photos in your Google contacts. Your devices ask our server only. A photo you set on one of your contacts is kept for you alone; public pictures (brand logos, Gravatar, site icons, a person’s own Google profile photo) are kept once and shown to every Banana user who gets mail from that sender. Contacts are read only to find photos: we ask Google for their addresses and photos and nothing else, keep a fingerprint of each address and its photo’s link, refresh them daily, and delete them when you disconnect the Google account or delete your Banana account.
 
@@ -105,7 +107,7 @@ Email is unavailable in the main Banana app and its public TestFlight build. Whe
 
 Banana's use and transfer of information received from Google APIs adheres to the [Google API Services User Data Policy](https://developers.google.com/terms/api-services-user-data-policy), including the Limited Use requirements.
 
-- **What Banana reads:** your list of calendars and their events; in the separate Beta app, with Email turned on, your Gmail messages, labels and drafts; with Email, if you allow it, your Google contacts’ addresses and photos, only to show sender pictures.
+- **What Banana reads:** your list of calendars and their events; with Email turned on, your Gmail messages, labels and drafts; with Email, if you allow it, your Google contacts’ addresses and photos, only to show sender pictures.
 - **What Banana writes:** events you create or change in Banana, and, unless you turn it off, “Busy” blocks that copy the time (not the title or details) of a plan on one of your calendars to your other calendars; with Email, the mailbox changes, drafts and messages you make or send in Banana.
 - **Where it is kept:** events are kept on your device to show your day. Our server retains what “Your Banana account” lists and the guest addresses you chose (“What Banana keeps for you”). It also fetches details for web-calendar and approved guest requests without retaining that event history. With Email, it keeps the copy of your mailbox described above.
 - **What it is used for:** showing and planning your day in the app, telling your devices when a calendar changed, and sending you alerts for your events; with Email, showing, organising, writing and sending your email. Event titles may be read by Apple Intelligence as described above, only to help you. Guest access is limited to the calendars and detail level you approve.

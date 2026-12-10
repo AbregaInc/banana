@@ -205,7 +205,9 @@ def read_post(path: Path, today: date, include_unpublished: bool = False, sectio
         raise ValueError(f"{path}: title supplies h1; use ## for headings")
     if any(t.type == "inline" and any(c.type == "image" for c in (t.children or [])) for t in tokens):
         raise ValueError(f"{path}: images need sized template support; use text links until added")
-    data.update(slug=path.stem, body=MD.render(parts[2], {"slug": path.stem, "comparison": data["category"] == "Calendar comparison"}), url=ORIGIN + f"/{section}/{path.stem}/")
+    if section == "compare" and data["category"] not in {"Calendar comparison", "Email comparison"}:
+        raise ValueError(f"{path}: comparison category must be Calendar comparison or Email comparison")
+    data.update(slug=path.stem, body=MD.render(parts[2], {"slug": path.stem, "comparison": section == "compare"}), url=ORIGIN + f"/{section}/{path.stem}/")
     return data
 
 
@@ -215,14 +217,24 @@ def schema_text(value: dict) -> str:
 
 DEFAULT_IMAGE = ("/assets/img/social.png", "Banana brings work, personal and studio calendars together into one daily plan.")
 
+EMAIL_IMAGE = ("/assets/img/social-email-calendar.png", "A reply in Banana beside a calendar showing the moved meeting and private Busy blocks.")
+CALENDAR_PROOF = """<section class="versus-proof"><div><h2>A day in Banana</h2>
+<p>Plan across Google calendars with travel time and Apple Reminders. Read and reply to email in the same Banana app.</p>
+<p><a href="/guides/how-busy-blocks-work/">How private Busy blocks work</a> · <a href="/email/">Explore Banana Email</a></p></div>
+<a href="/assets/img/ipad-plan.webp"><img src="/assets/img/ipad-plan.webp" width="1500" height="1125" loading="lazy" alt="Banana’s iPad week view with appointments, travel time, reminders, and routines."></a></section>"""
+LOCAL_AI_PROOF = """<section class="prose"><h2>Local AI in Banana</h2><p>Banana runs models on a supported device or paired Mac. Ask about your schedule or prepare a reminder. On Mac, the local model can also prepare email replies for review.</p><p><a href="/local-ai/">How local AI works in Banana</a></p></section>"""
 
-def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE) -> str:
+
+def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False) -> str:
+    header_action = '<a class="button" href="/download/mac">Download for Mac</a>'
+    if path.startswith("/compare/") and not email_download:
+        header_action = '<a class="button" href="https://app.bananatheapp.com/">Open web app</a>'
     return Template((HERE / "templates/editorial.html").read_text()).substitute(
         style_version=hashlib.sha256((HERE / "site/editorial.css").read_bytes()).hexdigest()[:12],
         title=escape(title), description=escape(description), url=ORIGIN + path,
         og_image=ORIGIN + image[0], og_image_alt=escape(image[1]),
         body=body, schema=schema_text(schema), og_type="article" if article else "website",
-        header_action=('<a class="button" href="https://app.bananatheapp.com/">Open web app</a>' if path.startswith("/compare/") else '<a class="button" href="/download/mac">Download for Mac</a>'),
+        header_action=header_action,
         blog_current='aria-current="page"' if path == "/blog/" else "",
         about_current='aria-current="page"' if path == "/about" else "", extra_head=extra_head)
 
@@ -253,9 +265,10 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             generated.append(path)
     rows = []
     guide_rows = []
-    comparison_rows = []
+    comparison_rows = {"Calendar comparison": [], "Email comparison": []}
     for post in articles:
         is_guide = post in guides
+        is_email = post in comparisons and post["category"] == "Email comparison"
         section, section_label = ("guides", "Guides") if is_guide else ("blog", "Blog")
         if post in comparisons:
             section, section_label = "compare", "Comparisons"
@@ -264,7 +277,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
         label = post["published"].strftime("%B %d, %Y").replace(" 0", " ")
         path = f'/{section}/{post["slug"]}/'
         if section == "compare":
-            comparison_rows.append(f'<li><a href="{path}">{title}</a><p>{escape(post["question"])}</p></li>')
+            comparison_rows[post["category"]].append(f'<li><a href="{path}">{title}</a><p>{escape(post["question"])}</p></li>')
         else:
             (guide_rows if is_guide else rows).append(f'<article class="post-row"><div class="meta"><time datetime="{pub}">{label}</time><br>{escape(post["category"])}</div><div><h2><a href="{path}">{title}</a></h2><p>{desc}</p><a class="read" href="{path}">Read the {"guide" if is_guide else "post"} <span aria-hidden="true">→</span></a></div></article>')
         byline = post["byline"]
@@ -289,23 +302,42 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
                     f'<div class="prose reader-body">{rest}</div></article>')
         if section == "compare":
             template = Template((HERE / "templates/comparison.html").read_text())
-            body = template.substitute(get_url=escape(store or "/calendar/"), summary=escape(post["summary"]), competitor=escape(post["competitor"]),
-                                       question=escape(post["question"]), banana_fit=escape(post["banana_fit"]),
-                                       competitor_fit=escape(post["competitor_fit"]), details=post["body"])
-        graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, byline, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": byline["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + post.get("image", DEFAULT_IMAGE[0]), "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
+            body = template.substitute(
+                get_url=escape("/email/" if is_email else store or "/calendar/"),
+                get_label="Explore Banana Email" if is_email else "Get Banana",
+                summary=escape(post["summary"]), competitor=escape(post["competitor"]),
+                question=escape(post["question"]), banana_fit=escape(post["banana_fit"]),
+                competitor_fit=escape(post["competitor_fit"]), details=post["body"],
+                proof=LOCAL_AI_PROOF if is_email else CALENDAR_PROOF + LOCAL_AI_PROOF,
+            )
+        image = EMAIL_IMAGE if is_email else DEFAULT_IMAGE
+        if "image" in post:
+            image = (post["image"], post["image_alt"])
+        graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, byline, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": byline["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + image[0], "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
         extra = f'<meta property="article:published_time" content="{pub}">\n<meta property="article:modified_time" content="{updated}">'
-        image = (post["image"], post["image_alt"]) if "image" in post else DEFAULT_IMAGE
-        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image))
+        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image, email_download=is_email))
     body = '<header class="intro"><p class="eyebrow">The Banana blog</p><h1 class="index-title">Building Banana.</h1><p>Engineering notes on the calendar, the app, and the tests behind them. What we built, what we measured, and what still needs work.</p><a href="/blog/feed.xml">Follow along with RSS →</a></header><section class="posts" aria-label="Latest posts">' + ("".join(rows) or '<p>No posts yet. Check back soon.</p>') + '</section>'
     write("blog/index.html", render("Banana blog · Engineering and product development", "Engineering notes from the Banana team on calendar rendering, performance testing, and building a native daily planning app.", "/blog/", body, {"@context": "https://schema.org", "@type": "Blog", "@id": ORIGIN + "/blog/#blog", "url": ORIGIN + "/blog/", "name": "Banana blog", "publisher": PUBLISHER, "blogPost": [{"@type": "BlogPosting", "url": p["url"], "headline": p["title"]} for p in posts]}))
     guide_index = '<header class="intro"><h1>Calendar guides</h1></header>' + "".join(guide_rows)
     write("guides/index.html", render("Calendar guides · Banana", "Step-by-step guides to planning across Google calendars with Banana.", "/guides/", guide_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/guides/#guides", "url": ORIGIN + "/guides/"}))
-    compare_index = '<section class="compare-page"><h1>Calendar comparisons</h1><ul class="compare-list">' + "".join(comparison_rows) + '</ul></section>'
-    write("compare/index.html", render("Compare calendar apps · Banana", "Compare calendar providers, sharing controls and prices with Banana Calendar.", "/compare/", compare_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/compare/#compare", "url": ORIGIN + "/compare/"}))
+    email_rows = "".join(comparison_rows["Email comparison"])
+    calendar_rows = "".join(comparison_rows["Calendar comparison"])
+    compare_index = ('<div class="compare-page comparison-groups"><h1>Compare Banana</h1>'
+                     '<p>See how Banana compares on calendars, email, and where AI runs. <a href="/local-ai/">Local AI in Banana</a></p>'
+                     f'<section id="calendar"><h2>Calendar apps</h2><ul class="compare-list">{calendar_rows}</ul></section>'
+                     f'<section id="email"><h2>AI email apps</h2><ul class="compare-list">{email_rows}</ul></section></div>')
+    write("compare/index.html", render("Compare calendar and AI email apps · Banana", "Compare Banana with calendar and AI email apps. See how each handles availability, drafts, and where AI runs.", "/compare/", compare_index, {"@context": "https://schema.org", "@type": "CollectionPage", "@id": ORIGIN + "/compare/#compare", "url": ORIGIN + "/compare/"}))
     calendar = (HERE / "templates/calendar.html").read_text()
     calendar = calendar.replace("$download", store_links.regions(store)["hero"])
     write("calendar/index.html", render("Google Calendar planner for multiple accounts · Banana", "Plan across Google accounts with Apple Reminders, travel time and private Busy blocks on iPhone, iPad and Mac.", "/calendar/", calendar, {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + "/calendar/", "name": "Banana Calendar", "about": {"@id": ORIGIN + "/#application"}}))
-    about_body = '<header class="intro"><p class="eyebrow">About Banana</p><h1>Many calendars.<br>One you.</h1><p>Banana brings Google calendars, reminders, routines, travel time, and weather into one daily plan on iPhone, iPad, and Apple silicon Mac.</p></header><div class="prose"><h2 id="team">Made by Abrega, Inc.</h2><p>The Banana team publishes engineering notes and product documentation on this site. We explain what the app does, the permissions it needs, and the limits that matter when you use it.</p>' + store_links.about(store) + '<h2>Get in touch</h2><p>For product questions, feedback, or corrections to a guide, write to <a href="mailto:support@abrega.com">support@abrega.com</a>.</p><p><a href="/blog/">Read the blog</a> · <a href="/support">Get help</a> · <a href="/privacy">Read the Privacy Policy</a></p></div>'
+    for path, template, title, description in (
+        ("/email/", "email.html", "Email with local AI · Banana", "Read, organize, and reply in Banana. Local AI can check your calendars and prepare overnight drafts on your Mac."),
+        ("/local-ai/", "local_ai.html", "Local AI for email and calendar · Banana", "See where Banana runs its models, how Desktop Link works, and how to use local AI for Email, Calendar, and reminders."),
+    ):
+        body = (HERE / "templates" / template).read_text().replace("$comparisons", f'<ul class="compare-list">{email_rows}</ul>').replace("$download", store_links.regions(store)["hero"])
+        schema = {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + path, "name": title, "about": {"@id": ORIGIN + "/#application"}}
+        write(path.lstrip("/") + "index.html", render(title, description, path, body, schema, image=EMAIL_IMAGE, email_download=path == "/email/"))
+    about_body = '<header class="intro"><p class="eyebrow">About Banana</p><h1>About Banana</h1><p>Banana brings Google calendars, reminders, routines, and travel time into one daily plan. You can ask Banana about your day with <a href="/local-ai/">local AI</a>, share a booking link, and use <a href="/email/">Email</a> in the same app.</p></header><div class="prose"><h2 id="team">Made by Abrega, Inc.</h2><p>The Banana team publishes engineering notes and product documentation on this site. We explain what the app does, the permissions it needs, and the limits that matter when you use it.</p>' + store_links.about(store) + '<h2>Get in touch</h2><p>For product questions, feedback, or corrections to a guide, write to <a href="mailto:support@abrega.com">support@abrega.com</a>.</p><p><a href="/blog/">Read the blog</a> · <a href="/support">Get help</a> · <a href="/privacy">Read the Privacy Policy</a></p></div>'
     write("about.html", render("About Banana · Made by Abrega, Inc.", "Banana is made by Abrega, Inc. Learn about the daily planning app, the Banana team, and how to contact us.", "/about", about_body, {"@context": "https://schema.org", "@graph": [PUBLISHER, AUTHOR, {"@type": "AboutPage", "url": ORIGIN + "/about", "name": "About Banana", "about": {"@id": ORIGIN + "/#application"}}]}))
     ET.register_namespace("atom", "http://www.w3.org/2005/Atom")
     rss = ET.Element("rss", version="2.0")
@@ -322,7 +354,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
     ns = "http://www.sitemaps.org/schemas/sitemap/0.9"
     ET.register_namespace("", ns)
     sitemap = ET.Element(f"{{{ns}}}urlset")
-    for path in ["/", "/about", "/support", "/privacy", "/terms", "/blog/", "/calendar/", "/guides/", "/compare/", *[p["url"].removeprefix(ORIGIN) for p in articles]]:
+    for path in ["/", "/about", "/support", "/privacy", "/terms", "/blog/", "/calendar/", "/email/", "/local-ai/", "/guides/", "/compare/", *[p["url"].removeprefix(ORIGIN) for p in articles]]:
         item = ET.SubElement(sitemap, f"{{{ns}}}url")
         ET.SubElement(item, f"{{{ns}}}loc").text = ORIGIN + path
         matching = next((p for p in articles if ORIGIN + path == p["url"]), None)

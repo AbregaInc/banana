@@ -40,7 +40,7 @@ def _schema(url: str | None) -> str:
         {"@type": "SoftwareApplication", "@id": "https://bananatheapp.com/#application", "name": "Banana",
          "url": "https://bananatheapp.com/", "applicationCategory": "ProductivityApplication",
          "operatingSystem": "iOS 26.1+, iPadOS 26.1+, macOS 26+ (Apple silicon)",
-         "description": "A daily planner for Google calendars, reminders, routines, weather and travel time.",
+         "description": "Email, calendar planning, reminders, travel time, and local AI for iPhone, iPad, and Mac.",
          "publisher": {"@id": "https://bananatheapp.com/#organization"}, "downloadUrl": download},
     ]
     return '<script type="application/ld+json">' + json.dumps({"@context": "https://schema.org", "@graph": graph}) + "</script>"
@@ -49,8 +49,9 @@ def _schema(url: str | None) -> str:
 def regions(url: str | None) -> dict[str, str]:
     """Each marked region's HTML for the current state."""
     mac = f'<a class="btn" href="{MAC}">Download for Mac</a>'
+    beta = f'<p class="beta-link"><a href="{TESTFLIGHT}">Join TestFlight beta</a></p>'
     if url is None:
-        buttons = f'<div class="download-actions">{mac}<a class="btn secondary" href="{TESTFLIGHT}">iPhone &amp; iPad beta</a></div>'
+        buttons = f'<div class="download-actions">{mac}</div>\n    {beta}'
         return {
             "schema": _schema(None),
             "header": f'<a class="btn small" href="{MAC}">Download for Mac</a>',
@@ -59,15 +60,14 @@ def regions(url: str | None) -> dict[str, str]:
             "get": f'<h2>The beta</h2>\n    <p>Download <a href="{MAC}">Banana for Mac</a>, or join the <a href="{TESTFLIGHT}">iPhone and iPad TestFlight beta</a>. On Mac, update controls are in Settings → About → Updates. For feedback, write to us; TestFlight users can also send a screenshot through TestFlight.</p>',
         }
     direct = mac.replace("btn", "btn secondary")
-    beta = f'<a class="btn secondary" href="{TESTFLIGHT}">Join TestFlight beta</a>'
     badge = (f'<a class="app-store-badge" href="{url}">'
              f'<img src="{APP_STORE_BADGE}" alt="Download on the App Store" width="132" height="44"></a>')
     buttons = f'<div class="download-actions"><a class="btn" href="{url}">App Store</a>{direct}</div>'
     return {
         "schema": _schema(url),
         "header": f'<a class="btn small" href="{url}">App Store</a>',
-        "hero": f'<div class="download-actions">{badge}{direct}{beta}</div>\n    <p class="compatibility">iPhone · iPad · Mac</p>',
-        "end": buttons + f'\n    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Beta: <a href="{TESTFLIGHT}">TestFlight</a>. Calendar features need a Google account.</p>',
+        "hero": f'<div class="download-actions">{badge}{direct}</div>\n    {beta}\n    <p class="compatibility">iPhone · iPad · Mac</p>',
+        "end": buttons + f'\n    {beta}\n    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Calendar and Email require a Google account.</p>',
         "get": f'<h2>Getting Banana</h2>\n    <p>Get Banana on the <a href="{url}">App Store</a> for iPhone, iPad and Mac. The <a href="{MAC}">Mac download</a> and the <a href="{TESTFLIGHT}">iPhone and iPad TestFlight beta</a> are also available. In the Mac download, update controls are in Settings → About → Updates. For feedback, write to us; TestFlight users can also send a screenshot through TestFlight.</p>',
     }
 
@@ -78,7 +78,7 @@ def about(url: str | None) -> str:
         get = "Banana for Mac is available as a direct download. iPhone and iPad use the public TestFlight beta."
     else:
         get = f'Banana is on the <a href="{url}">App Store</a> for iPhone, iPad and Mac.'
-    return f"<p>{get} Calendar features require a Google account. Email and other modules are planned.</p>"
+    return f'<p>{get} Calendar and <a href="/email/">Email</a> require a Google account.</p>'
 
 
 def render(html: str, url: str | None) -> str:

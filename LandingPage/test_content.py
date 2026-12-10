@@ -128,6 +128,66 @@ class StoreSwitchTests(unittest.TestCase):
     URL = 'https://apps.apple.com/app/banana-daily-planner/id1234567890'
     SITE = Path(__file__).parent / 'site'
 
+    def test_email_uses_standard_release_downloads(self):
+        from bs4 import BeautifulSoup
+        import store_links
+
+        home = BeautifulSoup((self.SITE / 'index.html').read_text(), 'html.parser')
+        email = BeautifulSoup((self.SITE / 'email/index.html').read_text(), 'html.parser')
+        self.assertIsNotNone(home.select_one('#email-feature a[href="/email/"]'))
+        for page in (home, email):
+            links = [link['href'] for link in page.select('.intro .download-actions a')]
+            self.assertEqual(links, [store_links.app_store_url(), store_links.MAC])
+            self.assertEqual(page.select_one('.intro .download-actions + .beta-link a')['href'], store_links.TESTFLIGHT)
+            self.assertIsNone(page.select_one('a[href="/download/mac-beta"]'))
+
+    def test_launch_pages_treat_email_as_part_of_the_release(self):
+        from bs4 import BeautifulSoup
+
+        for path in [self.SITE / name for name in
+                     ('index.html', 'email/index.html', 'calendar/index.html', 'local-ai/index.html',
+                      'about.html', 'support.html', 'privacy.html')] + list(self.SITE.glob('compare/*/index.html')):
+            text = BeautifulSoup(path.read_text(), 'html.parser').get_text(' ', strip=True)
+            self.assertNotRegex(text.lower(), r'mac beta|separate beta|enabled accounts|email is unavailable')
+
+    def test_homepage_lists_production_features_plus_email(self):
+        from bs4 import BeautifulSoup
+
+        home = BeautifulSoup((self.SITE / 'index.html').read_text(), 'html.parser')
+        for feature in ('email-feature', 'calendar-feature', 'ask-banana', 'booking-feature'):
+            self.assertIsNotNone(home.select_one(f'main #{feature}'))
+        text = home.main.get_text(' ', strip=True).lower()
+        self.assertNotRegex(text, r'\b(?:workouts|sleep|food|notes|podcasts)\b')
+
+    def test_comparison_hub_groups_email_and_calendar(self):
+        from bs4 import BeautifulSoup
+
+        hub = BeautifulSoup((self.SITE / 'compare/index.html').read_text(), 'html.parser')
+        email = BeautifulSoup((self.SITE / 'email/index.html').read_text(), 'html.parser')
+        categories = {kind: [link['href'] for link in hub.select(f'#{kind} .compare-list a')]
+                      for kind in ('email', 'calendar')}
+        self.assertEqual(len(categories['email']), 5)
+        self.assertEqual(len(categories['calendar']), 10)
+        self.assertEqual(categories['email'], [link['href'] for link in email.select('.compare-list a')])
+        for href in categories['email'] + categories['calendar']:
+            page = BeautifulSoup((self.SITE / href.strip('/') / 'index.html').read_text(), 'html.parser')
+            self.assertIsNotNone(page.select_one('main a[href="/local-ai/"]'))
+            self.assertIsNotNone(page.select_one('main a[href="/email/"]'))
+            headers = [cell.get_text() for cell in page.select('tbody td:first-child')]
+            self.assertIn('Where drafting runs' if href in categories['email'] else 'Email', headers)
+
+    def test_every_indexable_page_links_to_local_ai(self):
+        from urllib.parse import urlsplit
+        from xml.etree import ElementTree
+        from bs4 import BeautifulSoup
+
+        pages = ElementTree.parse(self.SITE / 'sitemap.xml').findall('.//{*}loc')
+        for locator in pages:
+            path = urlsplit(locator.text).path
+            name = path + ('index.html' if path.endswith('/') else '.html')
+            page = BeautifulSoup((self.SITE / name.lstrip('/')).read_text(), 'html.parser')
+            self.assertIsNotNone(page.select_one('footer a[href="/local-ai/"]'), path)
+
     def test_configured_switch_matches_the_published_pages(self):
         import store_links
         url = store_links.app_store_url()

@@ -40,6 +40,8 @@ def captures() -> None:
             image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
         image.save(OUT / f"{name}.webp", "WEBP", quality=84, method=6)
         print(f"{name}.webp  {image.width}x{image.height}  {(OUT / f'{name}.webp').stat().st_size // 1024} KB")
+    assistant = Image.open(ROOT / "docs/readme/assets/phone-assistant.png").convert("RGB")
+    assistant.save(OUT / "phone-assistant.webp", "WEBP", quality=84, method=6)
 
 
 def mark() -> Image.Image:

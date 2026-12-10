@@ -9,7 +9,7 @@ question = "Where does a change of plan need to show up?"
 banana_fit = "A meeting moves across town. You want the updated event, the journey and your next reminder in the same day view."
 competitor_fit = "A launch slips a week. You want to drag its database item to a new date and see that change in your workspace."
 published = 2026-11-24
-updated = 2026-11-24
+updated = 2026-12-06
 draft = false
 +++
 | Feature | Banana Calendar | Notion Calendar |
@@ -19,5 +19,8 @@ draft = false
 | Scheduling | Send available times or a personal booking link with notice and buffers. | Built-in scheduling lets you share availability and a scheduling link. |
 | Conflicts | Private Busy blocks reserve time on other enabled Google calendars. | Automatically block busy slots across connected calendars. |
 | Editing | Create and edit Google events on iPhone, iPad and Mac. | Manage calendar events and drag Notion database items to change their dates. |
+| Email | Read, organize, and reply in Banana. Local AI can prepare overnight drafts on your Mac. | Notion Calendar handles scheduling. Notion’s separate agent features can connect to email, search an inbox, and draft replies. |
 
 Checked November 24, 2026. [Notion Calendar features and availability](https://www.notion.com/product/calendar) · [Banana Calendar features](https://apps.apple.com/us/app/banana-daily-planner/id6792318022).
+
+Email features checked December 5, 2026. [Notion Mail and Calendar connections](https://www.notion.com/help/manage-email-and-calendar-settings) · [Banana Email and eligibility](/email/).

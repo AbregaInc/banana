@@ -2,7 +2,7 @@ Engineering
 
 # Building my own agent harness was the wrong use of my time
 
-By [Boris Berenberg](https://github.com/bberenberg) · Published December 5, 2026
+By [Boris Berenberg](https://github.com/bberenberg) · Published December 5, 2026 · Updated 2026-12-06
 
 I have been working on a harness for [Banana](https://bananatheapp.com/index.md). As soon as I started doing benchmarks, it was clear that using Pi off the shelf and focusing on the tools and context management was a much better use of my time.
 
@@ -144,7 +144,7 @@ The cache and trimming results come from Banana's general assistant tests, not f
 
 ## Try it, and read the code
 
-Mail drafts through Pi Durable are in the Banana Beta for Mac. Mail stays in the Beta while Google reviews Banana's access to Gmail. Macs with 32 GB or more run Gemma 4 26B. Smaller Macs run smaller models, which these results do not cover.
+Banana prepares [Email drafts](https://bananatheapp.com/email/index.md) through Pi Durable on supported Macs. Macs with 32 GB or more run Gemma 4 26B. Smaller Macs run smaller models, which these results do not cover.
 
 The code is in [AbregaInc/banana on GitHub](https://github.com/AbregaInc/banana). The mail extension is `tools/pi-host-proof/runtime/mail-reply.ts`. Pi Durable is in [the Pi repository](https://github.com/earendil-works/pi/tree/main/packages/durable).
 

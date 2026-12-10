@@ -2,7 +2,7 @@
 
 For a client booking time with you, both apps offer a free link. Choose Banana if you also want to plan the rest of your day across Google accounts. Choose Calendly if incoming bookings need to be qualified, routed or distributed across a team.
 
-[Get Banana](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Open source](https://github.com/AbregaInc/banana)
+[Get Banana](https://apps.apple.com/us/app/banana-daily-planner/id6792318022)[Local AI](https://bananatheapp.com/local-ai/index.md)[Open source](https://github.com/AbregaInc/banana)
 
 ## Side by side
 
@@ -12,16 +12,25 @@ For a client booking time with you, both apps offer a free link. Choose Banana i
 | Personal booking | Share a booking link with your hours, meeting length, minimum notice and buffers. | Free includes a customizable booking page, one event type and one calendar connection. |
 | Availability | Connect multiple Google accounts and reserve commitments across enabled calendars with private Busy blocks. | Paid Standard supports multiple calendar connections. Teams adds lead qualification and routing. |
 | After the booking | Create and edit Google events, check travel time and see Apple Reminders on your day plan. | Paid plans offer booking workflows such as automated reminders and follow-ups. |
+| Email | Read, organize, and reply in Banana. Local AI can prepare overnight drafts on your Mac. | Calendly can send scheduling emails. Its limited-availability Gmail sync shows conversation history by contact and supports follow-up drafts. |
 
 Checked November 24, 2026. [Calendly plans and booking features](https://calendly.com/pricing) · [Banana Calendar features](https://apps.apple.com/us/app/banana-daily-planner/id6792318022).
 
+Email features checked December 5, 2026. [Calendly email and Gmail sync](https://calendly.com/help/sync-your-gmail-inbox-and-view-emails) · [Banana Email and eligibility](https://bananatheapp.com/email/index.md).
+
 ## A day in Banana
 
-See when to leave for your next meeting, what’s due in Apple Reminders and where your evening routine fits. Your Google events stay in Google Calendar.
+Plan across Google calendars with travel time and Apple Reminders. Read and reply to email in the same Banana app.
 
-[See how private Busy blocks work →](https://bananatheapp.com/guides/how-busy-blocks-work/index.md)
+[How private Busy blocks work](https://bananatheapp.com/guides/how-busy-blocks-work/index.md) · [Explore Banana Email](https://bananatheapp.com/email/index.md)
 
-[![Open the full-size Banana iPad week view with appointments, travel time, reminders and routines.](https://bananatheapp.com/assets/img/ipad-plan.webp)](https://bananatheapp.com/assets/img/ipad-plan.webp)
+[![Banana’s iPad week view with appointments, travel time, reminders, and routines.](https://bananatheapp.com/assets/img/ipad-plan.webp)](https://bananatheapp.com/assets/img/ipad-plan.webp)
+
+## Local AI in Banana
+
+Banana runs models on a supported device or paired Mac. Ask about your schedule or prepare a reminder. On Mac, the local model can also prepare email replies for review.
+
+[How local AI works in Banana](https://bananatheapp.com/local-ai/index.md)
 
 ## Who should receive the booking?
 

@@ -2,7 +2,7 @@
 title = "Building my own agent harness was the wrong use of my time"
 description = "I built a harness for Banana's email agent. Benchmarks showed that Pi off the shelf, plus work on tools and context, did much better. Unsafe drafts went from 33 to 1."
 published = 2026-12-05
-updated = 2026-12-05
+updated = 2026-12-06
 author = "Boris Berenberg"
 category = "Engineering"
 draft = false
@@ -150,6 +150,6 @@ The cache and trimming results come from Banana's general assistant tests, not f
 
 ## Try it, and read the code
 
-Mail drafts through Pi Durable are in the Banana Beta for Mac. Mail stays in the Beta while Google reviews Banana's access to Gmail. Macs with 32 GB or more run Gemma 4 26B. Smaller Macs run smaller models, which these results do not cover.
+Banana prepares [Email drafts](/email/) through Pi Durable on supported Macs. Macs with 32 GB or more run Gemma 4 26B. Smaller Macs run smaller models, which these results do not cover.
 
 The code is in [AbregaInc/banana on GitHub](https://github.com/AbregaInc/banana). The mail extension is `tools/pi-host-proof/runtime/mail-reply.ts`. Pi Durable is in [the Pi repository](https://github.com/earendil-works/pi/tree/main/packages/durable).
