@@ -41,9 +41,10 @@ iPhone and iPad TestFlight beta. Set it to the address App Store Connect gives t
 data and Support and About follow, and the Mac download and the beta stay. `store_links.py` holds
 the copy for both states.
 
-The Calendar, Email, and Assistant images use the native captures in
-`AppStore/Generated/email-launch/raw/`. Run `python3 LandingPage/build_site.py captures`
-after updating the listing captures.
+The Calendar, Email, and Assistant images use native captures from
+`AppStore/Generated/email-launch/raw/`. The homepage iPad Day view is captured separately
+in `assets/screenshots/email-launch/ipad/raw/`. Run `python3 LandingPage/build_site.py captures`
+after updating the captures.
 
 ## Lines that will go out of date
 

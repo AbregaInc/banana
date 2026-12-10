@@ -166,6 +166,7 @@ bookingVisibility.observe(bookingStory)
 const galleryControls = document.querySelector("#plan-device-controls")
 const galleryImage = document.querySelector("#plan-shot")
 const galleryLink = document.querySelector("#plan-shot-link")
+const galleryFullSize = document.querySelector("#plan-shot-full-size")
 const galleryDevice = document.querySelector("#plan-device")
 const galleryButtons = galleryControls.querySelectorAll("button")
 
@@ -177,6 +178,7 @@ for (const button of galleryButtons) {
     galleryImage.alt = alt
     galleryImage.src = image
     galleryLink.href = image
+    galleryFullSize.href = image
     galleryDevice.textContent = device
     for (const option of galleryButtons) {
       option.setAttribute("aria-pressed", String(option === button))

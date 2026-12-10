@@ -27,20 +27,22 @@ SHOTS = ROOT / "AppStore/Generated/email-launch/raw"
 OUT = HERE / "site/assets/img"
 
 CAPTURES = [
-    ("phone-plan", "iphone/01-plan.png", 780),
-    ("ipad-plan", "ipad/01-plan.png", 1500),
-    ("mac-plan", "mac/01-plan.png", 1320),
-    ("phone-assistant", "iphone/05-assistant.png", 660),
-    ("ipad-assistant", "ipad/05-assistant.png", 1500),
-    ("ipad-email", "ipad/02-email.png", 1500),
-    ("mac-email-draft", "mac/03-reply.png", 1320),
-    ("guides/event-details", "ipad/06-event.png", 1500),
+    ("phone-plan", SHOTS / "iphone/01-plan.png", 780, 0),
+    ("ipad-plan", SHOTS / "ipad/01-plan.png", 1500, 0),
+    ("ipad-day", HERE / "assets/screenshots/email-launch/ipad/raw/01-day.png", 1500, 64),
+    ("mac-plan", SHOTS / "mac/01-plan.png", 1320, 0),
+    ("phone-assistant", SHOTS / "iphone/05-assistant.png", 660, 0),
+    ("ipad-assistant", SHOTS / "ipad/05-assistant.png", 1500, 0),
+    ("ipad-email", SHOTS / "ipad/02-email.png", 1500, 0),
+    ("mac-email-draft", SHOTS / "mac/03-reply.png", 1320, 0),
+    ("guides/event-details", SHOTS / "ipad/06-event.png", 1500, 0),
 ]
 
 
 def captures() -> None:
-    for name, source, width in CAPTURES:
-        image = Image.open(SHOTS / source).convert("RGB")
+    for name, source, width, bottom_inset in CAPTURES:
+        with Image.open(source) as capture:
+            image = capture.crop((0, 0, capture.width, capture.height - bottom_inset)).convert("RGB")
         if image.width > width:
             image = image.resize((width, round(image.height * width / image.width)), Image.LANCZOS)
         destination = OUT / f"{name}.webp"

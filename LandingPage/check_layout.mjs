@@ -89,9 +89,12 @@ try{
  const gallery=homepage.getByRole('group',{name:'Calendar screenshot device'});
  await gallery.getByRole('button',{name:'Mac',exact:true}).click();
  const macShown=await homepage.locator('#plan-shot').getAttribute('src')==='/assets/img/mac-plan.webp'&&
+  await homepage.locator('#plan-shot-full-size').getAttribute('href')==='/assets/img/mac-plan.webp'&&
   await gallery.getByRole('button',{name:'Mac',exact:true}).getAttribute('aria-pressed')==='true';
  await gallery.getByRole('button',{name:'iPad',exact:true}).click();
- const ipadShown=await homepage.locator('#plan-shot-link').getAttribute('href')==='/assets/img/ipad-plan.webp';
+ const ipadShown=await homepage.locator('#plan-shot-link').getAttribute('href')==='/assets/img/ipad-day.webp'&&
+  await homepage.locator('#plan-shot-full-size').getAttribute('href')==='/assets/img/ipad-day.webp'&&
+  await homepage.locator('#plan-shot').getAttribute('height')==='1090';
  await homepage.getByRole('navigation',{name:'Features'}).getByRole('link',{name:'Booking',exact:true}).click();
  await homepage.getByText('✓ Booked at 11:00 AM',{exact:true}).waitFor();
  results.push({case:'homepage-story',passed:launchLayout&&manualMove&&chromeTitle&&hasSendPointer&&skipped&&macShown&&ipadShown&&
