@@ -221,17 +221,35 @@ button:focus-visible{outline:3px solid #7460ac;outline-offset:3px}
 .plan-context{list-style:none;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:15px 0 24px;padding:0}
 .plan-context li{display:flex;gap:7px;align-items:center;min-width:0;font-size:13px}
 .plan-context img{width:38px;height:38px;flex:none}
-.plan-screens{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);align-items:start;gap:clamp(12px,3vw,36px);padding:clamp(13px,3vw,30px);border:1px solid #d8cce1;border-radius:8px;background:#eee3f4}
-.plan-screens figure{min-width:0;margin:0}
-.plan-screens img{display:block;width:100%;height:auto;border-radius:6px}
-.plan-screens figcaption{font-size:12px;color:var(--dim);margin-top:7px}
-.wide-plan-image{display:grid;align-items:start;aspect-ratio:1500/1090}
-.plan-device-controls{display:flex;flex-wrap:wrap;gap:9px;margin-top:9px}
+.plan-stage{display:grid;grid-template-columns:minmax(0,1fr) repeat(2,minmax(0,2fr));align-items:center;gap:18px;padding:20px;border:1px solid #dfd6e4;border-radius:clamp(16px,3vw,30px);background:#f0ebf2}
+.plan-slide{min-width:0;margin:0;--device-radius:12px}
+.plan-slide[data-device="iPhone"]{--device-ratio:.460;--device-radius:24px}
+.plan-slide[data-device="iPad"]{--device-ratio:1.376}
+.plan-slide[data-device="Mac"]{--device-ratio:1.571}
+.plan-slide a{display:block;border:1px solid #332a4326;border-radius:var(--device-radius);background:white;box-shadow:0 14px 36px #32244224}
+.plan-slide a:focus-visible,.plan-device-controls button:focus-visible{outline:2px solid var(--ink);outline-offset:4px}
+.plan-slide img{display:block;width:100%;height:auto;border-radius:calc(var(--device-radius) - 1px)}
+.plan-slide figcaption{margin-top:12px;font-size:12px;color:var(--dim);text-align:center}
+.plan-carousel[data-enhanced] .plan-stage{--peek:clamp(24px,7vw,90px);--screen-height:clamp(295px,43vw,480px);--clearance:clamp(10px,2vw,24px);display:block;position:relative;overflow:hidden;isolation:isolate;height:calc(var(--screen-height) + clamp(38px,7vw,78px));padding:0;touch-action:pan-y}
+.plan-carousel[data-enhanced] .plan-slide{position:absolute;top:50%;width:min(calc(var(--screen-height) * var(--device-ratio)),calc(100% - 2 * (var(--peek) + var(--clearance))));opacity:var(--slide-opacity,.68)}
+.plan-carousel[data-enhanced] .plan-slide figcaption{display:none}
+.plan-slide[data-position="previous"]{left:0;translate:calc(var(--peek) - 100%) -50%}
+.plan-slide[data-position="current"]{left:50%;translate:-50% -50%;z-index:2;--slide-opacity:1}
+.plan-slide[data-position="next"]{left:100%;translate:calc(-1 * var(--peek)) -50%}
+.plan-slide[data-position="previous"] a,.plan-slide[data-position="next"] a{cursor:pointer}
+.plan-ghost{pointer-events:none;z-index:-1}
+.plan-device-controls{display:flex;align-items:center;justify-content:center;gap:clamp(9px,2vw,20px);margin:18px auto 0}
 .plan-device-controls[hidden]{display:none}
-.plan-device-controls button{min-width:65px;background:var(--cream);box-shadow:none}
-.plan-device-controls button[aria-pressed="true"]{background:var(--banana);box-shadow:2px 2px 0 var(--ink)}
+.plan-device-picker{display:flex;align-items:center;gap:3px;padding:3px;border:1px solid #e2d9e5;border-radius:999px;background:#eee8f0}
+.plan-device-controls button{min-width:44px;min-height:44px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:#514763;box-shadow:none;font-size:12px;transform:none}
+.plan-device-controls button:hover{color:var(--ink);background:#e5dce9}
+.plan-device-controls button[aria-pressed="true"]{background:#fffaf1;color:var(--ink);box-shadow:0 1px 4px #32244225}
+.plan-device-controls .plan-arrow{display:grid;flex:0 0 44px;padding:0;place-items:center;background:#eee8f0}
+.plan-arrow::before{content:"";width:7px;height:7px;border-top:2px solid currentColor;border-right:2px solid currentColor;rotate:45deg;translate:-1px 0;pointer-events:none}
+.plan-arrow[data-step="-1"]::before{rotate:-135deg;translate:1px 0}
+.plan-carousel-status{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:680px){
   .plan-context{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .plan-screens{grid-template-columns:1fr}
-  .phone-plan{width:min(70%,220px);justify-self:center}
+  .plan-stage{grid-template-columns:minmax(0,1fr)}
+  .plan-carousel:not([data-enhanced]) .plan-slide[data-device="iPhone"]{width:min(70%,220px);justify-self:center}
 }

@@ -169,7 +169,7 @@ class StoreSwitchTests(unittest.TestCase):
         ):
             page = BeautifulSoup((self.SITE / filename).read_text(), 'html.parser')
             images = page.select(selectors)
-            self.assertEqual(len(images), 5 if filename == 'index.html' else 2)
+            self.assertEqual(len(images), 6 if filename == 'index.html' else 2)
             for image in images:
                 source = image.get('src') or image['srcset']
                 with self.subTest(filename=filename, source=source):

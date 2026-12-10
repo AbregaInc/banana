@@ -88,19 +88,72 @@ try{
  const skipped=await scene.getAttribute('data-stage')==='synced';
  const gallery=homepage.getByRole('group',{name:'Calendar screenshot device'});
  await gallery.getByRole('button',{name:'Mac',exact:true}).click();
- const macShown=await homepage.locator('#plan-shot').getAttribute('src')==='/assets/img/mac-plan.webp'&&
-  await homepage.locator('#plan-shot-full-size').getAttribute('href')==='/assets/img/mac-plan.webp'&&
+ const currentSlide=homepage.locator('.plan-slide[data-position="current"]');
+ const macShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/mac-plan.webp'&&
   await gallery.getByRole('button',{name:'Mac',exact:true}).getAttribute('aria-pressed')==='true';
  await gallery.getByRole('button',{name:'iPad',exact:true}).click();
- const ipadShown=await homepage.locator('#plan-shot-link').getAttribute('href')==='/assets/img/ipad-day.webp'&&
-  await homepage.locator('#plan-shot-full-size').getAttribute('href')==='/assets/img/ipad-day.webp'&&
-  await homepage.locator('#plan-shot').getAttribute('height')==='1090';
+ const ipadShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/ipad-day.webp'&&
+  await currentSlide.locator('img').getAttribute('height')==='1090';
  await homepage.getByRole('navigation',{name:'Features'}).getByRole('link',{name:'Booking',exact:true}).click();
  await homepage.getByText('✓ Booked at 11:00 AM',{exact:true}).waitFor();
  results.push({case:'homepage-story',passed:launchLayout&&manualMove&&chromeTitle&&hasSendPointer&&skipped&&macShown&&ipadShown&&
   homepage.url().endsWith('#booking-feature')&&
   await homepage.getByText('2 PM · 30-minute intro',{exact:true}).isVisible()});
  await homepage.close();
+ for(const width of [320,390,1440]){
+  const touch=width<500;
+  const carouselPage=await browser.newPage({viewport:{width,height:900},hasTouch:touch,reducedMotion:touch?'reduce':'no-preference'});
+  await carouselPage.goto(base.replace(/\/$/,'')+'/#screenshots');
+  const carousel=carouselPage.getByRole('region',{name:'Calendar app screenshots'});
+  const stage=carousel.locator('.plan-stage');
+  const selected=carousel.locator('.plan-slide[data-position="current"]');
+  async function shows(device){
+   await stage.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{}))));
+   return carousel.evaluate((el,device)=>{
+    const stage=el.querySelector('.plan-stage').getBoundingClientRect();
+    const current=el.querySelector('.plan-slide[data-position="current"]');
+    const left=el.querySelector('.plan-slide[data-position="previous"]').getBoundingClientRect();
+    const right=el.querySelector('.plan-slide[data-position="next"]').getBoundingClientRect();
+    const center=current.getBoundingClientRect();
+    const picker=el.querySelector('.plan-device-picker button[aria-pressed="true"]');
+    const buttons=[...el.querySelectorAll('.plan-device-controls button')].map(button=>button.getBoundingClientRect());
+    return current.dataset.device===device&&picker.dataset.device===device&&
+     Math.abs((center.left+center.right-stage.left-stage.right)/2)<1&&
+     left.left<stage.left&&left.right-stage.left>=18&&right.right>stage.right&&stage.right-right.left>=18&&
+     center.left>=left.right&&center.right<=right.left&&
+     buttons.every(button=>button.left>=stage.left&&button.right<=stage.right)&&
+     [...el.querySelectorAll('.plan-slide[aria-hidden="true"] a')].every(link=>link.tabIndex===-1);
+   },device);
+  }
+  let passed=true;
+  for(const device of ['Mac','iPhone','iPad']){
+   await carousel.getByRole('button',{name:'Next device'}).click();
+   passed=await shows(device)&&passed;
+  }
+  const previous=carousel.getByRole('button',{name:'Previous device'});
+  await previous.click();
+  passed=await shows('iPhone')&&passed;
+  await previous.press('ArrowLeft');
+  passed=await shows('Mac')&&passed;
+  await stage.scrollIntoViewIfNeeded();
+  const bounds=await stage.boundingBox();
+  if(touch){
+   const cdp=await carouselPage.context().newCDPSession(carouselPage);
+   const y=Math.round(bounds.y+bounds.height/2), x=Math.round(bounds.x+bounds.width/2);
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-95,y}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }else{
+   await carouselPage.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+   await carouselPage.mouse.wheel(80,0);
+  }
+  await carouselPage.waitForFunction(()=>document.querySelector('.plan-slide[data-position="current"]').dataset.device==='iPhone');
+  passed=await shows('iPhone')&&passed;
+  await carousel.getByRole('button',{name:'Previous device'}).click();
+  passed=await shows('Mac')&&await selected.locator('a').getAttribute('href')==='/assets/img/mac-plan.webp'&&passed;
+  results.push({case:'device-carousel',width,passed});
+  await carouselPage.close();
+ }
  const compare=await browser.newPage({viewport:{width:320,height:850},reducedMotion:'reduce'});
  await compare.goto(base+'/compare/');
  const comparisons=await compare.locator('.compare-list a').evaluateAll(links=>links.map(link=>link.href));

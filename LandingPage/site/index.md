@@ -68,13 +68,12 @@ Event titles stay on their original calendars. [How Busy blocks work](https://ba
 
 iPhone
 
-
 [![Banana’s iPad day view with appointments, reminders, and travel time](https://bananatheapp.com/assets/img/ipad-day.webp)](https://bananatheapp.com/assets/img/ipad-day.webp)
 
-
-iPad · [Open full-size screenshot](https://bananatheapp.com/assets/img/ipad-day.webp) · [View Mac screenshot](https://bananatheapp.com/assets/img/mac-plan.webp)
-
 iPad
+
+[![Banana’s five-day Mac calendar with work and personal events, travel time, and reminders](https://bananatheapp.com/assets/img/mac-plan.webp)](https://bananatheapp.com/assets/img/mac-plan.webp)
+
 Mac
 
 Assistant

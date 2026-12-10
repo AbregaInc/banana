@@ -131,16 +131,22 @@
 <li><img src="/assets/img/icon-check.png" width="80" height="80" loading="lazy" alt="">Reminders</li>
 <li><img src="/assets/img/icon-clock.png" width="80" height="80" loading="lazy" alt="">Routines</li>
 </ul>
-<div class="plan-screens">
-<figure class="phone-plan"><a href="/assets/img/phone-plan.webp"><img src="/assets/img/phone-plan.webp" width="780" height="1696" loading="lazy" alt="Banana’s day view on iPhone with reminders, appointments, and travel time"></a><figcaption>iPhone</figcaption></figure>
-<figure class="wide-plan">
-<a class="wide-plan-image" id="plan-shot-link" href="/assets/img/ipad-day.webp"><img id="plan-shot" src="/assets/img/ipad-day.webp" width="1500" height="1090" loading="lazy" alt="Banana’s iPad day view with appointments, reminders, and travel time"></a>
-<figcaption><span id="plan-device">iPad</span> · <a id="plan-shot-full-size" href="/assets/img/ipad-day.webp">Open full-size screenshot</a><noscript> · <a href="/assets/img/mac-plan.webp">View Mac screenshot</a></noscript></figcaption>
-<div id="plan-device-controls" class="plan-device-controls" role="group" aria-label="Calendar screenshot device" hidden>
-<button type="button" aria-pressed="true" data-device="iPad" data-image="/assets/img/ipad-day.webp" data-width="1500" data-height="1090" data-alt="Banana’s iPad day view with appointments, reminders, and travel time">iPad</button>
-<button type="button" aria-pressed="false" data-device="Mac" data-image="/assets/img/mac-plan.webp" data-width="1320" data-height="840" data-alt="Banana’s five-day Mac calendar with work and personal events, travel time, and reminders">Mac</button>
+<div id="plan-carousel" class="plan-carousel" role="region" aria-label="Calendar app screenshots" aria-roledescription="carousel">
+<div class="plan-stage">
+<figure class="plan-slide" data-device="iPhone"><a href="/assets/img/phone-plan.webp" draggable="false"><img src="/assets/img/phone-plan.webp" width="780" height="1696" loading="lazy" alt="Banana’s day view on iPhone with reminders, appointments, and travel time" draggable="false"></a><figcaption>iPhone</figcaption></figure>
+<figure class="plan-slide" data-device="iPad"><a href="/assets/img/ipad-day.webp" draggable="false"><img src="/assets/img/ipad-day.webp" width="1500" height="1090" loading="lazy" alt="Banana’s iPad day view with appointments, reminders, and travel time" draggable="false"></a><figcaption>iPad</figcaption></figure>
+<figure class="plan-slide" data-device="Mac"><a href="/assets/img/mac-plan.webp" draggable="false"><img src="/assets/img/mac-plan.webp" width="1320" height="840" loading="lazy" alt="Banana’s five-day Mac calendar with work and personal events, travel time, and reminders" draggable="false"></a><figcaption>Mac</figcaption></figure>
 </div>
-</figure>
+<div id="plan-device-controls" class="plan-device-controls" aria-hidden="true" hidden>
+<button type="button" class="plan-arrow" data-step="-1" aria-label="Previous device"></button>
+<div class="plan-device-picker" role="group" aria-label="Calendar screenshot device">
+<button type="button" data-device="iPhone" aria-pressed="false">iPhone</button>
+<button type="button" data-device="iPad" aria-pressed="true">iPad</button>
+<button type="button" data-device="Mac" aria-pressed="false">Mac</button>
+</div>
+<button type="button" class="plan-arrow" data-step="1" aria-label="Next device"></button>
+</div>
+<span id="plan-carousel-status" class="plan-carousel-status" aria-live="polite" aria-atomic="true"></span>
 </div>
 </section>
 <section class="feature ask-feature" id="ask-banana" aria-labelledby="ask-heading">
