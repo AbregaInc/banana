@@ -10,30 +10,51 @@ final class MailVoiceAdapterManager: ObservableObject {
     @Published private(set) var isTraining = false
 
     private let store: MailVoiceAdapterStore
+    private let retention: MailVoiceDataRetention
+    private let isSFTEnabled: @Sendable () -> Bool
     private let isOnACPower: @Sendable () -> Bool
     private let currentMemory: @MainActor () -> MacInferenceMemory?
     private let mlxServeSupportsLoRA: @MainActor () -> Bool
     private var trainerProcess: Process?
+    private var activeTrainingAccount: String?
     private var watchdogTask: Task<Void, Never>?
+    private var purgeTimerTask: Task<Void, Never>?
 
     init(
         store: MailVoiceAdapterStore? = nil,
+        feedbackStore: MailVoiceFeedbackStore? = nil,
+        isSFTEnabled: @escaping @Sendable () -> Bool = { MailVoiceAdapterStore.sftTrainingEnabled },
         isOnACPower: @escaping @Sendable () -> Bool = MailPaceGauge.onExternalPower,
         currentMemory: (@MainActor () -> MacInferenceMemory?)? = nil,
         mlxServeSupportsLoRA: (@MainActor () -> Bool)? = nil
     ) {
         let resolvedStore = store ?? MailVoiceAdapterStore(
-            baseDirectory: AppSupport.directory.appendingPathComponent("VoiceAdapters", isDirectory: true)
+            baseDirectory: MailVoiceAdapterStore.defaultDirectory
+        )
+        let resolvedFeedbackStore = feedbackStore ?? MailVoiceFeedbackStore(
+            baseDirectory: MailVoiceFeedbackStore.defaultDirectory
         )
         self.store = resolvedStore
+        self.retention = MailVoiceDataRetention(
+            adapterStore: resolvedStore,
+            feedbackStore: resolvedFeedbackStore
+        )
+        self.isSFTEnabled = isSFTEnabled
         self.isOnACPower = isOnACPower
         self.currentMemory = currentMemory ?? { MacInferenceMemory.current() }
         self.mlxServeSupportsLoRA = mlxServeSupportsLoRA ?? { MacLocalInference.supportsMlxServeLoRA }
+        _ = try? self.retention.purgeExpired()
         self.state = resolvedStore.loadState()
+        scheduleNextPurgeTimerIfNeeded()
     }
 
-    func activeSelection(forModelID modelID: String, revision: String) -> MacLocalInference.VoiceAdapterSelection? {
-        guard let selection = store.activeSelection(forModelID: modelID, revision: revision) else {
+    var hasStoredAdapters: Bool {
+        state.hasAdapters
+    }
+
+    func activeSelection(forModelID modelID: String, revision: String, account: String) -> MacLocalInference.VoiceAdapterSelection? {
+        guard isSFTEnabled() else { return nil }
+        guard let selection = store.activeSelection(forModelID: modelID, revision: revision, account: account) else {
             return nil
         }
         return MacLocalInference.VoiceAdapterSelection(
@@ -42,28 +63,121 @@ final class MailVoiceAdapterManager: ObservableObject {
         )
     }
 
+    func activeSelection(forModelID modelID: String, revision: String) -> MacLocalInference.VoiceAdapterSelection? {
+        guard isSFTEnabled() else { return nil }
+        let selections = store.activeSelections(forModelID: modelID, revision: revision)
+        guard selections.count == 1, let sole = selections.values.first else {
+            return nil
+        }
+        return MacLocalInference.VoiceAdapterSelection(
+            directory: sole.directory.path,
+            digest: sole.digest
+        )
+    }
+
     func setEnabled(_ enabled: Bool) {
+        guard isSFTEnabled() || !enabled else { return }
         try? store.setEnabled(enabled)
         state = store.loadState()
         MacLocalInference.shared.reloadForVoiceAdapterChange()
     }
 
-    func recordLoadFailure(digest: String, reason: String) {
-        try? store.recordLoadFailure(digest: digest, reason: reason)
+    func recordLoadFailure(account: String? = nil, digest: String, reason: String) {
+        let safeReason = MailVoiceAdapterStore.sanitizeErrorCode(reason)
+        if let account {
+            let normalized = MailVoiceAdapterStore.normalizeAccount(account)
+            if !normalized.isEmpty {
+                try? store.recordLoadFailure(account: normalized, digest: digest, reason: safeReason)
+            }
+        } else {
+            let matchingAccounts = state.adaptersByAccount
+                .filter { $0.value.adapterDigest == digest }
+                .map(\.key)
+            for matching in matchingAccounts {
+                try? store.recordLoadFailure(account: matching, digest: digest, reason: safeReason)
+            }
+        }
         state = store.loadState()
     }
 
     func resetAdapter() {
         watchdogTask?.cancel()
         watchdogTask = nil
+        purgeTimerTask?.cancel()
+        purgeTimerTask = nil
         terminateTrainerProcess()
         isTraining = false
+        activeTrainingAccount = nil
         try? store.resetAll()
         state = store.loadState()
         MacLocalInference.shared.reloadForVoiceAdapterChange()
     }
 
+    func scheduleAccountPurge(_ account: String, now: Date = .now) {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        try? retention.schedulePurge(account: account, nowMillis: nowMillis)
+        let normalized = MailVoiceAdapterStore.normalizeAccount(account)
+        if activeTrainingAccount == normalized {
+            watchdogTask?.cancel()
+            watchdogTask = nil
+            terminateTrainerProcess()
+            activeTrainingAccount = nil
+        }
+        state = store.loadState()
+        MacLocalInference.shared.reloadForVoiceAdapterChange()
+        scheduleNextPurgeTimerIfNeeded(now: now)
+    }
+
+    func scheduleAllAccountsPurge(accounts: [String] = [], now: Date = .now) {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        try? retention.schedulePurgeAll(accounts: accounts, nowMillis: nowMillis)
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        terminateTrainerProcess()
+        activeTrainingAccount = nil
+        state = store.loadState()
+        MacLocalInference.shared.reloadForVoiceAdapterChange()
+        scheduleNextPurgeTimerIfNeeded(now: now)
+    }
+
+    func cancelPendingPurge(accounts: [String], now: Date = .now) {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        try? retention.cancelPendingPurge(accounts: accounts)
+        let purged = (try? retention.purgeExpired(nowMillis: nowMillis)) ?? []
+        state = store.loadState()
+        if !purged.isEmpty {
+            MacLocalInference.shared.reloadForVoiceAdapterChange()
+        }
+        scheduleNextPurgeTimerIfNeeded(now: now)
+    }
+
+    func purgeAllImmediately() {
+        watchdogTask?.cancel()
+        watchdogTask = nil
+        purgeTimerTask?.cancel()
+        purgeTimerTask = nil
+        terminateTrainerProcess()
+        isTraining = false
+        activeTrainingAccount = nil
+        try? retention.purgeAllImmediately()
+        state = store.loadState()
+        MacLocalInference.shared.reloadForVoiceAdapterChange()
+    }
+
+    func sweepExpiredPurges(now: Date = .now) {
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        let purged = (try? retention.purgeExpired(nowMillis: nowMillis)) ?? []
+        state = store.loadState()
+        if !purged.isEmpty {
+            MacLocalInference.shared.reloadForVoiceAdapterChange()
+        }
+        scheduleNextPurgeTimerIfNeeded(now: now)
+    }
+
     var statusLabel: String {
+        if !isSFTEnabled() {
+            return "Off"
+        }
         if isTraining {
             return "Updating…"
         }
@@ -73,21 +187,33 @@ final class MailVoiceAdapterManager: ObservableObject {
         if !mlxServeSupportsLoRA() {
             return "Waiting for mlx-serve update"
         }
-        if let active = state.active, state.failedAdapterDigest == active.adapterDigest {
-            return "Fallback to base model"
+        let activeRecords = state.adaptersByAccount.values.filter {
+            $0.validated
+                && state.failedDigestByAccount[$0.account] != $0.adapterDigest
+                && state.pendingPurgeAtMillisByAccount[$0.account] == nil
         }
-        if let active = state.active, active.validated {
+        if activeRecords.count == 1, let active = activeRecords.first {
             return "Active · \(active.sampleCount) replies"
         }
-        if state.failedAdapterDigest != nil {
+        if activeRecords.count > 1 {
+            return "Active · \(activeRecords.count) accounts"
+        }
+        if !state.failedDigestByAccount.isEmpty || !state.lastErrorByAccount.isEmpty {
             return "Fallback to base model"
         }
         return "Not trained"
     }
 
     func runOvernightMaintenanceIfNeeded(source: MailLiveSource, accounts: [String], now: Date = .now) async {
+        let connected = source.accounts.filter { $0.state == .connected }
+        if !connected.isEmpty {
+            cancelPendingPurge(accounts: connected.map(\.id), now: now)
+        } else {
+            sweepExpiredPurges(now: now)
+        }
+
         state = store.loadState()
-        guard state.enabled, !isTraining else { return }
+        guard isSFTEnabled(), state.enabled, !isTraining else { return }
         guard LocalModel.shared.tier == .large,
               LocalModel.shared.state == .ready,
               let manifest = LocalModel.shared.manifest else { return }
@@ -107,81 +233,111 @@ final class MailVoiceAdapterManager: ObservableObject {
               sample.isNormalPressure,
               sample.admits(weightBytes: trainingBudget.partialValue, resident: false) else { return }
 
-        let connected = source.accounts.filter { $0.state == .connected }
         let enabledSet = Set(accounts.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
         let targetAccounts = connected.filter { enabledSet.isEmpty || enabledSet.contains($0.id.lowercased()) }
         guard !targetAccounts.isEmpty else { return }
 
-        let ownerDomains = Set(connected.flatMap { account in
-            ([account.id] + account.identities.map(\.address)).compactMap { address -> String? in
-                guard let at = address.lastIndex(of: "@") else { return nil }
-                let host = address[address.index(after: at)...].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                return host.isEmpty ? nil : host
-            }
-        })
-
-        let nowMillis = Int64(now.timeIntervalSince1970 * 1000)
-        var totalCleanSent = 0
-        var combinedExamples: [MailVoiceTrainingExample] = []
-        var trainedAccounts: [String] = []
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        let activeBaseKey = "\(manifest.profile.modelId)@\(manifest.revision)"
         let reader = MailVoiceReader(stores: source.stores)
+        var didPromoteAny = false
 
         for account in targetAccounts {
             try? Task.checkCancellation()
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { break }
+            let accountKey = MailVoiceAdapterStore.normalizeAccount(account.id)
+            guard !accountKey.isEmpty else { continue }
+            state = store.loadState()
+            guard state.pendingPurgeAllAtMillis == nil,
+                  state.pendingPurgeAtMillisByAccount[accountKey] == nil else {
+                continue
+            }
+
+            let accountOwnerDomains = Set(
+                ([account.id] + account.identities.map(\.address)).compactMap { address -> String? in
+                    guard let at = address.lastIndex(of: "@") else { return nil }
+                    let host = address[address.index(after: at)...]
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                        .lowercased()
+                    return host.isEmpty ? nil : host
+                }
+            )
             let defaultIdentity = account.identities.first(where: \.isDefault) ?? account.identities.first
             let ownerFirst = Self.firstName(from: defaultIdentity?.name) ?? "Me"
+
+            let extracted: (cleanSentCount: Int, examples: [MailVoiceTrainingExample])
             do {
-                let extracted = try await reader.trainingDataset(
+                extracted = try await reader.trainingDataset(
                     account: account.id,
                     ownerFirstName: ownerFirst,
-                    ownerDomains: ownerDomains,
+                    ownerDomains: accountOwnerDomains,
                     maxExamples: MailVoiceAdapterStore.maxTrainingPairs,
                     nowMillis: nowMillis
                 )
-                totalCleanSent += extracted.cleanSentCount
-                combinedExamples.append(contentsOf: extracted.examples)
-                if !extracted.examples.isEmpty {
-                    trainedAccounts.append(account.id.lowercased())
-                }
             } catch is CancellationError {
-                return
+                break
             } catch {
                 continue
             }
-        }
 
-        let sortedExamples = combinedExamples.sorted {
-            if $0.createdAtMillis != $1.createdAtMillis { return $0.createdAtMillis < $1.createdAtMillis }
-            return $0.prompt < $1.prompt
-        }
-        let cappedExamples = Array(sortedExamples.suffix(MailVoiceAdapterStore.maxTrainingPairs))
-        guard cappedExamples.count >= MailVoiceAdapterStore.minimumTrainingPairs else { return }
+            let sortedExamples = extracted.examples.sorted {
+                if $0.createdAtMillis != $1.createdAtMillis { return $0.createdAtMillis < $1.createdAtMillis }
+                return $0.prompt < $1.prompt
+            }
+            let cappedExamples = Array(sortedExamples.suffix(MailVoiceAdapterStore.maxTrainingPairs))
+            guard cappedExamples.count >= MailVoiceAdapterStore.minimumTrainingPairs else { continue }
 
-        let activeBaseKey = "\(manifest.profile.modelId)@\(manifest.revision)"
-        let trainedBaseKey = state.active.map { "\($0.baseModelID)@\($0.baseRevision)" }
-        let newCleanSent = state.active.map { max(0, totalCleanSent - $0.sampleCount) } ?? totalCleanSent
-        let decision = MailVoiceRetrainPolicy.evaluate(
-            MailVoiceRetrainInput(
-                cleanSentCount: totalCleanSent,
-                newCleanSentSinceLastTrain: newCleanSent,
-                newKTOOutcomesSinceLastTrain: 0,
-                lastTrainedAtMillis: state.active?.trainedAtMillis,
-                nowMillis: nowMillis,
-                trainedBaseModelID: trainedBaseKey,
-                activeBaseModelID: activeBaseKey
+            let existingRecord = state.adaptersByAccount[accountKey]
+            let trainedBaseKey = existingRecord.map { "\($0.baseModelID)@\($0.baseRevision)" }
+            let newCleanSent = existingRecord.map { max(0, extracted.cleanSentCount - $0.sampleCount) } ?? extracted.cleanSentCount
+            let decision = MailVoiceRetrainPolicy.evaluate(
+                MailVoiceRetrainInput(
+                    cleanSentCount: extracted.cleanSentCount,
+                    newCleanSentSinceLastTrain: newCleanSent,
+                    newKTOOutcomesSinceLastTrain: 0,
+                    lastTrainedAtMillis: existingRecord?.trainedAtMillis,
+                    nowMillis: nowMillis,
+                    trainedBaseModelID: trainedBaseKey,
+                    activeBaseModelID: activeBaseKey
+                )
             )
-        )
-        guard case .train = decision else { return }
+            guard case .train = decision else { continue }
+            guard isOnACPower(), !MacLocalInference.shared.isGeneratingOrBusy else { break }
 
-        guard !MacLocalInference.shared.isGeneratingOrBusy else { return }
-        MacLocalInference.shared.stop()
+            MacLocalInference.shared.stop()
+            let promoted = await trainSingleAccount(
+                accountKey: accountKey,
+                cleanSentCount: extracted.cleanSentCount,
+                examples: cappedExamples,
+                manifest: manifest,
+                runtimePython: runtimePython,
+                trainerScript: trainerScript
+            )
+            if promoted {
+                didPromoteAny = true
+            }
+        }
 
+        if didPromoteAny {
+            MacLocalInference.shared.reloadForVoiceAdapterChange()
+        }
+    }
+
+    private func trainSingleAccount(
+        accountKey: String,
+        cleanSentCount: Int,
+        examples: [MailVoiceTrainingExample],
+        manifest: LocalModel.Manifest,
+        runtimePython: URL,
+        trainerScript: URL
+    ) async -> Bool {
         isTraining = true
+        activeTrainingAccount = accountKey
         defer {
             watchdogTask?.cancel()
             watchdogTask = nil
             trainerProcess = nil
+            activeTrainingAccount = nil
             isTraining = false
         }
 
@@ -193,17 +349,19 @@ final class MailVoiceAdapterManager: ObservableObject {
 
         do {
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagingRoot.path)
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             var payload = Data()
-            for item in cappedExamples {
+            for item in examples {
                 payload.append(try encoder.encode(item))
                 payload.append(0x0A)
             }
             try payload.write(to: sftDataURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sftDataURL.path)
 
             let modelFolder = PinnedModelFiles.folder(for: manifest)
-            FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
             let logHandle = try FileHandle(forWritingTo: logURL)
             defer { try? logHandle.close() }
 
@@ -269,22 +427,22 @@ final class MailVoiceAdapterManager: ObservableObject {
                 }
             }
 
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return false }
+            let validationURL = outputDir.appendingPathComponent("validation.json", isDirectory: false)
             guard exitStatus == 0 else {
-                let reason = Self.tailOfLog(at: logURL) ?? "trainer exited with status \(exitStatus)"
-                try? store.recordAttemptFailure(nowMillis: Int64(Date().timeIntervalSince1970 * 1000), reason: reason)
+                let code = Self.safeErrorCode(logURL: logURL, validationURL: validationURL, exitStatus: exitStatus)
+                try? store.recordAttemptFailure(account: accountKey, nowMillis: Int64(Date().timeIntervalSince1970 * 1_000), reason: code)
                 state = store.loadState()
-                return
+                return false
             }
 
-            let validationURL = outputDir.appendingPathComponent("validation.json", isDirectory: false)
             guard let valData = try? Data(contentsOf: validationURL),
                   let valJSON = try? JSONSerialization.jsonObject(with: valData) as? [String: Any],
                   valJSON["passed"] as? Bool == true else {
-                let reason = Self.tailOfLog(at: logURL) ?? "post-training validation failed"
-                try? store.recordAttemptFailure(nowMillis: Int64(Date().timeIntervalSince1970 * 1000), reason: reason)
+                let code = Self.safeErrorCode(logURL: logURL, validationURL: validationURL, exitStatus: nil)
+                try? store.recordAttemptFailure(account: accountKey, nowMillis: Int64(Date().timeIntervalSince1970 * 1_000), reason: code)
                 state = store.loadState()
-                return
+                return false
             }
 
             let adapterID = "gemma4-\(Int64(Date().timeIntervalSince1970))"
@@ -293,21 +451,39 @@ final class MailVoiceAdapterManager: ObservableObject {
                 relativePath: "",
                 baseModelID: manifest.profile.modelId,
                 baseRevision: manifest.revision,
-                trainedAtMillis: Int64(Date().timeIntervalSince1970 * 1000),
-                sampleCount: totalCleanSent,
-                sftExamples: cappedExamples.count,
+                trainedAtMillis: Int64(Date().timeIntervalSince1970 * 1_000),
+                sampleCount: cleanSentCount,
+                sftExamples: examples.count,
                 adapterDigest: "",
                 validated: true,
                 validationSummary: (valJSON["tool_name"] as? String).map { "tool=\($0)" },
-                accounts: Array(Set(trainedAccounts)).sorted()
+                account: accountKey
             )
             _ = try store.promoteVerifiedAdapter(from: outputDir, record: record)
             state = store.loadState()
-            MacLocalInference.shared.reloadForVoiceAdapterChange()
+            return true
         } catch {
-            let reason = Self.tailOfLog(at: logURL) ?? error.localizedDescription
-            try? store.recordAttemptFailure(nowMillis: Int64(Date().timeIntervalSince1970 * 1000), reason: reason)
+            try? store.recordAttemptFailure(
+                account: accountKey,
+                nowMillis: Int64(Date().timeIntervalSince1970 * 1_000),
+                reason: "trainer_launch_failed"
+            )
             state = store.loadState()
+            return false
+        }
+    }
+
+    private func scheduleNextPurgeTimerIfNeeded(now: Date = .now) {
+        purgeTimerTask?.cancel()
+        purgeTimerTask = nil
+        guard let nextDeadline = retention.nextPurgeDeadlineMillis() else { return }
+        let nowMillis = Int64(now.timeIntervalSince1970 * 1_000)
+        let remainingSeconds = max(1.0, Double(nextDeadline - nowMillis) / 1_000.0)
+        let boundedSeconds = min(remainingSeconds, 7 * 86_400.0)
+        purgeTimerTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(boundedSeconds))
+            guard !Task.isCancelled, let self else { return }
+            self.sweepExpiredPurges()
         }
     }
 
@@ -347,11 +523,36 @@ final class MailVoiceAdapterManager: ObservableObject {
         return token.isEmpty ? nil : token
     }
 
-    private static func tailOfLog(at url: URL) -> String? {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
-        let text = String(decoding: data.suffix(512), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        return text.count <= 200 ? text : String(text.suffix(200))
+    private static func safeErrorCode(logURL: URL, validationURL: URL?, exitStatus: Int32?) -> String {
+        if let validationURL,
+           let valData = try? Data(contentsOf: validationURL),
+           let valJSON = try? JSONSerialization.jsonObject(with: valData) as? [String: Any],
+           let reasons = valJSON["reasons"] as? [String],
+           let firstReason = reasons.first {
+            let reasonCode = MailVoiceAdapterStore.sanitizeErrorCode(firstReason)
+            return MailVoiceAdapterStore.sanitizeErrorCode("validation_failed:\(reasonCode)")
+        }
+        if let handle = try? FileHandle(forReadingFrom: logURL) {
+            defer { try? handle.close() }
+            if let size = try? handle.seekToEnd() {
+                let tailBytes: UInt64 = 65_536
+                if size > tailBytes {
+                    try? handle.seek(toOffset: size - tailBytes)
+                } else {
+                    try? handle.seek(toOffset: 0)
+                }
+                if let data = try? handle.read(upToCount: Int(tailBytes)), !data.isEmpty {
+                    let text = String(decoding: data, as: UTF8.self)
+                    if let structured = MailVoiceAdapterStore.extractStructuredErrorCode(from: text) {
+                        return structured
+                    }
+                }
+            }
+        }
+        if let exitStatus {
+            return MailVoiceAdapterStore.sanitizeErrorCode("trainer_exit_\(exitStatus)")
+        }
+        return "trainer_failed"
     }
 }
 #endif

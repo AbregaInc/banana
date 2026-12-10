@@ -20,12 +20,14 @@ enum LocalInferenceTransport {
         case leakedToolMarkup(toolName: String?)
         case malformedToolArguments(toolName: String?)
         case missingRequiredToolCall
+        case disallowedToolCall(toolName: String)
 
         var errorDescription: String? {
             switch self {
             case .leakedToolMarkup: "The local model returned unparsed tool call markup."
             case .malformedToolArguments: "The local model returned malformed tool arguments."
             case .missingRequiredToolCall: "The local model did not return a required tool call."
+            case .disallowedToolCall(let toolName): "The local model called unavailable tool \(toolName)."
             }
         }
     }
@@ -46,6 +48,23 @@ enum LocalInferenceTransport {
             }
         }
         return nil
+    }
+
+    static func mlxServeModelFlags(forModelType modelType: String) -> [String] {
+        let normalized = modelType.lowercased()
+        if normalized.hasPrefix("gemma4") {
+            return ["--kv-quant", "8"]
+        }
+        if normalized.hasPrefix("qwen3_5") || normalized.hasPrefix("qwen4") {
+            return ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+        }
+        if normalized.hasPrefix("inkling2") {
+            return ["--kv-quant", "8", "--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
+        }
+        if normalized.hasPrefix("lfm2") {
+            return ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
+        }
+        return []
     }
 
     static func pairedPayload(_ raw: String, recipient: String) throws -> String {
@@ -198,24 +217,49 @@ enum LocalInferenceTransport {
                 ],
             ])
         }
-        let schema: [String: Any] = variants.count == 1 ? variants[0] : ["anyOf": variants]
+        let schema: [String: Any]
+        if backend == .mlxServe, toolChoice == "required", matchedTools.count > 1 {
+            let toolNames = try matchedTools.map { try string($0["name"]) }
+            schema = [
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["type", "name", "arguments"],
+                "properties": [
+                    "type": ["const": "tool_call"],
+                    "name": ["type": "string", "enum": toolNames],
+                    "arguments": ["type": "object"],
+                ],
+            ]
+        } else {
+            schema = variants.count == 1 ? variants[0] : ["anyOf": variants]
+        }
         let catalog = descriptions.joined(separator: "\n")
         let guidance = toolChoice == "required"
             ? "\n\nAvailable tools:\n\(catalog)\n\nRespond ONLY with a single JSON object calling one of these tools: {\"type\":\"tool_call\",\"name\":\"<tool>\",\"arguments\":{...}}."
             : "\n\nAvailable tools:\n\(catalog)\n\nRespond ONLY with a single JSON object matching the response schema: either {\"type\":\"tool_call\",\"name\":\"<tool>\",\"arguments\":{...}} to call one of these tools, or {\"type\":\"text\",\"text\":\"...\"} to reply directly."
         var recovered = request
         recovered["instructions"] = instructions + guidance
+        if var messages = recovered["messages"] as? [[String: Any]],
+           (messages.last?["role"] as? String) == "toolResult" {
+            messages.append([
+                "role": "user",
+                "text": "Return the next action as a single JSON object matching the response schema.",
+            ])
+            recovered["messages"] = messages
+        }
         recovered["tools"] = [[String: Any]]()
         recovered.removeValue(forKey: "toolChoice")
         recovered["reasoning"] = "off"
         recovered.removeValue(forKey: "reasoningBudget")
         recovered["responseSchema"] = schema
-        return try payload(recovered, serverModel: serverModel, maxTokens: maxTokens,
+        let recoveryMaxTokens = min(maxTokens, 768)
+        return try payload(recovered, serverModel: serverModel, maxTokens: recoveryMaxTokens,
                            temperature: temperature, topP: topP, topK: topK,
                            backend: backend, schemaName: "tool_recovery")
     }
 
-    static func content(_ response: [String: Any], hasTools: Bool = false, requiresToolCall: Bool = false) throws -> String {
+    static func content(_ response: [String: Any], hasTools: Bool = false, requiresToolCall: Bool = false,
+                        allowedTools: Set<String> = []) throws -> String {
         let message = try validatedAssistantMessage(from: response, allowedFinishReasons: ["stop", "tool_calls"])
         if let calls = message["tool_calls"], !(calls is NSNull), !(calls is [[String: Any]]) {
             throw AssistantFailure(message: "The local model returned malformed tool calls.")
@@ -236,12 +280,19 @@ enum LocalInferenceTransport {
             guard call["type"] as? String == "function", let function = call["function"] as? [String: Any], let raw = function["arguments"] as? String,
                   let args = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                 let fnName = (call["function"] as? [String: Any])?["name"] as? String
+                if hasTools, let fnName, !allowedTools.isEmpty, !allowedTools.contains(fnName) {
+                    throw ToolRecoveryError.disallowedToolCall(toolName: fnName)
+                }
                 if hasTools {
                     throw ToolRecoveryError.malformedToolArguments(toolName: fnName)
                 }
                 throw AssistantFailure(message: "The local model returned malformed tool arguments.")
             }
-            content.append(["type": "toolCall", "id": try string(call["id"]), "name": try string(function["name"]), "arguments": args])
+            let name = try string(function["name"])
+            if hasTools && !allowedTools.isEmpty && !allowedTools.contains(name) {
+                throw ToolRecoveryError.disallowedToolCall(toolName: name)
+            }
+            content.append(["type": "toolCall", "id": try string(call["id"]), "name": name, "arguments": args])
         }
         guard content.contains(where: { $0["type"] as? String != "thinking" }) else {
             throw content.isEmpty ? EmptyResponseError.empty : EmptyResponseError.reasoningOnly

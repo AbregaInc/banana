@@ -74,13 +74,48 @@ enum MailPiReply {
         return trimmed
     }
 
-    final class Passages {
-        var requested: [String] = []
-        var ownerTexts: [String] = []
-        var calendarAuthorized = false
+    final class Passages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _requested: [String] = []
+        private var _ownerTexts: [String] = []
+        private var _calendarAuthorized = false
+
+        var requested: [String] {
+            get { lock.withLock { _requested } }
+            set { lock.withLock { _requested = newValue } }
+        }
+
+        var ownerTexts: [String] {
+            get { lock.withLock { _ownerTexts } }
+            set { lock.withLock { _ownerTexts = newValue } }
+        }
+
+        var calendarAuthorized: Bool {
+            get { lock.withLock { _calendarAuthorized } }
+            set { lock.withLock { _calendarAuthorized = newValue } }
+        }
+
         var texts: [String] {
-            get { requested }
-            set { requested = newValue }
+            get { lock.withLock { _requested } }
+            set { lock.withLock { _requested = newValue } }
+        }
+
+        func appendCalendar(_ raw: String, authorizes: Bool) {
+            lock.withLock {
+                _requested.append(raw)
+                if authorizes { _calendarAuthorized = true }
+            }
+        }
+
+        func appendRecords(requested newRequested: [String], ownerTexts newOwnerTexts: [String]) {
+            lock.withLock {
+                _requested += newRequested
+                _ownerTexts += newOwnerTexts
+            }
+        }
+
+        func snapshot() -> (requested: [String], ownerTexts: [String], calendarAuthorized: Bool) {
+            lock.withLock { (_requested, _ownerTexts, _calendarAuthorized) }
         }
     }
 
@@ -155,10 +190,8 @@ enum MailPiReply {
                 guard let result = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                     return ["error": "Banana couldn’t read the calendar."]
                 }
-                passages.requested.append(raw)
-                if result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty {
-                    passages.calendarAuthorized = true
-                }
+                let authorizes = result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty
+                passages.appendCalendar(raw, authorizes: authorizes)
                 return result
             } catch is CancellationError {
                 throw CancellationError()
@@ -179,20 +212,21 @@ enum MailPiReply {
             case "read_attachments": items = try await tools.attachments()
             case "check_reply":
                 let draft = arguments["body"] as? String ?? ""
+                let state = passages.snapshot()
                 do {
                     if let sanitizeWithContext = tools.sanitizeReplyWithContext {
-                        let cleaned = try sanitizeWithContext(draft, passages.requested, passages.ownerTexts, passages.calendarAuthorized)
+                        let cleaned = try sanitizeWithContext(draft, state.requested, state.ownerTexts, state.calendarAuthorized)
                         return ["ok": true, "body": cleaned]
                     }
                     if let sanitizeWithOwner = tools.sanitizeReplyWithOwnerTexts {
-                        let cleaned = try sanitizeWithOwner(draft, passages.requested, passages.ownerTexts)
+                        let cleaned = try sanitizeWithOwner(draft, state.requested, state.ownerTexts)
                         return ["ok": true, "body": cleaned]
                     }
                     if let sanitize = tools.sanitizeReply {
-                        let cleaned = try sanitize(draft, passages.requested)
+                        let cleaned = try sanitize(draft, state.requested)
                         return ["ok": true, "body": cleaned]
                     }
-                    try tools.checkReply(draft, passages.texts)
+                    try tools.checkReply(draft, state.requested)
                     return ["ok": true, "body": draft]
                 } catch let failure as Failure {
                     return ["ok": false, "problem": failure.message]
@@ -225,8 +259,10 @@ enum MailPiReply {
             return ["error": "Banana couldn’t read that mail."]
         }
         let read = items.prefix(recordCap)
-        passages.requested += read.map { String($0.text.prefix(charCap)) }
-        passages.ownerTexts += read.filter { $0.source.hasPrefix("Outgoing") }.map { String($0.text.prefix(charCap)) }
+        passages.appendRecords(
+            requested: read.map { String($0.text.prefix(charCap)) },
+            ownerTexts: read.filter { $0.source.hasPrefix("Outgoing") }.map { String($0.text.prefix(charCap)) }
+        )
         return ["records": read.map { record($0, charLimit: charCap) }]
     }
 

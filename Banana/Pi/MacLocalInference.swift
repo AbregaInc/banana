@@ -180,14 +180,8 @@ final class MacLocalInference: ObservableObject {
         let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
         if let data = try? Data(contentsOf: configURL),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let modelType = (json["model_type"] as? String)?.lowercased() {
-            if modelType.hasPrefix("gemma4") {
-                args += ["--kv-quant", "8"]
-            } else if modelType.hasPrefix("qwen3_5") {
-                args += ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
-            } else if modelType.hasPrefix("lfm2") {
-                args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
-            }
+           let modelType = json["model_type"] as? String {
+            args += LocalInferenceTransport.mlxServeModelFlags(forModelType: modelType)
         }
         if let adapterDirectory = config.loraAdapterDirectory, !adapterDirectory.isEmpty {
             args += ["--lora", adapterDirectory]
@@ -915,9 +909,11 @@ final class MacLocalInference: ObservableObject {
                 json = single.json
                 requestBytes = single.requestBytes
             }
+            let allowedTools = Set((input["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
             let output: String
             do {
-                output = try LocalInferenceTransport.content(json, hasTools: hasTools, requiresToolCall: requiresToolCall)
+                output = try LocalInferenceTransport.content(
+                    json, hasTools: hasTools, requiresToolCall: requiresToolCall, allowedTools: allowedTools)
             } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
@@ -926,7 +922,7 @@ final class MacLocalInference: ObservableObject {
             } catch let recoveryError as LocalInferenceTransport.ToolRecoveryError {
                 let preferred: String? = switch recoveryError {
                 case .leakedToolMarkup(let name), .malformedToolArguments(let name): name
-                case .missingRequiredToolCall: nil
+                case .missingRequiredToolCall, .disallowedToolCall: nil
                 }
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,

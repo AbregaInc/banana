@@ -16,13 +16,13 @@ for (let i = 2; i < process.argv.length; ) {
   const k = process.argv[i];
   const v = process.argv[i + 1];
   const validKeys = [
-    '--model-path', '--port', '--mode', '--thinking', '--out', '--scenario',
+    '--model-path', '--mlx-serve', '--port', '--mode', '--thinking', '--out', '--scenario',
     '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
     '--ctx-budget', '--archive', '--deferred-tools',
   ];
   if (!validKeys.includes(k) || !v) {
     throw Error(
-      'Usage: node run.mjs --model-path DIR --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
+      'Usage: node run.mjs --model-path DIR [--mlx-serve BIN] --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
     );
   }
   args.set(k, v);
@@ -30,6 +30,7 @@ for (let i = 2; i < process.argv.length; ) {
 }
 
 const modelPath = args.get('--model-path');
+const mlxServeBin = args.get('--mlx-serve') ?? MLX_SERVE;
 const port = Number(args.get('--port'));
 const mode = args.get('--mode');
 const thinking = args.get('--thinking');
@@ -1325,12 +1326,12 @@ const mlxArgs = [
 if (kvQuant !== 'off') {
   mlxArgs.push('--kv-quant', kvQuant);
 }
-if (modelType.startsWith('qwen3_5')) {
+if (modelType.startsWith('qwen3_5') || modelType.startsWith('qwen4') || modelType.startsWith('inkling2')) {
   mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
 } else if (modelType.startsWith('lfm2')) {
   mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
 }
-const child = spawn(MLX_SERVE, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+const child = spawn(mlxServeBin, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
 let stderr = '';
 child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
 const runStartedAt = Date.now();

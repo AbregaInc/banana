@@ -322,6 +322,11 @@ final class GoogleCalendarService: ObservableObject {
         do {
             let result = try await interactiveSignIn(hint: accounts.isEmpty ? suggestedAccountEmail : nil)
             try accept(result.user)
+            if let email = result.user.profile?.email {
+                #if !BANANA_PUBLIC
+                cancelVoicePurge(accounts: [email])
+                #endif
+            }
             await BananaAccount.shared.googleSignedIn(code: result.serverAuthCode)
             if let email = result.user.profile?.email { await grantChanged(email: email) }
             try await loadCalendars()
@@ -362,6 +367,9 @@ final class GoogleCalendarService: ObservableObject {
             accountsNeedingReconnect.remove(email.lowercased())
             reconnectReasons[email.lowercased()] = nil
             tokenCache[email.lowercased()] = nil
+            #if !BANANA_PUBLIC
+            cancelVoicePurge(accounts: [email])
+            #endif
             await BananaAccount.shared.googleSignedIn(code: result.serverAuthCode)
             await grantChanged(email: email)
             do { try await loadCalendars() } catch { lastError = Self.friendlyMessage(for: error) }
@@ -383,6 +391,41 @@ final class GoogleCalendarService: ObservableObject {
         NotificationCenter.default.post(name: MailSenderImages.permissionsChanged, object: nil)
         #endif
     }
+
+    #if !BANANA_PUBLIC
+    private func scheduleVoicePurge(account: String) {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.scheduleAccountPurge(account)
+        #else
+        try? MailVoiceDataRetention.shared.schedulePurge(account: account)
+        #endif
+    }
+
+    private func scheduleVoicePurgeAll(accounts: [String]) {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.scheduleAllAccountsPurge(accounts: accounts)
+        #else
+        try? MailVoiceDataRetention.shared.schedulePurgeAll(accounts: accounts)
+        #endif
+    }
+
+    private func cancelVoicePurge(accounts: [String]) {
+        guard !accounts.isEmpty else { return }
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.cancelPendingPurge(accounts: accounts)
+        #else
+        try? MailVoiceDataRetention.shared.cancelPendingPurge(accounts: accounts)
+        #endif
+    }
+
+    private func sweepVoicePurges() {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.sweepExpiredPurges()
+        #else
+        _ = try? MailVoiceDataRetention.shared.purgeExpired()
+        #endif
+    }
+    #endif
 
     func identityToken(forEmail email: String) async throws -> String {
         guard let account = accounts.first(where: { $0.id == email.lowercased() }),
@@ -449,6 +492,7 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     func disconnect() async {
+        let disconnectedEmails = accounts.map(\.email)
         isWorking = true
         lastError = nil
         defer { isWorking = false }
@@ -480,6 +524,9 @@ final class GoogleCalendarService: ObservableObject {
         reconnectReasons = [:]
         restorationFinished = true
         clearAccountHint()
+        #if !BANANA_PUBLIC
+        scheduleVoicePurgeAll(accounts: disconnectedEmails)
+        #endif
     }
 
     @discardableResult
@@ -496,6 +543,11 @@ final class GoogleCalendarService: ObservableObject {
         }
         accounts = (accounts + added)
             .sorted { $0.email.localizedCaseInsensitiveCompare($1.email) == .orderedAscending }
+        #if !BANANA_PUBLIC
+        if !added.isEmpty {
+            cancelVoicePurge(accounts: added.map(\.email))
+        }
+        #endif
         return true
     }
 
@@ -2051,7 +2103,15 @@ final class GoogleCalendarService: ObservableObject {
                 return
             }
         }
-        guard !accounts.isEmpty else { return }
+        guard !accounts.isEmpty else {
+            #if !BANANA_PUBLIC
+            sweepVoicePurges()
+            #endif
+            return
+        }
+        #if !BANANA_PUBLIC
+        cancelVoicePurge(accounts: accounts.map(\.email))
+        #endif
         do {
             try await loadCalendars()
         } catch {
@@ -2281,6 +2341,9 @@ final class GoogleCalendarService: ObservableObject {
         tokenCache[email.lowercased()] = nil
         calendars.removeAll { $0.accountEmail.lowercased() == email.lowercased() }
         if accounts.isEmpty { clearAccountHint() }
+        #if !BANANA_PUBLIC
+        scheduleVoicePurge(account: email)
+        #endif
         try? await loadCalendars()
     }
 

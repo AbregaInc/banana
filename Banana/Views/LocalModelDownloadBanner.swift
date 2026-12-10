@@ -197,7 +197,8 @@ struct LocalModelSettingsSection: View {
             }
 
             #if !BANANA_PUBLIC
-            if model.tier == .large && model.isReady {
+            if model.tier == .large && model.isReady
+                && (MailVoiceAdapterStore.sftTrainingEnabled || MailVoiceAdapterManager.shared.hasStoredAdapters) {
                 LocalModelVoiceAdapterRows(confirmingVoiceReset: $confirmingVoiceReset)
             }
             #endif
@@ -224,14 +225,16 @@ private struct LocalModelVoiceAdapterRows: View {
     @Binding var confirmingVoiceReset: Bool
 
     var body: some View {
-        Toggle("Personalize mail voice", isOn: Binding(
-            get: { voiceAdapter.state.enabled },
-            set: { voiceAdapter.setEnabled($0) }
-        ))
-        .accessibilityIdentifier("localModel.settings.voiceAdapter.toggle")
-        LabeledContent("Mail voice", value: voiceAdapter.statusLabel)
-            .accessibilityIdentifier("localModel.settings.voiceAdapter.status")
-        if voiceAdapter.state.active != nil {
+        if MailVoiceAdapterStore.sftTrainingEnabled {
+            Toggle("Personalize mail voice", isOn: Binding(
+                get: { voiceAdapter.state.enabled },
+                set: { voiceAdapter.setEnabled($0) }
+            ))
+            .accessibilityIdentifier("localModel.settings.voiceAdapter.toggle")
+            LabeledContent("Mail voice", value: voiceAdapter.statusLabel)
+                .accessibilityIdentifier("localModel.settings.voiceAdapter.status")
+        }
+        if voiceAdapter.hasStoredAdapters {
             Button("Reset Mail Voice…", role: .destructive) { confirmingVoiceReset = true }
                 .accessibilityIdentifier("localModel.settings.voiceAdapter.reset")
         }

@@ -729,6 +729,15 @@ struct BananaApp: App {
     private var configuredRoot: some View {
         configuredPlatformRoot
             .task { await wireUp() }
+            #if !BANANA_PUBLIC
+            .task {
+                #if os(macOS) && BANANA_AI
+                MailVoiceAdapterManager.shared.sweepExpiredPurges()
+                #else
+                _ = try? MailVoiceDataRetention.shared.purgeExpired()
+                #endif
+            }
+            #endif
             #if os(macOS) && BANANA_AI && !BANANA_PUBLIC
             .task {
                 MacLocalInference.shared.resolveVoiceAdapter = { modelID, revision in

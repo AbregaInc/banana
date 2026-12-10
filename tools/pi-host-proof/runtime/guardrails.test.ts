@@ -1622,3 +1622,65 @@ test('missingCalendarCategoryHints detects omitted recurring/joinURL items and r
   assert.equal(seenReqs.length, 2);
   assert.equal(textOf(out), completeReply);
 });
+
+test('guardrailedGeneration strips unrequested calendar or query filters introduced mid-pagination while keeping prior filters', async () => {
+  const calTool = tool('list_calendar_events', {
+    startDate: { type: 'string' },
+    endDate: { type: 'string' },
+    calendar: { type: 'string' },
+    query: { type: 'string' },
+    cursor: { type: 'string' },
+  });
+
+  const unfilteredPage2 = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [
+        { role: 'user', text: 'List all events on my calendar in December 2026.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'p1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31' } }] },
+        { role: 'toolResult', toolCallId: 'p1', toolName: 'list_calendar_events', text: '{"items":[],"hasMore":true,"nextCursor":"20"}' },
+      ],
+      tools: [calTool],
+    },
+    async () => ({
+      content: [{
+        type: 'toolCall',
+        id: 'p2',
+        name: 'list_calendar_events',
+        arguments: { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Sync' },
+      }],
+    }),
+  );
+  assert.deepEqual((unfilteredPage2.content[0] as NativeToolCallPart).arguments, {
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    cursor: '20',
+  });
+
+  const filteredPage2 = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [
+        { role: 'user', text: 'List Work Review events in December 2026.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'f1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31', calendar: 'Work', query: 'Review' } }] },
+        { role: 'toolResult', toolCallId: 'f1', toolName: 'list_calendar_events', text: '{"items":[],"hasMore":true,"nextCursor":"20"}' },
+      ],
+      tools: [calTool],
+    },
+    async () => ({
+      content: [{
+        type: 'toolCall',
+        id: 'f2',
+        name: 'list_calendar_events',
+        arguments: { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Review' },
+      }],
+    }),
+  );
+  assert.deepEqual((filteredPage2.content[0] as NativeToolCallPart).arguments, {
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    cursor: '20',
+    calendar: 'Work',
+    query: 'Review',
+  });
+});

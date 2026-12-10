@@ -257,6 +257,9 @@ final class BananaAccount: ObservableObject {
     }
 
     func googleDisconnected(email: String) async {
+        #if !BANANA_PUBLIC
+        scheduleVoicePurge(account: email)
+        #endif
         guard isSignedIn else { return }
         if case let (data, 200)? = await send(.channels),
            let channels = try? JSONDecoder().decode(BananaService.ChannelsAnswer.self, from: data).channels {
@@ -293,6 +296,13 @@ final class BananaAccount: ObservableObject {
               case let (data, status)? = await send(.account), session == requestedSession else { return false }
         guard status == 200, let described = try? JSONDecoder().decode(BananaService.Account.self, from: data) else { return false }
         account = described
+        #if !BANANA_PUBLIC
+        let okEmails = described.google.filter { $0.status == "ok" }.map(\.email)
+        cancelVoicePurge(accounts: okEmails)
+        for disconnectedGoogle in described.google where disconnectedGoogle.status == "disconnected" {
+            scheduleVoicePurge(account: disconnectedGoogle.email)
+        }
+        #endif
         ensureSessionPersisted(requestedSession)
         return true
     }
@@ -318,6 +328,9 @@ final class BananaAccount: ObservableObject {
             let deleted = account?.id
             staysSignedOut = true
             signedOut()
+            #if !BANANA_PUBLIC
+            purgeVoiceDataImmediately()
+            #endif
             if let deleted { SpaceSyncLaunch.forget(account: deleted) }
             lastError = nil
             return true
@@ -551,6 +564,39 @@ final class BananaAccount: ObservableObject {
     }
 
     #if !BANANA_PUBLIC
+    private func scheduleVoicePurge(account: String) {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.scheduleAccountPurge(account)
+        #else
+        try? MailVoiceDataRetention.shared.schedulePurge(account: account)
+        #endif
+    }
+
+    private func scheduleVoicePurgeAll(accounts: [String]) {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.scheduleAllAccountsPurge(accounts: accounts)
+        #else
+        try? MailVoiceDataRetention.shared.schedulePurgeAll(accounts: accounts)
+        #endif
+    }
+
+    private func cancelVoicePurge(accounts: [String]) {
+        guard !accounts.isEmpty else { return }
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.cancelPendingPurge(accounts: accounts)
+        #else
+        try? MailVoiceDataRetention.shared.cancelPendingPurge(accounts: accounts)
+        #endif
+    }
+
+    private func purgeVoiceDataImmediately() {
+        #if os(macOS) && BANANA_AI
+        MailVoiceAdapterManager.shared.purgeAllImmediately()
+        #else
+        try? MailVoiceDataRetention.shared.purgeAllImmediately()
+        #endif
+    }
+
     private static let mailJournal = CloudProviderOperationJournal(
         directory: AppSupport.directory.appendingPathComponent("mail-cloud-operations", isDirectory: true))
 
@@ -805,6 +851,7 @@ final class BananaAccount: ObservableObject {
     }
 
     private func signedOut(removing refused: Data? = nil, includeSynced: Bool = true) {
+        let emails = account?.google.map(\.email) ?? []
         session = nil
         FeatureAccessStore.shared.bind(session: nil, host: BananaService.host)
         account = nil
@@ -819,6 +866,9 @@ final class BananaAccount: ObservableObject {
                                      accounts: Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount])),
                                      refused: refused, includeSynced: includeSynced)
         defaults.removeObject(forKey: "bananaWatchLists")
+        #if !BANANA_PUBLIC
+        scheduleVoicePurgeAll(accounts: emails)
+        #endif
         PlaybackDiagnostics.shared.log("☁️ account", includeSynced ? "signed out" : "signed out locally")
     }
 

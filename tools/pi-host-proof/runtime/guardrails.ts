@@ -1,4 +1,5 @@
-import { deviceOnlyMailTools } from './capability-routing.ts';
+import { deviceOnlyMailTools, missingCalendarCategoryHints } from './capability-routing.ts';
+export { missingCalendarCategoryHints };
 import { compactPriorToolResults } from './context-archive.ts';
 import {
   UNSUPPORTED_MAIL_FOLDER_MESSAGE,
@@ -131,6 +132,7 @@ function sanitizeToolArguments(
   call: NativeToolCallPart,
   tools: ReadonlyArray<NativeToolDefinition>,
   observed?: { selectionKeys: ReadonlySet<string>; eventKeys: ReadonlySet<string> },
+  priorCalendarArgs?: Record<string, unknown> | null,
 ): NativeToolCallPart {
   let name = call.name;
   if (!tools.some((tool) => tool.name === name)) {
@@ -167,6 +169,18 @@ function sanitizeToolArguments(
     cleaned.period.trim().length > 0
   ) {
     delete cleaned.period;
+  }
+  if (
+    name === 'list_calendar_events' &&
+    hasNonEmptyString(cleaned.cursor) &&
+    priorCalendarArgs
+  ) {
+    if (typeof cleaned.calendar === 'string' && !hasNonEmptyString(priorCalendarArgs.calendar)) {
+      delete cleaned.calendar;
+    }
+    if (typeof cleaned.query === 'string' && !hasNonEmptyString(priorCalendarArgs.query)) {
+      delete cleaned.query;
+    }
   }
   if (observed) {
     const hasMailFallback =
@@ -801,80 +815,6 @@ export function incompletePaginationTarget(
   return null;
 }
 
-export function missingCalendarCategoryHints(
-  text: string,
-  latestUserText: string,
-  turnToolResults: ReadonlyArray<NativeToolResultMessage>,
-): string[] {
-  const unquoted = hideQuotedData(latestUserText);
-  if (/\bhow many\b/i.test(unquoted) && !/\b(?:which|list|what are|show|name)\b/i.test(unquoted)) {
-    return [];
-  }
-
-  const items: Array<Record<string, unknown>> = [];
-  for (const result of turnToolResults) {
-    if (result.isError || result.toolName !== 'list_calendar_events') continue;
-    try {
-      const parsed = JSON.parse(result.text) as { items?: unknown };
-      if (!Array.isArray(parsed.items)) continue;
-      for (const item of parsed.items) {
-        if (item && typeof item === 'object' && !Array.isArray(item)) {
-          items.push(item as Record<string, unknown>);
-        }
-      }
-    } catch {}
-  }
-  if (items.length === 0 || items.length > 20) return [];
-
-  const lowerText = text.toLowerCase();
-  const hints: string[] = [];
-
-  if (/\brecurr(?:ing|ence)\b|\brepeat(?:ing|s)\b/i.test(unquoted)) {
-    const missingRecurring = items.some(
-      (item) =>
-        item.isRecurring === true &&
-        typeof item.title === 'string' &&
-        item.title.trim().length > 0 &&
-        !lowerText.includes(item.title.trim().toLowerCase()),
-    );
-    if (missingRecurring) hints.push('recurring events (isRecurring: true)');
-  }
-
-  if (/\b(?:tentative|awaiting(?:\s+my)?\s+response|needs?\s+action|haven['’]t\s+responded|unanswered)\b/i.test(unquoted)) {
-    const missingRsvp = items.some(
-      (item) =>
-        (item.myResponse === 'tentative' || item.myResponse === 'needsAction') &&
-        typeof item.title === 'string' &&
-        item.title.trim().length > 0 &&
-        !lowerText.includes(item.title.trim().toLowerCase()),
-    );
-    if (missingRsvp) hints.push('tentative or awaiting-response events (myResponse)');
-  }
-
-  if (/\b(?:all\s+other\w*\s+declined|others\s+(?:all\s+)?declined|everyone\s+(?:else\s+)?declined)\b/i.test(unquoted)) {
-    const missingDeclined = items.some(
-      (item) =>
-        item.othersAllDeclined === true &&
-        typeof item.title === 'string' &&
-        item.title.trim().length > 0 &&
-        !lowerText.includes(item.title.trim().toLowerCase()),
-    );
-    if (missingDeclined) hints.push('events where all other attendees declined (othersAllDeclined: true)');
-  }
-
-  if (/\b(?:join\s+links?|video\s+(?:join\s+)?links?|meeting\s+links?|join\s*urls?)\b/i.test(unquoted)) {
-    const missingJoinLink = items.some(
-      (item) =>
-        typeof item.joinURL === 'string' &&
-        item.joinURL.trim().length > 0 &&
-        !lowerText.includes(item.joinURL.trim().toLowerCase()),
-    );
-    if (missingJoinLink) hints.push('video join links (joinURL)');
-  }
-
-  return hints;
-}
-
 export async function guardrailedGeneration(
   request: NativeModelRequest,
   rawGenerate: NativeGenerateFn,
@@ -918,11 +858,16 @@ export async function guardrailedGeneration(
   };
 
   const executedKeys = new Set<string>();
+  let lastCalendarCallArgs: Record<string, unknown> | null = null;
   for (const message of turnMessages) {
     if (!isAssistant(message)) continue;
     for (const part of message.content ?? []) {
       if (part.type === 'toolCall') {
-        executedKeys.add(canonicalToolKey(part.name, sanitizeToolArguments(part, effectiveRequest.tools, observedKeys).arguments));
+        const sanitizedPrior = sanitizeToolArguments(part, effectiveRequest.tools, observedKeys, lastCalendarCallArgs);
+        executedKeys.add(canonicalToolKey(part.name, sanitizedPrior.arguments));
+        if (sanitizedPrior.name === 'list_calendar_events') {
+          lastCalendarCallArgs = sanitizedPrior.arguments ?? null;
+        }
       }
     }
   }
@@ -1103,7 +1048,7 @@ export async function guardrailedGeneration(
     }
 
     if (calls.length > 1) {
-      const sanitizedCalls = calls.map((c) => sanitizeToolArguments(c, effectiveRequest.tools, observedKeys));
+      const sanitizedCalls = calls.map((c) => sanitizeToolArguments(c, effectiveRequest.tools, observedKeys, lastCalendarCallArgs));
       if (sanitizedCalls.some((c) => isUnsupportedFolderRequest(c))) {
         return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
       }
@@ -1159,7 +1104,7 @@ export async function guardrailedGeneration(
       }
     }
 
-    const chosen = sanitizeToolArguments(calls[0], effectiveRequest.tools, observedKeys);
+    const chosen = sanitizeToolArguments(calls[0], effectiveRequest.tools, observedKeys, lastCalendarCallArgs);
     if (isUnsupportedFolderRequest(chosen)) {
       return textResult(UNSUPPORTED_MAIL_FOLDER_MESSAGE);
     }

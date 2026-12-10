@@ -186,30 +186,114 @@ extension MailDraftPrompt {
         }
     }
 
+    static func stripInstructionMetadata(_ instruction: String) -> String {
+        let markers = [
+            "\n\nOwner voice",
+            "\nOwner voice",
+            "\n\nStyle adjustment:",
+            "\nStyle adjustment:",
+            "\n\nMy draft so far (data):",
+            "\n\nSelected email (data):",
+        ]
+        var end = instruction.endIndex
+        for marker in markers {
+            if let found = instruction.range(of: marker), found.lowerBound < end {
+                end = found.lowerBound
+            }
+        }
+        return String(instruction[..<end]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func ownerMentions(verb: String, detail: String, in instruction: String) -> Bool {
-        guard let marker = instruction.range(of: "My answers: ") else { return false }
-        let pairs = instruction[marker.upperBound...].components(separatedBy: "; ")
-        let auxiliaries: Set<String> = ["be", "also", "have", "get", "go", "do"]
+        let stripped = stripInstructionMetadata(instruction)
+        let auxiliaries: Set<String> = ["be", "also", "have", "get", "go", "do", "need", "want", "plan", "going"]
+        let ownerStopWords: Set<String> = [
+            "from", "with", "into", "onto", "over", "about", "that", "this", "these", "those",
+            "them", "they", "your", "their", "ours", "some", "more", "also", "very", "will",
+            "have", "been", "just", "here", "well", "then", "than", "only", "there", "were",
+            "does", "what", "when", "where", "which", "whom", "whose", "each", "both", "such",
+            "other", "info", "information", "details", "detail", "thread", "email", "message",
+            "note", "later", "soon", "regarding", "everything", "anything", "something",
+            "someone", "people", "folks", "guys", "team", "back", "over", "along", "ahead"
+        ]
         let detailWords = detail.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)
         var verbWord = verb.lowercased()
         var objectWords = detailWords
         if auxiliaries.contains(verbWord), let next = detailWords.first { verbWord = next; objectWords = Array(detailWords.dropFirst()) }
+        if verbWord == "to", let next = objectWords.first { verbWord = next; objectWords = Array(objectWords.dropFirst()) }
         guard verbWord.count >= 3 else { return false }
         let stem = String(verbWord.prefix(verbWord.count >= 5 ? 4 : 3))
-        let objects = objectWords.filter { $0.count >= 4 }
+        let objects = objectWords.filter { $0.count >= 4 && !ownerStopWords.contains($0) }
         let negative = try! NSRegularExpression(pattern: #"(?i)\b(?:no|not|never|don['’]t|doesn['’]t|won['’]t|can['’]t|cannot|if|unless|only after|once)\b"#)
-        for pair in pairs {
-            let halves = pair.components(separatedBy: " → ")
-            guard halves.count == 2 else { continue }
-            let answer = halves[1]
-            if negative.firstMatch(in: pair, range: NSRange(pair.startIndex..., in: pair)) != nil { continue }
-            guard answer.range(of: #"(?i)^\s*(?:yes|yeah|sure|ok|okay|correct|done|happy to|i will|i'll|we will|we'll)\b"#, options: .regularExpression) != nil ||
-                    !halves[0].trimmingCharacters(in: .whitespaces).hasSuffix("?") || answer.split(separator: " ").count > 2 else { continue }
-            let said = pair.lowercased().replacingOccurrences(of: "’", with: "'").split { !$0.isLetter && !$0.isNumber }.map(String.init)
-            guard said.contains(where: { $0.hasPrefix(stem) }) else { continue }
-            if objects.allSatisfy({ word in said.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }) { return true }
+        let leadingDecline = try! NSRegularExpression(pattern: #"(?i)^(?:no|nope|nah),\s*"#)
+        let softCondition = try! NSRegularExpression(pattern: #"(?i)\bif\s+(?:needed|necessary|helpful|applicable|relevant)\b"#)
+        let actionFamilies: [Set<String>] = [
+            ["sent", "send", "sending", "emailed", "email", "forwarded", "forward", "passed", "pass", "shared", "share", "texted", "text", "messaged", "message"],
+            ["scheduled", "schedule", "booked", "book", "arranged", "arrange", "set", "confirmed", "confirm"],
+            ["attached", "attach", "enclosed", "enclose", "included", "include", "uploaded", "upload", "added", "add", "submitted", "submit", "cc", "ccd", "cced", "copied", "copy", "looped", "loop"],
+            ["updated", "update", "changed", "change", "fixed", "fix", "resolved", "resolve", "corrected", "correct", "edited", "edit"],
+        ]
+        func wordsMatchVerb(_ words: [String]) -> Bool {
+            if words.contains(where: { $0.hasPrefix(stem) }) { return true }
+            for family in actionFamilies where family.contains(where: { $0.hasPrefix(stem) || verbWord == $0 }) {
+                if words.contains(where: { word in family.contains(word) }) { return true }
+            }
+            return false
         }
-        return false
+        func tokenize(_ text: String) -> [String] {
+            text.lowercased().replacingOccurrences(of: "’", with: "").replacingOccurrences(of: "'", with: "")
+                .split { !$0.isLetter && !$0.isNumber }.map(String.init)
+        }
+        if let marker = stripped.range(of: "My answers: ") {
+            let pairs = stripped[marker.upperBound...].components(separatedBy: "; ")
+            for pair in pairs {
+                let halves = pair.components(separatedBy: " → ")
+                guard halves.count == 2 else { continue }
+                let answer = halves[1]
+                let checkablePair = softCondition.stringByReplacingMatches(in: pair, range: NSRange(pair.startIndex..., in: pair), withTemplate: "")
+                if negative.firstMatch(in: checkablePair, range: NSRange(checkablePair.startIndex..., in: checkablePair)) != nil { continue }
+                let answerTokens = tokenize(answer)
+                guard answer.range(of: #"(?i)^\s*(?:yes|yeah|sure|ok|okay|correct|done|happy to|i will|i'll|we will|we'll)\b"#, options: .regularExpression) != nil ||
+                        !halves[0].trimmingCharacters(in: .whitespaces).hasSuffix("?") ||
+                        answer.split(separator: " ").count > 2 ||
+                        wordsMatchVerb(answerTokens) else { continue }
+                let said = tokenize(pair)
+                guard wordsMatchVerb(said) else { continue }
+                if objects.allSatisfy({ word in said.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }) { return true }
+            }
+            return false
+        }
+        guard !stripped.isEmpty, !MailDraftWorkflow.isGeneralReply(stripped) else { return false }
+        let notesLead = try! NSRegularExpression(pattern: #"(?i)^\s*write my reply using these owner notes:\s*"#)
+        let notesBody = notesLead.stringByReplacingMatches(in: stripped, range: NSRange(stripped.startIndex..., in: stripped), withTemplate: "")
+        var nonNegativeClauses: [[String]] = []
+        var allNonNegativeWords = Set<String>()
+        for rawClause in notesBody.components(separatedBy: CharacterSet(charactersIn: ".;!\n")) {
+            let trimmedClause = rawClause.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clause = leadingDecline.stringByReplacingMatches(in: trimmedClause, range: NSRange(trimmedClause.startIndex..., in: trimmedClause), withTemplate: "")
+            guard !clause.isEmpty else { continue }
+            let checkableClause = softCondition.stringByReplacingMatches(in: clause, range: NSRange(clause.startIndex..., in: clause), withTemplate: "")
+            guard negative.firstMatch(in: checkableClause, range: NSRange(checkableClause.startIndex..., in: checkableClause)) == nil else { continue }
+            let clauseTokens = tokenize(clause)
+            nonNegativeClauses.append(clauseTokens)
+            allNonNegativeWords.formUnion(clauseTokens)
+        }
+        if !nonNegativeClauses.isEmpty {
+            let leadingDetails = Array(detailWords.prefix(2))
+            let conversationalNotice =
+                (verbWord == "let" && (leadingDetails == ["you", "know"] || leadingDetails == ["them", "know"])) ||
+                (verbWord == "keep" && (leadingDetails == ["you", "posted"] || leadingDetails == ["you", "updated"]))
+            if conversationalNotice { return true }
+            let schedulingWords: Set<String> = [
+                "meet", "meeting", "chat", "call", "connect", "schedule",
+                "sync", "coffee", "lunch", "dinner", "time"
+            ]
+            if verbWord == "make" && detailWords.first == "time" && !allNonNegativeWords.isDisjoint(with: schedulingWords) {
+                return true
+            }
+        }
+        return nonNegativeClauses.contains(where: { wordsMatchVerb($0) }) &&
+            objects.allSatisfy { word in allNonNegativeWords.contains(where: { $0.hasPrefix(String(word.prefix(5))) }) }
     }
 
     private static let units: [String: (dimension: String, factor: Int)] = {
@@ -263,14 +347,19 @@ extension MailDraftPrompt {
 
     private enum Grounding {
         static let weekdays = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
-        static let weekday = expression(#"(?i)\b(sun(?:day)?|mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?)\b"#)
+        static let weekday = expression(#"(?i)\b(sun(?:day)?|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:rsday|r(?:sday|s)?)?|fri(?:day)?|sat(?:urday)?)\b"#)
         static let monthNames = ["january", "february", "march", "april", "may", "june", "july",
                                  "august", "september", "october", "november", "december"]
         static let monthPattern = monthNames.map { String($0.prefix(3)) + "(?:" + $0.dropFirst(3) + ")?" }.joined(separator: "|")
         static let amount = #"[0-9]+(?:[.,][0-9]+|[\u00A0\u202F ][0-9]{3}\b)*"#
+        static let scaleSuffix = #"(?:[kKmMbB](?![A-Za-z0-9])|\s+(?:thousand|million|billion)\b)"#
+        static let scaledAmount = amount + "(?:" + scaleSuffix + ")?"
         static let currency = #"US\$|CA\$|C\$|AU\$|A\$|\$|€|£|¥|USD|EUR|GBP|CAD|AUD|JPY|CHF|dollars?|euros?|pounds?|yen"#
-        static let currencyBefore = expression("(?i)(?<![A-Za-z0-9])([-−]?)(" + currency + ")\\s*([-−]?" + amount + ")")
-        static let currencyAfter = expression("(?i)(?<![A-Za-z0-9.,])([-−]?" + amount + ")\\s*(" + currency + ")(?![A-Za-z])")
+        static let currencyBefore = expression("(?i)(?<![A-Za-z0-9])([-−]?)(" + currency + ")\\s*([-−]?" + scaledAmount + ")")
+        static let currencyAfter = expression("(?i)(?<![A-Za-z0-9.,])([-−]?" + scaledAmount + ")\\s*(" + currency + ")(?![A-Za-z])")
+        static let bareScaledCurrency = expression(#"(?i)(?<![A-Za-z0-9.$€£¥])([0-9]+(?:[.,][0-9]+)?)(?:([kKmMbB])(?![A-Za-z0-9])|\s+(thousand|million|billion)\b(?![A-Za-z0-9]))"#)
+        static let hasMillionScale = expression(#"(?i)(?:[$€£¥]|\b)[0-9]+(?:[.,][0-9]+)?(?:\s*million\b|[mM](?![A-Za-z0-9]))"#)
+        static let bareFinancialNumber = expression(#"(?i)(?<![A-Za-z0-9.$€£¥])([0-9]+(?:[.,][0-9]+)?)\s+(?:cap|valuation|val|post|pre|post-money|pre-money|round|raise|arr|revenue|ebitda|fund|target)\b"#)
         static let isoDate = expression(#"\b([0-9]{4})-([0-9]{2})-([0-9]{2})\b"#)
         static let monthFirst = expression("(?i)\\b(" + monthPattern + ")\\.?\\s+([0-9]{1,2})(?:st|nd|rd|th)?\\b(?:,?\\s+([0-9]{4})\\b)?")
         static let dayFirst = expression("(?i)\\b([0-9]{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(" + monthPattern + ")\\.?\\b(?:,?\\s+([0-9]{4})\\b)?")
@@ -303,14 +392,40 @@ extension MailDraftPrompt {
             case "¥", "YEN": key = "JPY"
             default: key = raw.uppercased()
             }
-            let compact = value.filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            let upper = trimmed.uppercased()
+            let multiplier: Int
+            let numericPart: String
+            if upper.hasSuffix("BILLION") {
+                multiplier = 1_000_000_000
+                numericPart = String(trimmed.dropLast("BILLION".count))
+            } else if upper.hasSuffix("MILLION") {
+                multiplier = 1_000_000
+                numericPart = String(trimmed.dropLast("MILLION".count))
+            } else if upper.hasSuffix("THOUSAND") {
+                multiplier = 1_000
+                numericPart = String(trimmed.dropLast("THOUSAND".count))
+            } else if upper.hasSuffix("B") {
+                multiplier = 1_000_000_000
+                numericPart = String(trimmed.dropLast())
+            } else if upper.hasSuffix("M") {
+                multiplier = 1_000_000
+                numericPart = String(trimmed.dropLast())
+            } else if upper.hasSuffix("K") {
+                multiplier = 1_000
+                numericPart = String(trimmed.dropLast())
+            } else {
+                multiplier = 1
+                numericPart = trimmed
+            }
+            let compact = numericPart.filter { !$0.isWhitespace }.replacingOccurrences(of: "−", with: "-")
             let negative = compact.hasPrefix("-") ? "-" : ""
             let digits = compact.trimmingCharacters(in: CharacterSet(charactersIn: "-"))
             let separators = digits.indices.filter { digits[$0] == "." || digits[$0] == "," }
             var whole = digits, fraction = ""
             if let last = separators.last {
                 let end = digits[digits.index(after: last)...]
-                if end.count == 3 && separators.count == 1 && digits[last] == "." {
+                if multiplier == 1 && end.count == 3 && separators.count == 1 && digits[last] == "." {
                     return "currency:" + key + negative + "literal:" + digits
                 }
                 if end.count <= 2 || Set(separators.map { digits[$0] }).count > 1 {
@@ -319,7 +434,19 @@ extension MailDraftPrompt {
                 }
             }
             let integral = String(whole.filter(\.isNumber).drop(while: { $0 == "0" }))
-            return "currency:" + key + negative + (integral.isEmpty ? "0" : integral) + "." + fraction
+            let cleanIntegral = integral.isEmpty ? "0" : integral
+            if multiplier > 1,
+               let base = Decimal(string: fraction.isEmpty ? cleanIntegral : cleanIntegral + "." + fraction,
+                                  locale: Locale(identifier: "en_US_POSIX")) {
+                let scaled = NSDecimalNumber(decimal: base * Decimal(multiplier)).stringValue
+                let parts = scaled.split(separator: ".", maxSplits: 1, omittingEmptySubsequences: false)
+                let scaledIntegral = String(parts[0])
+                let scaledFraction = parts.count > 1
+                    ? String(parts[1].reversed().drop(while: { $0 == "0" }).reversed())
+                    : ""
+                return "currency:" + key + negative + scaledIntegral + "." + scaledFraction
+            }
+            return "currency:" + key + negative + cleanIntegral + "." + fraction
         }
 
         static func facts(in text: String, asEvidence: Bool = false) -> Set<String> {
@@ -333,6 +460,17 @@ extension MailDraftPrompt {
             }
             for m in captures(currencyBefore, text) { addAmount(m[2], m[1] + m[3]) }
             for match in captures(currencyAfter, text) { addAmount(match[2], match[1]) }
+            if asEvidence {
+                for m in captures(bareScaledCurrency, text) {
+                    let suffix = m[2].isEmpty ? m[3] : m[2]
+                    addAmount("$", m[1] + suffix)
+                }
+                if !captures(hasMillionScale, text).isEmpty {
+                    for m in captures(bareFinancialNumber, text) {
+                        addAmount("$", m[1] + "M")
+                    }
+                }
+            }
             func addDate(_ month: Int, _ day: Int, _ year: String) {
                 result.insert("date:\(year)-\(month)-\(day)")
                 if asEvidence {
@@ -348,7 +486,9 @@ extension MailDraftPrompt {
                 }
             }
             for m in captures(weekday, text) {
-                if let day = weekdays.first(where: { $0.hasPrefix(m[1].lowercased()) }) { result.insert("weekday:" + day) }
+                let token = m[1].lowercased()
+                let normalized = token == "weds" ? "wednesday" : token
+                if let day = weekdays.first(where: { $0.hasPrefix(normalized) }) { result.insert("weekday:" + day) }
             }
             for m in captures(isoDate, text) { addDate(Int(m[2])!, Int(m[3])!, m[1]) }
             for (rule, month, day) in [(monthFirst, 1, 2), (dayFirst, 2, 1)] {
@@ -394,7 +534,7 @@ extension MailDraftPrompt {
                 guard let range = Range(match.range, in: text), let verb = Range(match.range(at: 1), in: text) else { continue }
                 let lead = String(text[..<range.lowerBound])
                 if !captures(indirectOffer, lead).isEmpty { continue }
-                let tail = text[range.upperBound...].replacingOccurrences(
+                let tail = String(text[range.upperBound...].prefix { !".!?\n".contains($0) }).replacingOccurrences(
                     of: #"[.!?]\s+(?:thanks|thank you)[.!\s]*$"#, with: "",
                     options: [.regularExpression, .caseInsensitive])
                 var actionText = String(text[verb]) + " " + tail
@@ -427,7 +567,7 @@ extension MailDraftPrompt {
         static func actionClaims(in text: String) -> Set<String> {
             var result = Set<String>()
             let ignored = Set(["a","an","the","that","this","my","your","our","their","already","just"])
-            let ends = Set(["and","but","so","which","because","before","after"])
+            let ends = Set(["and","but","so","which","because","before","after","if","when","unless","until","while","once"])
             for (rule, kind) in [(claim, "completed"), (ellipticalClaim, "completed"), (undertaking, "undertaking"), (approval, "authorization")] {
               for match in rule.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 guard let range = Range(match.range, in: text), let verb = Range(match.range(at: 1), in: text) else { continue }

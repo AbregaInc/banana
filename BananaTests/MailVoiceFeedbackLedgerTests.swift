@@ -278,5 +278,47 @@ final class MailVoiceFeedbackLedgerTests: XCTestCase {
         try store.purge(account: account)
         XCTAssertTrue(try store.loadEvents(account: account, nowMillis: nowMillis).isEmpty)
     }
+
+    func testStoredAccountsDecodeHexAndPurgeAll() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("voice-ledger-all-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = MailVoiceFeedbackStore(baseDirectory: root)
+        let nowMillis: Int64 = 1_765_000_000_000
+
+        XCTAssertNil(MailVoiceFeedbackStore.decodeAccountHex("default"))
+        XCTAssertNil(MailVoiceFeedbackStore.decodeAccountHex("abc"))
+        XCTAssertNil(MailVoiceFeedbackStore.decodeAccountHex("zz"))
+        XCTAssertNil(MailVoiceFeedbackStore.decodeAccountHex("6E6F"))
+        XCTAssertEqual(MailVoiceFeedbackStore.decodeAccountHex("6162"), "ab")
+
+        try store.append(MailVoiceDraftEvent(
+            id: "ev-1",
+            account: "Noor@Plan.Example",
+            register: "external",
+            inboundPrompt: "Ping",
+            generatedDraft: "Sure.",
+            finalSentBody: "Sure.",
+            outcome: .sentUnchanged,
+            editRatio: 0.0,
+            createdAtMillis: nowMillis
+        ))
+        try store.append(MailVoiceDraftEvent(
+            id: "ev-2",
+            account: "work@acme.example",
+            register: "sameDomain",
+            inboundPrompt: "Status?",
+            generatedDraft: "On track.",
+            finalSentBody: "On track.",
+            outcome: .sentUnchanged,
+            editRatio: 0.0,
+            createdAtMillis: nowMillis
+        ))
+        XCTAssertEqual(store.storedAccounts(), ["noor@plan.example", "work@acme.example"])
+
+        try store.purgeAll()
+        XCTAssertTrue(store.storedAccounts().isEmpty)
+        XCTAssertTrue(try store.loadEvents(account: "noor@plan.example", nowMillis: nowMillis).isEmpty)
+        XCTAssertTrue(try store.loadEvents(account: "work@acme.example", nowMillis: nowMillis).isEmpty)
+    }
 }
 #endif

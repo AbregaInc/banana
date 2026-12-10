@@ -83,9 +83,12 @@ import Combine
                         guard let self, self.accessRefresh == nil else { return }
                         self.accessRefresh = Task { @MainActor [weak self, weak source] in
                             self?.accessRefresh = nil
-                            source?.accessChanged()
+                            guard let source else { return }
+                            source.accessChanged()
+                            self?.syncVoiceRetention(for: source)
                         }
                     }
+                syncVoiceRetention(for: source)
                 installSession(MailSession.installLive(source))
                 Task.detached(priority: .utility) { stores.checkpointOversizedLogs() }
             } catch {
@@ -140,6 +143,22 @@ import Combine
                 reader.setRemoteLoadState(.failed)
             }
         }
+    }
+
+    private func syncVoiceRetention(for source: MailLiveSource) {
+        let connectedIDs = source.accounts.filter { $0.state == .connected }.map(\.id)
+        #if os(macOS) && BANANA_AI
+        if !connectedIDs.isEmpty {
+            MailVoiceAdapterManager.shared.cancelPendingPurge(accounts: connectedIDs)
+        } else {
+            MailVoiceAdapterManager.shared.sweepExpiredPurges()
+        }
+        #else
+        if !connectedIDs.isEmpty {
+            try? MailVoiceDataRetention.shared.cancelPendingPurge(accounts: connectedIDs)
+        }
+        _ = try? MailVoiceDataRetention.shared.purgeExpired()
+        #endif
     }
 }
 

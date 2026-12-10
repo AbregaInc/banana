@@ -22,6 +22,8 @@ struct MailVoiceMetrics: Equatable, Sendable {
     let sentenceBurstinessStd: Double
     let greetingRate: Double
     let topGreetings: [String]
+    let signOffRate: Double
+    let topSignOff: String?
     let lowercaseStartRate: Double
     let contractionRate: Double
     let exclamationRate: Double
@@ -78,6 +80,14 @@ struct MailVoiceProfile: Equatable, Sendable {
         pattern: #"<?https?://\S+>?"#,
         options: [.caseInsensitive]
     )
+
+    private static let nonSignOffLineWords: Set<String> = [
+        "yes", "no", "ok", "okay", "sure", "done", "great", "good", "agreed", "thanks", "thank",
+        "please", "sorry", "tomorrow", "today", "monday", "tuesday", "wednesday", "thursday",
+        "friday", "saturday", "sunday", "morning", "afternoon", "evening", "here", "below",
+        "attached", "confirmed", "approved", "noted", "sent", "updated", "fixed", "works", "fine",
+        "maybe", "later", "soon", "perfect", "awesome", "welcome", "cheers", "best", "regards"
+    ]
 
     private static let blockedBoilerplateRegex = try! NSRegularExpression(
         pattern: #"(?i)(?:----------\s*forwarded message|begin forwarded message:|-----\s*original message\s*-----|out of office|automatic reply|auto-reply|currently away from|limited access to email|i am away from the office|reacted via gmail|reacted to your message)"#
@@ -173,7 +183,13 @@ struct MailVoiceProfile: Equatable, Sendable {
 
         let metrics = computeMetrics(over: pool, referenceDateMillis: effectiveNow)
         let avoided = MailVoiceGate.aiCliches
-            .filter { $0.personalizable && (metrics.observedClicheRates[$0.code] ?? 0.0) < 0.05 }
+            .filter { cliche in
+                guard cliche.personalizable else { return false }
+                let rate = cliche.code == "em_dash"
+                    ? metrics.emDashRate
+                    : (metrics.observedClicheRates[cliche.code] ?? 0.0)
+                return rate < 0.05
+            }
             .map(\.code)
 
         var orderedCandidates: [MailVoiceSample] = []
@@ -218,9 +234,15 @@ struct MailVoiceProfile: Equatable, Sendable {
         if metrics.greetingRate < 0.15 {
             habitParts.append("usually omits greetings")
         } else if !metrics.topGreetings.isEmpty {
-            habitParts.append("typical greeting: \(metrics.topGreetings.joined(separator: ", ")) <Name> (use recipient first name; avoid bare \"Hi.\")")
+            let requirement = metrics.greetingRate >= 0.35 ? "always greet by recipient first name when clear" : "use recipient first name"
+            habitParts.append("typical greeting: \(metrics.topGreetings.joined(separator: ", ")) <Name> (\(requirement); avoid bare \"Hi.\")")
         } else {
-            habitParts.append("uses brief greetings")
+            habitParts.append("uses brief greetings (use recipient first name when clear; avoid bare \"Hi.\")")
+        }
+        if metrics.signOffRate < 0.15 {
+            habitParts.append("usually omits sign-offs")
+        } else if let signOff = metrics.topSignOff {
+            habitParts.append("sign-off: end with \"\(signOff)\" on its own line")
         }
         if metrics.contractionRate >= 0.40 {
             habitParts.append("uses contractions")
@@ -236,8 +258,12 @@ struct MailVoiceProfile: Equatable, Sendable {
             "Owner voice (\(registerLabel)): typical length \(metrics.medianWordCount)-\(metrics.p75WordCount) words; \(habitParts.joined(separator: "; "))."
         ]
 
-        let avoidedLabels = MailVoiceGate.aiCliches
+        let prioritizedAvoided = MailVoiceGate.aiCliches
             .filter { avoidedAICliches.contains($0.code) }
+            .sorted { lhs, rhs in
+                (lhs.code == "em_dash" ? 0 : 1) < (rhs.code == "em_dash" ? 0 : 1)
+            }
+        let avoidedLabels = prioritizedAvoided
             .prefix(compact ? 4 : 6)
             .map(\.displayLabel)
         if !avoidedLabels.isEmpty {
@@ -325,6 +351,8 @@ struct MailVoiceProfile: Equatable, Sendable {
         var sentencePairs: [(value: Double, weight: Double)] = []
         var greetingWeight = 0.0
         var greetingFrequency: [String: Double] = [:]
+        var signOffWeight = 0.0
+        var signOffFrequency: [String: Double] = [:]
         var lowercaseWeight = 0.0
         var contractionWeight = 0.0
         var exclamationWeight = 0.0
@@ -345,6 +373,10 @@ struct MailVoiceProfile: Equatable, Sendable {
             if let greeting = detectedGreeting(in: text) {
                 greetingWeight += w
                 greetingFrequency[greeting, default: 0.0] += w
+            }
+            if let signOff = detectedSignOff(in: text) {
+                signOffWeight += w
+                signOffFrequency[signOff, default: 0.0] += w
             }
 
             if let first = text.first(where: { !$0.isWhitespace }), first.isLowercase {
@@ -377,13 +409,24 @@ struct MailVoiceProfile: Equatable, Sendable {
         let burstiness = weightedStandardDeviation(sentencePairs)
 
         let topGreetings = greetingFrequency
-            .filter { $0.value / denom >= 0.15 }
+            .filter { $0.value / denom >= 0.10 }
             .sorted {
                 if abs($0.value - $1.value) > 1e-12 { return $0.value > $1.value }
                 return $0.key < $1.key
             }
             .prefix(2)
             .map(\.key)
+
+        let signOffRate = signOffWeight / denom
+        let topSignOff: String? = signOffRate >= 0.40
+            ? signOffFrequency
+                .filter { $0.value / denom >= 0.25 }
+                .sorted {
+                    if abs($0.value - $1.value) > 1e-12 { return $0.value > $1.value }
+                    return $0.key < $1.key
+                }
+                .first?.key
+            : nil
 
         var rates: [String: Double] = [:]
         for cliche in MailVoiceGate.aiCliches {
@@ -398,6 +441,8 @@ struct MailVoiceProfile: Equatable, Sendable {
             sentenceBurstinessStd: burstiness,
             greetingRate: greetingWeight / denom,
             topGreetings: topGreetings,
+            signOffRate: signOffRate,
+            topSignOff: topSignOff,
             lowercaseStartRate: lowercaseWeight / denom,
             contractionRate: contractionWeight / denom,
             exclamationRate: exclamationWeight / denom,
@@ -430,6 +475,24 @@ struct MailVoiceProfile: Equatable, Sendable {
             }
         }
         return nil
+    }
+
+    private static func detectedSignOff(in text: String) -> String? {
+        let lines = text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        guard lines.count >= 2, let last = lines.last, (2...24).contains(last.count) else { return nil }
+        if let endChar = last.last, ".?!:;".contains(endChar) { return nil }
+        let words = last.split(whereSeparator: \.isWhitespace).map(String.init)
+        guard (1...2).contains(words.count) else { return nil }
+        let validNameWords = words.allSatisfy { word in
+            guard let first = word.first, first.isUppercase, first.isLetter else { return false }
+            guard word.contains(where: \.isLowercase) else { return false }
+            return word.allSatisfy { $0.isLetter || $0 == "-" || $0 == "'" || $0 == "’" }
+        }
+        guard validNameWords else { return nil }
+        if words.count == 1 && nonSignOffLineWords.contains(words[0].lowercased()) { return nil }
+        return last
     }
 
     private static func sentenceWordCounts(in text: String) -> [Double] {

@@ -326,17 +326,19 @@ final class MailVoiceReaderTests: XCTestCase {
         let first = try XCTUnwrap(dataset.examples.first)
         XCTAssertEqual(first.completion, "yes, Room Oak at 2pm works.")
         XCTAssertEqual(first.register, "directRecipient")
+        XCTAssertTrue(first.prompt.contains("Selected email (data):"))
         XCTAssertTrue(first.prompt.contains("Sam Lee <sam@plan.example>"))
         XCTAssertFalse(first.prompt.contains("SAM LEE"))
         XCTAssertFalse(first.prompt.contains("Earlier quoted context"))
-        XCTAssertTrue(first.system.contains("Owner voice (direct correspondent)"))
-        XCTAssertFalse(first.system.contains("Owner voice reference"))
-        XCTAssertFalse(first.system.contains("friday at 3pm works great"))
+        XCTAssertTrue(first.prompt.contains("Owner voice (direct correspondent)"))
+        XCTAssertFalse(first.prompt.contains("Owner voice reference"))
+        XCTAssertFalse(first.prompt.contains("friday at 3pm works great"))
+        XCTAssertTrue(first.system.contains("submit_reply"))
 
         let second = try XCTUnwrap(dataset.examples.last)
         XCTAssertEqual(second.completion, "friday at 3pm works great.")
         XCTAssertEqual(second.register, "external")
-        XCTAssertTrue(second.system.contains("Owner voice (general owner style)"))
+        XCTAssertTrue(second.prompt.contains("Owner voice (general owner style)"))
     }
 }
 #endif

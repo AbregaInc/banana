@@ -163,5 +163,57 @@ final class MailVoiceProfileTests: XCTestCase {
         XCTAssertLessThan(profile?.metrics.greetingRate ?? 1, 0.25)
         XCTAssertLessThanOrEqual(profile?.metrics.medianWordCount ?? 99, 7)
     }
+
+    func testSignOffDetectionAndPromptGuidance() {
+        let signedSamples = [
+            MailVoiceSample(text: "Hey Sam,\nTuesday at 3pm works.\nNoor", recipientAddresses: ["sam@plan.example"], sentAtMillis: 100, isReply: true),
+            MailVoiceSample(text: "Hi Sam,\nI've sent the updated brief.\nNoor", recipientAddresses: ["sam@plan.example"], sentAtMillis: 200, isReply: true),
+            MailVoiceSample(text: "Hey Sam,\nLet's reconnect next week.\nThanks,\nNoor", recipientAddresses: ["sam@plan.example"], sentAtMillis: 300, isReply: true),
+            MailVoiceSample(text: "Hey Sam,\nLooks good to me.\nNoor", recipientAddresses: ["sam@plan.example"], sentAtMillis: 400, isReply: true),
+        ]
+        let signedProfile = MailVoiceProfile.build(from: signedSamples, targetRecipients: ["sam@plan.example"])!
+        XCTAssertGreaterThan(signedProfile.metrics.signOffRate, 0.9)
+        XCTAssertEqual(signedProfile.metrics.topSignOff, "Noor")
+        let signedCompact = signedProfile.promptGuidance(compact: true)
+        let signedFull = signedProfile.promptGuidance(compact: false)
+        XCTAssertLessThanOrEqual(signedCompact.count, 650)
+        XCTAssertLessThanOrEqual(signedFull.count, 1400)
+        XCTAssertTrue(signedFull.contains("sign-off: end with \"Noor\" on its own line"))
+
+        let bareSamples = [
+            MailVoiceSample(text: "Sounds good to me.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 100, isReply: true),
+            MailVoiceSample(text: "Let's meet tomorrow morning.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 200, isReply: true),
+            MailVoiceSample(text: "Yes, Tuesday works great.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 300, isReply: true),
+            MailVoiceSample(text: "Thanks for sending the update.\nTomorrow", recipientAddresses: ["alex@plan.example"], sentAtMillis: 400, isReply: true),
+        ]
+        let bareProfile = MailVoiceProfile.build(from: bareSamples, targetRecipients: ["alex@plan.example"])!
+        XCTAssertEqual(bareProfile.metrics.signOffRate, 0.0, accuracy: 1e-6)
+        XCTAssertNil(bareProfile.metrics.topSignOff)
+        XCTAssertTrue(bareProfile.promptGuidance(compact: true).contains("usually omits sign-offs"))
+    }
+
+    func testPromptGuidanceIncludesEmDashRuleOnlyWhenAvoided() {
+        let noDashSamples = [
+            MailVoiceSample(text: "Hey Sam,\nTuesday at 3pm works.", recipientAddresses: ["sam@plan.example"], sentAtMillis: 100, isReply: true),
+            MailVoiceSample(text: "Hi Sam,\nSounds good to me.", recipientAddresses: ["sam@plan.example"], sentAtMillis: 200, isReply: true),
+            MailVoiceSample(text: "Hey Sam,\nI sent it over.", recipientAddresses: ["sam@plan.example"], sentAtMillis: 300, isReply: true),
+            MailVoiceSample(text: "Hey Sam,\nLet me know.", recipientAddresses: ["sam@plan.example"], sentAtMillis: 400, isReply: true),
+        ]
+        let noDashProfile = MailVoiceProfile.build(from: noDashSamples, targetRecipients: ["sam@plan.example"])!
+        XCTAssertTrue(noDashProfile.avoidedAICliches.contains("em_dash"))
+        XCTAssertTrue(noDashProfile.promptGuidance(compact: true).contains("em-dashes (—)"))
+        XCTAssertTrue(noDashProfile.promptGuidance(compact: false).contains("em-dashes (—)"))
+
+        let emDashSamples = [
+            MailVoiceSample(text: "Hey Alex,\nTuesday works — let's do 3pm.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 100, isReply: true),
+            MailVoiceSample(text: "Hi Alex,\nSounds good — thanks!", recipientAddresses: ["alex@plan.example"], sentAtMillis: 200, isReply: true),
+            MailVoiceSample(text: "Hey Alex,\nSent over — check your inbox.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 300, isReply: true),
+            MailVoiceSample(text: "Hey Alex,\nLet me know — happy to adjust.", recipientAddresses: ["alex@plan.example"], sentAtMillis: 400, isReply: true),
+        ]
+        let emDashProfile = MailVoiceProfile.build(from: emDashSamples, targetRecipients: ["alex@plan.example"])!
+        XCTAssertFalse(emDashProfile.avoidedAICliches.contains("em_dash"))
+        XCTAssertFalse(emDashProfile.promptGuidance(compact: true).contains("em-dashes (—)"))
+        XCTAssertFalse(emDashProfile.promptGuidance(compact: false).contains("em-dashes (—)"))
+    }
 }
 #endif

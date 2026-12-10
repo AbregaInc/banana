@@ -272,17 +272,68 @@ struct MailVoiceFeedbackStore: Sendable {
     static let retentionDays = 548
     private static let millisPerDayInt64: Int64 = 86_400_000
 
+    static var defaultDirectory: URL {
+        AppSupport.directory.appendingPathComponent("VoiceFeedback", isDirectory: true)
+    }
+
     let baseDirectory: URL
 
     init(baseDirectory: URL) {
         self.baseDirectory = baseDirectory
     }
 
+    static func normalizeAccount(_ account: String) -> String {
+        account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func decodeAccountHex(_ stem: String) -> String? {
+        guard !stem.isEmpty,
+              stem != "default",
+              stem.count.isMultiple(of: 2) else {
+            return nil
+        }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(stem.count / 2)
+        var index = stem.startIndex
+        while index < stem.endIndex {
+            let nextIndex = stem.index(index, offsetBy: 2)
+            let pair = stem[index..<nextIndex]
+            guard pair.unicodeScalars.allSatisfy({
+                ($0 >= "0" && $0 <= "9") || ($0 >= "a" && $0 <= "f")
+            }), let byte = UInt8(pair, radix: 16) else {
+                return nil
+            }
+            bytes.append(byte)
+            index = nextIndex
+        }
+        guard let decoded = String(bytes: bytes, encoding: .utf8) else {
+            return nil
+        }
+        let normalized = normalizeAccount(decoded)
+        return normalized.isEmpty ? nil : normalized
+    }
+
     func fileURL(for account: String) -> URL {
-        let normalized = account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let normalized = Self.normalizeAccount(account)
         let hex = Data(normalized.utf8).map { String(format: "%02x", $0) }.joined()
         let stem = hex.isEmpty ? "default" : hex
         return baseDirectory.appendingPathComponent("\(stem).jsonl", isDirectory: false)
+    }
+
+    func storedAccounts() -> [String] {
+        guard let entries = try? FileManager.default.contentsOfDirectory(
+            at: baseDirectory,
+            includingPropertiesForKeys: nil,
+            options: [.skipsHiddenFiles]
+        ) else {
+            return []
+        }
+        let decoded = entries.compactMap { entry -> String? in
+            guard entry.pathExtension == "jsonl" else { return nil }
+            let stem = entry.deletingPathExtension().lastPathComponent
+            return Self.decodeAccountHex(stem)
+        }
+        return Array(Set(decoded)).sorted()
     }
 
     func append(_ event: MailVoiceDraftEvent) throws {
@@ -300,6 +351,7 @@ struct MailVoiceFeedbackStore: Sendable {
         } else {
             try line.write(to: url, options: .atomic)
         }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     func loadEvents(account: String, nowMillis: Int64) throws -> [MailVoiceDraftEvent] {
@@ -342,6 +394,7 @@ struct MailVoiceFeedbackStore: Sendable {
             output.append(0x0A)
         }
         try output.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     }
 
     func purge(account: String) throws {
@@ -351,15 +404,23 @@ struct MailVoiceFeedbackStore: Sendable {
         }
     }
 
+    func purgeAll() throws {
+        if FileManager.default.fileExists(atPath: baseDirectory.path) {
+            try FileManager.default.removeItem(at: baseDirectory)
+        }
+    }
+
     func exportKTOJSONL(account: String, to destination: URL, nowMillis: Int64) throws -> Int {
         let events = try loadEvents(account: account, nowMillis: nowMillis)
         let records = events.flatMap {
             MailVoiceFeedbackClassifier.ktoRecords(from: $0, referenceDateMillis: nowMillis)
         }
+        let parentDir = destination.deletingLastPathComponent()
         try FileManager.default.createDirectory(
-            at: destination.deletingLastPathComponent(),
+            at: parentDir,
             withIntermediateDirectories: true
         )
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parentDir.path)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var payload = Data()
@@ -368,11 +429,13 @@ struct MailVoiceFeedbackStore: Sendable {
             payload.append(0x0A)
         }
         try payload.write(to: destination, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
         return records.count
     }
 
     private func ensureBaseDirectoryExists() throws {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var dir = baseDirectory
