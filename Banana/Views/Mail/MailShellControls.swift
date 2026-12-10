@@ -144,7 +144,7 @@ struct MessagesInboxLanePicker: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(maxWidth: 180)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     static func shows(for scope: MailScope) -> Bool {

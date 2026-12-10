@@ -102,7 +102,7 @@ private struct MailListHeader: View {
             } else if wideShell {
                 Spacer(minLength: 0)
             } else {
-                title
+                title.layoutPriority(showsPhoneLanes ? 1 : 0)
                 MailHeaderSyncStatus(source: session.source, scope: scope, titleFont: titleFont)
                 #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 if showsPhoneLanes { MessagesInboxLanePicker() }

@@ -27,6 +27,13 @@ class PanelScreenshots(unittest.TestCase):
                 return word
         self.fail(f"Missing visible label {label!r}")
 
+    def test_inbox_lane_names_are_fully_visible(self):
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                words = self.words(device, "Inbox")
+                for title in ["Inbox", "Main", "Secondary"]:
+                    self.first(words, title)
+
     def test_inbox_lanes_share_the_panel_toolbar(self):
         for device in ["iPhone", "iPad"]:
             reference = self.first(self.words(device, "Reference"), "Notes")

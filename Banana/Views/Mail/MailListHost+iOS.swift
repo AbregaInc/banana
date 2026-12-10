@@ -160,6 +160,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             view.dequeueConfiguredReusableSupplementary(using: status, for: path)
         }
 
+        updateAccessibilityCount(session.feed.shown)
         shownWindow = session.feed.shown.windowBefore
         apply(session.feed.shown.rows, animated: false)
         session.feed.$shown.dropFirst().sink { [weak self] shown in
@@ -194,7 +195,15 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         redrawRows()
     }
 
+    private func updateAccessibilityCount(_ shown: MailListShown) {
+        let total = shown.total
+        collectionView.accessibilityValue = shown.hasDelivered
+            ? MailToastText.number(total.value) + (total.isAtLeast ? "+" : "")
+            : nil
+    }
+
     private func show(_ shown: MailListShown) {
+        updateAccessibilityCount(shown)
         guard shown.windowBefore != shownWindow else { return apply(shown.rows, animated: true) }
         shownWindow = shown.windowBefore
         let anchor = firstRowOnScreen()

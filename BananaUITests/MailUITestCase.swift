@@ -110,7 +110,10 @@ class MailUITestCase: XCTestCase {
     }
 
     func headerCount() -> Int? {
-        let list = element(MailID.list).frame
+        let collection = element(MailID.list)
+        if let value = collection.value as? String,
+           let count = Int(value.replacingOccurrences(of: ",", with: "")) { return count }
+        let list = collection.frame
         for text in app.staticTexts.allElementsBoundByIndex {
             guard let seen = try? text.snapshot() else { continue }
             let frame = seen.frame
