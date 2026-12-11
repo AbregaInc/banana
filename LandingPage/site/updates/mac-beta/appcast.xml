@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (215)</title>
-      <description>Plan navigation stays in place as you move between dates.</description>
+      <title>Banana Beta 1.0.8 (218)</title>
+      <description>Anonymous local AI performance measurements.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-215/Banana.dmg" length="387505822" type="application/octet-stream" sparkle:version="215" sparkle:shortVersionString="1.0.8" sparkle:edSignature="YaIBDMBLzkjRYmdelK77w06DhRmkMqfPoYJudDhqfCxATrYhYPKtNC037nTQSquwU3OBQ0zHU2ywnbFQyy4sBQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-218/Banana.dmg" length="387833513" type="application/octet-stream" sparkle:version="218" sparkle:shortVersionString="1.0.8" sparkle:edSignature="XDvx2IqRb87DNzqwX8AEfGJIwuJC4lYqcNpoxM4s+xc1BWnB3l35UoNqGoJ1dAsuWnuavs1pXZxtR1U6Kpt8DQ==" />
     </item>
   </channel>
 </rss>
