@@ -2,6 +2,7 @@
 from datetime import date
 from pathlib import Path
 import re
+import struct
 from tempfile import TemporaryDirectory
 import tomllib
 import unittest
@@ -155,6 +156,29 @@ class PublishingTests(unittest.TestCase):
                 )
                 self.assertTrue(has_aria_label or has_title_desc, f'Diagram missing accessible label: {src}')
                 checked += 1
+        self.assertGreaterEqual(checked, 4)
+
+    def test_every_published_post_has_a_1200x630_og_image(self):
+        posts_dir = REPO / 'LandingPage/content/posts'
+        site_dir = REPO / 'LandingPage/site'
+        checked = 0
+        for post in sorted(posts_dir.glob('*.md')):
+            meta = tomllib.loads(post.read_text().split('+++', 2)[1])
+            if meta.get('draft'):
+                continue
+            image = meta.get('image')
+            image_alt = meta.get('image_alt')
+            self.assertIsInstance(image, str, f'{post.name}: missing image')
+            self.assertTrue(image.startswith('/assets/'), f'{post.name}: invalid image path {image!r}')
+            self.assertIsInstance(image_alt, str, f'{post.name}: missing image_alt')
+            self.assertTrue(image_alt.strip(), f'{post.name}: empty image_alt')
+            image_path = site_dir / image.lstrip('/')
+            self.assertTrue(image_path.is_file(), f'{post.name}: OG image file not found: {image}')
+            header = image_path.read_bytes()[:24]
+            self.assertEqual(header[:8], b'\x89PNG\r\n\x1a\n', f'{post.name}: OG image must be PNG')
+            width, height = struct.unpack('>II', header[16:24])
+            self.assertEqual((width, height), (1200, 630), f'{post.name}: expected 1200x630, got {width}x{height}')
+            checked += 1
         self.assertGreaterEqual(checked, 4)
 
 

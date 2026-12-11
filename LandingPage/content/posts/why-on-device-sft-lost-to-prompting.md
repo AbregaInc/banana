@@ -6,6 +6,8 @@ updated = 2026-12-11
 author = "Banana team"
 category = "Engineering"
 draft = false
+image = "/assets/img/blog/why-on-device-sft-lost-to-prompting-og.png"
+image_alt = "On-device LoRA lost to a prompt: Base Gemma 4 26B won 11 to 2 in 21 blind ratings across 100 held-out email threads."
 +++
 
 We built an on-device LoRA trainer inside Banana so our email agent could learn how each owner writes from their sent mail. On an M1 Max, training took 21 minutes and peaked at 16.1 GB of memory. **On 100 held-out email threads, the base Gemma 4 26B model with a short voice profile in the prompt beat our fine-tuned adapter. In 21 blind ratings by the mailbox owner, the base model won 11 to 2.**
