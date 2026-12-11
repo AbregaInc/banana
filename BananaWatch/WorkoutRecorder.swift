@@ -75,13 +75,16 @@ final class WorkoutLiveMetrics: ObservableObject {
     }
 }
 
+enum WorkoutRecoveryError: Error {
+    case noCheckpoint
+}
+
 @MainActor
 final class WorkoutRecorder: NSObject, ObservableObject {
     static let shared = WorkoutRecorder()
     @Published var isAuthorized = false
     @Published var isRecording = false
     @Published private(set) var isRecovering = false
-    @Published private(set) var isFinishing = false
     let live = WorkoutLiveMetrics()
     @Published private(set) var isPoolSwimming = false
     @Published private(set) var isSwimTouchInputLocked = false
@@ -142,6 +145,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var recoveredSession = false
+    private var healthKitEndRequestedAt: Date?
     private let recoveryStore = WorkoutRecoveryStore(directory:
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("WorkoutRecovery", isDirectory: true))
@@ -287,7 +291,24 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         swimmingLocation: HKWorkoutSwimmingLocationType? = nil,
         lapLengthMeters: Double? = nil
     ) {
-        guard !isRecording, !isRecovering, !isFinishing, session == nil, builder == nil else { return }
+        switch WorkoutStartGate.decision(
+            isRecording: isRecording, isRecovering: isRecovering, hasSession: session != nil,
+            hasBuilder: builder != nil, healthKitEndRequestedAt: healthKitEndRequestedAt, now: Date()
+        ) {
+        case .proceed:
+            break
+        case .refuse(let message):
+            if let message { lastError = message }
+            DiagnosticJournal.shared.record(operation: "workout.capture", name: "start_refused",
+                attributes: ["message": message ?? "already_recording"])
+            return
+        case .endStaleSessionThenProceed:
+            DiagnosticJournal.shared.record(operation: "workout.capture", name: "stale_session_ended")
+            session?.end()
+            session = nil
+            builder = nil
+            healthKitEndRequestedAt = nil
+        }
         sessionID = UUID()
         let diagnostic = DiagnosticJournal.shared.startSpan(
             "workout.capture",
@@ -305,6 +326,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             config.lapLength = HKQuantity(unit: .meter(), doubleValue: lapLengthMeters)
         }
         do {
+            DiagnosticJournal.shared.checkpoint(diagnostic, "start_session_init")
             let s = try HKWorkoutSession(healthStore: healthStore, configuration: config)
             let b = s.associatedWorkoutBuilder()
             b.dataSource = HKLiveWorkoutDataSource(healthStore: healthStore, workoutConfiguration: config)
@@ -345,7 +367,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             try saveRecoveryCheckpoint()
             recoveredSession = false
 
+            DiagnosticJournal.shared.checkpoint(diagnostic, "start_activity_requested")
             s.startActivity(with: now)
+            DiagnosticJournal.shared.checkpoint(diagnostic, "start_collection_requested")
             b.beginCollection(withStart: now) { [weak self] succeeded, error in
                 Task { @MainActor in
                     guard let self, self.session === s, let diagnostic = self.diagnosticSpan else { return }
@@ -360,6 +384,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                     }
                 }
             }
+            DiagnosticJournal.shared.checkpoint(diagnostic, "start_sensors_requested")
             startSensors(indoor: indoor)
             startTimer()
             isRecording = true
@@ -393,7 +418,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     }
 
     func recoverActiveWorkout() {
-        guard !isRecording, !isRecovering, !isFinishing, session == nil, builder == nil else { return }
+        guard !isRecording, !isRecovering, session == nil, builder == nil else { return }
         isRecovering = true
         healthStore.recoverActiveWorkoutSession { [weak self] recovered, error in
             Task { @MainActor in
@@ -405,6 +430,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                         throw CocoaError(.coderValueNotFound)
                     }
                     try self.restore(recovered, start: start)
+                } catch WorkoutRecoveryError.noCheckpoint {
+                    recovered?.end()
+                    DiagnosticJournal.shared.record(operation: "workout.capture", name: "orphan_session_ended")
                 } catch {
                     recovered?.end()
                     self.lastError = "Couldn’t recover the active workout: \(error.localizedDescription)"
@@ -418,8 +446,8 @@ final class WorkoutRecorder: NSObject, ObservableObject {
 
     private func restore(_ recovered: HKWorkoutSession, start sessionStart: Date) throws {
         let config = recovered.workoutConfiguration
-        guard let checkpoint = try recoveryStore.load(),
-              checkpoint.matches(start: sessionStart, activityType: config.activityType.rawValue),
+        guard let checkpoint = try recoveryStore.load() else { throw WorkoutRecoveryError.noCheckpoint }
+        guard checkpoint.matches(start: sessionStart, activityType: config.activityType.rawValue),
               let recoveredWriter = SampleWriter(sessionID: checkpoint.sessionID, start: checkpoint.start, resuming: true) else {
             throw CocoaError(.fileReadCorruptFile)
         }
@@ -593,23 +621,28 @@ final class WorkoutRecorder: NSObject, ObservableObject {
                 "user_requested_stop",
                 attributes: workoutDiagnosticAttributes())
         }
-        isFinishing = true
         isRecording = false
         stopSensors()
         timer?.invalidate(); timer = nil
         stopWaterLockMonitoring()
 
         let end = Date()
+        finalize(start: start, end: end, requestedStatus: .succeeded, reason: "user_stopped")
+        endHealthKit(session: s, builder: b, end: end)
+    }
+
+    private func endHealthKit(session s: HKWorkoutSession, builder b: HKLiveWorkoutBuilder, end: Date) {
+        healthKitEndRequestedAt = Date()
+        DiagnosticJournal.shared.record(operation: "workout.session", name: "healthkit_end_requested")
         s.end()
         b.endCollection(withEnd: end) { [weak self] succeeded, error in
             Task { @MainActor in
-                guard let self, self.session === s else { return }
-                self.finalize(
-                    start: start,
-                    end: end,
-                    requestedStatus: succeeded ? .succeeded : .failed,
-                    reason: succeeded ? "user_stopped" : "healthkit_end_collection_failed",
-                    error: error)
+                guard let self else { return }
+                self.healthKitEndRequestedAt = nil
+                DiagnosticJournal.shared.record(
+                    operation: "workout.session",
+                    name: succeeded ? "healthkit_end_collection_succeeded" : "healthkit_end_collection_failed",
+                    attributes: error.map { ["error": $0.localizedDescription] } ?? [:])
             }
         }
     }
@@ -688,7 +721,6 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         startDate = nil
         isPoolSwimming = false
         pauses = []; pausedSince = nil; live.isPaused = false
-        isFinishing = false
     }
 
     func togglePause() {
