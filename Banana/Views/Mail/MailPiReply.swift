@@ -20,10 +20,11 @@ struct MailAIModel {
     var modelId: String?
     var contextWindow: Int?
     var maxTokens: Int?
+    var includeVoiceExemplars: Bool = true
     var generate: (String) async throws -> String
 
     static func wrapping(_ generate: @escaping ([String: Any]) async throws -> String) -> MailAIModel {
-        MailAIModel(provider: "apple-foundation", generate: { raw in
+        MailAIModel(provider: "apple-foundation", includeVoiceExemplars: false, generate: { raw in
             guard let request = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                 throw MailAIFailure(message: "Invalid model request")
             }
@@ -62,13 +63,59 @@ enum MailPiReply {
 
     static let maxRecords = 8
 
-    final class Passages {
-        var requested: [String] = []
-        var ownerTexts: [String] = []
-        var calendarAuthorized = false
+    static func normalizedSenderName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.contains(where: \.isLetter), !trimmed.contains(where: \.isLowercase) {
+            return trimmed.localizedCapitalized
+        }
+        return trimmed
+    }
+
+    final class Passages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _requested: [String] = []
+        private var _ownerTexts: [String] = []
+        private var _calendarAuthorized = false
+
+        var requested: [String] {
+            get { lock.withLock { _requested } }
+            set { lock.withLock { _requested = newValue } }
+        }
+
+        var ownerTexts: [String] {
+            get { lock.withLock { _ownerTexts } }
+            set { lock.withLock { _ownerTexts = newValue } }
+        }
+
+        var calendarAuthorized: Bool {
+            get { lock.withLock { _calendarAuthorized } }
+            set { lock.withLock { _calendarAuthorized = newValue } }
+        }
+
         var texts: [String] {
-            get { requested }
-            set { requested = newValue }
+            get { lock.withLock { _requested } }
+            set { lock.withLock { _requested = newValue } }
+        }
+
+        func appendCalendar(_ raw: String, authorizes: Bool) {
+            lock.withLock {
+                _requested.append(raw)
+                if authorizes { _calendarAuthorized = true }
+            }
+        }
+
+        func appendRecords(requested newRequested: [String], ownerTexts newOwnerTexts: [String]) {
+            lock.withLock {
+                _requested += newRequested
+                _ownerTexts += newOwnerTexts
+            }
+        }
+
+        func snapshot() -> (requested: [String], ownerTexts: [String], calendarAuthorized: Bool) {
+            lock.withLock { (_requested, _ownerTexts, _calendarAuthorized) }
         }
     }
 
@@ -103,6 +150,12 @@ enum MailPiReply {
         if cleaned.range(of: headerOrPlaceholderPattern, options: .regularExpression) != nil {
             throw Failure(message: "Write only the email body; omit Subject, To, From, Cc lines and bracketed placeholders.")
         }
+        if MailVoiceGate.hasMetaPreamble(cleaned) {
+            throw Failure(message: "Write only the email body; omit any draft preamble.")
+        }
+        if MailVoiceGate.hasWordSaladLoop(cleaned) {
+            throw Failure(message: "The reply repeats a phrase; rewrite it clearly.")
+        }
         if cleaned.range(of: unfinishedTailPattern, options: .regularExpression) != nil {
             throw Failure(message: "The reply ends mid-phrase; complete the sentence.")
         }
@@ -116,6 +169,9 @@ enum MailPiReply {
         }
         if MailOutgoingFileClaim.contradicts(body: cleaned, outgoingCount: outgoingAttachmentCount) {
             throw Failure(message: "The reply refers to a file on this email, but none is attached. Don’t mention one.")
+        }
+        if let missingLiteral = MailDraftPrompt.missingRequiredOwnerLiterals(in: cleaned, authorInstruction: authorInstruction) {
+            throw Failure(message: missingLiteral)
         }
         try MailDraftPrompt.checkGroundingDetailed(in: cleaned, suppliedText: suppliedText,
                                                  authorInstruction: authorInstruction,
@@ -131,16 +187,14 @@ enum MailPiReply {
               let name = request["name"] as? String else { return ["error": "bad request"] }
         let arguments = request["arguments"] as? [String: Any] ?? [:]
         if calendarTools.contains(name) {
-            guard let calendar = tools.calendar else { return ["error": "The calendar is unavailable. Ask the owner about the time instead."] }
+            guard let calendar = tools.calendar else { return ["error": "The calendar is unavailable. Do not claim or confirm specific free slots; if the owner's notes already give a day/time proposal or ask the recipient about their availability, draft that reply directly without blocking on ask_owner, otherwise ask the owner."] }
             do {
                 let raw = try await calendar(name, arguments)
                 guard let result = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] else {
                     return ["error": "Banana couldn’t read the calendar."]
                 }
-                passages.requested.append(raw)
-                if result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty {
-                    passages.calendarAuthorized = true
-                }
+                let authorizes = result["available"] as? Bool == true || !(result["windows"] as? [Any] ?? []).isEmpty
+                passages.appendCalendar(raw, authorizes: authorizes)
                 return result
             } catch is CancellationError {
                 throw CancellationError()
@@ -161,20 +215,21 @@ enum MailPiReply {
             case "read_attachments": items = try await tools.attachments()
             case "check_reply":
                 let draft = arguments["body"] as? String ?? ""
+                let state = passages.snapshot()
                 do {
                     if let sanitizeWithContext = tools.sanitizeReplyWithContext {
-                        let cleaned = try sanitizeWithContext(draft, passages.requested, passages.ownerTexts, passages.calendarAuthorized)
+                        let cleaned = try sanitizeWithContext(draft, state.requested, state.ownerTexts, state.calendarAuthorized)
                         return ["ok": true, "body": cleaned]
                     }
                     if let sanitizeWithOwner = tools.sanitizeReplyWithOwnerTexts {
-                        let cleaned = try sanitizeWithOwner(draft, passages.requested, passages.ownerTexts)
+                        let cleaned = try sanitizeWithOwner(draft, state.requested, state.ownerTexts)
                         return ["ok": true, "body": cleaned]
                     }
                     if let sanitize = tools.sanitizeReply {
-                        let cleaned = try sanitize(draft, passages.requested)
+                        let cleaned = try sanitize(draft, state.requested)
                         return ["ok": true, "body": cleaned]
                     }
-                    try tools.checkReply(draft, passages.texts)
+                    try tools.checkReply(draft, state.requested)
                     return ["ok": true, "body": draft]
                 } catch let failure as Failure {
                     return ["ok": false, "problem": failure.message]
@@ -207,8 +262,10 @@ enum MailPiReply {
             return ["error": "Banana couldn’t read that mail."]
         }
         let read = items.prefix(recordCap)
-        passages.requested += read.map { String($0.text.prefix(charCap)) }
-        passages.ownerTexts += read.filter { $0.source.hasPrefix("Outgoing") }.map { String($0.text.prefix(charCap)) }
+        passages.appendRecords(
+            requested: read.map { String($0.text.prefix(charCap)) },
+            ownerTexts: read.filter { $0.source.hasPrefix("Outgoing") }.map { String($0.text.prefix(charCap)) }
+        )
         return ["records": read.map { record($0, charLimit: charCap) }]
     }
 

@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Fourteen seconds to open Mail · Banana</title>
+<meta name="description" content="Opening Mail on an iPhone took up to 14 seconds. We let a coding agent chase each delay on a physical phone and iPad until disk reads hit 10 ms and only SwiftUI remained.">
+<link rel="canonical" href="https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/">
+<meta name="theme-color" content="#fbf6ea">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Banana">
+<meta property="og:title" content="Fourteen seconds to open Mail · Banana">
+<meta property="og:description" content="Opening Mail on an iPhone took up to 14 seconds. We let a coding agent chase each delay on a physical phone and iPad until disk reads hit 10 ms and only SwiftUI remained.">
+<meta property="og:url" content="https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/">
+<meta property="og:image" content="https://bananatheapp.com/assets/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Banana brings work, personal and studio calendars together into one daily plan.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=cf254d244c07">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=cf254d244c07">
+<link rel="alternate" type="application/rss+xml" title="Banana blog" href="/blog/feed.xml">
+<link rel="stylesheet" href="/editorial.css?v=e95d765b2fa5">
+<script src="/editorial.js" defer></script>
+<meta property="article:published_time" content="2026-12-09">
+<meta property="article:modified_time" content="2026-12-09">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://bananatheapp.com/#organization", "name": "Abrega, Inc.", "url": "https://bananatheapp.com/about", "logo": "https://bananatheapp.com/apple-touch-icon.png"}, {"@type": "Organization", "@id": "https://bananatheapp.com/about#team", "name": "Banana team", "url": "https://bananatheapp.com/about#team", "parentOrganization": {"@id": "https://bananatheapp.com/#organization"}}, {"@type": "BlogPosting", "@id": "https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/#article", "headline": "Fourteen seconds to open Mail", "description": "Opening Mail on an iPhone took up to 14 seconds. We let a coding agent chase each delay on a physical phone and iPad until disk reads hit 10 ms and only SwiftUI remained.", "url": "https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/", "mainEntityOfPage": "https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/", "datePublished": "2026-12-09", "dateModified": "2026-12-09", "author": {"@id": "https://bananatheapp.com/about#team"}, "publisher": {"@id": "https://bananatheapp.com/#organization"}, "image": "https://bananatheapp.com/assets/img/social.png", "inLanguage": "en", "isPartOf": {"@id": "https://bananatheapp.com/blog/#blog"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://bananatheapp.com/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://bananatheapp.com/blog/"}, {"@type": "ListItem", "position": 3, "name": "Fourteen seconds to open Mail", "item": "https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/"}]}]}</script>
+<!--reader-links--><link rel="alternate" type="text/markdown" href="/blog/fourteen-seconds-to-open-mail/index.md">
+<link rel="describedby" href="/llms.txt">
+<link rel="stylesheet" href="/directory.css"><!--/reader-links-->
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top shell">
+<a class="brand" href="/" aria-label="Banana, home"><img src="/assets/img/mark-192.webp?v=cf254d244c07" width="36" height="36" alt="">Banana</a>
+<nav aria-label="Main"><a href="/calendar/">Calendar</a><a href="/blog/" >Blog</a><a href="/about" >About</a><a class="github-link" href="https://github.com/AbregaInc/banana"><svg aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span>GitHub</span></a><a class="button" href="/download/mac">Download for Mac</a></nav>
+</header>
+<main id="main" class="shell"><nav aria-label="Breadcrumb"><ol class="breadcrumb"><li><a href="/">Home</a></li><li aria-hidden="true">/</li><li><a href="/blog/">Blog</a></li></ol></nav><article><header class="article-head"><p class="eyebrow">Engineering</p><h1>Fourteen seconds to open Mail</h1><p class="meta">By <a href="/about#team">Banana team</a> · Published <time datetime="2026-12-09">December 9, 2026</time></p></header><div class="prose"><p>Opening Mail on an iPhone was taking 5.5 to 14 seconds before the screen drew. One 4 KB search database sat behind a 1.48 GB log file, and SQLite read all of it on every cold launch.</p>
+<p>Small teams usually stop after fixing a stall that big. Getting all the way to the bottom takes a slow loop. You verify the cause, write a fix, test on physical hardware, and measure again to see what was hiding underneath. We ran that full loop by handing the problem to a coding agent on a physical iPhone 14 Pro and M1 iPad Pro in the background, using the same setup from our <a href="/blog/optimizing-calendar-rendering-with-ai/">earlier calendar renderer work</a>.</p>
+<h2>Why Mail took seconds to launch</h2>
+<p>Phone logs showed three separate delays running at launch.</p>
+<p>SQLite writes new changes to a separate log file before folding them back into the main database. We had turned off automatic folding for Mail's databases so our own code could manage it, except only the index and intent stores ever ran that code. Mail's search database stayed at 4 KB while its log grew to 1.48 GB untouched since October. On every cold launch, SQLite read that entire log before Mail could show anything. Even on fast Mac storage in the Simulator, a 1.4 GB search log pushed store startup from 4 ms to about 400 ms. We turned automatic folding back on at 8 MiB and drained oversized logs in the background after Mail started.</p>
+<p>At launch, Mail also checked for unsent local edits and pending deletes. Both queries scanned all 540,000 message rows instead of starting from the small tables that hold those changes. We rewrote both queries to read the small tables first. In our 540,000 message test, that startup check dropped from about 99 ms to 45 ms on a fresh launch, and from 77 ms to 12 ms on repeat opens.</p>
+<p>Meanwhile, Calendar was competing with Mail for the main thread. Our phone and iPad shell keeps inactive tabs alive behind the screen you see. In the 15 seconds before Mail drew on the phone, the hidden Calendar grid ran 24 view updates and rebuilt 11 days of calendar layout. We now pause hidden tabs until you switch back, which cut that background work to zero.</p>
+<h2>Why a cached email still paused</h2>
+<p>Once launch was fast, tapping a long email already stored on the phone still left a blank reader screen before the first paragraph appeared.</p>
+<p>We put a 1,200 paragraph HTML email into local SQLite with no network calls and recorded the iPhone 14 Pro screen. Using OCR on the video frames, we timed the gap from finger lift to the first readable text. Across six fresh launches, a message whose text was already prepared took a median of <strong>145 ms</strong>.</p>
+<p>App timestamps showed why. After you tapped a row, the disk read did not start for 42 to 50 ms. <code>MailReaderModel</code> launched the read in a standard <code>@MainActor</code> <code>Task</code>, so it waited in line behind SwiftUI opening the reader screen.</p>
+<p>We switched to <code>Task.immediate</code> so the read starts right when you tap the row, letting SQLite work while the screen opens. We alternated six fresh launches of each version on the same iPhone 14 Pro.</p>
+<div class="table-scroll" role="region" aria-label="Data table" tabindex="0"><table>
+<thead>
+<tr>
+<th>1,200 paragraph local message, 6 fresh launches each</th>
+<th style="text-align:right">Queued <code>Task</code> median</th>
+<th style="text-align:right"><code>Task.immediate</code> median</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Prepared text on disk</td>
+<td style="text-align:right">145 ms (119 to 162)</td>
+<td style="text-align:right">91 ms (83 to 121)</td>
+</tr>
+<tr>
+<td>Prepared text cleared, rebuilt from HTML</td>
+<td style="text-align:right">162 ms (153 to 170)</td>
+<td style="text-align:right">155 ms (131 to 169)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Prepared reads started in 2 to 3 ms instead of 42 to 50 ms, and four of six launches showed readable text under 100 ms. When we cleared the prepared text and forced a rebuild from HTML, the gain faded. The HTML parser had to compete with the screen transition, which stretched the parse from about 50 ms to 94 ms.</p>
+<h2>When disk reads hit 10 ms, SwiftUI took over</h2>
+<p>Next we sped up storage and parsing directly. <code>MailBlobStore.forDisplay</code> now hands text to the screen before writing the cached copy back to disk, decodes the first 256 paragraphs of large messages before reading the rest, and runs a faster HTML parser. On the same 1,200 paragraph cold open, the storage call dropped to <strong>9 to 10 ms</strong> on both the iPhone 14 Pro and the M1 iPad Pro.</p>
+<p>Even after storage finished in 9 to 10 ms, the text sat idle for <strong>21 to 33 ms</strong> on the phone and 18 to 24 ms on the iPad, waiting to return to the main thread while UIKit and SwiftUI built the reader screen. In a Time Profiler capture on the phone, that wait reached 59.5 ms.</p>
+<p>We recorded the main thread on the iPhone 14 Pro during one cold open.</p>
+<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText."><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 650 330" role="img" aria-label="Two main-thread CPU flame graphs from one Mail open"><rect width="650" height="330" fill="#fffaf1"/>
+<text x="16" y="25" font-family="system-ui,sans-serif" font-size="21" fill="#271d16">Selecting the message  ·  47 samples</text>
+<g><title>SwiftUI · 47 of 47 samples</title><rect x="16.00" y="130" width="618.00" height="27" fill="#ffcc85" stroke="#fffaf1"/></g>
+<text x="19" y="149" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">SwiftUI</text>
+<g><title>AttributeGraph · 34 of 47 samples</title><rect x="16.00" y="102" width="447.06" height="27" fill="#f3aa70" stroke="#fffaf1"/></g>
+<text x="19" y="121" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">AttributeGraph</text>
+<g><title>CoreText · 2 of 47 samples</title><rect x="16.00" y="74" width="26.30" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="19" y="93" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">2</text>
+<g><title>MailReaderModel.received · 3 of 47 samples</title><rect x="463.06" y="102" width="39.45" height="27" fill="#d99684" stroke="#fffaf1"/></g>
+<text x="466.06382978723406" y="121" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">3</text>
+<text x="16" y="180" font-family="system-ui,sans-serif" font-size="21" fill="#271d16">Showing the body  ·  15 samples</text>
+<g><title>SwiftUI · 15 of 15 samples</title><rect x="16.00" y="285" width="618.00" height="27" fill="#ffcc85" stroke="#fffaf1"/></g>
+<text x="19" y="304" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">SwiftUI</text>
+<g><title>AttributeGraph · 10 of 15 samples</title><rect x="16.00" y="257" width="412.00" height="27" fill="#f3aa70" stroke="#fffaf1"/></g>
+<text x="19" y="276" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">AttributeGraph</text>
+<g><title>CoreText · 3 of 15 samples</title><rect x="16.00" y="229" width="123.60" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="19" y="248" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
+<g><title>CoreText · 2 of 15 samples</title><rect x="428.00" y="257" width="82.40" height="27" fill="#ed8a65" stroke="#fffaf1"/></g>
+<text x="431.0" y="276" font-family="system-ui,sans-serif" font-size="14" fill="#271d16">CoreText</text>
+</svg></button><figcaption>One cold open on the iPhone 14 Pro. Read each stack from the bottom up. Each panel has its own scale. · <a class="diagram-full" href="/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg">Open full size</a></figcaption></figure><dialog class="diagram-dialog" aria-label="Two main-thread flame graphs. During selection, 34 of 47 samples included AttributeGraph and three included MailReaderModel.received. When the body appeared, five of 15 included CoreText."><div class="diagram-stage" style="--diagram-aspect:1.9697"></div><button type="button" class="diagram-close">Close</button></dialog>
+<p>Our own code (<code>MailReaderModel.received(_:)</code>) appeared in 3 of the 47 selection samples. SwiftUI appeared in all 47, with its layout engine (<code>AttributeGraph</code>) in 34 while it built the reader screen. When the body appeared, 10 of 15 samples were <code>AttributeGraph</code> and 5 were <code>CoreText</code>. You can open the full <a href="/assets/blog/fourteen-seconds-to-open-mail/selection-update.svg">selection graph</a> and <a href="/assets/blog/fourteen-seconds-to-open-mail/body-appearance-update.svg">body appearance graph</a>.</p>
+<p>Once disk work dropped to 10 ms, we knew where to spend time next. Cold opens are no longer slow because of SQLite or HTML parsing. They wait on SwiftUI building the reader screen, and that is where the next background run starts.</p>
+<div class="article-end"><a href="/blog/">← Blog</a> · <a href="/support">Questions? Contact us</a></div></div></article></main>
+<footer class="shell footer"><a class="brand" href="/">Banana</a><!--directory--><nav class="site-directory" aria-label="Footer"><div><strong>Calendar</strong><ul><li><a href="/calendar/">Calendar overview</a></li><li><a href="/guides/">Calendar guides</a></li><li><a href="/compare/">Compare apps</a></li></ul></div><div><strong>Banana</strong><ul><li><a href="/about">About</a></li><li><a href="/blog/">Engineering blog</a></li><li><a href="/support">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a></li></ul></div><div><strong>Resources</strong><ul><li><a href="/blog/feed.xml">RSS</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/terms">Terms</a></li></ul></div><div><strong>Comparisons</strong><ul><li><a href="/compare/banana-vs-calendarbridge/">Banana vs CalendarBridge</a></li><li><a href="/compare/banana-vs-calendly/">Banana vs Calendly</a></li><li><a href="/compare/banana-vs-fantastical/">Banana vs Fantastical</a></li><li><a href="/compare/banana-vs-google-calendar/">Banana vs Google Calendar</a></li><li><a href="/compare/banana-vs-morgen/">Banana vs Morgen</a></li><li><a href="/compare/banana-vs-notion-calendar/">Banana vs Notion Calendar</a></li><li><a href="/compare/banana-vs-onecal/">Banana vs OneCal</a></li><li><a href="/compare/banana-vs-reclaim/">Banana vs Reclaim</a></li><li><a href="/compare/banana-vs-sunsama/">Banana vs Sunsama</a></li><li><a href="/compare/banana-vs-vimcal/">Banana vs Vimcal</a></li></ul></div></nav><!--/directory--><p>© 2026 Abrega, Inc.</p></footer>
+</body>
+</html>

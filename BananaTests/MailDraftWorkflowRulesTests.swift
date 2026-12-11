@@ -114,6 +114,52 @@ final class MailDraftWorkflowRulesTests: XCTestCase {
         XCTAssertFalse(MailDraftPrompt.ownerMentions(verb: "stop", detail: "documents", in: answers))
         XCTAssertFalse(MailDraftPrompt.ownerMentions(verb: "sent", detail: "invoice", in: answers))
         XCTAssertFalse(MailDraftPrompt.ownerMentions(verb: "sent", detail: "documents", in: "Write my reply."))
+        XCTAssertEqual(MailDraftWorkflow.ownerOnlyClaim(in: "I can do Tuesday at 1:30pm.", task: "Write my reply."), "availability")
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(in: "I can do the design review tomorrow.", task: "Write my reply."))
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(
+            in: "I'm available 11:30am-1:00pm on 31st.",
+            task: "Write my reply using these owner notes: available 11:30am-1:00pm on 31st"
+        ))
+        XCTAssertEqual(
+            MailDraftWorkflow.ownerOnlyClaim(
+                in: "Tuesday at 1:30pm works for me.",
+                task: "Write my reply.\n\nOwner voice (direct): I'm available Tuesday at 1:30pm."
+            ),
+            "availability"
+        )
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(
+            in: "I've added Sam and Kai to CC.",
+            task: "Write my reply using these owner notes: cc sam/kai; prefer they open own account"
+        ))
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(
+            in: "I've added your work email to CC.",
+            task: "Write my reply using these owner notes: cc'd work email; ask for link"
+        ))
+        XCTAssertNil(MailDraftWorkflow.ownerOnlyClaim(
+            in: "I can do Tuesday the 24th at 3pm ET.",
+            task: "Write my reply using these owner notes: tues 24th 3pm et?"
+        ))
+        XCTAssertEqual(
+            MailDraftWorkflow.ownerOnlyClaim(
+                in: "Friday works for me.",
+                task: "Write my reply using these owner notes: send deck by Friday"
+            ),
+            "availability"
+        )
+        XCTAssertEqual(
+            MailDraftWorkflow.ownerOnlyClaim(
+                in: "Tuesday at 3pm works for me.",
+                task: "Write my reply using these owner notes: can't do tues 3pm"
+            ),
+            "availability"
+        )
+        XCTAssertEqual(
+            MailDraftWorkflow.ownerOnlyClaim(
+                in: "Tuesday at 3pm works for me.",
+                task: "Write my reply using these owner notes: check if tues 3pm is free"
+            ),
+            "availability"
+        )
     }
 }
 #endif

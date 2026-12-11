@@ -738,8 +738,25 @@ struct BananaApp: App {
     private var configuredRoot: some View {
         configuredPlatformRoot
             .task { await wireUp() }
+            #if !BANANA_PUBLIC
+            .task {
+                #if os(macOS) && BANANA_AI
+                MailVoiceAdapterManager.shared.sweepExpiredPurges()
+                #else
+                _ = try? MailVoiceDataRetention.shared.purgeExpired()
+                #endif
+            }
+            #endif
             #if os(macOS) && BANANA_AI && !BANANA_PUBLIC
-            .task { MailOvernightDraftScheduler.shared.start() }
+            .task {
+                MacLocalInference.shared.resolveVoiceAdapter = { modelID, revision in
+                    MailVoiceAdapterManager.shared.activeSelection(forModelID: modelID, revision: revision)
+                }
+                MacLocalInference.shared.onVoiceAdapterLoadFailure = { digest, reason in
+                    MailVoiceAdapterManager.shared.recordLoadFailure(digest: digest, reason: reason)
+                }
+                MailOvernightDraftScheduler.shared.start()
+            }
             #endif
             #if os(macOS) && !BANANA_PUBLIC
             .task {

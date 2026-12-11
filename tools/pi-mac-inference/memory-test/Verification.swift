@@ -318,7 +318,16 @@ enum AppleFoundationModel {
                 port: config.port, contextWindow: 32768, maxTokens: 2048, thinkingLevel: "off",
                 promptCacheGiB: nil, temperature: nil, topP: nil, topK: nil, server: "/usr/bin/true")
             let mlxsArgs = MacLocalInference.mlxServeArguments(for: mcfg)
+            precondition(!mlxsArgs.contains("--lora"))
             precondition(mlxsArgs.contains("--prefix-cache-mem") && mlxsArgs.contains("1GB") && mlxsArgs.contains("--no-pld"))
+            var loraCfg = mcfg
+            loraCfg.loraAdapterDirectory = "/tmp/voice-lora"
+            let loraArgs = MacLocalInference.mlxServeArguments(for: loraCfg)
+            if let loraIdx = loraArgs.firstIndex(of: "--lora"), loraIdx + 1 < loraArgs.count {
+                precondition(loraArgs[loraIdx + 1] == "/tmp/voice-lora")
+            } else {
+                preconditionFailure("Expected --lora /tmp/voice-lora in mlx-serve args")
+            }
             if modelType == "gemma4" {
                 if let idx = mlxsArgs.firstIndex(of: "--kv-quant"), idx + 1 < mlxsArgs.count {
                     precondition(mlxsArgs[idx + 1] == "8")
@@ -334,6 +343,56 @@ enum AppleFoundationModel {
                 precondition(!mlxsArgs.contains("--ssm-checkpoint-stride"))
             }
         }
+        let fallbackScript = directory.appendingPathComponent("fake-mlx-serve")
+        let fallbackPython = """
+#!/usr/bin/env python3
+import http.server, json, sys
+if "--lora" in sys.argv:
+    sys.stderr.write("UnknownAdapterModule: simulated bad adapter\\n")
+    sys.stderr.flush()
+    sys.exit(1)
+port = int(sys.argv[sys.argv.index("--port") + 1])
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/v1/models":
+            body = json.dumps({"data": [{"id": "gemma4-base"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_error(404)
+    def log_message(self, *args):
+        pass
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Handler).serve_forever()
+"""
+        try Data(fallbackPython.utf8).write(to: fallbackScript, options: .atomic)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fallbackScript.path)
+        let fallbackProbe = MacLocalInference(
+            currentMemory: { MacInferenceMemory(pressure: 1, headroom: 100 * gib, physicalBytes: 128 * gib) },
+            now: { .now }
+        )
+        var recordedFailures: [(String, String)] = []
+        fallbackProbe.onVoiceAdapterLoadFailure = { digest, reason in
+            recordedFailures.append((digest, reason))
+        }
+        let fallbackCfg = MacLocalInference.Configuration(
+            python: fallbackScript.path, modelDirectory: directory.path, modelId: "gemma4-base",
+            serverModel: "mlxserve/gemma4-base", name: "Gemma 4 26B", revision: "rev",
+            port: config.port, contextWindow: 8192, maxTokens: 512, thinkingLevel: "off",
+            promptCacheGiB: nil, temperature: nil, topP: nil, topK: nil,
+            server: fallbackScript.path, directToolUse: true,
+            loraAdapterDirectory: directory.path, loraAdapterDigest: "bad-digest-123"
+        )
+        fallbackProbe.setConfigurationForVerification(fallbackCfg)
+        try await fallbackProbe.startIfConfigured()
+        precondition(fallbackProbe.isProcessReady)
+        precondition(fallbackProbe.configuration?.loraAdapterDirectory == nil)
+        precondition(fallbackProbe.configuration?.loraAdapterDigest == nil)
+        precondition(recordedFailures.count == 1 && recordedFailures[0].0 == "bad-digest-123" && recordedFailures[0].1.contains("UnknownAdapterModule"))
+        fallbackProbe.clearConfiguration()
+        print("Passed LoRA load failure automatic base-model fallback")
         try FileManager.default.removeItem(at: directory.appendingPathComponent("model.safetensors.index.json"))
         precondition(FileManager.default.fileExists(atPath: directory.appendingPathComponent("model.safetensors").path))
         print("Passed mlx-serve argument generation and single-file checkpoint check")

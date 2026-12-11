@@ -754,6 +754,8 @@ targets:
       - path: Banana/Model/NutritionLabelParser.swift
       - path: Banana/Model/NutritionLabelReader.swift
       - path: Banana/Model/PackagePhoto.swift
+      - path: Banana/Model/PerformanceSummary.swift
+      - path: Banana/Model/PerformanceTelemetry.swift
       - path: Banana/Model/Telemetry.swift
       - path: Banana/Model/FeatureAccessPolicy.swift
       - path: Banana/Model/PermissionUpgrade.swift
@@ -840,6 +842,7 @@ targets:
       - path: Banana/Model/Mail
         includes:
           - "**/*.swift"
+      - path: Banana/Model/PersonalContextProfile.swift
       - path: Banana/Model/MailApp/MailOvernightDraftWindow.swift
       - path: Banana/Views/Mail/MailDraftPrompt.swift
       - path: Banana/Views/Mail/MailDraftWorkflow.swift

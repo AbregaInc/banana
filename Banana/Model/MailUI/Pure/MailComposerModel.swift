@@ -98,6 +98,7 @@ final class MailComposerModel: ObservableObject {
     @Published private(set) var replyAllIsReply = false
     private var switching: Task<Void, Never>?
     @Published private(set) var assistantUndo: MailAssistantUndo?
+    private(set) var voiceDraftTracking: MailVoiceDraftTracking?
     private var richNotificationPending = false
     var body: String {
         get { String(rich.characters) }
@@ -500,6 +501,73 @@ final class MailComposerModel: ObservableObject {
         rich = undo.before
         assistantUndo = nil
         askForFocus(.body)
+    }
+
+    @discardableResult
+    func recordAssistantDraftApplied(
+        _ text: String,
+        account: String,
+        register: String,
+        inboundPrompt: String,
+        nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
+    ) -> MailVoiceDraftEvent? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedAccount = MailVoiceFeedbackStore.normalizeAccount(account)
+        guard !trimmed.isEmpty, !normalizedAccount.isEmpty else { return nil }
+        let regenerated = voiceDraftTracking.map {
+            MailVoiceFeedbackClassifier.regeneratedEvent(tracking: $0, nowMillis: nowMillis)
+        }
+        voiceDraftTracking = MailVoiceDraftTracking(
+            id: UUID().uuidString,
+            account: normalizedAccount,
+            register: register,
+            inboundPrompt: inboundPrompt,
+            generatedDraft: trimmed
+        )
+        return regenerated
+    }
+
+    func registerOvernightAssistantDraft(
+        _ text: String,
+        account: String,
+        register: String,
+        inboundPrompt: String
+    ) {
+        guard voiceDraftTracking == nil else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedAccount = MailVoiceFeedbackStore.normalizeAccount(account)
+        guard !trimmed.isEmpty, !normalizedAccount.isEmpty else { return }
+        voiceDraftTracking = MailVoiceDraftTracking(
+            id: UUID().uuidString,
+            account: normalizedAccount,
+            register: register,
+            inboundPrompt: inboundPrompt,
+            generatedDraft: trimmed
+        )
+    }
+
+    func consumeVoiceDraftSent(
+        finalBody: String,
+        nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
+    ) -> MailVoiceDraftEvent? {
+        guard let tracking = voiceDraftTracking else { return nil }
+        voiceDraftTracking = nil
+        return MailVoiceFeedbackClassifier.sentEvent(
+            tracking: tracking,
+            finalSentBody: finalBody,
+            nowMillis: nowMillis
+        )
+    }
+
+    func consumeVoiceDraftDiscarded(
+        nowMillis: Int64 = Int64(Date().timeIntervalSince1970 * 1_000)
+    ) -> MailVoiceDraftEvent? {
+        guard let tracking = voiceDraftTracking else { return nil }
+        voiceDraftTracking = nil
+        return MailVoiceFeedbackClassifier.deletedWithoutReplyEvent(
+            tracking: tracking,
+            nowMillis: nowMillis
+        )
     }
 
     private func add(_ person: MailPerson, to field: MailRecipientField) {
