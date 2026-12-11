@@ -454,6 +454,48 @@ final class MailComposerTests: XCTestCase {
         XCTAssertFalse(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address], body: body, for: message.id))
     }
 
+    func testAutomaticTriageInstructionsReflectCalendarAvailabilityAndOffThreadAction() async throws {
+        let h = Harness()
+        let loaded = await h.conversation("q3")
+        var thread = try XCTUnwrap(loaded)
+        var message = try XCTUnwrap(thread.messages.last)
+        let owner = try XCTUnwrap(message.to.first(where: { $0.isMe }))
+        message.to = [owner]
+        message.isAutoSubmitted = false
+        message.listName = nil
+        thread.messages = [message]
+        thread.unsubscribe = nil
+        thread.inInbox = true
+        thread.newestIsMine = false
+
+        let body = MailBody.text(
+            MailPlainText.text("Are you free Tuesday at 2pm to test the broken webhook?"),
+            quoteStartsAt: nil,
+            notices: []
+        )
+        var capturedInstructions: [String] = []
+        for authorized in [true, false] {
+            let decision = try await MailAutomaticReplyEligibility.decide(
+                thread,
+                ownerAddresses: [owner.address],
+                body: body,
+                for: message.id,
+                calendarAuthorized: authorized
+            ) { request in
+                capturedInstructions.append(request["instructions"] as? String ?? "")
+                let payload = ["action": authorized ? "draft" : "decision", "quote": authorized ? "Are you free Tuesday at 2pm" : ""]
+                let inner = String(decoding: try JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+                return String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": inner]]]), as: UTF8.self)
+            }
+            XCTAssertEqual(decision, authorized ? .candidate(message.id) : .abstain)
+        }
+        XCTAssertEqual(capturedInstructions.count, 2)
+        XCTAssertTrue(capturedInstructions[0].contains("a calendar lookup can supply availability when available"))
+        XCTAssertFalse(capturedInstructions[0].contains("Calendar lookup is unavailable right now"))
+        XCTAssertTrue(capturedInstructions[1].contains("Calendar lookup is unavailable right now"))
+        XCTAssertTrue(capturedInstructions[1].contains("off-thread fix, investigation, or external action"))
+    }
+
     func testReplyFromAnOpenImportedDraftLeavesItIntact() async throws {
         let h = Harness()
         let loaded = await h.conversation("q3")
@@ -1545,6 +1587,120 @@ final class MailComposerTests: XCTestCase {
         XCTAssertNil(h.session.pendingSend)
         XCTAssertEqual(h.session.undoStack.top?.scope, MailSession.inbox)
         XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+    }
+
+    func testVoiceFeedbackCapturesUnchangedRewriteFactOnlyRegeneratedAndDiscardedDrafts() async throws {
+        let h1 = Harness()
+        var events1: [MailVoiceDraftEvent] = []
+        h1.session.onVoiceFeedback = { events1.append($0) }
+        let c1 = await h1.reply()
+        c1.writeAssistantDraft("Yes, Tuesday works for me.")
+        XCTAssertNil(c1.recordAssistantDraftApplied(
+            "Yes, Tuesday works for me.",
+            account: account,
+            register: "directRecipient",
+            inboundPrompt: "Can we meet Tuesday?"
+        ))
+        h1.session.sendComposer()
+        XCTAssertEqual(events1.count, 1)
+        XCTAssertEqual(events1.first?.outcome, .sentUnchanged)
+        XCTAssertEqual(events1.first?.editRatio ?? -1, 0.0, accuracy: 1e-6)
+        XCTAssertNil(c1.voiceDraftTracking)
+
+        let h2 = Harness()
+        var events2: [MailVoiceDraftEvent] = []
+        h2.session.onVoiceFeedback = { events2.append($0) }
+        let c2 = await h2.reply()
+        c2.writeAssistantDraft("Dear Sam, thank you for reaching out about Thursday. I would be happy to discuss next steps.")
+        _ = c2.recordAssistantDraftApplied(
+            "Dear Sam, thank you for reaching out about Thursday. I would be happy to discuss next steps.",
+            account: account,
+            register: "directRecipient",
+            inboundPrompt: "Thursday?"
+        )
+        c2.body = "Thursday at 2 works."
+        h2.session.sendComposer()
+        XCTAssertEqual(events2.count, 1)
+        XCTAssertEqual(events2.first?.outcome, .sentHeavilyRewritten)
+        let kto2 = MailVoiceFeedbackClassifier.ktoRecords(
+            from: try XCTUnwrap(events2.first),
+            referenceDateMillis: Int64(h2.now.timeIntervalSince1970 * 1_000)
+        )
+        XCTAssertEqual(kto2.map(\.desirable), [false, true])
+
+        let h3 = Harness()
+        var events3: [MailVoiceDraftEvent] = []
+        h3.session.onVoiceFeedback = { events3.append($0) }
+        let c3 = await h3.reply()
+        c3.writeAssistantDraft("I will send the $500 invoice to sam@plan.example on March 12 at 2pm.")
+        _ = c3.recordAssistantDraftApplied(
+            "I will send the $500 invoice to sam@plan.example on March 12 at 2pm.",
+            account: account,
+            register: "external",
+            inboundPrompt: "Invoice details?"
+        )
+        c3.body = "I will send the $750 invoice to alex@plan.example on April 3 at 4:30pm."
+        h3.session.sendComposer()
+        XCTAssertEqual(events3.count, 1)
+        XCTAssertEqual(events3.first?.outcome, .sentFactOnlyEdit)
+
+        let h4 = Harness()
+        var events4: [MailVoiceDraftEvent] = []
+        h4.session.onVoiceFeedback = { events4.append($0) }
+        let c4 = await h4.reply()
+        c4.writeAssistantDraft("First draft option.")
+        _ = c4.recordAssistantDraftApplied(
+            "First draft option.",
+            account: account,
+            register: "external",
+            inboundPrompt: "Sync?"
+        )
+        c4.writeAssistantDraft("Second draft option.")
+        if let regen = c4.recordAssistantDraftApplied(
+            "Second draft option.",
+            account: account,
+            register: "external",
+            inboundPrompt: "Sync?"
+        ) {
+            h4.session.recordVoiceFeedback(regen)
+        }
+        XCTAssertEqual(events4.map(\.outcome), [.regenerated])
+        h4.session.sendComposer()
+        XCTAssertEqual(events4.map(\.outcome), [.regenerated, .sentUnchanged])
+        XCTAssertEqual(events4.last?.generatedDraft, "Second draft option.")
+
+        let h5 = Harness()
+        var events5: [MailVoiceDraftEvent] = []
+        h5.session.onVoiceFeedback = { events5.append($0) }
+        let c5 = await h5.reply()
+        c5.writeAssistantDraft("Draft to discard.")
+        _ = c5.recordAssistantDraftApplied(
+            "Draft to discard.",
+            account: account,
+            register: "external",
+            inboundPrompt: "Newsletter"
+        )
+        h5.session.discardComposer()
+        XCTAssertEqual(events5.count, 1)
+        XCTAssertEqual(events5.first?.outcome, .deletedWithoutReply)
+        XCTAssertNil(events5.first?.finalSentBody)
+
+        let h6 = Harness()
+        var events6: [MailVoiceDraftEvent] = []
+        h6.session.onVoiceFeedback = { events6.append($0) }
+        let c6 = await h6.reply()
+        c6.writeAssistantDraft("Sounds good, I can join the architecture review meeting tomorrow morning at ten.")
+        c6.registerOvernightAssistantDraft(
+            "Sounds good, I can join the architecture review meeting tomorrow morning at ten.",
+            account: account,
+            register: "sameDomain",
+            inboundPrompt: "Review?"
+        )
+        c6.body = "Sounds good, I can join the architecture review call tomorrow morning at ten."
+        h6.session.sendComposer()
+        XCTAssertEqual(events6.count, 1)
+        XCTAssertEqual(events6.first?.outcome, .sentLightlyEdited)
+        XCTAssertEqual(events6.first?.register, "sameDomain")
     }
 
 }

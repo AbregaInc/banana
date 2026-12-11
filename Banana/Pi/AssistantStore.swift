@@ -416,6 +416,12 @@ final class AssistantStore: ObservableObject {
                value["name"] as? String == "read_booking_link", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readBookingLink(args)
             }
+            #if !BANANA_PUBLIC
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_personal_context", let args = value["arguments"] as? [String: Any] {
+                return try await AssistantCapabilities.readPersonalContext(args)
+            }
+            #endif
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readWorkouts(args)
@@ -519,6 +525,14 @@ final class AssistantStore: ObservableObject {
             "workoutsAvailable": availability.workouts,
             "podcastsAvailable": availability.podcasts,
         ]
+        #if !BANANA_PUBLIC
+        configuration["personalContextAvailable"] = true
+        if !diagnostic,
+           let account = AssistantCapabilities.activePersonalContextAccount(),
+           let cachedProfile = PersonalContextStore.shared.load(account: account) {
+            configuration["personalContextPrompt"] = cachedProfile.promptGuidance(compact: true)
+        }
+        #endif
         let emitDelta: @MainActor (String) -> Void = { [weak self] text in
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
         }
@@ -702,6 +716,11 @@ final class AssistantStore: ObservableObject {
                         Task { [weak self] in
                             await self?.postActivateSync()
                         }
+                        #if !BANANA_PUBLIC
+                        Task {
+                            await AssistantCapabilities.refreshPersonalContextIfNeeded()
+                        }
+                        #endif
                     }
                 } else {
                     AssistantStreamingState.shared.clear()

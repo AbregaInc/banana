@@ -29,6 +29,7 @@ struct MailComposerBox: View {
     @State private var assistantTask: Task<Void, Never>?
     @State private var suggestion: String?
     @State private var suggestionContext: MailComposerModel.AssistantDraftContext?
+    @State private var suggestionMeta: (account: String, register: String, inboundPrompt: String)?
     @State private var aiDisplay: MailAIDisplay?
     @State private var aiFeedback: MailAIFeedback?
     @State private var aiForm: MailPickerForm?
@@ -71,7 +72,17 @@ struct MailComposerBox: View {
                     HStack {
                         Button("Use draft") {
                             guard session.composer === model, suggestionContext == model.assistantDraftContext else { return }
+                            let meta = suggestionMeta
                             model.writeAssistantDraft(suggestion)
+                            if let meta,
+                               let regen = model.recordAssistantDraftApplied(
+                                   suggestion,
+                                   account: meta.account,
+                                   register: meta.register,
+                                   inboundPrompt: meta.inboundPrompt
+                               ) {
+                                session.recordVoiceFeedback(regen)
+                            }
                             clearAssistantSuggestion()
                         }
                         Button("Dismiss") { clearAssistantSuggestion() }
@@ -342,11 +353,24 @@ struct MailComposerBox: View {
                 if let done = aiOvernight { clearStoredOvernight(done) }
                 show(run, instruction: shown, answers: answers, overnight: false)
                 if case .draft(let text) = run.outcome {
+                    let account = context.conversation?.account ?? context.sender?.account ?? ""
+                    let register = run.voiceRegister ?? MailVoiceRegister.external.rawValue
+                    let quoted = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+                    let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: shown, quotedEmail: quoted)
                     if model.rich == original {
                         model.writeAssistantDraft(text)
+                        if let regen = model.recordAssistantDraftApplied(
+                            text,
+                            account: account,
+                            register: register,
+                            inboundPrompt: inboundPrompt
+                        ) {
+                            session.recordVoiceFeedback(regen)
+                        }
                     } else {
                         suggestionContext = context
                         suggestion = text
+                        suggestionMeta = (account, register, inboundPrompt)
                     }
                 }
                 asking = false
@@ -425,11 +449,24 @@ struct MailComposerBox: View {
         }
         show(run, instruction: nil, answers: nil, overnight: true)
         aiOvernight = conversation
+        if case .draft(let text) = run.outcome {
+            let account = context.conversation?.account ?? context.sender?.account ?? ""
+            let register = run.voiceRegister ?? MailVoiceRegister.external.rawValue
+            let quoted = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+            let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: nil, quotedEmail: quoted)
+            model.registerOvernightAssistantDraft(
+                text,
+                account: account,
+                register: register,
+                inboundPrompt: inboundPrompt
+            )
+        }
     }
 
     private func clearAssistantSuggestion() {
         suggestion = nil
         suggestionContext = nil
+        suggestionMeta = nil
     }
 
     private var keys: some View {

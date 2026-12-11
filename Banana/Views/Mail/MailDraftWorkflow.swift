@@ -412,29 +412,33 @@ enum MailDraftWorkflow {
         return false
     }
 
-    private static let availabilityClaim = try! NSRegularExpression(pattern: #"(?i)\b(?:(?:that|this|it|which|friday|monday|tuesday|wednesday|thursday|saturday|sunday|tomorrow|today|[0-9:]+\s*(?:am|pm)?|time|slot|day|morning|afternoon|evening)\s+(?:works|would work|suits)\s+(?:for|with)\s+me|works for me|i(?:['’]m| am)\s+(?:free|available)\b|i(?:['’]ll| will| can)\s+(?:be available|make it|be there)\b)"#)
+    private static let availabilityClaim = try! NSRegularExpression(pattern: #"(?i)\b(?:(?:that|this|it|which|friday|monday|tuesday|tues|wednesday|wed|weds|thursday|thur|thurs|saturday|sunday|tomorrow|today|[0-9:]+\s*(?:am|pm)?|time|slot|day|morning|afternoon|evening)\s+(?:works|would work|suits)\s+(?:for|with)\s+me|works for me|i(?:['’]m| am)\s+(?:free|available)\b|i(?:['’]ll| will| can)\s+(?:be available|make it|be there)\b|i\s+can\s+do\s+(?:that|this|it|today|tomorrow|mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:rsday|r(?:sday|s)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|next\s+week|this\s+week|morning|afternoon|evening|[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm)?)\b)"#)
     private static let completedClaim = try! NSRegularExpression(pattern: #"(?i)\b(?:I|we)(?:['’]ve|\s+(?:have|already|just|have\s+already))?\s+(?:already\s+)?(?:forwarded|passed|informed|told|notified|added|updated|arranged|reached out|confirmed with|set up|registered|signed|processed|completed|corrected|fixed|resolved|placed|ordered|emailed|called|messaged|invited|uploaded)\b"#)
     private static let elidedUndertaking = try! NSRegularExpression(pattern: #"(?i)\b(?:I|we)\b[^.!?\n]{0,80}\band\s+will\s+(?!be\b)[a-z]+"#)
     private static let negatedLead = try! NSRegularExpression(pattern: #"(?i)(?:do not|don't|don’t|never|avoid|without|whether|if)\b[^.!?;:\n]{0,65}$"#)
     private static let earlierReference = try! NSRegularExpression(pattern: #"(?i)\b(?:earlier|before|previously|last (?:week|time)|already sent you)\b"#)
 
     private static let availabilityScheduleQuestion = try! NSRegularExpression(pattern: #"(?i)\b(?:when|which\s+(?:day|days|time|times|date|dates|slot|slots)|what\s+(?:day|time)|work(?:s)?|available|free|schedule|meeting|call|reconnect|connect)\b"#)
-    private static let availabilityTemporalHint = try! NSRegularExpression(pattern: #"(?i)\b(?:mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|today|tomorrow|morning|afternoon|evening|next\s+week|this\s+week|[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm|pst|pdt|est|edt|cst|cdt|mst|mdt|utc|gmt)?)\b"#)
+    private static let availabilityTemporalHint = try! NSRegularExpression(pattern: #"(?i)\b(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:rsday|r(?:sday|s)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|today|tomorrow|morning|afternoon|evening|next\s+week|this\s+week|[0-9]{1,2}(?:st|nd|rd|th)|[0-9]{1,2}(?::[0-9]{2})?\s*(?:am|pm|pst|pdt|est|edt|cst|cdt|mst|mdt|utc|gmt)?)\b"#)
     private static let availabilityNegative = try! NSRegularExpression(pattern: #"(?i)\b(?:no|not|never|can['’]t|cannot|won['’]t|busy|unavailable|decline|doesn['’]t\s+work|does\s+not\s+work)\b"#)
-    private static let availabilityAffirmative = try! NSRegularExpression(pattern: #"(?i)\b(?:yes|yeah|sure|ok|okay|sounds\s+good|looks\s+good|works|good|fine|tell|say|confirm|propose|offer|accept)\b"#)
+    private static let availabilityAffirmative = try! NSRegularExpression(pattern: #"(?i)\b(?:yes|yeah|sure|ok|okay|available|free|open|sounds\s+good|looks\s+good|works|good|fine|tell|say|confirm|propose|offer|accept)\b"#)
     private static let availabilityCheckOnly = try! NSRegularExpression(pattern: #"(?i)\b(?:check\s+(?:if|whether|my|tomorrow|today|mon|tue|wed|thu|fri|sat|sun|\d)|see\s+(?:if|whether)|find\s+free)\b"#)
+    private static let ownerNotesPrefix = try! NSRegularExpression(pattern: #"(?i)^\s*write my reply using these owner notes:\s*"#)
+    private static let explicitClockSlot = try! NSRegularExpression(pattern: #"(?i)(?<!\b(?:by|before|due|until|deadline)\s)\b(?:\d{1,2}:\d{2}(?:\s*(?:am|pm))?|\d{1,2}\s*(?:am|pm))\b"#)
+    private static let deadlineLead = try! NSRegularExpression(pattern: #"(?i)\b(?:by|before|due|deadline|until)\s+(?:mon(?:day)?|tue(?:s(?:day)?)?|wed(?:nesday|s)?|thu(?:rsday|r(?:sday|s)?)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?|today|tomorrow|\d)"#)
     private static let verbSynonymFamilies: [Set<String>] = [
         ["changed", "updated", "edited", "modified", "adjusted", "fixed", "corrected", "resolved", "set"],
         ["sent", "emailed", "forwarded", "passed", "shared"],
         ["booked", "scheduled", "arranged", "reserved"],
         ["told", "informed", "notified", "messaged", "reached"],
-        ["added", "uploaded", "attached", "submitted"],
+        ["added", "uploaded", "attached", "submitted", "cc", "ccd", "cced", "copied", "copy", "looped", "loop"],
     ]
 
     private static func taskAuthorizesAvailability(_ task: String) -> Bool {
-        if has(availabilityClaim, task) { return true }
-        if let marker = task.range(of: "My answers: ") {
-            for pair in task[marker.upperBound...].components(separatedBy: "; ") {
+        let cleanTask = MailDraftPrompt.stripInstructionMetadata(task)
+        if has(availabilityClaim, cleanTask) { return true }
+        if let marker = cleanTask.range(of: "My answers: ") {
+            for pair in cleanTask[marker.upperBound...].components(separatedBy: "; ") {
                 let halves = pair.components(separatedBy: " → ")
                 guard halves.count == 2 else { continue }
                 let question = halves[0], answer = halves[1]
@@ -445,14 +449,24 @@ enum MailDraftWorkflow {
             }
             return false
         }
-        let trimmed = task.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = cleanTask.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, !has(availabilityNegative, trimmed), !has(availabilityCheckOnly, trimmed) else { return false }
-        return has(availabilityTemporalHint, trimmed) && has(availabilityAffirmative, trimmed)
+        if has(availabilityTemporalHint, trimmed) && has(availabilityAffirmative, trimmed) { return true }
+        if has(ownerNotesPrefix, trimmed) {
+            let notes = ownerNotesPrefix.stringByReplacingMatches(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed), withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !notes.isEmpty, !has(deadlineLead, notes), has(availabilityTemporalHint, notes),
+               has(explicitClockSlot, notes) || notes.contains("?") {
+                return true
+            }
+        }
+        return false
     }
 
     private static func taskMatchesClaimVerb(_ word: String, in task: String) -> Bool {
         let lower = word.lowercased()
-        let taskWords = Set(task.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init))
+        let taskWords = Set(task.lowercased().replacingOccurrences(of: "’", with: "").replacingOccurrences(of: "'", with: "")
+            .split { !$0.isLetter && !$0.isNumber }.map(String.init))
         if taskWords.contains(lower) || task.range(of: word, options: .caseInsensitive) != nil { return true }
         for family in verbSynonymFamilies where family.contains(lower) {
             if !family.isDisjoint(with: taskWords) { return true }
@@ -462,6 +476,7 @@ enum MailDraftWorkflow {
 
     static func ownerOnlyClaim(in body: String, task: String) -> String? {
         func lastWord(_ text: String) -> String { text.split(whereSeparator: \.isWhitespace).last.map(String.init) ?? text }
+        let cleanTask = MailDraftPrompt.stripInstructionMetadata(task)
         for (expression, needsTask) in [(availabilityClaim, false), (completedClaim, true), (elidedUndertaking, true)] {
             for match in expression.matches(in: body, range: NSRange(body.startIndex..., in: body)) {
                 guard let range = Range(match.range, in: body) else { continue }
@@ -472,8 +487,8 @@ enum MailDraftWorkflow {
                     let after = String(body[range.upperBound...].prefix(80)).components(separatedBy: ".")[0]
                     if earlierReference.firstMatch(in: after, range: NSRange(after.startIndex..., in: after)) != nil { continue }
                 }
-                if needsTask, taskMatchesClaimVerb(lastWord(phrase), in: task) { continue }
-                if !needsTask, taskAuthorizesAvailability(task) { continue }
+                if needsTask, taskMatchesClaimVerb(lastWord(phrase), in: cleanTask) { continue }
+                if !needsTask, taskAuthorizesAvailability(cleanTask) { continue }
                 return expression === availabilityClaim ? "availability" : sentenceContaining(range, in: body)
             }
         }

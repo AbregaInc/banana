@@ -72,13 +72,29 @@ final class MailOvernightDraftScheduler: ObservableObject {
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         await runPass(night: night, source: source, isEditing: { session.composer?.host == $0 },
-            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider)
+            invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider,
+            onVoiceFeedback: { event in
+                Task.detached(priority: .utility) {
+                    try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
+                }
+            })
+        guard !Task.isCancelled, !accounts.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
+        await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: accounts.sorted(), now: clock())
+    }
+
+    static func defaultCalendarAuthorized(account: String) -> Bool {
+        let normalized = account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let service = GoogleCalendarService.shared
+        return service.accounts.contains(where: { $0.id.lowercased() == normalized })
+            && !service.accountsNeedingReconnect.contains(normalized)
     }
 
     @available(macOS 26.0, *)
     func runPass(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
                  invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> (([String: Any]) async throws -> String),
-                 makeWriter: (() -> MailAIModel)? = nil) async {
+                 makeWriter: (() -> MailAIModel)? = nil,
+                 calendarAuthorized: (String) -> Bool = MailOvernightDraftScheduler.defaultCalendarAuthorized,
+                 onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)? = nil) async {
         let suite = suiteName
         let clock = self.clock
         for account in accounts.sorted() {
@@ -107,8 +123,9 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     guard body != .notOnDevice else { continue }
                     func reviewed() { scan.processed.insert(latest.id); persist() }
                     let provider = makeProvider()
+                    let isCalendarAuthorized = calendarAuthorized(account)
                     let decision = try await MailAutomaticReplyEligibility.decide(conversation, ownerAddresses: addresses,
-                        body: body, for: latest.id, generate: { request in
+                        body: body, for: latest.id, calendarAuthorized: isCalendarAuthorized, generate: { request in
                             guard enabled(), !isEditing(conversation.id) else { throw CancellationError() }
                             try source.checkComposerEvidenceAccess(for: conversation.id)
                             let result = try await provider(request)
@@ -120,11 +137,57 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     let recipients = MailReplyRules.recipients(for: .reply(to: anchor), original: latest, myAddresses: addresses)
                     guard !recipients.to.isEmpty else { reviewed(); continue }
                     let context = Self.context(conversation, latest: latest, identity: identity, recipients: recipients, body: body)
+                    let quotedText = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+                    let voiceProfile: MailVoiceProfile?
+                    do {
+                        voiceProfile = try await source.voiceProfile(
+                            for: conversation.id,
+                            recipients: recipients.to.map(\.address) + recipients.cc.map(\.address)
+                        )
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch {
+                        voiceProfile = nil
+                    }
                     let run: MailAIRun
                     do {
                         let writer = makeWriter?() ?? MailAIModel.current()
-                        run = try await MailDraftAssistant.replyRun(instruction: "Draft a reply to the selected message.",
-                            context: context, body: "", source: source, thinking: .low, model: writer)
+                        run = try await MailVoiceCandidateSelector.choose(
+                            maxCandidates: MailVoiceCandidateSelector.defaultMaxCandidates,
+                            inboundText: quotedText,
+                            profile: voiceProfile,
+                            shouldContinue: { enabled() && !isEditing(conversation.id) },
+                            draftText: { candidate in
+                                if case .draft(let text) = candidate.outcome { return text }
+                                return nil
+                            },
+                            onRejected: { rejectedDraft, _ in
+                                let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
+                                let register = voiceProfile?.register.rawValue ?? MailVoiceRegister.external.rawValue
+                                let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: nil, quotedEmail: quotedText)
+                                if let event = MailVoiceFeedbackClassifier.gateRejectedEvent(
+                                    account: account,
+                                    register: register,
+                                    inboundPrompt: inboundPrompt,
+                                    generatedDraft: rejectedDraft,
+                                    nowMillis: nowMillis
+                                ) {
+                                    onVoiceFeedback?(event)
+                                }
+                            },
+                            generate: { _, retryHint in
+                                try await MailDraftAssistant.replyRun(
+                                    instruction: "Draft a reply to the selected message.",
+                                    context: context,
+                                    body: "",
+                                    source: source,
+                                    thinking: .low,
+                                    model: writer,
+                                    voiceContext: .resolved(voiceProfile),
+                                    voiceRetryHint: retryHint
+                                )
+                            }
+                        )
                     } catch is MailDraftAssistant.NeedsInput { reviewed(); continue }
                     catch is MailDraftPrompt.UnverifiedLink { reviewed(); continue }
                     guard enabled(), !isEditing(conversation.id) else { continue }

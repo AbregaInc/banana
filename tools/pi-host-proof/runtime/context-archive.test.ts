@@ -137,9 +137,21 @@ test('compactPriorToolResults supports pluggable passes and custom tool summariz
   assert.equal((withSummarizer.messages[2] as any).text, '[Archived ctx:3 custom-notes]');
 });
 
-test('summarizeArchivedToolResult formats task, weather, routine, and error outputs concisely', () => {
+test('summarizeArchivedToolResult formats task, weather, routine, personal context, and error outputs concisely', () => {
   const taskDigest = summarizeArchivedToolResult('list_tasks', JSON.stringify({ openCount: 4, overdueCount: 1, tasks: [{ title: 'Submit claim' }] }), 2);
   assert.match(taskDigest, /list_tasks: 4 open, 1 overdue \[Submit claim\]/);
+  const pcDigest = summarizeArchivedToolResult(
+    'read_personal_context',
+    JSON.stringify({
+      account: 'noor@plan.example',
+      workingHours: { typicalStartHour: 9, typicalStartMinute: 0, typicalEndHour: 17, typicalEndMinute: 30 },
+      frequentContacts: [{ email: 'sam.rivera@plan.example' }],
+      recurringWorkflows: [{ title: 'Standup' }],
+      preferences: [{ id: 'p1', text: 'Mornings' }],
+    }),
+    3,
+  );
+  assert.match(pcDigest, /read_personal_context \(noor@plan\.example\): hours 09:00-17:30, 1 contact\(s\), 1 workflow\(s\), 1 pref\(s\)/);
   const errDigest = summarizeArchivedToolResult('read_weather', 'Location unavailable', 5, true);
   assert.match(errDigest, /read_weather failed: Location unavailable/);
 });

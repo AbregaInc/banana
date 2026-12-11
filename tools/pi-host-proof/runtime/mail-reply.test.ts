@@ -508,9 +508,148 @@ test('bare picker tasks use decision-first prompt while non-picker and custom ta
   await runMailReply({ email, picker: true, task: 'Write my reply.' }, { native: natives().native, generate: bareReplyPicker.generate });
   assert.match((bareReplyPicker.requests[0].messages[0] as { text: string }).text, /^Decide how to handle this email:/);
 
+  const voicePicker = scripted([call('ask_owner', { questions: [{ control: 'text', question: 'Confirm scope?', quote: 'Can you confirm?' }] }, 'n3')]);
+  await runMailReply(
+    { email, picker: true, task: 'Write my reply.\n\nOwner voice (direct): Keep replies concise.' },
+    { native: natives().native, generate: voicePicker.generate },
+  );
+  const voicePickerPrompt = (voicePicker.requests[0].messages[0] as { text: string }).text;
+  assert.match(voicePickerPrompt, /^Decide how to handle this email:/);
+  assert.match(voicePickerPrompt, /Owner voice \(direct\): Keep replies concise\./);
+
+  const genericPicker = scripted([call('no_reply_needed', { reason: 'Done.' }, 'n4')]);
+  await runMailReply(
+    { email, picker: true, task: 'Draft a reply to the selected message.\n\nOwner voice (general owner style): Be direct.' },
+    { native: natives().native, generate: genericPicker.generate },
+  );
+  assert.match((genericPicker.requests[0].messages[0] as { text: string }).text, /^Decide how to handle this email:[\s\S]*Owner voice \(general owner style\)/);
+
   const nonPicker = scripted([call('submit_reply', { body: 'Yes.' }, 's1')]);
   await runMailReply({ email, picker: false }, { native: natives().native, generate: nonPicker.generate });
   assert.match((nonPicker.requests[0].messages[0] as { text: string }).text, /^Write my reply\./);
+});
+
+test('exhausting submit_reply removes submit_reply and lookup tools from subsequent turns and keeps ask_owner available in picker and interactive modes', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  let pickerTries = 0;
+  let pickerPostLimitTools: string[] = [];
+  const pickerModel = scripted([
+    (request) => {
+      if (pickerTries++ < 5) return call('submit_reply', { body: 'It costs $40.' }, 'p' + pickerTries);
+      pickerPostLimitTools = request.tools.map((t) => t.name);
+      return call(
+        'ask_owner',
+        { questions: [{ control: 'yes_no', question: 'Confirm room Oak?', quote: 'Can you confirm the room is Oak?' }] },
+        'pa1',
+      );
+    },
+  ]);
+  const pickerTools = natives({ check_reply: () => ({ ok: false, problem: 'Unsupported amount.' }) });
+  const pickerResult = await runMailReply({ email, picker: true }, { native: pickerTools.native, generate: pickerModel.generate });
+  assert.equal(pickerPostLimitTools.includes('submit_reply'), false);
+  assert.equal(pickerPostLimitTools.includes('check_time'), false);
+  assert.equal(pickerPostLimitTools.includes('search_mail'), false);
+  assert.equal(pickerPostLimitTools.includes('ask_owner'), true);
+  assert.equal(pickerPostLimitTools.includes('no_reply_needed'), true);
+  assert.equal(pickerResult.reply, 'needed');
+  assert.equal(pickerResult.questions?.length, 1);
+
+  let interactiveTries = 0;
+  let interactivePostLimitTools: string[] = [];
+  const interactiveModel = scripted([
+    (request) => {
+      if (interactiveTries++ < 5) return call('submit_reply', { body: 'It costs $40.' }, 'i' + interactiveTries);
+      interactivePostLimitTools = request.tools.map((t) => t.name);
+      return call('ask_owner', { note: 'Please confirm the amount.' }, 'ia1');
+    },
+  ]);
+  const interactiveTools = natives({ check_reply: () => ({ ok: false, problem: 'Unsupported amount.' }) });
+  const interactiveResult = await runMailReply(
+    { email, picker: false },
+    { native: interactiveTools.native, generate: interactiveModel.generate },
+  );
+  assert.equal(interactivePostLimitTools.includes('submit_reply'), false);
+  assert.equal(interactivePostLimitTools.includes('check_time'), false);
+  assert.equal(interactivePostLimitTools.includes('ask_owner'), true);
+  assert.equal(interactiveResult.note, 'Please confirm the amount.');
+});
+
+test('submit_reply rejects confirming a conflicted slot from check_time while allowing declining and proposing an open window', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  let secondRequestLastMsg = '';
+  const model = scripted([
+    call('check_time', { day: 'tuesday', start: '13:30' }, 'c1'),
+    call('submit_reply', { body: 'I can do Tuesday at 1:30pm.' }, 's1'),
+    (request) => {
+      secondRequestLastMsg = (request.messages.at(-1) as { text: string }).text;
+      return call(
+        'submit_reply',
+        { body: "Sorry, I have a conflict at 1:30 PM on Tuesday, so that won't work. Could we do 3:00 PM–4:00 PM instead?" },
+        's2',
+      );
+    },
+  ]);
+  const tools = natives({
+    check_time: () => ({
+      available: false,
+      conflicts: [{ title: 'Existing Meeting', start: 'requested', end: 'requested' }],
+      windows: [{ start: '15:00', end: '16:00' }],
+    }),
+  });
+  const result = await runMailReply({ email }, { native: tools.native, generate: model.generate });
+  assert.match(secondRequestLastMsg, /"accepted":false/);
+  assert.match(secondRequestLastMsg, /Calendar check reported a conflict/);
+  assert.equal(
+    result.body,
+    "Sorry, I have a conflict at 1:30 PM on Tuesday, so that won't work. Could we do 3:00 PM–4:00 PM instead?",
+  );
+  assert.deepEqual(tools.calls.map((c) => c.name), ['check_time', 'check_reply']);
+
+  const vagueModel = scripted([
+    call('check_time', { day: 'tuesday', start: '13:30' }, 'c2'),
+    call('submit_reply', { body: 'Yes, Tuesday works!' }, 's3'),
+    (request) => {
+      const msg = (request.messages.at(-1) as { text: string }).text;
+      assert.match(msg, /"accepted":false/);
+      return call('submit_reply', { body: 'I am busy at 1:30 PM on Tuesday.' }, 's4');
+    },
+  ]);
+  const vagueResult = await runMailReply({ email }, { native: tools.native, generate: vagueModel.generate });
+  assert.equal(vagueResult.body, 'I am busy at 1:30 PM on Tuesday.');
+});
+
+test('instructions enforce owner-note execution, perspective, greeting/sign-off, and picker abstention rules', { skip: !available }, async () => {
+  const { runMailReply } = await load();
+  const nonPicker = scripted([call('submit_reply', { body: 'Yes.' }, 's1')]);
+  await runMailReply({ email, picker: false, task: 'Write my reply.' }, { native: natives().native, generate: nonPicker.generate });
+  assert.match(nonPicker.requests[0].instructions, /authoritative/);
+  assert.match(nonPicker.requests[0].instructions, /In terse owner notes, shorthand/);
+  assert.match(nonPicker.requests[0].instructions, /Address the actual human correspondent in 'from'/);
+  assert.match(nonPicker.requests[0].instructions, /thank the recipient for an introduction/);
+  assert.match(nonPicker.requests[0].instructions, /Owner voice greeting and sign-off/);
+
+  let retryMessage = '';
+  const interactiveRetry = scripted([
+    call('submit_reply', { body: 'It costs $40.' }, 'r1'),
+    (request) => {
+      retryMessage = (request.messages.at(-1) as { text: string }).text;
+      return call('submit_reply', { body: 'Yes.' }, 'r2');
+    },
+  ]);
+  const retryTools = natives({
+    check_reply: (args) => (String(args.body ?? '').includes('$40') ? { ok: false, problem: 'Unsupported amount.' } : { ok: true, body: args.body }),
+  });
+  const retryResult = await runMailReply(
+    { email, picker: false, task: 'Write my reply using these owner notes: yes' },
+    { native: retryTools.native, generate: interactiveRetry.generate },
+  );
+  assert.match(retryMessage, /Revise the wording to stay faithful to the owner notes and call submit_reply again/);
+  assert.equal(retryResult.body, 'Yes.');
+
+  const pickerModel = scripted([call('no_reply_needed', { reason: 'Notice only.' }, 'n1')]);
+  await runMailReply({ email, picker: true }, { native: natives().native, generate: pickerModel.generate });
+  assert.match(pickerModel.requests[0].instructions, /waiting to be admitted to a meeting/);
+  assert.match(pickerModel.requests[0].instructions, /requests a copy\/document\/action/);
 });
 
 void (null as unknown as NativeToolCallPart);

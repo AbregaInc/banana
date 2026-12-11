@@ -110,8 +110,13 @@ final class MailSession {
     let pane: MailPaneModel
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
+    var onVoiceFeedback: ((MailVoiceDraftEvent) -> Void)?
     let sentAndDone = PassthroughSubject<MailConversationID, Never>()
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
+
+    func recordVoiceFeedback(_ event: MailVoiceDraftEvent) {
+        onVoiceFeedback?(event)
+    }
 
     var undoStack = MailUndoStack()
     private(set) var scope: MailScope

@@ -162,6 +162,27 @@ export function summarizeToolPayload(toolName: string, rawText: string, isError 
       const shows = Array.isArray(data.shows) ? data.shows : [];
       return `read_podcasts: ${shows.length} show(s)`;
     }
+    case 'read_personal_context': {
+      const account = typeof data.account === 'string' ? data.account : 'account';
+      const wh = data.workingHours ?? (data.section === 'working_hours' ? data.data : null);
+      const hoursText =
+        wh && typeof wh.typicalStartHour === 'number' && typeof wh.typicalEndHour === 'number'
+          ? `hours ${String(wh.typicalStartHour).padStart(2, '0')}:${String(wh.typicalStartMinute ?? 0).padStart(2, '0')}-${String(wh.typicalEndHour).padStart(2, '0')}:${String(wh.typicalEndMinute ?? 0).padStart(2, '0')}`
+          : typeof data.section === 'string'
+            ? `section ${data.section}`
+            : 'profile';
+      const contacts = Array.isArray(data.frequentContacts) ? data.frequentContacts.length : undefined;
+      const workflows = Array.isArray(data.recurringWorkflows) ? data.recurringWorkflows.length : undefined;
+      const prefs = Array.isArray(data.preferences) ? data.preferences.length : undefined;
+      const counts = [
+        contacts !== undefined ? `${contacts} contact(s)` : '',
+        workflows !== undefined ? `${workflows} workflow(s)` : '',
+        prefs !== undefined ? `${prefs} pref(s)` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `read_personal_context (${account}): ${hoursText}${counts ? `, ${counts}` : ''}`;
+    }
     default:
       return `${toolName}: ${cleanPreview.slice(0, 120)}`;
   }

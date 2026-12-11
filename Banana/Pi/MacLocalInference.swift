@@ -40,6 +40,8 @@ final class MacLocalInference: ObservableObject {
         let topK: Int?
         var server: String? = nil
         var directToolUse: Bool? = nil
+        var loraAdapterDirectory: String? = nil
+        var loraAdapterDigest: String? = nil
         var engine: String { String(serverModel.split(separator: "/", maxSplits: 1).first ?? "") }
         var usesMlxServe: Bool { engine == "mlxserve" }
         var agent: [String: Any] {
@@ -51,7 +53,15 @@ final class MacLocalInference: ObservableObject {
             return dict
         }
     }
+    struct VoiceAdapterSelection: Equatable, Sendable {
+        let directory: String
+        let digest: String
+    }
+
     static let shared = MacLocalInference()
+    var resolveVoiceAdapter: ((_ modelID: String, _ revision: String) -> VoiceAdapterSelection?)?
+    var onVoiceAdapterLoadFailure: ((_ digest: String, _ reason: String) -> Void)?
+    var isGeneratingOrBusy: Bool { activeGenerations > 0 || generationBusy || startInFlight != nil }
     private let currentMemory: () -> MacInferenceMemory?
     private let now: () -> ContinuousClock.Instant
     private var retryAfter: ContinuousClock.Instant?
@@ -81,6 +91,75 @@ final class MacLocalInference: ObservableObject {
             && mlxServeExecutable != nil
     }
 
+    static var loraSupportProbeOverride: ((URL) -> Bool)?
+    private static var loraSupportCache: [String: Bool] = [:]
+
+    static func mlxServeSupportsLoRA(at executable: URL) -> Bool {
+        if let override = loraSupportProbeOverride {
+            return override(executable)
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: executable.path)
+        let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
+        let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let cacheKey = "\(executable.path)|\(mtime)|\(size)"
+        if let cached = loraSupportCache[cacheKey] {
+            return cached
+        }
+        let supported = probeMlxServeLoRA(at: executable)
+        loraSupportCache[cacheKey] = supported
+        return supported
+    }
+
+    static var supportsMlxServeLoRA: Bool {
+        guard supportsMlxServe, let executable = mlxServeExecutable else { return false }
+        return mlxServeSupportsLoRA(at: executable)
+    }
+
+    private static func probeMlxServeLoRA(at executable: URL) -> Bool {
+        let proc = Process()
+        proc.executableURL = executable
+        proc.arguments = ["--help"]
+        proc.environment = [
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "TMPDIR": NSTemporaryDirectory(),
+        ]
+        let pipe = Pipe()
+        proc.standardOutput = pipe
+        proc.standardError = pipe
+        let buffer = OSAllocatedUnfairLock(initialState: Data())
+        pipe.fileHandleForReading.readabilityHandler = { handle in
+            let chunk = handle.availableData
+            if chunk.isEmpty {
+                handle.readabilityHandler = nil
+            } else {
+                buffer.withLock { $0.append(chunk) }
+            }
+        }
+        do {
+            try proc.run()
+        } catch {
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return false
+        }
+        let deadline = Date().addingTimeInterval(3.0)
+        while proc.isRunning && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if proc.isRunning {
+            proc.terminate()
+            pipe.fileHandleForReading.readabilityHandler = nil
+            return false
+        }
+        proc.waitUntilExit()
+        pipe.fileHandleForReading.readabilityHandler = nil
+        let remaining = pipe.fileHandleForReading.readDataToEndOfFile()
+        let output = buffer.withLock { data -> String in
+            if !remaining.isEmpty { data.append(remaining) }
+            return String(decoding: data, as: UTF8.self)
+        }
+        return output.contains("--lora ")
+    }
+
     static func mlxServeArguments(for config: Configuration, tokenEnv: String = "BANANA_WORKER_TOKEN") -> [String] {
         let prefixCacheMem: String = {
             if let gib = config.promptCacheGiB, gib.isFinite, gib >= 1, gib <= 2 {
@@ -101,14 +180,11 @@ final class MacLocalInference: ObservableObject {
         let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
         if let data = try? Data(contentsOf: configURL),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let modelType = (json["model_type"] as? String)?.lowercased() {
-            if modelType.hasPrefix("gemma4") {
-                args += ["--kv-quant", "8"]
-            } else if modelType.hasPrefix("qwen3_5") {
-                args += ["--prefill-chunk", "512", "--ssm-checkpoint-stride", "512"]
-            } else if modelType.hasPrefix("lfm2") {
-                args += ["--prefill-chunk", "256", "--ssm-checkpoint-stride", "256"]
-            }
+           let modelType = json["model_type"] as? String {
+            args += LocalInferenceTransport.mlxServeModelFlags(forModelType: modelType)
+        }
+        if let adapterDirectory = config.loraAdapterDirectory, !adapterDirectory.isEmpty {
+            args += ["--lora", adapterDirectory]
         }
         args += ["--api-key-env", tokenEnv, "--api-key-strict"]
         return args
@@ -146,6 +222,14 @@ final class MacLocalInference: ObservableObject {
                              promptCacheGiB: profile.promptCacheGiB, temperature: nil, topP: nil, topK: nil)
         configuration.server = server
         configuration.directToolUse = profile.directToolUse
+        if Self.supportsMlxServe,
+           let executable = Self.mlxServeExecutable,
+           store.tier == .large,
+           Self.mlxServeSupportsLoRA(at: executable),
+           let selection = resolveVoiceAdapter?(profile.modelId, manifest.revision) {
+            configuration.loraAdapterDirectory = selection.directory
+            configuration.loraAdapterDigest = selection.digest
+        }
         return configuration
     }
     struct MemoryUnavailable: LocalizedError, CustomStringConvertible {
@@ -435,6 +519,16 @@ final class MacLocalInference: ObservableObject {
     }
     private var generationQueue: [CancellableWaiter] = []
     private var generationBusy = false
+    private var pendingAdapterReload = false
+
+    func reloadForVoiceAdapterChange() {
+        if activeGenerations == 0 && !generationBusy && startInFlight == nil {
+            pendingAdapterReload = false
+            clearConfiguration()
+        } else {
+            pendingAdapterReload = true
+        }
+    }
 
     private(set) var configuration: Configuration?
     private var process: Process?
@@ -531,6 +625,11 @@ final class MacLocalInference: ObservableObject {
             if next.resume(with: .success(())) { return }
         }
         generationBusy = false
+        if activeGenerations == 0 && pendingAdapterReload {
+            pendingAdapterReload = false
+            clearConfiguration()
+            return
+        }
         if activeGenerations == 0 && process?.isRunning == true {
             scheduleIdleUnload()
         }
@@ -601,7 +700,62 @@ final class MacLocalInference: ObservableObject {
             }
             configuration = candidate
         }
-        guard let config = configuration else { return }
+        var attemptedLoRAFallback = false
+        while true {
+            guard let config = configuration else { return }
+            do {
+                try await launchAndAwaitReadiness(config: config)
+                return
+            } catch {
+                if error is CancellationError || error is MemoryUnavailable || stoppedForMemory || attemptedLoRAFallback {
+                    throw error
+                }
+                guard config.usesMlxServe,
+                      let failedAdapterDir = config.loraAdapterDirectory,
+                      !failedAdapterDir.isEmpty else {
+                    throw error
+                }
+                attemptedLoRAFallback = true
+                let failedDigest = config.loraAdapterDigest ?? failedAdapterDir
+                let reason = recentEngineLogExcerpt()
+                onVoiceAdapterLoadFailure?(failedDigest, reason)
+                logMemoryEvent("lora-fallback", detail: reason, modelId: config.modelId)
+                cleanupFailedChildForFallback()
+                configuration?.loraAdapterDirectory = nil
+                configuration?.loraAdapterDigest = nil
+            }
+        }
+    }
+
+    private func cleanupFailedChildForFallback() {
+        pressureEvents?.cancel()
+        pressureEvents = nil
+        memoryCheck?.cancel()
+        memoryCheck = nil
+        ready = false
+        stopping = false
+        stoppedForMemory = false
+        lastMemoryStopDetail = nil
+        if let old = process {
+            if old.isRunning {
+                kill(old.processIdentifier, SIGKILL)
+                old.waitUntilExit()
+            }
+            process = nil
+        }
+    }
+
+    private func recentEngineLogExcerpt() -> String {
+        let logURL = Self.directory.appendingPathComponent("engine.log")
+        guard let data = try? Data(contentsOf: logURL), !data.isEmpty else {
+            return "mlx-serve failed to start with voice adapter"
+        }
+        let text = String(decoding: data.suffix(512), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return "mlx-serve failed to start with voice adapter" }
+        return text.count <= 200 ? text : String(text.suffix(200))
+    }
+
+    private func launchAndAwaitReadiness(config: Configuration) async throws {
         try checkMemory(config)
         if ready && process?.isRunning == true { return }
         if process?.isRunning != true {
@@ -705,13 +859,29 @@ final class MacLocalInference: ObservableObject {
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
-        try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+        let requestedModel = PerformanceSummary.model(input["modelId"] as? String)
+        let queueInterval = PerformanceTelemetry.shared.begin("queue")
+        do {
+            try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+            PerformanceTelemetry.shared.finish(queueInterval, name: requestedModel, outcome: "success")
+        } catch {
+            PerformanceTelemetry.shared.finish(queueInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure")
+            throw error
+        }
         defer { releaseGenerationSlot() }
         if process?.isRunning != true || !ready {
             let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
             onStatus?("Loading \(name) on your Mac…")
         }
-        try await startIfConfigured()
+        let needsLoad = process?.isRunning != true || !ready
+        let loadInterval = needsLoad ? PerformanceTelemetry.shared.begin("load") : nil
+        do {
+            try await startIfConfigured()
+            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: "success")
+        } catch {
+            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure")
+            throw error
+        }
         onStatus?("")
         guard ready, let child = process, let config = configuration, input["modelId"] as? String == config.modelId else {
             throw AssistantFailure(message: "The requested local model is not configured on this Mac.")
@@ -740,6 +910,7 @@ final class MacLocalInference: ObservableObject {
             maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK,
             backend: backend, stream: shouldStream)
         let started = ContinuousClock.now
+        var recovered = false
         do {
             var json: [String: Any]
             var requestBytes: Int
@@ -755,10 +926,13 @@ final class MacLocalInference: ObservableObject {
                 json = single.json
                 requestBytes = single.requestBytes
             }
+            let allowedTools = Set((input["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String })
             let output: String
             do {
-                output = try LocalInferenceTransport.content(json, hasTools: hasTools, requiresToolCall: requiresToolCall)
+                output = try LocalInferenceTransport.content(
+                    json, hasTools: hasTools, requiresToolCall: requiresToolCall, allowedTools: allowedTools)
             } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
+                recovered = true
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
                     backend: backend, preferredToolName: nil, requestBytes: requestBytes,
@@ -766,14 +940,24 @@ final class MacLocalInference: ObservableObject {
             } catch let recoveryError as LocalInferenceTransport.ToolRecoveryError {
                 let preferred: String? = switch recoveryError {
                 case .leakedToolMarkup(let name), .malformedToolArguments(let name): name
-                case .missingRequiredToolCall: nil
+                case .missingRequiredToolCall, .disallowedToolCall: nil
                 }
+                recovered = true
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
                     backend: backend, preferredToolName: preferred, requestBytes: requestBytes,
                     onTextDelta: onTextDelta, fallbackError: recoveryError)
             }
             recordMetrics(from: json, config: config, started: started, measuredTtftMs: ttftMs)
+            var summary = inferenceSummary(config, started: started, outcome: "success")
+            summary["promptTokens"] = PerformanceSummary.size((json["usage"] as? [String: Any])?["prompt_tokens"] as? Int)
+            summary["outputTokens"] = PerformanceSummary.size(lastMetrics?.completionTokens)
+            summary["cachedTokens"] = PerformanceSummary.size(lastMetrics?.cachedPromptTokens)
+            summary["ttft"] = PerformanceSummary.milliseconds(ttftMs.map(Double.init))
+            summary["prefill"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["prompt_ms"] as? Double)
+            summary["decode"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["predicted_ms"] as? Double)
+            summary["recovery"] = recovered ? "yes" : "no"
+            PerformanceTelemetry.shared.record(summary)
             #if DEBUG
             if AppSupport.isPiVerification {
                 let trace = AppSupport.directory.appendingPathComponent("model-turns.jsonl")
@@ -791,12 +975,31 @@ final class MacLocalInference: ObservableObject {
             #endif
             return output
         } catch {
+            PerformanceTelemetry.shared.record(inferenceSummary(config, started: started, outcome: Task.isCancelled ? "cancelled" : "failure"))
             onTextDelta?("")
             try Task.checkCancellation()
             try requireCurrent(child)
             if let failure = error as? URLError, failure.code != .cancelled { ready = false }
             throw error
         }
+    }
+
+    private static let telemetryRuntime: String = {
+        guard let root = Bundle.main.resourceURL,
+              let stamp = try? String(contentsOf: root.appendingPathComponent("MlxServe/.mlx-serve"), encoding: .utf8),
+              stamp.split(separator: " ").first == "26.11.4" else { return "unknown" }
+        return "26.11.4"
+    }()
+
+    private func inferenceSummary(_ config: Configuration, started: ContinuousClock.Instant, outcome: String) -> [String: String] {
+        ["operation": "inference", "name": PerformanceSummary.model(config.modelId), "outcome": outcome,
+         "duration": PerformanceSummary.milliseconds(PerformanceSummary.elapsed(started)),
+         "engine": config.usesMlxServe ? "mlx-serve" : config.engine == "locals" ? "locals" : "mlx",
+         "thinking": ["off", "minimal", "low", "medium", "high"].contains(config.thinkingLevel) ? config.thinkingLevel : "other",
+         "contextLimit": PerformanceSummary.size(config.contextWindow), "outputLimit": PerformanceSummary.size(config.maxTokens),
+         "runtime": config.usesMlxServe ? Self.telemetryRuntime : "unknown",
+         "quantization": PerformanceSummary.model(config.modelId) == "other" ? "unknown" : "4bit",
+         "adapter": config.loraAdapterDirectory == nil ? "no" : "yes"]
     }
 
     private func sendStreamingCompletion(
@@ -968,6 +1171,7 @@ final class MacLocalInference: ObservableObject {
     func stop() { stop(immediate: false) }
 
     func clearConfiguration() {
+        pendingAdapterReload = false
         stop(immediate: true)
         configuration = nil
         measuredWeights = nil
@@ -1007,6 +1211,11 @@ final class MacLocalInference: ObservableObject {
         }
     }
     #if DEBUG
+    func setConfigurationForVerification(_ config: Configuration?) {
+        clearConfiguration()
+        configuration = config
+    }
+
     func activeRequestCount() async throws -> Int {
         guard let config = configuration else { return 0 }
         let (data, response) = try await session.data(for: workerRequest(config, "/stats"))

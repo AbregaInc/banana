@@ -1622,3 +1622,292 @@ test('missingCalendarCategoryHints detects omitted recurring/joinURL items and r
   assert.equal(seenReqs.length, 2);
   assert.equal(textOf(out), completeReply);
 });
+
+test('guardrailedGeneration strips unrequested calendar or query filters introduced mid-pagination while keeping prior filters', async () => {
+  const calTool = tool('list_calendar_events', {
+    startDate: { type: 'string' },
+    endDate: { type: 'string' },
+    calendar: { type: 'string' },
+    query: { type: 'string' },
+    cursor: { type: 'string' },
+  });
+
+  const unfilteredPage2 = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [
+        { role: 'user', text: 'List all events on my calendar in December 2026.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'p1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31' } }] },
+        { role: 'toolResult', toolCallId: 'p1', toolName: 'list_calendar_events', text: '{"items":[],"hasMore":true,"nextCursor":"20"}' },
+      ],
+      tools: [calTool],
+    },
+    async () => ({
+      content: [{
+        type: 'toolCall',
+        id: 'p2',
+        name: 'list_calendar_events',
+        arguments: { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Sync' },
+      }],
+    }),
+  );
+  assert.deepEqual((unfilteredPage2.content[0] as NativeToolCallPart).arguments, {
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    cursor: '20',
+  });
+
+  const filteredPage2 = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [
+        { role: 'user', text: 'List Work Review events in December 2026.' },
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'f1', name: 'list_calendar_events', arguments: { startDate: '2026-12-01', endDate: '2026-12-31', calendar: 'Work', query: 'Review' } }] },
+        { role: 'toolResult', toolCallId: 'f1', toolName: 'list_calendar_events', text: '{"items":[],"hasMore":true,"nextCursor":"20"}' },
+      ],
+      tools: [calTool],
+    },
+    async () => ({
+      content: [{
+        type: 'toolCall',
+        id: 'f2',
+        name: 'list_calendar_events',
+        arguments: { startDate: '2026-12-01', endDate: '2026-12-31', cursor: '20', calendar: 'Work', query: 'Review' },
+      }],
+    }),
+  );
+  assert.deepEqual((filteredPage2.content[0] as NativeToolCallPart).arguments, {
+    startDate: '2026-12-01',
+    endDate: '2026-12-31',
+    cursor: '20',
+    calendar: 'Work',
+    query: 'Review',
+  });
+});
+
+test('guardrailedGeneration retries unchecked personal context claims and preserves refusal for changing working hours', async () => {
+  const pcTool: NativeToolDefinition = {
+    name: 'read_personal_context',
+    parameters: {
+      type: 'object',
+      properties: {
+        section: { type: 'string', enum: ['all', 'working_hours', 'calendar_habits', 'contacts', 'workflows', 'preferences'] },
+        refresh: { type: 'boolean' },
+      },
+      additionalProperties: false,
+    },
+  };
+
+  let attempts = 0;
+  const checkedOut = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'What are my saved working hours in personal context?' }],
+      tools: [pcTool],
+    },
+    async (req) => {
+      attempts++;
+      if (attempts === 1) {
+        return { content: [{ type: 'text', text: 'I cannot access your working hours from here.' }] };
+      }
+      assert.equal(req.tools[0]?.name, 'read_personal_context');
+      return { content: [{ type: 'toolCall', id: 'pc1', name: 'read_personal_context', arguments: { section: 'working_hours' } }] };
+    },
+  );
+  assert.equal(attempts, 2);
+  assert.equal((checkedOut.content[0] as NativeToolCallPart).name, 'read_personal_context');
+
+  let refusalAttempts = 0;
+  const refusalOut = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Change my working hours to start at 10 AM.' }],
+      tools: [pcTool],
+    },
+    async () => {
+      refusalAttempts++;
+      return { content: [{ type: 'text', text: "I can't change your working hours from chat." }] };
+    },
+  );
+  assert.equal(refusalAttempts, 1);
+  assert.equal((refusalOut.content[0] as any).text, "I can't change your working hours from chat.");
+});
+
+test('guardrailedGeneration batches parallel safe read calls, sanitizes mailbox unread, and keeps card/mixed calls single', async () => {
+  const mixedTools: NativeToolDefinition[] = [
+    tool('list_tasks', { status: { type: 'string' } }),
+    {
+      name: 'read_mail_inbox',
+      parameters: {
+        type: 'object',
+        properties: {
+          mailbox: { type: 'string', enum: ['inbox', 'sent', 'drafts', 'starred', 'important', 'all'] },
+          unread: { type: 'boolean' },
+        },
+        additionalProperties: false,
+      },
+    },
+    tool('day_plan', { date: { type: 'string' } }),
+    tool('prepare_task', { title: { type: 'string' } }, ['title']),
+  ];
+
+  const parallelReads = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Check my tasks and unread inbox emails.' }],
+      tools: mixedTools,
+    },
+    async () => ({
+      content: [
+        { type: 'toolCall', id: 'r1', name: 'list_tasks', arguments: { status: 'open' } },
+        { type: 'toolCall', id: 'r2', name: 'read_mail_inbox', arguments: { mailbox: 'unread' } },
+      ],
+    }),
+  );
+  const readCalls = parallelReads.content.filter((p): p is NativeToolCallPart => p.type === 'toolCall');
+  assert.equal(readCalls.length, 2);
+  assert.equal(readCalls[0].name, 'list_tasks');
+  assert.equal(readCalls[1].name, 'read_mail_inbox');
+  assert.deepEqual(readCalls[1].arguments, { mailbox: 'inbox', unread: true });
+
+  const cardNotBatched = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Show today plan and tasks.' }],
+      tools: mixedTools,
+    },
+    async () => ({
+      content: [
+        { type: 'toolCall', id: 'c1', name: 'day_plan', arguments: { date: 'today' } },
+        { type: 'toolCall', id: 'c2', name: 'list_tasks', arguments: { status: 'open' } },
+      ],
+    }),
+  );
+  assert.equal(cardNotBatched.content.filter((p) => p.type === 'toolCall').length, 1);
+
+  const mixedReadWrite = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Check tasks and add a task.' }],
+      tools: mixedTools,
+    },
+    async () => ({
+      content: [
+        { type: 'toolCall', id: 'm1', name: 'list_tasks', arguments: { status: 'open' } },
+        { type: 'toolCall', id: 'm2', name: 'prepare_task', arguments: { title: 'Follow up' } },
+      ],
+    }),
+  );
+  assert.equal(mixedReadWrite.content.filter((p) => p.type === 'toolCall').length, 1);
+});
+
+test('guardrailedGeneration normalizes unambiguous prepare_event field aliases from calendar read results', async () => {
+  const eventTool = tool(
+    'prepare_event',
+    {
+      title: { type: 'string' },
+      day: { type: 'string' },
+      time: { type: 'string' },
+      durationMinutes: { type: 'integer' },
+      notes: { type: 'string' },
+      guests: { type: 'array' },
+    },
+    ['title'],
+  );
+
+  let calls = 0;
+  const fromFreeTime = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Book Deep Work Review at 1 PM on Dec 4 for 30 minutes.' }],
+      tools: [eventTool],
+    },
+    async () => {
+      calls += 1;
+      return {
+        content: [
+          {
+            type: 'toolCall',
+            id: 'pe1',
+            name: 'prepare_event',
+            arguments: {
+              title: 'Deep Work Review',
+              date: '2026-12-04',
+              start: '13:00',
+              end: '13:30',
+              durationMinutes: '30',
+            },
+          },
+        ],
+      };
+    },
+  );
+  assert.equal(calls, 1);
+  assert.deepEqual((fromFreeTime.content[0] as NativeToolCallPart).arguments, {
+    title: 'Deep Work Review',
+    day: '2026-12-04',
+    time: '13:00',
+    durationMinutes: 30,
+  });
+
+  const fromIsoAndAttendees = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Schedule Design Sync with Sam at 9:30 AM.' }],
+      tools: [eventTool],
+    },
+    async () => ({
+      content: [
+        {
+          type: 'toolCall',
+          id: 'pe2',
+          name: 'prepare_event',
+          arguments: {
+            title: 'Design Sync',
+            startTime: '9:30',
+            endTime: '10:15',
+            date: '2026-12-07',
+            attendees: ['sam.rivera@plan.example'],
+            description: 'Sprint check-in',
+          },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual((fromIsoAndAttendees.content[0] as NativeToolCallPart).arguments, {
+    title: 'Design Sync',
+    day: '2026-12-07',
+    time: '09:30',
+    durationMinutes: 45,
+    guests: ['sam.rivera@plan.example'],
+    notes: 'Sprint check-in',
+  });
+
+  const fromIsoInterval = await guardrailedGeneration(
+    {
+      instructions: 'test',
+      messages: [{ role: 'user', text: 'Schedule Sync on Dec 8.' }],
+      tools: [eventTool],
+    },
+    async () => ({
+      content: [
+        {
+          type: 'toolCall',
+          id: 'pe3',
+          name: 'prepare_event',
+          arguments: {
+            title: 'Sync',
+            start: '2026-12-08T14:00:00-05:00',
+            end: '2026-12-08T14:45:00-05:00',
+          },
+        },
+      ],
+    }),
+  );
+  assert.deepEqual((fromIsoInterval.content[0] as NativeToolCallPart).arguments, {
+    title: 'Sync',
+    day: '2026-12-08',
+    time: '14:00',
+    durationMinutes: 45,
+  });
+});

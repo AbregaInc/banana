@@ -202,6 +202,7 @@ enum BananaService {
         case clearMailAlert(account: String, thread: String?, message: String?, device: String)
         case usage(Data)
         case diagnostics(Data)
+        case performance(Data)
         case problemReport(Data)
         case sync(Data)
         case blob(method: String, sha256: String)
@@ -370,6 +371,8 @@ enum BananaService {
                 return ("POST", "/v1/mail/alerts/clear", encode(body))
             case .usage(let batch):
                 return ("POST", "/v1/usage", batch)
+            case .performance(let batch):
+                return ("POST", "/v1/performance", batch)
             case .diagnostics(let batch):
                 return ("POST", "/v1/diagnostics", batch)
             case .problemReport(let body):
