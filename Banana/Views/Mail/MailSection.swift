@@ -8,6 +8,7 @@ struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
     @Environment(\.wideShell) private var wideShell
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
@@ -16,6 +17,7 @@ struct MailSection: View {
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
     #endif
     private var wantsWhatsAppUnreadRefresh: Bool {
+        guard featureAccess.whatsAppAvailable else { return false }
         let scopeUnread = application.session?.navigation.scope.filters.contains(.unread) ?? false
         return inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
             && inboxController.accountScope != .email
@@ -50,9 +52,13 @@ struct MailSection: View {
         .task { application.start() }
         .modifier(GooglePermissionUpgradePrompt())
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .sheet(isPresented: $mobileWhatsApp.setup) { MobileWhatsAppSetup() }
-        .task(id: "\(scenePhase == .active)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
-            guard scenePhase == .active, mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
+        .sheet(isPresented: Binding(get: { featureAccess.whatsAppAvailable && mobileWhatsApp.setup },
+                                    set: { mobileWhatsApp.setup = $0 })) {
+            MobileWhatsAppSetup()
+        }
+        .task(id: "\(scenePhase == .active)-\(featureAccess.whatsAppAvailable)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
+            guard scenePhase == .active, featureAccess.whatsAppAvailable,
+                  mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
             mobileWhatsApp.startHubSync()
             let unreadOnly = wantsWhatsAppUnreadRefresh
             while !Task.isCancelled {
@@ -62,11 +68,13 @@ struct MailSection: View {
             }
         }
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .environment(\.whatsAppDirectory, macWhatsApp)
-        .environment(\.whatsAppPhotoSession, macWhatsApp.portraitSessionID)
-        .task { macWhatsApp.resume() }
-        .task(id: "\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
-            guard let id = macWhatsApp.accountID else { return }
+        .environment(\.whatsAppDirectory, featureAccess.whatsAppAvailable ? macWhatsApp : nil)
+        .environment(\.whatsAppPhotoSession, featureAccess.whatsAppAvailable ? macWhatsApp.portraitSessionID : nil)
+        .task(id: featureAccess.whatsAppAvailable) {
+            if featureAccess.whatsAppAvailable { macWhatsApp.resume() }
+        }
+        .task(id: "\(featureAccess.whatsAppAvailable)-\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
+            guard featureAccess.whatsAppAvailable, let id = macWhatsApp.accountID else { return }
             let unread = wantsWhatsAppUnreadRefresh
             var first = true
             while !Task.isCancelled {
@@ -363,6 +371,9 @@ private struct MailScreen: View {
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
     #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @State private var contactCard: EntityCardRequest?
@@ -386,7 +397,7 @@ private struct MailScreen: View {
                     .accessibilityHidden(navigation.open != nil)
                     .allowsHitTesting(navigation.open == nil)
                 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                if let whatsAppID = navigation.openWhatsApp {
+                if featureAccess.whatsAppAvailable, let whatsAppID = navigation.openWhatsApp {
                     MailWhatsAppConversationScreen(session: session, id: whatsAppID, anchor: whatsAppAnchorBinding)
                         .id(whatsAppID)
                         .background(Color.mailBackground)
@@ -472,6 +483,13 @@ private struct MailScreen: View {
             session.finishLaunch()
         }
         .onDisappear { onScreen = false; session.leave(screen: screenID) }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed, navigation.openWhatsApp != nil {
+                session.close()
+            }
+        }
+        #endif
         #if os(iOS)
         .onChange(of: sectionInFront) { _, inFront in
             guard onScreen else { return }
@@ -494,6 +512,10 @@ private struct MailScreen: View {
             guard let destination = mobileWhatsApp.destination else { return }
             switch destination {
             case let .chat(chat, message):
+                guard featureAccess.whatsAppAvailable else {
+                    mobileWhatsApp.destination = nil
+                    return
+                }
                 whatsAppAnchor = message
                 let owner = mobileWhatsApp.ownerAccount ?? "mobile"
                 session.send(.openExternal(.whatsApp(account: owner, chat: chat.id)))

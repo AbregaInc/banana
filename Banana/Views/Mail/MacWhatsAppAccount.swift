@@ -26,7 +26,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private let portraitSession = URLSession(configuration: .ephemeral)
 
     var portraitSessionID: String? {
-        connection == .revoked ? nil : accountID.map { $0 + (connection == .online ? ":online" : ":local") }
+        guard isAccessAllowed, connection != .revoked else { return nil }
+        return accountID.map { $0 + (connection == .online ? ":online" : ":local") }
     }
 
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
@@ -38,7 +39,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     private func portrait(for jid: String, full: Bool, savedOnly: Bool) async -> CGImage? {
-        guard let account = accountID, connection != .revoked else { return nil }
+        guard isAccessAllowed, let account = accountID, connection != .revoked else { return nil }
         let identities = names.portraitIdentities(for: jid)
         let key = account + ":" + identities.joined(separator: ",") + (full ? ":full" : ":preview")
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
@@ -111,7 +112,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func openDirectChat(for jid: String) -> (() -> Void)? {
         let canonical = names.key(jid)
-        guard let id = accountID,
+        guard isAccessAllowed,
+              let id = accountID,
               canonical.hasSuffix("@s.whatsapp.net") || canonical.hasSuffix("@lid") else { return nil }
         let peer = chats.first(where: { $0.kind == "dm" && names.key($0.jid) == canonical })
             ?? WhatsAppChat(
@@ -124,7 +126,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             )
         guard selected?.id != peer.id else { return nil }
         return { [weak self] in
-            guard let self, self.accountID == id else { return }
+            guard let self, self.isAccessAllowed, self.accountID == id else { return }
             MacNavigator.shared.section = .mail
             if MessagesInboxController.shared.accountScope == .email {
                 MessagesInboxController.shared.accountScope = .all
@@ -205,6 +207,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if names != oldValue { chatsSubject.send() } }
     }
     private let chatsSubject = PassthroughSubject<Void, Never>()
+    private var accessObservation: AnyCancellable?
+    private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var mediaLoads: [String: Task<URL, Error>] = [:]
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
@@ -227,6 +231,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var desktopFolder: URL?
 
     func chooseDesktopHistoryFolder() {
+        guard isAccessAllowed else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -275,6 +280,33 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
         }
+        accessObservation = FeatureAccessStore.shared.$whatsAppAvailable
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] allowed in
+                self?.handleFeatureAccessChanged(allowed)
+            }
+    }
+
+    private func handleFeatureAccessChanged(_ allowed: Bool) {
+        if allowed {
+            resume()
+            chatsSubject.send()
+        } else {
+            stop()
+            activity.clear()
+            selected = nil
+            chats = []
+            unreadChats = []
+            previews = [:]
+            moreChats = false
+            moreUnreadChats = false
+            connection = .idle
+            if MessagesInboxController.shared.accountScope == .whatsApp {
+                MessagesInboxController.shared.accountScope = .all
+            }
+            chatsSubject.send()
+        }
     }
 
     private func configure(_ id: String) throws -> WhatsAppModule {
@@ -293,6 +325,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func resume() {
+        guard isAccessAllowed else { return }
         if process == nil, let accountID, connection == .idle {
             if UserDefaults.standard.string(forKey: "whatsAppRevoked") == accountID { connection = .revoked }
             else { launch(id: accountID, pairing: false) }
@@ -300,11 +333,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func connect() {
+        guard isAccessAllowed else { return }
         MessagesInboxController.shared.accountScope = .whatsApp
         startConnection()
     }
 
     func startConnection() {
+        guard isAccessAllowed else { return }
         if process != nil && connection != .revoked { return }
         if let accountID, connection != .revoked { launch(id: accountID, pairing: false) }
         else { launch(id: UUID().uuidString, pairing: true) }
@@ -327,6 +362,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func launch(id: String, pairing: Bool) {
         stop()
+        guard isAccessAllowed else { return }
         do {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
@@ -446,7 +482,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         mentionJIDs: [String] = [],
         mentions: [WhatsAppMention] = []
     ) -> WhatsAppPendingMessage? {
-        guard accountID == account else { return nil }
+        guard isAccessAllowed, accountID == account else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard attachmentPath != nil || !trimmed.isEmpty else { return nil }
         let item = WhatsAppPendingMessage(
@@ -495,7 +531,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func retryPending(id: String) {
-        guard let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
+        guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
         scheduleSend(item)
@@ -527,7 +563,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func deliverPending(id: String) async {
         guard let item = outbox.items.first(where: { $0.id == id }), item.status == .sending else { return }
-        guard accountID == item.account else {
+        guard isAccessAllowed, accountID == item.account else {
             outbox.markUnconfirmed(id: id)
             saveOutbox()
             return
@@ -574,7 +610,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func read(_ action: WhatsAppAction, account: String) async throws -> Data {
-        guard accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
+        guard isAccessAllowed, accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
         let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
         let directory = names
@@ -615,7 +651,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
-        guard accountID == account, message.isSticker || message.isPhoto || message.canOpenAttachment else { throw WhatsAppInbox.Failure.invalidResponse }
+        guard isAccessAllowed, accountID == account, message.isSticker || message.isPhoto || message.canOpenAttachment else { throw WhatsAppInbox.Failure.invalidResponse }
         if let path = message.BananaMediaFile { return URL(fileURLWithPath: path) }
         let key = account + ":" + message.ChatJID + ":" + message.id
         if let pending = mediaLoads[key] { return try await pending.value }
@@ -654,7 +690,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {
-        guard account == accountID, (draftChats[chat.id] != nil) != hasText else { return }
+        guard isAccessAllowed, account == accountID, (draftChats[chat.id] != nil) != hasText else { return }
         draftChats[chat.id] = hasText ? chat : nil
         UserDefaults.standard.set(try? JSONEncoder().encode(draftChats), forKey: "whatsAppDraftChats:" + account)
     }
@@ -662,7 +698,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func send(_ text: String, to jid: String, account: String) async {
         let key = account + ":" + jid
         let reply = WhatsAppReply(account: account, jid: jid)
-        guard connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -683,6 +719,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func sendNewMessage(_ text: String, to jid: String, account: String) async throws -> String {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.actionFailed("WhatsApp is unavailable for this account.")
+        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw WhatsAppFailure.emptyReply }
         guard accountID == account, connection == .online else {
@@ -709,7 +748,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
         let key = account + ":" + chat
         let pending = WhatsAppReply(account: account,jid: chat)
-        guard connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -846,6 +885,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func refresh(account: String, force: Bool = false, unreadOnly: Bool = false) async {
+        guard isAccessAllowed else { return }
         do {
             struct Journal: Decodable {
                 struct Page: Decodable { let next_checkpoint: String; let changes: [Change]? }
@@ -931,20 +971,23 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 }
 
 extension MacWhatsAppAccount: MessagesChatFeed {
-    var isLinked: Bool { accountID != nil && connection != .revoked }
+    var isLinked: Bool { isAccessAllowed && accountID != nil && connection != .revoked }
     var ownerAccount: String? { accountID }
     var supportsUnarchive: Bool { false }
 
     var chatSummaries: [MessagesChatSummary] {
-        chats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+        guard isAccessAllowed else { return [] }
+        return chats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
-        unreadChats.isEmpty ? nil : unreadChats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+        guard isAccessAllowed, !unreadChats.isEmpty else { return nil }
+        return unreadChats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
     }
 
     var draftChatSummaries: [MessagesChatSummary] {
-        draftChats.values.map { summary(for: $0, isDraft: true) }
+        guard isAccessAllowed else { return [] }
+        return draftChats.values.map { summary(for: $0, isDraft: true) }
     }
 
     var chatsChanged: AnyPublisher<Void, Never> {
@@ -952,19 +995,19 @@ extension MacWhatsAppAccount: MessagesChatFeed {
     }
 
     func setArchived(_ archived: Bool, chatJID: String) async throws {
-        guard archived, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
+        guard isAccessAllowed, archived, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
         try await changeChat(chatJID, action: .archive, account: account)
         await refresh(account: account)
     }
 
     func setRead(_ isRead: Bool, chatJID: String) async throws {
-        guard let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
+        guard isAccessAllowed, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
         try await changeChat(chatJID, action: isRead ? .read : .unread, account: account)
         await refresh(account: account)
     }
 
     func searchChats(query: String, limit: Int) async -> [MessagesChatSummary] {
-        guard let account = accountID else { return [] }
+        guard isAccessAllowed, let account = accountID else { return [] }
         do {
             let data = try await read(.search(query, limit: limit, cursor: nil), account: account)
             let records = try WhatsAppInbox.records(data)

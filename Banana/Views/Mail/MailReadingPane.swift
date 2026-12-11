@@ -8,12 +8,20 @@ struct MailReadingPane: View {
     let arrangement: MailArrangement
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
             if !bottomBarShell {
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                let hasWhatsApp = featureAccess.whatsAppAvailable && pane.whatsAppID != nil
+                #else
+                let hasWhatsApp = false
+                #endif
                 MailPaneHeader(session: session, arrangement: arrangement,
-                               hasConversation: pane.reader != nil || pane.whatsAppID != nil)
+                               hasConversation: pane.reader != nil || hasWhatsApp)
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
             if let composer = navigation.composer {
@@ -77,10 +85,13 @@ private struct MailReadingPaneReaderContent: View {
     @ObservedObject var pane: MailPaneModel
     @ObservedObject var navigation: MailNavigation
     @Environment(\.bottomBarShell) private var bottomBarShell
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     var body: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if let whatsAppID = pane.whatsAppID {
+        if featureAccess.whatsAppAvailable, let whatsAppID = pane.whatsAppID {
             MailWhatsAppPaneReader(session: session, id: whatsAppID)
                 .id(whatsAppID)
         } else if let reader = pane.reader {

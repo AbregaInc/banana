@@ -8,12 +8,13 @@ struct MailListColumn: View {
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
     #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
 
     private var showsInboxLaneControls: Bool {
-        let _ = (macWhatsApp.accountID, macWhatsApp.chats.count, inboxController.lane,
-                 inboxController.accountScope, inboxController.inboxFilter)
+        let _ = (featureAccess.whatsAppAvailable, macWhatsApp.accountID, macWhatsApp.chats.count,
+                 inboxController.lane, inboxController.accountScope, inboxController.inboxFilter)
         return MessagesInboxLanePicker.shows(for: scope)
     }
     #endif
@@ -61,6 +62,7 @@ private struct MailListHeader: View {
     #endif
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @State private var showsNewWhatsApp = false
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(macOS)
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
@@ -75,7 +77,7 @@ private struct MailListHeader: View {
 
     private var showsPhoneLanes: Bool {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
         return bottomBarShell && !wideShell && MessagesInboxLanePicker.shows(for: scope)
         #else
         return false
@@ -133,6 +135,9 @@ private struct MailListHeader: View {
         .padding(.leading, leadingPadding)
         .padding(.trailing, DS.Space.xs)
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed { showsNewWhatsApp = false }
+        }
         .sheet(isPresented: $showsNewWhatsApp) {
             NewWhatsAppMessageSheet(session: session)
         }
@@ -149,6 +154,7 @@ private struct MailListHeader: View {
 
     private var whatsAppLinked: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        guard featureAccess.whatsAppAvailable else { return false }
         #if os(macOS)
         return macWhatsApp.isLinked
         #elseif os(iOS)
@@ -252,6 +258,7 @@ private struct MacMailSourceMenu: View {
     let session: MailSession
     let scope: MailScope
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var messaging = MacWhatsAppAccount.shared
     @ObservedObject private var controller = MessagesInboxController.shared
     #endif
@@ -261,7 +268,7 @@ private struct MacMailSourceMenu: View {
 
     private var showsMenu: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        return true
+        return featureAccess.whatsAppAvailable ? true : !accounts.isEmpty
         #else
         return !accounts.isEmpty
         #endif
@@ -269,25 +276,27 @@ private struct MacMailSourceMenu: View {
 
     private var activeTitle: String {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        return controller.accountScope.title(email: controller.emailAccount.map(displayName(for:)))
-        #else
+        if featureAccess.whatsAppAvailable {
+            return controller.accountScope.title(email: controller.emailAccount.map(displayName(for:)))
+        }
+        #endif
         if let account = scope.account, accounts.contains(where: { $0.id == account }) {
             return displayName(for: account)
         }
         return "All accounts"
-        #endif
     }
 
     private var activeSymbol: String {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        switch controller.accountScope {
-        case .all: return "tray.2"
-        case .email: return controller.emailAccount == nil ? "envelope" : "person.crop.circle"
-        case .whatsApp: return "bubble.left.and.bubble.right"
+        if featureAccess.whatsAppAvailable {
+            switch controller.accountScope {
+            case .all: return "tray.2"
+            case .email: return controller.emailAccount == nil ? "envelope" : "person.crop.circle"
+            case .whatsApp: return "bubble.left.and.bubble.right"
+            }
         }
-        #else
-        return scope.account == nil ? "tray.2" : "person.crop.circle"
         #endif
+        return scope.account == nil ? "tray.2" : "person.crop.circle"
     }
 
     private func displayName(for id: String) -> String {
@@ -341,45 +350,54 @@ private struct MacMailSourceMenu: View {
 
     @ViewBuilder private var items: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        Button {
-            controller.accountScope = .all
-            controller.emailAccount = nil
-            switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-        } label: {
-            Label("All accounts", systemImage: controller.accountScope == .all ? "checkmark" : "tray.2")
-        }
-        Divider()
-        Button {
-            controller.accountScope = .email
-            controller.emailAccount = nil
-            switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-        } label: {
-            Label("All Mail", systemImage: controller.accountScope == .email && controller.emailAccount == nil ? "checkmark" : "envelope")
-        }
-        ForEach(accounts) { account in
-            let selected = controller.accountScope == .email && controller.emailAccount?.lowercased() == account.id.lowercased()
+        if featureAccess.whatsAppAvailable {
             Button {
-                controller.accountScope = .email
-                controller.emailAccount = account.id
+                controller.accountScope = .all
+                controller.emailAccount = nil
                 switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
             } label: {
-                Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
+                Label("All accounts", systemImage: controller.accountScope == .all ? "checkmark" : "tray.2")
             }
-        }
-        Divider()
-        if messaging.accountID != nil {
+            Divider()
             Button {
-                controller.accountScope = .whatsApp
+                controller.accountScope = .email
                 controller.emailAccount = nil
-                switchMailbox(compatibleWith: [.inbox, .snoozed, .drafts])
+                switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
             } label: {
-                Label("WhatsApp", systemImage: controller.accountScope == .whatsApp ? "checkmark" : "bubble.left.and.bubble.right")
+                Label("All Mail", systemImage: controller.accountScope == .email && controller.emailAccount == nil ? "checkmark" : "envelope")
             }
-        }
-        if let source = session.source.liveMailSource {
-            MessagesAddAccountMenu(source: source)
+            ForEach(accounts) { account in
+                let selected = controller.accountScope == .email && controller.emailAccount?.lowercased() == account.id.lowercased()
+                Button {
+                    controller.accountScope = .email
+                    controller.emailAccount = account.id
+                    switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
+                } label: {
+                    Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
+                }
+            }
+            Divider()
+            if messaging.accountID != nil {
+                Button {
+                    controller.accountScope = .whatsApp
+                    controller.emailAccount = nil
+                    switchMailbox(compatibleWith: [.inbox, .snoozed, .drafts])
+                } label: {
+                    Label("WhatsApp", systemImage: controller.accountScope == .whatsApp ? "checkmark" : "bubble.left.and.bubble.right")
+                }
+            }
+            if let source = session.source.liveMailSource {
+                MessagesAddAccountMenu(source: source)
+            }
+        } else {
+            emailAccountItems
         }
         #else
+        emailAccountItems
+        #endif
+    }
+
+    @ViewBuilder private var emailAccountItems: some View {
         Button {
             session.switchTo(MailScope(place: .mailbox(scope.mailbox ?? .inbox), filters: scope.filters, account: nil))
         } label: {
@@ -393,7 +411,6 @@ private struct MacMailSourceMenu: View {
                 Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
             }
         }
-        #endif
     }
 
     private func switchMailbox(compatibleWith allowed: [MailMailbox]) {
@@ -464,6 +481,7 @@ private struct MailEmptyState: View {
     let isSample: Bool
     var retry: () -> Void
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
@@ -474,7 +492,7 @@ private struct MailEmptyState: View {
 
     var body: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if inboxController.accountScope == .whatsApp, scope.mailbox == .inbox {
+        if featureAccess.whatsAppAvailable, inboxController.accountScope == .whatsApp, scope.mailbox == .inbox {
             #if os(iOS)
             if !mobileWhatsApp.isLinked {
                 Button("Link WhatsApp") { mobileWhatsApp.setup = true }
@@ -517,7 +535,8 @@ private struct MailEmptyState: View {
         } else if feed.shown.hasDelivered, feed.shown.rows.isEmpty {
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             let scopeUnread = scope.filters.contains(.unread)
-            if inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread) {
+            if featureAccess.whatsAppAvailable,
+               inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread) {
                 let onlyEmailUnread = inboxController.accountScope == .email
                     && inboxController.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
                 let onlyWhatsAppUnread = inboxController.accountScope == .whatsApp
@@ -525,7 +544,7 @@ private struct MailEmptyState: View {
                 let bothUnread = inboxController.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
                     && inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
                 emptyCheckmark(onlyEmailUnread || onlyWhatsAppUnread || bothUnread ? "No unread messages" : "No matching messages")
-            } else if scope.mailbox == .inbox && inboxController.lane == .secondary {
+            } else if featureAccess.whatsAppAvailable, scope.mailbox == .inbox, inboxController.lane == .secondary {
                 emptyCheckmark("No conversations")
             } else {
                 standardEmptyBody
@@ -574,28 +593,31 @@ private struct MailEmptyState: View {
 struct MessagesFilterMenuItems: View {
     let session: MailSession
     let scope: MailScope
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        Picker("View", selection: $inboxController.lane) {
-            ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
-                Text(lane.title).tag(lane)
+        if featureAccess.whatsAppAvailable {
+            Picker("View", selection: $inboxController.lane) {
+                ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
+                    Text(lane.title).tag(lane)
+                }
             }
-        }
-        Picker("Source", selection: $inboxController.accountScope) {
-            Text("All accounts").tag(MessagesAccountScope.all)
-            Text("All Mail").tag(MessagesAccountScope.email)
-            Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
-        }
-        let filterMenu = MessagesInboxFilterMenuItems(session: session, scope: scope)
-        Toggle("Filter enabled", isOn: filterMenu.enabledBinding)
-        Menu("Filter config") {
-            Toggle("Unread email only", isOn: filterMenu.unreadMailBinding)
-            Toggle("Unread WhatsApp only", isOn: filterMenu.unreadWhatsAppBinding)
-        }
-        if !mobileWhatsApp.isLinked {
-            Button("Link WhatsApp") { mobileWhatsApp.setup = true }
+            Picker("Source", selection: $inboxController.accountScope) {
+                Text("All accounts").tag(MessagesAccountScope.all)
+                Text("All Mail").tag(MessagesAccountScope.email)
+                Text("WhatsApp").tag(MessagesAccountScope.whatsApp)
+            }
+            let filterMenu = MessagesInboxFilterMenuItems(session: session, scope: scope)
+            Toggle("Filter enabled", isOn: filterMenu.enabledBinding)
+            Menu("Filter config") {
+                Toggle("Unread email only", isOn: filterMenu.unreadMailBinding)
+                Toggle("Unread WhatsApp only", isOn: filterMenu.unreadWhatsAppBinding)
+            }
+            if !mobileWhatsApp.isLinked {
+                Button("Link WhatsApp") { mobileWhatsApp.setup = true }
+            }
         }
     }
 }

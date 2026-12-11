@@ -67,3 +67,17 @@ class FeatureAccessAdminTests(unittest.TestCase):
                         receipt(accounts_updated=0, account_exists=1, outdated_devices=0)]:
             with self.subTest(payload=payload), self.assertRaises(ValueError):
                 module.verify_result(payload)
+
+    def test_whatsapp_grant_and_revoke_after_migration(self):
+        db = sqlite3.connect(':memory:')
+        db.execute('CREATE TABLE accounts (id TEXT PRIMARY KEY)')
+        db.execute('CREATE TABLE devices (account_id TEXT, provider_protocol INTEGER)')
+        db.execute('CREATE TABLE google_links (account_id TEXT, contact_epoch INTEGER NOT NULL DEFAULT 0)')
+        db.execute('CREATE TABLE sender_contact_syncs (account_id TEXT)')
+        db.executescript((module.SERVICE / 'migrations/0014_feature_access.sql').read_text())
+        db.executescript((module.SERVICE / 'migrations/0047_whatsapp_feature_access.sql').read_text())
+        db.execute("INSERT INTO accounts VALUES ('test-account')")
+        db.executescript(module.statement('test-account', 'whatsapp', True, None, 100))
+        self.assertEqual(db.execute("SELECT enabled, expires_at FROM feature_access WHERE feature='whatsapp'").fetchone(), (1, None))
+        db.executescript(module.statement('test-account', 'whatsapp', False, None, 120))
+        self.assertEqual(db.execute("SELECT enabled, updated_at FROM feature_access WHERE feature='whatsapp'").fetchone(), (0, 120))

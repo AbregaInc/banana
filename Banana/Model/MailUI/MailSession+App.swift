@@ -1,4 +1,5 @@
 #if !BANANA_PUBLIC
+import Combine
 import Foundation
 
 extension MailSession {
@@ -7,11 +8,21 @@ extension MailSession {
         didSet { if let made { watchInboxForBadge(made) } }
     }
     @MainActor private static var inboxBadgeWatch: MailObservation?
+    @MainActor private static var whatsAppAccessWatch: AnyCancellable?
 
     @MainActor private static func watchInboxForBadge(_ session: MailSession) {
         inboxBadgeWatch = session.source.observePlaces { places in
             ActionBadges.shared.setMailInbox(places.mailboxCounts[.inbox]?.unread.value ?? 0)
         }
+    }
+
+    @MainActor private static func watchWhatsAppAccess(_ source: MessagesCompositeSource) {
+        whatsAppAccessWatch = FeatureAccessStore.shared.$whatsAppAvailable
+            .removeDuplicates()
+            .dropFirst()
+            .sink { _ in
+                source.noteAccessChanged()
+            }
     }
     @MainActor private static var launched = false
 
@@ -59,13 +70,16 @@ extension MailSession {
         #else
         let whatsAppFeed: MessagesChatFeed? = nil
         #endif
-        sessionSource = MessagesCompositeSource(
+        let compositeSource = MessagesCompositeSource(
             email: source,
             controller: .shared,
             whatsApp: whatsAppFeed,
+            whatsAppEnabled: { FeatureAccessStore.shared.whatsAppAvailable },
             sortKeyScale: 1,
             now: { source.now }
         )
+        watchWhatsAppAccess(compositeSource)
+        sessionSource = compositeSource
         #else
         sessionSource = source
         #endif
@@ -96,12 +110,15 @@ extension MailSession {
         #else
         let whatsAppFeed: MessagesChatFeed? = nil
         #endif
-        sessionSource = MessagesCompositeSource(
+        let compositeSource = MessagesCompositeSource(
             email: source,
             controller: .shared,
             whatsApp: whatsAppFeed,
+            whatsAppEnabled: { FeatureAccessStore.shared.whatsAppAvailable },
             sortKeyScale: 1_000
         )
+        watchWhatsAppAccess(compositeSource)
+        sessionSource = compositeSource
         #else
         let whatsAppFeed: MessagesChatFeed? = nil
         sessionSource = source
@@ -115,13 +132,13 @@ extension MailSession {
                                           let emailRows = rows.filter { !$0.id.isWhatsApp }
                                           let hasWA = rows.contains { $0.id.isWhatsApp }
                                           let emailOK = emailRows.isEmpty || (source?.permitsChanges(to: .reading(emailRows)) ?? false)
-                                          let waOK = !hasWA || (whatsAppFeed?.isLinked == true)
+                                          let waOK = !hasWA || (FeatureAccessStore.shared.whatsAppAvailable && whatsAppFeed?.isLinked == true)
                                           return emailOK && waOK
                                       case .conversations(let ids):
                                           let emailIDs = ids.filter { !$0.isWhatsApp }
                                           let hasWA = ids.contains { $0.isWhatsApp }
                                           let emailOK = emailIDs.isEmpty || (source?.permitsChanges(to: .conversations(emailIDs)) ?? false)
-                                          let waOK = !hasWA || (whatsAppFeed?.isLinked == true)
+                                          let waOK = !hasWA || (FeatureAccessStore.shared.whatsAppAvailable && whatsAppFeed?.isLinked == true)
                                           return emailOK && waOK
                                       case .message(let msg):
                                           if msg.account.hasPrefix(MailConversationID.whatsAppAccountPrefix) { return false }

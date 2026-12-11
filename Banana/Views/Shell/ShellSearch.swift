@@ -63,6 +63,7 @@ final class ShellSearch: ObservableObject {
     private var whatsAppRequest: UUID?
 
     private func searchWhatsApp(_ query: String, more: Bool = false) async {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { return }
         #if os(iOS)
         let account = MobileWhatsApp.shared
         guard ModuleStore.shared.includes(.email) else { return }
@@ -183,8 +184,10 @@ final class ShellSearch: ObservableObject {
         if groups.notes != listed { groups.notes = listed }
         if notes.count > shown { groups.more.insert(.notes) } else { groups.more.remove(.notes) }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        await searchWhatsApp(query)
-        guard !Task.isCancelled, answered == query else { return }
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            await searchWhatsApp(query)
+            guard !Task.isCancelled, answered == query else { return }
+        }
         #endif
         searchingNotes = false
     }
@@ -342,6 +345,7 @@ final class ShellSearch: ObservableObject {
         switch hit.target {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         case let .whatsApp(owner, chat, message):
+            guard FeatureAccessStore.shared.whatsAppAvailable else { return }
             #if os(iOS)
             guard owner == MobileWhatsApp.shared.ownerAccount else { return }
             MobileWhatsApp.shared.destination = .chat(chat, message)
@@ -377,7 +381,9 @@ final class ShellSearch: ObservableObject {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch group {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        case .whatsApp: Task { await searchWhatsApp(words, more: true) }
+        case .whatsApp:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { return }
+            Task { await searchWhatsApp(words, more: true) }
         #endif
         case .plan: return
         case .mail:
@@ -385,7 +391,9 @@ final class ShellSearch: ObservableObject {
             #if !BANANA_PUBLIC
             Self.show(.mail)
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MessagesInboxController.shared.accountScope = .email
+            if FeatureAccessStore.shared.whatsAppAvailable {
+                MessagesInboxController.shared.accountScope = .email
+            }
             #endif
             MailApplication.shared.start()
             let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
@@ -457,7 +465,9 @@ enum ShellMailOpener {
 
     static func open(_ id: MailConversationID, scope: MailScope) {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        MessagesInboxController.shared.accountScope = .email
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            MessagesInboxController.shared.accountScope = .email
+        }
         #endif
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }

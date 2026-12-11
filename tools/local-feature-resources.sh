@@ -6,13 +6,17 @@ for setting in BANANA_LOCAL_AI BANANA_LOCAL_EMAIL; do
     *) echo "error: $setting must be YES or NO"; exit 1 ;;
   esac
 done
-if [ "${ACTION:-}" = install ] && [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ]; then
+whatsapp_enabled=NO
+case " ${BANANA_MODULES:-} " in
+  *" BANANA_FEATURE_WHATSAPP "*) whatsapp_enabled=YES ;;
+esac
+if [ "${ACTION:-}" = install ] && { [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ] || [ "$whatsapp_enabled" = YES ]; }; then
   beta_distribution=NO
   if [ -n "${BANANA_BUNDLE_ID:-}" ]; then
     if [ "${BANANA_RELEASE_CHANNEL:-}" = beta ] && [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" = "$BANANA_BUNDLE_ID.beta" ] && [ "${TARGET_NAME:-}" = BananaMacBetaDirect ]; then beta_distribution=YES; fi
   fi
   if [ "$beta_distribution" != YES ]; then
-    echo "error: Email ships only in the dedicated direct Beta target."; exit 1
+    echo "error: Email and WhatsApp ship only in the dedicated direct Beta target."; exit 1
   fi
 fi
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH"
@@ -35,6 +39,7 @@ marker="$resources/banana-local-features.txt"
 rm -f "$marker"
 if [ "${BANANA_LOCAL_AI:-NO}" = YES ]; then echo AI >> "$marker"; fi
 if [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ]; then echo EMAIL >> "$marker"; fi
+if [ "$whatsapp_enabled" = YES ]; then echo WHATSAPP >> "$marker"; fi
 
 if [ "${ACTION:-}" = install ] && [ -n "${WRAPPER_NAME:-}" ]; then
   "$SRCROOT/tools/check-release.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"

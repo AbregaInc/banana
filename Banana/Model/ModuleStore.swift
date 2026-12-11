@@ -11,7 +11,9 @@ final class ModuleStore: ObservableObject {
 
     @Published private(set) var choice: ModuleChoice
     @Published private var emailEligible = false
+    @Published private(set) var whatsAppEligible = false
     private var featureObservation: AnyCancellable?
+    private var whatsAppObservation: AnyCancellable?
 
     var effectiveChoice: ModuleChoice {
         guard !emailVisible else { return choice }
@@ -50,6 +52,10 @@ final class ModuleStore: ObservableObject {
         featureObservation = FeatureAccessStore.shared.$emailOffered.removeDuplicates().sink { [weak self] allowed in
             guard self?.emailEligible != allowed else { return }
             self?.emailEligible = allowed
+        }
+        whatsAppObservation = FeatureAccessStore.shared.$whatsAppAvailable.removeDuplicates().sink { [weak self] allowed in
+            guard self?.whatsAppEligible != allowed else { return }
+            self?.whatsAppEligible = allowed
         }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments

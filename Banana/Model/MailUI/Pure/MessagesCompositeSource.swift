@@ -249,6 +249,7 @@ final class MessagesCompositeSource: MailSource {
     let email: MailSource
     let controller: MessagesInboxController
     let whatsApp: MessagesChatFeed?
+    let whatsAppEnabled: () -> Bool
     let sortKeyScale: Int64
     let clock: () -> Date
 
@@ -277,11 +278,13 @@ final class MessagesCompositeSource: MailSource {
     init(email: MailSource,
          controller: MessagesInboxController,
          whatsApp: MessagesChatFeed? = nil,
+         whatsAppEnabled: @escaping () -> Bool = { true },
          sortKeyScale: Int64 = 1_000,
          now: @escaping () -> Date = { Date() }) {
         self.email = email
         self.controller = controller
         self.whatsApp = whatsApp
+        self.whatsAppEnabled = whatsAppEnabled
         self.sortKeyScale = sortKeyScale
         self.clock = now
 
@@ -325,12 +328,14 @@ final class MessagesCompositeSource: MailSource {
 
     func observePlaces(_ onChange: @escaping @MainActor (MailPlaces) -> Void) -> MailObservation {
         let token = UUID()
+        var initialPlaces: MailPlaces?
         let upstream = email.observePlaces { [weak self] places in
+            initialPlaces = places
             guard let self else { return }
             self.placesSubscriptions[token]?.last = places
             onChange(self.mergedPlaces(places))
         }
-        placesSubscriptions[token] = (nil, onChange, upstream)
+        placesSubscriptions[token] = (initialPlaces, onChange, upstream)
         return MailObservation { [weak self] in
             guard let self else { return }
             self.placesSubscriptions.removeValue(forKey: token)?.upstream?.cancel()
@@ -617,10 +622,40 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
+    func noteAccessChanged() {
+        if !isWhatsAppEnabled {
+            searchTask?.cancel()
+            searchTask = nil
+            cachedSearchChats = []
+            cachedSearchQuery = nil
+        }
+        republishAll(forcesStructureMerge: true)
+    }
+
+    private var isWhatsAppEnabled: Bool {
+        whatsAppEnabled()
+    }
+
+    private var effectiveAccountScope: MessagesAccountScope {
+        guard isWhatsAppEnabled else {
+            return controller.accountScope == .whatsApp ? .all : controller.accountScope
+        }
+        return controller.accountScope
+    }
+
+    private var effectiveLane: MessagesInboxLane {
+        isWhatsAppEnabled ? controller.lane : .main
+    }
+
     private func applyWhatsAppOnly(_ change: MailChange, ids: [MailConversationID]) -> MailReceipt {
         let seq = allocateSequence()
         localOnlyReceipts.insert(seq)
         let receipt = MailReceipt(sequence: seq, count: ids.count)
+        guard isWhatsAppEnabled else {
+            highestSettledSeq = max(highestSettledSeq, seq)
+            emit(.refused(receipt, .other))
+            return receipt
+        }
         let currentNow = clock()
         switch change {
         case .done:
@@ -818,7 +853,8 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func emailScope(for scope: MailScope) -> MailScope {
-        guard isInboxPlace(scope.place),
+        guard isWhatsAppEnabled,
+              isInboxPlace(scope.place),
               controller.inboxFilter.hidesReadMail(scopeHasUnread: scope.filters.contains(.unread)),
               !scope.filters.contains(.unread) else { return scope }
         var updated = scope
@@ -860,7 +896,7 @@ final class MessagesCompositeSource: MailSource {
 
     private func viewKey(for scope: MailScope) -> String {
         let sourceTag: String
-        switch controller.accountScope {
+        switch effectiveAccountScope {
         case .all:
             sourceTag = "all"
         case .email:
@@ -870,11 +906,14 @@ final class MessagesCompositeSource: MailSource {
         }
         switch scope.place {
         case .mailbox(.inbox), .split:
+            guard isWhatsAppEnabled else {
+                return effectiveLane.rawValue + "|" + sourceTag
+            }
             let scopeUnread = scope.filters.contains(.unread)
             let um = controller.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
             let uw = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
             let suffix = um && uw ? "|um+uw" : um ? "|um" : uw ? "|uw" : ""
-            return controller.lane.rawValue + "|" + sourceTag + suffix
+            return effectiveLane.rawValue + "|" + sourceTag + suffix
         default:
             return sourceTag
         }
@@ -882,10 +921,11 @@ final class MessagesCompositeSource: MailSource {
 
     private func triggerWhatsAppSearch(query: String, limit: Int) {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let whatsApp else {
+        guard isWhatsAppEnabled, !trimmed.isEmpty, let whatsApp else {
             cachedSearchQuery = trimmed
             cachedSearchChats = []
             searchTask?.cancel()
+            searchTask = nil
             return
         }
         if cachedSearchQuery == trimmed && searchTask != nil { return }
@@ -900,7 +940,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func mergedPlaces(_ places: MailPlaces) -> MailPlaces {
-        guard let whatsApp, whatsApp.isLinked, !whatsApp.chatSummaries.isEmpty else { return places }
+        guard isWhatsAppEnabled, let whatsApp, whatsApp.isLinked, !whatsApp.chatSummaries.isEmpty else { return places }
         let currentNow = clock()
         let owner = whatsApp.ownerAccount ?? "mobile"
         let activeChats = whatsApp.chatSummaries.filter { summary in
@@ -931,13 +971,14 @@ final class MessagesCompositeSource: MailSource {
         snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 
         let currentNow = clock()
-        let lane = controller.lane
+        let lane = effectiveLane
+        let accountScope = effectiveAccountScope
         let scope = requestedScope
 
         switch scope.place {
         case .mailbox(.inbox), .split:
             let emailRows: [MailRow]
-            if controller.accountScope == .whatsApp {
+            if accountScope == .whatsApp {
                 emailRows = []
             } else {
                 emailRows = base.rows.filter { row in
@@ -949,7 +990,7 @@ final class MessagesCompositeSource: MailSource {
                 }
             }
             let waRows = activeWhatsAppRows(for: scope, lane: lane, now: currentNow)
-            if controller.accountScope == .email && controller.emailAccount == nil && lane == .main && waRows.isEmpty && base.rows.count == emailRows.count {
+            if accountScope == .email && controller.emailAccount == nil && lane == .main && waRows.isEmpty && base.rows.count == emailRows.count {
                 snapshot.rows = emailRows
                 return snapshot
             }
@@ -962,7 +1003,7 @@ final class MessagesCompositeSource: MailSource {
             if truncated { combined = Array(combined.prefix(targetLimit)) }
             snapshot.rows = combined
             snapshot.hasMore = base.hasMore || truncated
-            if controller.accountScope == .whatsApp {
+            if accountScope == .whatsApp {
                 snapshot.total = MailCount(value: waRows.count, isAtLeast: false)
             } else if lane == .secondary || controller.emailAccount != nil {
                 snapshot.total = MailCount(value: emailRows.count + waRows.count, isAtLeast: base.hasMore)
@@ -972,7 +1013,7 @@ final class MessagesCompositeSource: MailSource {
             return snapshot
 
         case .mailbox(.snoozed):
-            let emailRows = controller.accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
+            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
             let waRows = snoozedWhatsAppRows(now: currentNow)
             let combined = (emailRows + waRows).sorted {
                 if $0.key != $1.key { return $0.key > $1.key }
@@ -983,7 +1024,7 @@ final class MessagesCompositeSource: MailSource {
             return snapshot
 
         case .mailbox(.drafts):
-            let emailRows = controller.accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
+            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
             let waRows = draftWhatsAppRows()
             let combined = (emailRows + waRows).sorted {
                 if $0.key != $1.key { return $0.key > $1.key }
@@ -994,7 +1035,7 @@ final class MessagesCompositeSource: MailSource {
             return snapshot
 
         case .search(let query):
-            let emailRows = controller.accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
+            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
             let waRows = searchWhatsAppRows(query: query)
             let combined = (emailRows + waRows).sorted {
                 if $0.key != $1.key { return $0.key > $1.key }
@@ -1005,7 +1046,7 @@ final class MessagesCompositeSource: MailSource {
             return snapshot
 
         default:
-            if controller.accountScope == .whatsApp {
+            if accountScope == .whatsApp {
                 snapshot.rows = []
                 snapshot.total = MailCount(value: 0, isAtLeast: false)
                 snapshot.hasMore = false
@@ -1039,7 +1080,8 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func activeWhatsAppRows(for scope: MailScope, lane: MessagesInboxLane, now: Date) -> [MailRow] {
-        guard controller.accountScope != .email,
+        guard isWhatsAppEnabled,
+              effectiveAccountScope != .email,
               let whatsApp,
               !scope.filters.contains(.starred),
               !scope.filters.contains(.important),
@@ -1069,7 +1111,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func snoozedWhatsAppRows(now: Date) -> [MailRow] {
-        guard controller.accountScope != .email, let whatsApp else { return [] }
+        guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
         let chatsByJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
         guard let snoozed = controller.routing.snoozed else { return [] }
@@ -1089,7 +1131,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func draftWhatsAppRows() -> [MailRow] {
-        guard controller.accountScope != .email, let whatsApp else { return [] }
+        guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
         return whatsApp.draftChatSummaries.map { chat in
             makeRow(from: chat, owner: owner, isUnread: false, reason: .draft(firstLine: chat.preview))
@@ -1097,7 +1139,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func searchWhatsAppRows(query: String) -> [MailRow] {
-        guard controller.accountScope != .email, let whatsApp else { return [] }
+        guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"

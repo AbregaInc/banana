@@ -61,6 +61,7 @@ private actor MobileWhatsAppTransport {
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     @Published private(set) var historyStatus = ""
     func backfill() async -> Bool {
+        guard isAccessAllowed else { return false }
         guard hasSavedSession else {
             await relayClient.refreshFromMac()
             historyStatus = relayClient.statusLabel
@@ -118,6 +119,8 @@ private actor MobileWhatsAppTransport {
     private let chatsSubject = PassthroughSubject<Void, Never>()
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
+    private var accessObservation: AnyCancellable?
+    private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var opened = false
     @Published private(set) var directLinking = false
     private var linkTime: UIBackgroundTaskIdentifier = .invalid
@@ -138,27 +141,64 @@ private actor MobileWhatsAppTransport {
             }
             .store(in: &cancellables)
 
-        syncFromRelayIfUsingHub()
+        accessObservation = FeatureAccessStore.shared.$whatsAppAvailable
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] allowed in
+                self?.handleFeatureAccessChanged(allowed)
+            }
+
+        if isAccessAllowed {
+            syncFromRelayIfUsingHub()
+        }
+    }
+
+    private func handleFeatureAccessChanged(_ allowed: Bool) {
+        if allowed {
+            startHubSync()
+            chatsSubject.send()
+        } else {
+            sendQueues.values.forEach { $0.cancel() }
+            sendQueues.removeAll()
+            endLinkTime()
+            directLinking = false
+            directStatus = Status()
+            status = Status()
+            chats = []
+            previews = [:]
+            names = WhatsAppNames()
+            setup = false
+            error = nil
+            if MessagesInboxController.shared.accountScope == .whatsApp {
+                MessagesInboxController.shared.accountScope = .all
+            }
+            chatsSubject.send()
+        }
+        objectWillChange.send()
     }
 
     var isUsingMacHub: Bool { !hasSavedSession }
-    var directSessionLinked: Bool { hasSavedSession && directStatus.Linked }
-    var canSendNow: Bool { status.Online || (isUsingMacHub && isLinked && AppSettings.currentWhatsAppCloudSyncEnabled) }
+    var directSessionLinked: Bool { isAccessAllowed && hasSavedSession && directStatus.Linked }
+    var canSendNow: Bool { isAccessAllowed && (status.Online || (isUsingMacHub && isLinked && AppSettings.currentWhatsAppCloudSyncEnabled)) }
     var hubStatusLabel: String { relayClient.statusLabel }
 
     func relayThreadRevision(for chatJID: String) -> Int {
-        relayClient.threadRevision(for: chatJID)
+        guard isAccessAllowed else { return 0 }
+        return relayClient.threadRevision(for: chatJID)
     }
 
     func queuedActions(for chatJID: String) -> [MessagingRelayAction] {
-        isUsingMacHub ? relayClient.queuedActions(for: chatJID) : []
+        guard isAccessAllowed, isUsingMacHub else { return [] }
+        return relayClient.queuedActions(for: chatJID)
     }
 
     func cancelQueuedAction(id: String) {
+        guard isAccessAllowed else { return }
         relayClient.cancelAction(id: id)
     }
 
     func retryQueuedAction(id: String) async {
+        guard isAccessAllowed else { return }
         do {
             try await relayClient.retryAction(id: id)
             error = nil
@@ -168,13 +208,13 @@ private actor MobileWhatsAppTransport {
     }
 
     func startHubSync() {
-        guard isUsingMacHub else { return }
+        guard isAccessAllowed, isUsingMacHub else { return }
         relayClient.start()
         syncFromRelayIfUsingHub()
     }
 
     private func syncFromRelayIfUsingHub() {
-        guard isUsingMacHub else { return }
+        guard isAccessAllowed, isUsingMacHub else { return }
         if !directLinking {
             var next = Status()
             next.linked_jid = relayClient.ownerJID
@@ -209,6 +249,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func open() async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         guard !opened else { return }
         var folder = URL.applicationSupportDirectory.appending(path: "WhatsApp")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
@@ -221,11 +262,13 @@ private actor MobileWhatsAppTransport {
     }
 
     func resume() async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         try await open()
         _ = try await transport.run(.init(op: "resume"))
     }
 
     @discardableResult func refreshStatus() async throws -> Data {
+        guard isAccessAllowed else { return Data() }
         if isUsingMacHub && !directLinking {
             relayClient.start()
             await relayClient.ensureSyncKeyAndRefresh()
@@ -244,6 +287,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func refresh(unread: Bool, limit: Int, search: String = "") async throws {
+        guard isAccessAllowed else { return }
         if isUsingMacHub {
             relayClient.start()
             await relayClient.refreshFromMac()
@@ -270,6 +314,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func link(_ phone: String) async {
+        guard isAccessAllowed else { return }
         directLinking = true
         do {
             try await open()
@@ -291,6 +336,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func searchMessages(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
+        guard isAccessAllowed else { return ([], nil) }
         if isUsingMacHub {
             return try await relayClient.search(query, limit: limit, cursor: cursor)
         }
@@ -299,6 +345,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func history(_ chat: String, limit: Int, anchor: String? = nil) async throws -> WhatsAppInbox.Timeline {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             return try await relayClient.history(chat, limit: limit, anchor: anchor)
         }
@@ -307,6 +354,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func chat(_ id: String) async throws -> WhatsAppChat {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             return try relayClient.chat(id)
         }
@@ -318,6 +366,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func media(_ row: WhatsAppText) async throws -> URL {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             return try await relayClient.media(row)
         }
@@ -327,6 +376,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func react(_ emoji: String, to row: WhatsAppText) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             try await relayClient.perform(kind: .react, chatJID: row.ChatJID, text: emoji, messageID: row.id, senderJID: row.SenderJID)
             return
@@ -335,6 +385,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func vote(_ options: [String], on row: WhatsAppText) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             try await relayClient.perform(kind: .vote, chatJID: row.ChatJID, messageID: row.id, options: options)
             return
@@ -343,6 +394,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func changeChat(_ chat: String, action: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             switch action {
             case "archive": try await relayClient.perform(kind: .archive, chatJID: chat)
@@ -357,6 +409,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func read(_ chat: String, through message: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             try await relayClient.perform(kind: .read, chatJID: chat, messageID: message)
             return
@@ -365,6 +418,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func send(_ text: String, in chat: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             try await relayClient.perform(kind: .send, chatJID: chat, text: text)
             return
@@ -388,6 +442,7 @@ private actor MobileWhatsAppTransport {
 
     @discardableResult
     func enqueueSend(_ text: String, in chatJID: String) -> WhatsAppPendingMessage? {
+        guard isAccessAllowed else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let item = WhatsAppPendingMessage(
@@ -425,7 +480,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func retryPending(id: String) {
-        guard let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
+        guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
         scheduleSend(item)
@@ -453,6 +508,7 @@ private actor MobileWhatsAppTransport {
     }
 
     private func deliverPending(id: String) async {
+        guard isAccessAllowed else { return }
         guard let item = outbox.items.first(where: { $0.id == id }), item.status == .sending else { return }
         do {
             try await send(item.wireText, in: item.chatJID)
@@ -497,47 +553,50 @@ private actor MobileWhatsAppTransport {
 
 struct MobileWhatsAppSettings: View {
     @ObservedObject private var account = MobileWhatsApp.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @EnvironmentObject private var settings: AppSettings
     @State private var confirmUnlink = false
     var body: some View {
-        Section("WhatsApp") {
-            if account.hasSavedSession {
-                if account.status.Linked {
-                    LabeledContent("WhatsApp account", value: account.status.Online ? "Connected (this device)" : "Offline (this device)")
-                } else {
-                    Button("Link WhatsApp") { account.setup = true }
-                }
-                Button("Disconnect WhatsApp", role: .destructive) { confirmUnlink = true }
-                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                if account.status.Linked && !account.historyStatus.isEmpty { LabeledContent("History backfill", value: account.historyStatus) }
-                #endif
-            } else {
-                LabeledContent("WhatsApp", value: account.hubStatusLabel)
-                Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
-                if let owner = account.ownerAccount {
-                    LabeledContent("Account", value: owner)
-                }
-                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                if account.relayClient.isPairedToMac {
-                    if account.relayClient.needsSyncKey {
-                        Button("Sync key from Mac") { Task { _ = await account.relayClient.syncKeyFromMac() } }
+        if featureAccess.whatsAppAvailable {
+            Section("WhatsApp") {
+                if account.hasSavedSession {
+                    if account.status.Linked {
+                        LabeledContent("WhatsApp account", value: account.status.Online ? "Connected (this device)" : "Offline (this device)")
+                    } else {
+                        Button("Link WhatsApp") { account.setup = true }
                     }
-                    Button("Refresh from Mac") { Task { try? await account.refresh(unread: false, limit: 50) } }
+                    Button("Disconnect WhatsApp", role: .destructive) { confirmUnlink = true }
+                    #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                    if account.status.Linked && !account.historyStatus.isEmpty { LabeledContent("History backfill", value: account.historyStatus) }
+                    #endif
+                } else {
+                    LabeledContent("WhatsApp", value: account.hubStatusLabel)
+                    Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
+                    if let owner = account.ownerAccount {
+                        LabeledContent("Account", value: owner)
+                    }
+                    #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                    if account.relayClient.isPairedToMac {
+                        if account.relayClient.needsSyncKey {
+                            Button("Sync key from Mac") { Task { _ = await account.relayClient.syncKeyFromMac() } }
+                        }
+                        Button("Refresh from Mac") { Task { try? await account.refresh(unread: false, limit: 50) } }
+                    }
+                    #endif
+                    Button("Link this device directly…") { account.setup = true }
                 }
-                #endif
-                Button("Link this device directly…") { account.setup = true }
             }
-        }
-        .sheet(isPresented: $account.setup) { MobileWhatsAppSetup() }
-        .confirmationDialog("Disconnect WhatsApp from this device?", isPresented: $confirmUnlink, titleVisibility: .visible) {
-            Button("Disconnect WhatsApp", role: .destructive) {
-                Task { try? await account.unlink() }
+            .sheet(isPresented: $account.setup) { MobileWhatsAppSetup() }
+            .confirmationDialog("Disconnect WhatsApp from this device?", isPresented: $confirmUnlink, titleVisibility: .visible) {
+                Button("Disconnect WhatsApp", role: .destructive) {
+                    Task { try? await account.unlink() }
+                }
+                Button("Cancel", role: .cancel) {}
             }
-            Button("Cancel", role: .cancel) {}
-        }
-        .task {
-            account.startHubSync()
-            try? await account.refreshStatus()
+            .task {
+                account.startHubSync()
+                try? await account.refreshStatus()
+            }
         }
     }
 }
@@ -1002,16 +1061,18 @@ private struct MobileWhatsAppMedia: View {
 }
 
 extension MobileWhatsApp: MessagesChatFeed {
-    var isLinked: Bool { status.Linked || !(ownerAccount ?? "").isEmpty }
+    var isLinked: Bool { isAccessAllowed && (status.Linked || !(ownerAccount ?? "").isEmpty) }
     var ownerAccount: String? {
-        [status.linked_jid, names.linkedJID, savedLinkedJID, relayClient.ownerJID]
+        guard isAccessAllowed else { return nil }
+        return [status.linked_jid, names.linkedJID, savedLinkedJID, relayClient.ownerJID]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .first { !$0.isEmpty }
     }
     var supportsUnarchive: Bool { !isUsingMacHub }
 
     var chatSummaries: [MessagesChatSummary] {
-        chats.map { summary(for: $0) }
+        guard isAccessAllowed else { return [] }
+        return chats.map { summary(for: $0) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? { nil }
@@ -1023,17 +1084,19 @@ extension MobileWhatsApp: MessagesChatFeed {
     }
 
     func setArchived(_ archived: Bool, chatJID: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         try await changeChat(chatJID, action: archived ? "archive" : "unarchive")
         try? await refresh(unread: false, limit: max(50, chats.count))
     }
 
     func setRead(_ isRead: Bool, chatJID: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         try await changeChat(chatJID, action: isRead ? "mark-read" : "mark-unread")
         try? await refresh(unread: false, limit: max(50, chats.count))
     }
 
     func searchChats(query: String, limit: Int) async -> [MessagesChatSummary] {
-        guard isLinked else { return [] }
+        guard isAccessAllowed, isLinked else { return [] }
         if isUsingMacHub {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return Array(chatSummaries.prefix(limit)) }

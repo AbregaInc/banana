@@ -303,8 +303,8 @@ struct MacRootView: View {
                         if section == .settings { openSettings() } else { nav.section = section }
                     }
                     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                    .environment(\.whatsAppDirectory, MacWhatsAppAccount.shared)
-                    .environment(\.whatsAppPhotoSession, MacWhatsAppAccount.shared.portraitSessionID)
+                    .environment(\.whatsAppDirectory, modules.whatsAppEligible ? MacWhatsAppAccount.shared : nil)
+                    .environment(\.whatsAppPhotoSession, modules.whatsAppEligible ? MacWhatsAppAccount.shared.portraitSessionID : nil)
                     #endif
                     .environment(\.wideShell, true)
                     .environment(\.showsWorkspaceChat, nav.showsAssistant)
@@ -536,7 +536,7 @@ struct MacCommands: Commands {
     private var newItemTitle: String {
         if nav.section != .mail { return "New Event" }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        return "New Email"
+        return modules.whatsAppEligible ? "New Email" : "New Message"
         #else
         return "New Message"
         #endif

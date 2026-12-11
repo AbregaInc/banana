@@ -31,18 +31,58 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     @Published private(set) var lastError: String?
 
     private var started = false
+    private var wantsStarted = false
+    private var accessObservation: AnyCancellable?
+    private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var cancellables: Set<AnyCancellable> = []
     private var mediaIndex: [String: String] = [:]
     private var keySyncTask: Task<Bool, Never>?
     private var refreshTask: Task<Void, Never>?
 
     private init() {
-        loadFromDisk()
-        rebuildNames()
+        accessObservation = FeatureAccessStore.shared.$whatsAppAvailable
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] allowed in
+                self?.handleFeatureAccessChanged(allowed)
+            }
+        if isAccessAllowed {
+            loadFromDisk()
+            rebuildNames()
+        }
+    }
+
+    private func handleFeatureAccessChanged(_ allowed: Bool) {
+        if allowed {
+            loadFromDisk()
+            rebuildNames()
+            if wantsStarted { start() }
+        } else {
+            stop()
+        }
+    }
+
+    func stop() {
+        started = false
+        cancellables.removeAll()
+        keySyncTask?.cancel()
+        keySyncTask = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+        state = nil
+        threads = [:]
+        actions = [:]
+        threadRevisions = [:]
+        names = WhatsAppNames()
+        mediaIndex = [:]
+        macReachable = false
+        needsSyncKey = false
+        lastError = nil
     }
 
     var ownerJID: String? {
-        guard let owner = state?.ownerJID.trimmingCharacters(in: .whitespacesAndNewlines),
+        guard isAccessAllowed,
+              let owner = state?.ownerJID.trimmingCharacters(in: .whitespacesAndNewlines),
               !owner.isEmpty else {
             return nil
         }
@@ -54,22 +94,25 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     var macOnline: Bool {
-        macReachable && (state?.macOnline ?? false)
+        isAccessAllowed && macReachable && (state?.macOnline ?? false)
     }
 
     var isPairedToMac: Bool {
+        guard isAccessAllowed else { return false }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        DesktopAssistantLink.shared.isPaired
+        return DesktopAssistantLink.shared.isPaired
         #else
-        false
+        return false
         #endif
     }
 
     var chats: [WhatsAppChat] {
-        (state?.chats ?? []).map(\.whatsAppChat)
+        guard isAccessAllowed else { return [] }
+        return (state?.chats ?? []).map(\.whatsAppChat)
     }
 
     var previews: [String: String] {
+        guard isAccessAllowed else { return [:] }
         var result: [String: String] = [:]
         for chat in state?.chats ?? [] {
             let key = names.key(chat.jid)
@@ -96,7 +139,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func start() {
-        guard !started else { return }
+        wantsStarted = true
+        guard isAccessAllowed, !started else { return }
         started = true
         loadFromDisk()
         rebuildNames()
@@ -134,6 +178,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func syncKeyFromMac() async -> Bool {
+        guard isAccessAllowed else { return false }
         if let keySyncTask {
             return await keySyncTask.value
         }
@@ -163,6 +208,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func ensureSyncKeyAndRefresh() async {
+        guard isAccessAllowed else { return }
         if AppSettings.currentWhatsAppCloudSyncEnabled && (needsSyncKey || !MessagingSyncCrypto.shared.canSeal()) {
             _ = await syncKeyFromMac()
         }
@@ -170,6 +216,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func refreshFromMac() async {
+        guard isAccessAllowed else { return }
         if let refreshTask {
             await refreshTask.value
             return
@@ -203,6 +250,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func chat(_ id: String) throws -> WhatsAppChat {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if let match = state?.chats.first(where: { $0.jid == id || names.key($0.jid) == names.key(id) }) {
             return match.whatsAppChat
         }
@@ -210,6 +258,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func history(_ chatJID: String, limit: Int, anchor: String?) async throws -> WhatsAppInbox.Timeline {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if DesktopAssistantLink.shared.isPaired {
             do {
@@ -236,6 +285,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func search(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
+        guard isAccessAllowed else { return ([], nil) }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if DesktopAssistantLink.shared.isPaired {
             do {
@@ -271,6 +321,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func media(_ row: WhatsAppText) async throws -> URL {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if let cached = cachedMediaPath(chatJID: row.ChatJID, msgID: row.id) {
             return URL(fileURLWithPath: cached)
         }
@@ -299,7 +350,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         senderJID: String? = nil,
         options: [String]? = nil
     ) async throws {
-        guard let owner = ownerJID else {
+        guard isAccessAllowed, let owner = ownerJID else {
             throw MobileWhatsAppRelayError.unavailable
         }
         let now = Self.nowMS()
@@ -356,19 +407,21 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func queuedActions(for chatJID: String) -> [MessagingRelayAction] {
-        actions.values
+        guard isAccessAllowed else { return [] }
+        return actions.values
             .filter { $0.chatJID == chatJID && $0.kind == .send && ($0.status == .pending || $0.status == .failed) }
             .sorted { $0.createdAtMS < $1.createdAtMS }
     }
 
     func cancelAction(id: String) {
-        guard actions.removeValue(forKey: id) != nil else { return }
+        guard isAccessAllowed, actions.removeValue(forKey: id) != nil else { return }
         saveActionsToDisk()
         SyncReport.deleted(MessagingSyncAdapter.actionType, [MessagingSyncAdapter.actionRecordID(id)])
         SpaceSyncLaunch.sync(reason: "whatsapp-action-cancel")
     }
 
     func retryAction(id: String) async throws {
+        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         guard let existing = actions[id] else { return }
         cancelAction(id: id)
         try await perform(
@@ -386,7 +439,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     func syncSnapshotMessagingThreads() -> [String: MessagingRelayThread] { [:] }
 
     func syncSnapshotMessagingActions() -> [String: MessagingRelayAction] {
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
         var snapshot: [String: MessagingRelayAction] = [:]
         for action in actions.values where action.status == .pending {
             snapshot[MessagingSyncAdapter.actionRecordID(action.id)] = action
@@ -396,7 +449,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     func adoptSyncedMessagingStates(_ incoming: [(id: String, state: MessagingRelayState)]) -> [String: SyncApplied] {
         var result: [String: SyncApplied] = [:]
-        let cloudEnabled = AppSettings.currentWhatsAppCloudSyncEnabled
+        let cloudEnabled = isAccessAllowed && AppSettings.currentWhatsAppCloudSyncEnabled
         for (id, synced) in incoming {
             result[id] = .taken
             guard cloudEnabled else { continue }
@@ -409,7 +462,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     func adoptSyncedMessagingThreads(_ incoming: [(id: String, thread: MessagingRelayThread)]) -> [String: SyncApplied] {
         var result: [String: SyncApplied] = [:]
-        let cloudEnabled = AppSettings.currentWhatsAppCloudSyncEnabled
+        let cloudEnabled = isAccessAllowed && AppSettings.currentWhatsAppCloudSyncEnabled
         for (id, synced) in incoming {
             result[id] = .taken
             guard cloudEnabled else { continue }
@@ -422,6 +475,12 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     func adoptSyncedMessagingActions(_ incoming: [(id: String, action: MessagingRelayAction)]) -> [String: SyncApplied] {
         var result: [String: SyncApplied] = [:]
+        guard isAccessAllowed else {
+            for (id, _) in incoming {
+                result[id] = .taken
+            }
+            return result
+        }
         var changed = false
         for (id, synced) in incoming {
             result[id] = .taken
@@ -447,7 +506,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func removeSyncedMessagingRecords(type: String, ids: [String]) {
-        guard type == MessagingSyncAdapter.actionType else { return }
+        guard isAccessAllowed, type == MessagingSyncAdapter.actionType else { return }
         var removed = false
         for recordID in ids {
             let actionID = recordID.hasPrefix("act:") ? String(recordID.dropFirst(4)) : recordID
@@ -461,6 +520,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     func noteMissingMessagingSyncKey() {
+        guard isAccessAllowed else { return }
         needsSyncKey = true
         if isPairedToMac {
             Task { [weak self] in
@@ -487,6 +547,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     }
 
     private func handleCloudSettingChange() {
+        guard isAccessAllowed else { return }
         if AppSettings.currentWhatsAppCloudSyncEnabled {
             Task { [weak self] in
                 await self?.ensureSyncKeyAndRefresh()

@@ -379,6 +379,21 @@ targets:
 
   BananaBeta:
     templates: [BetaMobileApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift
+    preBuildScripts:
+      - name: Build mobile WhatsApp
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/mobile/build.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      configs:
+        Release:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
+          OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
 
   BananaLocalBeta:
     templates: [BetaMobileApplication]
@@ -1062,6 +1077,9 @@ targets:
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
     postBuildScripts:
       - name: Embed direct WhatsApp connector
         script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
@@ -1087,6 +1105,7 @@ targets:
         Release:
           BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
     dependencies:
       - package: Sparkle
 

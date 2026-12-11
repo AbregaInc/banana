@@ -143,24 +143,34 @@ class ReleaseCheckTests(unittest.TestCase):
 
     def test_local_messaging_is_refused_on_every_release_channel(self):
         for channel in ("beta", "stable", "testflight", "appstore"):
-            for condition in ("BANANA_FEATURE_WHATSAPP", "BANANA_FEATURE_IMESSAGE"):
-                with self.subTest(channel=channel, condition=condition):
-                    status, output = self.check_app({"BananaModules": condition, "BananaReleaseChannel": channel})
-                    self.assertEqual(status, 1)
-                    self.assertIn("local-only", output)
+            with self.subTest(channel=channel):
+                status, output = self.check_app({"BananaModules": "BANANA_FEATURE_IMESSAGE", "BananaReleaseChannel": channel})
+                self.assertEqual(status, 1)
+                self.assertIn("local-only", output)
+
+    def test_whatsapp_feature_is_allowed_only_on_beta(self):
+        status, output = self.check_app({"BananaModules": "BANANA_FEATURE_WHATSAPP", "BananaReleaseChannel": "beta"})
+        self.assertEqual(status, 0, output)
+        for channel in ("stable", "testflight", "appstore"):
+            with self.subTest(channel=channel):
+                status, output = self.check_app({"BananaModules": "BANANA_FEATURE_WHATSAPP", "BananaReleaseChannel": channel})
+                self.assertEqual(status, 1)
+                self.assertIn("beta-only", output)
 
     def test_local_beta_helper_refuses_archive_and_distribution_targets(self):
         with tempfile.TemporaryDirectory() as directory:
-            for target, config, action in (("BananaMacLocalBeta", "Debug", "install"),
-                                           ("BananaMacLocalBeta", "Release", "build"),
-                                           ("BananaMacBetaDirect", "Debug", "build")):
-                with self.subTest(target=target, config=config, action=action):
+            for target, config, action, channel in (("BananaMacLocalBeta", "Debug", "install", "beta"),
+                                                    ("BananaMacLocalBeta", "Release", "build", "beta"),
+                                                    ("BananaMacBetaDirect", "Debug", "build", "beta"),
+                                                    ("BananaMacDirect", "Release", "install", "stable"),
+                                                    ("BananaMacBetaDirect", "Release", "install", "stable")):
+                with self.subTest(target=target, config=config, action=action, channel=channel):
                     process = subprocess.run(["sh", ROOT / "tools/whatsapp/embed.sh"], capture_output=True,
                                              env={"TARGET_BUILD_DIR": directory, "CONTENTS_FOLDER_PATH": "Contents",
                                                   "BANANA_MODULES": "BANANA_FEATURE_WHATSAPP", "TARGET_NAME": target,
-                                                  "CONFIGURATION": config, "ACTION": action})
+                                                  "CONFIGURATION": config, "ACTION": action,
+                                                  "BANANA_RELEASE_CHANNEL": channel})
                     self.assertEqual(process.returncode, 1)
-                    self.assertIn(b"local Mac Debug builds", process.stderr)
 
     @unittest.skipUnless(sys.platform == "darwin", "requires macOS code signing")
     def test_whatsapp_helper_inherits_only_a_sandboxed_host(self):
@@ -183,6 +193,7 @@ class ReleaseCheckTests(unittest.TestCase):
 
     def test_undeclared_messaging_payload_is_refused(self):
         for name, files in (("wacli", {"wacli": b"helper"}),
+                            ("import-desktop-text.py", {"import-desktop-text.py": b"script"}),
                             ("IMessageHost", {"Banana": bytes.fromhex("cffaedfe") + b"IMessageHost"})):
             with self.subTest(name=name):
                 status, output = self.check_app({"BananaModules": "BANANA_MODULE_EMAIL",

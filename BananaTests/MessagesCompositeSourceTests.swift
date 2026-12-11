@@ -613,5 +613,89 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertFalse(controller.inboxFilter.isEnabled)
         XCTAssertEqual(controller.inboxFilter.summary, "No rules")
     }
+
+    func testWhatsAppEnabledGateHidesWhatsAppIgnoresSecondaryAndRulesAndFlipsLive() throws {
+        let (defaults, suiteName) = makeDefaults()
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let email = MailFixtureSource(defaults: defaults)
+        let baseNow = email.now
+        let waRead = MessagesChatSummary(
+            jid: "15550001111@s.whatsapp.net", title: "Alex Rivera", preview: "See you at 3",
+            lastDate: baseNow.addingTimeInterval(-60), isUnread: false, isArchived: false, isGroup: false, isDraft: false)
+        let waUnread = MessagesChatSummary(
+            jid: "15550002222@s.whatsapp.net", title: "Sam Lee", preview: "Updated slides",
+            lastDate: baseNow.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: false, isDraft: false)
+        let waDraft = MessagesChatSummary(
+            jid: "15550004444@s.whatsapp.net", title: "Draft thread", preview: "Pending text",
+            lastDate: baseNow, isUnread: false, isArchived: false, isGroup: false, isDraft: true)
+
+        let feed = MockWhatsAppFeed(chats: [waRead, waUnread], drafts: [waDraft])
+        feed.unreadChatSummaries = [waUnread]
+
+        let controller = MessagesInboxController(
+            defaults: defaults,
+            lane: .secondary,
+            inboxFilter: MessagesInboxFilter(isEnabled: true, unreadMail: true, unreadWhatsApp: true)
+        )
+        controller.accountScope = .whatsApp
+
+        var allowWhatsApp = false
+        let source = MessagesCompositeSource(
+            email: email,
+            controller: controller,
+            whatsApp: feed,
+            whatsAppEnabled: { allowWhatsApp },
+            sortKeyScale: 1,
+            now: { baseNow }
+        )
+
+        let baselineAllEmail = email.cachedFirstPage(MailSession.inbox)?.rows ?? []
+        let expectedEmailIDs = Set(baselineAllEmail.map(\.id))
+        XCTAssertFalse(expectedEmailIDs.isEmpty)
+
+        var delivered: MailListSnapshot?
+        let obs = source.observeList(MailSession.inbox, limit: 200) { delivered = $0 }
+        defer { obs.cancel() }
+
+        let gated = try XCTUnwrap(delivered)
+        XCTAssertEqual(gated.viewKey, "main|all")
+        XCTAssertTrue(gated.rows.filter(\.id.isWhatsApp).isEmpty)
+        XCTAssertEqual(Set(gated.rows.map(\.id)), expectedEmailIDs)
+
+        var places: MailPlaces?
+        let placesObs = source.observePlaces { places = $0 }
+        defer { placesObs.cancel() }
+        let emailPlacesCount = email.cachedFirstPage(MailSession.inbox) != nil ? places?.mailboxCounts[.inbox]?.total.value : nil
+
+        var draftsSnapshot: MailListSnapshot?
+        let draftsObs = source.observeList(MailScope(place: .mailbox(.drafts)), limit: 50) { draftsSnapshot = $0 }
+        defer { draftsObs.cancel() }
+        XCTAssertTrue(try XCTUnwrap(draftsSnapshot).rows.filter(\.id.isWhatsApp).isEmpty)
+
+        allowWhatsApp = true
+        source.noteAccessChanged()
+
+        let enabledWAOnly = try XCTUnwrap(delivered)
+        XCTAssertEqual(enabledWAOnly.viewKey, "secondary|wa|um+uw")
+        XCTAssertTrue(enabledWAOnly.rows.filter { !$0.id.isWhatsApp }.isEmpty)
+        XCTAssertTrue(try XCTUnwrap(draftsSnapshot).rows.contains { $0.id.thread == waDraft.jid })
+
+        controller.accountScope = .all
+        controller.lane = .main
+        let enabledMain = try XCTUnwrap(delivered)
+        XCTAssertEqual(Set(enabledMain.rows.filter(\.id.isWhatsApp).map(\.id.thread)), [waUnread.jid])
+        if let emailPlacesCount {
+            XCTAssertGreaterThan(places?.mailboxCounts[.inbox]?.total.value ?? 0, emailPlacesCount)
+        }
+
+        allowWhatsApp = false
+        controller.accountScope = .whatsApp
+        source.noteAccessChanged()
+
+        let reGated = try XCTUnwrap(delivered)
+        XCTAssertTrue(reGated.rows.filter(\.id.isWhatsApp).isEmpty)
+        XCTAssertEqual(Set(reGated.rows.map(\.id)), expectedEmailIDs)
+    }
 }
 #endif

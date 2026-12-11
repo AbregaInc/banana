@@ -8,4 +8,9 @@ set --
 if [ "$sandbox" = true ] || [ "${ENABLE_APP_SANDBOX:-NO}" = YES ]; then
     set -- --entitlements "$SRCROOT/tools/whatsapp/helper.entitlements"
 fi
-codesign --force --timestamp=none --options runtime --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$@" "$helper"
+identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
+timestamp_flag="--timestamp"
+if [ "$identity" = "-" ]; then
+    timestamp_flag="--timestamp=none"
+fi
+codesign --force "$timestamp_flag" --options runtime --sign "$identity" "$@" "$helper"

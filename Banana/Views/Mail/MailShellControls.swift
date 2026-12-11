@@ -7,6 +7,9 @@ struct MailPlaceTitleMenu: View {
     @ObservedObject var navigation: MailNavigation
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     init(session: MailSession, font: Font? = nil) {
         self.session = session
@@ -70,8 +73,10 @@ struct MailPlaceTitleMenu: View {
             .accessibilityIdentifier("mail.accounts")
         }
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        Divider()
-        MessagesFilterMenuItems(session: session, scope: navigation.scope)
+        if featureAccess.whatsAppAvailable {
+            Divider()
+            MessagesFilterMenuItems(session: session, scope: navigation.scope)
+        }
         #endif
     }
 }
@@ -94,6 +99,7 @@ struct MailActionsMenu: View {
     let session: MailSession
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @State private var showsNewWhatsApp = false
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     #if os(macOS)
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
     #elseif os(iOS)
@@ -103,6 +109,7 @@ struct MailActionsMenu: View {
 
     private var whatsAppLinked: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        guard featureAccess.whatsAppAvailable else { return false }
         #if os(macOS)
         return macWhatsApp.isLinked
         #elseif os(iOS)
@@ -159,6 +166,9 @@ struct MailActionsMenu: View {
         .accessibilityLabel("More")
         .accessibilityIdentifier("mail.more")
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed { showsNewWhatsApp = false }
+        }
         .sheet(isPresented: $showsNewWhatsApp) {
             NewWhatsAppMessageSheet(session: session)
         }
@@ -182,6 +192,7 @@ struct MessagesInboxLanePicker: View {
     }
 
     static func shows(for scope: MailScope) -> Bool {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { return false }
         let controller = MessagesInboxController.shared
         let isInbox = scope.place == .mailbox(.inbox) || {
             if case .split = scope.place { return true }
@@ -324,12 +335,13 @@ struct MessagesInboxFilterControl: View {
 private struct MessagesWideInboxControls: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane,
-                 inboxController.accountScope, inboxController.inboxFilter)
+        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count,
+                 inboxController.lane, inboxController.accountScope, inboxController.inboxFilter)
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
             MessagesInboxFilterControl(session: session, scope: navigation.scope)
@@ -339,11 +351,12 @@ private struct MessagesWideInboxControls: View {
 
 private struct MessagesShellInboxControls: View {
     @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
         }

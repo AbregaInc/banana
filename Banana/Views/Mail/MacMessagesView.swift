@@ -10,46 +10,54 @@ struct MessagesAddAccountMenu: View {
     let source: MailLiveSource
     @Environment(\.openWindow) private var openWindow
     @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
 
     var body: some View {
-        Menu("Add account") {
-            Button("Google") { MailAccountActions.shared.add(source: source) }
-            if account.accountID == nil {
-                Button("WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+        if featureAccess.whatsAppAvailable {
+            Menu("Add account") {
+                Button("Google") { MailAccountActions.shared.add(source: source) }
+                if account.accountID == nil {
+                    Button("WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                }
             }
+        } else {
+            Button("Add account") { MailAccountActions.shared.add(source: source) }
         }
     }
 }
 
 struct WhatsAppSettingsSection: View {
     @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Section("WhatsApp") {
-            if account.accountID == nil {
-                Button("Add WhatsApp account") { openWindow(id: WhatsAppSetupWindow.id) }
-            } else if account.connection == .revoked || account.connection == .failed {
-                Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
-            } else {
-                LabeledContent(
-                    "WhatsApp account",
-                    value: account.connection == .online ? "Connected" : (account.connection == .offline ? "Offline" : "Linked")
-                )
-                Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
-                LabeledContent(
-                    "Phone & iPad access",
-                    value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
-                )
-                if account.desktopAccessNeeded {
-                    Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+        if featureAccess.whatsAppAvailable {
+            Section("WhatsApp") {
+                if account.accountID == nil {
+                    Button("Add WhatsApp account") { openWindow(id: WhatsAppSetupWindow.id) }
+                } else if account.connection == .revoked || account.connection == .failed {
+                    Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                } else {
+                    LabeledContent(
+                        "WhatsApp account",
+                        value: account.connection == .online ? "Connected" : (account.connection == .offline ? "Offline" : "Linked")
+                    )
+                    Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
+                    LabeledContent(
+                        "Phone & iPad access",
+                        value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
+                    )
+                    if account.desktopAccessNeeded {
+                        Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+                    }
                 }
             }
-        }
-        .task {
-            account.resume()
-            MacWhatsAppRelayHost.shared.start()
+            .task {
+                account.resume()
+                MacWhatsAppRelayHost.shared.start()
+            }
         }
     }
 }
@@ -57,21 +65,29 @@ struct WhatsAppSettingsSection: View {
 struct WhatsAppSetupWindow: View {
     static let id = "whatsapp-account-setup"
     @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
-        WhatsAppLinkView(account: account, retry: account.startConnection, cancel: close)
-            .frame(width: 420, height: 400)
-            .onAppear { account.startConnection() }
-            .onChange(of: account.connection) { _, state in
-                if state == .online { close() }
-            }
-            .onChange(of: account.accountID) { _, id in
-                if id != nil { close() }
-            }
-            .onDisappear {
-                if account.isPairing { account.cancelPairing(returnToInbox: false) }
-            }
+        if featureAccess.whatsAppAvailable {
+            WhatsAppLinkView(account: account, retry: account.startConnection, cancel: close)
+                .frame(width: 420, height: 400)
+                .onAppear { account.startConnection() }
+                .onChange(of: account.connection) { _, state in
+                    if state == .online { close() }
+                }
+                .onChange(of: account.accountID) { _, id in
+                    if id != nil { close() }
+                }
+                .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+                    if !allowed { close() }
+                }
+                .onDisappear {
+                    if account.isPairing { account.cancelPairing(returnToInbox: false) }
+                }
+        } else {
+            EmptyView().onAppear { close() }
+        }
     }
 
     private func close() { dismissWindow(id: Self.id) }

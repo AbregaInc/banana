@@ -48,6 +48,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private var started = false
+    private var wantsStarted = false
+    private var accessObservation: AnyCancellable?
+    private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var cancellables: Set<AnyCancellable> = []
     private var scheduledSyncTask: Task<Void, Never>?
     private var backgroundLoopTask: Task<Void, Never>?
@@ -67,10 +70,34 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     private init() {
         loadPersistedState()
+        accessObservation = FeatureAccessStore.shared.$whatsAppAvailable
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] allowed in
+                self?.handleFeatureAccessChanged(allowed)
+            }
+    }
+
+    private func handleFeatureAccessChanged(_ allowed: Bool) {
+        if allowed {
+            if wantsStarted { start() }
+        } else {
+            stop()
+        }
+    }
+
+    func stop() {
+        started = false
+        cancellables.removeAll()
+        scheduledSyncTask?.cancel()
+        scheduledSyncTask = nil
+        backgroundLoopTask?.cancel()
+        backgroundLoopTask = nil
     }
 
     func start() {
-        guard !started else { return }
+        wantsStarted = true
+        guard isAccessAllowed, !started else { return }
         started = true
         loadPersistedState()
 
@@ -109,13 +136,14 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func exportSyncKeyBase64() throws -> String {
-        guard let key = MessagingSyncCrypto.shared.exportPrimaryKeyBase64() else {
+        guard isAccessAllowed, let key = MessagingSyncCrypto.shared.exportPrimaryKeyBase64() else {
             throw WhatsAppRelayHostError.unavailable
         }
         return key
     }
 
     func liveState() async -> MessagingRelayState? {
+        guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
         if let accountID = account.accountID, !accountID.isEmpty, account.chats.isEmpty {
             account.resume()
@@ -125,6 +153,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func liveHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
               account.connection != .revoked, account.connection != .failed else {
@@ -190,6 +221,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func liveSearch(_ query: MessagingRelaySearchRequest) async throws -> MessagingRelaySearchResponse {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
               account.connection != .revoked, account.connection != .failed else {
@@ -203,6 +237,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func liveMedia(_ query: MessagingRelayMediaRequest) async throws -> MessagingRelayMediaPayload {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
               account.connection != .revoked, account.connection != .failed else {
@@ -217,6 +254,9 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func executeLiveAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
         if let existing = executedActions[action.id] {
             return existing
         }
@@ -292,17 +332,17 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     func syncSnapshotMessagingStates() -> [String: MessagingRelayState] {
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
         return publishedStates
     }
 
     func syncSnapshotMessagingThreads() -> [String: MessagingRelayThread] {
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
         return publishedThreads
     }
 
     func syncSnapshotMessagingActions() -> [String: MessagingRelayAction] {
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return [:] }
         return publishedActions
     }
 
@@ -324,7 +364,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     func adoptSyncedMessagingActions(_ incoming: [(id: String, action: MessagingRelayAction)]) -> [String: SyncApplied] {
         var result: [String: SyncApplied] = [:]
-        let cloudEnabled = AppSettings.currentWhatsAppCloudSyncEnabled
+        let cloudEnabled = isAccessAllowed && AppSettings.currentWhatsAppCloudSyncEnabled
         for (recordID, action) in incoming {
             result[recordID] = .taken
             guard cloudEnabled else { continue }
@@ -387,6 +427,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private func periodicTick() async {
+        guard isAccessAllowed else { return }
         let account = MacWhatsAppAccount.shared
         if let accountID = account.accountID, !accountID.isEmpty,
            account.connection == .online || account.connection == .offline {
@@ -400,6 +441,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private func handleCloudSettingChange() {
+        guard isAccessAllowed else { return }
         if AppSettings.currentWhatsAppCloudSyncEnabled {
             scheduleSync(force: true)
         } else {
@@ -408,6 +450,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private func scheduleSync(force: Bool = false) {
+        guard isAccessAllowed else { return }
         if force { pendingForceSync = true }
         scheduledSyncTask?.cancel()
         scheduledSyncTask = Task { [weak self] in
@@ -419,6 +462,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private func syncCloudStateIfNeeded(force: Bool) async {
+        guard isAccessAllowed else { return }
         guard AppSettings.currentWhatsAppCloudSyncEnabled else {
             if !publishedRegistry.isEmpty {
                 purgeCloudRecords(reason: "whatsapp-cloud-disabled")
@@ -530,7 +574,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     private func processQueuedCloudAction(recordID: String, action: MessagingRelayAction) async {
         defer { activeActionIDs.remove(action.id) }
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return }
         let receipt: MessagingRelayAction
         do {
             receipt = try await executeLiveAction(action)
@@ -541,7 +585,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             failed.updatedAtMS = Self.nowMS()
             receipt = failed
         }
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else { return }
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return }
         publishedActions[recordID] = receipt
         publishedRegistry.actionIDs.insert(recordID)
         savePersistedRegistryAndCache()
@@ -576,6 +620,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     }
 
     private func buildState() async -> MessagingRelayState? {
+        guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
               account.connection != .revoked, account.connection != .failed else {

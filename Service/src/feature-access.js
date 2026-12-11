@@ -1,4 +1,4 @@
-export const FEATURES = Object.freeze(['email', 'calendarCloud']);
+export const FEATURES = Object.freeze(['email', 'calendarCloud', 'whatsapp']);
 export const POLICY_TTL = 15 * 60 * 1000;
 
 export async function featureAllowed(deps, account, feature) {

@@ -9,7 +9,7 @@ enum AppSection: String, Codable, CaseIterable, Identifiable {
         case .plan: "Plan"
         case .mail:
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            "Messages"
+            FeatureAccessStore.network.allows("whatsapp") ? "Messages" : "Email"
             #else
             "Email"
             #endif

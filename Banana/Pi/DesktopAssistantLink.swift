@@ -1074,6 +1074,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         if request.operation == Self.hello { return "ready" }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if direct, request.operation == "whatsapp.identity.v1" || request.operation == "whatsapp.history.v1" {
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
             let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
             return try await Task.detached(priority: .utility) {
@@ -1091,12 +1092,15 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
         switch request.operation {
         case "whatsapp.hub.key.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             return try MacWhatsAppRelayHost.shared.exportSyncKeyBase64()
         case "whatsapp.hub.state.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             let state = await MacWhatsAppRelayHost.shared.liveState()
             guard let state else { throw DesktopPeerLink.Failure.unavailable }
             return String(decoding: try JSONEncoder().encode(state), as: UTF8.self)
         case "whatsapp.hub.history.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
                   let query = try? JSONDecoder().decode(MessagingRelayHistoryRequest.self, from: Data(payload.utf8)) else {
                 throw DesktopPeerLink.Failure.invalidMessage
@@ -1104,6 +1108,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             let thread = try await MacWhatsAppRelayHost.shared.liveHistory(query)
             return String(decoding: try JSONEncoder().encode(thread), as: UTF8.self)
         case "whatsapp.hub.search.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
                   let query = try? JSONDecoder().decode(MessagingRelaySearchRequest.self, from: Data(payload.utf8)) else {
                 throw DesktopPeerLink.Failure.invalidMessage
@@ -1111,6 +1116,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             let response = try await MacWhatsAppRelayHost.shared.liveSearch(query)
             return String(decoding: try JSONEncoder().encode(response), as: UTF8.self)
         case "whatsapp.hub.media.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
                   let query = try? JSONDecoder().decode(MessagingRelayMediaRequest.self, from: Data(payload.utf8)) else {
                 throw DesktopPeerLink.Failure.invalidMessage
@@ -1118,6 +1124,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             let media = try await MacWhatsAppRelayHost.shared.liveMedia(query)
             return String(decoding: try JSONEncoder().encode(media), as: UTF8.self)
         case "whatsapp.hub.action.v1":
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
                   let action = try? JSONDecoder().decode(MessagingRelayAction.self, from: Data(payload.utf8)) else {
                 throw DesktopPeerLink.Failure.invalidMessage
@@ -1441,6 +1448,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     func backfillWhatsApp() async throws -> Bool {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { return false }
         guard let target = targetHost?.target else { return false }
         let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp"))
         let local = try await Task.detached(priority: .utility) { try archive.identity() }.value
@@ -1471,28 +1479,34 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     func fetchWhatsAppSyncKey() async throws -> String {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
         return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress, timeout: .seconds(10)).payload
     }
 
     func fetchWhatsAppState() async throws -> MessagingRelayState {
-        try await callJSON("whatsapp.hub.state.v1", body: Optional<String>.none, as: MessagingRelayState.self, timeout: .seconds(12))
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON("whatsapp.hub.state.v1", body: Optional<String>.none, as: MessagingRelayState.self, timeout: .seconds(12))
     }
 
     func fetchWhatsAppHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {
-        try await callJSON("whatsapp.hub.history.v1", body: query, as: MessagingRelayThread.self, timeout: .seconds(15))
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON("whatsapp.hub.history.v1", body: query, as: MessagingRelayThread.self, timeout: .seconds(15))
     }
 
     func searchWhatsApp(_ query: MessagingRelaySearchRequest) async throws -> MessagingRelaySearchResponse {
-        try await callJSON("whatsapp.hub.search.v1", body: query, as: MessagingRelaySearchResponse.self, timeout: .seconds(15))
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON("whatsapp.hub.search.v1", body: query, as: MessagingRelaySearchResponse.self, timeout: .seconds(15))
     }
 
     func fetchWhatsAppMedia(_ query: MessagingRelayMediaRequest) async throws -> MessagingRelayMediaPayload {
-        try await callJSON("whatsapp.hub.media.v1", body: query, as: MessagingRelayMediaPayload.self, timeout: .seconds(25))
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON("whatsapp.hub.media.v1", body: query, as: MessagingRelayMediaPayload.self, timeout: .seconds(25))
     }
 
     func performWhatsAppAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
-        try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20))
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20))
     }
 
     private func callJSON<Body: Encodable, Output: Decodable>(

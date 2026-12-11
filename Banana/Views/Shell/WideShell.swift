@@ -78,6 +78,9 @@ struct ShellSidebar: View {
     @ObservedObject private var badges = ActionBadges.shared
     @SceneStorage("shell.sidebar.planExpanded") private var planExpanded = true
     private let scope = ShellCalendarScope.shared
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     #if os(macOS)
     static let width = CGFloat(ShellLayout.macRailColumn)
@@ -88,6 +91,9 @@ struct ShellSidebar: View {
     #endif
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = featureAccess.whatsAppAvailable
+        #endif
         ScrollView {
             VStack(spacing: 2) {
                 ForEach(pages) { page in
@@ -246,6 +252,7 @@ private struct ShellSidebarMailPlaces: View {
     let open: () -> Void
     let dismiss: () -> Void
     #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var controller = MessagesInboxController.shared
     #endif
     #if !os(macOS)
@@ -300,14 +307,15 @@ private struct ShellSidebarMailPlaces: View {
 
     private var availableMailboxes: [MailMailbox] {
         #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if controller.accountScope == .whatsApp { return [.inbox, .snoozed, .drafts] }
+        if featureAccess.whatsAppAvailable, controller.accountScope == .whatsApp { return [.inbox, .snoozed, .drafts] }
         #endif
         return [.inbox, .starred, .snoozed, .sent, .drafts]
     }
 
     private func show(_ mailbox: MailMailbox, account: String?) {
         #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if mailbox != .inbox && mailbox != .snoozed && mailbox != .drafts && controller.accountScope == .whatsApp {
+        if featureAccess.whatsAppAvailable,
+           mailbox != .inbox && mailbox != .snoozed && mailbox != .drafts && controller.accountScope == .whatsApp {
             controller.accountScope = .email
         }
         #endif

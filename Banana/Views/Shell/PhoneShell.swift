@@ -512,10 +512,16 @@ struct ShellSwitcherOverlay: View {
     let open: (ShellPage) -> Void
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var badges = ActionBadges.shared
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = featureAccess.whatsAppAvailable
+        #endif
         if chrome.switcherOpen {
             ZStack(alignment: .bottomLeading) {
                 Color.black.opacity(0.22)

@@ -27,15 +27,24 @@ tools/local-feature-resources.sh
 [ ! -e "$scratch/Public.app/Contents/Resources/PiRuntime" ]
 grep -qx EMAIL "$scratch/Public.app/Contents/Resources/banana-local-features.txt"
 if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo 'Email marker accepted'; exit 1; fi
+export BANANA_LOCAL_AI=NO BANANA_LOCAL_EMAIL=NO BANANA_MODULES=BANANA_FEATURE_WHATSAPP
+tools/local-feature-resources.sh
+grep -qx WHATSAPP "$scratch/Public.app/Contents/Resources/banana-local-features.txt"
+if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo 'WhatsApp marker accepted'; exit 1; fi
 export ACTION=install
+if tools/local-feature-resources.sh > "$scratch/whatsapp-archive.log" 2>&1; then echo 'Local WhatsApp archive accepted'; exit 1; fi
+unset BANANA_MODULES
+export BANANA_LOCAL_EMAIL=YES
 if tools/local-feature-resources.sh > "$scratch/archive.log" 2>&1; then echo 'Local feature archive accepted'; exit 1; fi
 export BANANA_BUNDLE_ID=org.example.banana
+if BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=BananaBeta \
+  tools/local-feature-resources.sh > "$scratch/whatsapp-testflight.log" 2>&1; then echo 'TestFlight WhatsApp archive accepted'; exit 1; fi
+BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
+  tools/local-feature-resources.sh
+export BANANA_LOCAL_EMAIL=YES BANANA_LOCAL_AI=YES
 if BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=Banana \
   tools/local-feature-resources.sh > "$scratch/testflight.log" 2>&1; then echo 'TestFlight Email archive accepted'; exit 1; fi
-BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
-  tools/local-feature-resources.sh
-export BANANA_LOCAL_AI=YES
-BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
+BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh
 if BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh > "$scratch/wrong-identity.log" 2>&1; then echo 'AI archive accepted for primary identity'; exit 1; fi
@@ -61,17 +70,21 @@ for marker in banana-local-ai-built-in banana-unreleased-modules-built-in; do
 done
 export TARGET_BUILD_DIR="$scratch" WRAPPER_NAME=Public.app
 if tools/local-feature-resources.sh > "$scratch/archive-scan.log" 2>&1; then echo 'Archive binary scan bypassed'; exit 1; fi
-printf '#include <stdio.h>\nint main(void) { puts("banana-local-ai-built-in banana-unreleased-modules-built-in"); return 0; }\n' > "$scratch/probe.c"
+printf '#include <stdio.h>\nint main(void) { puts("banana-local-ai-built-in banana-unreleased-modules-built-in MacWhatsAppAccount"); return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$scratch/Public.app/Contents/MacOS/probe"
 export SCRATCH="$scratch"
 python3 - <<'PYTEST'
 import os, pathlib, plistlib, shutil
 app=pathlib.Path(os.environ['SCRATCH'])/'Integrated.app'
 (app/'Contents/MacOS').mkdir(parents=True)
+(app/'Contents/Helpers').mkdir(parents=True)
 (app/'Contents/Resources/PiRuntime').mkdir(parents=True)
 shutil.copy(pathlib.Path(os.environ['SCRATCH'])/'Public.app/Contents/MacOS/probe',app/'Contents/MacOS/probe')
-(app/'Contents/Resources/banana-local-features.txt').write_text('AI\nEMAIL\n')
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='probe',CFBundleIdentifier='org.example.banana.beta',BananaPrimaryBundleIdentifier='org.example.banana',BananaReleaseChannel='beta',BananaModules='BANANA_MODULE_EMAIL',SUFeedURL='https://bananatheapp.com/updates/mac-beta/appcast.xml')))
+(app/'Contents/Helpers/wacli').write_text('helper')
+(app/'Contents/Resources/wacli-LICENSE').write_text('MIT')
+(app/'Contents/Resources/import-desktop-text.py').write_text('print(1)')
+(app/'Contents/Resources/banana-local-features.txt').write_text('AI\nEMAIL\nWHATSAPP\n')
+(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='probe',CFBundleIdentifier='org.example.banana.beta',BananaPrimaryBundleIdentifier='org.example.banana',BananaReleaseChannel='beta',BananaModules='BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP',SUFeedURL='https://bananatheapp.com/updates/mac-beta/appcast.xml')))
 PYTEST
 tools/check-release.sh "$scratch/Integrated.app" > "$scratch/beta.log" 2>&1 || { cat "$scratch/beta.log"; exit 1; }
 for pair in 'BananaReleaseChannel testflight' 'CFBundleIdentifier org.example.banana' 'SUFeedURL https://bananatheapp.com/updates/mac/appcast.xml'; do
@@ -103,9 +116,14 @@ for channel in stable testflight appstore; do
   tools/check-release.sh "$prod" > "$scratch/production-ai.log" 2>&1 || { cat "$scratch/production-ai.log"; exit 1; }
   printf 'EMAIL\n' >> "$marker"
   if tools/check-release.sh "$prod" > "$scratch/production-email.log" 2>&1; then echo "Email marker accepted for $channel"; exit 1; fi
+  printf 'WHATSAPP\n' >> "$marker"
+  if tools/check-release.sh "$prod" > "$scratch/production-whatsapp.log" 2>&1; then echo "WhatsApp marker accepted for $channel"; exit 1; fi
   printf 'AI\n' > "$marker"
 done
 printf '#include <stdio.h>\nint main(void) { puts("banana-unreleased-modules-built-in"); return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$prod/Contents/MacOS/probe"
 if tools/check-release.sh "$prod" > "$scratch/production-email.log" 2>&1; then echo 'Production Email binary accepted'; exit 1; fi
+printf '#include <stdio.h>\nint main(void) { puts("MacWhatsAppAccount"); return 0; }\n' > "$scratch/probe.c"
+xcrun clang "$scratch/probe.c" -o "$prod/Contents/MacOS/probe"
+if tools/check-release.sh "$prod" > "$scratch/production-whatsapp.log" 2>&1; then echo 'Production WhatsApp binary accepted'; exit 1; fi
 echo 'Local feature resource and release guard checks passed.'

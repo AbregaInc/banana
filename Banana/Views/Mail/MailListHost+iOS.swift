@@ -402,7 +402,8 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
                 })
             }
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            if self.session.scope.place == .mailbox(.inbox) || { if case .split = self.session.scope.place { return true }; return false }() {
+            if FeatureAccessStore.shared.whatsAppAvailable,
+               self.session.scope.place == .mailbox(.inbox) || { if case .split = self.session.scope.place { return true }; return false }() {
                 let targetLane = MessagesInboxController.shared.lane(for: id).other
                 children.append(UIAction(
                     title: "Move to \(targetLane.title)",

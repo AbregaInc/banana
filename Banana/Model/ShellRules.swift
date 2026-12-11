@@ -9,7 +9,7 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         case .plan: "Plan"
         case .mail:
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            "Messages"
+            FeatureAccessStore.network.allows("whatsapp") ? "Messages" : "Mail"
             #else
             "Mail"
             #endif
