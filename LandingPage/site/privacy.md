@@ -73,13 +73,15 @@ To know whether Banana is working for people, the app counts a few things on you
 
 Once a day it also counts how the app is set up, each fact on its own and numbers as ranges: which parts of Banana are switched on, how many Google accounts and calendars are connected, whether busy blocks are on, which permissions are granted, whether a Watch is paired, whether Apple Intelligence is available, roughly how many routines, podcasts and notes there are, the system version, region and language, text size and light or dark mode.
 
-With a Banana account, these counts are also kept per account, so we can see how the app works for each person over time. Without one, we keep only daily totals across everyone.
+Usage uploads from this version carry no account credentials and contribute to daily totals across everyone. Earlier versions can also send counts linked to a Banana account; those historical counts stay until the account is deleted.
 
-Never: what you logged, any calendar, health, meal, place or note content. We don't store your IP address. Sharing usage counts is on until you turn it off in Settings › About › Share usage. Turning it off stops usage and diagnostic uploads and throws away anything not yet sent.
+Never: what you logged, any calendar, health, meal, place or note content. We don't store your IP address. Sharing usage counts is on until you turn it off in Settings › About › Share usage. Turning it off stops usage counts, MetricKit and problem-report uploads and throws away their pending data. Automatic anonymous assistant performance summaries continue.
 
 Earlier versions could send bucketed counts of recent meals, supplements and saved foods. The service no longer accepts those inventory counts. Previously retained counts follow the analytics retention described below; updating the app does not itself delete historical entries.
 
 ## Crash and performance reports
+
+Banana automatically sends coarse assistant performance summaries for all installations with a configured service, independently of Share usage: model and engine, broad hardware and memory tier, thermal and power state, duration and context-size ranges, cache counts in ranges, tool names from a fixed list, call counts and outcomes. These summaries contain no prompt, answer, tool arguments or results, content hashes, account, device or conversation identifiers. They are combined locally before upload and retained for long-term performance analysis without an automatic expiry. Our network provider processes your address to deliver requests and protect against abuse.
 
 When Banana crashes, freezes, or uses too much battery or storage, your device's system (Apple's MetricKit) gives the app a report about it, and once a day a summary of how the app performed: launch and response times, battery, memory and storage use. The app sends these to us so we can find and fix problems. A report holds where in Banana's own code it happened, the timings, the device model, system version and region setting, and Banana's version. It never says who you are or which account, and holds nothing you logged. We keep reports for 90 days. They follow the same switch as usage counts.
 
@@ -131,7 +133,7 @@ Our server and this website run on Cloudflare, which also sends booking emails a
 ## How long we keep it
 
 - Your Banana account and its usage counts: until you delete the account, including while it isn't connected to Google.
-- Crash and performance reports: 90 days.
+- Crash and other diagnostic reports: 90 days. Automatic assistant performance summaries: retained for long-term analysis without an automatic expiry.
 - An alert's title and words: until a day after it is sent or dismissed. What we know of an event's times and reply: while its calendar is watched; it goes when you stop watching the calendar, disconnect that Google account or delete your account.
 - Daily totals across everyone: kept, as they say nothing about any one person.
 - What Banana keeps for you, with its earlier versions: until you delete your account, and health data until you withdraw your yes. Copies then stay up to 30 days in Cloudflare's recovery and trash.
