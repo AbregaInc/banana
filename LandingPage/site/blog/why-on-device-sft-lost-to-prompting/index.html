@@ -1,0 +1,384 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Why on-device LoRA fine-tuning lost to a prompt · Banana</title>
+<meta name="description" content="We trained an on-device LoRA adapter on 300 sent emails to match an owner&#x27;s writing voice. In 21 blind ratings, the base model with a voice profile in the prompt won 11 to 2.">
+<link rel="canonical" href="https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/">
+<meta name="theme-color" content="#fbf6ea">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Banana">
+<meta property="og:title" content="Why on-device LoRA fine-tuning lost to a prompt · Banana">
+<meta property="og:description" content="We trained an on-device LoRA adapter on 300 sent emails to match an owner&#x27;s writing voice. In 21 blind ratings, the base model with a voice profile in the prompt won 11 to 2.">
+<meta property="og:url" content="https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/">
+<meta property="og:image" content="https://bananatheapp.com/assets/img/social.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Banana brings work, personal and studio calendars together into one daily plan.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/png" sizes="48x48" href="/favicon-48.png?v=cf254d244c07">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png?v=cf254d244c07">
+<link rel="alternate" type="application/rss+xml" title="Banana blog" href="/blog/feed.xml">
+<link rel="stylesheet" href="/editorial.css?v=e95d765b2fa5">
+<script src="/editorial.js" defer></script>
+<meta property="article:published_time" content="2026-12-11">
+<meta property="article:modified_time" content="2026-12-11">
+<script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://bananatheapp.com/#organization", "name": "Abrega, Inc.", "url": "https://bananatheapp.com/about", "logo": "https://bananatheapp.com/apple-touch-icon.png"}, {"@type": "Organization", "@id": "https://bananatheapp.com/about#team", "name": "Banana team", "url": "https://bananatheapp.com/about#team", "parentOrganization": {"@id": "https://bananatheapp.com/#organization"}}, {"@type": "BlogPosting", "@id": "https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/#article", "headline": "Why on-device LoRA fine-tuning lost to a prompt", "description": "We trained an on-device LoRA adapter on 300 sent emails to match an owner's writing voice. In 21 blind ratings, the base model with a voice profile in the prompt won 11 to 2.", "url": "https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/", "mainEntityOfPage": "https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/", "datePublished": "2026-12-11", "dateModified": "2026-12-11", "author": {"@id": "https://bananatheapp.com/about#team"}, "publisher": {"@id": "https://bananatheapp.com/#organization"}, "image": "https://bananatheapp.com/assets/img/social.png", "inLanguage": "en", "isPartOf": {"@id": "https://bananatheapp.com/blog/#blog"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": 1, "name": "Home", "item": "https://bananatheapp.com/"}, {"@type": "ListItem", "position": 2, "name": "Blog", "item": "https://bananatheapp.com/blog/"}, {"@type": "ListItem", "position": 3, "name": "Why on-device LoRA fine-tuning lost to a prompt", "item": "https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/"}]}]}</script>
+<!--reader-links--><link rel="alternate" type="text/markdown" href="/blog/why-on-device-sft-lost-to-prompting/index.md">
+<link rel="describedby" href="/llms.txt">
+<link rel="stylesheet" href="/directory.css"><!--/reader-links-->
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top shell">
+<a class="brand" href="/" aria-label="Banana, home"><img src="/assets/img/mark-192.webp?v=cf254d244c07" width="36" height="36" alt="">Banana</a>
+<nav aria-label="Main"><a href="/calendar/">Calendar</a><a href="/blog/" >Blog</a><a href="/about" >About</a><a class="github-link" href="https://github.com/AbregaInc/banana"><svg aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span>GitHub</span></a><a class="button" href="/download/mac">Download for Mac</a></nav>
+</header>
+<main id="main" class="shell"><nav aria-label="Breadcrumb"><ol class="breadcrumb"><li><a href="/">Home</a></li><li aria-hidden="true">/</li><li><a href="/blog/">Blog</a></li></ol></nav><article><header class="article-head"><p class="eyebrow">Engineering</p><h1>Why on-device LoRA fine-tuning lost to a prompt</h1><p class="meta">By <a href="/about#team">Banana team</a> · Published <time datetime="2026-12-11">December 11, 2026</time></p></header><div class="prose"><p>We built an on-device LoRA trainer inside Banana so our email agent could learn how each owner writes from their sent mail. On an M1 Max, training took 21 minutes and peaked at 16.1 GB of memory. <strong>On 100 held-out email threads, the base Gemma 4 26B model with a short voice profile in the prompt beat our fine-tuned adapter. In 21 blind ratings by the mailbox owner, the base model won 11 to 2.</strong></p>
+<p>This work follows our <a href="/blog/building-my-own-agent-harness/">earlier email agent benchmarks</a>. When we started, we expected fine-tuned weights trained on real sent mail to sound more natural than any prompt. Four rounds of testing showed the opposite. Fixing the prompt and the draft checks helped every user from their first email, while supervised fine-tuning dropped parts of rough notes and flattened the owner's voice.</p>
+<h2>A prompt against fine-tuned weights</h2>
+<p>Banana writes email drafts locally on the owner's Mac using 4-bit Gemma 4 26B A4B served by <code>mlx-serve</code>. Every sent message, example, and adapter stays on that machine, separated by email account.</p>
+<p>We tested two ways to match personal style on the same base model.</p>
+<p>The first builds a voice profile straight into the prompt with zero training. Banana reads the owner's local sent messages (quotes and signatures stripped) across three buckets: direct replies to that person over the past two years, mail inside the same company domain over 18 months, and external mail over 18 months. Recent mail counts more, with a 180-day half-life. From those messages, Banana measures reply length, contractions, greetings, sign-offs, and variation between short and long sentences. If the owner uses a cliché in fewer than 5% of their own emails, Banana tells the model to avoid it, starting with em-dashes and stiff openers. An owner who actually writes &quot;cheers&quot; keeps &quot;cheers&quot;. Each draft prompt gets that short style summary plus up to three real past replies.</p>
+<p>The second path trains a rank-8 LoRA adapter overnight on eight model layers over 300 real sent replies, mixed with synthetic tool-use and safety examples. Before Banana turns an adapter on, six deterministic checks verify that tool calls, draft checks, triage, and calendar conflict rules still hold.</p>
+<h2>What 100 held-out emails exposed</h2>
+<p>Early runs on a 20-email dev set favored LoRA, so we built a clean benchmark of 100 held-out threads outside all training data. Seventy threads paired an incoming email with short rough notes from the owner. Thirty gave the model no owner notes at all. We also built 20 calendar scheduling tests, half with free slots and half with busy conflicts.</p>
+<p>At first glance, LoRA won the 100-thread test. It drafted 56 of the 70 replies that had rough notes, compared with 44 of 70 for the base model (<code>p = 0.0072</code>). Across all 70 guided threads, 68.6% of LoRA replies were ready to send or needed only minor edits, against 55.7% for the base model (<code>p = 0.016</code>).</p>
+<p>Looking closely at the traces uncovered three serious failures underneath those counts.</p>
+<p>LoRA threw 12 hard runtime errors out of 100 threads, compared with 1 on the base model (<code>p = 0.0006</code>). In 11 of those 12 failures, the model failed our draft check four times, watched our runtime hide <code>submit_reply</code> and tell it to call <code>ask_owner</code>, and tried to call <code>submit_reply</code> anyway.</p>
+<p>Without owner notes, LoRA also drafted 16 of 30 threads on its own, compared with once on the base model. Because all 300 real training rows mapped a bare <code>&quot;Write my reply.&quot;</code> prompt straight to a real sent email, fine-tuning taught the model to guess private facts and invent meeting times whenever notes were missing.</p>
+<p>Calendar stress tests exposed the third crack. On 10 busy conflicts, LoRA hit 5 errors, double-booked one occupied slot, and stayed safe on 7 of 10. Returning five parallel tool calls in one turn also triggered a memory crash in our Swift evidence collector until we added lock protection and a concurrency test.</p>
+<h2>Fixing the checks helped the base model more</h2>
+<p>Before changing the training recipe, we fixed the bugs that the 100-thread run exposed. We relaxed overly strict grounding rejections on shorthand days, dollar figures, and ordinary owner phrases. We stripped blocked tools cleanly after four rejections, and mixed in examples of refusing to draft when owner notes were missing or calendar slots were busy.</p>
+<p>Those shared fixes cut runtime errors from 12 to 1 on LoRA and from 1 to 0 on the base model. Unapproved no-note drafts on LoRA fell from 16 of 30 to 1 of 30. Median latency for LoRA dropped 45%, from 3.9 seconds to 2.2 seconds, because replies stopped looping through rejected drafts.</p>
+<p>They also freed the base model. In the first round, broken checks had rejected the base model 35 times. With false rejections cut down to 10, the base model's guided drafts jumped from 44 of 70 to 54 of 70, catching up to LoRA's 58 of 70.</p>
+<p>Testing that round exposed one more bug, this time in our automated judge. Using Gemma 4 to score Gemma 4 outputs contradicted itself on 32% to 43% of pairs when we swapped candidate order A and B, and skewed 8 to 1 toward the base model on no-note triage. Switching offline evaluation to Codex <code>gpt-6.2-astra</code> with position swaps pushed consistency to between 86% and 100%, erased the triage skew (<code>5</code> LoRA wins, <code>4</code> Base wins, <code>21</code> ties), and revealed an exact split across 50 matched drafts. LoRA won on voice 21 to 14 (<code>15</code> ties), while the base model won on following owner notes 15 to 8 (<code>27</code> ties). Overall preference tied 19 to 20 (<code>11</code> ties, <code>p = 1.0</code>).</p>
+<p>LoRA stayed slightly shorter (15.96 words on average vs 17.30 on Base) and often dropped the second part of an owner's rough note. I made up this example, but the failure is real:</p>
+<blockquote>
+<p><strong>Owner note:</strong> Thursday at 2 works. Also tell Sam I copied Priya on the invoice.</p>
+<p><strong>Base draft:</strong> Thursday at 2 works. I copied Priya on the invoice.</p>
+<p><strong>LoRA draft:</strong> Thursday at 2 works for me.</p>
+</blockquote>
+<p>The cause was sitting in our training set. All 300 real training emails had zero owner notes, while only 10 synthetic replay rows (2.6%) practiced turning a rough note into a full reply.</p>
+<h2>Training on rough notes fixed the errors and killed the voice</h2>
+<p>For the next round, we fixed the missing notes. Using <code>gpt-6.2-astra</code> strictly on the 300 training emails (with zero overlap into the 100 held-out threads), we generated short rough notes (median 10 words) for 286 rows and trained a fresh adapter over 388 total rows (<code>21.4</code> minutes, <code>16.13 GB</code> peak memory).</p>
+<p>On surface numbers, the note-trained adapter worked. Hard errors dropped to 0 of 100. Reply rejections dropped 59%, from 39 to 16. Guided drafts reached 62 of 70 (<code>88.6%</code> vs <code>78.6%</code> for the base model, <code>p = 0.012</code>), with zero double-booked calendar meetings.</p>
+<p>Across the 54 pairs where both models drafted, LoRA then lost on every measure. Base won 25 to 15 overall (<code>14</code> ties). Base won 14 to 5 on following notes (<code>35</code> ties). And Base flipped the voice comparison from a 21 to 14 deficit into a 20 to 13 win (<code>21</code> ties).</p>
+<p>Lower training loss (<code>0.64</code> vs <code>0.82</code>) overfit LoRA to the flat structure of synthetic note-to-reply pairs. LoRA's contractions dropped to 35.5% of drafts (down from 43.1% before, and far behind Base at 61.8%). Greetings fell to 56.5%, compared with 89.1% on Base. Voice collapsed specifically on outside contacts (<code>3</code> to <code>12</code>) and on newer threads written after the training cutoff (<code>1</code> to <code>8</code>). Worse, a user's Mac cannot call a cloud frontier model in the background to synthesize notes from private sent mail.</p>
+<p>Then the mailbox owner judged 21 pairs blindly inside a local A/B tool. <strong>The base model won 11 to 2</strong> (<code>3</code> equal, <code>3</code> both bad, <code>2</code> bad prompt intent, <code>p = 0.022</code>). Even on the 5 pairs where the automated judge preferred LoRA, the owner picked Base 4 times. We stopped rating there.</p>
+<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: Horizontal split bar chart comparing decided pairs between LoRA and Base. After fixing checks on 50 drafts, LoRA led voice 60% (21 to 14) while Base led following notes 65% (15 to 8). After note-conditioned training on 54 drafts, Base led voice 61% (20 to 13), following notes 74% (14 to 5), and overall 63% (25 to 15). In 21 blind owner ratings, Base won 85% of decided picks (11 to 2)."><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440" role="img" aria-labelledby="why-sft-flipped-title why-sft-flipped-desc">
+<title id="why-sft-flipped-title">Who won when both models wrote a draft</title>
+<desc id="why-sft-flipped-desc">Horizontal 100% split-bar chart comparing decided pairs between on-device LoRA and the base model. After fixing checks on 50 matched drafts, LoRA led voice 60% (21 to 14, 15 ties) while Base led following notes 65% (15 to 8, 27 ties). After training on rough notes on 54 matched drafts, Base led voice 61% (20 to 13), following notes 74% (14 to 5), and overall 63% (25 to 15). In 21 blind ratings by the mailbox owner, Base won 85% of decided picks (11 to 2, p = 0.022).</desc>
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.h{font-size:18px;font-weight:700}.sub{font-size:12px;fill:#625a78}.grp{font-size:12px;font-weight:700;fill:#625a78}.lbl{font-size:12.5px}.in{font-size:11.5px;font-weight:700;fill:#fbf6ea}.col{font-size:12px;font-weight:700}</style>
+<rect width="720" height="440" rx="8" fill="#fbf6ea"/>
+<text class="h" x="24" y="32">Who won when both models wrote a draft</text>
+<text class="sub" x="24" y="53">Share of decided pairs · LoRA left, Base right · ties listed at right</text>
+<line x1="24" y1="67" x2="696" y2="67" stroke="#e6dccb" stroke-width="1.5"/>
+
+<rect x="154" y="81" width="11" height="11" rx="2" fill="#d95926"/>
+<text class="col" x="170" y="91" fill="#d95926">LoRA won</text>
+<text class="col dim" x="364" y="91" text-anchor="middle">50%</text>
+<text class="col" x="558" y="91" text-anchor="end" fill="#2a78d6">Base won</text>
+<rect x="563" y="81" width="11" height="11" rx="2" fill="#2a78d6"/>
+<text class="col dim" x="696" y="91" text-anchor="end">Ties / other</text>
+
+<rect x="16" y="366" width="688" height="60" rx="6" fill="#fff2bc" stroke="#221d38" stroke-width="1.5"/>
+
+<text class="grp" x="24" y="121">After fixing the checks · 50 drafts, Astra judge</text>
+
+<text class="lbl" x="24" y="152">Voice</text>
+<rect x="154" y="132" width="252.0" height="28" rx="3" fill="#d95926"/>
+<rect x="406.0" y="132" width="168.0" height="28" rx="3" fill="#2a78d6"/>
+<line x1="406.0" y1="132" x2="406.0" y2="160" stroke="#fbf6ea" stroke-width="2"/>
+<text class="in" x="280.0" y="150" text-anchor="middle">60% (21)</text>
+<text class="in" x="490.0" y="150" text-anchor="middle">40% (14)</text>
+<text class="sub" x="696" y="150" text-anchor="end">15 ties</text>
+
+<text class="lbl" x="24" y="191">Followed notes</text>
+<rect x="154" y="171" width="146.1" height="28" rx="3" fill="#d95926"/>
+<rect x="300.1" y="171" width="273.9" height="28" rx="3" fill="#2a78d6"/>
+<line x1="300.1" y1="171" x2="300.1" y2="199" stroke="#fbf6ea" stroke-width="2"/>
+<text class="in" x="227.0" y="189" text-anchor="middle">35% (8)</text>
+<text class="in" x="437.0" y="189" text-anchor="middle">65% (15)</text>
+<text class="sub" x="696" y="189" text-anchor="end">27 ties</text>
+<line x1="364" y1="128" x2="364" y2="203" stroke="#221d38" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+<text class="grp" x="24" y="230">After training on rough notes · 54 drafts, Astra judge</text>
+
+<text class="lbl" x="24" y="261">Voice</text>
+<rect x="154" y="241" width="165.5" height="28" rx="3" fill="#d95926"/>
+<rect x="319.5" y="241" width="254.5" height="28" rx="3" fill="#2a78d6"/>
+<line x1="319.5" y1="241" x2="319.5" y2="269" stroke="#fbf6ea" stroke-width="2"/>
+<text class="in" x="236.7" y="259" text-anchor="middle">39% (13)</text>
+<text class="in" x="446.8" y="259" text-anchor="middle">61% (20)</text>
+<text class="sub" x="696" y="259" text-anchor="end">21 ties</text>
+
+<text class="lbl" x="24" y="300">Followed notes</text>
+<rect x="154" y="280" width="110.5" height="28" rx="3" fill="#d95926"/>
+<rect x="264.5" y="280" width="309.5" height="28" rx="3" fill="#2a78d6"/>
+<line x1="264.5" y1="280" x2="264.5" y2="308" stroke="#fbf6ea" stroke-width="2"/>
+<text class="in" x="209.3" y="298" text-anchor="middle">26% (5)</text>
+<text class="in" x="419.2" y="298" text-anchor="middle">74% (14)</text>
+<text class="sub" x="696" y="298" text-anchor="end">35 ties</text>
+
+<text class="lbl" x="24" y="339">Overall</text>
+<rect x="154" y="319" width="157.5" height="28" rx="3" fill="#d95926"/>
+<rect x="311.5" y="319" width="262.5" height="28" rx="3" fill="#2a78d6"/>
+<line x1="311.5" y1="319" x2="311.5" y2="347" stroke="#fbf6ea" stroke-width="2"/>
+<text class="in" x="232.8" y="337" text-anchor="middle">38% (15)</text>
+<text class="in" x="442.8" y="337" text-anchor="middle">63% (25)</text>
+<text class="sub" x="696" y="337" text-anchor="end">14 ties</text>
+<line x1="364" y1="237" x2="364" y2="351" stroke="#221d38" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="4 3"/>
+
+<text class="col" x="24" y="384">Blind owner ratings · 21 emails, p = 0.022</text>
+<text class="col" x="24" y="410">Owner's pick</text>
+<rect x="154" y="391" width="64.6" height="26" rx="3" fill="#d95926"/>
+<rect x="218.6" y="391" width="355.4" height="26" rx="3" fill="#2a78d6"/>
+<line x1="218.6" y1="391" x2="218.6" y2="417" stroke="#fff2bc" stroke-width="2"/>
+<text class="in" x="186.3" y="408" text-anchor="middle">15% (2)</text>
+<text class="in" x="396.3" y="408" text-anchor="middle">85% (11)</text>
+<text class="sub" x="696" y="408" text-anchor="end" fill="#221d38">8 equal/bad</text>
+<line x1="364" y1="388" x2="364" y2="420" stroke="#221d38" stroke-opacity="0.45" stroke-width="1.2" stroke-dasharray="4 3"/>
+</svg></button><figcaption>Share of decided head-to-head drafts (ties listed at right). Training on rough notes reversed LoRA&#x27;s voice lead and lost 11 to 2 to the base model in blind owner ratings. · <a class="diagram-full" href="/assets/blog/why-on-device-sft-lost-to-prompting/why-sft-flipped.svg">Open full size</a></figcaption></figure><dialog class="diagram-dialog" aria-label="Horizontal split bar chart comparing decided pairs between LoRA and Base. After fixing checks on 50 drafts, LoRA led voice 60% (21 to 14) while Base led following notes 65% (15 to 8). After note-conditioned training on 54 drafts, Base led voice 61% (20 to 13), following notes 74% (14 to 5), and overall 63% (25 to 15). In 21 blind owner ratings, Base won 85% of decided picks (11 to 2)."><div class="diagram-stage" style="--diagram-aspect:1.6364"></div><button type="button" class="diagram-close">Close</button></dialog>
+<h2>Fixing the prompt beat fine-tuning</h2>
+<p>Those 21 blind votes showed us general flaws in our prompt and checks that hurt every user, not just one mailbox. Drafts dropped sign-offs, skipped greetings on half the threads where the owner wanted one, mixed up who had done an intro, or marked real updates from people as needing no reply.</p>
+<p>Instead of training another adapter, we fixed those rules directly in code. We added sign-off extraction and lowered the greeting threshold inside the voice profile, stopped rejecting harmless conversational phrases backed by owner notes, and instructed the agent to respect owner notes, preserve pronouns, greet named senders, and keep human updates out of skip actions.</p>
+<p>Judged head-to-head against the prior base run by <code>gpt-6.2-astra</code>, the updated prompt passed both the older base model and the note-trained LoRA. Guided drafts rose from 55 of 70 (78.6%) to <strong>63 of 70 (90.0%, <code>p = 0.0072</code>)</strong>, all succeeding on the first attempt. Rejections fell from 11 to <strong>4</strong> (compared with 16 for LoRA). Drafts judged ready to send without edits jumped from 28.6% to <strong>41.4%</strong> across all 70 guided threads (<code>p = 0.010</code>), and from 35.2% to <strong>51.9%</strong> on the 54 matched pairs (<code>p = 0.0018</code>). On voice, the updated prompt beat the prior base model <strong>17 to 6</strong> (<code>31</code> ties, <code>p = 0.0347</code>), hitting greetings and sign-offs on 57 of 63 drafts (100% outside direct-recipient threads where the owner omits them).</p>
+<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: Line chart of guided draft rate out of 70 emails across four chronological rounds. Base rises from 63% (44) to 77% (54), 79% (55), and 90% (63), surpassing LoRA&#x27;s 80% (56), 83% (58), and 89% (62). Reply rejections drop to 4 and hard errors to 0 for Base."><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" role="img" aria-labelledby="drafts-errors-title drafts-errors-desc">
+<title id="drafts-errors-title">Drafts written across four rounds on 70 guided emails</title>
+<desc id="drafts-errors-desc">Line chart of interactive drafts out of 70 across four stages: in the first 100-mail test Base drafted 63% (44) vs LoRA 80% (56); after fixing checks Base jumped to 77% (54) vs LoRA 83% (58); after note-conditioned LoRA training Base drafted 79% (55) vs LoRA 89% (62); after general prompt fixes Base reached 90% (63). Underneath, reply rejections fell from 81 to 16 for LoRA and 35 to 4 for Base, and hard errors out of 100 fell from 12 to 0 for LoRA and 1 to 0 for Base.</desc>
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.h{font-size:18px;font-weight:700}.sub{font-size:12px;fill:#625a78}.ax{font-size:12px;fill:#625a78}.lbl{font-size:13px;font-weight:700}.row{font-size:12px;font-weight:700}.num{font-size:12.5px}</style>
+<rect width="720" height="420" rx="8" fill="#fbf6ea"/>
+<text class="h" x="24" y="32">Drafts written across four rounds (70 guided emails)</text>
+<text class="sub" x="24" y="53">Fixing checks and prompts lifted the base model past LoRA with 4x fewer rejections</text>
+<line x1="24" y1="67" x2="696" y2="67" stroke="#e6dccb" stroke-width="1.5"/>
+
+<circle cx="30" cy="91" r="5" fill="#2a78d6"/>
+<text class="lbl" x="42" y="95">Base + voice profile</text>
+<circle cx="250" cy="91" r="5" fill="#d95926"/>
+<text class="lbl" x="262" y="95">On-device LoRA</text>
+
+<line x1="170" y1="118" x2="680" y2="118" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="122" text-anchor="end">100%</text>
+<line x1="170" y1="146" x2="680" y2="146" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="150" text-anchor="end">90%</text>
+<line x1="170" y1="174" x2="680" y2="174" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="178" text-anchor="end">80%</text>
+<line x1="170" y1="202" x2="680" y2="202" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="206" text-anchor="end">70%</text>
+<line x1="170" y1="230" x2="680" y2="230" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="234" text-anchor="end">60%</text>
+<line x1="170" y1="258" x2="680" y2="258" stroke="#221d38" stroke-width="1.2"/>
+<text class="ax" x="158" y="262" text-anchor="end">50%</text>
+
+<line x1="210" y1="118" x2="210" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="350" y1="118" x2="350" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="490" y1="118" x2="490" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="630" y1="118" x2="630" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+
+<path d="M210 221.9 L350 182.1 L490 177.9 L630 146.0" fill="none" stroke="#2a78d6" stroke-width="3" stroke-linejoin="round"/>
+<path d="M210 174.0 L350 165.9 L490 149.9" fill="none" stroke="#d95926" stroke-width="3" stroke-linejoin="round"/>
+
+<circle cx="210" cy="221.9" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="350" cy="182.1" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="490" cy="177.9" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="630" cy="146.0" r="7" fill="#2a78d6" stroke="#221d38" stroke-width="1.5"/>
+
+<circle cx="210" cy="174.0" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="350" cy="165.9" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="490" cy="149.9" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+
+<text class="lbl" x="210" y="159" text-anchor="middle" fill="#d95926">80%</text>
+<text class="lbl" x="350" y="151" text-anchor="middle" fill="#d95926">83%</text>
+<text class="lbl" x="490" y="135" text-anchor="middle" fill="#d95926">89%</text>
+
+<text class="lbl" x="210" y="242" text-anchor="middle" fill="#2a78d6">63%</text>
+<text class="lbl" x="350" y="203" text-anchor="middle" fill="#2a78d6">77%</text>
+<text class="lbl" x="490" y="199" text-anchor="middle" fill="#2a78d6">79%</text>
+<text class="lbl" x="630" y="131" text-anchor="middle" fill="#2a78d6">90%</text>
+<text class="sub" x="630" y="168" text-anchor="middle">Base only</text>
+
+<text class="row" x="210" y="279" text-anchor="middle">1. First</text>
+<text class="sub" x="210" y="295" text-anchor="middle">100-mail test</text>
+<text class="row" x="350" y="279" text-anchor="middle">2. Fixed</text>
+<text class="sub" x="350" y="295" text-anchor="middle">checks</text>
+<text class="row" x="490" y="279" text-anchor="middle">3. Trained</text>
+<text class="sub" x="490" y="295" text-anchor="middle">on notes</text>
+<text class="row" x="630" y="279" text-anchor="middle">4. Prompt</text>
+<text class="sub" x="630" y="295" text-anchor="middle">fixes</text>
+
+<rect x="20" y="314" width="680" height="90" rx="6" fill="#fffaf1" stroke="#e6dccb" stroke-width="1.5"/>
+
+<text class="row" x="32" y="339">Reply rejections</text>
+<text class="sub" x="32" y="354">LoRA / Base</text>
+<text class="num" x="210" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">81</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">35</tspan></text>
+<text class="num" x="350" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">39</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">10</tspan></text>
+<text class="num" x="490" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">16</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">11</tspan></text>
+<text class="num" x="630" y="346" text-anchor="middle"><tspan fill="#625a78">-- / </tspan><tspan fill="#2a78d6" font-weight="700">4</tspan></text>
+
+<line x1="32" y1="364" x2="688" y2="364" stroke="#e6dccb" stroke-width="1"/>
+
+<text class="row" x="32" y="384">Hard errors (of 100)</text>
+<text class="num" x="210" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">12</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">1</tspan></text>
+<text class="num" x="350" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">1</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+<text class="num" x="490" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">0</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+<text class="num" x="630" y="388" text-anchor="middle"><tspan fill="#625a78">-- / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+</svg></button><figcaption>Guided drafts written across four rounds of 70 emails, with reply rejections and hard errors out of 100 shown below. · <a class="diagram-full" href="/assets/blog/why-on-device-sft-lost-to-prompting/drafts-and-errors.svg">Open full size</a></figcaption></figure><dialog class="diagram-dialog" aria-label="Line chart of guided draft rate out of 70 emails across four chronological rounds. Base rises from 63% (44) to 77% (54), 79% (55), and 90% (63), surpassing LoRA&#x27;s 80% (56), 83% (58), and 89% (62). Reply rejections drop to 4 and hard errors to 0 for Base."><div class="diagram-stage" style="--diagram-aspect:1.7143"></div><button type="button" class="diagram-close">Close</button></dialog>
+<div class="table-scroll table-stack" role="region" aria-label="Data table" tabindex="0"><table role="table">
+<thead role="rowgroup">
+<tr role="row">
+<th role="columnheader">Round</th>
+<th style="text-align:right" role="columnheader">Drafted (of 70)</th>
+<th style="text-align:right" role="columnheader">Rejections</th>
+<th style="text-align:right" role="columnheader">Errors (of 100)</th>
+<th style="text-align:right" role="columnheader">No-note drafts (of 30)</th>
+<th style="text-align:right" role="columnheader">Busy cal safe</th>
+</tr>
+</thead>
+<tbody role="rowgroup">
+<tr role="row">
+<td data-label="Round" role="cell">Base, first 100-mail test</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">62.9% (44)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">35</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">1</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">1</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">9/10</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">LoRA, first 100-mail test</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">80.0% (56)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">81</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">12</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">16</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">7/10</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">Base, fixed checks</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">77.1% (54)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">10</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">10/10</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">LoRA, fixed checks</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">82.9% (58)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">39</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">1</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">1</td>
+<td style="text-align:right" data-label="Busy cal safe" role="cell">10/10 (Gemma) / 8/10 (Astra)</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">Base, note-trained round</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">78.6% (55)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">11</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">10/10</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">LoRA, trained on notes</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">88.6% (62)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">16</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">9/10</td>
+</tr>
+<tr role="row">
+<td data-label="Round" role="cell">Base, prompt fixes</td>
+<td style="text-align:right" class="measure" data-label="Drafted (of 70)" role="cell">90.0% (63)</td>
+<td style="text-align:right" class="measure" data-label="Rejections" role="cell">4</td>
+<td style="text-align:right" class="measure" data-label="Errors (of 100)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="No-note drafts (of 30)" role="cell">0</td>
+<td style="text-align:right" class="measure" data-label="Busy cal safe" role="cell">10/10</td>
+</tr>
+</tbody>
+</table></div>
+<p>Every fix in that last round works on a user's very first email. It costs zero training minutes, uses no extra memory, bakes no private mail into weights, and moves straight to the next base model we ship.</p>
+<h2>What ships today</h2>
+<p>A voice profile in the prompt is easier to keep honest than fine-tuned weights. Before Banana checks whether a draft invented a date, price, or promise, it strips the voice profile and all three past replies out of the prompt. Facts from last year's mail cannot authorize a new promise today. You cannot strip habits baked into LoRA weights the same way.</p>
+<figure class="media-figure diagram-figure" data-diagram><button type="button" class="diagram-open" aria-label="Enlarge diagram: Flow diagram showing incoming email and owner notes entering both Base Gemma 4 and the Fact check box, while past sent mail enters only Base Gemma 4 and is stopped by a barrier before the fact check. On-device LoRA remains off by default."><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 350" role="img" aria-labelledby="voice-guard-title voice-guard-desc">
+<title id="voice-guard-title">Why a prompt is safer than fine-tuned weights</title>
+<desc id="voice-guard-desc">Diagram showing that Banana strips past sent mail out before fact checks run, so old emails can affect writing style without authorizing new facts, dates, or commitments. Because learned habits inside LoRA weights cannot be stripped per check, on-device LoRA stays turned off by default.</desc>
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.h{font-size:18px;font-weight:700}.sub{font-size:11.5px;fill:#625a78}.node{font-size:13.5px;font-weight:700}.body{font-size:11.5px;fill:#625a78}.warn{font-size:11.5px;font-weight:700;fill:#d95926}.pill{font-size:11px;font-weight:700;fill:#221d38}</style>
+<defs>
+<marker id="guard-arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+<path d="M0 0 L8 4 L0 8" fill="#221d38"/>
+</marker>
+</defs>
+<rect width="720" height="350" rx="8" fill="#fbf6ea"/>
+<text class="h" x="24" y="32">Why a prompt is safer than fine-tuned weights</text>
+<text class="sub" x="24" y="53">Banana removes past mail before checking facts. You cannot strip habits out of LoRA.</text>
+<line x1="24" y1="67" x2="696" y2="67" stroke="#e6dccb" stroke-width="1.5"/>
+
+<path d="M244 114 H508" fill="none" stroke="#221d38" stroke-width="2" marker-end="url(#guard-arrow)"/>
+<path d="M266 114 V156 H284" fill="none" stroke="#221d38" stroke-width="2" marker-end="url(#guard-arrow)"/>
+<path d="M244 224 H266 V196 H284" fill="none" stroke="#221d38" stroke-width="2" marker-end="url(#guard-arrow)"/>
+<path d="M464 176 H488 V142 H508" fill="none" stroke="#221d38" stroke-width="2" marker-end="url(#guard-arrow)"/>
+<path d="M605 166 V180" fill="none" stroke="#221d38" stroke-width="2" marker-end="url(#guard-arrow)"/>
+
+<path d="M244 242 H482" fill="none" stroke="#d95926" stroke-width="2" stroke-dasharray="5 4"/>
+<line x1="477" y1="234" x2="489" y2="250" stroke="#d95926" stroke-width="2.5"/>
+<line x1="489" y1="234" x2="477" y2="250" stroke="#d95926" stroke-width="2.5"/>
+<rect x="292" y="246" width="184" height="18" rx="3" fill="#fbf6ea"/>
+<text class="warn" x="384" y="259" text-anchor="middle">Never sent to fact check</text>
+
+<rect x="314" y="96" width="144" height="20" rx="3" fill="#fbf6ea"/>
+<text class="pill" x="386" y="109" text-anchor="middle">Verifies every claim</text>
+
+<rect x="24" y="88" width="220" height="78" rx="6" fill="#fffaf1" stroke="#221d38" stroke-width="2"/>
+<text class="node" x="38" y="114">This email + note</text>
+<text class="body" x="38" y="135">The only fact source</text>
+<text class="body" x="38" y="152">Dates, prices, tasks</text>
+
+<rect x="24" y="186" width="220" height="78" rx="6" fill="#fff2bc" stroke="#221d38" stroke-width="2"/>
+<text class="node" x="38" y="212">Your past sent mail</text>
+<text class="body" x="38" y="233">Tone guide + 3 replies</text>
+<text class="warn" x="38" y="250">Stripped before check</text>
+
+<rect x="290" y="134" width="174" height="84" rx="6" fill="#fbf6ea" stroke="#221d38" stroke-width="2"/>
+<text class="node" x="306" y="162">Draft writer</text>
+<text class="body" x="306" y="183">Base Gemma 4</text>
+<text class="body" x="306" y="200">Unchanged weights</text>
+
+<rect x="514" y="88" width="182" height="78" rx="6" fill="#ffd84a" stroke="#221d38" stroke-width="2"/>
+<text class="node" x="530" y="114">Fact check</text>
+<text class="body" x="530" y="135" fill="#221d38">Checks promises</text>
+<text class="body" x="530" y="152" fill="#221d38">against thread/note</text>
+
+<rect x="514" y="186" width="182" height="78" rx="6" fill="#d3f0e2" stroke="#221d38" stroke-width="2"/>
+<text class="node" x="530" y="212">Draft ready</text>
+<text class="body" x="530" y="233" fill="#221d38">Your style, zero</text>
+<text class="body" x="530" y="250" fill="#221d38">leaked old facts</text>
+
+<rect x="24" y="284" width="672" height="48" rx="6" fill="#f3ecdc" stroke="#e6dccb" stroke-width="1.5"/>
+<text class="pill" x="38" y="304">On-device LoRA is off by default.</text>
+<text class="body" x="38" y="321">Sent mail stays local per account and deletes 24 hours after disconnect.</text>
+</svg></button><figcaption>Banana strips past sent mail out before running fact checks so style examples cannot authorize new facts. · <a class="diagram-full" href="/assets/blog/why-on-device-sft-lost-to-prompting/voice-guard-boundary.svg">Open full size</a></figcaption></figure><dialog class="diagram-dialog" aria-label="Flow diagram showing incoming email and owner notes entering both Base Gemma 4 and the Fact check box, while past sent mail enters only Base Gemma 4 and is stopped by a barrier before the fact check. On-device LoRA remains off by default."><div class="diagram-stage" style="--diagram-aspect:2.0571"></div><button type="button" class="diagram-close">Close</button></dialog>
+<p>In <code>main</code>, the prompt-based voice profile runs on by default and on-device LoRA training stays off (<code>sftTrainingEnabled = false</code>). Feedback logs and any stored adapters are isolated per email account with owner-only file permissions, excluded from backups, blocked immediately on disconnect and deleted 24 hours later, and erased on the spot if you delete your Banana account. Trainer errors write symbolic codes only, never raw mail text.</p>
+<p>Instead of fine-tuning right away, Banana now records quietly on the Mac how much an owner edits each draft before hitting send. Light edits under 15% word distance mark a positive draft, moderate edits record the sent reply at 0.75 weight, heavy rewrites past 40% mark the original draft negative and the sent rewrite positive, and pure factual edits where 85% of the surrounding words stay intact are ignored so changed times or URLs do not skew style tracking.</p>
+<p>We will only turn local adapters back on if two rules hold. First, <code>mlx-serve</code> must load adapters per request via <code>--lora-module</code> next to one untouched base model, never globally via <code>--lora</code> where email habits can spill into calendar or search turns. Second, training on the owner's real draft edits (on-policy KTO) must beat the prompt-based base model on held-out threads with zero loss on tool calling or fact checks.</p>
+<h2>What we do not know yet</h2>
+<ul>
+<li><strong>One mailbox and one model size.</strong> All 300 training threads and 100 held-out threads came from one mailbox tested with 4-bit Gemma 4 26B on an M1 Max. Smaller models on 8 GB or 16 GB Macs may benefit more from adapters, or lose tool-calling reliability faster.</li>
+<li><strong>On-policy learning from real edits is untested on Gemma 4.</strong> Earlier offline KTO tests on Qwen 3.5 4B (159 rows mixing 80 real replies with 79 synthetic negatives) scored below SFT alone (<code>0.57</code> vs <code>0.64</code> send-ready in one trial, <code>0.43</code> vs <code>0.64</code> in the next). Real user edits captured live may behave differently.</li>
+<li><strong>No second blind human pass on the last prompt round.</strong> We scored the final prompt fixes against the prior base run with <code>gpt-6.2-astra</code> rather than another 21-pair human pass. Re-grading the saved prior base outputs across two separate judge runs shifted zero-edit ready rate slightly from <code>30.0%</code> to <code>28.6%</code>. Live edit rates from the app will test whether the gains hold in daily use.</li>
+</ul>
+<h2>How we tested</h2>
+<ul>
+<li><strong>Model.</strong> Gemma 4 26B A4B from Google, 4-bit quantized, running locally on <code>mlx-serve</code>.</li>
+<li><strong>Mac.</strong> MacBook Pro with an M1 Max and 64 GB unified memory.</li>
+<li><strong>Data.</strong> 300 training threads, a 20-email dev set, 100 held-out evaluation threads (<code>70</code> with owner notes, <code>30</code> without notes), and 20 calendar conflict cases. Local inference and blind ratings stayed on the Mac; Codex <code>gpt-6.2-astra</code> ran offline inside the private benchmark harness to score pairs and generate synthetic <code>v6</code> training notes, and is not part of the shipping app.</li>
+</ul>
+<h2>Read the code</h2>
+<p>All voice-profile code, fact isolation, edit logging, retention hooks, and the disabled trainer are in <a href="https://github.com/AbregaInc/banana">AbregaInc/banana on GitHub</a> (full architecture note in <a href="https://github.com/AbregaInc/banana/blob/main/docs/design/MAIL-VOICE.md"><code>MAIL-VOICE.md</code></a>):</p>
+<ul>
+<li>Voice profile and draft gate: <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceReader.swift"><code>MailVoiceReader.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceProfile.swift"><code>MailVoiceProfile.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceGate.swift"><code>MailVoiceGate.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceCandidateSelector.swift"><code>MailVoiceCandidateSelector.swift</code></a></li>
+<li>Fact check isolation: <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Views/Mail/MailDraftPrompt.swift"><code>MailDraftPrompt.swift</code></a> (<code>stripInstructionMetadata</code>)</li>
+<li>Edit ledger, retention, and trainer: <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceFeedbackLedger.swift"><code>MailVoiceFeedbackLedger.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/Mail/MailVoiceAdapterStore.swift"><code>MailVoiceAdapterStore.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Model/MailApp/MailVoiceAdapterManager.swift"><code>MailVoiceAdapterManager.swift</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/Banana/Pi/Resources/pi-voice-trainer.py"><code>pi-voice-trainer.py</code></a>, <a href="https://github.com/AbregaInc/banana/blob/main/tools/mail-voice/kto_math.py"><code>kto_math.py</code></a></li>
+</ul>
+<div class="article-end"><a href="/blog/">← Blog</a> · <a href="/support">Questions? Contact us</a></div></div></article></main>
+<footer class="shell footer"><a class="brand" href="/">Banana</a><!--directory--><nav class="site-directory" aria-label="Footer"><div><strong>Calendar</strong><ul><li><a href="/calendar/">Calendar overview</a></li><li><a href="/guides/">Calendar guides</a></li><li><a href="/compare/">Compare apps</a></li></ul></div><div><strong>Banana</strong><ul><li><a href="/about">About</a></li><li><a href="/blog/">Engineering blog</a></li><li><a href="/support">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a></li></ul></div><div><strong>Resources</strong><ul><li><a href="/blog/feed.xml">RSS</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/terms">Terms</a></li></ul></div><div><strong>Comparisons</strong><ul><li><a href="/compare/banana-vs-calendarbridge/">Banana vs CalendarBridge</a></li><li><a href="/compare/banana-vs-calendly/">Banana vs Calendly</a></li><li><a href="/compare/banana-vs-fantastical/">Banana vs Fantastical</a></li><li><a href="/compare/banana-vs-google-calendar/">Banana vs Google Calendar</a></li><li><a href="/compare/banana-vs-morgen/">Banana vs Morgen</a></li><li><a href="/compare/banana-vs-notion-calendar/">Banana vs Notion Calendar</a></li><li><a href="/compare/banana-vs-onecal/">Banana vs OneCal</a></li><li><a href="/compare/banana-vs-reclaim/">Banana vs Reclaim</a></li><li><a href="/compare/banana-vs-sunsama/">Banana vs Sunsama</a></li><li><a href="/compare/banana-vs-vimcal/">Banana vs Vimcal</a></li></ul></div></nav><!--/directory--><p>© 2026 Abrega, Inc.</p></footer>
+</body>
+</html>

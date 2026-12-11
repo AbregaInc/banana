@@ -61,6 +61,9 @@
 /compare/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/>; rel="canonical"
+/blog/why-on-device-sft-lost-to-prompting/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/>; rel="canonical"
 /blog/fourteen-seconds-to-open-mail/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/blog/fourteen-seconds-to-open-mail/>; rel="canonical"

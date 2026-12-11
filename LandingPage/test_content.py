@@ -1,8 +1,11 @@
 """Publishing failures must never silently become public pages."""
 from datetime import date
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
+import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 from build_content import build, read_post, MD
 
 TODAY = date(2026, 10, 27)
@@ -121,6 +124,38 @@ class PublishingTests(unittest.TestCase):
             build(root/'site',content,TODAY)
             text=(root/'site/blog/post/index.html').read_text()
             self.assertNotIn('</script><b>',text);self.assertIn('&lt;b&gt;Title',text);self.assertIn('\\u003c',text)
+
+    def test_every_published_post_diagram_is_valid_accessible_svg(self):
+        posts_dir = REPO / 'LandingPage/content/posts'
+        site_dir = REPO / 'LandingPage/site'
+        checked = 0
+        for post in sorted(posts_dir.glob('*.md')):
+            parts = post.read_text().split('+++', 2)
+            meta = tomllib.loads(parts[1])
+            if meta.get('draft'):
+                continue
+            for block in re.findall(r'```diagram\n(.*?)```', parts[2], re.S):
+                fields = dict(line.partition(':')[::2] for line in block.strip().splitlines() if ':' in line)
+                src = fields['src'].strip()
+                svg_path = site_dir / src.lstrip('/')
+                self.assertTrue(svg_path.is_file(), f'Missing diagram SVG: {src}')
+                root = ET.parse(svg_path).getroot()
+                self.assertEqual(root.tag, '{http://www.w3.org/2000/svg}svg')
+                box = [float(v) for v in root.attrib['viewBox'].split()]
+                self.assertEqual(len(box), 4)
+                self.assertGreater(box[2], 0)
+                self.assertGreater(box[3], 0)
+                has_aria_label = bool((root.attrib.get('aria-label') or '').strip())
+                title_el = root.find('{http://www.w3.org/2000/svg}title')
+                desc_el = root.find('{http://www.w3.org/2000/svg}desc')
+                has_title_desc = bool(
+                    (root.attrib.get('aria-labelledby') or '').strip()
+                    and title_el is not None and (title_el.text or '').strip()
+                    and desc_el is not None and (desc_el.text or '').strip()
+                )
+                self.assertTrue(has_aria_label or has_title_desc, f'Diagram missing accessible label: {src}')
+                checked += 1
+        self.assertGreaterEqual(checked, 4)
 
 
 class StoreSwitchTests(unittest.TestCase):

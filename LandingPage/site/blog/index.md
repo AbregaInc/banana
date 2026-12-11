@@ -6,6 +6,15 @@ Engineering notes on the calendar, the app, and the tests behind them. What we b
 
 [Follow along with RSS →](https://bananatheapp.com/blog/feed.xml)
 
+December 11, 2026\
+Engineering
+
+## [Why on-device LoRA fine-tuning lost to a prompt](https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/index.md)
+
+We trained an on-device LoRA adapter on 300 sent emails to match an owner's writing voice. In 21 blind ratings, the base model with a voice profile in the prompt won 11 to 2.
+
+[Read the post](https://bananatheapp.com/blog/why-on-device-sft-lost-to-prompting/index.md)
+
 December 9, 2026\
 Engineering
 
