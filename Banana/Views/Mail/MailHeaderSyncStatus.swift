@@ -38,12 +38,12 @@ struct MailHeaderSyncStatus: View {
             }
             .onDisappear { observation?.cancel(); observation = nil }
             .onReceive(NetworkMonitor.shared.$isOnline.removeDuplicates()) { online in
-                if source is MailLiveSource { update(accounts: source.accounts, isOnline: online) }
+                if source.liveMailSource != nil { update(accounts: source.accounts, isOnline: online) }
             }
     }
 
     private var isOnline: Bool {
-        source is MailLiveSource ? NetworkMonitor.shared.isOnline : source.status.value.isOnline
+        source.liveMailSource != nil ? NetworkMonitor.shared.isOnline : source.status.value.isOnline
     }
 
     private func update(accounts: [MailAccount], isOnline: Bool) {

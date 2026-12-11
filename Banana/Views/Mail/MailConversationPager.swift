@@ -85,8 +85,12 @@ struct MailConversationPager: View {
     private static func pages(around reader: MailReaderModel, in session: MailSession) -> [MailReaderModel] {
         var pages = [reader]
         let model = session.model
-        if let newer = model.neighbourID(of: reader.id, .newer) { pages.insert(session.reader(for: newer), at: 0) }
-        if let older = model.neighbourID(of: reader.id, .older) { pages.append(session.reader(for: older)) }
+        if let newer = model.neighbourID(of: reader.id, .newer), !newer.isWhatsApp {
+            pages.insert(session.reader(for: newer), at: 0)
+        }
+        if let older = model.neighbourID(of: reader.id, .older), !older.isWhatsApp {
+            pages.append(session.reader(for: older))
+        }
         return pages
     }
 }

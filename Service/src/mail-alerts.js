@@ -1,5 +1,6 @@
 import addressparser from "nodemailer/lib/addressparser/index.js";
 import { MUTED } from "./mail-snooze.js";
+import { effectiveMessageDate } from "./mail-date.js";
 
 export const MAIL_ALERT_CATEGORY = "MAIL_INCOMING";
 export const MAIL_ALERT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
@@ -64,8 +65,8 @@ export function isAlertableNewMail(message, { ownEmail, now, isNewMail, backgrou
   if (!labels.includes("INBOX") || !labels.includes("UNREAD")) return false;
   if (labels.some((label) => SUPPRESSED_LABELS.has(label))) return false;
 
-  const received = Number(message.internalDate);
-  if (!Number.isFinite(received) || received < now - MAIL_ALERT_MAX_AGE_MS) return false;
+  const received = effectiveMessageDate(message, { now });
+  if (received === null || !Number.isFinite(received) || received < now - MAIL_ALERT_MAX_AGE_MS) return false;
 
   const from = parseFromHeader(headerValue(message, "From"));
   if (from && ownEmail && from.address === ownEmail.toLowerCase()) return false;

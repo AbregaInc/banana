@@ -101,6 +101,8 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var retiredRows: [MailConversationID: UInt64] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var shownViewKey: String?
+    private var displayDay: Date?
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
 
@@ -137,7 +139,8 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             [unowned self] cell, _, id in
             cell.fixedHeight = self.rowHeight
             guard let display = self.displays[id] else { return }
-            let view = MailRowView(id: id, display: display, style: self.style, height: self.rowHeight,
+            let view = MailRowView(id: id, display: display,
+                                   style: self.style, height: self.rowHeight,
                                    mark: self.session.marks.mark(for: id))
             cell.contentConfiguration = UIHostingConfiguration { view.equatable() }.margins(.all, 0)
             cell.backgroundConfiguration = .clear()
@@ -158,7 +161,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             view.dequeueConfiguredReusableSupplementary(using: status, for: path)
         }
 
+        updateAccessibilityCount(session.feed.shown)
         shownWindow = session.feed.shown.windowBefore
+        shownViewKey = session.feed.shown.viewKey
         apply(session.feed.shown.rows, animated: false)
         session.feed.$shown.dropFirst().sink { [weak self] shown in
             self?.show(shown)
@@ -175,6 +180,16 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
         NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged),
                                                name: UIContentSizeCategory.didChangeNotification, object: nil)
+        NotificationCenter.default.publisher(for: UIApplication.significantTimeChangeNotification)
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshDatesIfNeeded() }
+            }.store(in: &subscriptions)
+    }
+
+    private func refreshDatesIfNeeded() {
+        let day = Calendar.current.startOfDay(for: session.displayNow)
+        guard displayDay != nil, displayDay != day else { return }
+        apply(session.feed.shown.rows, animated: false)
     }
 
     @objc private func textSizeChanged() {
@@ -182,7 +197,22 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         redrawRows()
     }
 
+    private func updateAccessibilityCount(_ shown: MailListShown) {
+        let total = shown.total
+        collectionView.accessibilityValue = shown.hasDelivered
+            ? MailToastText.number(total.value) + (total.isAtLeast ? "+" : "")
+            : nil
+    }
+
     private func show(_ shown: MailListShown) {
+        updateAccessibilityCount(shown)
+        if shown.viewKey != shownViewKey {
+            shownViewKey = shown.viewKey
+            shownWindow = shown.windowBefore
+            apply(shown.rows, animated: false)
+            scrollToTop()
+            return
+        }
         guard shown.windowBefore != shownWindow else { return apply(shown.rows, animated: true) }
         shownWindow = shown.windowBefore
         let anchor = firstRowOnScreen()
@@ -208,7 +238,11 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     }
 
     private func apply(_ shown: [MailRow], animated: Bool) {
-        lazy var dates = MailDateText.Rows(now: self.session.now)
+        let now = session.displayNow
+        let day = Calendar.current.startOfDay(for: now)
+        let dayChanged = displayDay != nil && displayDay != day
+        displayDay = day
+        lazy var dates = MailDateText.Rows(now: now)
         snapshotGeneration &+= 1
         let generation = snapshotGeneration
         var seen = Set<MailConversationID>()
@@ -217,10 +251,17 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         for row in shown where seen.insert(row.id).inserted {
             retiredRows.removeValue(forKey: row.id)
             newOrder.append(row.id)
-            if rows[row.id] != row {
-                if rows[row.id] != nil { changed.append(row.id) }
+            let existing = rows[row.id]
+            if existing != row {
+                if existing != nil { changed.append(row.id) }
                 rows[row.id] = row
                 displays[row.id] = MailRowDisplay(row, dates: dates)
+            } else if dayChanged {
+                let updated = MailRowDisplay(row, dates: dates)
+                if displays[row.id] != updated {
+                    displays[row.id] = updated
+                    changed.append(row.id)
+                }
             }
         }
         let retiring = order.filter { !seen.contains($0) }
@@ -339,19 +380,55 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
-            let inSpam = session.scope.place == .mailbox(.spam)
-            let spam: MailAction = inSpam ? .notSpam : .spam
-            let entries: [(String, String, MailAction)] = [
-                ("Archive", "archivebox", .done),
-                (inSpam ? "Not spam" : "Mark as spam", "exclamationmark.shield", spam),
-                ("Move to Trash", "trash", .trash)]
-            return UIMenu(children: entries.map { title, icon, action in
-                UIAction(title: title, image: UIImage(systemName: icon),
-                         attributes: self.session.canPerform(action, on: id) ? [] : [.disabled]) { [weak self] _ in
+            let unread = self.rows[id]?.isUnread ?? false
+            var children: [UIMenuElement] = [
+                UIAction(title: "Archive", image: UIImage(systemName: "archivebox"),
+                         attributes: self.session.canPerform(.done, on: id) ? [] : [.disabled]) { [weak self] _ in
                     self?.session.send(.place(id))
-                    self?.session.act(action, on: id)
+                    self?.session.act(.done, on: id)
+                },
+                UIAction(title: unread ? "Mark as Read" : "Mark as Unread",
+                         image: UIImage(systemName: unread ? "envelope.open" : "envelope.badge"),
+                         attributes: self.session.canPerform(.toggleRead, on: id) ? [] : [.disabled]) { [weak self] _ in
+                    self?.session.send(.place(id))
+                    self?.session.act(.toggleRead, on: id)
                 }
-            })
+            ]
+            if self.session.canPerform(.snooze(until: .distantFuture, ifNoReply: false), on: id),
+               !self.session.scope.isWriting {
+                children.append(UIAction(title: "Snooze", image: UIImage(systemName: "clock")) { [weak self] _ in
+                    self?.session.send(.place(id))
+                    self?.session.askToSnooze(id)
+                })
+            }
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if FeatureAccessStore.shared.whatsAppAvailable,
+               self.session.scope.place == .mailbox(.inbox) || { if case .split = self.session.scope.place { return true }; return false }() {
+                let targetLane = MessagesInboxController.shared.lane(for: id).other
+                children.append(UIAction(
+                    title: "Move to \(targetLane.title)",
+                    image: UIImage(systemName: targetLane == .secondary ? "tray.and.arrow.down" : "tray")
+                ) { _ in
+                    MessagesInboxController.shared.move(id, to: targetLane)
+                })
+            }
+            #endif
+            if !id.isWhatsApp {
+                let inSpam = self.session.scope.place == .mailbox(.spam)
+                let spam: MailAction = inSpam ? .notSpam : .spam
+                let emailEntries: [(String, String, MailAction)] = [
+                    (inSpam ? "Not spam" : "Mark as spam", "exclamationmark.shield", spam),
+                    ("Move to Trash", "trash", .trash)
+                ]
+                children.append(contentsOf: emailEntries.map { title, icon, action in
+                    UIAction(title: title, image: UIImage(systemName: icon),
+                             attributes: self.session.canPerform(action, on: id) ? [] : [.disabled]) { [weak self] _ in
+                        self?.session.send(.place(id))
+                        self?.session.act(action, on: id)
+                    }
+                })
+            }
+            return UIMenu(children: children)
         }
     }
 
@@ -364,22 +441,28 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         }
         reading.image = UIImage(systemName: row.isUnread ? "envelope.open" : "envelope.badge")
         reading.backgroundColor = UIColor(DS.Palette.info)
-        let star = UIContextualAction(style: .normal, title: row.isStarred ? "Unstar" : "Star") {
-            [weak self] _, _, finished in
-            self?.session.act(.toggleStar, on: id)
-            finished(true)
+        var actions: [UIContextualAction] = []
+        if session.canPerform(.snooze(until: .distantFuture, ifNoReply: false), on: id) && !session.scope.isWriting {
+            let snooze = UIContextualAction(style: .normal, title: "Snooze") { [weak self] _, _, finished in
+                self?.session.send(.place(id))
+                self?.session.askToSnooze(id)
+                finished(true)
+            }
+            snooze.image = UIImage(systemName: "clock")
+            snooze.backgroundColor = UIColor(DS.Palette.warning)
+            actions.append(snooze)
         }
-        star.image = UIImage(systemName: row.isStarred ? "star.slash" : "star")
-        star.backgroundColor = UIColor(DS.Palette.accent)
-        let snooze = UIContextualAction(style: .normal, title: "Snooze") { [weak self] _, _, finished in
-            self?.session.send(.place(id))
-            self?.session.askToSnooze(id)
-            finished(true)
+        actions.append(reading)
+        if !id.isWhatsApp {
+            let star = UIContextualAction(style: .normal, title: row.isStarred ? "Unstar" : "Star") {
+                [weak self] _, _, finished in
+                self?.session.act(.toggleStar, on: id)
+                finished(true)
+            }
+            star.image = UIImage(systemName: row.isStarred ? "star.slash" : "star")
+            star.backgroundColor = UIColor(DS.Palette.accent)
+            actions.append(star)
         }
-        snooze.image = UIImage(systemName: "clock")
-        snooze.backgroundColor = UIColor(DS.Palette.warning)
-        let actions = session.canPerform(.snooze(until: .distantFuture, ifNoReply: false), on: id) && !session.scope.isWriting
-            ? [snooze, reading, star] : [reading, star]
         let configuration = UISwipeActionsConfiguration(actions: actions)
         configuration.performsFirstActionWithFullSwipe = false
         return configuration

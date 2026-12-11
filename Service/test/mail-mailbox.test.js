@@ -938,3 +938,185 @@ test("a content fetch that keeps failing goes behind the rest, and after three t
   box.fetchFailed(port, "bad", 12);
   assert.deepEqual(box.fetchNext(port, 3), ["m2", "m3"]);
 });
+
+test("fresh feed polls after 2s, honors wake, and coalesces concurrent fresh feeds", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  t.s.advance(2_000);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  const realRead = t.s.google.mailRead;
+  let heldHistory = 0;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "history" && heldHistory++ === 0) {
+      startedResolve();
+      await gate;
+    }
+    return realRead(token, request);
+  };
+  const before = t.gmail.reads("history");
+  const phoneCall = t.feed(t.phone, { fresh: true });
+  await started;
+  const macCall = t.feed(t.mac, { fresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [phoneRes, macRes] = await Promise.all([phoneCall, macCall]);
+  assert.equal(phoneRes.status, 200);
+  assert.equal(macRes.status, 200);
+  assert.equal(t.gmail.reads("history"), before + 1);
+  const entries = t.latest((await t.all(t.phone, cursor)).entries);
+  assert.deepEqual(entries.get("m1").labels, []);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  await t.s.mailboxes.get("sub-noor").wake();
+  const afterWake = await t.feed(t.phone, { after: entries.get("m1") ? (await t.all(t.phone, cursor)).cursor : cursor, fresh: true });
+  assert.equal(afterWake.status, 200);
+  const afterWakeEntries = t.latest(afterWake.json.entries);
+  assert.deepEqual(afterWakeEntries.get("m2").labels, []);
+});
+
+test("fresh feed waits for an in-flight alarm poll and sees an external archive immediately", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  await t.s.mailboxes.get("sub-noor").wake();
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  const realRead = t.s.google.mailRead;
+  let held = false;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "history" && !held) {
+      held = true;
+      startedResolve();
+      await gate;
+    }
+    return realRead(token, request);
+  };
+  const runTask = t.s.mailboxes.due();
+  await started;
+  const freshTask = t.feed(t.phone, { after: cursor, fresh: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await runTask;
+  const answer = await freshTask;
+  assert.equal(answer.status, 200);
+  const changes = t.latest(answer.json.entries);
+  assert.deepEqual(changes.get("m1").labels, []);
+});
+
+test("external archive delivered via Gmail push wakes Mail devices with a silent push", async () => {
+  const t = await pushed({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  t.s.apns.sends.length = 0;
+  t.s.advance(16_000);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  assert.equal((await t.post(notice(EMAIL))).status, 204);
+  await t.s.mailboxes.due();
+  const mailPushes = t.s.apns.sends.filter((p) => p.collapseId === "mail");
+  assert.equal(mailPushes.length, 2);
+  t.s.advance(5_000);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  assert.equal((await t.post(notice(EMAIL))).status, 204);
+  await t.s.mailboxes.due();
+  assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 2);
+  t.s.advance(11_000);
+  await t.s.mailboxes.due();
+  assert.equal(t.s.apns.sends.filter((p) => p.collapseId === "mail").length, 4);
+});
+
+test("parseRFC5322Date parses delivery timestamps and rejects invalid calendar dates", async () => {
+  const { parseRFC5322Date, effectiveMessageDate } = await import("../src/mail-date.js");
+  assert.equal(parseRFC5322Date("Wed, 9 Dec 2026 10:32:56 -0800 (PST)"), Date.UTC(2026, 11, 9, 18, 32, 56));
+  assert.equal(parseRFC5322Date("Mon, 7 Dec 2026 11:17:05 -0000"), Date.UTC(2026, 11, 7, 11, 17, 5));
+  assert.equal(parseRFC5322Date("9 Dec 26 18:32 GMT"), Date.UTC(2026, 11, 9, 18, 32, 0));
+  assert.equal(parseRFC5322Date("Thu, 09 Jan 2026 09:05:03 -05:00 (EST)"), Date.UTC(2026, 0, 9, 14, 5, 3));
+  assert.equal(parseRFC5322Date("Mon, 30 Feb 2026 12:00:00 +0000"), null);
+  assert.equal(parseRFC5322Date("not a timestamp"), null);
+
+  const mon = Date.UTC(2026, 11, 7, 11, 17, 5);
+  const wed = Date.UTC(2026, 11, 9, 18, 32, 56);
+  const delayed = {
+    internalDate: String(mon),
+    payload: {
+      headers: [
+        { name: "Received", value: "by 2002:a05:7022:1 with SMTP id x; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" },
+        { name: "Received", value: "from relay.example.net; Mon, 7 Dec 2026 03:17:13 -0800 (PST)" },
+        { name: "Date", value: "Mon, 7 Dec 2026 11:17:05 -0000" },
+      ],
+    },
+  };
+  assert.equal(effectiveMessageDate(delayed, { now: wed + 60_000 }), wed);
+  const future = {
+    internalDate: String(mon),
+    payload: { headers: [{ name: "Received", value: "by mx; Thu, 10 Dec 2026 12:00:00 +0000" }] },
+  };
+  assert.equal(effectiveMessageDate(future, { now: wed }), mon);
+  const migrated = {
+    internalDate: String(mon),
+    payload: { headers: [{ name: "Received", value: "by mx; Sun, 6 Dec 2026 12:00:00 +0000" }] },
+  };
+  assert.equal(effectiveMessageDate(migrated, { now: wed }), mon);
+});
+
+test("delayed mail uses topmost Received delivery time and minimal reads never regress it", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { sqlitePort } = await import("../src/adapters/spaces-sqlite.js");
+  const port = sqlitePort(new DatabaseSync(":memory:"));
+  box.migrate(port);
+  const mon = Date.UTC(2026, 11, 7, 11, 17, 5);
+  const wed = Date.UTC(2026, 11, 9, 18, 32, 56);
+
+  box.applyRead(port, {
+    id: "m-delayed",
+    threadId: "t-delayed",
+    historyId: "100",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+    payload: {
+      headers: [
+        { name: "Received", value: "by mx.plan.example with SMTP; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" },
+        { name: "Received", value: "from group.example; Mon, 7 Dec 2026 03:17:12 -0800 (PST)" },
+      ],
+    },
+  }, { floor: 100, now: wed + 1_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries[0].date, wed);
+
+  box.applyRead(port, {
+    id: "m-delayed",
+    threadId: "t-delayed",
+    historyId: "200",
+    internalDate: String(mon),
+    labelIds: ["INBOX"],
+  }, { floor: 200, now: wed + 2_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries[0].date, wed);
+
+  box.applyRead(port, {
+    id: "m-late-full",
+    threadId: "t-late-full",
+    historyId: "300",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+  }, { floor: 300, now: wed + 3_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, mon);
+
+  box.applyRead(port, {
+    id: "m-late-full",
+    threadId: "t-late-full",
+    historyId: "250",
+    internalDate: String(mon),
+    labelIds: ["INBOX", "UNREAD"],
+    payload: {
+      headers: [{ name: "Received", value: "by mx.plan.example; Wed, 9 Dec 2026 10:32:56 -0800 (PST)" }],
+    },
+  }, { floor: 250, now: wed + 4_000 });
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, wed);
+});

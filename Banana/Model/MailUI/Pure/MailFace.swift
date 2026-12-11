@@ -33,9 +33,12 @@ struct MailFace: Equatable, Hashable, Sendable {
         return Int(hash % UInt32(hueCount))
     }
 
+    static func participant(in people: [MailPerson]) -> MailPerson? {
+        people.first(where: { !$0.isMe }) ?? people.first
+    }
+
     static func of(_ people: [MailPerson]) -> MailFace? {
-        guard let person = people.first(where: { !$0.isMe }) ?? people.first else { return nil }
-        return MailFace(person)
+        participant(in: people).map(MailFace.init)
     }
 }
 

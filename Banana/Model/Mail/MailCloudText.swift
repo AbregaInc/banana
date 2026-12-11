@@ -60,6 +60,15 @@ enum MailCloudText {
                     """)
             }
         }
+        migrations.blobs.registerMigration("mail-cloud-attachment-text-v2") { db in
+            try db.execute(sql: """
+                DROP TRIGGER IF EXISTS ranked_attachment_text_UPD;
+                CREATE TRIGGER ranked_attachment_text_UPD AFTER UPDATE OF text ON attachment_text
+                WHEN old.text IS NOT new.text BEGIN
+                INSERT INTO ranked_blob_dirty VALUES(new.account,new.gmail_id,randomblob(16))
+                    ON CONFLICT(account,gmail_id) DO UPDATE SET version=excluded.version; END
+                """)
+        }
     }
 
     static func store(_ items: [(account: String, gmailID: String, parts: [Part])], in db: Database) throws {

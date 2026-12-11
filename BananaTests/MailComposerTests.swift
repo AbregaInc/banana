@@ -21,7 +21,7 @@ final class MailComposerTests: XCTestCase {
         var timers: [(delay: TimeInterval, work: @MainActor () -> Void, cancelled: Bool)] = []
         var session: MailSession!
 
-        init() {
+        init(allowsTarget: @escaping @MainActor (MailTarget) -> Bool = { _ in true }) {
             source = MailFixtureSource(clock: { [unowned self] in self.now })
             session = MailSession(
                 source: source, now: source.now, deviceName: "Mac",
@@ -31,6 +31,7 @@ final class MailComposerTests: XCTestCase {
                     return { self.timers[index].cancelled = true }
                 },
                 clock: { [unowned self] in self.now },
+                allowsTarget: allowsTarget,
                 present: { [unowned self] toast, undo in
                     self.toasts.append(toast)
                     self.toastUndo = undo
@@ -1361,6 +1362,35 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(ran, ["bold", "attach"])
     }
 
+    func testActOnRowDonePushesUndoAndRemovesRowBeforeUndo() throws {
+        let h = Harness()
+        let row = try XCTUnwrap(h.session.model.rows.first)
+        h.session.send(.actOnRow(.done, row))
+        XCTAssertNotNil(h.session.undoStack.top)
+        XCTAssertFalse(h.shown.contains(row.id.thread))
+        h.session.undoTop()
+        XCTAssertTrue(h.shown.contains(row.id.thread))
+    }
+
+    func testSendAndDoneOutsideMailWindowArchivesTheReplyHostAndAnnouncesItOnce() async throws {
+        let h = Harness()
+        h.session.show(.drafts)
+        let target = id("invite")
+        XCTAssertFalse(h.session.model.rows.contains { $0.id == target })
+        h.session.begin(.replyAll(target))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        composer.body = "Thanks."
+        var advanced: [MailConversationID] = []
+        let observation = h.session.sentAndDone.sink { advanced.append($0) }
+        h.session.sendComposer(thenDone: true)
+        let thread = await h.conversation("invite")
+        XCTAssertEqual(thread?.inInbox, false)
+        XCTAssertEqual(advanced, [target])
+        XCTAssertEqual(h.session.undoStack.count, 1)
+        observation.cancel()
+    }
+
     func testSendAndDoneSendsAndMarksDoneAsOneActionWithOneUndoEntry() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -1526,6 +1556,37 @@ final class MailComposerTests: XCTestCase {
         model.flush()
         let saved = await h.source.draft(remote.id)
         XCTAssertEqual(saved?.editToken, "replacement-baseline")
+    }
+
+    func testSendAndDoneIsIntegratedAndGuardsRefusedHostFallingBackToPlainSend() async throws {
+        XCTAssertTrue(MailAction.sendAndDone.isIntegratedGmailAction)
+        let deniedHost = id("q3")
+        let h = Harness(allowsTarget: { target in
+            switch target {
+            case .conversations(let ids): return !ids.contains(deniedHost)
+            case .reading(let rows): return !rows.contains(where: { $0.id == deniedHost })
+            default: return true
+            }
+        })
+        let composer = await h.reply()
+        composer.body = "Fallback plain send body."
+        h.session.sendComposer(thenDone: true)
+        XCTAssertNil(h.session.pendingSend)
+        XCTAssertEqual(h.toasts.last?.text, "Sending")
+        XCTAssertTrue(h.shown.contains("q3"))
+    }
+
+    func testExternalSendAndDoneUsesInboxScopeForUndo() async throws {
+        let h = Harness()
+        h.session.show(.done)
+        h.session.begin(.reply(id("q3")))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        composer.body = "Cross-mailbox reply."
+        h.session.sendComposer(thenDone: true)
+        XCTAssertNil(h.session.pendingSend)
+        XCTAssertEqual(h.session.undoStack.top?.scope, MailSession.inbox)
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
     }
 
     func testVoiceFeedbackCapturesUnchangedRewriteFactOnlyRegeneratedAndDiscardedDrafts() async throws {

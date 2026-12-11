@@ -9,6 +9,32 @@ enum DesktopPeerLink {
     static let serviceType = "_banana-link._tcp"
     private static let limit = 4 * 1024 * 1024
 
+    static let disconnectedByHostError = "This device was disconnected on your Mac."
+    static let unauthorizedError = "This device is not authorized on your Mac."
+
+    struct HostTarget: Equatable, Sendable {
+        let hostDeviceId: String
+        let hostName: String
+        let hostPublicKey: Data
+
+        var serviceName: String {
+            DesktopDeviceIdentity.serviceName(for: hostPublicKey)
+        }
+    }
+
+    struct EnrollmentRequest: Codable, Equatable, Sendable {
+        let deviceId: String
+        let name: String
+        let platform: String
+        let token: String
+    }
+
+    struct EnrollmentResponse: Codable, Equatable, Sendable {
+        let hostDeviceId: String
+        let hostName: String
+        let tailscaleAddress: String?
+    }
+
     struct Pairing: Equatable, Sendable {
         let key: Data
 
@@ -41,33 +67,61 @@ enum DesktopPeerLink {
         }
     }
 
-    struct PairingQR {
-        private static let legacyPrefix = "BANANA-DESKTOP-LINK/1/"
-        private static let addressPrefix = "BANANA-DESKTOP-LINK/2/"
-        let pairing: Pairing
+    struct PairingQR: Equatable, Sendable {
+        private static let v3Prefix = "BANANA-DESKTOP-LINK/3/"
+        let hostPublicKey: Data
+        let bootstrapSecret: Data
         let tailscaleAddress: String?
 
-        init(pairing: Pairing, tailscaleAddress: String?) {
-            self.pairing = pairing
+        init?(hostPublicKey: Data, bootstrapSecret: Data, tailscaleAddress: String?) {
+            guard hostPublicKey.count == 32, bootstrapSecret.count == 32 else { return nil }
+            self.hostPublicKey = hostPublicKey
+            self.bootstrapSecret = bootstrapSecret
             self.tailscaleAddress = tailscaleAddress.flatMap { tailnetEndpoint($0) == nil ? nil : $0 }
         }
 
         init?(payload: String) {
-            if payload.hasPrefix(Self.legacyPrefix),
-               let pairing = Pairing(code: String(payload.dropFirst(Self.legacyPrefix.count))) {
-                self.init(pairing: pairing, tailscaleAddress: nil)
-            } else {
-                guard payload.hasPrefix(Self.addressPrefix) else { return nil }
-                let parts = payload.dropFirst(Self.addressPrefix.count).split(separator: ":", omittingEmptySubsequences: false)
-                guard parts.count == 2, let pairing = Pairing(code: String(parts[0])),
-                      tailnetEndpoint(String(parts[1])) != nil else { return nil }
-                self.init(pairing: pairing, tailscaleAddress: String(parts[1]))
+            let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix(Self.v3Prefix) else { return nil }
+            let body = String(trimmed.dropFirst(Self.v3Prefix.count))
+            let parts = body.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2 || parts.count == 3,
+                  let pub = Data(base64Encoded: parts[0]), pub.count == 32,
+                  let secret = Data(base64Encoded: parts[1]), secret.count == 32 else {
+                return nil
             }
+            let ip: String?
+            if parts.count == 3 {
+                guard tailnetEndpoint(parts[2]) != nil else { return nil }
+                ip = parts[2]
+            } else {
+                ip = nil
+            }
+            self.init(hostPublicKey: pub, bootstrapSecret: secret, tailscaleAddress: ip)
+        }
+
+        init?(manualCode: String) {
+            let trimmed = manualCode.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix(Self.v3Prefix) {
+                self.init(payload: trimmed)
+                return
+            }
+            let parts = trimmed.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+            guard parts.count == 2,
+                  let pub = Data(base64Encoded: parts[0]), pub.count == 32,
+                  let secret = Data(base64Encoded: parts[1]), secret.count == 32 else {
+                return nil
+            }
+            self.init(hostPublicKey: pub, bootstrapSecret: secret, tailscaleAddress: nil)
+        }
+
+        var manualCode: String {
+            hostPublicKey.base64EncodedString() + ":" + bootstrapSecret.base64EncodedString()
         }
 
         var payload: String {
-            guard let tailscaleAddress else { return Self.legacyPrefix + pairing.code }
-            return Self.addressPrefix + pairing.code + ":" + tailscaleAddress
+            guard let tailscaleAddress else { return Self.v3Prefix + manualCode }
+            return Self.v3Prefix + manualCode + ":" + tailscaleAddress
         }
     }
 
@@ -120,13 +174,54 @@ enum DesktopPeerLink {
         return address
     }
 
+    static func tcpParameters(localOnly: Bool = false) -> NWParameters {
+        let parameters = NWParameters.tcp
+        if localOnly {
+            parameters.prohibitedInterfaceTypes = [.cellular, .other]
+        }
+        return parameters
+    }
+
+    static func routeForRemoteEndpoint(_ endpoint: NWEndpoint?) -> Route {
+        guard case let .hostPort(host, _) = endpoint else { return .local }
+        switch host {
+        case .ipv4(let address):
+            let bytes = Array(address.rawValue)
+            return bytes.count == 4 && bytes[0] == 100 && (64...127).contains(bytes[1]) ? .tailscale : .local
+        case .ipv6(let address):
+            let bytes = Array(address.rawValue)
+            if bytes.count == 16 && bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xff && bytes[11] == 0xff {
+                return bytes[12] == 100 && (64...127).contains(bytes[13]) ? .tailscale : .local
+            }
+            return .local
+        default:
+            return .local
+        }
+    }
+
+    @MainActor static func connect(to target: HostTarget, tailscaleAddress: String?,
+                                  cloudFallback: Bool,
+                                  localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {
+        try await connect(serviceName: target.serviceName, tailscaleAddress: tailscaleAddress, cloudFallback: cloudFallback, localHeadStart: localHeadStart) {
+            tcpParameters(localOnly: $0)
+        }
+    }
+
     @MainActor static func connect(to pairing: Pairing, tailscaleAddress: String?,
                                   cloudFallback: Bool,
                                   localHeadStart: Duration = .milliseconds(350)) async throws -> (NWConnection, Route)? {
+        try await connect(serviceName: pairing.serviceName, tailscaleAddress: tailscaleAddress, cloudFallback: cloudFallback, localHeadStart: localHeadStart) {
+            pairing.parameters(localOnly: $0)
+        }
+    }
+
+    @MainActor private static func connect(serviceName: String, tailscaleAddress: String?,
+                                          cloudFallback: Bool, localHeadStart: Duration,
+                                          parameters: @escaping (Bool) -> NWParameters) async throws -> (NWConnection, Route)? {
         if tailscaleAddress == nil {
-            if let endpoint = try await discover(pairing, timeout: .seconds(2)) {
+            if let endpoint = try await discover(serviceName: serviceName, timeout: .seconds(2)) {
                 do {
-                    let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+                    let connection = try await open(endpoint, parameters: parameters(true), localOnly: true, timeout: .seconds(4))
                     return (connection, .local)
                 } catch is CancellationError {
                     throw CancellationError()
@@ -140,8 +235,8 @@ enum DesktopPeerLink {
 
         let tailEndpoint = tailscaleAddress.flatMap(tailnetEndpoint)
         guard let tailEndpoint else {
-            if let endpoint = try await discover(pairing, timeout: .seconds(2)) {
-                let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+            if let endpoint = try await discover(serviceName: serviceName, timeout: .seconds(2)) {
+                let connection = try await open(endpoint, parameters: parameters(true), localOnly: true, timeout: .seconds(4))
                 return (connection, .local)
             }
             return nil
@@ -156,8 +251,8 @@ enum DesktopPeerLink {
         return try await withThrowingTaskGroup(of: AttemptOutcome.self) { group in
             group.addTask { @MainActor in
                 do {
-                    guard let endpoint = try await discover(pairing, timeout: .seconds(2)) else { return .none }
-                    let connection = try await open(endpoint, pairing: pairing, localOnly: true, timeout: .seconds(4))
+                    guard let endpoint = try await discover(serviceName: serviceName, timeout: .seconds(2)) else { return .none }
+                    let connection = try await open(endpoint, parameters: parameters(true), localOnly: true, timeout: .seconds(4))
                     return .connected(connection, .local)
                 } catch is CancellationError {
                     return .none
@@ -168,7 +263,7 @@ enum DesktopPeerLink {
             group.addTask { @MainActor in
                 do {
                     try await Task.sleep(for: localHeadStart)
-                    let connection = try await open(tailEndpoint, pairing: pairing, localOnly: false, timeout: .seconds(4))
+                    let connection = try await open(tailEndpoint, parameters: parameters(false), localOnly: false, timeout: .seconds(4))
                     return .connected(connection, .tailscale)
                 } catch is CancellationError {
                     return .none
@@ -206,6 +301,10 @@ enum DesktopPeerLink {
     }
 
     @MainActor static func discover(_ pairing: Pairing, timeout: Duration) async throws -> NWEndpoint? {
+        try await discover(serviceName: pairing.serviceName, timeout: timeout)
+    }
+
+    @MainActor static func discover(serviceName: String, timeout: Duration) async throws -> NWEndpoint? {
         try Task.checkCancellation()
         let parameters = NWParameters.tcp
         parameters.prohibitedInterfaceTypes = [.cellular, .other]
@@ -225,7 +324,7 @@ enum DesktopPeerLink {
                 }
                 browser.browseResultsChangedHandler = { results, _ in
                     for result in results {
-                        if case .service(let name, _, _, _) = result.endpoint, name == pairing.serviceName {
+                        if case .service(let name, _, _, _) = result.endpoint, name == serviceName {
                             finish(.success(result.endpoint))
                             return
                         }
@@ -251,6 +350,11 @@ enum DesktopPeerLink {
     }
 
     @MainActor static func open(_ endpoint: NWEndpoint, pairing: Pairing, localOnly: Bool,
+                                timeout: Duration) async throws -> NWConnection {
+        try await open(endpoint, parameters: pairing.parameters(localOnly: localOnly), localOnly: localOnly, timeout: timeout)
+    }
+
+    @MainActor static func open(_ endpoint: NWEndpoint, parameters: NWParameters, localOnly: Bool,
                                 timeout: Duration) async throws -> NWConnection {
         final class OpenState: @unchecked Sendable {
             private let lock = NSLock()
@@ -304,7 +408,7 @@ enum DesktopPeerLink {
         }
 
         try Task.checkCancellation()
-        let connection = NWConnection(to: endpoint, using: pairing.parameters(localOnly: localOnly))
+        let connection = NWConnection(to: endpoint, using: parameters)
         let state = OpenState(connection)
         do {
             try await within(timeout, connection: connection) {
@@ -373,12 +477,11 @@ enum DesktopPeerLink {
         }
     }
 
-    static func send<T: Encodable>(_ value: T, to connection: NWConnection) async throws {
-        let payload = try JSONEncoder().encode(value)
-        guard payload.count <= limit else { throw Failure.invalidMessage }
-        var length = UInt32(payload.count).bigEndian
+    static func sendData(_ data: Data, to connection: NWConnection) async throws {
+        guard data.count <= limit else { throw Failure.invalidMessage }
+        var length = UInt32(data.count).bigEndian
         var message = withUnsafeBytes(of: &length) { Data($0) }
-        message.append(payload)
+        message.append(data)
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             connection.send(content: message, completion: .contentProcessed { error in
                 if let error { continuation.resume(throwing: error) }
@@ -387,12 +490,19 @@ enum DesktopPeerLink {
         }
     }
 
-    static func read<T: Decodable>(_ type: T.Type, from connection: NWConnection) async throws -> T {
+    static func readData(from connection: NWConnection) async throws -> Data {
         let header = try await read(4, from: connection)
         let length = header.reduce(0) { ($0 << 8) | Int($1) }
         guard (1...limit).contains(length) else { throw Failure.invalidMessage }
-        let payload = try await read(length, from: connection)
-        return try JSONDecoder().decode(type, from: payload)
+        return try await read(length, from: connection)
+    }
+
+    static func send<T: Encodable>(_ value: T, to connection: NWConnection) async throws {
+        try await sendData(try JSONEncoder().encode(value), to: connection)
+    }
+
+    static func read<T: Decodable>(_ type: T.Type, from connection: NWConnection) async throws -> T {
+        return try JSONDecoder().decode(type, from: try await readData(from: connection))
     }
 
     private static func read(_ length: Int, from connection: NWConnection) async throws -> Data {

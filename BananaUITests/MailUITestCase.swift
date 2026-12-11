@@ -110,7 +110,10 @@ class MailUITestCase: XCTestCase {
     }
 
     func headerCount() -> Int? {
-        let list = element(MailID.list).frame
+        let collection = element(MailID.list)
+        if let value = collection.value as? String,
+           let count = Int(value.replacingOccurrences(of: ",", with: "")) { return count }
+        let list = collection.frame
         for text in app.staticTexts.allElementsBoundByIndex {
             guard let seen = try? text.snapshot() else { continue }
             let frame = seen.frame
@@ -121,12 +124,25 @@ class MailUITestCase: XCTestCase {
         return nil
     }
 
+    func prose(matching predicate: NSPredicate) -> XCUIElement {
+        let view = app.textViews.matching(predicate).firstMatch
+        if view.exists { return view }
+        return app.staticTexts.matching(predicate).firstMatch
+    }
+
+    func proseExists(containing text: String, timeout: TimeInterval = 0) -> Bool {
+        let predicate = NSPredicate(format: "label CONTAINS %@", text)
+        let textView = app.textViews.matching(predicate).firstMatch
+        let staticText = app.staticTexts.matching(predicate).firstMatch
+        if timeout <= 0 { return textView.exists || staticText.exists }
+        return waitUntil(timeout: timeout) { textView.exists || staticText.exists }
+    }
+
     func conversationShows(_ text: String, timeout: TimeInterval = 5) -> Bool {
-        let match = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
-        if match.waitForExistence(timeout: timeout) { return true }
+        if proseExists(containing: text, timeout: timeout) { return true }
         for _ in 0..<3 {
             app.swipeUp()
-            if match.waitForExistence(timeout: 1) { return true }
+            if proseExists(containing: text, timeout: 1) { return true }
         }
         return false
     }

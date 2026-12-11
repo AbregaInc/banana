@@ -1,9 +1,28 @@
 #if !BANANA_PUBLIC
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
     @Environment(\.wideShell) private var wideShell
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+    #if os(iOS)
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    @Environment(\.scenePhase) private var scenePhase
+    #elseif os(macOS)
+    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+    #endif
+    private var wantsWhatsAppUnreadRefresh: Bool {
+        guard featureAccess.whatsAppAvailable else { return false }
+        let scopeUnread = application.session?.navigation.scope.filters.contains(.unread) ?? false
+        return inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+            && inboxController.accountScope != .email
+    }
+    #endif
 
     var body: some View {
         let _ = RenderStats.note("MailSection")
@@ -13,7 +32,7 @@ struct MailSection: View {
                     #if os(iOS)
                     if wideShell { MailWideTopRow(session: session) }
                     #endif
-                    if let source = session.source as? MailLiveSource {
+                    if let source = session.source.liveMailSource {
                         MailConnectionBar(source: source, session: session)
                     }
                     MailScreen(session: session)
@@ -32,6 +51,39 @@ struct MailSection: View {
         }
         .task { application.start() }
         .modifier(GooglePermissionUpgradePrompt())
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .sheet(isPresented: Binding(get: { featureAccess.whatsAppAvailable && mobileWhatsApp.setup },
+                                    set: { mobileWhatsApp.setup = $0 })) {
+            MobileWhatsAppSetup()
+        }
+        .task(id: "\(scenePhase == .active)-\(featureAccess.whatsAppAvailable)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
+            guard scenePhase == .active, featureAccess.whatsAppAvailable,
+                  mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
+            mobileWhatsApp.startHubSync()
+            let unreadOnly = wantsWhatsAppUnreadRefresh
+            while !Task.isCancelled {
+                try? await mobileWhatsApp.refresh(unread: unreadOnly, limit: 50)
+                let interval = mobileWhatsApp.isUsingMacHub ? 10 : 3
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+            }
+        }
+        #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .environment(\.whatsAppDirectory, featureAccess.whatsAppAvailable ? macWhatsApp : nil)
+        .environment(\.whatsAppPhotoSession, featureAccess.whatsAppAvailable ? macWhatsApp.portraitSessionID : nil)
+        .task(id: featureAccess.whatsAppAvailable) {
+            if featureAccess.whatsAppAvailable { macWhatsApp.resume() }
+        }
+        .task(id: "\(featureAccess.whatsAppAvailable)-\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
+            guard featureAccess.whatsAppAvailable, let id = macWhatsApp.accountID else { return }
+            let unread = wantsWhatsAppUnreadRefresh
+            var first = true
+            while !Task.isCancelled {
+                await macWhatsApp.refresh(account: id, force: first, unreadOnly: unread)
+                first = false
+                do { try await Task.sleep(for: .seconds(4)) } catch { return }
+            }
+        }
+        #endif
         #if os(macOS)
         .macToolbarLeading {
             if let session = application.session {
@@ -44,9 +96,7 @@ struct MailSection: View {
             }
         }
         .macToolbarActions {
-            if let session = application.session {
-                MailActionsMenu(session: session)
-            }
+            if let session = application.session { MailActionsMenu(session: session) }
         }
         #endif
     }
@@ -81,7 +131,7 @@ struct MailAccountsMenuItems: View {
     let accounts: [MailAccount]
 
     var body: some View {
-        let live = source as? MailLiveSource
+        let live = source.liveMailSource
         let isOnline = live != nil ? NetworkMonitor.shared.isOnline : source.status.value.isOnline
         ForEach(accounts, id: \.id) { account in
             Section(account.id) {
@@ -106,7 +156,11 @@ struct MailAccountsMenuItems: View {
             }
         }
         if let live {
+            #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            MessagesAddAccountMenu(source: live)
+            #else
             Button("Add account") { MailAccountActions.shared.add(source: live) }
+            #endif
             Button("Check mail") { live.checkNow() }
         }
     }
@@ -306,12 +360,25 @@ private struct MailScreen: View {
     @ObservedObject private var navigation: MailNavigation
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
+    #if os(iOS)
+    @Environment(\.sectionInFront) private var sectionInFront
+    #endif
 
     @State private var detailsSheet: MailReaderModel?
+    @State private var composerHost: MailConversationID?
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    @State private var contactCard: EntityCardRequest?
+    @State private var whatsAppAnchor: String?
+    #endif
 
     init(session: MailSession) {
         self.session = session
@@ -323,10 +390,31 @@ private struct MailScreen: View {
             let arrangement = MailArrangement.choose(width: proxy.size.width,
                                                      wantsPane: navigation.showsPane,
                                                      wantsDetails: navigation.showsDetails && !bottomBarShell && !showsWorkspaceChat,
-                                                     controlColumn: !(bottomBarShell || wideShell))
+                                                     controlColumn: !(bottomBarShell || wideShell),
+                                                     accessibilityText: textSize.isAccessibilitySize)
             ZStack {
                 MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)
-                    .accessibilityHidden(navigation.reader != nil)
+                    .accessibilityHidden(navigation.open != nil)
+                    .allowsHitTesting(navigation.open == nil)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                if featureAccess.whatsAppAvailable, let whatsAppID = navigation.openWhatsApp {
+                    MailWhatsAppConversationScreen(session: session, id: whatsAppID, anchor: whatsAppAnchorBinding)
+                        .id(whatsAppID)
+                        .background(Color.mailBackground)
+                } else if let reader = navigation.reader {
+                    #if os(iOS)
+                    MailConversationScreen(session: session, reader: reader,
+                                           inlineComposer: !arrangement.isCompact)
+                        .background(Color.mailBackground)
+                        .modifier(MailEdgeBack(session: session))
+                    #else
+                    MailConversationScreen(session: session, reader: reader,
+                                           inlineComposer: !arrangement.isCompact)
+                        .id(reader.id)
+                        .background(Color.mailBackground)
+                    #endif
+                }
+                #else
                 if let reader = navigation.reader {
                     #if os(iOS)
                     MailConversationScreen(session: session, reader: reader,
@@ -340,20 +428,35 @@ private struct MailScreen: View {
                         .background(Color.mailBackground)
                     #endif
                 }
+                #endif
             }
+            #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            .environment(\.openEntityCard) { contactCard = $0 }
+            .background {
+                Color.clear
+                    .sheet(item: $contactCard) { request in
+                        MobileEntityCard(reference: request.reference, email: request.email, showDetails: request.showDetails)
+                    }
+            }
+            #endif
             .environment(\.mailSession, session)
             .onChange(of: arrangement.showsPane, initial: true) { _, shows in
                 session.setPaneVisible(shows)
             }
             .onChange(of: navigation.detailsAsks) { _, _ in
                 let placement = arrangement.detailsPlacement(besidePage: !bottomBarShell,
-                                                             readerFullWidth: navigation.reader != nil)
+                                                             readerFullWidth: navigation.open != nil)
                 switch placement {
                 case .column:
                     if navigation.detailsAskToggles { session.toggleDetails() }
                     else if !navigation.showsDetails { session.toggleDetails() }
                 case .sheet:
                     detailsSheet = navigation.reader ?? session.pane.reader
+                }
+            }
+            .background {
+                if let composer = navigation.composer {
+                    MailComposerHostObserver(composer: composer, host: $composerHost)
                 }
             }
             .sheet(isPresented: sheetBinding(for: arrangement)) {
@@ -370,19 +473,78 @@ private struct MailScreen: View {
         .modifier(MailSenderBlockHost(session: session, navigation: navigation))
         .onAppear {
             onScreen = true
+            #if os(iOS)
+            if sectionInFront && scenePhase != .background {
+                session.enter(screen: screenID)
+            }
+            #else
             session.enter(screen: screenID)
+            #endif
             session.finishLaunch()
         }
         .onDisappear { onScreen = false; session.leave(screen: screenID) }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed, navigation.openWhatsApp != nil {
+                session.close()
+            }
+        }
+        #endif
         #if os(iOS)
+        .onChange(of: sectionInFront) { _, inFront in
+            guard onScreen else { return }
+            if inFront && scenePhase != .background {
+                if !session.enter(screen: screenID) { session.source.checkNow() }
+            } else if !inFront {
+                session.leave(screen: screenID)
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             guard onScreen else { return }
-            if phase == .background { session.leave(screen: screenID) } else if phase == .active { session.enter(screen: screenID) }
+            if phase == .background {
+                session.leave(screen: screenID)
+            } else if phase == .active && sectionInFront {
+                if !session.enter(screen: screenID) { session.source.checkNow() }
+            }
+        }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .task(id: mobileWhatsApp.destination) {
+            guard let destination = mobileWhatsApp.destination else { return }
+            switch destination {
+            case let .chat(chat, message):
+                guard featureAccess.whatsAppAvailable else {
+                    mobileWhatsApp.destination = nil
+                    return
+                }
+                whatsAppAnchor = message
+                let owner = mobileWhatsApp.ownerAccount ?? "mobile"
+                session.send(.openExternal(.whatsApp(account: owner, chat: chat.id)))
+            case let .mail(id):
+                session.openFromPush(id)
+            case let .mailResults(words):
+                MessagesInboxController.shared.accountScope = .email
+                let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
+                session.switchTo(MailScope(place: .search(expression)))
+            }
+            mobileWhatsApp.destination = nil
+        }
+        #endif
+        #elseif os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard onScreen else { return }
+            if !session.enter(screen: screenID) { session.source.checkNow() }
         }
         #endif
     }
 
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private var whatsAppAnchorBinding: Binding<String?> { $whatsAppAnchor }
+    #else
+    private var whatsAppAnchorBinding: Binding<String?> { .constant(nil) }
+    #endif
+
     private func sheetBinding(for arrangement: MailArrangement) -> Binding<Bool> {
+        let _ = composerHost
         let needsSheet: Bool
         if bottomBarShell || wideShell {
             needsSheet = false
@@ -394,6 +556,16 @@ private struct MailScreen: View {
         return Binding(get: { needsSheet }, set: { shown in
             if !shown { session.closeComposer() }
         })
+    }
+}
+
+private struct MailComposerHostObserver: View {
+    @ObservedObject var composer: MailComposerModel
+    @Binding var host: MailConversationID?
+
+    var body: some View {
+        Color.clear
+            .onChange(of: composer.host, initial: true) { _, value in host = value }
     }
 }
 
@@ -465,6 +637,105 @@ struct MailDivider: View {
         }
     }
 }
+
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MailWhatsAppConversationScreen: View {
+    let session: MailSession
+    let id: MailConversationID
+    @Binding var anchor: String?
+    @Environment(\.bottomBarShell) private var bottomBarShell
+
+    #if os(iOS)
+    @ObservedObject private var account = MobileWhatsApp.shared
+    #elseif os(macOS)
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    #endif
+
+    private var chat: WhatsAppChat {
+        let jid = id.whatsAppChatJID ?? id.thread
+        #if os(iOS)
+        if let found = account.chats.first(where: { $0.id == jid }) { return found }
+        #elseif os(macOS)
+        if let found = account.chats.first(where: { $0.id == jid })
+            ?? account.unreadChats.first(where: { $0.id == jid })
+            ?? account.draftChats[jid] {
+            return found
+        }
+        #endif
+        let row = session.model.rows.first(where: { $0.id == id })
+        return WhatsAppChat(
+            jid: jid,
+            name: row?.subject ?? jid,
+            kind: jid.hasSuffix("@g.us") ? "group" : "dm",
+            last_message_ts: row?.date ?? Date(),
+            archived: false,
+            unread: row?.isUnread ?? false
+        )
+    }
+
+    private var chatTitle: String {
+        #if os(iOS) || os(macOS)
+        account.names.title(chat)
+        #else
+        chat.name
+        #endif
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: DS.Space.s) {
+                Button { session.close() } label: {
+                    Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
+                        .lineLimit(1)
+                        .frame(minHeight: DS.Row.minHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityIdentifier(MailID.back)
+                Spacer(minLength: 0)
+                #if os(iOS)
+                let titleView = Text(chatTitle).font(.headline).lineLimit(1)
+                if let ref = EntityReference.whatsAppChat(account.names.key(chat.id), name: chatTitle) {
+                    EntityNameButton(reference: ref) { titleView }
+                } else {
+                    titleView
+                }
+                #else
+                Text(chatTitle).font(.headline).lineLimit(1)
+                #endif
+                Spacer(minLength: 0)
+                Menu {
+                    Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
+                        .disabled(!session.canPerform(.toggleRead, on: id))
+                    Button("Archive") { session.act(.done, on: id) }
+                        .disabled(!session.canPerform(.done, on: id))
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("More")
+            }
+            .padding(.horizontal, DS.Space.m)
+            .frame(minHeight: DS.Mail.header)
+            if !bottomBarShell { MailDivider(axis: .horizontal) }
+            #if os(iOS)
+            MobileWhatsAppReader(chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+                .id(chat.id)
+            #elseif os(macOS)
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
+                .id(chat.id)
+                .onAppear { account.selected = chat }
+                .onChange(of: id) { _, _ in account.selected = chat }
+                .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
+            #endif
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MailID.conversation)
+    }
+}
+#endif
 
 extension Color {
     static var mailBackground: Color {

@@ -42,7 +42,7 @@ final class MailHostingCell: NSTableCellView {
 }
 
 @MainActor
-final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
+final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate, NSMenuDelegate {
     let scrollView = NSScrollView()
 
     private let session: MailSession
@@ -54,6 +54,8 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var displays: [MailConversationID: MailRowDisplay] = [:]
     private var subscriptions: Set<AnyCancellable> = []
     private var shownWindow: MailOrderKey?
+    private var shownViewKey: String?
+    private var displayDay: Date?
     private lazy var statusCell: NSView = {
         let session = self.session
         let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed) { session.retryPaging() })
@@ -63,6 +65,8 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }()
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
+    private let rowMenu = NSMenu()
+    private var menuTargetID: MailConversationID?
     private static let cellID = NSUserInterfaceItemIdentifier("mail.row")
     private static let statusID = NSUserInterfaceItemIdentifier("mail.status")
 
@@ -87,6 +91,8 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         table.target = self
         table.action = #selector(rowClicked)
         table.doubleAction = #selector(rowDoubleClicked)
+        rowMenu.delegate = self
+        table.menu = rowMenu
         scrollView.documentView = table
         scrollView.hasVerticalScroller = true
         scrollView.drawsBackground = false
@@ -98,6 +104,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
                                                object: scrollView.contentView)
 
         shownWindow = session.feed.shown.windowBefore
+        shownViewKey = session.feed.shown.viewKey
         load(session.feed.shown.rows)
         table.reloadData()
         session.feed.$shown.dropFirst().sink { [weak self] shown in
@@ -113,20 +120,42 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         if let cursor = session.model.cursor {
             DispatchQueue.main.async { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
+        NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
+            .merge(with: NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange))
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in self?.refreshDatesIfNeeded() }
+            }.store(in: &subscriptions)
+    }
+
+    private func refreshDatesIfNeeded() {
+        let day = Calendar.current.startOfDay(for: session.displayNow)
+        guard displayDay != nil, displayDay != day else { return }
+        apply(session.feed.shown.rows)
     }
 
     @discardableResult
     private func load(_ shown: [MailRow]) -> Set<MailConversationID> {
-        lazy var dates = MailDateText.Rows(now: self.session.now)
+        let now = session.displayNow
+        let day = Calendar.current.startOfDay(for: now)
+        let dayChanged = displayDay != nil && displayDay != day
+        displayDay = day
+        lazy var dates = MailDateText.Rows(now: now)
         var seen = Set<MailConversationID>()
         var newOrder: [MailConversationID] = []
         var changed = Set<MailConversationID>()
         for row in shown where seen.insert(row.id).inserted {
             newOrder.append(row.id)
-            if rows[row.id] != row {
-                if rows[row.id] != nil { changed.insert(row.id) }
+            let existing = rows[row.id]
+            if existing != row {
+                if existing != nil { changed.insert(row.id) }
                 rows[row.id] = row
                 displays[row.id] = MailRowDisplay(row, dates: dates)
+            } else if dayChanged {
+                let updated = MailRowDisplay(row, dates: dates)
+                if displays[row.id] != updated {
+                    displays[row.id] = updated
+                    changed.insert(row.id)
+                }
             }
         }
         for id in order where !seen.contains(id) {
@@ -157,6 +186,14 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     }
 
     private func show(_ shown: MailListShown) {
+        if shown.viewKey != shownViewKey {
+            shownViewKey = shown.viewKey
+            shownWindow = shown.windowBefore
+            load(shown.rows)
+            table.reloadData()
+            scrollToTop()
+            return
+        }
         guard shown.windowBefore != shownWindow else { return apply(shown.rows) }
         shownWindow = shown.windowBefore
         let visible = table.visibleRect
@@ -190,9 +227,131 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             return made
         }()
         let id = order[row]
-        cell.set(MailRowView(id: id, display: display, style: style, height: style.height,
+        cell.set(MailRowView(id: id, display: display,
+                             style: style, height: style.height,
                              mark: session.marks.mark(for: id)))
         return cell
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let row = table.clickedRow
+        guard row >= 0, order.indices.contains(row), let item = rows[order[row]] else {
+            menuTargetID = nil
+            return
+        }
+        let id = order[row]
+        menuTargetID = id
+
+        let archive = NSMenuItem(title: "Archive", action: #selector(menuArchive), keyEquivalent: "")
+        archive.target = self
+        archive.isEnabled = session.canPerform(.done, on: id)
+        menu.addItem(archive)
+
+        let toggleRead = NSMenuItem(title: item.isUnread ? "Mark as Read" : "Mark as Unread",
+                                    action: #selector(menuToggleRead), keyEquivalent: "")
+        toggleRead.target = self
+        toggleRead.isEnabled = session.canPerform(.toggleRead, on: id)
+        menu.addItem(toggleRead)
+
+        if session.canPerform(.snooze(until: .distantFuture, ifNoReply: false), on: id), !session.scope.isWriting {
+            let snoozeRoot = NSMenuItem(title: "Snooze", action: nil, keyEquivalent: "")
+            let snoozeMenu = NSMenu()
+            for preset in MailTimePresets.snoozeRows(now: session.now) {
+                let entry = NSMenuItem(title: preset.title, action: #selector(menuSnoozePreset(_:)), keyEquivalent: "")
+                entry.target = self
+                entry.representedObject = preset.date
+                snoozeMenu.addItem(entry)
+            }
+            let pickTime = NSMenuItem(title: "Choose Date & Time…", action: #selector(menuSnoozeCustom), keyEquivalent: "")
+            pickTime.target = self
+            snoozeMenu.addItem(NSMenuItem.separator())
+            snoozeMenu.addItem(pickTime)
+            snoozeRoot.submenu = snoozeMenu
+            menu.addItem(snoozeRoot)
+        }
+
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable,
+           session.scope.place == .mailbox(.inbox) || { if case .split = session.scope.place { return true }; return false }() {
+            let targetLane = MessagesInboxController.shared.lane(for: id).other
+            let move = NSMenuItem(title: "Move to \(targetLane.title)", action: #selector(menuMoveLane), keyEquivalent: "")
+            move.target = self
+            menu.addItem(move)
+        }
+        #endif
+
+        if !id.isWhatsApp {
+            menu.addItem(NSMenuItem.separator())
+            let star = NSMenuItem(title: item.isStarred ? "Remove Star" : "Add Star",
+                                  action: #selector(menuToggleStar), keyEquivalent: "")
+            star.target = self
+            star.isEnabled = session.canPerform(.toggleStar, on: id)
+            menu.addItem(star)
+
+            let inSpam = session.scope.place == .mailbox(.spam)
+            let spamAction: MailAction = inSpam ? .notSpam : .spam
+            let spam = NSMenuItem(title: inSpam ? "Not Spam" : "Mark as Spam",
+                                  action: #selector(menuSpam), keyEquivalent: "")
+            spam.target = self
+            spam.isEnabled = session.canPerform(spamAction, on: id)
+            menu.addItem(spam)
+
+            let trash = NSMenuItem(title: "Move to Trash", action: #selector(menuTrash), keyEquivalent: "")
+            trash.target = self
+            trash.isEnabled = session.canPerform(.trash, on: id)
+            menu.addItem(trash)
+        }
+    }
+
+    @objc private func menuArchive() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.act(.done, on: id)
+    }
+
+    @objc private func menuToggleRead() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.act(.toggleRead, on: id)
+    }
+
+    @objc private func menuSnoozePreset(_ sender: NSMenuItem) {
+        guard let id = menuTargetID, let date = sender.representedObject as? Date else { return }
+        session.send(.place(id))
+        session.act(.snooze(until: date, ifNoReply: false), on: id)
+    }
+
+    @objc private func menuSnoozeCustom() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.askToSnooze(id)
+    }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @objc private func menuMoveLane() {
+        guard FeatureAccessStore.shared.whatsAppAvailable, let id = menuTargetID else { return }
+        let targetLane = MessagesInboxController.shared.lane(for: id).other
+        MessagesInboxController.shared.move(id, to: targetLane)
+    }
+    #endif
+
+    @objc private func menuToggleStar() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.act(.toggleStar, on: id)
+    }
+
+    @objc private func menuSpam() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.act(session.scope.place == .mailbox(.spam) ? .notSpam : .spam, on: id)
+    }
+
+    @objc private func menuTrash() {
+        guard let id = menuTargetID else { return }
+        session.send(.place(id))
+        session.act(.trash, on: id)
     }
 
     @objc private func rowClicked() {

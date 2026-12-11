@@ -187,7 +187,7 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.arguments.contains("--mail") {
                 if visibility.rendersContent {
                     #if !BANANA_PUBLIC
-                    MailSection()
+                    mobileMailSection
                         .measuresLayoutClass()
                         .toastHost()
                     #endif
@@ -312,6 +312,22 @@ struct RootView: View {
             }
         }
         #endif
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .task(id: "\(scenePhase == .active)-\(modules.whatsAppEligible)") {
+            guard scenePhase == .active, modules.whatsAppEligible else { return }
+            if MobileWhatsApp.shared.hasSavedSession {
+                try? await MobileWhatsApp.shared.resume()
+                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                while !Task.isCancelled {
+                    let more = await MobileWhatsApp.shared.backfill()
+                    do { try await Task.sleep(for: .seconds(more ? 1 : 60)) } catch { return }
+                }
+                #endif
+            } else {
+                MobileWhatsApp.shared.startHubSync()
+            }
+        }
+        #endif
         .onChange(of: onboarding.completed) { _, done in
             if done { Task { await smart.syncCalendarAuthorization() } }
         }
@@ -378,6 +394,9 @@ struct RootView: View {
                 Telemetry.shared.setup = { await TelemetryState.signals() }
                 Telemetry.shared.session = { BananaAccount.shared.authorization }
                 BananaAccount.shared.start()
+                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                DesktopAssistantLink.shared.start()
+                #endif
                 Telemetry.shared.cameForward()
                 DiagnosticReports.shared.send()
                 ProblemReporter.shared.flush()
@@ -615,6 +634,12 @@ struct RootView: View {
         }
     }
 
+    #if !BANANA_PUBLIC
+    @ViewBuilder private var mobileMailSection: some View {
+        MailSection()
+    }
+    #endif
+
     private var tabs: some View {
         TabView(selection: tabSelection) {
             Tab(AppSection.plan.title, systemImage: AppSection.plan.symbol, value: ShellTab.section(.plan)) {
@@ -628,7 +653,7 @@ struct RootView: View {
             #if BANANA_UNRELEASED
             if modules.includes(.email) {
                 Tab(AppSection.mail.title, systemImage: AppSection.mail.symbol, value: ShellTab.section(.mail)) {
-                    MailSection().measuresLayoutClass().toastHost()
+                    mobileMailSection.environment(\.sectionInFront, tabSelection.wrappedValue == .section(.mail)).measuresLayoutClass().toastHost()
                         .shellPage(bottomBar: bottomBarShell).erasedTab()
                 }
             }

@@ -49,8 +49,9 @@ enum MailVerificationIndex {
               let labels = message.labelIds, labels.allSatisfy({ !$0.isEmpty }) else { throw Failure.invalidMessage }
         guard try pending(request, account: account, in: db) else { return MailStoreChange() }
         let floor = message.historyId ?? request.floor
+        let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         let change = try MailMessageImporter.apply(FetchedMessage(wire: message, floor: floor,
-            headers: MessageHeaders(payload: message.payload), structure: nil), account: account, myAddresses: [account], in: db)
+            headers: MessageHeaders(payload: message.payload), structure: nil), account: account, myAddresses: [account], nowMS: nowMS, in: db)
         try db.execute(sql: "DELETE FROM verify_queue WHERE msg_pk=? AND generation=?", arguments: [request.messagePK, request.generation])
         return change
     }

@@ -8,7 +8,16 @@ struct FeatureAccessPolicy: Codable, Equatable, Sendable {
     var persistent: [String]? = nil
 
     var hasPersistentMail: Bool {
-        lifetime > 0 && enabled.contains("email") && persistent?.contains("email") == true
+        isPersistent("email")
+    }
+
+    var hasPersistentWhatsApp: Bool {
+        isPersistent("whatsapp")
+    }
+
+    func isPersistent(_ feature: String) -> Bool {
+        (feature == "email" || feature == "whatsapp")
+            && lifetime > 0 && enabled.contains(feature) && persistent?.contains(feature) == true
     }
 
     var lifetime: TimeInterval {
@@ -30,16 +39,17 @@ struct FeatureAccessCache: Codable, Equatable {
 
     var lastOffers: [String: Date]? = nil
     static let visibilityGrace: TimeInterval = 24 * 60 * 60
+    static let knownFeatures = ["email", "calendarCloud", "whatsapp"]
 
     init(context: String, account: String, policy: FeatureAccessPolicy, receivedAt: Date,
          previous: FeatureAccessCache? = nil) {
         self.context = context; self.account = account; self.policy = policy; self.receivedAt = receivedAt
         var offers: [String: Date] = [:]
         let previous = previous.flatMap { $0.context == context && $0.account == account ? $0 : nil }
-        for feature in ["email", "calendarCloud"] {
+        for feature in Self.knownFeatures {
             if policy.lifetime > 0, policy.enabled.contains(feature) {
                 offers[feature] = receivedAt.addingTimeInterval(policy.lifetime)
-            } else if feature == "email", previous?.policy.hasPersistentMail == true {
+            } else if previous?.policy.isPersistent(feature) == true {
                 offers[feature] = receivedAt
             } else if let end = previous?.lastOfferEnd(feature) {
                 offers[feature] = min(end, receivedAt)
@@ -49,7 +59,7 @@ struct FeatureAccessCache: Codable, Equatable {
     }
 
     private func matches(_ feature: String, context expected: String?) -> Bool {
-        expected != nil && context == expected && !account.isEmpty && ["email", "calendarCloud"].contains(feature)
+        expected != nil && context == expected && !account.isEmpty && Self.knownFeatures.contains(feature)
     }
 
     private func lastOfferEnd(_ feature: String) -> Date? {
@@ -59,7 +69,7 @@ struct FeatureAccessCache: Codable, Equatable {
     }
 
     func visibilityDeadline(_ feature: String, context expected: String?) -> Date? {
-        guard matches(feature, context: expected), !(feature == "email" && policy.hasPersistentMail),
+        guard matches(feature, context: expected), !policy.isPersistent(feature),
               let end = lastOfferEnd(feature) else { return nil }
         return end.addingTimeInterval(Self.visibilityGrace)
     }
@@ -74,7 +84,7 @@ struct FeatureAccessCache: Codable, Equatable {
         guard matches(feature, context: expected), policy.enabled.contains(feature) else { return false }
         let age = now.timeIntervalSince(receivedAt)
         guard age >= 0 else { return false }
-        return (feature == "email" && policy.hasPersistentMail) || age < policy.lifetime
+        return policy.isPersistent(feature) || age < policy.lifetime
     }
 
 }

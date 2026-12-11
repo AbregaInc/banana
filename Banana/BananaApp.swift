@@ -236,6 +236,13 @@ struct BananaApp: App {
     var body: some Scene {
         mainScene
         #if os(macOS)
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        Window("WhatsApp account", id: WhatsAppSetupWindow.id) {
+            WhatsAppSetupWindow()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+        #endif
         Settings {
             configured(SettingsView().toastHost())
         }
@@ -682,9 +689,11 @@ struct BananaApp: App {
                 meetings: meetings,
                 denseDayEventCount: arguments.contains("--dense-day-regression") ? 60 : 0,
                 now: previewNow)
+            #if targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT
             if arguments.contains("--lane-expansion-preview") || arguments.contains("--shared-mirror-preview") {
                 OccurrenceStore.shared.injectStress(meetings)
             }
+            #endif
         }
         if week || arguments.contains("--day") || arguments.contains("--weather-detail") {
             WeatherStore.shared.injectSampleForPreview()
@@ -757,7 +766,7 @@ struct BananaApp: App {
             #endif
             #if os(macOS) && BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             .task {
-                if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+                DesktopAssistantLink.shared.start()
             }
             #endif
             .spaceSyncQuestions()

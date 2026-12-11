@@ -63,7 +63,7 @@ struct MacSharedToolbar: ViewModifier {
                                     panelButton(.details, label: "Details", symbol: panel == .details ? "info.circle.fill" : "info.circle")
                                 }
                                 #if BANANA_AI
-                                panelButton(.chat, label: "Chat", symbol: panel == .chat ? "bubble.left.fill" : "bubble.left")
+                                MacToolbarChatButton(isOpen: panel == .chat) { togglePanel(.chat) }
                                 #endif
                             }
                             .frame(width: layout.trailing, height: 36, alignment: .trailing)
@@ -99,6 +99,37 @@ struct MacSharedToolbar: ViewModifier {
         } else {
             PageTitleText(title: section.sidebarHome.title)
         }
+    }
+}
+
+private struct MacToolbarChatButton: View {
+    let isOpen: Bool
+    let action: () -> Void
+    @ObservedObject private var field = ShellSearch.shared.fieldMode
+
+    private var placement: BananaControlPlacement {
+        if isOpen { return .top }
+        return field.mode == .idle ? .topTrailing : .trailing
+    }
+
+    var body: some View {
+        let shape = BananaIconTile.shape(for: 36)
+        Button(action: action) {
+            BananaAIIcon(placement: placement, size: 26)
+                .frame(width: 36, height: 36)
+                .contentShape(shape)
+        }
+        .buttonStyle(.borderless)
+        .glassEffect(.regular.interactive(), in: shape)
+        .overlay {
+            if isOpen {
+                shape.strokeBorder(DS.Palette.accent.opacity(0.6), lineWidth: 1.5)
+                    .allowsHitTesting(false)
+            }
+        }
+        .help(isOpen ? "Hide Chat" : "Show Chat")
+        .accessibilityLabel(isOpen ? "Hide chat" : "Show chat")
+        .accessibilityIdentifier("shell.ai")
     }
 }
 

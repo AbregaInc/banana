@@ -17,6 +17,21 @@ final class MailComposeUITest: MailUITestCase {
         snap("delivery-confirmed")
     }
 
+    func testSendAndDoneIsReachableWhileTypingAReply() throws {
+        try XCTSkipIf(isPad, "The compact reply sheet is used on iPhone")
+        launch()
+        beginReply(to: "q3")
+        typeIntoBody("Thanks.")
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let action = button(MailID.sendAndDone)
+        XCTAssertTrue(action.isHittable)
+        XCTAssertLessThanOrEqual(action.frame.maxY, keyboard.frame.minY + 1)
+        snap("reply-keyboard-send-and-done")
+        action.tap()
+        XCTAssertTrue(waitGone(body, timeout: 5))
+    }
+
     private func beginReply(to key: String, _ style: String = "Reply") {
         if hasPane {
             row(key).tap()
@@ -211,14 +226,14 @@ final class MailComposeUITest: MailUITestCase {
         let from = element(MailID.composerFrom)
         XCTAssertTrue(from.waitForExistence(timeout: 5), "From shows: there are three addresses to send as")
         XCTAssertTrue(element(MailID.composerSignature).exists, "the default address signs")
-        XCTAssertTrue(app.staticTexts["Abrega Inc. \u{00B7} plan.example"].exists, "with its own words")
+        XCTAssertTrue(proseExists(containing: "Abrega Inc. \u{00B7} plan.example"), "with its own words")
         snap("00-default-signature")
         from.tap()
         let alias = element(MailID.composerFromChoice("hello@plan.example"))
         XCTAssertTrue(alias.waitForExistence(timeout: 3), "the list of addresses")
         snap("01-from-open")
         alias.tap()
-        XCTAssertTrue(app.staticTexts["I read this address every morning."].waitForExistence(timeout: 5), "the signature changed with From")
+        XCTAssertTrue(proseExists(containing: "I read this address every morning.", timeout: 5), "the signature changed with From")
         snap("02-alias-signature")
         from.tap()
         element(MailID.composerFromChoice("noor@work.example")).tap()
@@ -228,7 +243,7 @@ final class MailComposeUITest: MailUITestCase {
         snap("03-no-signature")
         from.tap()
         element(MailID.composerFromChoice("noor@plan.example")).tap()
-        XCTAssertTrue(app.staticTexts["Abrega Inc. \u{00B7} plan.example"].waitForExistence(timeout: 5), "back to the first")
+        XCTAssertTrue(proseExists(containing: "Abrega Inc. \u{00B7} plan.example", timeout: 5), "back to the first")
         element(MailID.composerSignatureRemove).tap()
         XCTAssertTrue(waitGone(element(MailID.composerSignature), timeout: 3), "removed")
         let putBack = element(MailID.composerSignaturePutBack)
@@ -362,6 +377,16 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(text.contains("1. one\n2. two"), "and the next number: \(text)")
         hideKeyboard()
         let send = button(MailID.send)
+        XCTAssertTrue(send.waitForExistence(timeout: 3))
+        Thread.sleep(forTimeInterval: 0.5)
+        var lastFrame = send.frame
+        _ = waitUntil(timeout: 2) {
+            Thread.sleep(forTimeInterval: 0.25)
+            let current = send.frame
+            let settled = current == lastFrame && send.isHittable
+            lastFrame = current
+            return settled
+        }
         if !send.isHittable { app.swipeUp() }
         send.tap()
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 3))
@@ -370,7 +395,7 @@ final class MailComposeUITest: MailUITestCase {
         snap("02-sent-formatted")
         XCTAssertTrue(conversationShows("quoted words", timeout: 3), "the quote is in the sent message")
         XCTAssertTrue(conversationShows("slanted", timeout: 3))
-        XCTAssertTrue(app.staticTexts["first"].exists || app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'first'")).firstMatch.exists, "the list items")
+        XCTAssertTrue(conversationShows("first", timeout: 2), "the list items")
     }
 
     func testScheduleWithAPresetThenReschedulesCancelsUndoesAndSendsNow() {
@@ -488,4 +513,104 @@ final class MailComposeUITest: MailUITestCase {
         XCTAssertTrue(draftRow.waitForExistence(timeout: 5), "the draft is in Drafts: \(visibleRowKeys())")
         snap("02-drafts")
     }
+}
+
+final class MobileMessagesInteractionTests: XCTestCase {
+    func testDefaultInboxUsesMailNavigation() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BANANA_MIXED_INBOX_REVIEW"] == "1", "Requires the local Messages review app")
+        let app = XCUIApplication(bundleIdentifier: "org.example.banana.messages.panelreview")
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud", "--mail-open", "q3"]
+        app.launch()
+        let back = app.buttons[MailID.back]
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        XCTAssertEqual(app.buttons.matching(identifier: MailID.back).count, 1)
+        XCTAssertFalse(app.navigationBars.buttons["Back"].exists)
+        capture("Default mail reader")
+        back.tap()
+        XCTAssertTrue(app.descendants(matching: .any)[MailID.list].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    private func capture(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func reviewApp() throws -> XCUIApplication {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["BANANA_MIXED_INBOX_REVIEW"] == "1", "Requires the seeded local Messages review app")
+        let app = XCUIApplication(bundleIdentifier: "org.example.banana.messages.panelreview")
+        continueAfterFailure = false
+        return app
+    }
+
+    private func open(_ app: XCUIApplication, _ route: String, _ key: String) {
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud", route, key]
+        app.launch()
+    }
+
+    private func tap(_ element: XCUIElement) {
+        XCTAssertTrue(element.waitForExistence(timeout: 15))
+        XCTAssertTrue(element.isHittable)
+        element.tap()
+    }
+
+    func testGroupSenderOpensContactCard() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", "1@g.us")
+        tap(app.buttons["whatsapp.sender.0"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        capture("WhatsApp sender card")
+        tap(app.buttons["Done"])
+    }
+
+    func testSendAndDoneAdvancesMixedInbox() throws {
+        let app = try reviewApp()
+        open(app, "--mail-open", "q3")
+        tap(app.buttons["mail.sender.q3~3"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        tap(app.buttons["contact.card.messageDetails"])
+        XCTAssertTrue(app.descendants(matching: .any)["mail.details.sheet"].firstMatch.waitForExistence(timeout: 5))
+        tap(app.buttons["mail.details.close"])
+        tap(app.buttons["mail.reader.more"])
+        tap(app.buttons["Reply to all"])
+        let body = app.textViews[MailID.composerBody]
+        tap(body)
+        body.typeText("Fixture reply")
+        let done = app.buttons[MailID.sendAndDone]
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        let keyboardIsVisible = NSPredicate { _, _ in
+            keyboard.frame.intersection(app.frame).height > 100
+        }
+        expectation(for: keyboardIsVisible, evaluatedWith: keyboard)
+        waitForExpectations(timeout: 5)
+        XCTAssertLessThanOrEqual(done.frame.maxY, keyboard.frame.minY + 1)
+        capture("Send and Done above keyboard")
+        tap(done)
+        XCTAssertTrue(body.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["mail.reader.more"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["mail.sender.q3~3"].exists)
+    }
+
+    func testInboxRowAvatarOpensConversationAndConversationAvatarOpensContactCard() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud"]
+        app.launch()
+        let emailRow = app.descendants(matching: .any)[MailID.row("q3")].firstMatch
+        XCTAssertTrue(emailRow.waitForExistence(timeout: 15))
+        emailRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
+        XCTAssertTrue(app.buttons["mail.avatar.q3~3"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Contact"].exists)
+        tap(app.buttons["mail.avatar.q3~3"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        tap(app.buttons["Done"])
+        if app.buttons[MailID.back].exists { tap(app.buttons[MailID.back]) }
+        let whatsAppRow = app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch
+        XCTAssertTrue(whatsAppRow.waitForExistence(timeout: 10))
+        whatsAppRow.coordinate(withNormalizedOffset: CGVector(dx: 0.095, dy: 0.35)).tap()
+        XCTAssertTrue(app.buttons["whatsapp.sender.0"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Contact"].exists)
+    }
+
 }

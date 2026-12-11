@@ -2,6 +2,9 @@
 import Foundation
 import CryptoKit
 import GRDB
+#if os(iOS)
+import UIKit
+#endif
 
 enum MailOnDemandLoadResult: Equatable, Sendable {
     case loaded
@@ -49,13 +52,18 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private lazy var conversationLoader = GmailConversationLoader(stores: stores, writer: writer, api: api) { [access] account in
         try await access.mailAccessToken(accountID: account).value
     }
-    private lazy var gmailSearch = MailGmailSearch(stores: stores, ranked: MailRankedIndex(stores,writer:writer), dependencies: .init(
+    private lazy var gmailSearch = MailGmailSearch(
+        stores: stores,
+        ranked: MailRankedIndex(stores, writer: writer, pace: { [paceGauge] in paceGauge.pace() },
+                                pause: { [paceGauge] in paceGauge.pause(afterWorking: $0) }),
+        dependencies: .init(
         api: api, token: { [access] account in try await access.mailAccessToken(accountID: account).value },
-        store: { [writer] fetched, account in
+        store: { [writer, clock] fetched, account in
+            let nowMS = Int64(clock.now.timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
                 var change = MailStoreChange()
                 for message in fetched {
-                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], in: db))
+                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
                 }
                 return change
             }
@@ -65,7 +73,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             return self.accounts.filter { $0.state == .connected }.map(\.id)
         },
         changed: { [weak self] in self?.refreshSearches() }))
-    private lazy var searchIndexer = MailSearchIndexer(stores: stores) { [writer] messages in
+    private lazy var searchIndexer = MailSearchIndexer(
+        stores: stores,
+        pace: { [paceGauge] in paceGauge.pace() },
+        pause: { [paceGauge] in paceGauge.pause(afterWorking: $0) }
+    ) { [writer] messages in
         _ = try await writer.transact { try MailSearchIndexer.mark(messages, in: $0) }
     }
     private lazy var inlinePictures = MailInlinePictures(stores: stores, api: api) { [access] account in
@@ -85,11 +97,26 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var downloads: [Download: Task<Void, Never>] = [:]
     let paceGauge = MailPaceGauge()
     private lazy var cloudPull: MailCloudPull? = cloudFeed.map { [paceGauge] in
-        MailCloudPull(stores: stores, loader: conversationLoader, source: $0, pace: { paceGauge.pace() })
+        MailCloudPull(stores: stores, loader: conversationLoader, source: $0,
+                      pace: { paceGauge.pace() },
+                      pause: { paceGauge.pause(afterWorking: $0) })
     }
-    private lazy var reprepare = MailReprepare(stores: stores, loader: conversationLoader, pace: { [paceGauge] in paceGauge.pace() })
+    private lazy var reprepare: MailReprepare = {
+        #if os(iOS)
+        let windowMS: Int64? = 30 * 86_400_000
+        #else
+        let windowMS: Int64? = nil
+        #endif
+        return MailReprepare(stores: stores, loader: conversationLoader,
+                             pace: { [paceGauge] in paceGauge.pace() },
+                             pause: { [paceGauge] in paceGauge.pause(afterWorking: $0) },
+                             windowMS: windowMS,
+                             now: { [clock] in Int64(clock.now.timeIntervalSince1970 * 1_000) })
+    }()
     private var reprepareTask: Task<Void, Never>?
     private var reprepareToken = UUID()
+    private var receivedDateRepairTask: Task<Void, Never>?
+    private var receivedDateRepaired = false
     private var cloudToken = UUID()
     func preparationCounts() async -> (onRequest: Int, ahead: Int) {
         (await conversationLoader.preparedOnRequest, await conversationLoader.preparedAhead)
@@ -125,6 +152,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var deliveryRuns: Bool { active || delivering }
     private var mailboxSync: GmailMailboxSync?
     private var syncTasks: [String: Task<Void, Never>] = [:]
+    private var syncSleeping = Set<String>()
+    private var syncRecheck = Set<String>()
     private var syncOwners: [String: UUID] = [:]
     private var syncRetryAt: [String: Date] = [:]
     private var syncHealth: [String: MailSyncHealth] = [:]
@@ -169,6 +198,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var draftSentMessages: [MailDraftID: MailMessageID] = [:]
     private var draftRemoteMessages: [MailDraftID: MailMessageID] = [:]
     private var draftUndo: [UInt64: MailDraftID] = [:]
+    private var sendDoneUndo: [UInt64: (draft: MailDraftID, done: MailReceipt)] = [:]
+    private var sendArchivedDrafts = Set<MailDraftID>()
     private var draftSaveFailures = Set<MailDraftID>()
     private var draftGenerations: [MailDraftID: Int] = [:]
     private var draftCacheOrder: [MailDraftID] = []
@@ -185,6 +216,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     }
     private var senderStatuses: [String: WeakSenderStatus] = [:]
 
+    private final class PowerObservers: @unchecked Sendable {
+        private var tokens: [NSObjectProtocol] = []
+        func add(_ token: NSObjectProtocol) { tokens.append(token) }
+        deinit { tokens.forEach(NotificationCenter.default.removeObserver) }
+    }
+    private let powerObservers = PowerObservers()
+
     init(stores: MailStores, access: any MailAccountAccess, api: any GmailAPI,
          cloudFeed: (any MailCloudFeedSource)? = nil,
          senderPolicyAPI: (any MailSenderPolicyAPI)? = nil, clock: any MailClock = SystemMailClock(),
@@ -195,6 +233,20 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         self.deliveryAllowed = deliveryAllowed
         self.observedReadAccounts = Set(access.connectedAccountIDs.map { $0.lowercased() })
         status.value.store = .ready
+        paceGauge.startMonitoringPower()
+        var names: [Notification.Name] = [
+            ProcessInfo.thermalStateDidChangeNotification,
+            Notification.Name.NSProcessInfoPowerStateDidChange,
+        ]
+        #if os(iOS)
+        names.append(UIDevice.batteryStateDidChangeNotification)
+        #endif
+        for name in names {
+            let token = NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor [weak self] in self?.resumeWorkForPower() }
+            }
+            powerObservers.add(token)
+        }
     }
     var syncLimit: MailSyncLimit { .everything }
     var canCompose: Bool { draftDriver != nil && accounts.contains { $0.state == .connected && deliveryAllowed($0.id) } }
@@ -225,10 +277,32 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         wants(conversationSubscriptions.values.map(\.id))
         startDownloads()
         kickCloud()
-        kickReprepare(restart: true)
+        kickReprepare(restart: false)
+        kickReceivedDateRepairIfNeeded()
         searchIndexer.kick()
         if !readAccounts.isEmpty { gmailSearch.warm() }
         kickDelivery()
+    }
+
+    private func kickReceivedDateRepairIfNeeded() {
+        guard !receivedDateRepaired, receivedDateRepairTask == nil else { return }
+        let stores = self.stores, writer = self.writer, nowMS = Int64(clock.now.timeIntervalSince1970 * 1_000)
+        receivedDateRepairTask = Task(priority: .utility) { [weak self] in
+            let completed = (try? await MailReceivedDateRepair.runIfNeeded(stores: stores, writer: writer, nowMS: nowMS)) != nil
+            await MainActor.run {
+                guard let self else { return }
+                self.receivedDateRepairTask = nil
+                if completed { self.receivedDateRepaired = true }
+            }
+        }
+    }
+
+    private func resumeWorkForPower() {
+        guard active, paceGauge.pace() != .stopped else { return }
+        kickCloud()
+        kickReprepare(restart: false)
+        searchIndexer.kick()
+        if !readAccounts.isEmpty { gmailSearch.warm() }
     }
 
     private func kickReprepare(restart: Bool = false) {
@@ -236,7 +310,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         let pass = reprepare, token = UUID()
         reprepareToken = token
         reprepareTask = Task(priority: .utility) { [weak self] in
-            if restart { await pass.restart() }
+            if restart { await pass.restart() } else { try? await pass.resumeOrRecheck() }
             while !Task.isCancelled {
                 guard let step = try? await pass.step(), step.more else { break }
             }
@@ -663,10 +737,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         }
                     }
                     if !fetched.isEmpty {
+                        let nowMS = Int64(self.clock.now.timeIntervalSince1970 * 1_000)
                         _ = try await writer.transact { db in
                             var change = MailStoreChange()
                             for message in fetched {
-                                change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], in: db))
+                                change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
                             }
                             return change
                         }
@@ -1754,6 +1829,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         refreshRefusals()
         kickDelivery()
         for account in accounts where account.state == .connected {
+            if active, (syncRetryAt[account.id] ?? .distantPast) <= clock.now {
+                if syncSleeping.contains(account.id) {
+                    stopSync(account: account.id)
+                } else if syncTasks[account.id] != nil {
+                    syncRecheck.insert(account.id)
+                }
+            }
             startSync(account.id)
             loadLabels(account.id)
             pageTasks[account.id]?.cancel(); pageTasks[account.id] = nil
@@ -2386,17 +2468,18 @@ extension MailLiveSource {
             sourceSelected: { [weak self] account, cloud in
                 await self?.selectSyncSource(cloud: cloud, account: account)
             })
-        let writer = self.writer
+        let writer = self.writer, clock = self.clock
         delivery = GmailIntentDelivery(store: intent, api: api, token: { [access] account in
             try await access.mailAccessToken(accountID: account).value
         }, allowed: { [weak self] account in
             await self?.canDeliver(account) ?? false
         }, accept: { account, value in
             guard let message = value.id, let history = value.historyId else { throw GmailIntentDelivery.Failure.malformedConfirmation }
+            let nowMS = Int64(clock.now.timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
                 let previous = try String.fetchOne(db, sql: "SELECT m.history_id FROM message m JOIN account a ON a.account_pk=m.account_pk WHERE a.email=? AND m.gmail_id=?", arguments: [account, message]).flatMap(GmailNumber.unsigned)
                 if let previous, previous > history { throw GmailIntentDelivery.Failure.staleConfirmation }
-                let change = try MailMessageImporter.apply(FetchedMessage(wire: value, floor: history, headers: MessageHeaders(payload: value.payload), structure: nil), account: account, myAddresses: [account], in: db)
+                let change = try MailMessageImporter.apply(FetchedMessage(wire: value, floor: history, headers: MessageHeaders(payload: value.payload), structure: nil), account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 guard !change.conversations.isEmpty else { throw GmailIntentDelivery.Failure.staleConfirmation }
                 return change
             }
@@ -2543,6 +2626,10 @@ extension MailLiveSource {
                 catch { self?.emit(.notSaved(receipt, .unavailable)) }
             }
             return receipt
+        }
+        if let archived = sendDoneUndo.removeValue(forKey: original.sequence) {
+            sendArchivedDrafts.remove(archived.draft)
+            return undo(archived.done)
         }
         guard (pendingActions.contains(original.sequence) || savedActions[original.sequence] != nil),
               !undoRequested.contains(original.sequence), nextActionSequence > 0, nextActionSequence < Int64.max else {
@@ -2827,6 +2914,7 @@ extension MailLiveSource {
         let wasChecking = checkingForNewMail
         for key in Array(syncTasks.keys) where account == nil || account == key {
             syncTasks[key]?.cancel(); syncTasks[key] = nil; syncOwners[key] = nil
+            syncSleeping.remove(key); syncRecheck.remove(key)
             checkingForNewMail.remove(key)
         }
         if wasChecking != checkingForNewMail { publishAccountStatus() }
@@ -2862,6 +2950,8 @@ extension MailLiveSource {
             defer {
                 if self.syncOwners[account] == owner {
                     self.syncTasks[account] = nil; self.syncOwners[account] = nil
+                    self.syncSleeping.remove(account); self.syncRecheck.remove(account)
+                    if self.checkingForNewMail.remove(account) != nil { self.publishAccountStatus() }
                 }
             }
             var attempts = 0
@@ -2898,7 +2988,17 @@ extension MailLiveSource {
                     self.syncHealth[account] = more ? .catchingUp : .live
                     try await self.loadRemovalStatus()
                     self.publishAccounts()
-                    try await self.clock.sleep(until: self.clock.now.addingTimeInterval(more ? 2 : 30))
+                    if self.syncRecheck.remove(account) != nil { continue }
+                    let idleDelay: TimeInterval = self.syncUsesCloud[account] == true ? 10 : 30
+                    let wakeAt = self.clock.now.addingTimeInterval(more ? 2 : idleDelay)
+                    self.syncSleeping.insert(account)
+                    do {
+                        try await self.clock.sleep(until: wakeAt)
+                        self.syncSleeping.remove(account)
+                    } catch {
+                        self.syncSleeping.remove(account)
+                        throw error
+                    }
                 } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
                     guard !Task.isCancelled else { return }
                     if self.checkingForNewMail.remove(account) != nil { self.publishAccountStatus() }
@@ -3178,7 +3278,9 @@ extension MailLiveSource {
         }
         if record.state == .sent && previous != nil && previous != .sent {
             emit(.sent(id, draft.conversation))
-            if record.thenDone { _ = apply(.done, to: .conversations([draft.conversation])) }
+            if record.thenDone, sendArchivedDrafts.remove(id) == nil {
+                _ = apply(.done, to: .conversations([draft.conversation]))
+            }
         }
         if record.state == .failed && previous != nil && previous != .failed { emit(.sendFailed(id, .other)) }
         for (token, subscription) in conversationSubscriptions where subscription.id == draft.conversation || subscription.id == previousConversation { refreshConversation(token) }
@@ -3667,13 +3769,35 @@ extension MailLiveSource {
     @discardableResult func send(_ id: MailDraftID, _ options: MailSendOptions) -> MailReceipt {
         guard let driver = draftDriver else { return MailReceipt(sequence: 0, count: 0) }
         let receipt = draftReceipt(), expectedEditToken = draftCache[id]?.editToken
+        if options.thenDone, let conversation = draftCache[id]?.conversation,
+           subscriptions.values.contains(where: { ($0.last?.rows ?? []).contains(where: { $0.id == conversation }) }) {
+            let doneReceipt = apply(.done, to: .conversations([conversation]))
+            if doneReceipt.sequence != 0 {
+                sendDoneUndo[receipt.sequence] = (id, doneReceipt)
+                sendArchivedDrafts.insert(id)
+            }
+        }
         enqueueDraftWork { [weak self] in
-            guard self?.draftSaveFailures.contains(id) == false else { self?.emit(.notSaved(receipt, .unavailable)); return }
+            guard self?.draftSaveFailures.contains(id) == false else {
+                self?.rollbackSendDone(for: receipt.sequence)
+                self?.emit(.notSaved(receipt, .unavailable))
+                return
+            }
             do { try await driver.queueSend(id, options: options, expectedEditToken: expectedEditToken); self?.emit(.applied(receipt, count: 1)) }
-            catch { self?.emit(.notSaved(receipt, .unavailable)); return }
+            catch {
+                self?.rollbackSendDone(for: receipt.sequence)
+                self?.emit(.notSaved(receipt, .unavailable))
+                return
+            }
             self?.resumeDraftDelivery()
         }
         return receipt
+    }
+
+    private func rollbackSendDone(for sendSequence: UInt64) {
+        guard let archived = sendDoneUndo.removeValue(forKey: sendSequence) else { return }
+        sendArchivedDrafts.remove(archived.draft)
+        _ = undo(archived.done)
     }
     func cancelSend(_ id: MailDraftID) async -> Bool {
         await draftWork?.value

@@ -397,7 +397,7 @@ private struct ShellMailComposer: View {
             guard wasUp, !isUp else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                if !chrome.keyboardUp, !model.awaitingFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
+                if !chrome.keyboardUp, !model.awaitingFocus, !model.hasFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
             }
         }
     }
@@ -419,7 +419,7 @@ struct MailReaderAware<Content: View>: View {
         @ObservedObject var navigation: MailNavigation
         let session: MailSession
         let content: (MailSession?) -> Content
-        var body: some View { content(navigation.reader == nil ? nil : session) }
+        var body: some View { content((navigation.reader == nil || navigation.reader?.id.isWhatsApp == true) ? nil : session) }
     }
 }
 #endif
@@ -512,10 +512,16 @@ struct ShellSwitcherOverlay: View {
     let open: (ShellPage) -> Void
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var badges = ActionBadges.shared
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = featureAccess.whatsAppAvailable
+        #endif
         if chrome.switcherOpen {
             ZStack(alignment: .bottomLeading) {
                 Color.black.opacity(0.22)

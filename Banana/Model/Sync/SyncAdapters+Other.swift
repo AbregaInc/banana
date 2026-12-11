@@ -48,6 +48,8 @@ extension SyncAdapters {
             BookingTypeAdapter.adapter(stores.bookingTypes),
             WhereaboutsAdapter.adapter(WhereaboutsStore.shared),
             AssistantConversationAdapter.adapter(assistantSyncSource),
+            MessagingSyncAdapter.adapter(messagingSyncSource),
+            DesktopPeerSyncAdapter.adapter(desktopPeerSyncSource),
         ]
         #if BANANA_MODULE_PODCASTS && BANANA_MODULE_NOTES
         assert(Set(adapters.flatMap(\.types)) == Set(EverythingElseTypes.all), "EverythingElseTypes is out of date")
@@ -73,6 +75,52 @@ extension SyncAdapters {
     }
 
     private static let emptyAssistantSyncSource = EmptyAssistantConversationSyncSource()
+    #endif
+
+    private static var messagingSyncSource: MessagingRelaySyncSource {
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MacWhatsAppRelayHost.shared
+        #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MobileWhatsAppRelayClient.shared
+        #else
+        emptyMessagingSyncSource
+        #endif
+    }
+
+    #if !(BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED && (os(macOS) || os(iOS)))
+    @MainActor
+    private final class EmptyMessagingRelaySyncSource: MessagingRelaySyncSource {
+        func syncSnapshotMessagingStates() -> [String: MessagingRelayState] { [:] }
+        func syncSnapshotMessagingThreads() -> [String: MessagingRelayThread] { [:] }
+        func syncSnapshotMessagingActions() -> [String: MessagingRelayAction] { [:] }
+        func adoptSyncedMessagingStates(_ incoming: [(id: String, state: MessagingRelayState)]) -> [String: SyncApplied] { [:] }
+        func adoptSyncedMessagingThreads(_ incoming: [(id: String, thread: MessagingRelayThread)]) -> [String: SyncApplied] { [:] }
+        func adoptSyncedMessagingActions(_ incoming: [(id: String, action: MessagingRelayAction)]) -> [String: SyncApplied] { [:] }
+        func removeSyncedMessagingRecords(type: String, ids: [String]) {}
+        func noteMissingMessagingSyncKey() {}
+    }
+
+    private static let emptyMessagingSyncSource = EmptyMessagingRelaySyncSource()
+    #endif
+
+    private static var desktopPeerSyncSource: DesktopPeerSyncSource {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        DesktopAssistantLink.shared
+        #else
+        emptyDesktopPeerSyncSource
+        #endif
+    }
+
+    #if !(BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT)
+    @MainActor
+    private final class EmptyDesktopPeerSyncSource: DesktopPeerSyncSource {
+        func syncSnapshotDesktopPeers() -> [String: DesktopPeerRecord] { [:] }
+        func adoptSyncedDesktopPeers(_ incoming: [(id: String, record: DesktopPeerRecord)]) -> [String: SyncApplied] { [:] }
+        func removeSyncedDesktopPeers(_ ids: [String]) {}
+        func noteMissingDesktopPeerSyncKey() {}
+    }
+
+    private static let emptyDesktopPeerSyncSource = EmptyDesktopPeerSyncSource()
     #endif
 
     static func prepareEverythingElse() async {

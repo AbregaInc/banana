@@ -24,15 +24,20 @@ struct MailArrangement: Equatable, Sendable {
     var showsDetails: Bool
     var canShowPane: Bool
     var canShowDetails: Bool
+    var accessibilityText: Bool = false
 
     static func choose(width: Double, wantsPane: Bool = true, wantsDetails: Bool = true,
-                       controlColumn: Bool = true) -> MailArrangement {
-        let canShowPane = width >= paneAt
-        let canShowDetails = width >= (controlColumn ? detailsAt : detailsAt - controlWidth)
+                       controlColumn: Bool = true, accessibilityText: Bool = false) -> MailArrangement {
+        let canShowPane = !accessibilityText && width >= paneAt
+        let canShowDetails = !accessibilityText && width >= (controlColumn ? detailsAt : detailsAt - controlWidth)
         let showsPane = wantsPane && canShowPane
-        return MailArrangement(width: width, showsControl: controlColumn && width >= controlAt, showsPane: showsPane,
+        return MailArrangement(width: width,
+                               showsControl: controlColumn && !accessibilityText && width >= controlAt,
+                               showsPane: showsPane,
                                showsDetails: showsPane && wantsDetails && canShowDetails,
-                               canShowPane: canShowPane, canShowDetails: canShowDetails)
+                               canShowPane: canShowPane,
+                               canShowDetails: canShowDetails,
+                               accessibilityText: accessibilityText)
     }
 
     var listColumnWidth: Double {
@@ -40,7 +45,7 @@ struct MailArrangement: Equatable, Sendable {
         return width - (showsControl ? Self.controlWidth : 0)
     }
 
-    var usesOneLineRows: Bool { listColumnWidth >= Self.oneLineListMinWidth }
+    var usesOneLineRows: Bool { !accessibilityText && listColumnWidth >= Self.oneLineListMinWidth }
 
     var tapOpens: Bool { !showsPane }
 

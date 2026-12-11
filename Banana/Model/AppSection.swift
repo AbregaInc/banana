@@ -7,7 +7,12 @@ enum AppSection: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .plan: "Plan"
-        case .mail: "Email"
+        case .mail:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            FeatureAccessStore.network.allows("whatsapp") ? "Messages" : "Email"
+            #else
+            "Email"
+            #endif
         case .workouts: "Workouts"
         case .sleep: "Sleep"
         case .trends: "Trends"

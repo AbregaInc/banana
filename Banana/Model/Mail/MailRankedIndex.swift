@@ -6,17 +6,26 @@ import MailTantivy
 import UniformTypeIdentifiers
 
 actor MailRankedIndex {
+    static let commitBatch = 1_024
+    private static let queryChunk = 256
     private let stores: MailStores
     private let writer: MailWriter
+    private let pause: @Sendable (TimeInterval) -> TimeInterval?
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var engine: TantivyIndex?
     private var lease: FileHandle?
     private var working = false
     private var revision: UInt64 = 0
     private(set) var ready = false
     private static let fields = ["subject", "sender", "recipients", "snippet", "body", "filename", "attachments"]
-    init(_ stores: MailStores, writer: MailWriter? = nil) {
+    init(_ stores: MailStores, writer: MailWriter? = nil,
+         pace: @escaping @Sendable () -> MailWorkPace = { .full },
+         pause: (@Sendable (TimeInterval) -> TimeInterval?)? = nil,
+         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
         self.stores = stores
         self.writer = writer ?? MailWriter(stores: stores, sink: nil)
+        self.pause = pause ?? { work in pace().pause(afterWorking: work) }
+        self.sleep = sleep
     }
 
     struct Document: Sendable {
@@ -131,7 +140,15 @@ actor MailRankedIndex {
         }
     }
 
-    private func openOrBuild() async throws {
+    private func rest(after start: ContinuousClock.Instant) async throws -> Bool {
+        let elapsed = start.duration(to: .now).components
+        let seconds = max(0, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+        guard let wait = pause(seconds) else { return false }
+        if wait > 0 { try await sleep(wait) }
+        return true
+    }
+
+    private func openOrBuild() async throws -> Bool {
         let directory = stores.directories.cache.appendingPathComponent("RankedMail.noindex", isDirectory: true)
         try lock(directory)
         let path = directory.appendingPathComponent("v3", isDirectory: true)
@@ -151,8 +168,9 @@ actor MailRankedIndex {
             fm.fileExists(atPath: path.appendingPathComponent("meta.json").path), let existing = try? Self.open(path)
         {
             engine = existing
-            return
+            return true
         }
+        guard pause(0) != nil else { return false }
         if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
         for old in retired where fm.fileExists(atPath: old.path) { try fm.removeItem(at: old) }
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
@@ -164,6 +182,8 @@ actor MailRankedIndex {
         var cursor: Int64 = 0
         while true {
             try Task.checkCancellation()
+            guard pause(0) != nil else { return false }
+            let start = ContinuousClock.now
             let after = cursor
             let batch = try await stores.searchReader.read {
                 try Self.documents($0, where: "m.msg_pk>? ORDER BY m.msg_pk LIMIT 256", [after])
@@ -172,10 +192,12 @@ actor MailRankedIndex {
             try index.indexDocs(docs: batch.map(\.native))
             try await writer.maintainSearchIndex { try Self.hints(batch, in: $0) }
             cursor = last.id
+            guard try await rest(after: start) else { return false }
         }
         try index.commit()
         try Data(epoch.utf8).write(to: marker, options: .atomic)
         engine = index
+        return true
     }
 
     private struct Change: Sendable {
@@ -184,38 +206,55 @@ actor MailRankedIndex {
         let version: Data
     }
 
-    private func updateBatch(_ index: TantivyIndex) async throws -> Bool {
+    private enum BatchOutcome { case more, done, paused }
+
+    private func updateBatch(_ index: TantivyIndex) async throws -> BatchOutcome {
+        guard pause(0) != nil else { return .paused }
+        let start = ContinuousClock.now
         let changes = try await stores.searchReader.read { db in
-            let headers = try Row.fetchAll(db, sql: "SELECT msg,version FROM idx.ranked_dirty LIMIT 128").map {
+            let headers = try Row.fetchAll(db, sql: "SELECT msg,version FROM idx.ranked_dirty LIMIT ?", arguments: [Self.commitBatch]).map {
                 Change(msg: $0[0], account: nil, gmailID: nil, version: $0[1])
             }
-            let blobs = try Row.fetchAll(
+            let remaining = max(0, Self.commitBatch - headers.count)
+            let blobs: [Change] = remaining == 0 ? [] : try Row.fetchAll(
                 db,
                 sql: """
                     SELECT m.msg_pk,b.account,b.gmail_id,b.version FROM
-                    (SELECT * FROM blobs.ranked_blob_dirty LIMIT 128) b
+                    (SELECT * FROM blobs.ranked_blob_dirty LIMIT ?) b
                     LEFT JOIN idx.account a ON a.email=b.account
                     LEFT JOIN idx.message m ON m.account_pk=a.account_pk AND m.gmail_id=b.gmail_id
-                    """
+                    """, arguments: [remaining]
             ).map { Change(msg: $0[0], account: $0[1], gmailID: $0[2], version: $0[3]) }
             return headers + blobs
         }
-        guard !changes.isEmpty else { return false }
+        guard !changes.isEmpty else { return .done }
         let ids = Set(changes.compactMap(\.msg)).sorted()
+        var docs: [Document] = []
         if !ids.isEmpty {
-            let placeholders = ids.map { _ in "?" }.joined(separator: ",")
-            let docs = try await stores.searchReader.read {
-                try Self.documents($0, where: "m.msg_pk IN (\(placeholders))", StatementArguments(ids))
+            for offset in stride(from: 0, to: ids.count, by: Self.queryChunk) {
+                try Task.checkCancellation()
+                let chunk = Array(ids[offset..<min(offset + Self.queryChunk, ids.count)])
+                let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
+                let fetched = try await stores.searchReader.read {
+                    try Self.documents($0, where: "m.msg_pk IN (\(placeholders))", StatementArguments(chunk))
+                }
+                for id in chunk {
+                    let field = DocumentField(name: "id", value: .u64(UInt64(id)))
+                    if try index.docExists(id: field) { try index.deleteDoc(id: field) }
+                }
+                if !fetched.isEmpty {
+                    try index.indexDocs(docs: fetched.map(\.native))
+                    docs.append(contentsOf: fetched)
+                }
             }
-            for id in ids {
-                let field = DocumentField(name: "id", value: .u64(UInt64(id)))
-                if try index.docExists(id: field) { try index.deleteDoc(id: field) }
-            }
-            if !docs.isEmpty { try index.indexDocs(docs: docs.map(\.native)) }
             try index.commit()
             try await writer.maintainSearchIndex { db in
-                try db.execute(
-                    sql: "DELETE FROM ranked_hint WHERE msg IN (\(placeholders))", arguments: StatementArguments(ids))
+                for offset in stride(from: 0, to: ids.count, by: Self.queryChunk) {
+                    let chunk = Array(ids[offset..<min(offset + Self.queryChunk, ids.count)])
+                    let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
+                    try db.execute(
+                        sql: "DELETE FROM ranked_hint WHERE msg IN (\(placeholders))", arguments: StatementArguments(chunk))
+                }
                 try Self.hints(docs, in: db)
                 for change in changes where change.account == nil {
                     try db.execute(
@@ -233,20 +272,33 @@ actor MailRankedIndex {
                 }
             }
         }
-        return true
+        guard try await rest(after: start) else { return .paused }
+        return .more
     }
 
-    func synchronize() async throws {
-        guard !working else { return }
+    @discardableResult
+    func synchronize() async throws -> Bool {
+        guard !working else { return ready }
         revision &+= 1
         working = true
         ready = false
         defer { working = false }
         do {
-            if engine == nil { try await openOrBuild() }
-            guard let engine else { return }
-            while try await updateBatch(engine) { try Task.checkCancellation() }
-            ready = true
+            if engine == nil {
+                guard try await openOrBuild() else { return false }
+            }
+            guard let engine else { return false }
+            while true {
+                switch try await updateBatch(engine) {
+                case .more:
+                    try Task.checkCancellation()
+                case .done:
+                    ready = true
+                    return true
+                case .paused:
+                    return false
+                }
+            }
         } catch {
             engine = nil
             throw error

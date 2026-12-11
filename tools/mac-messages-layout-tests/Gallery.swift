@@ -1,0 +1,168 @@
+
+@MainActor final class MacWhatsAppActivity: ObservableObject {
+    var labels = [String: String]()
+}
+
+@MainActor final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
+    enum Connection: Equatable { case online, linking, qr(String), failed }
+    let accountID: String? = "gallery"
+    let activity = MacWhatsAppActivity()
+    var connection = Connection.online
+    let sendingThreads = Set<String>()
+    var names = WhatsAppNames()
+    let recovery = WhatsAppRecovery()
+    let refreshID = 0
+    let chats = ["Design group", "Project group"].enumerated().map {
+        WhatsAppChat(jid: "\($0.offset + 1)@g.us", name: $0.element, kind: "group", last_message_ts: .now, archived: false, unread: false)
+    }
+    func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
+        guard jid == "456@lid" else { return nil }
+        return try? MacWhatsAppPhoto.thumbnail(at: URL(filePath: CommandLine.arguments[2]).appending(path: "first.jpg"))
+    }
+    func openDirectChat(for jid: String) -> (() -> Void)? { nil }
+    var data = Data()
+    var olderData = Data()
+    func read(_ action: WhatsAppAction, account: String) async throws -> Data { if case .earlier = action { return olderData }; return data }
+    func resolveNames(_ ids: Set<String>, account: String) async {}
+    func resolveReceiptIdentity(_ data: Data, target: String, account: String) async {}
+    func rememberHistory(_ records: [WhatsAppText]) { names.rememberSenders(records) }
+    func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
+    func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }
+    func send(_ text: String, to chat: String, account: String) async { preconditionFailure() }
+    func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {}
+    func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
+        guard let file = message.BananaMediaFile else { throw CocoaError(.fileNoSuchFile) }
+        return URL(filePath: CommandLine.arguments[2]).appending(path: file)
+    }
+}
+
+private extension WhatsAppConversationView {
+    @MainActor func surface(_ mode: String, message: WhatsAppText?) -> AnyView {
+        var view = self
+        view._target = State(initialValue: message)
+        view._originalID = State(initialValue: message?.id ?? "")
+        view._editText = State(initialValue: "The updated screens are ready.")
+        view._reactions = State(initialValue: [message?.id ?? "": ["456@lid":"👍"]])
+        let person = CNMutableContact()
+        person.givenName = "Noor"
+        person.familyName = "Haddad"
+        person.emailAddresses = [CNLabeledValue(label: CNLabelWork, value: "noor@plan.example" as NSString)]
+        view._sharedContact = State(initialValue: person)
+        let media = URL(filePath: CommandLine.arguments[2])
+        switch mode {
+        case "hover":
+            if let message { return AnyView(view.bubble(message).showingReactionButton().padding()) }
+        case "vote-change", "vote-retract", "vote-pending":
+            if let poll = message?.BananaPoll {
+                let ballot = MacPollView(poll: poll, mine: ["Friday"], online: true, ballotKey: "gallery.ballot") { _ in }
+                return AnyView(ballot.editingBallot(mode == "vote-retract" ? [] : ["Tuesday"]).padding())
+            }
+        case "voice-recording", "voice-review":
+            let sample = mode == "voice-review" ? media.appending(path: UUID().uuidString + ".wav") : nil
+            if let sample { try? FileManager.default.copyItem(at: media.appending(path: "note.wav"), to: sample) }
+            return AnyView(WhatsAppVoiceNote { _ in false }.previewRecording(file: sample, recording: sample == nil))
+        case "video-controls", "audio-controls":
+            if let message {
+                let file = media.appending(path: mode == "video-controls" ? "clip.mp4" : "note.wav")
+                return AnyView(MacWhatsAppAttachment(message: message) { _ in file }.previewPlayback(file).padding())
+            }
+        default: break
+        }
+        view.gallerySheet = mode
+        if mode == "history-page" {
+            view._earlierPage = State(initialValue: "page-2")
+            view._newerRecords = State(initialValue: (try? WhatsAppInbox.records(account.data)) ?? [])
+        }
+        if mode == "attachment-draft" { view._attachment = State(initialValue: URL(filePath: "/Review.pdf")) }
+        return AnyView(view)
+    }
+}
+
+@main struct Gallery {
+    typealias Row = [String: Any]
+    static func row(_ text: String, _ extra: Row = [:]) -> Row {
+        ["ChatJID":"1@g.us", "MsgID":UUID().uuidString,"SenderJID":"456@lid","SenderName":"Noor Haddad","FromMe":false,"Text":text,"DisplayText":text,"MediaType":"","Revoked":false,"DeletedForMe":false,"Timestamp":"2026-01-01T12:00:00Z"].merging(extra) { _, new in new }
+    }
+    static func button(_ type: String, _ label: String, _ id: String) -> Row { ["type":type,"display_text":label,"id":id] }
+    static func media(_ type: String, _ name: String) -> Row { row("", ["MediaType":type,"Filename":name,"BananaMediaFile":name]) }
+
+    @MainActor static func main() async throws {
+        let account = MacWhatsAppAccount()
+        try account.names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+        let poll = row("Poll", ["BananaPoll":["question":"Which day works for the review?","options":["Tuesday","Friday"],"limit":1,"incomplete":false,"ballots":["456@lid":["Friday"]]],"Buttons":[button("add_option","Add option","yes")]])
+        let chat = [row("The updated screens are ready.",["MsgID":"first"]),row("The links are in the brief."),row("Thanks, I’ll review them today.", ["FromMe":true,"SenderJID":"100@s.whatsapp.net","ReadBy":2,"Edited":true])]
+        let quote = row("I can take Friday.", ["quoted_msg_id":"first","quoted_sender_jid":"456@lid"])
+        let shared = [row("Review session",["Buttons":[button("event_time","2026-01-01T15:00:00Z","date"),button("event_response","Respond","yes")]]), row("Join Design group",["Buttons":[button("join_invite","Join group","invite 4102444800")]]),row("Shared contact",["Buttons":[button("contact_card","Noor Haddad","BEGIN:VCARD")]])]
+        let interactive = [row("Choose a delivery day",["Buttons":[button("list_row","Tuesday","a"),button("quick_reply","Friday","b")]]),row("Pinned message",["Buttons":[button("open_message","View pinned message","first")]]),row("Workshop materials · $24"),row("Payment requested · $12")]
+        let location = row("",["BananaLocation":["latitude":51,"longitude":0,"name":"Workshop","address":"City centre","live":true]])
+        let albums = [row("[Album: 2 images]"),media("image","first.jpg"),media("image","second.jpg")]
+        let notices = [row("",["PayloadKind":"viewOnce"]),row("",["PayloadKind":"stub:CIPHERTEXT"]),row("",["Revoked":true]),row("",["BananaArchiveNotice":"Vote updated · Which day works?", "BananaPollTarget":"root"])]
+        let rich = [row("_Review notes_\n- Read the *brief* at https://example.org/review\n- Ask @456 about Friday."),row("Forwarded update",["IsForwarded":true])]
+        var screens: [(String,[Row])] = [("conversation",chat),("reply",chat+[quote]),("attachment-draft",chat),("rich-text",rich),("album",albums),("media",[media("audio","note.wav"),media("video","clip.mp4"),media("document","Review.pdf")]),("photo",[media("image","second.jpg")]),("location",[location]),("interactive",interactive),("event-invite-contact",shared),("history-notices",notices),("ballot",[poll])]
+        let added: [(String,[Row])] = [
+            ("history-page",chat),("draft",chat),("quoted-draft",chat),("send-unconfirmed",chat),
+            ("typing",chat),("recording-indicator",chat),("sticker",[media("sticker","sticker.webp")]),
+            ("recovery",[row("",["BananaArchiveNotice":"Message still syncing…"]),row("",["BananaArchiveNotice":"Content unavailable on this device"])]),
+            ("receipt-reaction",chat + [row("",["ReactionToID":"first","ReactionEmoji":"❤️"])]),
+            ("group-events",["GROUP_CREATE","GROUP_PARTICIPANT_LEAVE","GROUP_PARTICIPANT_ADD"].map { row("",["PayloadKind":"stub:" + $0]) }),
+            ("restricted",["requestPhoneNumberMessage","statusMentionMessage","keepInChatMessage","newsletterAdminInviteMessage"].map { row("",["PayloadKind":$0]) }),
+            ("additional-content",["orderMessage","invoiceMessage","scheduledCallCreationMessage","stickerPackMessage","pollResultSnapshotMessage"].map { row("",["PayloadKind":$0]) }),
+            ("missing-media",[media("image","unavailable.jpg")]),("full-profile",chat),("hidden-profile",chat),("direct",chat),("offline",chat)
+        ]
+        screens += added
+        let conversations = Set(screens.map { $0.0 })
+        for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","mention","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
+        for mode in ["vote-change","vote-retract","vote-pending","voice-recording","voice-review","hover"] {
+            screens.append((mode, mode == "hover" ? chat : [poll]))
+        }
+        screens.append(("video-controls",[media("video","clip.mp4")]))
+        screens.append(("audio-controls",[media("audio","note.wav")]))
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let selected = ProcessInfo.processInfo.environment["BANANA_GALLERY_STATES"].map { Set($0.split(separator: ",").map(String.init)) }
+        for (mode, rows) in screens where selected?.contains(mode) != false {
+            let suite = "gallery." + UUID().uuidString
+            let defaults = UserDefaults(suiteName: suite)!
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let reply = WhatsAppReply(account: "gallery", jid: account.chats[0].id, defaults: defaults)
+            if ["draft","quoted-draft"].contains(mode) { defaults.set("Friday works for me.", forKey: reply.draftKey) }
+            if mode == "quoted-draft" {
+                defaults.set("first", forKey: reply.draftKey + ".quote")
+                defaults.set("Noor Haddad", forKey: reply.draftKey + ".quoteName")
+                defaults.set("The updated screens are ready.", forKey: reply.draftKey + ".quotePreview")
+            }
+            if mode == "vote-pending" { defaults.set(try JSONEncoder().encode(["Tuesday"]), forKey:"gallery.ballot") }
+            defaults.set(mode == "send-unconfirmed", forKey: reply.pendingKey)
+            account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
+            account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
+
+            let projected = mode == "direct" ? rows.map { $0.merging(["ChatJID":"456@lid"]) { _, new in new } } : rows
+            account.data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":Array(projected.reversed()),"page":[:]]])
+            let target = try WhatsAppInbox.records(account.data).first
+            account.rememberHistory(try WhatsAppInbox.records(account.data))
+            let isChat = conversations.contains(mode)
+            for (dark, compact) in isChat ? [(false,false),(true,true),(false,true),(true,false)] : [(false,false),(true,true)] {
+                account.connection = mode == "qr" ? .qr("offline-fixture") : mode == "linking" ? .linking : ["offline","link-failed"].contains(mode) ? .failed : .online
+                let direct = WhatsAppChat(jid:"456@lid",name:"Noor Haddad",kind:"dm",last_message_ts:.now,archived:false,unread:false)
+                let content = ["full-profile","hidden-profile"].contains(mode) ? AnyView(WhatsAppProfilePhoto(jid:mode == "full-profile" ? "456@lid" : "789@lid",full:true) { Text("Photo unavailable") }.frame(width:300,height:300)) : ["qr","link","linking","link-failed"].contains(mode)
+                    ? AnyView(WhatsAppLinkView(account: account,retry:{},cancel:{}))
+                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : account.chats[0]).surface(mode,message:target)
+                let width: CGFloat = isChat ? (compact ? 330 : 540) : mode == "qr" ? 420 : 380
+                let setup = ["qr","link","linking","link-failed"].contains(mode)
+                let fitted = isChat || setup ? nil : NSHostingView(rootView:content).fittingSize.height
+                let height: CGFloat = isChat ? 480 : setup ? 400 : max(60,min(520,fitted ?? 370))
+                let view = content.defaultAppStorage(defaults).environment(\.whatsAppDirectory, account).environment(\.whatsAppPhotoSession, "gallery").frame(width:width,height:height).background(Color(nsColor:.windowBackgroundColor)).environment(\.colorScheme,dark ? .dark : .light)
+                let host = NSHostingView(rootView:view)
+                let window = NSWindow(contentRect:CGRect(x:0,y:0,width:width,height:height),styleMask:.borderless,backing:.buffered,defer:false)
+                window.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
+                window.contentView = host
+                window.layoutIfNeeded()
+                try await Task.sleep(for:.milliseconds(280))
+                host.layoutSubtreeIfNeeded()
+                let rep = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
+                host.cacheDisplay(in:host.bounds,to:rep)
+                let path = URL(filePath:CommandLine.arguments[1]).appending(path: mode + (dark == compact ? "" : compact ? "-compact" : "-wide") + (dark ? "-dark.png" : "-light.png"))
+                try rep.representation(using:.png,properties:[:])!.write(to:path)
+            }
+        }
+    }
+}

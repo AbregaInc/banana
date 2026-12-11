@@ -30,14 +30,14 @@ struct MailComposerView: View {
             MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
             MailDivider(axis: .horizontal)
             MailComposerBodyArea(session: session, model: model, focused: $focused,
-                                 linking: $linking, toolsBelow: !footerHasRoom).disabled(model.isForeign)
+                                 linking: $linking, toolsBelow: !footerHasRoom || pinnedFooter).disabled(model.isForeign)
             MailSignatureBlock(model: model).disabled(model.isForeign)
             if let quote = model.quote {
                 MailQuotedBlock(part: quote)
             }
             MailDivider(axis: .horizontal)
             if model.allowsScheduling { MailSendLaterPanel(model: model) }
-            MailComposerFooter(session: session, model: model, showsTools: footerHasRoom)
+            if !pinnedFooter { MailComposerFooter(session: session, model: model, showsTools: footerHasRoom) }
             #if os(macOS)
             MailKeyHints()
             #endif
@@ -56,11 +56,20 @@ struct MailComposerView: View {
             if let request { focused = request.field }
         }
         .task(id: model.focusRequest) { await chaseCaret() }
-        .onChange(of: focused) { _, field in
+        .onChange(of: focused) { previous, field in
+            model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.composer)
+    }
+
+    private var pinnedFooter: Bool {
+        #if os(iOS)
+        frame == .sheet
+        #else
+        false
+        #endif
     }
 
     private func escape() {
@@ -187,7 +196,7 @@ struct MailQuotedBlock: View {
     }
 }
 
-private struct MailComposerFooter: View {
+struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let showsTools: Bool
@@ -206,21 +215,33 @@ private struct MailComposerFooter: View {
             .help("Discard draft (\u{21E7}\u{2318},)")
             if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign) }
             Spacer(minLength: DS.Space.s)
-            if model.canSendAndDone, model.schedule == nil {
-                Button("Send and Done") { session.sendComposer(thenDone: true) }
-                    .composerShortcut(.return, [.command, .shift])
-                    .disabled(!model.isReady)
-                    .accessibilityIdentifier(MailID.sendAndDone)
-                    .help("Send, and mark the conversation Done (\u{21E7}\u{2318}Return)")
-            }
+            #if os(iOS)
             if model.allowsScheduling { MailSendLaterButton(model: model) }
-            Button(model.schedule == nil ? "Send" : MailScheduleCopy.schedule) { session.sendComposer() }
-                .buttonStyle(.borderedProminent)
-                .composerShortcut(.return, .command)
-                .disabled(!model.isReady)
-                .accessibilityIdentifier(MailID.send)
-                .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
+            if model.canSendAndDone, model.schedule == nil {
+                sendButton.buttonStyle(.bordered)
+                doneButton.buttonStyle(.borderedProminent)
+            } else { sendButton.buttonStyle(.borderedProminent) }
+            #else
+            if model.canSendAndDone, model.schedule == nil { doneButton }
+            if model.allowsScheduling { MailSendLaterButton(model: model) }
+            sendButton.buttonStyle(.borderedProminent)
+            #endif
         }
+    }
+
+    private var doneButton: some View {
+        Button("Send and Done") { session.sendComposer(thenDone: true) }
+            .composerShortcut(.return, [.command, .shift])
+            .disabled(!model.isReady)
+            .accessibilityIdentifier(MailID.sendAndDone)
+            .help("Send and mark the conversation Done")
+    }
+
+    private var sendButton: some View {
+        Button(model.schedule == nil ? "Send" : MailScheduleCopy.schedule) { session.sendComposer() }
+            .composerShortcut(.return, .command)
+            .disabled(!model.isReady)
+            .accessibilityIdentifier(MailID.send)
     }
 }
 

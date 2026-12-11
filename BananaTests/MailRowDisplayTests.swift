@@ -182,4 +182,19 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertEqual(intents, [.stronglyEmphasized, .emphasized])
         XCTAssertEqual(links, [URL(string: "https://example.com")!])
     }
+
+    func testLiveSessionDisplayNowTracksClockWhileRowDatesAdvanceAcrossMidnight() {
+        var current = moment(2026, 12, 7, 21, 0)
+        let sample = MailSession(source: MailFixtureSource(), now: moment(2026, 10, 5, 9, 0), deviceName: "Test", clock: { current }, isSample: true) { _, _ in }
+        let live = MailSession(source: MailFixtureSource(), now: current, deviceName: "Test", clock: { current }, isSample: false) { _, _ in }
+        let arrived = moment(2026, 12, 7, 20, 56)
+
+        current = moment(2026, 12, 9, 17, 26)
+        XCTAssertEqual(sample.displayNow, sample.now)
+        XCTAssertEqual(live.displayNow, moment(2026, 12, 9, 17, 26))
+
+        XCTAssertEqual(plain(MailDateText.row(arrived, now: moment(2026, 12, 7, 21, 0), calendar: utc, locale: us)), "8:56 PM")
+        XCTAssertEqual(MailDateText.row(arrived, now: moment(2026, 12, 8, 9, 0), calendar: utc, locale: us), "Yesterday")
+        XCTAssertEqual(MailDateText.row(arrived, now: live.displayNow, calendar: utc, locale: us), "Mon")
+    }
 }

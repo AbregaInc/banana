@@ -279,6 +279,14 @@ def check(target: Path) -> int:
         print(f"Not for distribution: {app.name} has no BananaModules in its Info.plist")
         return 1
     have = carried(setting)
+    local_only = sorted(name for name in have if MODULES[name].get("localOnly"))
+    if local_only:
+        print(f"Not for distribution: {app.name} carries local-only features: {', '.join(local_only)}")
+        return 1
+    beta_only = sorted(name for name in have if MODULES[name].get("betaOnly"))
+    if beta_only and info.get("BananaReleaseChannel") != "beta":
+        print(f"Not for distribution: {app.name} carries beta-only features: {', '.join(beta_only)}")
+        return 1
     absent = [name for name in MODULES if name not in have]
     problems: list[str] = []
     if info.get("BananaReleaseChannel") == "appstore":

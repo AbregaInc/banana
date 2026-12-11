@@ -20,18 +20,9 @@ struct MailConversationScreen: View {
         VStack(spacing: 0) {
             MailConversationHeader(session: session, open: reader.id)
             if !bottomBarShell && !wideShell { MailDivider(axis: .horizontal) }
-            if wideShell, let composer = navigation.composer, composer.answers == reader.id {
-                if navigation.dock?.mode != .full { conversation }
-                Group {
-                    if navigation.dock?.isFolded == true {
-                        MailComposerFoldedField(session: session, model: composer)
-                    } else {
-                        MailComposerBox(session: session, model: composer, navigation: navigation)
-                    }
-                }
-                .id(ObjectIdentifier(composer))
-                .padding(.horizontal, DS.Space.m)
-                .padding(.bottom, DS.Space.m)
+            if wideShell, let composer = navigation.composer {
+                MailConversationWithComposer(session: session, reader: reader, navigation: navigation,
+                                             composer: composer, inlineComposer: inlineComposer)
             } else {
                 conversation
             }
@@ -49,6 +40,41 @@ struct MailConversationScreen: View {
             MailConversationPager(session: session, reader: reader, feed: session.feed,
                                   inlineComposer: inlineComposer)
         }
+        #else
+        MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+        #endif
+    }
+}
+
+private struct MailConversationWithComposer: View {
+    let session: MailSession
+    @ObservedObject var reader: MailReaderModel
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject var composer: MailComposerModel
+    let inlineComposer: Bool
+
+    var body: some View {
+        if composer.answers == reader.id {
+            if navigation.dock?.mode != .full { conversation }
+            Group {
+                if navigation.dock?.isFolded == true {
+                    MailComposerFoldedField(session: session, model: composer)
+                } else {
+                    MailComposerBox(session: session, model: composer, navigation: navigation)
+                }
+            }
+            .id(ObjectIdentifier(composer))
+            .padding(.horizontal, DS.Space.m)
+            .padding(.bottom, DS.Space.m)
+        } else {
+            conversation
+        }
+    }
+
+    @ViewBuilder private var conversation: some View {
+        #if os(iOS)
+        MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
+            .id(reader.id)
         #else
         MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
         #endif
@@ -213,6 +239,12 @@ struct MailConversationContent: View {
                 showAnswered(proxy)
             }
             .onAppear { DispatchQueue.main.async { showAnswered(proxy) } }
+            .background {
+                if let composer = session.navigation.composer {
+                    MailConversationAnswerObserver(composer: composer, navigation: session.navigation,
+                                                   readerID: reader.id) { showAnswered(proxy) }
+                }
+            }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting, answering { movedWhileAnswering = true }
                 #if os(iOS)
@@ -311,6 +343,23 @@ struct MailConversationContent: View {
         withAnimation(.snappy(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .top)
         }
+    }
+}
+
+private struct MailConversationAnswerObserver: View {
+    @ObservedObject var composer: MailComposerModel
+    @ObservedObject var navigation: MailNavigation
+    let readerID: MailConversationID
+    let onChange: () -> Void
+
+    private var answering: Bool {
+        guard let dock = navigation.dock, !dock.isFolded else { return false }
+        return composer.answers == readerID
+    }
+
+    var body: some View {
+        Color.clear
+            .onChange(of: answering) { _, _ in onChange() }
     }
 }
 
@@ -473,7 +522,15 @@ struct MailMessageCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(alignment: .top, spacing: DS.Space.s) {
+                #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+                EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
+                    MailFaceView(face: message.face, size: DS.Mail.face).contentShape(Rectangle())
+                }
+                .accessibilityLabel(message.sender)
+                .accessibilityIdentifier("mail.avatar." + message.id.message)
+                #else
                 MailFaceView(face: message.face, size: DS.Mail.face)
+                #endif
                 header
             }
             if let delivery = message.deliveryText {
@@ -513,26 +570,42 @@ struct MailMessageCard: View {
         }
     }
 
+    private var senderLabel: some View {
+        HStack(spacing: DS.Space.xs) {
+            Text(message.sender)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if message.isSenderUnverified {
+                Text("Unverified")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(DS.Palette.warning)
+                    .padding(.horizontal, DS.Space.s)
+                    .padding(.vertical, DS.Space.hair)
+                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
+                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
+            }
+        }
+    }
+
     private var header: some View {
         HStack(spacing: DS.Space.xs) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
-                    Button { session?.askForDetails(toggles: false) } label: {
-                        HStack(spacing: DS.Space.xs) {
-                            Text(message.sender)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            if message.isSenderUnverified {
-                                Text("Unverified")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.warning)
-                                    .padding(.horizontal, DS.Space.s)
-                                    .padding(.vertical, DS.Space.hair)
-                                    .background(DS.Palette.warning.opacity(DS.Tint.soft), in: Capsule())
-                                    .accessibilityIdentifier("mail.sender.unverified." + message.id.message)
-                            }
+                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+                    EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
+                        senderLabel
+                    }
+                    .accessibilityIdentifier("mail.sender." + message.id.message)
+                    .contextMenu {
+                        Button("Message details") { session?.askForDetails(toggles: false) }
+                        if MailAddressRules.isValid(message.senderAddress) {
+                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
                         }
+                    }
+                    #else
+                    Button { session?.askForDetails(toggles: false) } label: {
+                        senderLabel
                     }
                     .buttonStyle(.plain)
                     .disabled(session == nil)
@@ -543,6 +616,7 @@ struct MailMessageCard: View {
                             Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
                         }
                     }
+                    #endif
                     Spacer(minLength: DS.Space.s)
                     Text(message.date)
                         .font(.caption).foregroundStyle(.secondary).monospacedDigit()
@@ -550,9 +624,19 @@ struct MailMessageCard: View {
                         .textSelection(.enabled)
                 }
                 HStack {
+                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+                    ScrollView(.horizontal) {
+                        LazyHStack(spacing: 4) {
+                            recipientNames(message.to, role: "To")
+                            recipientNames(message.cc, role: "Cc")
+                        }
+                    }.fixedSize(horizontal: false, vertical: true)
+                    .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
+                    #else
                     Text(message.recipients)
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .textSelection(.enabled)
+                    #endif
                     Spacer()
                     if hasOriginal {
                         Button("Original") { showsOriginal = true }
@@ -578,6 +662,33 @@ struct MailMessageCard: View {
             }
         }
     }
+
+    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+    private var senderReference: EntityReference {
+        .init(endpoint: .email(message.senderAddress), name: message.sender,
+              context: message.isSenderUnverified ? "Unverified sender" : "From", allowsMatching: !message.isSenderUnverified)
+    }
+
+    @ViewBuilder private func recipientNames(_ people: [MailPerson], role: String) -> some View {
+        if !people.isEmpty {
+            Text(verbatim: role)
+            ForEach(Array(people.enumerated()), id: \.offset) { index, person in
+                let name = person.name ?? person.address
+                EntityNameButton(reference: .init(endpoint: .email(person.address), name: name, context: role), email: composeContact) {
+                    Text(verbatim: (person.isMe ? "me" : name) + (index < people.count - 1 ? "," : ""))
+                }
+            }
+        }
+    }
+
+    private func composeContact(_ address: String) {
+        guard let session, MailAddressRules.isValid(address) else { return }
+        guard session.allowsComposing else { session.explainComposingUnavailable(); return }
+        session.closeComposer()
+        session.begin(.new, from: message.id.account,
+                      recipient: MailPerson(name: nil, address: address, isMe: false, isKnown: false, fromTheirMail: false))
+    }
+    #endif
 
     private var pictureContext: MailPictureContext {
         let source = session?.source, id = message.id

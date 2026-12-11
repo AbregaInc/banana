@@ -1,0 +1,858 @@
+#if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
+import Foundation
+
+#if SWIFT_PACKAGE
+enum MessagesInboxLane: String, CaseIterable {
+    case main, secondary
+
+    var title: String { self == .main ? "Main" : "Secondary" }
+    var other: Self { self == .main ? .secondary : .main }
+}
+
+enum MessagesConversationKey: Codable, Hashable {
+    case mail(account: String, thread: String)
+    case whatsApp(account: String, chat: String)
+
+    func requiresUnread(mail: Bool, whatsApp: Bool) -> Bool {
+        switch self {
+        case .mail: mail
+        case .whatsApp: whatsApp
+        }
+    }
+}
+
+struct MessagesInboxRouting: Codable, Equatable {
+    private(set) var secondary = Set<MessagesConversationKey>()
+
+    private(set) var snoozed: [MessagesConversationKey: Date]?
+
+    mutating func snooze(_ key: MessagesConversationKey, until: Date) {
+        var dates = snoozed ?? [:]
+        dates = dates.filter { $0.value > Date() }
+        dates[key] = until
+        snoozed = dates
+    }
+
+    var nextWake: Date? { snoozed?.values.min() }
+
+    mutating func wake(at date: Date) {
+        snoozed = snoozed?.filter { $0.value > date }
+    }
+
+    func includes(_ key: MessagesConversationKey, in lane: MessagesInboxLane, now: Date = Date()) -> Bool {
+        if let until = snoozed?[key], until > now { return false }
+        return secondary.contains(key) == (lane == .secondary)
+    }
+
+    mutating func move(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
+        if lane == .secondary { secondary.insert(key) }
+        else { secondary.remove(key) }
+    }
+}
+
+public enum MessagesAccountScope: Equatable {
+    case all, email, whatsApp
+
+    public func showsMailList(whatsAppLinked: Bool) -> Bool {
+        self == .email || (self == .all && !whatsAppLinked)
+    }
+
+    public func title(email: String?) -> String {
+        switch self {
+        case .all: "All accounts"
+        case .email: email ?? "All Mail"
+        case .whatsApp: "WhatsApp"
+        }
+    }
+}
+#endif
+
+public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
+    public let jid: String
+    public let name: String
+    public let kind: String
+    public let last_message_ts: Date
+    public let archived: Bool
+    public var unread: Bool
+    public var id: String { jid }
+    public var title: String { WhatsAppNames().title(self) }
+    public static func nativeChatURL(jid: String) -> URL? {
+        guard jid.hasSuffix("@s.whatsapp.net") else { return nil }
+        let number = jid.dropLast("@s.whatsapp.net".count)
+        guard (1...15).contains(number.count), number.allSatisfy({ ("0"..."9").contains($0) }) else { return nil }
+        return URL(string: "whatsapp://send?phone=" + number)
+    }
+}
+
+public struct WhatsAppPoll: Codable, Equatable, Sendable {
+    public let question: String
+    public let options: [String]
+    public let limit: Int
+    public let ballots: [String: [String]]
+    public let incomplete: Bool
+
+    public init(question: String, options: [String], limit: Int, ballots: [String: [String]], incomplete: Bool) {
+        self.question = question
+        self.options = options
+        self.limit = limit
+        self.ballots = ballots
+        self.incomplete = incomplete
+    }
+
+    public func count(for option: String) -> Int { ballots.values.filter { $0.contains(option) }.count }
+
+    public func selection(names: WhatsAppNames) -> Set<String> {
+        guard let owner = names.linkedJID else { return [] }
+        return Set(ballots.first { names.key($0.key) == names.key(owner) }?.value ?? [])
+    }
+}
+
+public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
+    public let ChatJID: String
+    public struct Location: Codable, Equatable, Sendable {
+        public let latitude, longitude: Double
+        public let name, address: String
+        public let live: Bool
+
+        public init(latitude: Double, longitude: Double, name: String, address: String, live: Bool) {
+            self.latitude = latitude
+            self.longitude = longitude
+            self.name = name
+            self.address = address
+            self.live = live
+        }
+        public var mapsURL: URL? {
+            guard (-90...90).contains(latitude), (-180...180).contains(longitude) else { return nil }
+            var components = URLComponents(string: "https://maps.apple.com/")
+            components?.queryItems = [URLQueryItem(name: "ll", value: String(latitude) + "," + String(longitude)),
+                                      URLQueryItem(name: "q", value: name.isEmpty ? "Shared location" : name)]
+            return components?.url
+        }
+    }
+    public let BananaLocation: Location?
+    public let BananaPollTarget: String?
+    public let BananaPoll: WhatsAppPoll?
+    public let BananaArchiveNotice: String?
+    public let PayloadKind: String?
+
+    private var missingPayloadKind: String? {
+        guard !Revoked, !DeletedForMe, Text.isEmpty, MediaType.isEmpty, (MediaCaption ?? "").isEmpty,
+              (Filename ?? "").isEmpty, (ReactionToID ?? "").isEmpty, DisplayText.isEmpty || DisplayText == "(message)" else { return nil }
+        return PayloadKind
+    }
+
+    public var isProtocolOnly: Bool {
+        if PayloadKind == "pollUpdateApplied" { return true }
+        guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
+        return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION", "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"].contains(kind)
+    }
+
+    public var BananaNotice: String? {
+        if let BananaArchiveNotice { return BananaArchiveNotice }
+        if PayloadKind == "viewOnce", !Revoked, !DeletedForMe { return "Open this view-once message in WhatsApp on your phone" }
+        guard let kind = missingPayloadKind else { return nil }
+        switch kind {
+        case "stub:GROUP_PARTICIPANT_ADD": return "Group member added"
+        case "stub:GROUP_PARTICIPANT_INVITE", "stub:GROUP_PARTICIPANT_ADD_REQUEST_JOIN", "stub:GROUP_PARTICIPANT_LINKED_GROUP_JOIN": return "A member joined the group"
+        case "stub:GROUP_PARTICIPANT_CHANGE_NUMBER", "stub:INDIVIDUAL_CHANGE_NUMBER": return "Phone number changed"
+        case "stub:E2E_ENCRYPTED", "stub:E2E_ENCRYPTED_NOW": return "Messages are end-to-end encrypted"
+        case "stub:CHANGE_LIMIT_SHARING": return "Chat sharing settings changed"
+        case "stub:COMMUNITY_LINK_SUB_GROUP", "stub:COMMUNITY_LINK_SIBLING_GROUP": return "Group linked to the community"
+        case "stub:COMMUNITY_UNLINK_SUB_GROUP", "stub:COMMUNITY_UNLINK_SIBLING_GROUP": return "Group unlinked from the community"
+        case "stub:COMMUNITY_PARTICIPANT_PROMOTE": return "Community admin added"
+        case "stub:CAG_MASKED_THREAD_CREATED": return "Community chat created"
+        case "stub:CONTACT_INFO": return "Contact information updated"
+        case "desktopNotice": return "Chat settings updated"
+        case "desktopAlbum": return "Photo album"
+        case "desktopCall": return "WhatsApp call"
+        case "desktopPoll": return "Poll"
+        case "desktopContact": return "Shared contact"
+        case "desktopLocation": return "Shared location"
+        case "desktopUnavailable": return "View in WhatsApp"
+        case "messageHistoryNotice": return "Chat history update"
+        case "stub:CHANGE_USERNAME": return "Username changed"
+        case "stub:PINNED_MESSAGE_IN_CHAT": return "Message pinned"
+        case "stub:GROUP_PARTICIPANT_REMOVE": return "Group member removed"
+        case "stub:GROUP_PARTICIPANT_LEAVE": return "A member left the group"
+        case "stub:GROUP_CREATE": return "Group created"
+        case _ where kind.hasPrefix("stub:GROUP_"): return "Group update"
+        case "stub:REVOKE": return "Message deleted"
+        case "stub:CIPHERTEXT": return "Message could not be decrypted"
+        case "scheduledCallCreationMessage": return "Scheduled WhatsApp call"
+        case "scheduledCallEditMessage": return "Scheduled call updated"
+        case "keepInChatMessage": return "Disappearing message retention updated"
+        case "statusMentionMessage": return "Mentioned in a WhatsApp status"
+        case "requestPhoneNumberMessage": return "Phone number requested"
+        case "stickerPackMessage": return "Shared sticker pack"
+        case "pollResultSnapshotMessage": return "Poll results"
+        case "orderMessage": return "Shared order"
+        case "invoiceMessage": return "Shared invoice"
+        case "encEventResponseMessage": return "Event response received"
+        case "newsletterAdminInviteMessage": return "Channel admin invitation"
+        case "protocolMessage:GROUP_MEMBER_LABEL_CHANGE": return "Group member tag updated"
+        case "protocolMessage:EPHEMERAL_SETTING": return "Disappearing-message timer changed"
+        default: return "Unsupported WhatsApp message"
+        }
+    }
+    public let BananaMediaFile: String?
+    public let MsgID: String
+    public struct ButtonChoice: Codable, Equatable, Sendable {
+        public let type, display_text: String
+        public let id: String?
+
+        public init(type: String, display_text: String, id: String?) {
+            self.type = type
+            self.display_text = display_text
+            self.id = id
+        }
+    }
+    public let Buttons: [ButtonChoice]?
+    public let ReadBy, DeliveredTo: Int?
+    public let Edited, IsForwarded: Bool?
+    public var canInteract: Bool { !Revoked && !DeletedForMe && PayloadKind != "viewOnce" && BananaNotice == nil }
+    public var canOpenAttachment: Bool {
+        canInteract &&
+            ["document","audio","video","gif"].contains(MediaType)
+    }
+    public var isInboundReadBoundary: Bool {
+        !FromMe && !Revoked && !DeletedForMe && !isProtocolOnly && !id.isEmpty &&
+            (ReactionToID ?? "").isEmpty && (ReactionEmoji ?? "").isEmpty &&
+            (DisplayText != "(message)" || !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+    }
+
+    public var receiptLabel: String? {
+        guard FromMe, !Revoked, !DeletedForMe else { return nil }
+        if let read = ReadBy, read > 0 { return ChatJID.hasSuffix("@g.us") ? "Read by " + String(read) : "Read" }
+        if let delivered = DeliveredTo, delivered > 0 { return ChatJID.hasSuffix("@g.us") ? "Delivered to " + String(delivered) : "Delivered" }
+        return nil
+    }
+    public let SenderName: String
+    public let SenderJID: String
+    public let Timestamp: Date?
+    public let ChatName: String?
+    public let quoted_msg_id: String?
+    public let quoted_sender_jid: String?
+    public fileprivate(set) var MediaCaption: String?
+    public let Filename: String?
+    public let ReactionToID: String?
+    public let ReactionEmoji: String?
+    public fileprivate(set) var FromMe: Bool
+    public fileprivate(set) var DisplayText: String
+    public fileprivate(set) var Text: String
+    public let MediaType: String
+    public let Revoked: Bool
+    public let DeletedForMe: Bool
+    public fileprivate(set) var mentions: [WhatsAppMention]?
+
+    public init(
+        ChatJID: String,
+        MsgID: String,
+        SenderName: String,
+        SenderJID: String,
+        Timestamp: Date?,
+        ChatName: String?,
+        quoted_msg_id: String?,
+        quoted_sender_jid: String?,
+        MediaCaption: String?,
+        Filename: String?,
+        ReactionToID: String?,
+        ReactionEmoji: String?,
+        FromMe: Bool,
+        DisplayText: String,
+        Text: String,
+        MediaType: String,
+        Revoked: Bool,
+        DeletedForMe: Bool,
+        BananaLocation: Location?,
+        BananaPollTarget: String?,
+        BananaPoll: WhatsAppPoll?,
+        BananaArchiveNotice: String?,
+        PayloadKind: String?,
+        BananaMediaFile: String?,
+        Buttons: [ButtonChoice]?,
+        ReadBy: Int?,
+        DeliveredTo: Int?,
+        Edited: Bool?,
+        IsForwarded: Bool?,
+        mentions: [WhatsAppMention]?
+    ) {
+        self.ChatJID = ChatJID
+        self.MsgID = MsgID
+        self.SenderName = SenderName
+        self.SenderJID = SenderJID
+        self.Timestamp = Timestamp
+        self.ChatName = ChatName
+        self.quoted_msg_id = quoted_msg_id
+        self.quoted_sender_jid = quoted_sender_jid
+        self.MediaCaption = MediaCaption
+        self.Filename = Filename
+        self.ReactionToID = ReactionToID
+        self.ReactionEmoji = ReactionEmoji
+        self.FromMe = FromMe
+        self.DisplayText = DisplayText
+        self.Text = Text
+        self.MediaType = MediaType
+        self.Revoked = Revoked
+        self.DeletedForMe = DeletedForMe
+        self.BananaLocation = BananaLocation
+        self.BananaPollTarget = BananaPollTarget
+        self.BananaPoll = BananaPoll
+        self.BananaArchiveNotice = BananaArchiveNotice
+        self.PayloadKind = PayloadKind
+        self.BananaMediaFile = BananaMediaFile
+        self.Buttons = Buttons
+        self.ReadBy = ReadBy
+        self.DeliveredTo = DeliveredTo
+        self.Edited = Edited
+        self.IsForwarded = IsForwarded
+        self.mentions = mentions
+    }
+    public var id: String { MsgID }
+    fileprivate var embeddedReply: (quote: Substring, response: Substring)? {
+        guard let quoted_msg_id, !quoted_msg_id.isEmpty, DisplayText.hasPrefix("> ") else { return nil }
+        let display = DisplayText.dropFirst(2)
+        let raw = Text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if MediaType.isEmpty, !raw.isEmpty, display.hasSuffix("\n" + raw) {
+            return (display.dropLast(raw.count + 1), raw[...])
+        }
+        guard let boundary = display.lastIndex(of: "\n") else { return nil }
+        return (display[..<boundary], display[display.index(after: boundary)...])
+    }
+
+    public var albumPhotoCount: Int? {
+        guard !Revoked, !DeletedForMe, MediaType.isEmpty, Text.hasPrefix("[Album: "), Text.hasSuffix(" images]"),
+              let count = Int(Text.dropFirst(8).dropLast(8)), count > 0,
+              Text == "[Album: \(count) images]", DisplayText == Text else { return nil }
+        return count
+    }
+
+    public var albumTitle: String? {
+        albumPhotoCount.map { $0 == 1 ? "1 photo" : "\($0) photos" }
+    }
+
+    public var isPhoto: Bool { MediaType == "image" && canInteract }
+    public var isSticker: Bool { MediaType == "sticker" && canInteract }
+
+    public var content: String? {
+        if Revoked { return "Message deleted" }
+        if let BananaNotice { return BananaNotice }
+        if let poll = BananaPoll { return "Poll: " + poll.question }
+        if isSticker { return "Sticker" }
+        if let albumTitle { return albumTitle }
+        let display = embeddedReply.map { String($0.response) } ?? DisplayText
+        if let caption = MediaCaption, !caption.isEmpty { return caption }
+        if !display.isEmpty && display != "(message)" { return display }
+        if !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return Text }
+        if let filename = Filename, !filename.isEmpty { return filename }
+        return MediaType.isEmpty ? nil : MediaType.capitalized
+    }
+
+    fileprivate func resolvingMentions(_ names: WhatsAppNames) -> Self {
+        var row = self
+        guard [Text, DisplayText, MediaCaption ?? ""].contains(where: { $0.contains("@") }) else { return row }
+        let body = content ?? ""
+        let resolved = names.mentionText(body)
+        row.mentions = resolved.mentions
+        row.Text = Text == body ? resolved.text : names.resolvingMentions(in: Text)
+        row.DisplayText = DisplayText == Text ? row.Text : names.resolvingMentions(in: DisplayText)
+        row.MediaCaption = MediaCaption.map { $0 == body ? resolved.text : names.resolvingMentions(in: $0) }
+        return row
+    }
+
+    public var body: String { content ?? "Message content missing from Banana’s history" }
+}
+
+public enum WhatsAppInbox {
+    private struct Result<T: Decodable>: Decodable { let success: Bool; let data: T? }
+    private struct History: Decodable {
+        struct Page: Decodable { let next_cursor: String? }
+        let messages: [WhatsAppText]?
+        let page: Page?
+    }
+    private struct Receipt: Decodable { let sent: Bool; let to: String; let id: String; let target, reaction: String? }
+    public enum Failure: Error { case invalidResponse }
+
+    private static func decode<T: Decodable>(_ type: T.Type, _ data: Data) throws -> T? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let result = try decoder.decode(Result<T>.self, from: data)
+        guard result.success else { throw Failure.invalidResponse }
+        return result.data
+    }
+
+    public static func chats(_ data: Data) throws -> [WhatsAppChat] {
+        try (decode([WhatsAppChat].self, data) ?? []).filter { !$0.archived && ["dm", "group"].contains($0.kind) }
+    }
+
+    public static func cursor(_ data: Data) throws -> String? {
+        try decode(History.self, data)?.page?.next_cursor
+    }
+
+    public static func previews(_ data: Data, names: WhatsAppNames = .init()) throws -> [String: String] {
+        var result: [String: String] = [:]
+        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
+            let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
+            let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
+            let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
+            let sender = outgoing ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
+            if let notice = message.BananaNotice {
+                result[names.key(message.ChatJID)] = notice
+            } else if let target = message.ReactionToID, !target.isEmpty {
+                let emoji = message.ReactionEmoji ?? ""
+                result[names.key(message.ChatJID)] = emoji.isEmpty ? "\(sender) removed a reaction" : "\(sender) reacted \(emoji)"
+            } else if let content = message.resolvingMentions(names).content {
+                result[names.key(message.ChatJID)] = direct && !outgoing ? content : sender + ": " + content
+            }
+        }
+        return result
+    }
+
+    public static func messages(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> [WhatsAppText] {
+        guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
+        return (page.messages ?? []).reversed().filter {
+            ($0.ChatJID == jid || names.key($0.ChatJID) == names.key(jid)) && !$0.DeletedForMe && !$0.isProtocolOnly
+        }
+    }
+
+    public static func records(_ data: Data) throws -> [WhatsAppText] { try decode(History.self, data)?.messages ?? [] }
+
+    public static func identities(_ rows: [WhatsAppText]) -> Set<String> {
+        var ids = Set(rows.flatMap { [$0.ChatJID, $0.SenderJID, $0.quoted_sender_jid ?? ""] }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") }.map(WhatsAppNames.userIdentity))
+        for row in rows where !row.DeletedForMe && !row.Revoked {
+            for field in Set([row.Text, row.DisplayText, row.MediaCaption ?? ""]) {
+                for (_, digits) in WhatsAppNames.mentions(in: field) {
+                    ids.insert(digits + "@lid")
+                    ids.insert(digits + "@s.whatsapp.net")
+                }
+            }
+        }
+        return ids
+    }
+
+    public struct Quote: Equatable, Sendable {
+        public let author: String?
+        public let excerpt: String
+        public var mentions: [WhatsAppMention] = []
+    }
+
+    public struct Timeline: Sendable {
+        public var quotes: [String: Quote] = [:]
+        public var messages: [WhatsAppText] = []
+        public var reactions: [String: [String: String]] = [:]
+        public var cursor: String?
+    }
+
+    public struct ChatItem: Identifiable, Equatable, Sendable {
+        public let message: WhatsAppText
+        public var photos: [WhatsAppText] = []
+        public var startsSenderRun = true
+        public var endsSenderRun = true
+        public var startsDay = false
+        public var id: String { message.id }
+    }
+
+    public static func chatItems(_ messages: [WhatsAppText], names: WhatsAppNames) -> [ChatItem] {
+        var items: [ChatItem] = []
+        var latestPollUpdate = [String: String]()
+        for message in messages {
+            if let target = message.BananaPollTarget { latestPollUpdate[target] = message.id }
+        }
+        var index = messages.startIndex
+        while index < messages.endIndex {
+            let message = messages[index]
+            index += 1
+            if let target = message.BananaPollTarget, latestPollUpdate[target] != message.id { continue }
+            var item = ChatItem(message: message)
+            if let count = message.albumPhotoCount {
+                while index < messages.endIndex && item.photos.count < count {
+                    let photo = messages[index]
+                    guard photo.isPhoto, photo.ChatJID == message.ChatJID, photo.FromMe == message.FromMe,
+                          names.key(photo.SenderJID) == names.key(message.SenderJID) else { break }
+                    if let start = message.Timestamp, let sent = photo.Timestamp,
+                       !(0...60).contains(sent.timeIntervalSince(start)) { break }
+                    item.photos.append(photo)
+                    index += 1
+                }
+            }
+            if let date = message.Timestamp {
+                item.startsDay = items.last?.message.Timestamp.map { !Calendar.current.isDate($0, inSameDayAs: date) } ?? true
+            }
+            if let previous = items.last?.message, message.BananaNotice == nil, previous.BananaNotice == nil,
+               !message.SenderJID.isEmpty, names.key(previous.SenderJID) == names.key(message.SenderJID),
+               previous.ChatJID == message.ChatJID, previous.FromMe == message.FromMe,
+               let start = previous.Timestamp, let end = message.Timestamp,
+               (0..<300).contains(end.timeIntervalSince(start)), Calendar.current.isDate(start, inSameDayAs: end) {
+                items[items.count - 1].endsSenderRun = false
+                item.startsSenderRun = false
+            }
+            items.append(item)
+        }
+        return items
+    }
+
+    public static func timeline(_ data: Data, in chat: String, names: WhatsAppNames,
+                                newer: [String: [String: String]] = [:]) throws -> Timeline {
+        guard let history = try decode(History.self, data) else { throw Failure.invalidResponse }
+        return timeline(records: history.messages ?? [], cursor: history.page?.next_cursor, in: chat, names: names, newer: newer)
+    }
+
+    public static func timeline(records: [WhatsAppText], cursor: String?, in chat: String, names: WhatsAppNames,
+                                newer: [String: [String: String]] = [:]) -> Timeline {
+        var result = Timeline(reactions: newer, cursor: cursor)
+        var seen = Set<String>()
+        let rows = records.compactMap { record -> WhatsAppText? in
+            guard names.key(record.ChatJID) == names.key(chat), seen.insert(record.id).inserted else { return nil }
+            var row = record
+            row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+            return row
+        }
+        let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for row in rows where !row.DeletedForMe && !row.isProtocolOnly {
+            if let target = row.ReactionToID, !target.isEmpty {
+                let actor = row.FromMe ? "me" : names.key(row.SenderJID)
+                if !row.Revoked && !actor.isEmpty && result.reactions[target]?[actor] == nil {
+                    result.reactions[target, default: [:]][actor] = row.ReactionEmoji ?? ""
+                }
+            } else {
+                result.messages.append(row.resolvingMentions(names))
+                if !row.Revoked, let id = row.quoted_msg_id, !id.isEmpty {
+                    let original = originals[id]
+                    let sender = original?.SenderJID ?? row.quoted_sender_jid ?? ""
+                    let author: String?
+                    if original?.FromMe == true || (!sender.isEmpty && names.key(sender) == names.linkedJID) { author = "You" }
+                    else if !sender.isEmpty || !(original?.SenderName ?? "").isEmpty {
+                        author = names.person(sender, suggested: original?.SenderName ?? "")
+                    } else { author = nil }
+                    let snapshot = row.embeddedReply.map { String($0.quote) }
+                    let excerpt: String
+                    if original?.DeletedForMe == true || original?.Revoked == true { excerpt = "Message deleted" }
+                    else if let original, let notice = original.BananaNotice { excerpt = notice }
+                    else if let snapshot, !snapshot.isEmpty, snapshot != "message", snapshot != "(message)" { excerpt = snapshot }
+                    else { excerpt = original?.content ?? "Original message unavailable" }
+                    let resolved = names.mentionText(excerpt)
+                    result.quotes[row.id] = Quote(author: author, excerpt: resolved.text, mentions: resolved.mentions)
+                }
+            }
+        }
+        result.messages.reverse()
+        return result
+    }
+
+    public static func isReactionEmoji(_ value: String) -> Bool {
+        value.count == 1 && value.unicodeScalars.contains { $0.properties.isEmoji && ($0.value > 127 || value.unicodeScalars.contains("\u{20E3}")) }
+    }
+
+    public static func acceptedVote(_ data: Data, in chat: String, target: String, options: [String], names: WhatsAppNames) throws -> Bool {
+        struct Vote: Decodable { let sent: Bool; let to, target, id: String; let selected: [String]? }
+        guard let result = try decode(Vote.self, data) else { return false }
+        return result.sent && !result.id.isEmpty && names.key(result.to) == names.key(chat) && result.target == target && Set(result.selected ?? []) == Set(options)
+    }
+
+    public static func receiptDestination(_ data: Data) -> String? {
+        guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              envelope["success"] as? Bool == true,
+              let receipt = envelope["data"] as? [String: Any] else { return nil }
+        if let to = receipt["to"] as? String, !to.isEmpty { return to }
+        if let chat = receipt["chat"] as? String, !chat.isEmpty { return chat }
+        return nil
+    }
+
+    public static func acceptedReaction(_ data: Data, in chat: String, target: String, emoji: String, names: WhatsAppNames = .init()) throws -> Bool {
+        guard let receipt = try decode(Receipt.self, data) else { return false }
+        return receipt.sent && !receipt.id.isEmpty && (receipt.to == chat || names.key(receipt.to) == names.key(chat)) && receipt.target == target && receipt.reaction == emoji
+    }
+
+    public static func acceptedMessageID(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> String? {
+        guard let receipt = try decode(Receipt.self, data),
+              receipt.sent, !receipt.id.isEmpty,
+              receipt.to == jid || names.key(receipt.to) == names.key(jid) else { return nil }
+        return receipt.id
+    }
+
+    public static func accepted(_ data: Data, in jid: String, names: WhatsAppNames = .init()) throws -> Bool {
+        try acceptedMessageID(data, in: jid, names: names) != nil
+    }
+
+    public static func acceptedChat(_ data: Data, in jid: String, names: WhatsAppNames) throws -> String? {
+        guard let receipt = try decode(Receipt.self, data),
+              receipt.sent, !receipt.id.isEmpty, !receipt.to.isEmpty,
+              receipt.to == jid || names.key(receipt.to) == names.key(jid) else { return nil }
+        return names.key(receipt.to)
+    }
+
+    public static func errorMessage(from data: Data) -> String? {
+        struct FailureEnvelope: Decodable {
+            let success: Bool
+            let error: String?
+        }
+        guard let envelope = try? JSONDecoder().decode(FailureEnvelope.self, from: data),
+              !envelope.success,
+              let message = envelope.error?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !message.isEmpty else { return nil }
+        return message
+    }
+}
+
+public struct WhatsAppReply {
+    public let draftKey: String
+    public let pendingKey: String
+    private let defaults: UserDefaults
+
+    public init(account: String, jid: String, defaults: UserDefaults = .standard) {
+        draftKey = "whatsAppDraft:" + account + ":" + jid
+        pendingKey = "whatsAppPending:" + account + ":" + jid
+        self.defaults = defaults
+    }
+
+    @MainActor public func begin() -> Bool {
+        guard !defaults.bool(forKey: pendingKey) else { return false }
+        defaults.set(true, forKey: pendingKey)
+        return true
+    }
+
+    @MainActor public func accepted(text: String) -> Bool {
+        let matches = defaults.string(forKey: draftKey) == text
+        if matches { defaults.removeObject(forKey: draftKey) }
+        defaults.removeObject(forKey: pendingKey)
+        return matches
+    }
+}
+
+public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable {
+    public enum Status: String, Codable, Equatable, Sendable {
+        case sending, sent, failed, unconfirmed
+    }
+
+    public let id: String
+    public let account: String
+    public let chatJID: String
+    public let text: String
+    public let wireText: String
+    public let createdAt: Date
+    public let quoteID: String
+    public let quoteSender: String
+    public let quoteAuthor: String?
+    public let quoteExcerpt: String?
+    public let attachmentPath: String?
+    public let attachmentName: String?
+    public let mentionJIDs: [String]
+    public let mentions: [WhatsAppMention]
+    public var status: Status
+    public var serverID: String?
+    public var errorMessage: String?
+
+    public init(
+        id: String = "pending:" + UUID().uuidString.lowercased(),
+        account: String,
+        chatJID: String,
+        text: String,
+        wireText: String? = nil,
+        createdAt: Date = Date(),
+        quoteID: String = "",
+        quoteSender: String = "",
+        quoteAuthor: String? = nil,
+        quoteExcerpt: String? = nil,
+        attachmentPath: String? = nil,
+        attachmentName: String? = nil,
+        mentionJIDs: [String] = [],
+        mentions: [WhatsAppMention] = [],
+        status: Status = .sending,
+        serverID: String? = nil,
+        errorMessage: String? = nil
+    ) {
+        self.id = id
+        self.account = account
+        self.chatJID = chatJID
+        self.text = text
+        self.wireText = wireText ?? text
+        self.createdAt = createdAt
+        self.quoteID = quoteID
+        self.quoteSender = quoteSender
+        self.quoteAuthor = quoteAuthor
+        self.quoteExcerpt = quoteExcerpt
+        self.attachmentPath = attachmentPath
+        self.attachmentName = attachmentName
+        self.mentionJIDs = mentionJIDs
+        self.mentions = mentions
+        self.status = status
+        self.serverID = serverID
+        self.errorMessage = errorMessage
+    }
+
+    public var isProcessing: Bool { status == .sending }
+    public var canRetry: Bool { status == .failed || status == .unconfirmed }
+
+    public var previewText: String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty { return trimmed }
+        if let attachmentName, !attachmentName.isEmpty { return attachmentName }
+        return ""
+    }
+
+    public var quote: WhatsAppInbox.Quote? {
+        guard !quoteID.isEmpty, let excerpt = quoteExcerpt, !excerpt.isEmpty else { return nil }
+        return WhatsAppInbox.Quote(author: quoteAuthor, excerpt: excerpt, mentions: [])
+    }
+
+    public func asWhatsAppText(senderJID: String) -> WhatsAppText {
+        let mediaType: String
+        let mediaCaption: String?
+        if let attachmentPath {
+            let ext = URL(fileURLWithPath: attachmentPath).pathExtension.lowercased()
+            mediaType = ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) ? "image" : "document"
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            mediaCaption = trimmed.isEmpty ? nil : text
+        } else if let attachmentName, !attachmentName.isEmpty {
+            let ext = URL(fileURLWithPath: attachmentName).pathExtension.lowercased()
+            mediaType = ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) ? "image" : "document"
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            mediaCaption = trimmed.isEmpty ? nil : text
+        } else {
+            mediaType = ""
+            mediaCaption = nil
+        }
+        return WhatsAppText(
+            ChatJID: chatJID,
+            MsgID: id,
+            SenderName: "You",
+            SenderJID: senderJID,
+            Timestamp: createdAt,
+            ChatName: nil,
+            quoted_msg_id: quoteID.isEmpty ? nil : quoteID,
+            quoted_sender_jid: quoteSender.isEmpty ? nil : quoteSender,
+            MediaCaption: mediaCaption,
+            Filename: attachmentName,
+            ReactionToID: nil,
+            ReactionEmoji: nil,
+            FromMe: true,
+            DisplayText: text,
+            Text: text,
+            MediaType: mediaType,
+            Revoked: false,
+            DeletedForMe: false,
+            BananaLocation: nil,
+            BananaPollTarget: nil,
+            BananaPoll: nil,
+            BananaArchiveNotice: nil,
+            PayloadKind: nil,
+            BananaMediaFile: attachmentPath,
+            Buttons: nil,
+            ReadBy: nil,
+            DeliveredTo: nil,
+            Edited: nil,
+            IsForwarded: nil,
+            mentions: mentions.isEmpty ? nil : mentions
+        )
+    }
+}
+
+public struct WhatsAppOutbox: Equatable, Codable, Sendable {
+    public private(set) var items: [WhatsAppPendingMessage]
+
+    public init(items: [WhatsAppPendingMessage] = []) {
+        self.items = items
+    }
+
+    public mutating func markInterruptedAsUnconfirmed() {
+        for index in items.indices where items[index].status == .sending {
+            items[index].status = .unconfirmed
+            items[index].errorMessage = nil
+        }
+    }
+
+    public func items(in chatJID: String, account: String, names: WhatsAppNames) -> [WhatsAppPendingMessage] {
+        let canonical = names.key(chatJID)
+        return items.filter { $0.account == account && names.key($0.chatJID) == canonical }
+    }
+
+    public mutating func enqueue(_ item: WhatsAppPendingMessage) {
+        items.append(item)
+    }
+
+    public mutating func markSending(id: String) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].status = .sending
+        items[index].errorMessage = nil
+    }
+
+    public mutating func markSent(id: String, serverID: String?) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].status = .sent
+        items[index].serverID = serverID
+        items[index].errorMessage = nil
+    }
+
+    public mutating func markFailed(id: String, message: String?) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].status = .failed
+        items[index].errorMessage = message
+    }
+
+    public mutating func markUnconfirmed(id: String, message: String? = nil) {
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return }
+        items[index].status = .unconfirmed
+        items[index].errorMessage = message
+    }
+
+    public mutating func remove(id: String) {
+        items.removeAll { $0.id == id }
+    }
+
+    @discardableResult
+    public mutating func reconcile(
+        with messages: [WhatsAppText],
+        in chatJID: String,
+        account: String,
+        names: WhatsAppNames
+    ) -> Bool {
+        let canonicalChat = names.key(chatJID)
+        let outgoing = messages.filter {
+            $0.FromMe && !$0.DeletedForMe && !$0.Revoked && names.key($0.ChatJID) == canonicalChat
+        }
+        let outgoingIDs = Set(outgoing.map(\.id))
+        var matchedServerIDs = Set<String>()
+        var removedIndices = Set<Int>()
+
+        for (index, item) in items.enumerated() {
+            guard item.account == account, names.key(item.chatJID) == canonicalChat else { continue }
+            if let sid = item.serverID, !sid.isEmpty, outgoingIDs.contains(sid) {
+                matchedServerIDs.insert(sid)
+                removedIndices.insert(index)
+            }
+        }
+
+        for (index, item) in items.enumerated() {
+            guard !removedIndices.contains(index),
+                  item.account == account,
+                  names.key(item.chatJID) == canonicalChat,
+                  item.status == .sent || item.status == .unconfirmed else { continue }
+            if let match = outgoing.first(where: { candidate in
+                guard !matchedServerIDs.contains(candidate.id),
+                      let ts = candidate.Timestamp,
+                      abs(ts.timeIntervalSince(item.createdAt)) <= 180 else { return false }
+                if let name = item.attachmentName, !name.isEmpty {
+                    if candidate.Filename == name { return true }
+                    let expectedCaption = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !expectedCaption.isEmpty,
+                       (candidate.MediaCaption ?? candidate.content ?? "").trimmingCharacters(in: .whitespacesAndNewlines) == expectedCaption {
+                        return true
+                    }
+                    return false
+                }
+                let expected = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let actual = (candidate.content ?? candidate.Text).trimmingCharacters(in: .whitespacesAndNewlines)
+                return !expected.isEmpty && actual == expected
+            }) {
+                matchedServerIDs.insert(match.id)
+                removedIndices.insert(index)
+            }
+        }
+
+        guard !removedIndices.isEmpty else { return false }
+        for index in removedIndices.sorted(by: >) {
+            items.remove(at: index)
+        }
+        return true
+    }
+}
+#endif

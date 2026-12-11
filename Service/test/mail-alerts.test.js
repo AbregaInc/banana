@@ -102,6 +102,17 @@ test("isAlertableNewMail enforces INBOX+UNREAD, own-sender, label, freshness, an
     ...base,
     internalDate: String(now - 25 * HOUR),
   }, { ownEmail: EMAIL, now, isNewMail: true, background: false }), false);
+
+  assert.equal(isAlertableNewMail({
+    ...base,
+    internalDate: String(now - 48 * HOUR),
+    payload: {
+      headers: [
+        { name: "From", value: "Sam Lee <sam@example.com>" },
+        { name: "Received", value: `by mx.plan.example; ${new Date(now - 60_000).toUTCString()}` },
+      ],
+    },
+  }, { ownEmail: EMAIL, now, isNewMail: true, background: false }), true);
 });
 
 test("buildMailAlertPayload sanitizes text, decodes snippet entities, and caps bounds", () => {

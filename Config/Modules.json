@@ -64,6 +64,18 @@
   },
   "features": {
     "about": "Parts of Plan a build carries or leaves out exactly as it does a module, named in BANANA_MODULES by their condition, but nobody switches them on or off: there is no AppModule for them.",
+    "whatsapp": {
+      "condition": "BANANA_FEATURE_WHATSAPP",
+      "betaOnly": true,
+      "resources": ["wacli", "wacli-LICENSE", "import-desktop-text.py"],
+      "markers": ["MacWhatsAppAccount", "WhatsAppModule", "WhatsAppInbox"]
+    },
+    "imessage": {
+      "condition": "BANANA_FEATURE_IMESSAGE",
+      "localOnly": true,
+      "resources": ["imessage-cli", "BananaIMessage.framework", "IMessage.framework"],
+      "markers": ["IMessageModule", "IMessageHost"]
+    },
     "tripLearning": {
       "condition": "BANANA_FEATURE_TRIP_LEARNING",
       "frameworks": ["CoreMotion"],

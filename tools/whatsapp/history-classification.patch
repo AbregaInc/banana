@@ -1,0 +1,401 @@
+--- a/internal/wa/messages.go
++++ b/internal/wa/messages.go
+@@ -101,0 +102 @@
++	PayloadKind      string
+@@ -123,0 +125,4 @@
++	msg.PayloadKind = msg.bananaPayloadKind()
++	if evt.IsViewOnce {
++		msg.PayloadKind = "viewOnce"
++	}
+@@ -166,0 +172,7 @@
++		pm.PayloadKind = pm.bananaPayloadKind()
++		if evt.IsViewOnce {
++			pm.PayloadKind = "viewOnce"
++		}
++	}
++	if pm.PayloadKind != "viewOnce" && !pm.HasContent() && hist.GetMessageStubType() != 0 {
++		pm.PayloadKind = "stub:" + hist.GetMessageStubType().String()
+@@ -277,0 +289 @@
++	extractBananaCards(m, pm)
+--- a/internal/app/sync.go
++++ b/internal/app/sync.go
+@@ -451,0 +452,3 @@
++	if pm.PayloadKind == "viewOnce" {
++		pm = wa.ParsedMessage{Chat: pm.Chat, ID: pm.ID, Timestamp: pm.Timestamp, FromMe: pm.FromMe, SenderJID: pm.SenderJID, PushName: pm.PushName, PayloadKind: pm.PayloadKind}
++	}
+@@ -552,0 +556 @@
++		PayloadKind:              pm.PayloadKind,
+--- a/internal/store/db.go
++++ b/internal/store/db.go
+@@ -24,0 +25 @@
++	payloadKinds    bool
+@@ -64,0 +66,5 @@
++		s.payloadKinds, err = s.tableHasColumn("messages", "banana_payload_kind")
++		if err != nil {
++			db.Close()
++			return nil, err
++		}
+@@ -72,0 +79,7 @@
++	if s.hasTable("messages") {
++		if err := addMessageColumnIfMissing(s, "banana_payload_kind", "ALTER TABLE messages ADD COLUMN banana_payload_kind TEXT"); err != nil {
++			db.Close()
++			return nil, err
++		}
++		s.payloadKinds = true
++	}
+--- a/internal/store/types.go
++++ b/internal/store/types.go
+@@ -72,0 +73 @@
++	PayloadKind     string `json:",omitempty"`
+--- a/internal/store/messages.go
++++ b/internal/store/messages.go
+@@ -17,0 +18 @@
++	PayloadKind              string
+@@ -57 +58 @@
+-	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s, %s`, d.receiptColumns(), snippetSQL(snippet))
++	return fmt.Sprintf(`m.rowid, m.chat_jid, COALESCE(c.name,''), m.msg_id, COALESCE(m.sender_jid,''), COALESCE(m.sender_name,''), m.ts, m.from_me, COALESCE(m.text,''), COALESCE(m.display_text,''), COALESCE(m.quoted_msg_id,''), COALESCE(m.quoted_sender_jid,''), m.is_forwarded, m.forwarding_score, COALESCE(m.reaction_to_id,''), COALESCE(m.reaction_emoji,''), COALESCE(m.media_type,''), COALESCE(m.media_caption,''), COALESCE(m.filename,''), COALESCE(m.mime_type,''), COALESCE(m.direct_path,''), COALESCE(m.local_path,''), COALESCE(m.downloaded_at,0), CASE WHEN s.msg_id IS NULL THEN 0 ELSE 1 END, COALESCE(s.starred_at,0), m.revoked, m.deleted_for_me, COALESCE(m.deleted_at,0), COALESCE(m.deletion_reason,''), COALESCE(m.payload_purged_at,0), m.edited, COALESCE(m.buttons,''), %s, %s`, d.receiptColumns()+", "+d.payloadColumn(), snippetSQL(snippet))
+@@ -67,0 +69,7 @@
++}
++
++func (d *DB) payloadColumn() string {
++	if d.payloadKinds {
++		return "COALESCE(m.banana_payload_kind,'')"
++	}
++	return "''"
+@@ -146 +154 @@
+-	if !p.ArchiveIncoming && !markRead {
++	if !p.ArchiveIncoming && !markRead && p.PayloadKind == "" {
+@@ -171,0 +180,5 @@
++	}
++	if p.PayloadKind != "" {
++		if _, err := tx.ExecContext(storeCtx(), "UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", p.PayloadKind, p.ChatJID, p.MsgID); err != nil {
++			return err
++		}
+@@ -701 +714 @@
+-		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.Snippet}
++		dest := []any{&m.rowID, &m.ChatJID, &m.ChatName, &m.MsgID, &m.SenderJID, &m.SenderName, &ts, &fromMe, &m.Text, &m.DisplayText, &m.QuotedMsgID, &m.QuotedSenderJID, &forwarded, &forwardingScore, &m.ReactionToID, &m.ReactionEmoji, &m.MediaType, &m.MediaCaption, &m.Filename, &m.MimeType, &m.DirectPath, &m.LocalPath, &downloadedAt, &starred, &starredAt, &revoked, &deletedForMe, &deletedAt, &deletionReason, &payloadPurgedAt, &edited, &buttonsJSON, &m.DeliveredTo, &m.ReadBy, &m.PayloadKind, &m.Snippet}
+--- a/internal/store/message_redelivery_ts_test.go
++++ b/internal/store/message_redelivery_ts_test.go
+@@ -6,0 +7 @@
++	"strings"
+@@ -311,0 +313,29 @@
++
++func TestBananaPayloadSurvivesHistoryReplay(t *testing.T) {
++	db := openRedeliveryDB(t)
++	row := redeliveryParams("one", "", time.Now())
++	row.DisplayText = "(message)"
++	row.PayloadKind = "stub:GROUP_PARTICIPANT_LEAVE"
++	upsertRedelivery(t, db, row)
++	upsertRedelivery(t, db, row)
++	list, err := db.ListMessages(ListMessagesParams{ChatJID: row.ChatJID})
++	if err != nil || len(list) != 1 || list[0].PayloadKind != row.PayloadKind {
++		t.Fatalf("Classification lost on replay: %v %v", list, err)
++	}
++	page, err := db.ListMessagesPage("list", ListMessagesParams{ChatJID: row.ChatJID}, "")
++	if err != nil || len(page.Messages) != 1 || page.Messages[0].PayloadKind != row.PayloadKind {
++		t.Fatalf("Paginated classification lost: %v %v", page, err)
++	}
++	row.Text, row.DisplayText, row.PayloadKind = "Recovered", "Recovered", ""
++	upsertRedelivery(t, db, row)
++	list, err = db.ListMessages(ListMessagesParams{ChatJID: row.ChatJID})
++	if err != nil || len(list) != 1 || list[0].Text != row.Text {
++		t.Fatalf("Redelivery did not replace placeholder: %v %v", list, err)
++	}
++	var id, parent, unused int
++	var plan string
++	err = db.sql.QueryRow("EXPLAIN QUERY PLAN UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", "test", row.ChatJID, row.MsgID).Scan(&id, &parent, &unused, &plan)
++	if err != nil || !strings.Contains(plan, "SEARCH messages USING INDEX") {
++		t.Fatalf("Unindexed classification write: %s %v", plan, err)
++	}
++}
+--- a/internal/app/unhandled_payload_warning_test.go
++++ b/internal/app/unhandled_payload_warning_test.go
+@@ -13,0 +14 @@
++	"github.com/openclaw/wacli/internal/store"
+@@ -63,0 +65,9 @@
++	}
++	rows, err := a.db.ListMessages(store.ListMessagesParams{ChatJID: chat.String(), Limit: messageCount})
++	if err != nil || len(rows) != messageCount {
++		t.Fatalf("list history: %d %v", len(rows), err)
++	}
++	for _, row := range rows {
++		if row.PayloadKind != "stickerSyncRmrMessage" {
++			t.Fatalf("missing classification for %s", row.MsgID)
++		}
+@@ -165,0 +176,28 @@
++
++func TestBananaStoreProtectsViewOnceAndKeepsGroupStubKind(t *testing.T) {
++	a := newTestApp(t)
++	a.wa = newFakeWA()
++	chat := types.JID{User: "123", Server: types.GroupServer}.String()
++	entries := []*waWeb.WebMessageInfo{
++		{Key: &waCommon.MessageKey{ID: proto.String("stub"), RemoteJID: proto.String(chat)}, MessageStubType: waWeb.WebMessageInfo_GROUP_PARTICIPANT_LEAVE.Enum()},
++		{Key: &waCommon.MessageKey{ID: proto.String("restricted"), RemoteJID: proto.String(chat)}, Message: &waProto.Message{ViewOnceMessageV2: &waProto.FutureProofMessage{Message: &waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String("hidden"), Mimetype: proto.String("image/jpeg")}}}}},
++	}
++	for _, entry := range entries {
++		parsed := wa.ParseHistoryMessage(chat, entry)
++		if err := a.storeParsedMessage(context.Background(), parsed, messageStoreOptions{skipOwnReadMark: true}); err != nil {
++			t.Fatal(err)
++		}
++	}
++	rows, err := a.db.ListMessages(store.ListMessagesParams{ChatJID: chat})
++	if err != nil || len(rows) != 2 {
++		t.Fatalf("list history: %d %v", len(rows), err)
++	}
++	for _, row := range rows {
++		if row.MsgID == "stub" && row.PayloadKind != "stub:GROUP_PARTICIPANT_LEAVE" {
++			t.Fatal("group stub lost")
++		}
++		if row.MsgID == "restricted" && (row.PayloadKind != "viewOnce" || row.Text != "" || row.MediaCaption != "" || row.MediaType != "" || row.DirectPath != "") {
++			t.Fatal("restricted content retained")
++		}
++	}
++}
+--- a/internal/store/retrieval.go
++++ b/internal/store/retrieval.go
+@@ -296 +296 @@
+-	view := &DB{path: d.path, sql: d.sql, q: d.q.WithTx(tx), ftsEnabled: d.ftsEnabled, receiptsEnabled: d.receiptsEnabled, readRows: tx}
++	view := &DB{path: d.path, sql: d.sql, q: d.q.WithTx(tx), ftsEnabled: d.ftsEnabled, receiptsEnabled: d.receiptsEnabled, payloadKinds: d.payloadKinds, readRows: tx}
+--- a/internal/app/backfill.go
++++ b/internal/app/backfill.go
+@@ -20,0 +21 @@
++	Anchor         string
+@@ -59,0 +61,3 @@
++	if opts.Anchor != "" && opts.Requests > 1 {
++		return BackfillResult{}, fmt.Errorf("an explicit anchor supports one history window")
++	}
+@@ -230 +234,9 @@
+-				oldest, err := a.db.GetOldestMessageInfo(chatStr)
++				var oldest store.MessageInfo
++				var err error
++				if opts.Anchor != "" {
++					var selected store.Message
++					selected, err = a.db.GetMessage(chatStr, opts.Anchor)
++					oldest = store.MessageInfo{ChatJID: chatStr, MsgID: selected.MsgID, Timestamp: selected.Timestamp, FromMe: selected.FromMe, SenderJID: selected.SenderJID}
++				} else {
++					oldest, err = a.db.GetOldestMessageInfo(chatStr)
++				}
+@@ -261,0 +274,3 @@
++				if opts.Anchor != "" {
++					return nil
++				}
+--- a/cmd/wacli/history.go
++++ b/cmd/wacli/history.go
+@@ -128,0 +129 @@
++	var anchor string
+@@ -155,0 +157 @@
++				Anchor:         anchor,
+@@ -180,0 +183 @@
++	cmd.Flags().StringVar(&anchor, "before-id", "", "request the history window before this message in the selected chat")
+--- a/internal/app/backfill_test.go
++++ b/internal/app/backfill_test.go
+@@ -391,0 +392,23 @@
++
++func TestBackfillExplicitAnchor(t *testing.T) {
++	a, f, chat, base := newBackfillRetryTest(t, "oldest", "selected")
++	var anchors []string
++	f.onDemandHistory = func(info types.MessageInfo, count int) *events.HistorySync {
++		anchors = append(anchors, info.ID)
++		return backfillTestResponse(chat, "restored", base.Add(-time.Second))
++	}
++	opts := backfillRetryOptions(chat)
++	opts.Anchor = "absent"
++	if _, err := a.BackfillHistory(context.Background(), opts); err == nil || len(anchors) != 0 {
++		t.Fatalf("Unknown anchor sent a request: %v %v", anchors, err)
++	}
++	opts.Anchor = "selected"
++	opts.Requests = 2
++	if _, err := a.BackfillHistory(context.Background(), opts); err == nil || len(anchors) != 0 {
++		t.Fatalf("Ambiguous window count accepted: %v %v", anchors, err)
++	}
++	opts.Requests = 1
++	if _, err := a.BackfillHistory(context.Background(), opts); err != nil || !slices.Equal(anchors, []string{"selected"}) {
++		t.Fatalf("Explicit anchor not honored: %v %v", anchors, err)
++	}
++}
+--- /dev/null
++++ b/internal/wa/banana_poll_kind.go
+@@ -0,0 +1,14 @@
++package wa
++
++func (pm ParsedMessage) bananaPayloadKind() string {
++	if pm.Poll != nil {
++		return "poll"
++	}
++	if pm.PollVote != nil {
++		return "pollVote:" + pm.PollVote.PollMessageID
++	}
++	if pm.PollAdd != nil {
++		return "pollOption"
++	}
++	return pm.UnhandledPayload
++}
+--- /dev/null
++++ b/internal/wa/banana_cards.go
+@@ -0,0 +1,128 @@
++package wa
++
++import (
++	"fmt"
++	"math/big"
++	"strings"
++	"time"
++
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++)
++
++func amountText(value *big.Int, places uint32, currency string) string {
++	if currency == "" {
++		return ""
++	}
++	divisor := big.NewInt(1)
++	if places <= 4 { divisor.Exp(big.NewInt(10), big.NewInt(int64(places)), nil) }
++	if places > 4 {
++		divisor.SetUint64(uint64(places))
++		places = uint32(len(divisor.String()))
++	}
++	amount := new(big.Rat).SetFrac(value, divisor).FloatString(int(places))
++	if places > 0 {
++		amount = strings.TrimRight(strings.TrimRight(amount, "0"), ".")
++	}
++	return currency + " " + amount
++}
++
++func appendDetails(parts ...string) string {
++	var lines []string
++	for _, part := range parts {
++		if strings.TrimSpace(part) != "" {
++			lines = append(lines, part)
++		}
++	}
++	return strings.Join(lines, "\n")
++}
++
++func extractBananaCards(m *waProto.Message, pm *ParsedMessage) {
++	if m == nil {
++		return
++	}
++	if poll := pickPollCreation(m); poll != nil && poll.GetAllowAddOption() {
++		pm.Buttons = append(pm.Buttons, Button{Type:"add_option", DisplayText:"Add option"})
++	}
++	contacts := m.GetContactsArrayMessage().GetContacts()
++	if c := m.GetContactMessage(); c != nil {
++		contacts = []*waE2E.ContactMessage{c}
++	}
++	for _, c := range contacts {
++		if raw := c.GetVcard(); raw != "" && len(raw) <= 1024*1024 {
++			pm.Buttons = append(pm.Buttons, Button{Type: "contact_card", DisplayText: c.GetDisplayName(), ID: raw})
++		}
++	}
++	if p := m.GetPollResultSnapshotMessage(); p != nil {
++		pm.Text = appendDetails("Poll results", p.GetName())
++		for _, item := range p.GetPollVotes() {
++			if item.OptionName != nil && item.OptionVoteCount != nil { pm.Text = appendDetails(pm.Text, fmt.Sprintf("%s · %d",item.GetOptionName(),item.GetOptionVoteCount())) }
++		}
++	}
++	if p := m.GetStickerPackMessage(); p != nil {
++		pm.Text = appendDetails("Sticker pack",p.GetName(),p.GetPublisher(),p.GetCaption())
++	}
++	if p := m.GetOrderMessage(); p != nil {
++		price := ""
++		if p.TotalAmount1000 != nil { price = amountText(big.NewInt(p.GetTotalAmount1000()),3,p.GetTotalCurrencyCode()) }
++		pm.Text = appendDetails("Order",p.GetOrderTitle(),price,p.GetMessage())
++	}
++	if p := m.GetInvoiceMessage(); p != nil { pm.Text = appendDetails("Invoice",p.GetNote()) }
++	if p := m.GetScheduledCallCreationMessage(); p != nil {
++		pm.Text = appendDetails("Scheduled call",p.GetTitle())
++		if p.GetScheduledTimestampMS()>0 { pm.Buttons=append(pm.Buttons,Button{Type:"event_time",DisplayText:time.UnixMilli(p.GetScheduledTimestampMS()).UTC().Format(time.RFC3339)}) }
++	}
++	if p := m.GetRequestPhoneNumberMessage(); p != nil { pm.Text = "Phone number requested" }
++	if product := m.GetProductMessage().GetProduct(); product != nil {
++		price := ""
++		if product.PriceAmount1000 != nil {
++			price = amountText(big.NewInt(product.GetPriceAmount1000()), 3, product.GetCurrencyCode())
++		}
++		pm.Text = appendDetails("Product", product.GetTitle(), price, product.GetDescription(), product.GetURL())
++	}
++	if payment := m.GetRequestPaymentMessage(); payment != nil {
++		price := ""
++		if money := payment.GetAmount(); money != nil && money.Value != nil && money.Offset != nil {
++			price = amountText(big.NewInt(money.GetValue()), money.GetOffset(), money.GetCurrencyCode())
++		} else if payment.Amount1000 != nil {
++			price = amountText(new(big.Int).SetUint64(payment.GetAmount1000()), 3, payment.GetCurrencyCodeIso4217())
++		}
++		note := payment.GetNoteMessage().GetConversation()
++		if note == "" {
++			note = payment.GetNoteMessage().GetExtendedTextMessage().GetText()
++		}
++		pm.Text = appendDetails("Payment request", price, note)
++	}
++	if pin := m.GetPinInChatMessage(); pin != nil {
++		key := pin.GetKey()
++		if pin.GetType() == waE2E.PinInChatMessage_PIN_FOR_ALL && key.GetID() != "" && (key.GetRemoteJID() == "" || key.GetRemoteJID() == pm.Chat.String()) {
++			pm.Text = "Message pinned"
++			pm.Buttons = append(pm.Buttons, Button{Type: "open_message", DisplayText: "View message", ID: key.GetID()})
++		} else if pin.GetType() == waE2E.PinInChatMessage_UNPIN_FOR_ALL {
++			pm.Text = "Message unpinned"
++		}
++	}
++	if evt := m.GetEventMessage(); evt != nil {
++		if !evt.GetIsCanceled() { pm.Buttons = append(pm.Buttons, Button{Type:"event_response",DisplayText:"Respond"}) }
++		status := "Event"
++		if evt.GetIsCanceled() {
++			status = "Event canceled"
++		}
++		start := ""
++		if evt.GetStartTime() > 0 {
++			start = time.Unix(evt.GetStartTime(), 0).UTC().Format(time.RFC3339)
++		}
++		pm.Text = appendDetails(status, evt.GetName(), evt.GetDescription())
++		if start != "" {
++			pm.Buttons = append(pm.Buttons, Button{Type: "event_time", DisplayText: start})
++		}
++	}
++	if invite := m.GetGroupInviteMessage(); invite != nil {
++		if invite.GetGroupJID()!="" && invite.GetInviteCode()!="" && invite.GetInviteExpiration()>0 {
++			pm.Buttons=append(pm.Buttons,Button{Type:"join_invite",DisplayText:"Join group",ID:fmt.Sprintf("%s %s %d",invite.GetGroupJID(),invite.GetInviteCode(),invite.GetInviteExpiration())})
++		}
++		if invite.GetInviteExpiration() > 0 {
++			pm.Buttons = append(pm.Buttons, Button{Type: "invite_expiry", DisplayText: fmt.Sprint(invite.GetInviteExpiration())})
++		}
++	}
++}
+--- /dev/null
++++ b/internal/wa/banana_cards_test.go
+@@ -0,0 +1,35 @@
++package wa
++
++import (
++	"go.mau.fi/whatsmeow/proto/waE2E"
++	"google.golang.org/protobuf/proto"
++	"testing"
++)
++
++func TestSharedCardActionsComeOnlyFromTypedPayloads(t *testing.T) {
++	tests := []struct {
++		input *waE2E.Message
++		want  string
++	}{
++		{&waE2E.Message{Conversation: proto.String("Join group")}, ""},
++		{&waE2E.Message{PollCreationMessage: &waE2E.PollCreationMessage{AllowAddOption: proto.Bool(false)}}, ""},
++		{&waE2E.Message{PollCreationMessageV3: &waE2E.PollCreationMessage{AllowAddOption: proto.Bool(true)}}, "add_option"},
++		{&waE2E.Message{EventMessage: &waE2E.EventMessage{IsCanceled: proto.Bool(true)}}, ""},
++		{&waE2E.Message{EventMessage: &waE2E.EventMessage{Name: proto.String("Gathering")}}, "event_response"},
++		{&waE2E.Message{ContactMessage: &waE2E.ContactMessage{Vcard: proto.String("BEGIN:VCARD\nVERSION:3.0\nFN:Noor Haddad\nEND:VCARD")}}, "contact_card"},
++		{&waE2E.Message{GroupInviteMessage: &waE2E.GroupInviteMessage{}}, ""},
++	}
++	for _, tc := range tests {
++		var row ParsedMessage
++		extractBananaCards(tc.input, &row)
++		if tc.want == "" && len(row.Buttons) > 0 || tc.want != "" && (len(row.Buttons) == 0 || row.Buttons[0].Type != tc.want) {
++			t.Fatalf("unexpected action for %T", tc.input)
++		}
++	}
++	var payment, product ParsedMessage
++	extractBananaCards(&waE2E.Message{RequestPaymentMessage: &waE2E.RequestPaymentMessage{Amount: &waE2E.Money{Value: proto.Int64(1999), Offset: proto.Uint32(100), CurrencyCode: proto.String("USD")}}}, &payment)
++	extractBananaCards(&waE2E.Message{ProductMessage: &waE2E.ProductMessage{Product: &waE2E.ProductMessage_ProductSnapshot{Title: proto.String("Sample"), PriceAmount1000: proto.Int64(19990), CurrencyCode: proto.String("USD")}}}, &product)
++	if payment.Text != "Payment request\nUSD 19.99" || product.Text != "Product\nSample\nUSD 19.99" {
++		t.Fatal("incorrect amounts", payment.Text, product.Text)
++	}
++}

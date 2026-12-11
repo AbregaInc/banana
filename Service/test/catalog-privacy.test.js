@@ -18,13 +18,14 @@ const RULES = [
   { match: /^food\.searchPick$/, needs: ["SearchHistory"], why: "the words searched for a food" },
   { match: /^notes\.voiceNote$/, blob: "audio", needs: ["AudioData", "OtherUserContent"], why: "a note's recording and its text" },
   { match: /^assistant\.conversation$/, needs: ["OtherUserContent"], why: "end-to-end encrypted assistant conversation sync" },
+  { match: /^messaging\./, needs: ["OtherUserContent"], why: "end-to-end encrypted messaging relay sync" },
   { match: /^podcast\.listen$/, blob: "route", needs: ["PreciseLocation"], why: "where an episode was listened to" },
   { match: /^podcast\./, needs: ["OtherUserContent"], why: "shows, progress, listening, transcripts" },
   { match: /^plan\./, needs: ["OtherUserContent"], why: "routines, alarms, a day's changes, reminders' timing" },
   { match: /^core\.guestPick$/, needs: ["Contacts"], why: "names typed and the other person's address chosen" },
   { match: /^core\.smartSettings$/, needs: ["PreciseLocation", "OtherDataTypes"], why: "settings, with saved places' coordinates" },
   { match: /^core\.wakePlan$/, needs: ["Health", "OtherUserContent"], why: "the wake and bed times worked out on the phone, from sleep and recovery" },
-  { match: /^core\.(appSettings|modules|hubStatus|hubRequest)$/, needs: ["OtherDataTypes"], why: "settings and device status" },
+  { match: /^core\.(appSettings|modules|hubStatus|hubRequest|desktopPeer)$/, needs: ["OtherDataTypes"], why: "settings and device status" },
 ];
 
 const CONNECT_NAMES = {

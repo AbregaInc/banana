@@ -6,6 +6,7 @@
     { "type": "core.modules",             "tier": "T1", "merge": "field",  "writers": "any", "seed": "default" },
     { "type": "core.hubStatus",           "tier": "T1", "merge": "whole",  "writers": "hub", "seed": "edited" },
     { "type": "core.hubRequest",          "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited" },
+    { "type": "core.desktopPeer",         "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
     { "type": "core.guestPick",           "tier": "T1", "merge": "field",  "writers": "any", "seed": "default" },
     { "type": "core.smartSettings",       "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited" },
     { "type": "core.wakePlan",            "tier": "T2", "merge": "whole",  "writers": "hub", "seed": "edited" },
@@ -39,6 +40,10 @@
     { "type": "notes.voiceNote",          "tier": "T1", "merge": "field",  "writers": "any", "seed": "edited", "blobs": { "audio": "lazy" }, "day": "createdAt" },
 
     { "type": "assistant.conversation",   "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
+
+    { "type": "messaging.state",          "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
+    { "type": "messaging.thread",         "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
+    { "type": "messaging.action",         "tier": "T1", "merge": "whole",  "writers": "any", "seed": "edited" },
 
     { "type": "health.snapshot",          "tier": "T2", "merge": "whole",  "writers": "hub", "seed": "edited", "blobs": { "v": "eager" }, "keep": "latest" },
     { "type": "health.workout",           "tier": "T2", "merge": "field",  "writers": "any", "seed": "edited", "blobs": { "samples": "lazy" }, "day": "startDate" },

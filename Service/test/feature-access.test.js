@@ -71,3 +71,36 @@ test('provider capabilities require a server grant and appropriate scopes', () =
     {calendarRead: false, calendarWrite: false, calendarList: false, mailRead: true, mailModify: true, mailSend: true});
   for (const invalid of [{...link, has_token: 0}, {...link, status: 'refused'}]) assert.ok(Object.values(googleCapabilities(invalid)).every(v => v === false));
 });
+test('whatsapp feature access is independent, supports expiry and revocation, and keeps email triggers intact', async () => {
+  const s = setup();
+  const a = await account(s, 'noor');
+  const b = await account(s, 'other');
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), false);
+  await grant(s, a.account.id, 'email');
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), false);
+
+  await grant(s, a.account.id, 'whatsapp');
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), true);
+  assert.equal(await featureAllowed(s.deps, b.account.id, 'whatsapp'), false);
+  const policy = await featurePolicy(s.deps, a.account.id);
+  assert.deepEqual(policy.enabled, ['email', 'whatsapp']);
+  assert.deepEqual(policy.persistent, ['email', 'whatsapp']);
+
+  await grant(s, a.account.id, 'whatsapp', 1, s.now() + 5000);
+  const timed = await featurePolicy(s.deps, a.account.id);
+  assert.equal(timed.expiresAt, s.now() + 5000);
+  assert.deepEqual(timed.persistent, ['email']);
+  s.advance(5000);
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), false);
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'email'), true);
+
+  await grant(s, a.account.id, 'whatsapp');
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), true);
+  await grant(s, a.account.id, 'whatsapp', 0);
+  assert.equal(await featureAllowed(s.deps, a.account.id, 'whatsapp'), false);
+
+  const before = (await s.db.first('SELECT contact_epoch FROM google_links WHERE account_id = ?', a.account.id)).contact_epoch;
+  await grant(s, a.account.id, 'email', 0);
+  const after = (await s.db.first('SELECT contact_epoch FROM google_links WHERE account_id = ?', a.account.id)).contact_epoch;
+  assert.equal(after, before + 1);
+});

@@ -12,6 +12,7 @@ import { senderAddress, hasBlockedSenders, matchingSenderPolicy, senderRuleWasAp
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE;
 export const CACHE_MOST = 8 * 1024 * 1024;
 const ACTIVE = 2 * MINUTE;
+const FRESH_POLL_GAP = 2 * SECOND;
 const POLL_ACTIVE = 10 * SECOND, POLL_RECENT = 2 * MINUTE, POLL_IDLE = 30 * MINUTE;
 const LABEL_CHECK_EVERY = 10 * MINUTE;
 const STEPS_PER_ALARM = 25;
@@ -115,6 +116,7 @@ const tidy = (text) => text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").t
 export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   let policyBusy = null;
   let busy = null;
+  let urgentFeeds = 0;
   const inflight = new Map();
   let ready = false;
   const now = () => deps.now();
@@ -289,19 +291,22 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return true;
   }
 
-  async function poll(who, { pages = 5 } = {}) {
+  async function poll(who, { pages = 5, push = false } = {}) {
     const start = box.checkpoint(port);
     let token = null;
+    let changed = 0;
     for (let i = 0; i < pages; i++) {
       const answer = await gmailJSON(who, { resource: "history", query: q({ startHistoryId: start, maxResults: 500, pageToken: token }) });
       if (answer.status === 404 && notFound(answer.body)) { box.expire(port); return; }
       if (answer.status !== 200 || !answer.body) throw new Retry(now() + BACKOFF);
       const applied = box.applyHistory(port, answer.body, { start: box.checkpoint(port), now: now() });
+      changed += applied.changed ?? 0;
       if (applied.dropContent.length) await dropContent(applied.dropContent);
       token = answer.body.nextPageToken ?? null;
       if (!token) break;
     }
     box.setMeta(port, "poll", null);
+    if (push && changed > 0) box.setMeta(port, "push_due", now());
     await flushClearedMailAlerts();
   }
 
@@ -422,7 +427,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       return now();
     }
     if (await verifyBatch(who, { prio: 0 })) return now();
-    if (pollDue()) { await poll(who); return now(); }
+    if (pollDue()) { await poll(who, { push: true }); return now(); }
     if (box.getMeta(port, "labels_due") !== null) { await refreshLabels(who); return now(); }
     if (await snoozeStep(who)) return now();
     const fetch = box.fetchNext(port, 4);
@@ -650,6 +655,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return lock(async () => {
       let next = now();
       for (let i = 0; i < steps && next !== null && next <= now(); i++) {
+        if (urgentFeeds > 0 && i > 0) break;
         try { next = await step(); }
         catch (error) {
           if (error instanceof Unauthorized) { await wipe(); return null; }
@@ -780,15 +786,23 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     async feed({ after, era = 0, limit, fresh }) {
       setup();
       box.setMeta(port, "read_at", now());
-      if (box.checkpoint(port) === null || (fresh && now() - Number(box.getMeta(port, "polled_at") ?? 0) >= POLL_ACTIVE)) {
-        await lock(async () => {
-          const who = await access();
-          if (!who) return;
-          try {
-            if (box.checkpoint(port) === null) await handshake(who);
-            else await poll(who, { pages: 2 });
-          } catch (error) { if (!(error instanceof Retry)) throw error; }
-        }, { wait: box.checkpoint(port) === null });
+      const needsFreshPoll = () => box.checkpoint(port) === null
+        || (fresh && (box.getMeta(port, "poll") !== null || now() - Number(box.getMeta(port, "polled_at") ?? 0) >= FRESH_POLL_GAP));
+      if (needsFreshPoll()) {
+        urgentFeeds++;
+        try {
+          await lock(async () => {
+            if (!needsFreshPoll()) return;
+            const who = await access();
+            if (!who) return;
+            try {
+              if (box.checkpoint(port) === null) await handshake(who);
+              else await poll(who, { pages: 2, push: true });
+            } catch (error) { if (!(error instanceof Retry)) throw error; }
+          }, { wait: true });
+        } finally {
+          urgentFeeds--;
+        }
       }
       if (box.checkpoint(port) === null) return { ready: false };
       await arm();

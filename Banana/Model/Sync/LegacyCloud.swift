@@ -424,7 +424,7 @@ enum LegacyInventory {
     static let fitnessNotes: Set<String> = ["notes.voiceNote"]
     static let settings: Set<String> = ["core.smartSettings"]
     static let drive: Set<String> = ["podcast.transcript", "notes.voiceNote"]
-    static let withoutLegacy: Set<String> = ["plan.bookingType", "plan.whereabouts", "assistant.conversation"]
+    static let withoutLegacy: Set<String> = ["plan.bookingType", "plan.whereabouts", "assistant.conversation", "messaging.state", "messaging.thread", "messaging.action", "core.desktopPeer"]
 
     static let keys: [String: String] = [
         "appSettings": "core.appSettings",

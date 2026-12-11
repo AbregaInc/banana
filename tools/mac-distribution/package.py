@@ -136,6 +136,10 @@ def main():
             run('codesign', '--force', '--sign', '-', '--options', 'runtime',
                 '--entitlements', ROOT / 'BananaMac/InstallerTest.entitlements', app)
         if args.notarize_test:
+            wacli = app / 'Contents/Helpers/wacli'
+            if wacli.exists():
+                run('codesign', '--force', '--sign', args.identity, '--options', 'runtime',
+                    '--timestamp', '--preserve-metadata=entitlements', wacli)
             framework = app / 'Contents/Frameworks/Sparkle.framework'
             binary_root = framework / 'Versions/B'
             for component in ['XPCServices/Installer.xpc', 'XPCServices/Downloader.xpc',

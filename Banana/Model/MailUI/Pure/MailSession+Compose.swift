@@ -8,6 +8,7 @@ enum MailReplyStyle: Equatable, Sendable {
 
 struct PendingSend: Equatable, Sendable {
     var draft: MailDraftID
+    var host: MailConversationID
 }
 
 extension MailSession {
@@ -40,6 +41,7 @@ extension MailSession {
         } else if pane.isActive, let cursor = model.cursor {
             target = cursor
         } else {
+            guard model.cursor?.isWhatsApp != true else { return }
             switch style {
             case .reply: send(.openAndReply(.reply))
             case .forward: send(.openAndReply(.forward))
@@ -64,6 +66,7 @@ extension MailSession {
 
     private func beginReply(_ style: MailReplyStyle, in conversation: MailConversationID,
                             message: MailMessageID? = nil, requestFocus: Bool = true) {
+        guard !conversation.isWhatsApp else { return }
         let start: MailComposeStart
         switch style {
         case .reply: start = .reply(conversation)
@@ -84,7 +87,7 @@ extension MailSession {
         }
     }
 
-    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil) {
+    func begin(_ start: MailComposeStart, requestFocus: Bool = true, replyToMessage: MailMessageID? = nil, from account: String? = nil, recipient: MailPerson? = nil, host: MailConversationID? = nil, replyStyle: MailReplyStyle? = nil) {
         guard allowsComposing else { explainComposingUnavailable(); return }
         let preferredAccount: String?
         switch scope.place {
@@ -92,8 +95,8 @@ extension MailSession {
         default: preferredAccount = scope.account
         }
         let composer = MailComposerModel(start: start, source: source, timers: timers, clock: clock,
-                                         device: deviceName, requestFocus: requestFocus, preferredAccount: preferredAccount,
-                                         replyToMessage: replyToMessage)
+                                         device: deviceName, requestFocus: requestFocus, preferredAccount: account ?? preferredAccount,
+                                         replyToMessage: replyToMessage, host: host, replyStyle: replyStyle)
         var isNew = false
         switch start {
         case .new: isNew = true
@@ -101,7 +104,7 @@ extension MailSession {
         default: break
         }
         navigation.setComposer(composer, full: isNew)
-        composer.load()
+        composer.load(recipient: recipient)
     }
 
     func leaveNewMessage() {
@@ -228,11 +231,21 @@ extension MailSession {
             return
         }
 
-        if thenDone, let host, model.rows.contains(where: { $0.id == host }) {
-            pendingSend = PendingSend(draft: draft.id)
-            send(.act(.sendAndDone, on: host))
-            guard pendingSend != nil else { return }
-            pendingSend = nil
+        if thenDone, let host, canPerform(.sendAndDone, on: host) {
+            if model.rows.contains(where: { $0.id == host }) {
+                pendingSend = PendingSend(draft: draft.id, host: host)
+                send(.act(.sendAndDone, on: host))
+                if pendingSend != nil {
+                    pendingSend = nil
+                    sendAlone(draft)
+                }
+                return
+            }
+            pendingSend = PendingSend(draft: draft.id, host: host)
+            finishSendAndDone(MailUndoEntry(kind: .change(.sendAndDone, .done),
+                receipt: .init(sequence: 0, count: nil), description: "Sent and marked Done",
+                subjects: [draft.subject], count: 1, scope: Self.inbox))
+            return
         }
         sendAlone(draft)
     }
@@ -261,6 +274,7 @@ extension MailSession {
         undoStack.push(entry, at: clock())
         trackDelivery(pending.draft, receipt: receipt)
         showToast(Self.sendingToast(thenDone: true))
+        sentAndDone.send(pending.host)
     }
 
     func trackDelivery(_ draft: MailDraftID, receipt: MailReceipt) {

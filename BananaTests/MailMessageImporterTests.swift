@@ -214,4 +214,83 @@ final class MailMessageImporterTests: XCTestCase {
         }
         XCTAssertNil(allowedOvernight)
     }
+
+    func testDelayedArrivalUsesReceivedDateAndRepairUpgradesStoredMessagesWithIndexedScan() async throws {
+        let stores = try await stores()
+        let mon: Int64 = 1_796_642_225_000
+        let wed: Int64 = 1_796_841_176_000
+        let delayedJSON = """
+        {"id":"m-delay","threadId":"t-delay","historyId":"50","internalDate":"\(mon)","labelIds":["INBOX","UNREAD"],
+         "payload":{"headers":[
+            {"name":"Received","value":"by mx.plan.example with SMTP id abc; Wed, 9 Dec 2026 10:32:56 -0800 (PST)"},
+            {"name":"From","value":"Noor Haddad <noor@plan.example>"},
+            {"name":"To","value":"a@example.com"},
+            {"name":"Subject","value":"Delayed Arrival"}
+         ]}}
+        """
+        _ = try await stores.index.write { db in
+            try MailMessageImporter.apply(try self.fetched(delayedJSON), account: "a@example.com", myAddresses: ["a@example.com"], nowMS: wed + 60_000, in: db)
+        }
+        let inbox = try await rows(stores)
+        XCTAssertEqual(inbox.first?.lastDate, wed)
+        XCTAssertEqual(inbox.first?.sortKey, wed)
+
+        let feedFollowUp = #"{"id":"m-delay","threadId":"t-delay","historyId":"51","internalDate":"\#(mon)","labelIds":["INBOX"]}"#
+        _ = try await stores.index.write { db in
+            try MailMessageImporter.apply(try self.fetched(feedFollowUp), account: "a@example.com", myAddresses: ["a@example.com"], nowMS: wed + 120_000, in: db)
+        }
+        let afterFollowUp = try await rows(stores)
+        XCTAssertEqual(afterFollowUp.first?.lastDate, wed)
+        XCTAssertEqual(afterFollowUp.first?.sortKey, wed)
+
+        let staleJSON = """
+        {"id":"m-stale","threadId":"t-stale","historyId":"60","internalDate":"\(mon)","labelIds":["INBOX","UNREAD"],
+         "payload":{"partId":"0","mimeType":"text/plain","headers":[
+            {"name":"Received","value":"by mx.plan.example with SMTP id def; Wed, 9 Dec 2026 10:32:56 -0800 (PST)"},
+            {"name":"From","value":"Sam Lee <sam@example.com>"},
+            {"name":"To","value":"a@example.com"},
+            {"name":"Subject","value":"Already Stored"}
+         ],"body":{"size":5,"data":"SGVsbG8"}}}
+        """
+        let staleWire = try JSONDecoder().decode(GmailMessage.self, from: Data(staleJSON.utf8))
+        let extraction = MIMEStructure.extract(staleWire.payload!)
+        let headerBytes = try MailBlobCodec.encode(JSONEncoder().encode(staleWire.payload!.headers!))
+        let structureBytes = try MailBlobCodec.encode(JSONEncoder().encode(extraction.structure))
+        try await stores.index.write { db in
+            try MailMessageImporter.apply(
+                FetchedMessage(wire: staleWire, floor: 60, headers: MessageHeaders(payload: staleWire.payload), structure: extraction.structure),
+                account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+            try db.execute(sql: "UPDATE message SET fetch_state=2, prep_state=2, internal_date=? WHERE gmail_id='m-stale'", arguments: [mon])
+            let tpk = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM thread WHERE gmail_id='t-stale'")!
+            _ = try MailIndexWriter.rebuildThread(tpk, facts: try MailMessageImporter.facts(threadPK: tpk, in: db), myAddresses: ["a@example.com"], in: db)
+        }
+        try await stores.blobs.write { db in
+            try db.execute(sql: """
+                INSERT INTO content(account,gmail_id,thread_id,internal_date,fts_rowid,headers,structure,level,bytes,stored_at)
+                VALUES ('a@example.com','m-stale','t-stale',?,2,?,?,2,0,1)
+                """, arguments: [mon, headerBytes, structureBytes])
+        }
+
+        let writer = MailWriter(stores: stores, sink: nil)
+        let plan = try await stores.index.read { db in
+            try Row.fetchAll(db, sql: """
+                EXPLAIN QUERY PLAN
+                SELECT m.msg_pk, m.thread_pk, a.email, m.gmail_id, m.internal_date
+                FROM message m JOIN account a ON a.account_pk=m.account_pk
+                WHERE m.fetch_state=2 AND m.vis!=4
+                ORDER BY m.msg_pk DESC LIMIT ?
+                """, arguments: [MailReceivedDateRepair.scanLimit]).map { $0["detail"] as String }.joined(separator: "\n")
+        }
+        XCTAssertFalse(plan.contains("TEMP B-TREE"), plan)
+
+        let repaired = try await MailReceivedDateRepair.runIfNeeded(stores: stores, writer: writer, nowMS: wed + 60_000)
+        XCTAssertEqual(repaired, 1)
+        let repairedRow = try await rows(stores).first { $0.thread == "t-stale" }
+        XCTAssertEqual(repairedRow?.lastDate, wed)
+        XCTAssertEqual(repairedRow?.sortKey, wed)
+        let repairedBlobDate = try await stores.blobs.read { try Int64.fetchOne($0, sql: "SELECT internal_date FROM content WHERE gmail_id='m-stale'") }
+        XCTAssertEqual(repairedBlobDate, wed)
+        let secondRun = try await MailReceivedDateRepair.runIfNeeded(stores: stores, writer: writer, nowMS: wed + 60_000)
+        XCTAssertEqual(secondRun, 0)
+    }
 }

@@ -133,7 +133,7 @@ import Combine
     }
 
     private func loadConversation(in session: MailSession, id: MailConversationID, hintMessageID: String?, reader: MailReaderModel) {
-        guard let source = session.source as? MailLiveSource else { return }
+        guard let source = session.source.liveMailSource else { return }
         reader.setRemoteLoadState(.loading) { [weak self, weak session, weak reader] in
             guard let self, let session, let reader else { return }
             self.loadConversation(in: session, id: id, hintMessageID: hintMessageID, reader: reader)

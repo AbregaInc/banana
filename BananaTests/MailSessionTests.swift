@@ -1165,5 +1165,33 @@ final class MailSessionTests: XCTestCase {
         XCTAssertNil(h.session.openConversation)
         XCTAssertNil(h.session.navigation.reader)
     }
+
+    func testCompactCloseDropsKeptReadRowWhileActivePaneKeepsUntilNavigation() {
+        let h = Harness()
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        h.session.switchTo(unreadScope)
+        let first = try! XCTUnwrap(h.model.rows.first?.id)
+        let second = try! XCTUnwrap(h.model.rows.dropFirst().first?.id)
+
+        h.session.setPaneVisible(false)
+        h.session.open(first)
+        h.session.noteConversationRead(first)
+        _ = h.source.apply(.read(true), to: .conversations([first]))
+        XCTAssertTrue(h.model.isDimmed(first))
+        h.session.close()
+        XCTAssertFalse(h.model.rows.contains { $0.id == first })
+
+        h.session.setPaneVisible(true)
+        h.session.open(second)
+        h.session.noteConversationRead(second)
+        _ = h.source.apply(.read(true), to: .conversations([second]))
+        XCTAssertTrue(h.model.isDimmed(second))
+        XCTAssertTrue(h.model.rows.contains { $0.id == second })
+        h.session.close()
+        XCTAssertTrue(h.model.isDimmed(second))
+        XCTAssertTrue(h.model.rows.contains { $0.id == second })
+        h.session.send(.move(.older))
+        XCTAssertFalse(h.model.rows.contains { $0.id == second })
+    }
 }
 #endif

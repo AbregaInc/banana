@@ -16,9 +16,15 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }
         #endif
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MainActor.assumeIsolated {
+            MacWhatsAppAccount.shared.resume()
+            MacWhatsAppRelayHost.shared.start()
+        }
+        #endif
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         MainActor.assumeIsolated {
-            if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+            DesktopAssistantLink.shared.start()
         }
         #endif
         #if BANANA_DIRECT

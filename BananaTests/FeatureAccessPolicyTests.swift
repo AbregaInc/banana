@@ -244,4 +244,45 @@ final class FeatureAccessPolicyTests: XCTestCase {
         updated.featureAccess = cache().policy
         XCTAssertEqual(try JSONDecoder().decode(BananaService.Account.self, from: JSONEncoder().encode(updated)), updated)
     }
+
+    @MainActor
+    func testWhatsAppAccessIsIndependentSupportsPersistenceAndExpiresWhenTimed() throws {
+        let suite = "WhatsAppAccess-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var time = now
+        let store = FeatureAccessStore(defaults: defaults, now: { time })
+        store.bind(session: "session", host: "https://beta.plan.example")
+        XCTAssertFalse(store.whatsAppAvailable)
+        XCTAssertFalse(store.whatsAppOffered)
+
+        let emailOnly = FeatureAccessPolicy(version: 1, issuedAt: 0, expiresAt: 900_000, enabled: ["email"], persistent: ["email"])
+        store.receive(account: "account-1", policy: emailOnly)
+        XCTAssertTrue(store.emailAvailable)
+        XCTAssertFalse(store.whatsAppAvailable)
+        XCTAssertFalse(store.whatsAppOffered)
+
+        let timedWhatsApp = FeatureAccessPolicy(version: 1, issuedAt: 1, expiresAt: 900_001, enabled: ["email", "whatsapp"], persistent: ["email"])
+        store.receive(account: "account-1", policy: timedWhatsApp)
+        XCTAssertTrue(store.whatsAppAvailable)
+        XCTAssertTrue(FeatureAccessStore.network.allows("whatsapp", now: time))
+        time = now.addingTimeInterval(900)
+        store.bind(session: "session", host: "https://beta.plan.example")
+        XCTAssertFalse(store.whatsAppAvailable)
+        XCTAssertTrue(store.emailAvailable)
+        XCTAssertFalse(FeatureAccessStore.network.allows("whatsapp", now: time))
+
+        let persistentWhatsApp = FeatureAccessPolicy(version: 1, issuedAt: 2, expiresAt: 900_002, enabled: ["whatsapp"], persistent: ["whatsapp"])
+        store.receive(account: "account-1", policy: persistentWhatsApp)
+        time = time.addingTimeInterval(7 * 86_400)
+        let relaunched = FeatureAccessStore(defaults: defaults, now: { time })
+        relaunched.bind(session: "session", host: "https://beta.plan.example")
+        XCTAssertTrue(relaunched.whatsAppAvailable)
+        XCTAssertTrue(FeatureAccessStore.network.allows("whatsapp", now: time))
+
+        let revoked = FeatureAccessPolicy(version: 1, issuedAt: 3, expiresAt: 900_003, enabled: [], persistent: nil)
+        relaunched.receive(account: "account-1", policy: revoked)
+        XCTAssertFalse(relaunched.whatsAppAvailable)
+        XCTAssertFalse(FeatureAccessStore.network.allows("whatsapp", now: time))
+    }
 }

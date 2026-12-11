@@ -192,7 +192,7 @@ final class MailTriageUITest: MailUITestCase {
         for _ in 0..<30 { app.swipeUp() }
         Thread.sleep(forTimeInterval: 0.5)
         snap("01-long-bottom")
-        let last = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH '48. This paragraph'")).firstMatch
+        let last = prose(matching: NSPredicate(format: "label BEGINSWITH '48. This paragraph'"))
         XCTAssertTrue(last.exists, "the last paragraph is reachable by scrolling")
         for _ in 0..<30 { app.swipeDown() }
         snap("02-long-back-at-top")

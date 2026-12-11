@@ -7,7 +7,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .plan: "Plan"
-        case .mail: "Mail"
+        case .mail:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            FeatureAccessStore.network.allows("whatsapp") ? "Messages" : "Mail"
+            #else
+            "Mail"
+            #endif
         case .body: "Body"
         case .notes: "Notes"
         case .library: "Library"
@@ -125,16 +130,27 @@ enum ShellFieldMode: Equatable, Sendable {
 }
 
 struct ShellSearchGroups<Item: Identifiable> {
-    enum Group: String, CaseIterable, Sendable { case plan, mail, notes }
+    enum Group: String, CaseIterable, Sendable {
+        case plan, mail, notes
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case whatsApp
+        #endif
+    }
 
     var plan: [Item] = []
     var mail: [Item] = []
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    var whatsApp: [Item] = []
+    #endif
     var notes: [Item] = []
 
     static var shownPerGroup: Int { 5 }
 
     func items(_ group: Group) -> [Item] {
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: whatsApp
+        #endif
         case .plan: plan
         case .mail: mail
         case .notes: notes
@@ -147,7 +163,7 @@ struct ShellSearchGroups<Item: Identifiable> {
     var more: Set<Group> = []
 
     func ordered(from section: AppSection, including offered: Set<Group> = []) -> [Group] {
-        let groups = Group.allCases.filter { offered.contains($0) || !items($0).isEmpty }
+        let groups = Group.allCases.filter { offered.contains($0) || more.contains($0) || !items($0).isEmpty }
         guard let first = Group.of(section), groups.contains(first) else { return groups }
         return [first] + groups.filter { $0 != first }
     }

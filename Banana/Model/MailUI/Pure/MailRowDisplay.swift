@@ -31,9 +31,9 @@ struct MailRowDisplay: Equatable, Sendable {
         self.who = who
         face = MailFace.of(row.people)
         count = row.messageCount >= 2 ? row.messageCount : nil
-        let cleaned = MailToastText.cleanSubject(row.subject)
+        let cleaned = row.id.isWhatsApp ? "" : MailToastText.cleanSubject(row.subject)
         subject = cleaned
-        subjectIsPlaceholder = cleaned == "(no subject)"
+        subjectIsPlaceholder = !row.id.isWhatsApp && cleaned == "(no subject)"
         snippet = row.snippet.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         date = dates.string(for: row.date)
         isUnread = row.isUnread

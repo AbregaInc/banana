@@ -5,6 +5,7 @@ target="${1:?usage: $0 <.xcarchive | .app | folder>}"
 
 ai_allowed=0
 email_allowed=0
+whatsapp_allowed=0
 primary_apps=()
 while IFS= read -r -d '' app; do primary_apps+=("$app"); done < <(find "$target" -type d -name '*.app' -prune -print0)
 if [ "${#primary_apps[@]}" -eq 1 ]; then
@@ -18,6 +19,7 @@ if [ "${#primary_apps[@]}" -eq 1 ]; then
     if [ "$channel" = beta ] && [ "$bundle" = "$primary.beta" ] && [ "$feed" = 'https://bananatheapp.com/updates/mac-beta/appcast.xml' ]; then
       ai_allowed=1
       email_allowed=1
+      whatsapp_allowed=1
     elif [ "$bundle" = "$primary" ]; then
       case "$channel" in
         stable|testflight|appstore) ai_allowed=1 ;;
@@ -33,11 +35,19 @@ while IFS= read -r -d '' resource; do
 done < <(find "$target" \( -name 'PiRuntime' -o -name 'MlxServe' -o -name 'pi-local-model-gemma.json' -o -name 'pi-local-model-nemotron.json' -o -name 'pi-agent.js' -o -name 'pi-bootstrap.js' -o -name 'pi-local-model.json' -o -name 'pi-runtime-manifest.json' -o -name 'pi-inference-worker.py' -o -name 'pi-voice-trainer.py' \) -print0)
 fi
 
+if [ "$whatsapp_allowed" -ne 1 ]; then
+while IFS= read -r -d '' resource; do
+  echo "Not for Apple: Beta-only WhatsApp resource in $resource"
+  exit 1
+done < <(find "$target" \( -name 'wacli' -o -name 'wacli-LICENSE' -o -name 'import-desktop-text.py' \) -print0)
+fi
+
 while IFS= read -r -d '' marker; do
   while IFS= read -r feature; do
     case "$feature" in
       AI) [ "$ai_allowed" -eq 1 ] || { echo "Unexpected AI marker"; exit 1; } ;;
       EMAIL) [ "$email_allowed" -eq 1 ] || { echo "Unexpected Email marker"; exit 1; } ;;
+      WHATSAPP) [ "$whatsapp_allowed" -eq 1 ] || { echo "Unexpected WhatsApp marker"; exit 1; } ;;
       *) echo "Unexpected feature marker"; exit 1 ;;
     esac
   done < "$marker"
@@ -119,6 +129,12 @@ gmail.googleapis.com
 https://www.googleapis.com/auth/gmail
 https://www.googleapis.com/auth/contacts
 https://mail.google.com/"
+fi
+if [ "$whatsapp_allowed" -ne 1 ]; then
+patterns="$patterns
+MacWhatsAppAccount
+WhatsAppModule
+WhatsAppInbox"
 fi
 
 found=0

@@ -1,0 +1,1110 @@
+#if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+import UniformTypeIdentifiers
+import QuickLook
+import Contacts
+import ContactsUI
+
+struct MessagesAddAccountMenu: View {
+    let source: MailLiveSource
+    @Environment(\.openWindow) private var openWindow
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+
+    var body: some View {
+        if featureAccess.whatsAppAvailable {
+            Menu("Add account") {
+                Button("Google") { MailAccountActions.shared.add(source: source) }
+                if account.accountID == nil {
+                    Button("WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                }
+            }
+        } else {
+            Button("Add account") { MailAccountActions.shared.add(source: source) }
+        }
+    }
+}
+
+struct WhatsAppSettingsSection: View {
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @EnvironmentObject private var settings: AppSettings
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        if featureAccess.whatsAppAvailable {
+            Section("WhatsApp") {
+                if account.accountID == nil {
+                    Button("Add WhatsApp account") { openWindow(id: WhatsAppSetupWindow.id) }
+                } else if account.connection == .revoked || account.connection == .failed {
+                    Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                } else {
+                    LabeledContent(
+                        "WhatsApp account",
+                        value: account.connection == .online ? "Connected" : (account.connection == .offline ? "Offline" : "Linked")
+                    )
+                    Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
+                    LabeledContent(
+                        "Phone & iPad access",
+                        value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
+                    )
+                    if account.desktopAccessNeeded {
+                        Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+                    }
+                }
+            }
+            .task {
+                account.resume()
+                MacWhatsAppRelayHost.shared.start()
+            }
+        }
+    }
+}
+
+struct WhatsAppSetupWindow: View {
+    static let id = "whatsapp-account-setup"
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @Environment(\.dismissWindow) private var dismissWindow
+
+    var body: some View {
+        if featureAccess.whatsAppAvailable {
+            WhatsAppLinkView(account: account, retry: account.startConnection, cancel: close)
+                .frame(width: 420, height: 400)
+                .onAppear { account.startConnection() }
+                .onChange(of: account.connection) { _, state in
+                    if state == .online { close() }
+                }
+                .onChange(of: account.accountID) { _, id in
+                    if id != nil { close() }
+                }
+                .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+                    if !allowed { close() }
+                }
+                .onDisappear {
+                    if account.isPairing { account.cancelPairing(returnToInbox: false) }
+                }
+        } else {
+            EmptyView().onAppear { close() }
+        }
+    }
+
+    private func close() { dismissWindow(id: Self.id) }
+}
+
+struct WhatsAppLinkView: View {
+    @ObservedObject var account: MacWhatsAppAccount
+
+    let retry: () -> Void
+    let cancel: () -> Void
+
+    var body: some View {
+        VStack(spacing: 16) {
+            switch account.connection {
+            case let .qr(code):
+                if let qr = Self.image(code) {
+                    Image(decorative: qr, scale: 1).interpolation(.none).resizable()
+                        .frame(width: 224, height: 224).padding(16).background(.white)
+                }
+                Text("In WhatsApp on your phone, open Linked Devices and scan this code.")
+                Button("Cancel", action: cancel)
+            case .linking:
+                ProgressView("Connecting to WhatsApp…")
+                Button("Cancel", action: cancel)
+            default:
+                if account.connection == .failed { Text("Couldn’t connect to WhatsApp.") }
+                Button("Link WhatsApp", action: retry)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @MainActor private static let qrContext = CIContext()
+    @MainActor private static var cachedQR: (code: String, image: CGImage)?
+
+    @MainActor private static func image(_ code: String) -> CGImage? {
+        if let cached = cachedQR, cached.code == code { return cached.image }
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(code.utf8)
+        guard let image = filter.outputImage,
+              let rendered = qrContext.createCGImage(image, from: image.extent) else { return nil }
+        cachedQR = (code, rendered)
+        return rendered
+    }
+}
+
+struct WhatsAppNewPoll: View {
+    let submit: (String, [String], Bool) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var question = ""
+    @State private var options = ["",""]
+    @State private var multiple = false
+    @State private var sending = false
+    @State private var failed = false
+    private var choices: [String] { options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty } }
+
+    var body: some View {
+        VStack(alignment: .leading,spacing: 12) {
+            Text("Create poll").font(.headline)
+            TextField("Question",text: $question,axis: .vertical)
+            ScrollView {
+                VStack {
+                    ForEach(options.indices,id: \.self) { i in TextField("Option " + String(i+1),text: $options[i]) }
+                }
+            }.frame(maxHeight: min(300,CGFloat(options.count) * 34))
+            if options.count < 12 { Button("Add option") { options.append("") } }
+            Toggle("Allow multiple answers",isOn: $multiple)
+            if failed { Text("Poll unconfirmed. Check the conversation before retrying.").font(.caption) }
+            HStack {
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("Send poll") {
+                    sending = true
+                    Task {
+                        failed = !(await submit(question.trimmingCharacters(in: .whitespacesAndNewlines),choices,multiple))
+                        sending = false
+                    }
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || choices.count < 2 || Set(choices).count != choices.count || failed)
+            }
+        }.disabled(sending).padding().frame(width: 350)
+    }
+}
+
+struct WhatsAppConversationView: View {
+    @ObservedObject var account: MacWhatsAppAccount
+    let accountID: String
+    let chat: WhatsAppChat
+    var onMarkRead: (() -> Void)? = nil
+    @State private var messages: [WhatsAppText] = []
+    @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
+    @State private var reactions: [String: [String: String]] = [:]
+    @State private var reacting = Set<String>()
+    @State private var reactionNotice: String?
+    @State private var cursor: String?
+    @State private var earlierPage: String?
+    private struct PageRequest: Hashable { let refresh: Int; let cursor: String? }
+    @State private var newerRecords: [WhatsAppText] = []
+    @State private var pageRecords: [WhatsAppText] = []
+    private static let bottomAnchor = "__latest_anchor__"
+    private struct ScrollMetrics: Equatable {
+        let bottomGap: CGFloat
+        let topInsetOffset: CGFloat
+        let contentHeight: CGFloat
+    }
+    @State private var userScrolling = false
+    @Environment(\.controlActiveState) private var windowActivity
+    @State private var atLatest = false
+    @State private var pinnedToLatest = true
+    @State private var bottomPinAttempts = 0
+    @State private var scrollToLatestTrigger = 0
+    @State private var prependAnchor: String?
+    @State private var lastScrollMetrics = ScrollMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
+    private var readBoundary: String? {
+        guard windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
+              account.connection == .online, account.selected?.id == chat.id,
+              account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
+                account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
+        return messages.last(where: \.isInboundReadBoundary)?.id
+    }
+    private var recoveryNotices: [WhatsAppRecovery.Notice] {
+        account.recovery.notices.filter { account.names.key($0.chat) == account.names.key(chat.id) }
+    }
+    @State private var notice: String?
+    @State private var items: [WhatsAppInbox.ChatItem] = []
+    private enum ChatRow: Identifiable {
+        case message(WhatsAppInbox.ChatItem)
+        case waiting(WhatsAppRecovery.Notice)
+        case pending(WhatsAppPendingMessage)
+
+        var id: String {
+            switch self {
+            case let .message(message): message.id
+            case let .waiting(notice): notice.id
+            case let .pending(pending): pending.id
+            }
+        }
+    }
+
+    private var chatRows: [ChatRow] {
+        var rows = items.map(ChatRow.message)
+        if earlierPage == nil {
+            let seenMessages = Set(messages.map(\.id))
+            if !recoveryNotices.isEmpty {
+                var seen = seenMessages
+                rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
+            }
+            for pending in account.pendingMessages(in: chat.id, account: accountID) {
+                if let sid = pending.serverID, seenMessages.contains(sid) { continue }
+                rows.append(.pending(pending))
+            }
+        }
+        return rows
+    }
+
+    private enum ComposeSheet: String, Identifiable { case poll, edit, voice, voters, reactions, original, forward, contact, mention, addOption, timer; var id: Self { self } }
+    @State private var sheet: ComposeSheet?
+    @State private var memberIDs: [String] = []
+    @State private var rosterLoaded = false
+    @State private var memberSearch = ""
+
+    @State private var sharedContact: CNContact?
+    @State private var importError: String?
+    @State private var destination: String?
+    @State private var forwardSearch = ""
+    @State private var timerSeconds: Int?
+    @State private var newOption = ""
+    @State private var confirmJoin = false
+    @State private var confirmDelete = false
+    @State private var originalID = ""
+    @State private var originalError = false
+    @State private var target: WhatsAppText?
+    @State private var editText = ""
+    @State private var editFocused = false
+    @State private var editFocusRequest = 0
+    @State private var savingEdit = false
+    @State private var choosingFile = false
+    @State private var albumURLs: [URL] = []
+    @State private var albumSelection: URL?
+    @State private var albumLoad: Task<Void,Never>?
+    private var sending: Bool { account.sendingThreads.contains(accountID + ":" + chat.id) }
+    @State private var drafting = false
+    @StateObject private var draftHolder: MacWhatsAppDraftHolder
+    private var draftController: MacWhatsAppDraftController { draftHolder.controller }
+    @AppStorage private var unconfirmed: Bool
+
+    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, onMarkRead: (() -> Void)? = nil) {
+        self.account = account
+        self.accountID = accountID
+        self.chat = chat
+        self.onMarkRead = onMarkRead
+        let reply = WhatsAppReply(account: accountID, jid: chat.id)
+        _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
+        _unconfirmed = AppStorage(wrappedValue: false, reply.pendingKey)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                let title = account.names.title(chat)
+                let jid = account.names.key(chat.jid)
+                let header = HStack(spacing: 7) {
+                    WhatsAppProfilePhoto(jid: jid) {
+                        Image(systemName: chat.kind == "group" ? "person.2.circle.fill" : "person.crop.circle.fill")
+                            .resizable().foregroundStyle(.secondary)
+                    }.frame(width: 24, height: 24).clipShape(Circle()).accessibilityHidden(true)
+                    Text(verbatim: title).font(.headline).lineLimit(1)
+                }
+                if let reference = EntityReference.whatsAppChat(jid, name: title) {
+                    EntityNameButton(reference: reference) { header }
+                } else { header }
+                Spacer()
+                WhatsAppActivityLabel(activity: account.activity)
+                Menu {
+                    Button("Open WhatsApp for calls…") { openNativeChat() }
+                    Button("Disappearing messages…") { timerSeconds = nil; sheet = .timer }
+                } label: { Image(systemName: "ellipsis.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Conversation actions")
+            }
+            Divider()
+
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        LazyVStack(alignment: .leading, spacing: 10) {
+                            if let cursor {
+                                Button("Earlier messages") { loadEarlier(cursor) }
+                                    .buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            ForEach(chatRows) { row in
+                                VStack(alignment: .leading, spacing: 10) {
+                                    switch row {
+                                    case let .waiting(notice):
+                                        WhatsAppRecoveryLabel(notice: notice, online: account.connection == .online)
+                                    case let .message(item):
+                                        if item.startsDay, let date = item.message.Timestamp {
+                                            Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                                                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                        }
+                                        if let notice = item.message.BananaNotice {
+                                            if let id = item.message.BananaPollTarget {
+                                                MacPollUpdateNotice(description: notice) {
+                                                    originalID = id; target = nil; originalError = false; sheet = .original
+                                                }
+                                            } else if item.message.PayloadKind == "desktopUnavailable" {
+                                                Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+                                            } else {
+                                                Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+                                            }
+                                        } else if item.photos.isEmpty {
+                                            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
+                                        } else {
+                                            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
+                                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
+                                                    ForEach(item.photos) { photo in bubble(photo, tile: true) }
+                                                }
+                                                .environment(\.openWhatsAppAlbum) { file in
+                                                    albumLoad?.cancel()
+                                                    albumURLs = [file]
+                                                    albumSelection = file
+                                                    albumLoad = Task {
+                                                        var urls = [URL]()
+                                                        for photo in item.photos {
+                                                            guard !Task.isCancelled else { return }
+                                                            if let url = try? await account.inlineMedia(photo,account: accountID,recover: false) { urls.append(url) }
+                                                        }
+                                                        if !Task.isCancelled, albumSelection != nil, urls.contains(file) { albumURLs = urls }
+                                                    }
+                                                }.frame(maxWidth: 320)
+                                            ))
+                                        }
+                                    case let .pending(pending):
+                                        let outgoing = pending.asWhatsAppText(senderJID: account.names.linkedJID ?? "")
+                                        MacMessageBubble(
+                                            message: outgoing,
+                                            sender: "You",
+                                            showsSender: false,
+                                            showsTime: true,
+                                            quote: pending.quote,
+                                            reactions: [:],
+                                            canReact: false,
+                                            online: account.connection == .online,
+                                            statusFooter: AnyView(
+                                                MacWhatsAppPendingFooter(
+                                                    pending: pending,
+                                                    onRetry: { account.retryPending(id: pending.id) },
+                                                    onCheck: {
+                                                        jumpToLatest()
+                                                        Task { await load(page: nil) }
+                                                    },
+                                                    onDismiss: { account.dismissPending(id: pending.id) }
+                                                )
+                                            ),
+                                            loadMedia: { _ in
+                                                guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
+                                                return URL(fileURLWithPath: path)
+                                            }
+                                        ) { _ in }
+                                    }
+                                }
+                                .id(row.id)
+                            }
+                        }
+                        if earlierPage == nil {
+                            Color.clear.frame(height: 1).id(Self.bottomAnchor)
+                        }
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onScrollGeometryChange(for: ScrollMetrics.self) { geo in
+                    ScrollMetrics(
+                        bottomGap: max(0, geo.contentSize.height - geo.visibleRect.maxY),
+                        topInsetOffset: geo.contentOffset.y + geo.contentInsets.top,
+                        contentHeight: geo.contentSize.height
+                    )
+                } action: { _, metrics in
+                    lastScrollMetrics = metrics
+                    let nearBottom = metrics.bottomGap <= 8
+                    atLatest = nearBottom
+                    if userScrolling {
+                        pinnedToLatest = nearBottom && earlierPage == nil
+                        if nearBottom && earlierPage == nil {
+                            bottomPinAttempts = 0
+                        }
+                        if metrics.topInsetOffset <= 24, let cursor {
+                            loadEarlier(cursor)
+                        }
+                    } else if pinnedToLatest && earlierPage == nil {
+                        if nearBottom {
+                            bottomPinAttempts = 0
+                        } else if metrics.contentHeight > 0 && bottomPinAttempts < 6 {
+                            bottomPinAttempts += 1
+                            DispatchQueue.main.async {
+                                guard pinnedToLatest && !userScrolling && earlierPage == nil else { return }
+                                scrollToBottom(proxy)
+                            }
+                        }
+                    }
+                }
+                .onScrollPhaseChange { _, phase in
+                    userScrolling = phase == .interacting || phase == .decelerating
+                    if !userScrolling {
+                        let nearBottom = lastScrollMetrics.bottomGap <= 8
+                        atLatest = nearBottom
+                        if !nearBottom && earlierPage == nil {
+                            pinnedToLatest = false
+                        }
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    if earlierPage != nil || (!pinnedToLatest && !atLatest && !chatRows.isEmpty) {
+                        Button {
+                            jumpToLatest()
+                            scrollToBottom(proxy)
+                        } label: { Image(systemName: "arrow.down.circle.fill").font(.title2) }
+                        .buttonStyle(.plain).help("Back to latest").accessibilityLabel("Back to latest")
+                    }
+                }
+                .onChange(of: chatRows.map(\.id)) { oldIDs, newIDs in
+                    if earlierPage == nil {
+                        if pinnedToLatest && !newIDs.isEmpty {
+                            bottomPinAttempts = 0
+                            scrollToBottom(proxy)
+                            DispatchQueue.main.async {
+                                guard pinnedToLatest && !userScrolling && earlierPage == nil else { return }
+                                scrollToBottom(proxy)
+                            }
+                        }
+                    } else if let anchor = prependAnchor, oldIDs != newIDs, newIDs.contains(anchor) {
+                        prependAnchor = nil
+                        proxy.scrollTo(anchor, anchor: .top)
+                    }
+                }
+                .onChange(of: scrollToLatestTrigger) { _, _ in
+                    scrollToBottom(proxy)
+                    DispatchQueue.main.async {
+                        guard pinnedToLatest && !userScrolling && earlierPage == nil else { return }
+                        scrollToBottom(proxy)
+                    }
+                }
+                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.top, for: .alignment)
+            }
+            if let reactionNotice { Text(reactionNotice).font(.callout) }
+            if let notice { Text(notice).font(.callout) }
+            if unconfirmed && !sending {
+                HStack(spacing: 10) {
+                    Text("Send unconfirmed. Check the conversation before sending again.")
+                        .font(.callout)
+                    Spacer(minLength: 8)
+                    Button("I’ve checked the conversation") {
+                        unconfirmed = false
+                        jumpToLatest()
+                        Task { await load(page: nil) }
+                    }
+                }
+            }
+            MacWhatsAppComposer(
+                controller: draftController,
+                isGroup: chat.kind == "group",
+                online: account.connection == .online,
+                sending: sending,
+                unconfirmed: unconfirmed,
+                drafting: drafting,
+                onTriggerMention: { memberSearch = ""; rosterLoaded = false; sheet = .mention },
+                onSend: { sendDraft() },
+                onAttachmentBlockedByMentions: { notice = "Remove @mentions before attaching a file." }
+            ) { controller in
+                Button("Draft reply") { drafting = true; Task { await suggest() } }
+                    .disabled(drafting || !controller.text.isEmpty || messages.isEmpty)
+                Divider()
+                Button("Attach file…") { choosingFile = true }.disabled(!controller.mentions.isEmpty)
+                if chat.kind == "group", controller.attachment == nil {
+                    Button("Mention participant…") { memberSearch = ""; rosterLoaded = false; sheet = .mention }
+                }
+                Button("Record voice message…") { sheet = .voice }
+                Button("Create poll…") { sheet = .poll }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10).frame(minWidth: 260)
+        .quickLookPreview($albumSelection, in: albumURLs)
+        .onAppear {
+            draftController.setPresenceHandler { [weak account] hasText in
+                account?.recordDraft(chat, account: accountID, hasText: hasText)
+            }
+        }
+        .onDisappear {
+            albumLoad?.cancel()
+            draftController.flush()
+        }
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
+            if case let .success(url) = result { draftController.setAttachment(url) }
+        }
+        .sheet(item: $sheet) { selection in
+            VStack(alignment: .leading, spacing: 0) {
+                if unconfirmed && !sending && selection != .poll && selection != .voice {
+                    Text("Action unconfirmed. Check the conversation before retrying.")
+                        .font(.caption).foregroundStyle(.secondary).padding([.top,.horizontal])
+                }
+                sheetContent(selection)
+            }
+        }
+        .confirmationDialog("Join this WhatsApp group?",isPresented: $confirmJoin) {
+            Button("Join group") {
+                guard let target else { return }
+                Task { if await perform(.respond(chat: chat.id,message: target.id,action: .joinInvite,value: "")) { notice = "Joined group." } }
+            }
+            Button("Cancel",role: .cancel) {}
+        }
+        .confirmationDialog("Delete this message for everyone?",isPresented: $confirmDelete) {
+            Button("Delete for everyone",role: .destructive) {
+                guard let target else { return }
+                Task { _ = await perform(.revoke(chat: target.ChatJID,message: target.id)) }
+            }
+            Button("Cancel",role: .cancel) {}
+        }
+        .onChange(of: account.searchDestination, initial: true) { _, destination in
+            guard let destination, destination.account == accountID, destination.chat == chat.id else { return }
+            originalID = destination.message
+            target = nil
+            originalError = false
+            sheet = .original
+            account.searchDestination = nil
+        }
+        .task(id: readBoundary) {
+            guard let boundary = readBoundary else { return }
+            while !Task.isCancelled {
+                if await account.markRead(chat: chat.id, through: boundary, account: accountID) {
+                    onMarkRead?()
+                    return
+                }
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+            }
+        }
+        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage)) { await load(page: earlierPage) }
+    }
+
+    @ViewBuilder private func sheetContent(_ selection: ComposeSheet) -> some View {
+        switch selection {
+        case .poll:
+            WhatsAppNewPoll { question, options, multiple in
+                let ok = await perform(.createPoll(chat: chat.id,question: question,options: options,multiple: multiple))
+                if ok { sheet = nil }
+                return ok
+            }
+        case .timer:
+            VStack(alignment: .leading,spacing: 12) {
+                Text("Disappearing messages").font(.headline)
+                Picker("WhatsApp timer",selection: $timerSeconds) {
+                    Text("Choose a duration").tag(nil as Int?)
+                    Text("Off").tag(0 as Int?)
+                    Text("24 hours").tag(86400 as Int?)
+                    Text("7 days").tag(604800 as Int?)
+                    Text("90 days").tag(7776000 as Int?)
+                }
+                Text("Applies to new messages in WhatsApp. Banana keeps its local archive.").font(.callout).foregroundStyle(.secondary)
+                HStack {
+                    Button("Cancel") { sheet = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Apply") {
+                        guard let timerSeconds else { return }
+                        Task { if await perform(.timer(chat: chat.id,seconds: timerSeconds)) { sheet = nil; notice = "WhatsApp timer updated." } }
+                    }.disabled(timerSeconds == nil || sending || unconfirmed || account.connection != .online)
+                }
+            }.padding().frame(width: 320)
+        case .addOption:
+            VStack(alignment: .leading,spacing: 12) {
+                Text(target?.BananaPoll?.question ?? "Poll").font(.headline)
+                TextField("New option",text: $newOption)
+                HStack {
+                    Button("Cancel") { sheet = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    let option = newOption.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Button("Add option") {
+                        guard let target else { return }
+                        Task {
+                            if await perform(.respond(chat: chat.id,message: target.id,action: .addOption,value: option)) { sheet = nil }
+                        }
+                    }.disabled(option.isEmpty || option.count > 100 || target?.BananaPoll?.options.contains(option) == true || sending || unconfirmed)
+                }
+            }.padding().frame(width: 320)
+        case .voice:
+            WhatsAppVoiceNote { file in await perform(.voice(chat: chat.id,file: file)) }
+        case .edit:
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Edit message").font(.headline)
+                MacWhatsAppEditorSurface(isFocused: editFocused) {
+                    MacWhatsAppTextEditor(
+                        text: $editText,
+                        placeholder: "Message",
+                        minLines: 3,
+                        maxLines: 10,
+                        isDisabled: sending || unconfirmed || savingEdit,
+                        isFocused: $editFocused,
+                        focusRequest: editFocusRequest,
+                        accessibilityLabel: "Edit message",
+                        accessibilityIdentifier: "mail.whatsApp.editMessage",
+                        onSubmit: submitEdit,
+                        onCancel: { if !savingEdit { sheet = nil } }
+                    )
+                }
+                HStack {
+                    Button("Cancel") { sheet = nil }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(savingEdit)
+                    Spacer()
+                    if savingEdit {
+                        ProgressView().controlSize(.small)
+                    }
+                    Button("Save") { submitEdit() }
+                        .buttonStyle(.borderedProminent)
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(!canSaveEdit)
+                }
+            }
+            .padding()
+            .frame(width: 420)
+            .onAppear {
+                savingEdit = false
+                editFocusRequest += 1
+            }
+        case .forward:
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Forward message").font(.headline)
+                TextField("Search conversations", text: $forwardSearch)
+                List(selection: $destination) {
+                    ForEach(account.chats.filter { forwardSearch.isEmpty || account.names.title($0).localizedCaseInsensitiveContains(forwardSearch) }) { candidate in
+                        Text(account.names.title(candidate)).tag(candidate.id)
+                    }
+                }
+                HStack {
+                    Button("Cancel") { sheet = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("Forward") {
+                        guard let target, let destination else { return }
+                        Task {
+                            if await perform(.forward(chat: target.ChatJID,message: target.id,to: destination)) { sheet = nil }
+                        }
+                    }.disabled(destination == nil || sending || unconfirmed || account.connection != .online)
+                }
+            }.padding().frame(width: 320,height: 360)
+        case .mention:
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Mention participant").font(.headline)
+                TextField("Search participants",text: $memberSearch)
+                if !rosterLoaded { ProgressView() }
+                else {
+                    let matches = memberIDs.filter { memberSearch.isEmpty || displayName($0).localizedCaseInsensitiveContains(memberSearch) }
+                    if matches.isEmpty { Text("No matching participants").foregroundStyle(.secondary) }
+                    List(matches,id: \.self) { jid in
+                        Button {
+                            draftController.insertMention(jid: jid, name: displayName(jid))
+                            sheet = nil
+                        } label: { Text(displayName(jid)).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Button("Cancel") { sheet = nil }.keyboardShortcut(.cancelAction)
+            }.padding().frame(width: 300,height: 320)
+            .task {
+                let roster = await account.roster(in: chat.id,account: accountID)
+                let candidates = roster.isEmpty ? messages.map(\.SenderJID) : roster
+                let canonical = Set(candidates.map { account.names.key($0) }.filter { $0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net") })
+                guard !Task.isCancelled else { return }
+                memberIDs = canonical.sorted { displayName($0).localizedStandardCompare(displayName($1)) == .orderedAscending }
+                rosterLoaded = true
+            }
+        case .contact:
+            VStack(alignment: .leading) {
+                if let sharedContact {
+                    WhatsAppContactPreview(contact: sharedContact)
+                        .frame(maxHeight: 320).fixedSize(horizontal: false, vertical: true)
+                    if let importError { Text(importError).font(.caption) }
+                    HStack {
+                        Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction)
+                        Spacer()
+                        Button("Add to Contacts…") {
+                            do {
+                                let data = try CNContactVCardSerialization.data(with: [sharedContact])
+                                let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+                                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                                let url = directory.appending(path: "Contact.vcf")
+                                try data.write(to: url, options: .atomic)
+                                guard let contacts = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook") else {
+                                    try? FileManager.default.removeItem(at: directory)
+                                    throw CocoaError(.fileNoSuchFile)
+                                }
+                                NSWorkspace.shared.open([url], withApplicationAt: contacts, configuration: .init()) { _, error in
+                                    Task { @MainActor in
+                                        if error != nil { importError = "Couldn’t open Contacts." }
+                                        try? await Task.sleep(for: .seconds(60))
+                                        try? FileManager.default.removeItem(at: directory)
+                                    }
+                                }
+                            } catch { importError = "Couldn’t open Contacts." }
+                        }
+                    }
+                } else { Text("Contact card unavailable"); Button("Done") { sheet = nil } }
+            }.padding().frame(width: 340)
+        case .original:
+            VStack(alignment: .leading, spacing: 12) {
+                if let target { ScrollView { bubble(target) }.frame(maxHeight: 420) }
+                else if originalError { Text("Original message unavailable") }
+                else { ProgressView() }
+                Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction)
+            }.padding().frame(width: 360)
+            .task(id: PageRequest(refresh: account.refreshID, cursor: originalID)) {
+                do {
+                    let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
+                    let records = try WhatsAppInbox.messages(data, in: chat.id, names: account.names)
+                    guard let poll = records.first(where: { $0.id == originalID && !$0.DeletedForMe }) else {
+                        throw WhatsAppInbox.Failure.invalidResponse
+                    }
+                    if !Task.isCancelled { originalError = false; target = poll }
+                } catch { if !Task.isCancelled { target = nil; originalError = true } }
+            }
+        case .voters, .reactions:
+            VStack(alignment: .leading) {
+                Text(selection == .voters ? "Poll results" : "Reactions").font(.headline)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 8) {
+                        if let target, selection == .voters, let poll = target.BananaPoll {
+                            ForEach(poll.options,id: \.self) { option in
+                                Text(option).bold()
+                                let voters = poll.ballots.keys.filter { poll.ballots[$0]?.contains(option) == true }.sorted { displayName($0).localizedStandardCompare(displayName($1)) == .orderedAscending }
+                                if voters.isEmpty { Text("No votes").font(.caption).foregroundStyle(.secondary) }
+                                ForEach(voters,id: \.self) { Text(displayName($0)) }
+                            }
+                        } else if let target {
+                            ForEach((reactions[target.id] ?? [:]).filter { !$0.value.isEmpty }.sorted { $0.key < $1.key }, id: \.key) { row in
+                                Text(row.value + "  " + displayName(row.key))
+                            }
+                        }
+                    }.frame(maxWidth: .infinity,alignment: .leading)
+                }.frame(maxHeight: 280).fixedSize(horizontal: false, vertical: true)
+                HStack { Spacer(); Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction) }
+            }.padding().frame(width: 300)
+        }
+    }
+
+    private func jumpToLatest() {
+        pinnedToLatest = true
+        bottomPinAttempts = 0
+        prependAnchor = nil
+        if earlierPage != nil {
+            newerRecords = []
+            cursor = nil
+            earlierPage = nil
+        }
+        scrollToLatestTrigger += 1
+    }
+
+    private func scrollToBottom(_ proxy: ScrollViewProxy) {
+        if earlierPage == nil {
+            proxy.scrollTo(Self.bottomAnchor, anchor: .bottom)
+        } else if let latest = chatRows.last?.id {
+            proxy.scrollTo(latest, anchor: .bottom)
+        }
+    }
+
+    private func loadEarlier(_ next: String) {
+        guard next == cursor, next != earlierPage else { return }
+        prependAnchor = chatRows.first?.id
+        pinnedToLatest = false
+        newerRecords.append(contentsOf: pageRecords)
+        cursor = nil
+        earlierPage = next
+    }
+
+    private func load(page: String? = nil) async {
+        do {
+            let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id), account: accountID)
+            let records = try WhatsAppInbox.records(data)
+            await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
+            guard account.accountID == accountID, !Task.isCancelled else { return }
+            account.rememberHistory(records)
+            guard page == earlierPage else { return }
+            let next = try WhatsAppInbox.cursor(data)
+            let history = WhatsAppInbox.timeline(records: newerRecords + records, cursor: next, in: chat.id, names: account.names)
+            pageRecords = records
+            guard !Task.isCancelled else { return }
+            cursor = history.cursor
+            if quotes != history.quotes { quotes = history.quotes }
+            if reactions != history.reactions { reactions = history.reactions }
+            notice = nil
+            if messages != history.messages { messages = history.messages }
+            let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
+            if items != grouped { items = grouped }
+            if page == nil {
+                account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
+            }
+        } catch { if !Task.isCancelled && page == earlierPage { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
+    }
+
+    private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true, album: AnyView? = nil) -> MacMessageBubble {
+        let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
+        let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
+        let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
+        return MacMessageBubble(message: message, sender: sender, senderReference: reference, showsSender: showsSender && !message.FromMe && chat.kind == "group", showsTime: showsTime,
+            quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
+            canReact: message.canInteract && account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
+            recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
+            actions: AnyView(actions(for: message,sender: sender)), controls: AnyView(controls(for: message)),
+            ballot: message.BananaPoll.map { poll in
+                AnyView(MacPollView(poll: poll, mine: poll.selection(names: account.names), online: account.connection == .online,
+                                    ballotKey: "whatsApp.pendingVote." + accountID + ":" + message.ChatJID + ":" + message.id) { options in
+                    let result = try await account.read(.vote(chat: message.ChatJID, poll: message.id, options: options), account: accountID)
+                    await account.resolveReceiptIdentity(result, target: message.ChatJID, account: accountID)
+                    guard try WhatsAppInbox.acceptedVote(result, in: message.ChatJID, target: message.id, options: options, names: account.names) else {
+                        throw WhatsAppInbox.Failure.invalidResponse
+                    }
+                    if sheet == .original, originalID == message.id {
+                        let data = try await account.read(.context(chat: chat.id, message: originalID), account: accountID)
+                        target = try WhatsAppInbox.messages(data, in: chat.id, names: account.names).first { $0.id == originalID }
+                    }
+                    await load(page: earlierPage)
+                })
+            }, album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
+                Task { await react(emoji, to: message) }
+            }
+    }
+
+    private func openNativeChat() {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.whatsapp.WhatsApp") else {
+            notice = "WhatsApp for Mac is unavailable."
+            return
+        }
+        let jid = account.names.key(chat.jid)
+        if let url = WhatsAppChat.nativeChatURL(jid: jid) {
+            NSWorkspace.shared.open([url],withApplicationAt: app,configuration: .init()) { _, error in
+                if error != nil { Task { @MainActor in notice = "Couldn’t open this conversation in WhatsApp." } }
+            }
+        } else {
+            notice = "Choose this conversation in WhatsApp to call."
+            NSWorkspace.shared.openApplication(at: app,configuration: .init()) { _, error in
+                if error != nil { Task { @MainActor in notice = "Couldn’t open WhatsApp." } }
+            }
+        }
+    }
+
+    private func displayName(_ jid: String) -> String {
+        jid == "me" || account.names.key(jid) == account.names.linkedJID ? "You" : account.names.person(jid,suggested: "")
+    }
+
+    private var canSaveEdit: Bool {
+        !savingEdit && !sending && !unconfirmed && account.connection == .online &&
+            !editText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            editText != target?.Text
+    }
+
+    private func submitEdit() {
+        guard canSaveEdit, let target else { return }
+        savingEdit = true
+        let updated = editText
+        Task {
+            defer { savingEdit = false }
+            if await perform(.edit(chat: target.ChatJID, message: target.id, text: updated)) {
+                sheet = nil
+            }
+        }
+    }
+
+    private func sendDraft() {
+        let text = draftController.text
+        let attachment = draftController.attachment
+        let mentions = draftController.mentions
+        let canSend = account.connection == .online && !sending && !unconfirmed &&
+            (attachment != nil || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        guard canSend else { return }
+        jumpToLatest()
+        let (outgoing, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
+        var stagedURL: URL?
+        var attachmentName: String?
+        if let attachment {
+            let scoped = attachment.startAccessingSecurityScopedResource()
+            defer { if scoped { attachment.stopAccessingSecurityScopedResource() } }
+            let dir = FileManager.default.temporaryDirectory
+                .appending(path: "whatsapp-outbox", directoryHint: .isDirectory)
+                .appending(path: UUID().uuidString.lowercased(), directoryHint: .isDirectory)
+            let dest = dir.appending(path: attachment.lastPathComponent)
+            do {
+                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try FileManager.default.copyItem(at: attachment, to: dest)
+                stagedURL = dest
+                attachmentName = attachment.lastPathComponent
+            } catch {
+                notice = "Couldn’t read the selected file."
+                return
+            }
+        }
+        guard account.enqueueSend(
+            text: text,
+            wireText: outgoing,
+            to: chat,
+            account: accountID,
+            quoteID: draftController.quoteID,
+            quoteSender: draftController.quoteSender,
+            quoteAuthor: draftController.quoteName.isEmpty ? nil : draftController.quoteName,
+            quoteExcerpt: draftController.quotePreview.isEmpty ? nil : draftController.quotePreview,
+            attachmentPath: stagedURL?.path,
+            attachmentName: attachmentName,
+            mentionJIDs: mentionJIDs,
+            mentions: mentions
+        ) != nil else {
+            if let stagedURL {
+                try? FileManager.default.removeItem(at: stagedURL)
+                try? FileManager.default.removeItem(at: stagedURL.deletingLastPathComponent())
+            }
+            return
+        }
+        draftController.clearAfterSend()
+        let pasteRoot = FileManager.default.temporaryDirectory
+            .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path
+        if let attachment, attachment.path.hasPrefix(pasteRoot) {
+            try? FileManager.default.removeItem(at: attachment.deletingLastPathComponent())
+        }
+    }
+
+    private func perform(_ action: WhatsAppAction) async -> Bool {
+        switch action {
+        case .createPoll, .voice:
+            jumpToLatest()
+        default: break
+        }
+        return await account.perform(action, in: chat.id, account: accountID)
+    }
+
+    @ViewBuilder private func actions(for message: WhatsAppText, sender: String) -> some View {
+        if message.canInteract {
+            Button("Reply") {
+                draftController.setQuote(
+                    id: message.id,
+                    sender: reactionSender(message) ?? "",
+                    name: sender,
+                    preview: message.body
+                )
+            }
+            if message.BananaPoll == nil, message.albumTitle == nil,
+               (!message.Text.isEmpty && message.MediaType.isEmpty || ["image","video","document","audio","sticker"].contains(message.MediaType)) {
+                Button("Forward…") { target = message; destination = nil; forwardSearch = ""; sheet = .forward }
+            }
+            if message.FromMe {
+                Button("Delete for everyone…",role: .destructive) { target = message; confirmDelete = true }
+                    .disabled(sending || unconfirmed || account.connection != .online)
+            }
+            if message.FromMe, let timestamp = message.Timestamp, (0...1200).contains(Date.now.timeIntervalSince(timestamp)), !message.Text.isEmpty, message.MediaType.isEmpty, message.BananaPoll == nil {
+                Button("Edit…") {
+                    target = message
+                    editText = message.Text
+                    editFocusRequest += 1
+                    sheet = .edit
+                }
+            }
+            if reactions[message.id]?.values.contains(where: { !$0.isEmpty }) == true {
+                Button("View reactions") { target = message; sheet = .reactions }
+            }
+            if message.BananaPoll != nil { Button("View votes") { target = message; sheet = .voters } }
+        }
+    }
+
+    @ViewBuilder private func controls(for message: WhatsAppText) -> some View {
+        if message.BananaPoll != nil {
+            Button("View votes") { target = message; sheet = .voters }.buttonStyle(.link)
+        }
+        if message.canInteract {
+            ForEach(Array((message.Buttons ?? []).enumerated()),id: \.offset) { _, choice in
+                if choice.type == "add_option", let poll = message.BananaPoll, poll.options.count < 12 {
+                    Button("Add option…") { target = message; newOption = ""; sheet = .addOption }
+                        .disabled(sending || unconfirmed || account.connection != .online)
+                } else if choice.type == "event_response" {
+                    Menu("Respond") {
+                        ForEach(["GOING","MAYBE","NOT_GOING"],id: \.self) { value in
+                            let label = value == "GOING" ? "Going" : value == "MAYBE" ? "Maybe" : "Not going"
+                            Button(label) {
+                                Task {
+                                    if await perform(.respond(chat: chat.id,message: message.id,action: .eventResponse,value: value)) {
+                                        notice = "Response sent · " + label
+                                    }
+                                }
+                            }
+                        }
+                    }.fixedSize().disabled(sending || unconfirmed || account.connection != .online)
+                } else if choice.type == "join_invite", let expiry = choice.id?.split(separator: " ").last.flatMap({ Double($0) }),
+                          expiry > Date.now.timeIntervalSince1970 {
+                    Button("Join group…") { target = message; confirmJoin = true }
+                        .disabled(sending || unconfirmed || account.connection != .online)
+                } else if choice.type == "contact_card", let raw = choice.id {
+                    Button(choice.display_text.isEmpty ? "View contact" : "View " + choice.display_text) {
+                        sharedContact = try? CNContactVCardSerialization.contacts(with: Data(raw.utf8)).first
+                        importError = nil
+                        sheet = .contact
+                    }
+                } else if choice.type == "open_message", let id = choice.id, !id.isEmpty {
+                    Button("View pinned message") { originalID = id; originalError = false; target = nil; sheet = .original }
+                } else if choice.type == "event_time", let date = ISO8601DateFormatter().date(from: choice.display_text) {
+                    Label(date.formatted(),systemImage: "calendar").font(.callout)
+                } else if choice.type == "invite_expiry", let seconds = Double(choice.display_text) {
+                    Text("Expires " + Date(timeIntervalSince1970: seconds).formatted()).font(.caption)
+                } else if let id = choice.id, !id.isEmpty, ["list_row","quick_reply"].contains(choice.type) {
+                    Button(choice.display_text) { Task { _ = await perform(.select(chat: chat.id,message: message.id,type: choice.type,option: id)) } }
+                        .disabled(sending || unconfirmed || account.connection != .online)
+                }
+            }
+        }
+    }
+
+    private func reactionSender(_ message: WhatsAppText) -> String? {
+        if !message.SenderJID.isEmpty && !message.SenderJID.hasSuffix("@g.us") { return message.SenderJID }
+        if message.FromMe { return chat.kind == "group" ? account.names.linkedJID : "" }
+        return chat.kind == "group" ? nil : chat.jid
+    }
+
+    private func react(_ emoji: String, to message: WhatsAppText) async {
+        guard let sender = reactionSender(message), account.connection == .online, reacting.insert(message.id).inserted else { return }
+        defer { reacting.remove(message.id) }
+        do {
+            let data = try await account.read(.react(chat: chat.id, message: message.id, sender: sender, emoji: emoji), account: accountID)
+            await account.resolveReceiptIdentity(data, target: chat.id, account: accountID)
+            guard try WhatsAppInbox.acceptedReaction(data, in: chat.id, target: message.id, emoji: emoji, names: account.names) else {
+                throw WhatsAppInbox.Failure.invalidResponse
+            }
+            reactions[message.id, default: [:]]["me"] = emoji
+            reactionNotice = nil
+        } catch {
+            reactionNotice = "Reaction unconfirmed. Check the message before trying again."
+        }
+    }
+
+    private func suggest() async {
+        defer { drafting = false }
+        do {
+            let data = try await account.read(.history(chat.id), account: accountID)
+            let records = try WhatsAppInbox.records(data)
+            await account.resolveNames(WhatsAppInbox.identities(records), account: accountID)
+            guard account.accountID == accountID else { return }
+            let suggestion = try await DraftContext(source: .whatsApp, thread: chat.id, data: data, names: account.names).draft()
+            draftController.applySuggestion(suggestion)
+        } catch { notice = "The on-device model couldn’t prepare a reply." }
+    }
+
+}
+private struct WhatsAppContactPreview: View {
+    let contact: CNContact
+
+    var body: some View {
+        let person = EntityContacts.model(contact)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Label(person.name.isEmpty ? "Shared contact" : person.name,
+                      systemImage: person.kind == .organization ? "building.2" : "person.crop.circle")
+                    .font(.headline)
+                if !person.organization.isEmpty && person.organization != person.name { Text(person.organization) }
+                ForEach(Array(person.methods.enumerated()), id: \.offset) { _, method in
+                    field(method.label, value: method.endpoint.value)
+                }
+                ForEach(contact.urlAddresses, id: \.identifier) { address in field("Website", value: address.value as String) }
+                ForEach(contact.postalAddresses, id: \.identifier) { address in
+                    field("Address", value: CNPostalAddressFormatter.string(from: address.value, style: .mailingAddress))
+                }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func field(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: label).font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: value).textSelection(.enabled)
+        }
+    }
+}
+private struct WhatsAppActivityLabel: View {
+    @ObservedObject var activity: MacWhatsAppActivity
+    var body: some View {
+        if let text = activity.labels.values.sorted().first {
+            Text(text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                .accessibilityLabel(activity.labels.values.sorted().joined(separator: ", "))
+        }
+    }
+}
+#endif
