@@ -67,6 +67,7 @@
     "whatsapp": {
       "condition": "BANANA_FEATURE_WHATSAPP",
       "betaOnly": true,
+      "frameworks": ["AVKit"],
       "resources": ["wacli", "wacli-LICENSE", "import-desktop-text.py"],
       "markers": ["MacWhatsAppAccount", "WhatsAppModule", "WhatsAppInbox"]
     },

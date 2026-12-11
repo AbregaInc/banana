@@ -320,7 +320,7 @@ final class MailSession {
             }
             let canUndoDone = undoStack.confirmedSend(receipt, at: clock())
             if activeToastReceipt == receipt {
-                showToast(MailToast(text: canUndoDone ? "Sent and Done" : "Sent", action: canUndoDone ? .undoDone : nil))
+                showToast(MailToast(text: canUndoDone ? "Sent and archived" : "Sent", action: canUndoDone ? .undoDone : nil))
             }
         case .sendFailed(let draft, let failure):
             guard let receipt = pendingDeliveryReceipts.removeValue(forKey: draft) else {

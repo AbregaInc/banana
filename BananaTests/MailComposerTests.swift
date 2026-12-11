@@ -1067,7 +1067,7 @@ final class MailComposerTests: XCTestCase {
         h.toastUndo?()
         XCTAssertNil(h.session.undoStack.top, "Retry does not claim the send has completed")
         h.source.release(draft)
-        XCTAssertEqual(h.toasts.last?.text, "Sent and Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sent and archived")
         XCTAssertEqual(h.toasts.last?.action, .undoDone)
         h.toastUndo?()
         XCTAssertTrue(h.toasts.last?.text.contains("Already sent") == true)
@@ -1098,9 +1098,9 @@ final class MailComposerTests: XCTestCase {
         let draft = try XCTUnwrap(composer.draftID)
         h.session.sendComposer(thenDone: true)
         h.source.release(draft)
-        XCTAssertEqual(h.toasts.last?.text, "Sent and Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sent and archived")
         XCTAssertEqual(h.toasts.last?.action, .undoDone)
-        XCTAssertEqual(h.toasts.last?.action?.title, "Undo Done")
+        XCTAssertEqual(h.toasts.last?.action?.title, "Undo Archive")
         h.toastUndo?()
         XCTAssertTrue(h.toasts.last?.text.contains("Already sent") == true)
     }
@@ -1297,7 +1297,7 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.session.perform(.sendAndDone))
         XCTAssertFalse(h.shown.contains("q3"))
         XCTAssertEqual(h.shown.count, 39, "the Inbox count drops by one")
-        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
         h.now = h.now.addingTimeInterval(4)
         XCTAssertTrue(h.press("z"))
         await h.session.settle()
@@ -1408,9 +1408,9 @@ final class MailComposerTests: XCTestCase {
         }
         XCTAssertEqual(holdEnds, h.now.addingTimeInterval(10))
         XCTAssertEqual(doneSubject, "Q3 numbers before Thursday")
-        XCTAssertEqual(h.session.undoStack.top?.description, "Sent and marked Done")
+        XCTAssertEqual(h.session.undoStack.top?.description, "Sent and archived")
         XCTAssertGreaterThan(h.session.undoStack.top?.receipt.sequence ?? 0, 0, "completed with the send's receipt")
-        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
         XCTAssertEqual(h.toasts.last?.action, .undo)
         XCTAssertEqual(h.toasts.last?.lasts, 10)
     }
@@ -1586,7 +1586,7 @@ final class MailComposerTests: XCTestCase {
         h.session.sendComposer(thenDone: true)
         XCTAssertNil(h.session.pendingSend)
         XCTAssertEqual(h.session.undoStack.top?.scope, MailSession.inbox)
-        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
     }
 
     func testVoiceFeedbackCapturesUnchangedRewriteFactOnlyRegeneratedAndDiscardedDrafts() async throws {

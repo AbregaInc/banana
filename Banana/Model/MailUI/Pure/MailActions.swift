@@ -177,12 +177,12 @@ enum MailActions {
     private static let invoices = MailLabelRef(id: "", name: "", colorHex: nil)
 
     static let table: [Entry] = [
-        entry("Done", .done),
+        entry("Archive", .done),
         entry("Trash", .trash),
         entry("Spam", .spam),
         entry("Move", .move(account: "", to: invoices)),
         entry("Remove this label", .removeLabel(account: "", label: invoices)),
-        entry("Send and Done", .sendAndDone),
+        entry("Send and Archive", .sendAndDone),
         entry("Back to the inbox", .backToInbox),
         entry("Not spam", .notSpam),
         entry("Restore", .restore),
@@ -193,7 +193,7 @@ enum MailActions {
         entry("Read or unread", .toggleRead),
         entry("Star", .toggleStar),
         entry("Label", .label(account: "", add: [], remove: [])),
-        entry("Not done", .notDone),
+        entry("Move to Inbox", .notDone),
         entry("Answer an invitation", .answerInvitation, later: true),
     ]
 

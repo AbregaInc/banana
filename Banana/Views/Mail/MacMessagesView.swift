@@ -704,25 +704,27 @@ struct WhatsAppConversationView: View {
                     HStack {
                         Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction)
                         Spacer()
-                        Button("Add to Contacts…") {
-                            do {
-                                let data = try CNContactVCardSerialization.data(with: [sharedContact])
-                                let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-                                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-                                let url = directory.appending(path: "Contact.vcf")
-                                try data.write(to: url, options: .atomic)
-                                guard let contacts = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook") else {
-                                    try? FileManager.default.removeItem(at: directory)
-                                    throw CocoaError(.fileNoSuchFile)
-                                }
-                                NSWorkspace.shared.open([url], withApplicationAt: contacts, configuration: .init()) { _, error in
-                                    Task { @MainActor in
-                                        if error != nil { importError = "Couldn’t open Contacts." }
-                                        try? await Task.sleep(for: .seconds(60))
-                                        try? FileManager.default.removeItem(at: directory)
+                        Button("Add to Contacts") {
+                            Task { @MainActor in
+                                let store = CNContactStore()
+                                do {
+                                    let granted = try await store.requestAccess(for: .contacts)
+                                    guard granted else {
+                                        importError = "Allow Contacts access in System Settings."
+                                        return
                                     }
+                                    guard let mutable = sharedContact.mutableCopy() as? CNMutableContact else {
+                                        importError = "Couldn’t add to Contacts."
+                                        return
+                                    }
+                                    let request = CNSaveRequest()
+                                    request.add(mutable, toContainerWithIdentifier: nil)
+                                    try store.execute(request)
+                                    sheet = nil
+                                } catch {
+                                    importError = "Couldn’t add to Contacts."
                                 }
-                            } catch { importError = "Couldn’t open Contacts." }
+                            }
                         }
                     }
                 } else { Text("Contact card unavailable"); Button("Done") { sheet = nil } }
@@ -851,19 +853,21 @@ struct WhatsAppConversationView: View {
     }
 
     private func openNativeChat() {
-        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "net.whatsapp.WhatsApp") else {
-            notice = "WhatsApp for Mac is unavailable."
-            return
-        }
         let jid = account.names.key(chat.jid)
-        if let url = WhatsAppChat.nativeChatURL(jid: jid) {
-            NSWorkspace.shared.open([url],withApplicationAt: app,configuration: .init()) { _, error in
-                if error != nil { Task { @MainActor in notice = "Couldn’t open this conversation in WhatsApp." } }
-            }
-        } else {
-            notice = "Choose this conversation in WhatsApp to call."
-            NSWorkspace.shared.openApplication(at: app,configuration: .init()) { _, error in
-                if error != nil { Task { @MainActor in notice = "Couldn’t open WhatsApp." } }
+        WhatsAppDesktopLauncher.openNativeChat(jid: jid) { outcome in
+            Task { @MainActor in
+                switch outcome {
+                case .unavailable:
+                    notice = "WhatsApp for Mac is unavailable."
+                case .openedChat:
+                    break
+                case .openedApp:
+                    notice = "Choose this conversation in WhatsApp to call."
+                case .failedChat:
+                    notice = "Couldn’t open this conversation in WhatsApp."
+                case .failedApp:
+                    notice = "Couldn’t open WhatsApp."
+                }
             }
         }
     }

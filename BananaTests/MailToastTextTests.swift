@@ -16,9 +16,9 @@ final class MailToastTextTests: XCTestCase {
 
     func testDoneNamesTheConversationOrCountsThem() {
         XCTAssertEqual(toast(.done, .done, ["Q3 numbers"], 1),
-                       MailToast(text: "Marked \(q("Q3 numbers")) Done", action: .undo))
+                       MailToast(text: "Archived \(q("Q3 numbers"))", action: .undo))
         XCTAssertEqual(toast(.done, .done, ["Q3 numbers"], 12),
-                       MailToast(text: "12 marked Done", action: .undo))
+                       MailToast(text: "12 archived", action: .undo))
     }
 
     func testTrashAndSpam() {
@@ -73,9 +73,9 @@ final class MailToastTextTests: XCTestCase {
     func testADoneThatActedOnTheMessagesSeenSaysThatAReplyKeepsTheConversationInTheInbox() {
         XCTAssertEqual(MailToastText.toast(for: .done, change: .done, subjects: ["Q3 numbers"], count: 1,
                                            keepsInInbox: true),
-                       MailToast(text: "Marked Done \u{00B7} a new reply keeps \(q("Q3 numbers")) in the inbox",
+                       MailToast(text: "Archived \u{00B7} a new reply keeps \(q("Q3 numbers")) in the inbox",
                                  action: .undo))
-        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1), "Marked Done")
+        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1), "Archived")
     }
 
     func testSnoozeSaysUntilWhenAndUnlessTheyReply() {
@@ -116,13 +116,13 @@ final class MailToastTextTests: XCTestCase {
 
     func testEveryPluralUsesTheGroupedNumber() {
         let n = MailToastText.number(1_204)
-        XCTAssertEqual(toast(.done, .done, [], 1_204)?.text, "\(n) marked Done")
+        XCTAssertEqual(toast(.done, .done, [], 1_204)?.text, "\(n) archived")
         XCTAssertEqual(toast(.trash, .trash, [], 1_204)?.text, "\(n) moved to Trash")
         XCTAssertEqual(toast(.restore, .restore, [], 1_204)?.text, "\(n) restored")
-        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1_204), "\(n) marked Done")
+        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1_204), "\(n) archived")
         XCTAssertEqual(MailToastText.refused(.done, change: .done, subjects: [], count: 1_204,
                                              failure: .other).text,
-                       "Couldn't mark \(n) conversations Done: Gmail refused it.")
+                       "Couldn't archive \(n) conversations: Gmail refused it.")
         if n.contains(",") { XCTAssertNotEqual(n, "1204") }
     }
 
@@ -131,7 +131,7 @@ final class MailToastTextTests: XCTestCase {
         XCTAssertEqual(MailToastText.quoted(thirty), "\u{201C}\(thirty)\u{201D}", "30 is not cut")
         let long = String(repeating: "a", count: 31)
         XCTAssertEqual(MailToastText.quoted(long), "\u{201C}\(thirty)\u{2026}\u{201D}")
-        XCTAssertTrue(toast(.done, .done, [long], 1)!.text.hasSuffix("\u{2026}\u{201D} Done"))
+        XCTAssertEqual(toast(.done, .done, [long], 1)!.text, "Archived \u{201C}\(thirty)\u{2026}\u{201D}")
         XCTAssertTrue(toast(.spam, .spam, [long], 1)!.text.hasSuffix(" as spam"))
         XCTAssertEqual(MailToastText.refused(.trash, change: .trash, subjects: [long], count: 1, failure: .other).text,
                        "Couldn't move \u{201C}\(thirty)\u{2026}\u{201D} to Trash: Gmail refused it.")
@@ -152,7 +152,7 @@ final class MailToastTextTests: XCTestCase {
     func testSend() {
         XCTAssertEqual(MailToastText.sending(thenDone: false), MailToast(text: "Sending", action: .undo))
         XCTAssertEqual(MailToastText.sending(thenDone: true),
-                       MailToast(text: "Sending · marked Done", action: .undo))
+                       MailToast(text: "Sending · archived", action: .undo))
         XCTAssertEqual(MailToastText.sent, MailToast(text: "Sent.", action: nil))
         XCTAssertEqual(MailToastText.willSendWhenOnline,
                        MailToast(text: "Will send when Banana is next open and online", action: .undo))
@@ -164,9 +164,9 @@ final class MailToastTextTests: XCTestCase {
 
     func testUndoSaysUndoneAndOffersTheEntryBeforeIt() {
         XCTAssertEqual(MailToastText.undone(previous: nil), MailToast(text: "Undone", action: nil))
-        let again = MailToastText.undone(previous: "Marked Done")
-        XCTAssertEqual(again, MailToast(text: "Undone", action: .undoPrevious("Marked Done")))
-        XCTAssertEqual(again.action?.title, "Undo previous: Marked Done")
+        let again = MailToastText.undone(previous: "Archived")
+        XCTAssertEqual(again, MailToast(text: "Undone", action: .undoPrevious("Archived")))
+        XCTAssertEqual(again.action?.title, "Undo previous: Archived")
     }
 
     func testUndoFailsAndTooLate() {
@@ -257,7 +257,7 @@ final class MailToastTextTests: XCTestCase {
 
     func testARefusalNamesWhatItWasAboutForEveryAction() {
         let done = MailToastText.refused(.done, change: .done, subjects: ["Q3"], count: 1, failure: .other)
-        XCTAssertEqual(done.text, "Couldn't mark \(q("Q3")) Done: Gmail refused it.")
+        XCTAssertEqual(done.text, "Couldn't archive \(q("Q3")): Gmail refused it.")
         let trash = MailToastText.refused(.trash, change: .trash, subjects: ["Q3"], count: 1, failure: .other)
         XCTAssertEqual(trash.text, "Couldn't move \(q("Q3")) to Trash: Gmail refused it.")
         let star = MailToastText.refused(.toggleStar, change: .star(true), subjects: ["Q3"], count: 1,
@@ -288,8 +288,8 @@ final class MailToastTextTests: XCTestCase {
     }
 
     func testADescriptionIsTheToastWithoutTheName() {
-        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1), "Marked Done")
-        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 3), "3 marked Done")
+        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 1), "Archived")
+        XCTAssertEqual(MailToastText.description(for: .done, change: .done, count: 3), "3 archived")
         XCTAssertEqual(MailToastText.description(for: .trash, change: .trash, count: 1), "Moved to Trash")
         XCTAssertEqual(MailToastText.description(for: .spam, change: .spam, count: 1), "Marked as spam")
         XCTAssertEqual(MailToastText.description(for: .move(account: account, to: invoices),

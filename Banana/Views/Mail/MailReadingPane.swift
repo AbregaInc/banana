@@ -124,7 +124,7 @@ private struct MailPaneHeader: View {
             Spacer(minLength: 0)
             MailReplyMenu(session: session)
                 .disabled(!hasConversation || session.pane.whatsAppID != nil)
-            button("checkmark", "Done (E)", MailID.done) { session.act(.done) }
+            button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
                 .disabled(!session.canPerform(.done))
             button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
                 .disabled(!session.canPerform(.toggleStar))
@@ -184,7 +184,7 @@ struct MailPaneMoreMenu: View {
             .disabled(!session.allowsComposing)
             Section { MailSpamItems(session: session) }
             Section {
-                Button { session.act(.done) } label: { Label("Archive", systemImage: "checkmark") }
+                Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
                     .disabled(!session.canPerform(.done))
                     .accessibilityIdentifier(MailID.done)
                 Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }

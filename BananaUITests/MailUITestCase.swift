@@ -263,9 +263,9 @@ class MailUITestCase: XCTestCase {
             let end = origin.withOffset(CGVector(dx: frame.minX - frame.width * 0.7 - appOrigin.x,
                                                 dy: frame.midY - appOrigin.y))
             start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .fast, thenHoldForDuration: 0.05)
-            let took = staysInPlace ? waitForToast(containing: "Done", timeout: 3) : waitGone(row, timeout: 3)
+            let took = staysInPlace ? waitForToast(containing: "Archived", timeout: 3) : waitGone(row, timeout: 3)
             if took || !row.exists { return true }
-            if app.buttons["Done"].firstMatch.exists { return false }
+            if app.buttons["Archive"].firstMatch.exists { return false }
             if attempt == 0 { note("a full swipe on \(identifier) was lost (nothing revealed); swiping again") }
         }
         return false

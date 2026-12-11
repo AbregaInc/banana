@@ -432,7 +432,7 @@ private struct MailConversationHeader: View {
                     Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
                         .disabled(!session.canPerform(.toggleRead))
                         .accessibilityIdentifier(MailID.unread)
-                    Button { session.act(.done) } label: { Label("Archive", systemImage: "checkmark") }
+                    Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
                         .disabled(!session.canPerform(.done))
                         .accessibilityIdentifier(MailID.done)
                     MailSnoozeMenu(session: session)
@@ -475,7 +475,7 @@ private struct MailConversationHeader: View {
                 session.step(.older)
             }
             MailReplyMenu(session: session)
-            button("checkmark", "Done (E)", MailID.done, enabled: session.canPerform(.done)) { session.act(.done) }
+            button("archivebox", "Archive (E)", MailID.done, enabled: session.canPerform(.done)) { session.act(.done) }
             MailPaneMoreMenu(session: session)
             button("envelope.badge", "Mark unread (U)", MailID.unread, enabled: session.canPerform(.toggleRead)) { session.act(.toggleRead) }
         }

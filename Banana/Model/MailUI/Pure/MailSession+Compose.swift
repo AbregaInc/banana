@@ -243,7 +243,7 @@ extension MailSession {
             }
             pendingSend = PendingSend(draft: draft.id, host: host)
             finishSendAndDone(MailUndoEntry(kind: .change(.sendAndDone, .done),
-                receipt: .init(sequence: 0, count: nil), description: "Sent and marked Done",
+                receipt: .init(sequence: 0, count: nil), description: "Sent and archived",
                 subjects: [draft.subject], count: 1, scope: Self.inbox))
             return
         }

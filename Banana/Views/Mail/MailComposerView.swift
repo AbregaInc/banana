@@ -230,11 +230,11 @@ struct MailComposerFooter: View {
     }
 
     private var doneButton: some View {
-        Button("Send and Done") { session.sendComposer(thenDone: true) }
+        Button("Send and Archive") { session.sendComposer(thenDone: true) }
             .composerShortcut(.return, [.command, .shift])
             .disabled(!model.isReady)
             .accessibilityIdentifier(MailID.sendAndDone)
-            .help("Send and mark the conversation Done")
+            .help("Send and archive the conversation")
     }
 
     private var sendButton: some View {
@@ -258,7 +258,7 @@ extension View {
 #if os(macOS)
 private struct MailKeyHints: View {
     var body: some View {
-        Text("\u{2318}Return Send  \u{00B7}  \u{21E7}\u{2318}Return Send and Done  \u{00B7}  \u{21E7}\u{2318}L Send later  \u{00B7}  \u{21E7}\u{2318}C Cc  \u{21E7}\u{2318}B Bcc  \u{00B7}  Esc Keep draft")
+        Text("\u{2318}Return Send  \u{00B7}  \u{21E7}\u{2318}Return Send and Archive  \u{00B7}  \u{21E7}\u{2318}L Send later  \u{00B7}  \u{21E7}\u{2318}C Cc  \u{21E7}\u{2318}B Bcc  \u{00B7}  Esc Keep draft")
             .font(.caption)
             .foregroundStyle(.secondary)
     }

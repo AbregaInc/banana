@@ -864,8 +864,8 @@ final class MailListModel {
             guard cursorIsOutsideWindow, !rows.isEmpty else { return }
             let at = viewport.flatMap { indexByKey($0.key) } ?? 0
             let targetID = rows[at].id
-            dropLeavingKeptRows(except: targetID)
-            guard let index = indexOf(targetID) else { return }
+            let index = dropLeavingKeptRows(except: targetID) ? indexOf(targetID) : at
+            guard let index else { return }
             moveCursor(to: targetID, at: index)
             fx.append(.reveal(targetID, beyond: nil))
             return
@@ -874,8 +874,8 @@ final class MailListModel {
         guard rows.indices.contains(target) else { return }
         let targetID = rows[target].id
         self.direction = direction
-        dropLeavingKeptRows(except: targetID)
-        guard let newIndex = indexOf(targetID) else { return }
+        let newIndex = dropLeavingKeptRows(except: targetID) ? indexOf(targetID) : target
+        guard let newIndex else { return }
         moveCursor(to: targetID, at: newIndex)
         fx.append(.reveal(targetID, beyond: direction))
     }
@@ -910,17 +910,17 @@ final class MailListModel {
     }
 
     private func place(_ id: MailConversationID) {
-        guard open == nil, indexOf(id) != nil else { return }
-        dropLeavingKeptRows(except: id)
-        guard let index = indexOf(id) else { return }
+        guard open == nil, let initial = indexOf(id) else { return }
+        let index = dropLeavingKeptRows(except: id) ? indexOf(id) : initial
+        guard let index else { return }
         moveCursor(to: id, at: index)
     }
 
     private func openConversation(_ id: MailConversationID?, reading: MailConversationID? = nil, composer: MailComposerStart?,
                                   _ fx: inout [MailListEffect]) {
-        guard let target = id ?? cursorID, indexOf(target) != nil else { return }
-        dropLeavingKeptRows(except: target)
-        guard let index = indexOf(target) else { return }
+        guard let target = id ?? cursorID, let initial = indexOf(target) else { return }
+        let index = dropLeavingKeptRows(except: target) ? indexOf(target) : initial
+        guard let index else { return }
         if cursorID != target { moveCursor(to: target, at: index) }
         let conversation = reading ?? target
         open = MailOpenConversation(id: conversation, facts: .fresh)
@@ -972,8 +972,8 @@ final class MailListModel {
         guard open != nil, !openIsExternal, let index = neighbour(of: cursorKey, in: direction) else { return }
         self.direction = direction
         let id = rows[index].id
-        dropLeavingKeptRows(except: id)
-        guard let newIndex = indexOf(id) else { return }
+        let newIndex = dropLeavingKeptRows(except: id) ? indexOf(id) : index
+        guard let newIndex else { return }
         moveCursor(to: id, at: newIndex)
         self.open = MailOpenConversation(id: id, facts: .fresh)
         openSubject = rows[newIndex].subject
@@ -1082,20 +1082,23 @@ final class MailListModel {
         }
     }
 
-    private func dropLeavingKeptRows(except keep: MailConversationID?) {
-        guard !kept.isEmpty else { return }
+    @discardableResult
+    private func dropLeavingKeptRows(except keep: MailConversationID?) -> Bool {
+        guard !kept.isEmpty else { return false }
         let dropping = Set(kept.compactMap { id, state in
             id != keep && (state == .leaving || state == .dimmed) ? id : nil
         })
-        guard !dropping.isEmpty else { return }
+        guard !dropping.isEmpty else { return false }
         endRun()
         let before = rows.count
         rows.removeAll { dropping.contains($0.id) }
         for id in dropping { kept[id] = nil }
-        if rows.count != before {
+        let changed = rows.count != before
+        if changed {
             dirty = true
             rowsLeft()
         }
+        return changed
     }
 
     private func selectedRowIDs() -> Set<MailConversationID> {

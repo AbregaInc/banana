@@ -1,3 +1,4 @@
+#if SWIFT_PACKAGE || BANANA_FEATURE_IMESSAGE
 import Foundation
 import IMessage
 
@@ -54,3 +55,4 @@ public final class IMessageModule {
         try await api.dispose()
     }
 }
+#endif

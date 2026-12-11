@@ -41,7 +41,7 @@ extension MailSession {
             line(),
             line(run("Then, in order:")),
             item("Send it to Northwind", ordered: true, number: 1),
-            item("Mark the thread Done", ordered: true, number: 2),
+            item("Archive the thread", ordered: true, number: 2),
         ]))
         if attaching {
             var urls: [URL] = []
