@@ -1,11 +1,10 @@
-"""Generate 1200x630 PNG social preview cards for Banana blog posts."""
+"""Generate minimal 1200x630 PNG social preview cards for Banana blog posts."""
 from __future__ import annotations
 
 import functools
 from html import escape
 import http.server
 from pathlib import Path
-import re
 import socket
 import threading
 
@@ -15,33 +14,85 @@ HERE = Path(__file__).resolve().parent
 SITE_DIR = HERE / "site"
 OUT_DIR = SITE_DIR / "assets" / "img" / "blog"
 
+VOICE_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 420" role="img" aria-label="LoRA vs Base wins">
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.lg{font-size:21px;font-weight:700}.row{font-size:19px;font-weight:700}.bar{font-size:21px;font-weight:700;fill:#fbf6ea}.sm{font-size:17px;font-weight:700;fill:#fbf6ea}</style>
+<rect width="580" height="420" fill="#fbf6ea"/>
+<rect x="166" y="28" width="16" height="16" rx="3" fill="#d95926"/>
+<text class="lg" x="190" y="44" fill="#d95926">LoRA</text>
+<text class="lg dim" x="358" y="44" text-anchor="middle">50%</text>
+<text class="lg" x="526" y="44" text-anchor="end" fill="#2a78d6">Base</text>
+<rect x="534" y="28" width="16" height="16" rx="3" fill="#2a78d6"/>
+<line x1="26" y1="64" x2="554" y2="64" stroke="#e6dccb" stroke-width="2"/>
+
+<text class="row" x="26" y="124">Before</text>
+<rect x="166" y="88" width="230.4" height="60" rx="5" fill="#d95926"/>
+<rect x="396.4" y="88" width="153.6" height="60" rx="5" fill="#2a78d6"/>
+<line x1="396.4" y1="88" x2="396.4" y2="148" stroke="#fbf6ea" stroke-width="3"/>
+<text class="bar" x="281.2" y="125" text-anchor="middle">60%</text>
+<text class="bar" x="473.2" y="125" text-anchor="middle">40%</text>
+
+<text class="row" x="26" y="208">After</text>
+<rect x="166" y="172" width="151.3" height="60" rx="5" fill="#d95926"/>
+<rect x="317.3" y="172" width="232.7" height="60" rx="5" fill="#2a78d6"/>
+<line x1="317.3" y1="172" x2="317.3" y2="232" stroke="#fbf6ea" stroke-width="3"/>
+<text class="bar" x="241.6" y="209" text-anchor="middle">39%</text>
+<text class="bar" x="433.6" y="209" text-anchor="middle">61%</text>
+
+<line x1="358" y1="80" x2="358" y2="242" stroke="#221d38" stroke-opacity="0.4" stroke-width="2" stroke-dasharray="5 4"/>
+
+<rect x="16" y="264" width="548" height="132" rx="10" fill="#fff2bc" stroke="#221d38" stroke-width="2"/>
+<text class="lg" x="30" y="300">Blind ratings (21 emails)</text>
+<text class="row" x="30" y="356">Owner</text>
+<rect x="166" y="320" width="59.1" height="58" rx="5" fill="#d95926"/>
+<rect x="225.1" y="320" width="324.9" height="58" rx="5" fill="#2a78d6"/>
+<line x1="225.1" y1="320" x2="225.1" y2="378" stroke="#fff2bc" stroke-width="3"/>
+<text class="sm" x="195.5" y="356" text-anchor="middle">15%</text>
+<text class="bar" x="387.5" y="357" text-anchor="middle">85% (11 to 2)</text>
+<line x1="358" y1="314" x2="358" y2="384" stroke="#221d38" stroke-opacity="0.4" stroke-width="2" stroke-dasharray="5 4"/>
+</svg>"""
+
+FLAMES_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 420" role="img" aria-label="iPhone Mail main-thread CPU samples">
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.hdr{font-size:21px;font-weight:700}.sub{font-size:16px;fill:#625a78}.lbl{font-size:18px;font-weight:700}.sm{font-size:14px;font-weight:700}</style>
+<rect width="580" height="420" fill="#fffaf1"/>
+<text class="hdr" x="26" y="48">Selecting message · 47 samples</text>
+<rect x="26" y="74" width="24" height="36" fill="#ed8a65" stroke="#fffaf1" stroke-width="2"/>
+<text class="sub" x="58" y="98">CoreText · 2</text>
+<rect x="26" y="112" width="382" height="42" fill="#f3aa70" stroke="#fffaf1" stroke-width="2"/>
+<text class="lbl" x="38" y="139">AttributeGraph · 34</text>
+<rect x="408" y="112" width="34" height="42" fill="#d99684" stroke="#fffaf1" stroke-width="2"/>
+<text class="sm" x="425" y="138" text-anchor="middle">3</text>
+<rect x="26" y="156" width="528" height="44" fill="#ffcc85" stroke="#fffaf1" stroke-width="2"/>
+<text class="lbl" x="38" y="184">SwiftUI · 47</text>
+
+<text class="hdr" x="26" y="256">Showing body · 15 samples</text>
+<rect x="26" y="280" width="106" height="38" fill="#ed8a65" stroke="#fffaf1" stroke-width="2"/>
+<text class="sm" x="36" y="304">CoreText</text>
+<rect x="26" y="320" width="352" height="42" fill="#f3aa70" stroke="#fffaf1" stroke-width="2"/>
+<text class="lbl" x="38" y="347">AttributeGraph · 10</text>
+<rect x="378" y="320" width="70" height="42" fill="#ed8a65" stroke="#fffaf1" stroke-width="2"/>
+<text class="sm" x="413" y="346" text-anchor="middle">CT · 2</text>
+<rect x="26" y="364" width="528" height="44" fill="#ffcc85" stroke="#fffaf1" stroke-width="2"/>
+<text class="lbl" x="38" y="392">SwiftUI · 15</text>
+</svg>"""
+
 CARDS: tuple[dict[str, str], ...] = (
     {
         "slug": "why-on-device-sft-lost-to-prompting",
-        "kicker": "Engineering · Local email voice",
         "headline": "On-device LoRA lost to a prompt.",
-        "stat": "Base won 11 to 2",
-        "subline": "21 blind ratings · 100 held-out threads",
-        "visual": "/assets/blog/why-on-device-sft-lost-to-prompting/why-sft-flipped.svg",
-        "caption": "Head-to-head drafts · Gemma 4 26B",
+        "visual_type": "inline_svg",
+        "visual": VOICE_SVG,
     },
     {
         "slug": "fourteen-seconds-to-open-mail",
-        "kicker": "Engineering · iPhone Mail launch",
         "headline": "Fourteen seconds to open Mail.",
-        "stat": "Disk reads → 10 ms",
-        "subline": "1.48 GB search log · SwiftUI now leads",
-        "visual": "/assets/blog/fourteen-seconds-to-open-mail/mail-flames.svg",
-        "caption": "iPhone 14 Pro · main-thread CPU samples",
+        "visual_type": "inline_svg",
+        "visual": FLAMES_SVG,
     },
     {
         "slug": "building-my-own-agent-harness",
-        "kicker": "Engineering · Email agent",
-        "headline": "Unsafe replies, 33 → 1.",
-        "stat": "237 real threads",
-        "subline": "Pi Durable off the shelf · tools & context",
+        "headline": "Unsafe replies, 33\u00a0→\u00a01.",
+        "visual_type": "image",
         "visual": "/assets/blog/building-my-own-agent-harness/ask-owner-iphone.png",
-        "caption": "Ask instead of guess · iPhone, sample data",
     },
 )
 
@@ -57,18 +108,17 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
-def _render_visual(site_path: str) -> str:
-    asset = SITE_DIR / site_path.lstrip("/")
+def _render_visual(card: dict[str, str]) -> str:
+    if card["visual_type"] == "inline_svg":
+        return f'<div class="visual-svg">{card["visual"]}</div>'
+    asset = SITE_DIR / card["visual"].lstrip("/")
     if not asset.is_file():
         raise FileNotFoundError(f"Visual asset not found: {asset}")
-    if asset.suffix == ".svg":
-        svg = re.sub(r"<\?xml[^>]*\?>\s*", "", asset.read_text(encoding="utf-8")).strip()
-        return f'<div class="visual-svg">{svg}</div>'
-    return f'<img class="visual-img" src="{escape(site_path)}" alt="">'
+    return f'<img class="visual-img" src="{escape(card["visual"])}" alt="">'
 
 
 def _card_html(card: dict[str, str]) -> str:
-    visual_html = _render_visual(card["visual"])
+    visual_html = _render_visual(card)
     return f"""<!doctype html>
 <html lang="en">
 <head>
@@ -99,9 +149,9 @@ html, body {{
 .canvas {{
   width: 1200px;
   height: 630px;
-  padding: 44px 52px;
+  padding: 50px 56px;
   display: grid;
-  grid-template-columns: 452px 1fr;
+  grid-template-columns: 472px 1fr;
   column-gap: 40px;
   align-items: center;
 }}
@@ -110,59 +160,39 @@ html, body {{
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  padding-bottom: 18px;
 }}
 .brand {{
   display: inline-flex;
   align-items: center;
   gap: 14px;
-  font-size: 28px;
+  font-size: 30px;
   font-weight: 700;
   letter-spacing: -0.02em;
 }}
 .brand img {{
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   display: block;
   border-radius: 10px;
 }}
 .copy {{
   display: flex;
   flex-direction: column;
-  gap: 18px;
-}}
-.kicker {{
-  font-size: 17px;
-  color: #625a78;
-  line-height: 1.3;
+  margin-block: auto;
+  padding-top: 24px;
 }}
 h1 {{
   margin: 0;
-  font-size: 46px;
+  font-size: 58px;
   font-weight: 700;
-  line-height: 1.08;
+  line-height: 1.06;
   letter-spacing: -0.04em;
-}}
-.stat {{
-  font-size: 31px;
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.03em;
-}}
-.subline {{
-  font-size: 17px;
-  color: #625a78;
-  line-height: 1.45;
-}}
-.domain {{
-  font-size: 17px;
-  color: #625a78;
 }}
 .right {{
   display: flex;
-  flex-direction: column;
-  align-items: flex-end;
+  align-items: center;
   justify-content: center;
-  gap: 12px;
 }}
 .frame {{
   width: 100%;
@@ -177,37 +207,26 @@ h1 {{
   display: block;
   width: 100%;
   height: auto;
-  max-height: 455px;
 }}
 .visual-img {{
   display: block;
   width: 100%;
   height: auto;
-  max-height: 445px;
-  object-fit: contain;
-  border-radius: 8px;
-}}
-.caption {{
-  font-size: 14px;
-  color: #625a78;
+  max-height: 490px;
+  object-fit: cover;
 }}
 </style>
 </head>
 <body>
 <div class="canvas">
   <div class="left">
-    <div class="brand"><img src="/assets/img/mark-192.webp" width="44" height="44" alt="">Banana</div>
+    <div class="brand"><img src="/assets/img/mark-192.webp" width="48" height="48" alt="">Banana</div>
     <div class="copy">
-      <div class="kicker">{escape(card["kicker"])}</div>
       <h1>{escape(card["headline"])}</h1>
-      <div class="stat">{escape(card["stat"])}</div>
-      <div class="subline">{escape(card["subline"])}</div>
     </div>
-    <div class="domain">bananatheapp.com</div>
   </div>
   <div class="right">
     <div class="frame">{visual_html}</div>
-    <div class="caption">{escape(card["caption"])}</div>
   </div>
 </div>
 </body>
