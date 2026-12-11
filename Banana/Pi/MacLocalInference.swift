@@ -859,13 +859,29 @@ final class MacLocalInference: ObservableObject {
         guard input["backend"] as? String == "mac-local" else {
             throw AssistantFailure(message: "Unsupported inference backend. No fallback was used.")
         }
-        try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+        let requestedModel = PerformanceSummary.model(input["modelId"] as? String)
+        let queueInterval = PerformanceTelemetry.shared.begin("queue")
+        do {
+            try await acquireGenerationSlot(onQueued: { onStatus?("Waiting for Mac…") })
+            PerformanceTelemetry.shared.finish(queueInterval, name: requestedModel, outcome: "success")
+        } catch {
+            PerformanceTelemetry.shared.finish(queueInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure")
+            throw error
+        }
         defer { releaseGenerationSlot() }
         if process?.isRunning != true || !ready {
             let name = (configuration ?? resolvedConfiguration())?.name ?? "local model"
             onStatus?("Loading \(name) on your Mac…")
         }
-        try await startIfConfigured()
+        let needsLoad = process?.isRunning != true || !ready
+        let loadInterval = needsLoad ? PerformanceTelemetry.shared.begin("load") : nil
+        do {
+            try await startIfConfigured()
+            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: "success")
+        } catch {
+            PerformanceTelemetry.shared.finish(loadInterval, name: requestedModel, outcome: Task.isCancelled ? "cancelled" : "failure")
+            throw error
+        }
         onStatus?("")
         guard ready, let child = process, let config = configuration, input["modelId"] as? String == config.modelId else {
             throw AssistantFailure(message: "The requested local model is not configured on this Mac.")
@@ -894,6 +910,7 @@ final class MacLocalInference: ObservableObject {
             maxTokens: config.maxTokens, temperature: temperature, topP: topP, topK: topK,
             backend: backend, stream: shouldStream)
         let started = ContinuousClock.now
+        var recovered = false
         do {
             var json: [String: Any]
             var requestBytes: Int
@@ -915,6 +932,7 @@ final class MacLocalInference: ObservableObject {
                 output = try LocalInferenceTransport.content(
                     json, hasTools: hasTools, requiresToolCall: requiresToolCall, allowedTools: allowedTools)
             } catch let emptyError as LocalInferenceTransport.EmptyResponseError {
+                recovered = true
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
                     backend: backend, preferredToolName: nil, requestBytes: requestBytes,
@@ -924,12 +942,22 @@ final class MacLocalInference: ObservableObject {
                 case .leakedToolMarkup(let name), .malformedToolArguments(let name): name
                 case .missingRequiredToolCall, .disallowedToolCall: nil
                 }
+                recovered = true
                 (output, json, requestBytes) = try await runToolRecovery(
                     input: input, config: config, child: child, topP: topP, topK: topK,
                     backend: backend, preferredToolName: preferred, requestBytes: requestBytes,
                     onTextDelta: onTextDelta, fallbackError: recoveryError)
             }
             recordMetrics(from: json, config: config, started: started, measuredTtftMs: ttftMs)
+            var summary = inferenceSummary(config, started: started, outcome: "success")
+            summary["promptTokens"] = PerformanceSummary.size((json["usage"] as? [String: Any])?["prompt_tokens"] as? Int)
+            summary["outputTokens"] = PerformanceSummary.size(lastMetrics?.completionTokens)
+            summary["cachedTokens"] = PerformanceSummary.size(lastMetrics?.cachedPromptTokens)
+            summary["ttft"] = PerformanceSummary.milliseconds(ttftMs.map(Double.init))
+            summary["prefill"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["prompt_ms"] as? Double)
+            summary["decode"] = PerformanceSummary.milliseconds((json["timings"] as? [String: Any])?["predicted_ms"] as? Double)
+            summary["recovery"] = recovered ? "yes" : "no"
+            PerformanceTelemetry.shared.record(summary)
             #if DEBUG
             if AppSupport.isPiVerification {
                 let trace = AppSupport.directory.appendingPathComponent("model-turns.jsonl")
@@ -947,12 +975,31 @@ final class MacLocalInference: ObservableObject {
             #endif
             return output
         } catch {
+            PerformanceTelemetry.shared.record(inferenceSummary(config, started: started, outcome: Task.isCancelled ? "cancelled" : "failure"))
             onTextDelta?("")
             try Task.checkCancellation()
             try requireCurrent(child)
             if let failure = error as? URLError, failure.code != .cancelled { ready = false }
             throw error
         }
+    }
+
+    private static let telemetryRuntime: String = {
+        guard let root = Bundle.main.resourceURL,
+              let stamp = try? String(contentsOf: root.appendingPathComponent("MlxServe/.mlx-serve"), encoding: .utf8),
+              stamp.split(separator: " ").first == "26.11.4" else { return "unknown" }
+        return "26.11.4"
+    }()
+
+    private func inferenceSummary(_ config: Configuration, started: ContinuousClock.Instant, outcome: String) -> [String: String] {
+        ["operation": "inference", "name": PerformanceSummary.model(config.modelId), "outcome": outcome,
+         "duration": PerformanceSummary.milliseconds(PerformanceSummary.elapsed(started)),
+         "engine": config.usesMlxServe ? "mlx-serve" : config.engine == "locals" ? "locals" : "mlx",
+         "thinking": ["off", "minimal", "low", "medium", "high"].contains(config.thinkingLevel) ? config.thinkingLevel : "other",
+         "contextLimit": PerformanceSummary.size(config.contextWindow), "outputLimit": PerformanceSummary.size(config.maxTokens),
+         "runtime": config.usesMlxServe ? Self.telemetryRuntime : "unknown",
+         "quantization": PerformanceSummary.model(config.modelId) == "other" ? "unknown" : "4bit",
+         "adapter": config.loraAdapterDirectory == nil ? "no" : "yes"]
     }
 
     private func sendStreamingCompletion(
