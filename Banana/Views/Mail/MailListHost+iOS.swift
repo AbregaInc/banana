@@ -362,12 +362,12 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     fileprivate func trailingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = dataSource.itemIdentifier(for: path) else { return nil }
-        let done = UIContextualAction(style: .destructive, title: "Done") { [weak self] _, _, finished in
+        let done = UIContextualAction(style: .destructive, title: "Archive") { [weak self] _, _, finished in
             self?.session.send(.place(id))
             self?.session.act(.done, on: id)
             finished(true)
         }
-        done.image = UIImage(systemName: "checkmark")
+        done.image = UIImage(systemName: "archivebox")
         done.backgroundColor = UIColor(DS.Palette.success)
         let configuration = UISwipeActionsConfiguration(actions: [done])
         configuration.performsFirstActionWithFullSwipe = true

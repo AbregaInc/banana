@@ -131,7 +131,7 @@ struct MailActionsMenu: View {
             }
             .disabled(!session.allowsComposing)
             Section {
-                Button { session.act(.done) } label: { Label("Archive", systemImage: "checkmark") }
+                Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
                     .disabled(!session.canPerform(.done))
                 Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
                     .disabled(!session.canPerform(.toggleStar))

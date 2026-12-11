@@ -910,12 +910,12 @@ final class MailListModelTests: XCTestCase {
 
     func testT14_theTableIsTheDocumentsTable() {
         let kinds = Dictionary(uniqueKeysWithValues: MailActions.table.map { ($0.name, $0.kind) })
-        for name in ["Done", "Trash", "Spam", "Move", "Remove this label", "Send and Done",
+        for name in ["Archive", "Trash", "Spam", "Move", "Remove this label", "Send and Archive",
                      "Back to the inbox", "Not spam", "Restore", "Snooze", "Mute", "Add to plan",
                      "Unsubscribe"] {
             XCTAssertEqual(kinds[name], .disposing, name)
         }
-        for name in ["Read or unread", "Star", "Label", "Not done"] {
+        for name in ["Read or unread", "Star", "Label", "Move to Inbox"] {
             XCTAssertEqual(kinds[name], .marking, name)
         }
         XCTAssertEqual(kinds["Answer an invitation"], .anotherFeatures)
@@ -924,7 +924,7 @@ final class MailListModelTests: XCTestCase {
 
     func testT14_theKeysAre4_2_4s() {
         let keys = Dictionary(uniqueKeysWithValues: MailActions.table.map { ($0.name, $0.key) })
-        XCTAssertEqual(keys["Done"], "E")
+        XCTAssertEqual(keys["Archive"], "E")
         XCTAssertEqual(keys["Trash"], "#")
         XCTAssertEqual(keys["Spam"], "!")
         XCTAssertEqual(keys["Move"], "V")
@@ -935,7 +935,7 @@ final class MailListModelTests: XCTestCase {
         XCTAssertEqual(keys["Read or unread"], "U")
         XCTAssertEqual(keys["Star"], "S")
         XCTAssertEqual(keys["Label"], "L")
-        XCTAssertEqual(keys["Not done"], "⇧E")
+        XCTAssertEqual(keys["Move to Inbox"], "⇧E")
     }
 
     func testT14_shiftEIsNamedForWhereItIsPressedAndIsDisposingOnlyInDoneSpamAndTrash() {
@@ -1062,7 +1062,7 @@ final class MailListModelTests: XCTestCase {
         h.send(.place(h.id("C")))
         h.done()
         XCTAssertEqual(h.stack.count, 1)
-        XCTAssertEqual(h.toasts, [MailToast(text: "Marked \u{201C}Subject C\u{201D} Done", action: .undo)])
+        XCTAssertEqual(h.toasts, [MailToast(text: "Archived \u{201C}Subject C\u{201D}", action: .undo)])
     }
 
     func testT16_anActionThatWouldChangeNothingSendsNothingShowsNothingAndStillAdvancesTheCursor() {
@@ -1568,7 +1568,7 @@ final class MailListModelTests: XCTestCase {
         h.done()
         h.refuse(h.stack.top!.receipt, .labelMissing)
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Couldn't mark \u{201C}Subject C\u{201D} Done: that label no longer exists.",
+            text: "Couldn't archive \u{201C}Subject C\u{201D}: that label no longer exists.",
             action: .retry))
     }
 
@@ -2152,7 +2152,7 @@ extension MailListModelTests {
         let entry = h.completeSend(screenHalf)
         guard case .send(_, _, let doneSubject) = entry.kind else { return XCTFail() }
         XCTAssertEqual(doneSubject, "Subject C")
-        XCTAssertEqual(entry.description, "Sent and marked Done")
+        XCTAssertEqual(entry.description, "Sent and archived")
     }
 
     func testP5_theReadingThatAnswersEnteringAReturnedPlaceIsTakenWhole() {
@@ -2515,7 +2515,7 @@ extension MailListModelTests {
         h.press(.done)
         XCTAssertEqual(h.performed.last?.target, .conversations([h.id("C")]))
         XCTAssertEqual(h.openLetter, "D", "the next opens, worked out from C's place")
-        XCTAssertEqual(h.toasts.last?.text, "Marked \u{201C}Subject C\u{201D} Done", "and it is named")
+        XCTAssertEqual(h.toasts.last?.text, "Archived \u{201C}Subject C\u{201D}", "and it is named")
     }
 
     func testT13_whileItIsOpenAndNoLongerInTheListNoRowHasTheCursorAndItsPlaceIsRemembered() {
@@ -2543,7 +2543,7 @@ extension MailListModelTests {
         h.done()
         h.refuse(h.stack.top!.receipt, .limitReached)
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Couldn't mark \u{201C}Subject C\u{201D} Done: Gmail's limit for today was reached.",
+            text: "Couldn't archive \u{201C}Subject C\u{201D}: Gmail's limit for today was reached.",
             action: nil))
     }
 
@@ -2555,8 +2555,8 @@ extension MailListModelTests {
         h.unseenReply = ["C"]
         h.done()
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Marked Done \u{00B7} a new reply keeps \u{201C}Subject C\u{201D} in the inbox", action: .undo))
-        XCTAssertEqual(h.stack.top?.description, "Marked Done")
+            text: "Archived \u{00B7} a new reply keeps \u{201C}Subject C\u{201D} in the inbox", action: .undo))
+        XCTAssertEqual(h.stack.top?.description, "Archived")
     }
 
     func testT2_aListWithRowsHasACursorOnTheNearestRowNotTheFirst() {

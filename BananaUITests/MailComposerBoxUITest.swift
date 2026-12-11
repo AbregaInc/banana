@@ -303,7 +303,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         let send = element(MailID.send)
         let sendAndDone = element(MailID.sendAndDone)
         XCTAssertEqual(send.label, "Send", "the word Send, never a round arrow")
-        XCTAssertEqual(sendAndDone.label, "Send and Done")
+        XCTAssertEqual(sendAndDone.label, "Send and Archive")
         XCTAssertTrue(send.isHittable)
         XCTAssertTrue(sendAndDone.isHittable)
         XCTAssertFalse(send.frame.intersects(sendAndDone.frame), "Send and Send and Done must not overlap")

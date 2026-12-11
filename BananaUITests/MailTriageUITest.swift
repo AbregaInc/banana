@@ -17,12 +17,12 @@ final class MailTriageUITest: MailUITestCase {
             let left = waitGone(row(top), timeout: 3)
             if !left {
                 snap("\(step)-row-stayed")
-                let doneButton = app.buttons["Done"].firstMatch
+                let doneButton = app.buttons["Archive"].firstMatch
                 note("Step \(step): the full swipe did not take \(top) off; Done button showing: \(doneButton.exists)")
                 if doneButton.exists { doneButton.tap() }
                 XCTAssertTrue(waitGone(row(top), timeout: 3), "\(top) left after Done")
             }
-            XCTAssertTrue(waitForToast(containing: "Done", timeout: 3), "the toast after step \(step)")
+            XCTAssertTrue(waitForToast(containing: "Archived", timeout: 3), "the toast after step \(step)")
             done.append(top)
             if step == 3 {
                 snap("03-before-undo")
@@ -41,7 +41,7 @@ final class MailTriageUITest: MailUITestCase {
         let remaining = visibleRowKeys()
         for key in done { XCTAssertFalse(remaining.contains(key), "\(key) is still in the inbox") }
 
-        show(place: "Done")
+        show(place: "Archive")
         if let first = done.first { XCTAssertTrue(row(first).waitForExistence(timeout: 3)) }
         snap("11-done-place")
         for key in done { XCTAssertTrue(scrollToRow(key), "\(key) must be reachable in Done") }
@@ -60,7 +60,7 @@ final class MailTriageUITest: MailUITestCase {
         fullSwipeDone(row(last))
         XCTAssertTrue(waitGone(row(last), timeout: 3), "the last row left")
         snap("01-after-done")
-        XCTAssertTrue(waitForToast(containing: "Done"))
+        XCTAssertTrue(waitForToast(containing: "Archived"))
         if let above { XCTAssertTrue(row(above).exists, "the row above it is still on screen: the list did not jump") }
         XCTAssertFalse(row("q3").exists, "the list did not jump to the top")
         XCTAssertEqual(headerCount(), 39)
@@ -74,7 +74,7 @@ final class MailTriageUITest: MailUITestCase {
         XCTAssertEqual(Set(keys), ["q3", "flight"], "Starred holds the two starred samples: \(keys)")
         snap("00-starred")
         fullSwipeDone(row("q3"), staysInPlace: true)
-        XCTAssertTrue(waitForToast(containing: "Done", timeout: 3), "Done was taken")
+        XCTAssertTrue(waitForToast(containing: "Archived", timeout: 3), "Done was taken")
         Thread.sleep(forTimeInterval: 0.6)
         keys = visibleRowKeys()
         XCTAssertTrue(keys.contains("q3"), "a Done conversation that is starred stays in Starred: \(keys)")
@@ -223,7 +223,7 @@ final class MailTriageUITest: MailUITestCase {
         element(MailID.done).tap()
         Thread.sleep(forTimeInterval: 0.8)
         snap("00-after-done-inside")
-        XCTAssertTrue(waitForToast(containing: "Done"))
+        XCTAssertTrue(waitForToast(containing: "Archived"))
         let next = conversationShows("Northwind kickoff", timeout: 3)
         let still = element(MailID.conversation).exists
         note("After Done inside invite: conversation open=\(still), next (Northwind kickoff) showing=\(next)")

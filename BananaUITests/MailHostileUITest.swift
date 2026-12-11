@@ -22,7 +22,7 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertEqual(Set(swiped).count, 10, "every swipe took a different row: \(swiped)")
         XCTAssertEqual(headerCount(), 30, "ten gone, no more and no fewer")
         for key in swiped { XCTAssertFalse(left.contains(key), "\(key) is still showing") }
-        show(place: "Done")
+        show(place: "Archive")
         Thread.sleep(forTimeInterval: 0.6)
         XCTAssertEqual(headerCount(), 10)
         snap("01-done-place")
@@ -244,7 +244,7 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 3), "a long subject and an emoji body send")
         snap("01-long-subject-sent")
         Thread.sleep(forTimeInterval: 0.5)
-        show(place: "Done")
+        show(place: "Archive")
         Thread.sleep(forTimeInterval: 0.8)
         snap("02-done-with-long-subject")
         let keys = visibleRowKeys()
@@ -453,7 +453,7 @@ final class MailHostileUITest: MailUITestCase {
             let target = row(top)
             if !fullSwipeDone(target) {
                 snap("stuck-at-\(count)")
-                let doneButton = app.buttons["Done"].firstMatch
+                let doneButton = app.buttons["Archive"].firstMatch
                 note("Done on \(top) did not remove its row (Done button showing: \(doneButton.exists))")
                 guard doneButton.exists else { break }
                 doneButton.tap()

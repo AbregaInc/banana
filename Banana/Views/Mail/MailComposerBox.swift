@@ -577,7 +577,7 @@ struct MailSendSplitButton: View {
     private var sendAndDoneCapsule: some View {
         HStack(spacing: 0) {
             Button { session.sendComposer(thenDone: true) } label: {
-                Text("Send and Done")
+                Text("Send and Archive")
                     .font(.body.weight(.semibold))
                     .padding(.leading, DS.Space.l)
                     .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
@@ -586,9 +586,9 @@ struct MailSendSplitButton: View {
             }
             .buttonStyle(.plain)
             .composerShortcut(.return, [.command, .shift])
-            .accessibilityLabel("Send and Done")
+            .accessibilityLabel("Send and Archive")
             .accessibilityIdentifier(MailID.sendAndDone)
-            .help("Send and Done (\u{21E7}\u{2318}Return)")
+            .help("Send and Archive (\u{21E7}\u{2318}Return)")
             laterButton
         }
         .foregroundStyle(.white)

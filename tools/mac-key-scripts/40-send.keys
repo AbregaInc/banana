@@ -16,7 +16,7 @@ key cmd+return
 wait 1
 expect composer.title absent
 expect toast contains Sending
-expect toast notcontains Done
+expect toast notcontains archived
 expect toastAction is Undo
 expect mail.counts.inbox is 40
 expect mail.cursor is q3
@@ -33,7 +33,7 @@ shot reopened-by-Z
 key cmd+shift+return
 wait 1
 expect composer.title absent
-expect toast contains marked Done
+expect toast contains archived
 expect mail.counts.inbox is 39
 expect mail.cursor isnot q3
 shot sent-and-done
@@ -51,7 +51,7 @@ key cmd+return
 wait 1
 expect composer.title absent
 expect toast contains Sending
-expect toast notcontains Done
+expect toast notcontains archived
 expect mail.counts.inbox is 40
 expect mail.cursor is q3
 # and the toast's own Undo button takes it back
@@ -64,7 +64,7 @@ expect mail.counts.inbox is 40
 # Shift-Cmd-Return, undone by the toast's button: also both
 key cmd+shift+return
 wait 1
-expect toast contains marked Done
+expect toast contains archived
 expect mail.counts.inbox is 39
 axpress toast.undo
 wait 1

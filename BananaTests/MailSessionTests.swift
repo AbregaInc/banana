@@ -642,7 +642,7 @@ final class MailSessionTests: XCTestCase {
         XCTAssertFalse(h.shown.contains("q3"))
         XCTAssertEqual(h.cursor, "invite", "the successor of its place, in the direction of travel")
         XCTAssertEqual(h.session.undoStack.count, 1)
-        XCTAssertEqual(h.toasts, [MailToast(text: "Marked \u{201C}Q3 numbers before Thursday\u{201D} Done",
+        XCTAssertEqual(h.toasts, [MailToast(text: "Archived \u{201C}Q3 numbers before Thursday\u{201D}",
                                             action: .undo)])
         XCTAssertEqual(h.model.list.shown.total.value, 39)
     }
@@ -707,7 +707,7 @@ final class MailSessionTests: XCTestCase {
         _ = h.press("e")
         _ = h.press("z")
         XCTAssertEqual(h.shown.count, 39)
-        XCTAssertEqual(h.toasts.last?.action, .undoPrevious("Marked Done"))
+        XCTAssertEqual(h.toasts.last?.action, .undoPrevious("Archived"))
         XCTAssertEqual(h.session.undoStack.count, 1)
         h.toastUndo?()
         XCTAssertEqual(h.shown.count, 40)
