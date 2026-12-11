@@ -192,7 +192,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var draftWake: Task<Void, Never>?
     private var draftDeliveryTask: Task<Void, Never>?
     private var draftDeliveryDirty = false
+    private static let draftViewKey = try? MailIndexReader.viewKey(.unified(.draft))
     private var draftReadTask: Task<Void, Never>?
+    private var draftReadAgain = false
     private var draftCache: [MailDraftID: MailDraft] = [:]
     private var draftStates: [MailDraftID: MailDraftRecord.State] = [:]
     private var draftSentMessages: [MailDraftID: MailMessageID] = [:]
@@ -352,6 +354,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             if pushCatchUp == 0 { reprepareTask?.cancel(); reprepareTask = nil }
             for task in followUpTasks.values { task.cancel() }
             followUpTasks.removeAll()
+            draftReadAgain = false
             draftReadTask?.cancel()
             for task in labelTasks.values { task.cancel() }
             labelTasks.removeAll(); labelReadTask?.cancel()
@@ -1542,6 +1545,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 } else { value?.draft = [.editing, .failed].contains(record.state) ? draft.id : nil }
                 if ![.editing, .failed].contains(record.state) { value?.draft = nil }
             }
+            if active, value?.draft == nil, value?.messages.contains(where: { $0.isUnsentDraft }) == true {
+                refreshDrafts()
+            }
             for draft in draftCache.values.filter({ $0.conversation == id }).sorted(by: { $0.editedAt < $1.editedAt }) {
                 guard let state = draftStates[draft.id], [.held, .sending, .uncertain, .sent].contains(state) else { continue }
                 let confirmed = draftSentMessages[draft.id]
@@ -1812,6 +1818,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         if active, !change.conversations.isEmpty { searchIndexer.kick() }
         guard !change.viewKeys.isEmpty || !change.conversations.isEmpty else { return }
         refreshInboxCount()
+        if active, let draftKey = Self.draftViewKey, change.viewKeys.contains(draftKey) { refreshDrafts() }
         for (token, subscription) in conversationSubscriptions where change.conversations.contains(subscription.id) {
             refreshConversation(token)
         }
@@ -3351,7 +3358,6 @@ extension MailLiveSource {
         draft.replyToMessage = anchor
         var value = MailDraftRecord(scope: driver.scope, snapshot: .init(draft))
         value.snapshot.inReplyTo = rfc
-        value.awaitingFirstEdit = true
         try checkComposerEvidenceAccess(for: id)
         let permit = MailOvernightSavePermit(), token = UUID()
         overnightSaves[token] = (id.account, permit)
@@ -3361,6 +3367,7 @@ extension MailLiveSource {
         } onCancel: { permit.invalidate() }
         guard inserted else { return false }
         draftChanged(value)
+        if value.needsDelivery { resumeDraftDelivery() }
         return true
     }
 
@@ -3863,10 +3870,20 @@ extension MailLiveSource {
     }
 
     private func refreshDrafts() {
-        guard active, draftReadTask == nil, let driver = draftDriver else { return }
+        guard active, let driver = draftDriver else { return }
+        if draftReadTask != nil { draftReadAgain = true; return }
+        draftReadAgain = false
         let connected = accounts.filter { $0.state == .connected }.map(\.id)
         draftReadTask = Task { [weak self] in
-            defer { self?.draftReadTask = nil }
+            defer {
+                if let self {
+                    self.draftReadTask = nil
+                    if self.draftReadAgain {
+                        self.draftReadAgain = false
+                        if !Task.isCancelled && self.active { self.refreshDrafts() }
+                    }
+                }
+            }
             for account in connected {
                 let scan = UUID().uuidString
                 var cursor: String?, seen = Set<String>(), complete = true

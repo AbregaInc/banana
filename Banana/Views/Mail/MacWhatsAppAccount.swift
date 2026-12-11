@@ -352,6 +352,46 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if returnToInbox { MessagesInboxController.shared.accountScope = .all }
     }
 
+    func disconnect() {
+        let previousAccount = accountID
+        stop()
+        sendQueues.values.forEach { $0.cancel() }
+        sendQueues.removeAll()
+        directoryTask?.task.cancel()
+        directoryTask = nil
+        mediaLoads.values.forEach { $0.cancel() }
+        mediaLoads.removeAll()
+        mediaLanes = [nil, nil]
+        checkedIdentities.removeAll()
+        lastContactRead = .distantPast
+        lastCheckpoint = nil
+        readFailed = false
+        outbox = WhatsAppOutbox()
+        saveOutbox()
+        UserDefaults.standard.removeObject(forKey: "whatsAppAccount")
+        UserDefaults.standard.removeObject(forKey: "whatsAppRevoked")
+        if let previousAccount {
+            UserDefaults.standard.removeObject(forKey: "whatsAppDraftChats:" + previousAccount)
+        }
+        accountID = nil
+        connection = .idle
+        desktopAccessNeeded = false
+        selected = nil
+        chats = []
+        unreadChats = []
+        moreChats = false
+        moreUnreadChats = false
+        previews = [:]
+        draftChats = [:]
+        names = WhatsAppNames()
+        recovery = WhatsAppRecovery()
+        activity.clear()
+        if MessagesInboxController.shared.accountScope == .whatsApp {
+            MessagesInboxController.shared.accountScope = .all
+        }
+        chatsSubject.send()
+    }
+
     private func stop() {
         if let process, process.isRunning { process.terminate() }
         process = nil

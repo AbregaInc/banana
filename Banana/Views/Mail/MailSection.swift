@@ -158,6 +158,8 @@ struct MailAccountsMenuItems: View {
         if let live {
             #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             MessagesAddAccountMenu(source: live)
+            #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            MobileMessagesAddAccountMenu(source: live)
             #else
             Button("Add account") { MailAccountActions.shared.add(source: live) }
             #endif
@@ -182,15 +184,34 @@ struct MailAccountsMenuItems: View {
     }
 }
 
+#if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+private struct MobileMessagesAddAccountMenu: View {
+    let source: MailLiveSource
+    @ObservedObject private var account = MobileWhatsApp.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+
+    var body: some View {
+        if featureAccess.whatsAppAvailable {
+            Menu("Add account") {
+                Button("Google") { MailAccountActions.shared.add(source: source) }
+                Button("WhatsApp") { account.setup = true }
+            }
+        } else {
+            Button("Add account") { MailAccountActions.shared.add(source: source) }
+        }
+    }
+}
+#endif
+
 #if os(macOS) && BANANA_AI
 private struct MailOvernightDraftToggle: View {
     let account: String
     @ObservedObject private var drafts = MailOvernightDraftScheduler.shared
     var body: some View {
         Toggle("Prepare reply drafts overnight", isOn: Binding(
-            get: { drafts.accounts.contains(account.lowercased()) },
+            get: { drafts.isEnabled(for: account) },
             set: { drafts.setEnabled($0, account: account) }))
-            .help("Prepare replies for review between 10 p.m. and 6 a.m. while Banana is running on this Mac.")
+            .help("Prepare replies for review between 10 p.m. and 6 a.m. while Banana is running on this Mac and sync them to Gmail.")
     }
 }
 #endif

@@ -392,7 +392,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     func insertOvernightDraft(_ value: MailDraftRecord, anchor: MailMessageID, stores: MailStores,
                               isEnabled: @escaping @Sendable () -> Bool) async throws -> Bool {
         let conversation = value.snapshot.conversation
-        guard value.awaitingFirstEdit == true, !value.needsDelivery, value.state == .editing,
+        guard value.awaitingFirstEdit != true, value.needsDelivery, value.state == .editing,
               value.snapshot.account == conversation.account, anchor.account == conversation.account,
               value.snapshot.replyToMessage == anchor, value.snapshot.isReply, let rfc = value.snapshot.inReplyTo else { return false }
         return try await stores.index.write { index in

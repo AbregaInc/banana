@@ -315,7 +315,6 @@ import CoreText
         let suite = "nightly-mail-" + UUID().uuidString
         let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { prefs.removePersistentDomain(forName: suite) }
-        prefs.set([account], forKey: "mailOvernightDraftAccounts")
         let start = Date(timeIntervalSince1970: 1_800_000_000)
         let night = MailDraftNight(start: start, end: start.addingTimeInterval(8 * 3600))
         func receive(_ id: String, _ body: String, minute: Int) async throws {
@@ -373,12 +372,12 @@ import CoreText
         XCTAssertEqual(draft.snapshot.replyToMessage?.message, "action")
         XCTAssertEqual(draft.snapshot.to.map(\.address), ["colleague@plan.example"])
         XCTAssertEqual(MailPlainText.string(draft.snapshot.body), "Yes, the room is Oak.")
-        XCTAssertTrue(draft.awaitingFirstEdit == true)
-        XCTAssertFalse(draft.needsDelivery)
+        XCTAssertNil(draft.awaitingFirstEdit)
+        XCTAssertTrue(draft.needsDelivery)
     }
     #endif
 
-    func testOvernightNativeDraftIsAtomicLocalOnlyAndRestoresWithoutReplacingEdits() async throws {
+    func testOvernightNativeDraftIsAtomicQueuesDeliveryAndRestoresWithoutReplacingEdits() async throws {
         let stores = try await stores()
         let access = Access(); access.grant = .granted
         let own = try XCTUnwrap(access.connectedAccountIDs.first)
@@ -429,8 +428,8 @@ import CoreText
         XCTAssertEqual(saved.snapshot.to.map(\.address), ["orders@plan.example"])
         XCTAssertEqual(saved.snapshot.replyToMessage, newest)
         XCTAssertEqual(saved.snapshot.inReplyTo, "<second@plan.example>")
-        XCTAssertTrue(saved.awaitingFirstEdit == true)
-        XCTAssertFalse(saved.needsDelivery)
+        XCTAssertNil(saved.awaitingFirstEdit)
+        XCTAssertTrue(saved.needsDelivery)
         let reopened = try await newSource(reopenedStore)
         let listed = expectation(description: "Overnight draft is listed on a new source")
         var sawDraft = false
@@ -467,6 +466,185 @@ import CoreText
         let manual = await reopened.newDraft(.reply(to: third))
         let overwroteManual = try await reopened.saveOvernightDraft(body: "replacement", for: manual.conversation, anchor: third, isEnabled: { true })
         XCTAssertFalse(overwroteManual)
+    }
+
+    func testOvernightDraftUploadsToGmailAndSyncsToSecondDevice() async throws {
+        actor RelayDraftAPI: GmailDraftAPI, GmailAPI {
+            let own: String
+            let inbound: GmailMessage
+            private(set) var mutations: [GmailDraftMutation] = []
+            private var storedDraft: GmailDraftValue?
+
+            init(own: String, inbound: GmailMessage) {
+                self.own = own
+                self.inbound = inbound
+            }
+
+            func profile(token: String) async throws -> GmailProfile {
+                GmailProfile(emailAddress: own, historyId: 10)
+            }
+            func labels(token: String) async throws -> [GmailLabel] { [] }
+            func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool, pageToken: String?, maxResults: Int) async throws -> GmailIDPage {
+                GmailIDPage(messages: [])
+            }
+            func history(token: String, start: String, pageToken: String?, maxResults: Int) async throws -> GmailHistoryPage {
+                throw GmailError.networkDisabled
+            }
+            func message(token: String, id: String, format: GmailFormat) async throws -> GmailMessage {
+                if id == inbound.id { return inbound }
+                if let storedDraft, storedDraft.message.id == id { return storedDraft.message }
+                throw GmailError.notFound
+            }
+            func thread(token: String, id: String, format: GmailFormat) async throws -> GmailThread {
+                guard id == inbound.threadId else { throw GmailError.notFound }
+                var messages = [inbound]
+                if let storedDraft { messages.append(storedDraft.message) }
+                return GmailThread(id: id, historyId: 10, messages: messages)
+            }
+            func attachment(token: String, messageID: String, attachmentID: String) async throws -> GmailPartBody {
+                throw GmailError.networkDisabled
+            }
+            func modify(token: String, id: String, add: [String], remove: [String]) async throws {
+                throw GmailError.networkDisabled
+            }
+            func trash(token: String, id: String) async throws { throw GmailError.networkDisabled }
+            func untrash(token: String, id: String) async throws { throw GmailError.networkDisabled }
+
+            func drafts(token: String, pageToken: String?) async throws -> GmailDraftPage {
+                let items = storedDraft.map { [GmailDraft(id: $0.id, message: $0.message)] } ?? []
+                return GmailDraftPage(drafts: items, nextPageToken: nil)
+            }
+            func draft(token: String, id: String) async throws -> GmailDraftValue {
+                guard let storedDraft, storedDraft.id == id else { throw GmailError.notFound }
+                return storedDraft
+            }
+            func mutateDraft(token: String, request: GmailDraftMutation) async throws -> Data {
+                mutations.append(request)
+                if request.action == .create, let content = request.content {
+                    var headers = [
+                        GmailHeader(name: "From", value: content.from.address),
+                        GmailHeader(name: "To", value: content.to.map(\.address).joined(separator: ", ")),
+                        GmailHeader(name: "Subject", value: content.subject),
+                    ]
+                    if let inReplyTo = content.inReplyTo {
+                        headers.append(GmailHeader(name: "In-Reply-To", value: inReplyTo))
+                    }
+                    let part = GmailPart(partId: "html", mimeType: "text/html", headers: headers,
+                                         body: GmailPartBody(size: content.html.utf8.count,
+                                                             data: Data(content.html.utf8).base64EncodedString()))
+                    let msg = GmailMessage(id: "gmail-msg-1", threadId: content.threadID, labelIds: ["DRAFT"],
+                                           historyId: 10, internalDate: 5_000, payload: part)
+                    storedDraft = GmailDraftValue(id: "gmail-overnight-1", message: msg)
+                }
+                return try JSONEncoder().encode(GmailDraftReference(
+                    id: "gmail-overnight-1",
+                    message: .init(id: "gmail-msg-1", threadId: request.content?.threadID)
+                ))
+            }
+        }
+
+        let access = Access(); access.grant = .granted
+        let own = try XCTUnwrap(access.connectedAccountIDs.first)
+        let thread = MailConversationID(account: own, thread: "supplier")
+        let inboundHeaders = [
+            GmailHeader(name: "From", value: "Supplier <supplier@plan.example>"),
+            GmailHeader(name: "To", value: own),
+            GmailHeader(name: "Reply-To", value: "orders@plan.example"),
+            GmailHeader(name: "Subject", value: "Sample order"),
+            GmailHeader(name: "Message-ID", value: "<second@plan.example>")
+        ]
+        let inboundWire = GmailMessage(
+            id: "second",
+            threadId: thread.thread,
+            labelIds: ["INBOX"],
+            snippet: "Does Tuesday work?",
+            historyId: 10,
+            internalDate: 2_000,
+            payload: GmailPart(
+                partId: "p",
+                mimeType: "text/plain",
+                headers: inboundHeaders,
+                body: .init(data: Data("Does Tuesday work?".utf8).base64EncodedString())
+            )
+        )
+        let fetched = FetchedMessage(wire: inboundWire, floor: 10,
+                                     headers: MessageHeaders(payload: inboundWire.payload), structure: nil)
+        let api = RelayDraftAPI(own: own, inbound: inboundWire)
+
+        let storesA = try await stores()
+        _ = try await MailWriter(stores: storesA, sink: nil).transact { db in
+            try MailMessageImporter.apply(fetched, account: own, myAddresses: [own], in: db)
+        }
+        try await MailBlobStore(stores: storesA).put(
+            inboundWire,
+            account: own,
+            extraction: MIMEStructure.extract(try XCTUnwrap(inboundWire.payload)),
+            ftsRowID: 2_000,
+            at: 2_000
+        )
+        let intentA = try await Task.detached { try MailIntentStore(directories: storesA.directories) }.value
+        let sourceA = MailLiveSource(stores: storesA, access: access, api: api, deliveryAllowed: { _ in true })
+        let scope = "overnight-sync-fixture"
+        try await sourceA.prepareActions(intent: intentA)
+        try await sourceA.prepareDrafts(intent: intentA, scope: scope, api: api, contextAllowed: { true },
+                                        compose: { try GmailDraftComposition(snapshot: $0) })
+
+        let anchor = MailMessageID(account: own, message: "second")
+        let saved = try await sourceA.saveOvernightDraft(body: "Yes, Tuesday works.", for: thread, anchor: anchor, isEnabled: { true })
+        XCTAssertTrue(saved)
+
+        let uploadDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < uploadDeadline {
+            let mutations = await api.mutations
+            if let record = try await intentA.draftForConversation(scope: scope, conversation: thread),
+               record.remote != nil, !record.needsDelivery, !mutations.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let mutations = await api.mutations
+        XCTAssertEqual(mutations.first?.action, .create)
+        XCTAssertEqual(mutations.first?.content?.threadID, thread.thread)
+        XCTAssertEqual(mutations.first?.content?.inReplyTo, "<second@plan.example>")
+        let syncedRecordA = try await intentA.draftForConversation(scope: scope, conversation: thread)
+        XCTAssertEqual(syncedRecordA?.remote?.id, "gmail-overnight-1")
+        XCTAssertEqual(syncedRecordA?.needsDelivery, false)
+
+        let storesB = try await stores()
+        _ = try await MailWriter(stores: storesB, sink: nil).transact { db in
+            try MailMessageImporter.apply(fetched, account: own, myAddresses: [own], in: db)
+        }
+        let intentB = try await Task.detached { try MailIntentStore(directories: storesB.directories) }.value
+        let sourceB = MailLiveSource(stores: storesB, access: access, api: api, deliveryAllowed: { _ in true })
+        try await sourceB.prepareActions(intent: intentB)
+        try await sourceB.prepareDrafts(intent: intentB, scope: scope, api: api, contextAllowed: { true },
+                                        compose: { try GmailDraftComposition(snapshot: $0) })
+        sourceB.setVisible(true)
+        defer { sourceB.setVisible(false) }
+
+        let pulled = await sourceB.catchUpFromPush(budget: .seconds(5), includeContent: true,
+                                                   account: own, thread: thread.thread, message: "gmail-msg-1")
+        XCTAssertTrue(pulled)
+
+        var importedConversation: MailConversation?
+        let importDeadline = ContinuousClock.now + .seconds(5)
+        while ContinuousClock.now < importDeadline {
+            if let record = try await intentB.draftForConversation(scope: scope, conversation: thread) {
+                let conv = await sourceB.conversation(thread)
+                if conv?.draft == record.snapshot.id {
+                    importedConversation = conv
+                    break
+                }
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let draftID = try XCTUnwrap(importedConversation?.draft)
+        let fetchedDraft = await sourceB.draft(draftID)
+        let imported = try XCTUnwrap(fetchedDraft)
+        XCTAssertEqual(imported.format, .banana)
+        XCTAssertTrue(imported.isReply)
+        XCTAssertEqual(imported.conversation, thread)
+        XCTAssertEqual(MailPlainText.string(imported.body), "Yes, Tuesday works.")
     }
 
     func testComposerEvidenceScopesOldMailAndRejectsMissingSelectionOrGrant() async throws {
