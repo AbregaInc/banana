@@ -9,6 +9,7 @@ private struct SettingsSearchEntry: Identifiable {
     let title: String
     let page: SettingsView.SettingsPage
     let keywords: [String]
+    var requiresWhatsApp = false
     var id: String { title }
 
     func matches(_ query: String) -> Bool {
@@ -44,13 +45,28 @@ struct SettingsView: View {
 
     private static let mailEntries: [SettingsSearchEntry] = {
         #if !BANANA_PUBLIC
+        #if os(macOS) && BANANA_AI
+        [
+            .init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"]),
+            .init(title: "Prepare reply drafts overnight", page: .mail, keywords: ["mail", "email", "draft", "drafts", "reply", "overnight", "ai", "automatic"]),
+        ]
+        #else
         [.init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"])]
+        #endif
         #else
         []
         #endif
     }()
 
-    fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + [
+    private static let whatsAppEntries: [SettingsSearchEntry] = {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        [.init(title: "WhatsApp", page: .mail, keywords: ["whatsapp", "messages", "chat", "link", "connect", "qr"], requiresWhatsApp: true)]
+        #else
+        []
+        #endif
+    }()
+
+    fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + whatsAppEntries + [
         .init(title: SettingsPage.appIcon.title, page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
         .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
         .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
@@ -142,6 +158,7 @@ struct SettingsView: View {
     @ObservedObject private var spaceQuestions = SpaceSyncQuestions.shared
     @ObservedObject private var moveProgress = MoveOver.progress
     @ObservedObject private var modules = ModuleStore.shared
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var booking = BookingCenter.shared
     @State private var confirmingAccountDelete = false
     @State private var confirmingSignOut = false
@@ -609,7 +626,9 @@ struct SettingsView: View {
     }
 
     private var searchResults: some View {
-        var hits = Self.searchIndex.filter { $0.matches(settingsSearch) && isShown($0.page) }
+        let hits = Self.searchIndex.filter {
+            $0.matches(settingsSearch) && isShown($0.page) && (!$0.requiresWhatsApp || featureAccess.whatsAppAvailable)
+        }
         return Section(hits.isEmpty ? "No matches" : "Results") {
             if hits.isEmpty {
                 Text("No settings match \u{201C}\(settingsSearch)\u{201D}.")
@@ -691,7 +710,8 @@ struct SettingsView: View {
     private var featuresSection: some View {
         Section("Features") {
             if isShown(.modules) {
-                featureRow(.modules, value: modules.effectiveChoice.isEverything ? "All on" : "\(modules.effectiveChoice.enabled.count) on")
+                let onCount = modules.selectable.filter(modules.includes).count
+                featureRow(.modules, value: onCount == modules.selectable.count ? "All on" : "\(onCount) on")
             }
             featureRow(.calendar, value: calendarWriteBack.enabled ? "Busy blocks on" : "Busy blocks off")
             featureRow(.booking, value: bookingSummary)
@@ -723,6 +743,14 @@ struct SettingsView: View {
                     if on { Task { await MailPushes.requestPermissionIfUndecided() } }
                 }
         }
+        #if os(macOS) && BANANA_AI
+        MailOvernightDraftSettingsSection(accounts: googleCalendar.accounts)
+        #endif
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        WhatsAppSettingsSection()
+        #elseif os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        MobileWhatsAppSettings()
+        #endif
     }
     #endif
 
@@ -733,6 +761,15 @@ struct SettingsView: View {
                 Text("Plan")
                 Spacer(minLength: DS.Space.s)
                 Text("Always on").foregroundStyle(.secondary)
+            }
+            if modules.emailAlwaysOn {
+                HStack(spacing: DS.Space.m) {
+                    IconTile(systemImage: AppModule.email.symbol, tint: AppModule.email.tint)
+                    Text(AppModule.email.title)
+                    Spacer(minLength: DS.Space.s)
+                    Text("Always on").foregroundStyle(.secondary)
+                }
+                .accessibilityIdentifier("settings.module.email.alwaysOn")
             }
             ForEach(modules.selectable) { module in
                 Toggle(isOn: Binding(get: { modules.includes(module) },
@@ -1891,6 +1928,32 @@ struct SettingsView: View {
         return date.formatted(.dateTime.hour().minute())
     }
 }
+
+#if os(macOS) && BANANA_AI && !BANANA_PUBLIC
+private struct MailOvernightDraftSettingsSection: View {
+    let accounts: [GoogleAccountCredential]
+    @ObservedObject private var drafts = MailOvernightDraftScheduler.shared
+
+    var body: some View {
+        Section("Reply drafts") {
+            Toggle("Prepare reply drafts overnight", isOn: Binding(
+                get: { drafts.enabled },
+                set: { drafts.setEnabled($0) }
+            ))
+            .accessibilityIdentifier("settings.mailOvernightDrafts")
+            if drafts.enabled, accounts.count > 1 {
+                ForEach(accounts) { account in
+                    Toggle(account.email, isOn: Binding(
+                        get: { drafts.isEnabled(for: account.id) },
+                        set: { drafts.setEnabled($0, account: account.id) }
+                    ))
+                    .accessibilityIdentifier("settings.mailOvernightDrafts.\(account.id)")
+                }
+            }
+        }
+    }
+}
+#endif
 
 extension View {
     @ViewBuilder func settingsFormStyle() -> some View {

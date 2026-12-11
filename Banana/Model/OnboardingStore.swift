@@ -100,13 +100,6 @@ final class OnboardingStore: NSObject, ObservableObject {
         let outcome = EmailSetup.outcome(inBuild: Self.emailInBuild,
                                          gmailGranted: gmailGranted, eligible: eligible)
         emailOutcome = outcome
-        if Self.emailInBuild {
-            let on = outcome == .on
-            if modules.includes(.email) != on || ModuleStore.shared.choice.includes(.email) != on {
-                modules = modules.setting(.email, on: on)
-                ModuleStore.shared.set(modules)
-            }
-        }
     }
 
     private static var gmailGrantedAccounts: [String] {

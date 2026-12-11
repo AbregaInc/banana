@@ -31,33 +31,50 @@ struct WhatsAppSettingsSection: View {
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @EnvironmentObject private var settings: AppSettings
     @Environment(\.openWindow) private var openWindow
+    @State private var confirmDisconnect = false
 
     var body: some View {
         if featureAccess.whatsAppAvailable {
             Section("WhatsApp") {
                 if account.accountID == nil {
                     Button("Add WhatsApp account") { openWindow(id: WhatsAppSetupWindow.id) }
-                } else if account.connection == .revoked || account.connection == .failed {
-                    Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
                 } else {
                     LabeledContent(
                         "WhatsApp account",
-                        value: account.connection == .online ? "Connected" : (account.connection == .offline ? "Offline" : "Linked")
+                        value: statusLabel
                     )
-                    Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
-                    LabeledContent(
-                        "Phone & iPad access",
-                        value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
-                    )
-                    if account.desktopAccessNeeded {
-                        Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+                    if account.connection == .revoked || account.connection == .failed {
+                        Button("Reconnect WhatsApp") { openWindow(id: WhatsAppSetupWindow.id) }
+                    } else {
+                        Toggle("Encrypted cloud sync", isOn: $settings.whatsAppCloudSyncEnabled)
+                        LabeledContent(
+                            "Phone & iPad access",
+                            value: settings.whatsAppCloudSyncEnabled ? "Live + encrypted sync" : "Direct from Mac only"
+                        )
+                        if account.desktopAccessNeeded {
+                            Button("Allow Desktop history import…") { account.chooseDesktopHistoryFolder() }
+                        }
                     }
+                    Button("Disconnect WhatsApp", role: .destructive) { confirmDisconnect = true }
                 }
+            }
+            .confirmationDialog("Disconnect WhatsApp from this Mac?", isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                Button("Disconnect WhatsApp", role: .destructive) { account.disconnect() }
+                Button("Cancel", role: .cancel) {}
             }
             .task {
                 account.resume()
                 MacWhatsAppRelayHost.shared.start()
             }
+        }
+    }
+
+    private var statusLabel: String {
+        switch account.connection {
+        case .online: "Connected"
+        case .offline: "Offline"
+        case .revoked, .failed: "Reconnect needed"
+        case .idle, .linking, .qr: "Linked"
         }
     }
 }

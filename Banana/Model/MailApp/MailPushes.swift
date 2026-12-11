@@ -34,7 +34,7 @@ enum MailPushes {
 
     static func shouldPresentInFront(_ notification: UNNotification) -> Bool {
         guard AppSettings.currentMailNotificationsEnabled,
-              ModuleStore.shared.choice.includes(.email),
+              ModuleStore.shared.includes(.email),
               let target = target(of: notification) else { return false }
         if let thread = target.thread,
            let open = MailApplication.shared.session?.navigation.open,

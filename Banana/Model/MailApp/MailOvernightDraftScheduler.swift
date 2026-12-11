@@ -10,9 +10,9 @@ final class MailOvernightDraftScheduler: ObservableObject {
     private let defaults: UserDefaults
     private let suiteName: String?
     private let clock: @Sendable () -> Date
-    nonisolated private static let enabledKey = "mailOvernightDraftAccounts"
     private let progressKey = "mailOvernightDraftProgress"
-    @Published private(set) var accounts: Set<String>
+    @Published private(set) var enabled: Bool
+    @Published private(set) var disabledAccounts: Set<String>
     private var started = false
     private var timer: Task<Void, Never>?
     private var batch: Task<Void, Never>?
@@ -22,13 +22,37 @@ final class MailOvernightDraftScheduler: ObservableObject {
         self.suiteName = suiteName
         defaults = suiteName.flatMap(UserDefaults.init(suiteName:)) ?? .standard
         self.clock = clock
-        accounts = Set(defaults.stringArray(forKey: Self.enabledKey) ?? [])
+        let prefs = MailOvernightDraftPreferences.read(from: defaults)
+        enabled = prefs.enabled
+        disabledAccounts = prefs.disabledAccounts
     }
 
-    func setEnabled(_ enabled: Bool, account: String) {
-        let key = account.lowercased()
-        if enabled { accounts.insert(key) } else { accounts.remove(key) }
-        defaults.set(accounts.sorted(), forKey: Self.enabledKey)
+    func isEnabled(for account: String) -> Bool {
+        MailOvernightDraftPreferences(enabled: enabled, disabledAccounts: disabledAccounts).isEnabled(for: account)
+    }
+
+    func setEnabled(_ on: Bool) {
+        var prefs = MailOvernightDraftPreferences(enabled: enabled, disabledAccounts: disabledAccounts)
+        prefs.setEnabled(on)
+        apply(prefs)
+    }
+
+    func setEnabled(_ on: Bool, account: String) {
+        var prefs = MailOvernightDraftPreferences(enabled: enabled, disabledAccounts: disabledAccounts)
+        prefs.setEnabled(on, account: account)
+        apply(prefs)
+    }
+
+    func targetAccounts(in source: MailLiveSource) -> [String] {
+        let connected = source.accounts.filter { $0.state == .connected }.map(\.id)
+        return MailOvernightDraftPreferences(enabled: enabled, disabledAccounts: disabledAccounts)
+            .enabledAccounts(from: connected)
+    }
+
+    private func apply(_ prefs: MailOvernightDraftPreferences) {
+        prefs.save(to: defaults)
+        enabled = prefs.enabled
+        disabledAccounts = prefs.disabledAccounts
         batch?.cancel()
         if started { schedule() } else { start() }
     }
@@ -43,7 +67,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
 
     private func schedule() {
         timer?.cancel()
-        guard !accounts.isEmpty else { return }
+        guard enabled else { return }
         timer = Task { [weak self] in
             while !Task.isCancelled, let self {
                 let now = clock()
@@ -67,7 +91,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
     }
 
     private func run(night: MailDraftNight) async {
-        guard #available(macOS 26.0, *), !accounts.isEmpty, ModuleStore.shared.includes(.email),
+        guard #available(macOS 26.0, *), enabled, ModuleStore.shared.includes(.email),
               let session = await MailApplication.shared.readySession(), let source = session.source.liveMailSource else { return }
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
@@ -78,8 +102,9 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
                 }
             })
-        guard !Task.isCancelled, !accounts.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
-        await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: accounts.sorted(), now: clock())
+        let active = targetAccounts(in: source)
+        guard !Task.isCancelled, enabled, !active.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
+        await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: active, now: clock())
     }
 
     static func defaultCalendarAuthorized(account: String) -> Bool {
@@ -97,7 +122,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
                  onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)? = nil) async {
         let suite = suiteName
         let clock = self.clock
-        for account in accounts.sorted() {
+        for account in targetAccounts(in: source) {
             let cursors = defaults.dictionary(forKey: progressKey) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
             if let next = scan.notBefore, clock() < next { continue }
@@ -108,7 +133,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
                 defaults.set(all, forKey: progressKey)
             }
             func enabled() -> Bool {
-                !Task.isCancelled && accounts.contains(account) && clock() < night.end && moduleEnabled()
+                !Task.isCancelled && isEnabled(for: account) && clock() < night.end && moduleEnabled()
             }
             guard enabled() else { continue }
             do {
@@ -202,7 +227,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
                     let isEnabled: @Sendable () -> Bool = {
                         let settings = suite.flatMap(UserDefaults.init(suiteName:)) ?? .standard
                         return permit.withLock { $0 } && !Task.isCancelled && clock() < night.end &&
-                            (settings.stringArray(forKey: Self.enabledKey) ?? []).contains(account)
+                            MailOvernightDraftPreferences.read(from: settings).isEnabled(for: account)
                     }
                     let stored = MailAIStoredOutcome(run, anchor: anchor.message).data
                     let saved: Bool

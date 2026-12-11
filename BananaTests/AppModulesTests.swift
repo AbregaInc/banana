@@ -29,8 +29,10 @@ final class AppModulesTests: XCTestCase {
     func testEmailAvailabilityFollowsCompiledSupportRatherThanAppIdentity() throws {
         #if BANANA_UNRELEASED
         XCTAssertTrue(AppModule.email.isAvailable)
-        XCTAssertEqual(AppModule.selectable, AppModule.allCases)
-        XCTAssertTrue(ModuleChoice.planOnly.setting(.email, on: true).includes(.email))
+        XCTAssertTrue(AppModule.email.isAlwaysOn)
+        XCTAssertEqual(AppModule.selectable, AppModule.allCases.filter { !$0.isAlwaysOn })
+        XCTAssertEqual(ModuleChoice.everything.setting(.email, on: false), .everything)
+        XCTAssertTrue(ModuleChoice.planOnly.resolved(emailVisible: true).includes(.email))
         #else
         XCTAssertFalse(AppModule.email.isAvailable)
         XCTAssertFalse(AppModule.selectable.contains(.email))
@@ -47,6 +49,36 @@ final class AppModulesTests: XCTestCase {
             XCTAssertEqual(synced.setting(.email, on: true), synced)
             XCTAssertFalse(AppSection.mail.isShown(with: .everything))
             XCTAssertNil(AppModule.email.statusLabel)
+        }
+    }
+
+    func testEmailIsAlwaysOnWhenAvailableAndOfferedAndHiddenOtherwise() {
+        let optional = AppModule.allCases.filter { !$0.isAlwaysOn && $0.isAvailable }
+        XCTAssertFalse(optional.isEmpty)
+        let allOptional = ModuleChoice.only(Set(optional.map(\.rawValue)))
+        let allAvailable = ModuleChoice.only(Set(AppModule.allCases.filter(\.isAvailable).map(\.rawValue)))
+
+        for base in [ModuleChoice.planOnly, .only(["workouts"]), allOptional, .everything] {
+            let hidden = base.resolved(emailAvailable: true, emailVisible: false)
+            XCTAssertFalse(hidden.includes(.email))
+            for module in optional {
+                XCTAssertEqual(hidden.includes(module), base.includes(module))
+            }
+
+            let offered = base.resolved(emailAvailable: true, emailVisible: true)
+            XCTAssertEqual(offered.includes(.email), AppModule.email.isAvailable)
+            for module in optional {
+                XCTAssertEqual(offered.includes(module), base.includes(module))
+            }
+            if base == allOptional {
+                XCTAssertEqual(offered, AppModule.email.isAvailable ? .everything : allOptional)
+            }
+
+            let compiledOut = base.resolved(emailAvailable: false, emailVisible: true)
+            XCTAssertEqual(compiledOut, base)
+        }
+        if AppModule.email.isAvailable {
+            XCTAssertEqual(allAvailable.resolved(emailAvailable: true, emailVisible: true), .everything)
         }
     }
 
@@ -70,7 +102,7 @@ final class AppModulesTests: XCTestCase {
         for module in AppModule.allCases {
             XCTAssertEqual(module.isAvailable, conditions.contains(module.compileCondition), "\(module)")
         }
-        XCTAssertEqual(AppModule.selectable, AppModule.allCases.filter { conditions.contains($0.compileCondition) })
+        XCTAssertEqual(AppModule.selectable, AppModule.allCases.filter { conditions.contains($0.compileCondition) && !$0.isAlwaysOn })
     }
 
     func testTheEmailModuleAndTheEmailCodeAgree() {

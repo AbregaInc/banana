@@ -60,7 +60,8 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["email", "notes"])), ["mail", "mailAlerts"])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only(["notes"])), [])
         XCTAssertEqual(BananaService.deviceCapabilities(modules: .only([])), [])
-        XCTAssertEqual(BananaService.deviceCapabilities(modules: ModuleChoice.everything.setting(.email, on: false)), [])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: ModuleChoice.everything.resolved(emailAvailable: true, emailVisible: false)), [])
+        XCTAssertEqual(BananaService.deviceCapabilities(modules: ModuleChoice.planOnly.resolved(emailAvailable: true, emailVisible: true)), ["mail", "mailAlerts"])
     }
 
     func testGoogleAccountsAreNamedByLowercasedEmail() throws {

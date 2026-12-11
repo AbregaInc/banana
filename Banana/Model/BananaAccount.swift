@@ -124,10 +124,11 @@ final class BananaAccount: ObservableObject {
                 .debounce(for: .seconds(3), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.runPass(reason: "calendars changed") }
             capabilityWatch = ModuleStore.shared.$choice.map { _ in () }
+                .merge(with: FeatureAccessStore.shared.$emailOffered.map { _ in () })
                 .merge(with: NotificationCenter.default.publisher(for: AppSettings.mailNotificationsDidChange).map { _ in () })
                 .map { _ in
                     BananaService.deviceCapabilities(
-                        modules: ModuleStore.shared.choice,
+                        modules: ModuleStore.shared.effectiveChoice,
                         mailAlerts: AppSettings.currentMailNotificationsEnabled
                     )
                 }
@@ -420,7 +421,7 @@ final class BananaAccount: ObservableObject {
                              pushEnv: pushEnvironment,
                              bundle: Bundle.main.bundleIdentifier ?? "com.boris.banana", providerProtocol: 1,
                              capabilities: BananaService.deviceCapabilities(
-                                modules: ModuleStore.shared.choice,
+                                modules: ModuleStore.shared.effectiveChoice,
                                 mailAlerts: AppSettings.currentMailNotificationsEnabled
                              ),
                              secret: deviceSecret)

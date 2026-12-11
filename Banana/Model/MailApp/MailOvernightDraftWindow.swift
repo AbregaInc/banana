@@ -29,4 +29,64 @@ struct MailOvernightScan: Codable {
         return saved
     }
 }
+
+struct MailOvernightDraftPreferences: Equatable, Sendable {
+    static let enabledKey = "mailOvernightDraftsEnabled"
+    static let disabledAccountsKey = "mailOvernightDraftDisabledAccounts"
+
+    var enabled: Bool
+    var disabledAccounts: Set<String>
+
+    init(enabled: Bool = true, disabledAccounts: Set<String> = []) {
+        self.enabled = enabled
+        self.disabledAccounts = Set(disabledAccounts.map(Self.normalize).filter { !$0.isEmpty })
+    }
+
+    static func read(from defaults: UserDefaults = .standard) -> Self {
+        let enabled = defaults.object(forKey: enabledKey) as? Bool ?? true
+        let disabled = defaults.stringArray(forKey: disabledAccountsKey) ?? []
+        return Self(enabled: enabled, disabledAccounts: Set(disabled))
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(enabled, forKey: Self.enabledKey)
+        defaults.set(disabledAccounts.sorted(), forKey: Self.disabledAccountsKey)
+    }
+
+    func isEnabled(for account: String) -> Bool {
+        let key = Self.normalize(account)
+        return enabled && !key.isEmpty && !disabledAccounts.contains(key)
+    }
+
+    mutating func setEnabled(_ on: Bool) {
+        enabled = on
+    }
+
+    mutating func setEnabled(_ on: Bool, account: String) {
+        let key = Self.normalize(account)
+        guard !key.isEmpty else { return }
+        if on {
+            disabledAccounts.remove(key)
+            if !enabled { enabled = true }
+        } else {
+            disabledAccounts.insert(key)
+        }
+    }
+
+    func enabledAccounts(from connected: [String]) -> [String] {
+        guard enabled else { return [] }
+        var seen = Set<String>()
+        var result: [String] = []
+        for raw in connected {
+            let key = Self.normalize(raw)
+            guard !key.isEmpty, !disabledAccounts.contains(key), seen.insert(key).inserted else { continue }
+            result.append(key)
+        }
+        return result.sorted()
+    }
+
+    private static func normalize(_ account: String) -> String {
+        account.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+}
 #endif

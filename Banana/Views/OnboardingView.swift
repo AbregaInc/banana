@@ -675,8 +675,7 @@ private struct ModuleChooser: View {
                 .accessibilityIdentifier("onboarding.module.\(row.module.rawValue)")
             }
             Button {
-                let email = choice.includes(.email)
-                choice = (everything ? ModuleChoice.planOnly : .everything).setting(.email, on: email)
+                choice = everything ? .planOnly : .everything
             } label: {
                 line(title: "Everything", symbol: "infinity",
                      colour: FirstRun.ink, glyph: FirstRun.page, on: everything)

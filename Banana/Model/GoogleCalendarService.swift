@@ -384,7 +384,7 @@ final class GoogleCalendarService: ObservableObject {
 
     func grantChanged(email: String) async {
         #if !BANANA_PUBLIC
-        guard ModuleStore.shared.choice.includes(.email), FeatureAccessStore.shared.allows("email"),
+        guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.allows("email"),
               BananaAccount.shared.account?.google.first(where: { $0.email.lowercased() == email.lowercased() })?.capabilities?.mailModify == true
         else { return }
         await MailSenderImages.shared.permissionsDidChange()
