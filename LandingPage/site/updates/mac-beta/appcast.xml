@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (218)</title>
-      <description>Anonymous local AI performance measurements.</description>
+      <title>Banana Beta 1.0.8 (219)</title>
+      <description>Unified Messages inbox with per-account gated WhatsApp, Mac-hosted encrypted relay, Archive naming, and Mail sync fixes.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-218/Banana.dmg" length="387833513" type="application/octet-stream" sparkle:version="218" sparkle:shortVersionString="1.0.8" sparkle:edSignature="XDvx2IqRb87DNzqwX8AEfGJIwuJC4lYqcNpoxM4s+xc1BWnB3l35UoNqGoJ1dAsuWnuavs1pXZxtR1U6Kpt8DQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-219/Banana.dmg" length="398317275" type="application/octet-stream" sparkle:version="219" sparkle:shortVersionString="1.0.8" sparkle:edSignature="uclgF+UFQk9lUaIQsfB4Ou8NjCrqNAk7Q3IBkg58mJRfed1dzpiMOuJ7m4fcHgnWAiFNJUwBW1uETC2gLD17CQ==" />
     </item>
   </channel>
 </rss>
