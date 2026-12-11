@@ -30,8 +30,6 @@ struct WatchRootView: View {
         Group {
             if recorder.isRecovering {
                 ProgressView("Recovering workout…")
-            } else if recorder.isFinishing {
-                ProgressView("Saving workout…")
             } else if Features.guidedPlans, recorder.isRecording, let plan = workoutPlans.activePlan {
                 WatchGuidedWorkoutView(plan: plan)
             } else if recorder.isRecording {

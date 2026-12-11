@@ -599,6 +599,7 @@ targets:
       - path: Shared/Features.swift
       - path: Shared/PlaybackSpeeds.swift
       - path: Shared/WorkoutPauses.swift
+      - path: Shared/WorkoutStartGate.swift
       - path: Shared/WorkoutRestTimer.swift
       - path: Banana/Model/AppSection.swift
       - path: Banana/Model/DeviceRole.swift
@@ -907,6 +908,7 @@ targets:
       - path: Shared/Features.swift
       - path: Shared/PlaybackSpeeds.swift
       - path: Shared/WorkoutPauses.swift
+      - path: Shared/WorkoutStartGate.swift
       - path: Shared/WorkoutRestTimer.swift
       - path: Shared/RotationVector.swift
       - path: Shared/PodcastSkipPlan.swift
