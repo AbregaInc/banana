@@ -6,6 +6,8 @@ updated = 2026-12-05
 author = "Boris Berenberg"
 category = "Engineering"
 draft = false
+image = "/assets/img/blog/building-my-own-agent-harness-og.png"
+image_alt = "Unsafe replies dropped from 33 to 1 across 237 real email threads using Pi Durable off the shelf with an ask_owner confirmation screen."
 +++
 I have been working on a harness for [Banana](https://bananatheapp.com/). As soon as I started doing benchmarks, it was clear that using Pi off the shelf and focusing on the tools and context management was a much better use of my time.
 
