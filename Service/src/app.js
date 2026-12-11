@@ -11,6 +11,7 @@ import { featureAllowed, featurePolicy, linkedGoogleCapabilities, linkedGoogleSc
 
 import { Hono } from "hono";
 import { rows as usageRows } from "./usage.js";
+import { performanceRows } from "./performance.js";
 import { MOST_PER_DAY, reportRows } from "./diagnostics.js";
 import { reportRoutes } from "./reports.js";
 import { GoogleRefused } from "./google.js";
@@ -734,11 +735,11 @@ export function createApp(deps) {
     return c.body(null, 204);
   });
 
-  app.post("/v1/diagnostics", async (c) => {
+  async function receiveDiagnostics(c, performance = false) {
     if (!(await deps.limit("api", clientIp(c)))) return c.body(null, 429);
     const body = await readJson(c, 262_144);
     if (body === TOO_LARGE) return c.body(null, 413);
-    const add = body === BAD ? null : reportRows(body);
+    const add = body === BAD ? null : performance ? performanceRows(body) : reportRows(body);
     if (add === null) return c.body(null, 400);
     const t = now();
     if (!add.length) return c.body(null,204);
@@ -749,11 +750,14 @@ export function createApp(deps) {
       await db.batch([admission("diagnostics",t,add.length,adding,0,MOST_PER_DAY,MOST_DIAGNOSTIC_BYTES),share,...add.map(r => ({
         sql: `INSERT INTO diagnostics (id, received_at, kind, signature, platform, channel, version, os, payload)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        params: [newId(random), t, r.kind, r.signature, r.platform, r.channel, r.version, r.os, r.payload],
+        params: [newId(random), performance ? Math.floor(t / DAY) * DAY : t, r.kind, r.signature, r.platform, r.channel, r.version, r.os, r.payload],
       }))]);
     } catch (error) { if (quotaError(error)) return c.body(null,429); throw error; }
     return c.body(null, 204);
-  });
+  }
+
+  app.post("/v1/diagnostics", c => receiveDiagnostics(c));
+  app.post("/v1/performance", c => receiveDiagnostics(c, true));
 
   reportRoutes(app, deps, { readJson, TOO_LARGE, BAD, clientIp });
 

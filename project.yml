@@ -844,6 +844,8 @@ targets:
       - path: Banana/Model/NutritionLabelParser.swift
       - path: Banana/Model/NutritionLabelReader.swift
       - path: Banana/Model/PackagePhoto.swift
+      - path: Banana/Model/PerformanceSummary.swift
+      - path: Banana/Model/PerformanceTelemetry.swift
       - path: Banana/Model/Telemetry.swift
       - path: Banana/Model/FeatureAccessPolicy.swift
       - path: Banana/Model/PermissionUpgrade.swift

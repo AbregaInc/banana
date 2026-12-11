@@ -136,6 +136,23 @@ final class AppleRuntimeHost {
     var modelHandler: ((String) async throws -> String)?
     var modelStatusHandler: (() -> [String: Any])?
     var eventHandler: ((String) -> Void)?
+    private var performanceTurn: PerformanceTelemetry.Interval?
+    private var performanceModelCalls = 0
+    private var performanceToolCalls = 0
+
+    private func performanceState(_ raw: String) {
+        guard let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let busy = state["busy"] as? Bool else { return }
+        if busy, performanceTurn == nil {
+            performanceModelCalls = 0
+            performanceToolCalls = 0
+            performanceTurn = PerformanceTelemetry.shared.begin("turn")
+        } else if !busy, let turn = performanceTurn {
+            PerformanceTelemetry.shared.finish(turn, outcome: state["error"] is String ? "failure" : "success",
+                counts: ["modelCalls": performanceModelCalls, "toolCalls": performanceToolCalls])
+            performanceTurn = nil
+        }
+    }
     private var toolRequests: [Int: Task<Void, Never>] = [:]
     private var commandReplies: [Int: (String, Bool) -> Void] = [:]
     private var commandID = 0
@@ -256,13 +273,21 @@ final class AppleRuntimeHost {
             guard let self, !self.ended else { return 0 }
             self.modelRequestID += 1
             let id = self.modelRequestID
+            self.performanceModelCalls += 1
             self.modelRequests[id] = Task { [weak self] in
+                let interval = PerformanceTelemetry.shared.begin("model")
+                var outcome = "failure"
+                var outputBytes: Int?
+                defer { PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.providerModel(request), outcome: Task.isCancelled ? "cancelled" : outcome,
+                    inputBytes: request.utf8.count, outputBytes: outputBytes) }
                 let result: String
                 do {
                     let generated: String
                     if let handler = self?.modelHandler { generated = try await handler(request) }
                     else { generated = try await AppleFoundationModel.generate(request) }
                     result = "{\"ok\":true,\"value\":" + generated + "}"
+                    outcome = "success"
+                    outputBytes = generated.utf8.count
                 }
                 catch {
                     let error: [String: Any] = ["ok": false, "error": ["code": "native-model", "message": Self.errorMessage(error)]]
@@ -280,13 +305,23 @@ final class AppleRuntimeHost {
             guard let self, !self.ended else { return 0 }
             self.modelRequestID += 1
             let id = self.modelRequestID
+            self.performanceToolCalls += 1
             self.toolRequests[id] = Task { [weak self] in
                 guard let self else { return }
+                let interval = PerformanceTelemetry.shared.begin("tool")
+                var outcome = "failure"
+                var outputBytes: Int?
+                defer { PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.tool(request),
+                    outcome: Task.isCancelled ? "cancelled" : outcome, inputBytes: request.utf8.count, outputBytes: outputBytes) }
                 let result: String
                 do {
                     try Task.checkCancellation()
                     guard let handler = self.toolHandler else { throw DatabaseFailure(code: 0, message: "Banana tools are unavailable") }
-                    result = "{\"ok\":true,\"value\":" + (try await handler(request)) + "}"
+                    let output = try await handler(request)
+                    result = "{\"ok\":true,\"value\":" + output + "}"
+                    let value = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any]
+                    outcome = value?["isError"] as? Bool == true ? "failure" : "success"
+                    outputBytes = output.utf8.count
                 } catch {
                     result = self.envelope { throw error }
                 }
@@ -310,7 +345,10 @@ final class AppleRuntimeHost {
                 "utcOffsetSeconds": zone.secondsFromGMT(for: now)]
             return String(decoding: try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]), as: UTF8.self)
         }
-        let agentEvent: @convention(block) (String) -> Void = { [weak self] event in self?.eventHandler?(event) }
+        let agentEvent: @convention(block) (String) -> Void = { [weak self] event in
+            self?.performanceState(event)
+            self?.eventHandler?(event)
+        }
         for (name, value) in ["nativeLog": log as Any, "nativeReportError": report, "nativeReportedErrors": errors,
                               "nativeMonotonicMilliseconds": monotonic, "nativeRandom": random,
                               "nativeDatabaseOpen": open, "nativeDatabaseQuery": query, "nativeDatabaseClose": close,
@@ -368,6 +406,8 @@ final class AppleRuntimeHost {
     }
 
     private func cancelNativeWork() {
+        PerformanceTelemetry.shared.finish(performanceTurn, outcome: "cancelled", counts: ["modelCalls": performanceModelCalls, "toolCalls": performanceToolCalls])
+        performanceTurn = nil
         for request in modelRequests.values { request.cancel() }
         modelRequests.removeAll()
         for request in toolRequests.values { request.cancel() }
