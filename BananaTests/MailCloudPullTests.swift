@@ -29,6 +29,8 @@ final class MailCloudPullTests: XCTestCase {
         func append(_ more: [Entry]) { entries += more }
         var asked: [[String]] = []
         var askedAccounts: [String] = []
+        var nextAnswer: [MailCloudContent]?
+        func answerOnce(_ values: [MailCloudContent]) { nextAnswer = values }
         var attempts = 0
         var failure: Error?
         var failuresLeft = Int.max
@@ -54,6 +56,7 @@ final class MailCloudPullTests: XCTestCase {
             attempts += 1
             if let failure, failuresLeft > 0 { failuresLeft -= 1; throw failure }
             asked.append(ids); askedAccounts.append(account)
+            if let nextAnswer { self.nextAnswer = nil; return nextAnswer }
             return ids.map { id in
                 if goneIDs.contains(id) { return .gone(id) }
                 return held[id].map { MailCloudContent.message($0, text: texts[id]) } ?? .missing(id)
@@ -279,6 +282,71 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertFalse(cloudNow, "ten minutes on the per-message path")
         let visible = try await pull.onScreen([conversation("a")])
         XCTAssertEqual(visible, [MailCloudPull.Fallback(id: id("a"), urgent: false)])
+    }
+
+    func testEmptyAndDeferredPagesKeepOpenedWorkWithoutSpinning() async throws {
+        let cloud = Cloud(), clock = Clock()
+        await cloud.set([entry("a", date: 1000)])
+        await cloud.hold([Self.full("a", date: 1000)])
+        let (_, pull) = try await setup(cloud, clock: clock)
+        _ = try await pull.open(conversation("a"))
+        let responses: [[MailCloudContent]] = [[], [.later("a")], [.gone("other")]]
+        for answer in responses {
+            await cloud.answerOnce(answer)
+            let first = try await pull.step(fill: true)
+            XCTAssertEqual(first.tier, .opened)
+            XCTAssertTrue(first.fallback.isEmpty)
+            let retry = await pull.nextRetry()
+            XCTAssertEqual(retry, clock.now + MailCloudPull.transientRetryMS)
+            let queued = await pull.pending.opened
+            XCTAssertEqual(queued, [id("a")])
+            for _ in 0..<6 {
+                let idle = try await pull.step(fill: true)
+                XCTAssertFalse(idle.worked)
+            }
+            clock.now += MailCloudPull.transientRetryMS
+        }
+        let success = try await pull.step(fill: true)
+        XCTAssertEqual(success.stored, [id("a")])
+        let attempts = await cloud.attempts
+        XCTAssertEqual(attempts, 4)
+    }
+
+    func testPartialPageContinuesImmediatelyWithOnlyDeferredMessages() async throws {
+        let cloud = Cloud()
+        await cloud.set([entry("a", date: 2000), entry("b", date: 1000)])
+        await cloud.answerOnce([.message(Self.full("a", date: 2000)), .later("b")])
+        await cloud.hold([Self.full("b", date: 1000)])
+        let (_, pull) = try await setup(cloud)
+        let first = try await pull.step(fill: true)
+        let second = try await pull.step(fill: true)
+        XCTAssertEqual(first.stored, [id("a")])
+        XCTAssertEqual(second.stored, [id("b")])
+        let asked = await cloud.asked
+        XCTAssertEqual(asked, [["a", "b"], ["b"]])
+    }
+
+    func testArrivalRetryRespectsBothTheProviderAndMinimumWait() async throws {
+        let cloud = Cloud(), clock = Clock()
+        await cloud.set([entry("a", date: clock.now)])
+        await cloud.hold([Self.full("a", date: clock.now)])
+        let (_, pull) = try await setup(cloud, clock: clock)
+        for seconds in [0.0, 30.0] {
+            await cloud.fail(GmailError.limited(.user, retryAfter: seconds), times: 1)
+            let limited = try await pull.step(fill: true)
+            XCTAssertEqual(limited.tier, .arrivals)
+            let delay = max(MailCloudPull.transientRetryMS, Int64(seconds * 1_000))
+            let retry = await pull.nextRetry()
+            XCTAssertEqual(retry, clock.now + delay)
+            clock.now += delay - 1
+            let waiting = try await pull.step(fill: true)
+            XCTAssertFalse(waiting.worked)
+            clock.now += 1
+        }
+        let success = try await pull.step(fill: true)
+        XCTAssertEqual(success.stored, [id("a")])
+        let attempts = await cloud.attempts
+        XCTAssertEqual(attempts, 3)
     }
 
     func testARateLimitBacksOffUntilItsRetryTime() async throws {

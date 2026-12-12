@@ -30,8 +30,9 @@ path.write_text(source + Path("tools/mac-messages-layout-tests/Gallery.swift").r
 PYTHON
 cat Banana/Views/Mail/MacMessagesLayout.swift Banana/Views/Mail/MacWhatsAppAttachment.swift tools/mac-messages-layout-tests/GalleryStates.swift >"$stage/States.swift"
 tools/agents/xcode-lock.sh -l build -- swiftc -parse-as-library -D BANANA_FEATURE_WHATSAPP -D BANANA_UNRELEASED \
-  Banana/Model/MailUI/Pure/MailArrangement.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppModule.swift \
+  Banana/Model/MailUI/Pure/MailArrangement.swift Banana/Model/MailUI/Pure/MessagesRouting.swift Banana/Views/Mail/WhatsAppPendingFooter.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppModule.swift \
   Packages/MessagingSpike/Sources/LocalMessageDraft/LocalMessageDraft.swift Banana/Model/ContactEntity.swift Banana/Views/EntityCard.swift Banana/Model/LinkPolicy.swift \
+  Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppDesktopLauncher.swift \
   Banana/Views/Mail/MacWhatsAppText.swift Banana/Views/Mail/MacWhatsAppSticker.swift "$stage/States.swift" \
   "$stage/Gallery.swift" -o "$stage/render"
 magick -size 320x220 gradient:skyblue-darkgreen "$stage/first.jpg"

@@ -1,9 +1,14 @@
-#if os(macOS)
 import Foundation
 import UserNotifications
 
-final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = MacNotificationDelegate()
+final class AppNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = AppNotificationDelegate()
+
+    @MainActor static func register() {
+        let center = UNUserNotificationCenter.current()
+        center.delegate = shared
+        center.setNotificationCategories(NotificationRoute.categories())
+    }
 
     static func route(_ notification: UNNotification) -> NotificationRoute {
         let request = notification.request
@@ -15,7 +20,7 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let route = Self.route(notification)
         #if !BANANA_PUBLIC
-        if route == .mail {
+        if route == .mail || route == .mailSummary {
             Task { @MainActor in
                 completionHandler(MailPushes.shouldPresentInFront(notification) ? [.banner, .list, .sound] : [])
             }
@@ -34,16 +39,25 @@ final class MacNotificationDelegate: NSObject, UNUserNotificationCenterDelegate 
             case .markDoseTaken, .openTakenList:
                 #if BANANA_MODULE_FOOD
                 await DoseReminders.handle(response)
+                #else
+                break
                 #endif
             case .openBooking: BookingPushes.opened(response.notification)
             case .openMail, .markMailDone, .markMailRead, .dismissMail:
                 #if !BANANA_PUBLIC
-                await MailPushes.handle(response)
+                await MailPushes.handle(action, for: response.notification)
+                #else
+                break
                 #endif
-            case .mealPhoto, .nothing: break
+            case .mealPhoto:
+                #if os(iOS) && BANANA_MODULE_FOOD
+                MealPhotoNotifications.handle(response)
+                #else
+                break
+                #endif
+            case .nothing: break
             }
             completionHandler()
         }
     }
 }
-#endif

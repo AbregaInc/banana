@@ -66,6 +66,58 @@ final class PodcastCatalogTests: XCTestCase {
         }
     }
 
+    func testDownloadedEpisodesUseIndexedFeedOrderWithDuplicateAndMissingIDs() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+        var memory = fixture(20)
+        var duplicate = memory.episodes[4]
+        duplicate.title = "Revised title"
+        memory.episodes.append(duplicate)
+        let disk = try catalog.stage(memory)
+        let ids: Set<String> = ["e4", "e12", "missing"]
+        let expected = memory.episodes.filter { ids.contains($0.id) }
+        for var podcast in [memory, disk] {
+            for direction in PlayDirection.allCases {
+                podcast.direction = direction
+                XCTAssertEqual(try podcast.episodes(matching: ids), expected)
+                XCTAssertEqual(try podcast.episodeIDs(matching: ids), ["e4", "e12", "e4"])
+                XCTAssertEqual(try podcast.episodeIDs(matching: []), [])
+                XCTAssertEqual(try podcast.episodes(matching: ["missing"]), [])
+            }
+        }
+        let snapshot = try XCTUnwrap(disk.episodeSnapshot)
+        let queue = try DatabaseQueue(path: url.path)
+        try queue.read { db in
+            for sql in [PodcastCatalog.matchingIDs, PodcastCatalog.matchingPayloads] {
+                let plan = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql,
+                                            arguments: [#"["e4","e12"]"#, snapshot.id])
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+                XCTAssertTrue(plan.contains("SEARCH e USING INDEX episodeIdentity (snapshot=? AND id=?)"), plan)
+            }
+        }
+    }
+
+    func testSparseDownloadReconciliationAvoidsWholeArchiveDecoding() throws {
+        let (url, _) = try paths()
+        defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+        let catalog = try PodcastCatalog.open(at: url)
+        let disk = try catalog.stage(fixture(10_000))
+        let downloaded: Set<String> = ["e0", "e101", "e9999", "another-show"]
+        let start = ProcessInfo.processInfo.systemUptime
+        let previous = try XCTUnwrap(disk.episodeSnapshot).all()
+        let expected = previous.filter { downloaded.contains($0.id) }
+        let matching = ProcessInfo.processInfo.systemUptime
+        let current = try disk.episodes(matching: downloaded)
+        let idsOnly = ProcessInfo.processInfo.systemUptime
+        let ids = try disk.episodeIDs(matching: downloaded)
+        let end = ProcessInfo.processInfo.systemUptime
+        XCTAssertEqual(previous.count, 10_000)
+        XCTAssertEqual(current, expected)
+        XCTAssertEqual(ids, ["e0", "e101", "e9999"])
+        print("Podcast downloads (ms) all \((matching - start) * 1000), matching \((idsOnly - matching) * 1000), ids \((end - idsOnly) * 1000)")
+    }
+
     func testPlaybackAndDownloadsMatchMemoryAcrossListenedPrefixesAndResumes() throws {
         let (url, _) = try paths()
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }

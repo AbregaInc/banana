@@ -119,8 +119,11 @@ final class BananaAccount: ObservableObject {
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
         if !started {
             started = true
-            watching = GoogleCalendarService.shared.$calendars.map { _ in () }
-                .merge(with: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs).removeDuplicates().map { _ in () })
+            let google = GoogleCalendarService.shared
+            watching = BananaService.calendarWatchChanges(
+                calendars: google.$calendars, accounts: google.$accounts,
+                unreadable: google.$accountsWithUnreadableCalendars,
+                excluded: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs))
                 .debounce(for: .seconds(3), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.runPass(reason: "calendars changed") }
             capabilityWatch = ModuleStore.shared.$choice.map { _ in () }

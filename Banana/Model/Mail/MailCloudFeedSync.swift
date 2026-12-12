@@ -66,15 +66,24 @@ actor MailCloudFeedSync {
 
     private func apply(_ page: MailCloudFeedPage, account: String, expected: MailCloudFeedIndex.State,
                        nowMS: Int64) async throws -> MailCloudFeedIndex.State {
-        var state = expected
-        let slices = stride(from: 0, to: max(page.entries.count, 1), by: Self.sliceSize).map {
-            Array(page.entries[min($0, page.entries.count)..<min($0 + Self.sliceSize, page.entries.count)])
-        }
-        for (index, slice) in slices.enumerated() {
+        if page.entries.isEmpty, !page.more, !page.cursor.isEmpty, page.cursor == expected.cursor, page.epoch == expected.epoch {
             try Task.checkCancellation()
+            let recent = try await stores.index.read { db in
+                guard try MailCloudFeedIndex.state(account: account, in: db) == expected else {
+                    throw MailCloudFeedIndex.Failure.changedCursor
+                }
+                let position = try MailSyncCheckpoint.position(account: account, in: db)
+                return MailSyncCheckpoint.isRecent(position.synced, nowMS: nowMS)
+            }
+            if recent { return expected }
+        }
+        var state = expected
+        for start in stride(from: 0, to: max(page.entries.count, 1), by: Self.sliceSize) {
+            try Task.checkCancellation()
+            let end = min(start + Self.sliceSize, page.entries.count)
             var part = page
-            part.entries = slice
-            let last = index == slices.count - 1, current = state
+            part.entries = Array(page.entries[start..<end])
+            let last = end == page.entries.count, current = state
             let applied = try await writer.transactValue { db in
                 let value = try MailCloudFeedIndex.apply(part, account: account, expected: current, nowMS: nowMS,
                                                          finishesPage: last, in: db)

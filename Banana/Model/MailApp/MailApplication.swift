@@ -71,23 +71,21 @@ import Combine
                         FeatureAccessStore.shared.allows("email")
                     })
                 try await source.prepareActions(intent: intent)
-                if let scope = FeatureAccessStore.shared.mailContext {
-                    try await source.prepareDrafts(intent: intent, scope: scope, api: api,
-                        contextAllowed: { await MainActor.run { FeatureAccessStore.shared.mailContext == scope } },
-                        compose: { try GmailDraftComposition(snapshot: $0) })
-                }
                 source.reportReadFailure = { PlaybackDiagnostics.shared.log("mail read", $0) }
                 accessObservation = BananaAccount.shared.$account.map { $0?.google }.removeDuplicates().dropFirst().map { _ in () }
-                    .merge(with: FeatureAccessStore.shared.$emailAvailable.removeDuplicates().dropFirst().map { _ in () })
+                    .merge(with: FeatureAccessStore.shared.$publishedMailContext.removeDuplicates().dropFirst().map { _ in () })
                     .sink { [weak self, weak source] _ in
                         guard let self, self.accessRefresh == nil else { return }
                         self.accessRefresh = Task { @MainActor [weak self, weak source] in
                             self?.accessRefresh = nil
-                            guard let source else { return }
+                            guard let self, let source else { return }
+                            do { try await self.reconcileDrafts(source, intent: intent, api: api) }
+                            catch { source.status.value.store = .cannotSave(.unavailable) }
                             source.accessChanged()
-                            self?.syncVoiceRetention(for: source)
+                            self.syncVoiceRetention(for: source)
                         }
                     }
+                try await reconcileDrafts(source, intent: intent, api: api)
                 syncVoiceRetention(for: source)
                 installSession(MailSession.installLive(source))
                 Task.detached(priority: .utility) { stores.checkpointOversizedLogs() }
@@ -107,6 +105,20 @@ import Combine
         return session
     }
 
+    private func reconcileDrafts(_ source: MailLiveSource, intent: MailIntentStore, api: any GmailDraftAPI) async throws {
+        let scope = FeatureAccessStore.shared.mailContext
+        if source.draftContext != scope, let session {
+            session.closeComposer()
+            session.keptNewDraft = nil
+            session.pendingSend = nil
+            session.pendingDeliveryReceipts.removeAll()
+            session.pendingDeliveryRetries.removeAll()
+        }
+        try await source.prepareDrafts(intent: intent, scope: scope, api: api,
+            contextAllowed: { await MainActor.run { FeatureAccessStore.shared.mailContext == scope } },
+            compose: { try GmailDraftComposition(snapshot: $0) })
+    }
+
     private func installSession(_ created: MailSession) {
         created.onConversationNotificationClear = { account, thread, message in
             MailPushes.cleared(
@@ -118,13 +130,7 @@ import Combine
             guard let self, let created else { return }
             self.loadConversation(in: created, id: id, hintMessageID: hintMessageID, reader: reader)
         }
-        if created.source is MailLiveSource {
-            created.onVoiceFeedback = { event in
-                Task.detached(priority: .utility) {
-                    try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
-                }
-            }
-        }
+        created.onVoiceFeedback = MailVoiceFeedbackStore.writer(for: created.source)
         if let pending = pendingPushOpen {
             pendingPushOpen = nil
             created.openFromPush(pending.conversation, hintMessageID: pending.messageID)

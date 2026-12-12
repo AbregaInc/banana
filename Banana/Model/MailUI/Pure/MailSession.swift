@@ -288,6 +288,25 @@ final class MailSession {
                 activeToastReceipt = nil
                 dismissToast()
             }
+        case .batchFailure(let receipt, let failedMail, let remaining):
+            if var original = pendingUndos.removeValue(forKey: receipt) {
+                original.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
+                undoStack.restoreFailedUndo(original)
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                return
+            }
+            guard var failed = undoStack.remove(receipt: receipt) else {
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                return
+            }
+            if remaining > 0 {
+                var kept = failed
+                kept.rowsBefore.removeAll { $0.id.isWhatsApp != failedMail }
+                undoStack.restoreFailedUndo(kept)
+                undoStack.setCount(remaining, for: receipt)
+            }
+            failed.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
+            revert(failed, because: .notSaved(.unavailable))
         case .notSaved(let receipt, let problem):
             let failedDrafts = pendingDeliveryReceipts.filter { $0.value == receipt }.map(\.key)
             for draft in failedDrafts { pendingDeliveryRetries.removeValue(forKey: draft) }
@@ -309,6 +328,22 @@ final class MailSession {
             revert(entry, because: .refused(failure))
         case .draftNotSaved(_, let problem):
             showToast(MailToastText.notSaved(on: deviceName, problem: problem))
+        case .draftRejected(let draft):
+            let receipt = pendingDeliveryReceipts.removeValue(forKey: draft)
+            if let receipt { undoStack.remove(receipt: receipt) }
+            pendingDeliveryRetries.removeValue(forKey: draft)
+            activeToastReceipt = nil
+            let context = source.liveMailSource?.draftContext
+            let text = receipt == nil ? "Gmail couldn’t save the draft" : "Couldn’t send. Draft kept"
+            present(MailToast(text: text, action: .editDraft)) { [weak self] in
+                guard let self, self.source.liveMailSource?.draftContext == context else { return }
+                if let composer = self.composer, composer.draftID == draft {
+                    composer.askForFocus()
+                    return
+                }
+                self.closeComposer()
+                self.begin(.continuing(draft))
+            }
         case .draftSaved(let id, let editedAt, let state):
             composer?.updateSyncState(state, for: id, editedAt: editedAt)
         case .draftRefreshed(let draft):
@@ -590,7 +625,7 @@ final class MailSession {
         switch undoStack.beginUndo(now: clock()) {
         case .nothingToUndo:
             break
-        case .reverse(let entry):
+        case .reverse(var entry):
             if case .schedule(let draft, let at) = entry.kind {
                 restoreSchedule(draft, at: at)
                 return
@@ -598,6 +633,7 @@ final class MailSession {
             switchTo(entry.scope)
             registeringUndo = true
             let answer = source.undo(entry.receipt)
+            if answer.restoresMailOnly { entry.rowsBefore.removeAll { $0.id.isWhatsApp } }
             if answer.sequence != 0, answer.count != 0 {
                 pendingUndos[answer] = entry
                 if pendingUndos.count > MailUndoStack.depth,

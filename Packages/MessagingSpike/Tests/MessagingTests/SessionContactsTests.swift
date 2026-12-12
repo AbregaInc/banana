@@ -8,6 +8,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: database) }
     let ids: Set<String> = ["101@s.whatsapp.net", "202@lid", "303@lid"]
     let owner = "100@s.whatsapp.net"
+    #expect(WhatsAppSessionContacts.available(database: database, owner: owner, identities: ids) == nil)
     #expect(WhatsAppSessionContacts.read(database: database, owner: owner, identities: ids).isEmpty)
     #expect(!FileManager.default.fileExists(atPath: database.path))
     var db: OpaquePointer?
@@ -23,6 +24,7 @@ import Testing
         ('999:1@s.whatsapp.net','303@lid','Other account','','','');
     """
     try #require(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK)
+    #expect(WhatsAppSessionContacts.available(database: database, owner: owner, identities: ["303@lid"]) == [:])
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }
     let explain = "EXPLAIN QUERY PLAN " + WhatsAppSessionContacts.query(count: ids.count)

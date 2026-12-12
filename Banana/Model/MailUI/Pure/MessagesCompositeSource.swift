@@ -27,6 +27,9 @@ protocol MessagesChatFeed: AnyObject {
     var isLinked: Bool { get }
     var ownerAccount: String? { get }
     var supportsUnarchive: Bool { get }
+    var hasMoreChats: Bool { get }
+    var hasMoreUnreadChats: Bool { get }
+    func requestMoreChats(limit: Int, unreadOnly: Bool)
     var chatSummaries: [MessagesChatSummary] { get }
     var unreadChatSummaries: [MessagesChatSummary]? { get }
     var draftChatSummaries: [MessagesChatSummary] { get }
@@ -34,6 +37,39 @@ protocol MessagesChatFeed: AnyObject {
     func setArchived(_ archived: Bool, chatJID: String) async throws
     func setRead(_ isRead: Bool, chatJID: String) async throws
     func searchChats(query: String, limit: Int) async -> [MessagesChatSummary]
+}
+
+extension MessagesChatFeed {
+    var hasMoreChats: Bool { false }
+    var hasMoreUnreadChats: Bool { false }
+    func requestMoreChats(limit: Int, unreadOnly: Bool) {}
+}
+
+struct MessagesAccountSelection: Equatable {
+    let scope: MessagesAccountScope
+    let account: String?
+
+    init(_ scope: MessagesAccountScope, account: String? = nil) {
+        self.scope = scope
+        self.account = scope == .email ? account : nil
+    }
+
+    var mailboxes: [MailMailbox] {
+        scope == .whatsApp ? [.inbox, .snoozed, .drafts] : [.inbox, .starred, .snoozed, .sent, .drafts]
+    }
+
+    var symbol: String {
+        switch scope {
+        case .all: "tray.2"
+        case .email: account == nil ? "envelope" : "person.crop.circle"
+        case .whatsApp: "bubble.left.and.bubble.right"
+        }
+    }
+
+    func destination(from current: MailScope) -> MailScope {
+        let mailbox = current.mailbox.flatMap { mailboxes.contains($0) ? $0 : nil } ?? .inbox
+        return MailScope(place: .mailbox(mailbox), filters: mailbox == .inbox ? current.filters : [])
+    }
 }
 
 @MainActor
@@ -57,19 +93,20 @@ final class MessagesInboxController: ObservableObject {
         }
     }
 
-    @Published var accountScope: MessagesAccountScope = .all {
+    @Published var selection = MessagesAccountSelection(.all) {
         didSet {
-            guard accountScope != oldValue else { return }
-            if accountScope != .email { emailAccount = nil }
-            changeSubject.send()
+            if selection != oldValue { changeSubject.send() }
         }
     }
 
-    @Published var emailAccount: String? = nil {
-        didSet {
-            guard emailAccount != oldValue else { return }
-            changeSubject.send()
-        }
+    var accountScope: MessagesAccountScope {
+        get { selection.scope }
+        set { selection = MessagesAccountSelection(newValue, account: emailAccount) }
+    }
+
+    var emailAccount: String? {
+        get { selection.account }
+        set { selection = MessagesAccountSelection(.email, account: newValue) }
     }
 
     @Published var inboxFilter: MessagesInboxFilter {
@@ -163,10 +200,6 @@ final class MessagesInboxController: ObservableObject {
         inboxFilter = next
     }
 
-    func toggleFilter(scopeHasUnread: Bool) {
-        setFilterEnabled(!inboxFilter.isActive(for: accountScope, scopeHasUnread: scopeHasUnread))
-    }
-
     func setFilterUnreadMail(_ unreadOnly: Bool) {
         var next = inboxFilter
         next.unreadMail = unreadOnly
@@ -191,13 +224,7 @@ final class MessagesInboxController: ObservableObject {
 
     func unsnooze(_ id: MailConversationID) {
         var next = routing
-        let key = id.messagesConversationKey
-        var dates = next.snoozed ?? [:]
-        dates.removeValue(forKey: key)
-        var rebuilt = MessagesInboxRouting()
-        for secondaryKey in next.secondary { rebuilt.move(secondaryKey, to: .secondary) }
-        for (snoozedKey, until) in dates { rebuilt.snooze(snoozedKey, until: until) }
-        next = rebuilt
+        next.unsnooze(id.messagesConversationKey)
         routing = next
     }
 
@@ -233,6 +260,25 @@ final class MessagesCompositeSource: MailSource {
         var upstreamScope: MailScope
         var limit: Int
         var lastEmail: MailListSnapshot?
+        var hasExtraPages = false
+        var continuation: MailObservation?
+        var revision = 0
+        var search: Search?
+        var searchTask: Task<Void, Never>?
+        var hits: [MessagesChatSummary] = []
+
+        func resetPages() {
+            revision += 1
+            continuation?.cancel()
+            continuation = nil
+        }
+
+        func cancel() {
+            resetPages()
+            upstream?.cancel()
+            searchTask?.cancel()
+        }
+
         var needsStructureMerge = false
         let deliver: @MainActor (MailListSnapshot) -> Void
         var upstream: MailObservation?
@@ -263,17 +309,27 @@ final class MessagesCompositeSource: MailSource {
     private var highestSettledSeq: UInt64 = 0
     private var emailToComposite: [UInt64: UInt64] = [:]
     private var compositeToEmail: [UInt64: MailReceipt] = [:]
-    private var batchEmailLinks: [UInt64: UInt64] = [:]
+    private struct Batch {
+        var emailCount: Int
+        var chatCount: Int
+        var count: Int { emailCount + chatCount }
+    }
+
+    private var batches: [UInt64: Batch] = [:]
+    private var bufferedEvents: [MailEvent]?
     private var pendingEmailSeqs: [UInt64: UInt64] = [:]
     private var localUndo: [UInt64: [UndoRecord]] = [:]
-    private var localOnlyReceipts: Set<UInt64> = []
 
     private var localArchived: Set<String> = []
     private var localUnarchived: Set<String> = []
     private var localUnread: [String: Bool] = [:]
-    private var cachedSearchQuery: String?
-    private var cachedSearchChats: [MessagesChatSummary] = []
-    private var searchTask: Task<Void, Never>?
+    private struct Search: Equatable {
+        let owner: String?
+        let query: String
+        let limit: Int
+    }
+
+    private var currentOwner: String?
 
     init(email: MailSource,
          controller: MessagesInboxController,
@@ -284,6 +340,7 @@ final class MessagesCompositeSource: MailSource {
         self.email = email
         self.controller = controller
         self.whatsApp = whatsApp
+        self.currentOwner = whatsApp?.ownerAccount
         self.whatsAppEnabled = whatsAppEnabled
         self.sortKeyScale = sortKeyScale
         self.clock = now
@@ -294,9 +351,17 @@ final class MessagesCompositeSource: MailSource {
         controller.changes.sink { [weak self] in
             self?.republishAll(forcesStructureMerge: true)
         }.store(in: &cancellables)
-        whatsApp?.chatsChanged.sink { [weak self] in
-            self?.reconcileLocalOverrides()
-            self?.republishAll(forcesStructureMerge: false)
+        whatsApp?.chatsChanged.sink { [weak self, weak whatsApp] in
+            guard let self else { return }
+            if currentOwner != whatsApp?.ownerAccount {
+                currentOwner = whatsApp?.ownerAccount
+                localUndo.removeAll()
+                localArchived.removeAll()
+                localUnarchived.removeAll()
+                localUnread.removeAll()
+            }
+            reconcileLocalOverrides()
+            republishAll(forcesStructureMerge: false)
         }.store(in: &cancellables)
     }
 
@@ -343,22 +408,22 @@ final class MessagesCompositeSource: MailSource {
     }
 
     func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
+        if scope.localSearchOnly == true { return email.cachedFirstPage(scope) }
         guard let base = email.cachedFirstPage(emailScope(for: scope)) else { return nil }
-        return mergedSnapshot(base, requestedScope: scope, limit: base.rows.count)
+        return mergedSnapshot(base, requestedScope: scope, limit: MailTuning.firstPageRows)
     }
 
     func observeList(_ scope: MailScope, limit: Int,
                      _ onChange: @escaping @MainActor (MailListSnapshot) -> Void) -> MailObservation {
+        if scope.localSearchOnly == true { return email.observeList(scope, limit: limit, onChange) }
         let token = UUID()
         let entry = ListSubscription(scope: scope, upstreamScope: emailScope(for: scope), limit: limit, deliver: onChange)
         listSubscriptions[token] = entry
-        if case .search(let query) = scope.place {
-            triggerWhatsAppSearch(query: query, limit: limit)
-        }
+        updateSearch(for: entry)
         subscribeUpstream(for: entry)
         return MailObservation { [weak self] in
             guard let self else { return }
-            self.listSubscriptions.removeValue(forKey: token)?.upstream?.cancel()
+            self.listSubscriptions.removeValue(forKey: token)?.cancel()
         }
     }
 
@@ -419,62 +484,56 @@ final class MessagesCompositeSource: MailSource {
     @discardableResult
     func apply(_ change: MailChange, to target: MailTarget) -> MailReceipt {
         let split = splitTargets(target)
-        if !split.whatsApp.isEmpty && split.email == nil {
-            return applyWhatsAppOnly(change, ids: split.whatsApp)
+        guard let emailTarget = split.email else {
+            guard !split.whatsApp.isEmpty else { return MailReceipt(sequence: 0, count: 0) }
+            return applyWhatsAppOnly(change, ids: split.whatsApp, sequence: allocateSequence())
         }
-        if split.whatsApp.isEmpty, let emailTarget = split.email {
-            let raw = email.apply(change, to: emailTarget)
-            return mapOutgoingEmailReceipt(raw)
-        }
-        var totalCount = 0
-        var lastSeq: UInt64 = 0
-        if let emailTarget = split.email {
-            let emailReceipt = mapOutgoingEmailReceipt(email.apply(change, to: emailTarget))
-            lastSeq = emailReceipt.sequence
-            totalCount += emailReceipt.count ?? 0
-        }
-        if !split.whatsApp.isEmpty {
-            let waReceipt = applyWhatsAppOnly(change, ids: split.whatsApp)
-            if lastSeq > 0, waReceipt.sequence > 0 {
-                batchEmailLinks[waReceipt.sequence] = lastSeq
-            }
-            lastSeq = waReceipt.sequence
-            totalCount += waReceipt.count ?? 0
-        }
-        return MailReceipt(sequence: lastSeq, count: totalCount == 0 ? nil : totalCount)
+        bufferedEvents = []
+        defer { flushEmailEvents() }
+        let mail = mapOutgoingEmailReceipt(email.apply(change, to: emailTarget))
+        guard !split.whatsApp.isEmpty else { return mail }
+        let sequence = mail.sequence == 0 ? allocateSequence() : mail.sequence
+        let batch = Batch(emailCount: mail.count ?? 0, chatCount: split.whatsApp.count)
+        batches[sequence] = batch
+        _ = applyWhatsAppOnly(change, ids: split.whatsApp, sequence: sequence)
+        return MailReceipt(sequence: sequence, count: batch.count)
     }
 
     @discardableResult
     func undo(_ receipt: MailReceipt) -> MailReceipt {
-        var lastUndo = MailReceipt(sequence: 0, count: 0)
-        if let linkedEmailSeq = batchEmailLinks.removeValue(forKey: receipt.sequence),
-           let targetReceipt = compositeToEmail.removeValue(forKey: linkedEmailSeq) {
-            lastUndo = mapOutgoingEmailReceipt(email.undo(targetReceipt))
+        let seq = receipt.sequence
+        let batch = batches[seq]
+        var answer = MailReceipt(sequence: 0, count: 0)
+        bufferedEvents = []
+        defer { flushEmailEvents() }
+        if let raw = compositeToEmail[seq], batch?.emailCount != 0 {
+            answer = mapOutgoingEmailReceipt(email.undo(raw))
         }
-        let isLocal = localOnlyReceipts.remove(receipt.sequence) != nil
-        if let records = localUndo.removeValue(forKey: receipt.sequence) {
-            let waUndo = undoWhatsApp(records)
-            if waUndo.sequence > 0 { lastUndo = waUndo }
-            return lastUndo
+        guard let records = localUndo.removeValue(forKey: seq), !records.isEmpty else {
+            answer.restoresMailOnly = batch != nil
+            return answer
         }
-        if isLocal {
-            return lastUndo
+        let sequence = answer.sequence == 0 ? allocateSequence() : answer.sequence
+        if answer.sequence != 0 {
+            batches[sequence] = Batch(emailCount: answer.count ?? 0, chatCount: records.count)
         }
-        if let targetReceipt = compositeToEmail.removeValue(forKey: receipt.sequence) {
-            return mapOutgoingEmailReceipt(email.undo(targetReceipt))
-        }
-        let raw = email.undo(receipt)
-        return mapOutgoingEmailReceipt(raw)
+        let local = undoWhatsApp(records, sequence: sequence)
+        guard local.sequence != 0 else { return answer }
+        return MailReceipt(sequence: sequence, count: (answer.count ?? 0) + records.count)
+    }
+
+    private func flushEmailEvents() {
+        let events = bufferedEvents ?? []
+        bufferedEvents = nil
+        for event in events { forwardEmailEvent(event) }
     }
 
     func retry(_ receipt: MailReceipt) {
-        let targetReceipt = compositeToEmail[receipt.sequence] ?? receipt
-        email.retry(targetReceipt)
+        if let raw = compositeToEmail[receipt.sequence] { email.retry(raw) }
     }
 
     func discard(_ receipt: MailReceipt) {
-        let targetReceipt = compositeToEmail.removeValue(forKey: receipt.sequence) ?? receipt
-        email.discard(targetReceipt)
+        if let raw = compositeToEmail[receipt.sequence] { email.discard(raw) }
     }
 
     func newDraft(_ kind: MailDraftKind) async -> MailDraft { await email.newDraft(kind) }
@@ -519,7 +578,7 @@ final class MessagesCompositeSource: MailSource {
     }
     func onScreen(_ ids: [MailConversationID]) {
         let filtered = ids.filter { !$0.isWhatsApp }
-        if !filtered.isEmpty { email.onScreen(filtered) }
+        email.onScreen(filtered)
     }
     func fetchBody(_ id: MailMessageID) {
         guard !id.account.hasPrefix(MailConversationID.whatsAppAccountPrefix) else { return }
@@ -553,6 +612,16 @@ final class MessagesCompositeSource: MailSource {
     private func allocateSequence() -> UInt64 {
         let current = nextSeq
         nextSeq += 1
+        let retention = UInt64(MailUndoStack.depth * 2)
+        if current > retention {
+            let expired = current - retention
+            batches[expired] = nil
+            localUndo[expired] = nil
+            if let raw = compositeToEmail.removeValue(forKey: expired) {
+                emailToComposite[raw.sequence] = nil
+                pendingEmailSeqs[raw.sequence] = nil
+            }
+        }
         return current
     }
 
@@ -569,10 +638,14 @@ final class MessagesCompositeSource: MailSource {
         if let mapped = emailToComposite[raw.sequence] {
             return MailReceipt(sequence: mapped, count: raw.count)
         }
-        return raw
+        return mapOutgoingEmailReceipt(raw)
     }
 
     private func forwardEmailEvent(_ event: MailEvent) {
+        if bufferedEvents != nil {
+            bufferedEvents?.append(event)
+            return
+        }
         let translated: MailEvent
         switch event {
         case .applied(let receipt, let count):
@@ -595,11 +668,27 @@ final class MessagesCompositeSource: MailSource {
         default:
             translated = event
         }
-        emit(translated)
+        emit(translated, fromEmail: true)
     }
 
-    private func emit(_ event: MailEvent) {
-        for observer in eventObservers.values { observer(event) }
+    private func emit(_ event: MailEvent, fromEmail: Bool = false) {
+        let outgoing: MailEvent
+        switch event {
+        case .applied(let receipt, let count):
+            if var batch = batches[receipt.sequence] {
+                if fromEmail { batch.emailCount = count } else { batch.chatCount = count }
+                batches[receipt.sequence] = batch
+                outgoing = .applied(receipt, count: batch.count)
+            } else { outgoing = event }
+        case .notSaved(let receipt, _), .refused(let receipt, _):
+            if var batch = batches[receipt.sequence] {
+                if fromEmail { batch.emailCount = 0 } else { batch.chatCount = 0 }
+                batches[receipt.sequence] = batch
+                outgoing = .batchFailure(receipt, failedMail: fromEmail, remaining: batch.count)
+            } else { outgoing = event }
+        default: outgoing = event
+        }
+        for observer in Array(eventObservers.values) { observer(outgoing) }
     }
 
     private func splitTargets(_ target: MailTarget) -> (email: MailTarget?, whatsApp: [MailConversationID]) {
@@ -617,18 +706,14 @@ final class MessagesCompositeSource: MailSource {
                 return (nil, [])
             }
             return (.message(msg), [])
-        case .scope:
-            return (target, [])
+        case .scope(let scope, let from):
+            guard scope.localSearchOnly != true else { return (target, []) }
+            guard effectiveAccountScope != .whatsApp else { return (nil, []) }
+            return (.scope(emailScope(for: scope), from: from), [])
         }
     }
 
     func noteAccessChanged() {
-        if !isWhatsAppEnabled {
-            searchTask?.cancel()
-            searchTask = nil
-            cachedSearchChats = []
-            cachedSearchQuery = nil
-        }
         republishAll(forcesStructureMerge: true)
     }
 
@@ -647,11 +732,9 @@ final class MessagesCompositeSource: MailSource {
         isWhatsAppEnabled ? controller.lane : .main
     }
 
-    private func applyWhatsAppOnly(_ change: MailChange, ids: [MailConversationID]) -> MailReceipt {
-        let seq = allocateSequence()
-        localOnlyReceipts.insert(seq)
+    private func applyWhatsAppOnly(_ change: MailChange, ids: [MailConversationID], sequence seq: UInt64) -> MailReceipt {
         let receipt = MailReceipt(sequence: seq, count: ids.count)
-        guard isWhatsAppEnabled else {
+        guard isWhatsAppEnabled, ids.allSatisfy({ $0.whatsAppOwner == (whatsApp?.ownerAccount ?? "mobile") }) else {
             highestSettledSeq = max(highestSettledSeq, seq)
             emit(.refused(receipt, .other))
             return receipt
@@ -671,8 +754,9 @@ final class MessagesCompositeSource: MailSource {
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for jid in ids.compactMap(\.whatsAppChatJID) { self?.localArchived.remove(jid) }
                 self?.localUndo.removeValue(forKey: seq)
-            }) { feed in
+            }) { feed, owner in
                 for jid in ids.compactMap(\.whatsAppChatJID) {
+                    guard owner == feed.ownerAccount else { throw CancellationError() }
                     try await feed.setArchived(true, chatJID: jid)
                 }
             }
@@ -692,8 +776,9 @@ final class MessagesCompositeSource: MailSource {
             republishAll(forcesStructureMerge: true)
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for jid in ids.compactMap(\.whatsAppChatJID) { self?.localUnarchived.remove(jid) }
-            }) { feed in
+            }) { feed, owner in
                 for jid in ids.compactMap(\.whatsAppChatJID) {
+                    guard owner == feed.ownerAccount else { throw CancellationError() }
                     try await feed.setArchived(false, chatJID: jid)
                 }
             }
@@ -715,8 +800,9 @@ final class MessagesCompositeSource: MailSource {
             runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
                 for (jid, prior) in previousStates { self?.localUnread[jid] = prior }
                 self?.localUndo.removeValue(forKey: seq)
-            }) { feed in
+            }) { feed, owner in
                 for jid in ids.compactMap(\.whatsAppChatJID) {
+                    guard owner == feed.ownerAccount else { throw CancellationError() }
                     try await feed.setRead(isRead, chatJID: jid)
                 }
             }
@@ -756,25 +842,27 @@ final class MessagesCompositeSource: MailSource {
 
     private func runWhatsAppMutations(receipt: MailReceipt,
                                       rollback: @escaping @MainActor () -> Void,
-                                      work: @escaping @MainActor (MessagesChatFeed) async throws -> Void) {
+                                      work: @escaping @MainActor (MessagesChatFeed, String?) async throws -> Void) {
         guard let whatsApp else {
-            emit(.applied(receipt, count: receipt.count ?? 1))
+            rollback()
+            republishAll(forcesStructureMerge: true)
+            emit(.notSaved(receipt, .unavailable))
             return
         }
+        let owner = whatsApp.ownerAccount
         Task { @MainActor [weak self] in
             do {
-                try await work(whatsApp)
+                try await work(whatsApp, owner)
                 self?.emit(.applied(receipt, count: receipt.count ?? 1))
             } catch {
-                rollback()
-                self?.republishAll()
+                if owner == whatsApp.ownerAccount { rollback() }
+                self?.republishAll(forcesStructureMerge: true)
                 self?.emit(.notSaved(receipt, .unavailable))
             }
         }
     }
 
-    private func undoWhatsApp(_ records: [UndoRecord]) -> MailReceipt {
-        let seq = allocateSequence()
+    private func undoWhatsApp(_ records: [UndoRecord], sequence seq: UInt64) -> MailReceipt {
         let receipt = MailReceipt(sequence: seq, count: records.count)
         let currentNow = clock()
         var needsArchivedRevert: [(String, Bool)] = []
@@ -807,12 +895,15 @@ final class MessagesCompositeSource: MailSource {
         republishAll(forcesStructureMerge: true)
 
         if !needsArchivedRevert.isEmpty || !needsReadRevert.isEmpty, let whatsApp {
+            let owner = whatsApp.ownerAccount
             Task { @MainActor [weak self] in
                 do {
                     for (jid, archived) in needsArchivedRevert {
+                        guard owner == whatsApp.ownerAccount else { throw CancellationError() }
                         try await whatsApp.setArchived(archived, chatJID: jid)
                     }
                     for (jid, read) in needsReadRevert {
+                        guard owner == whatsApp.ownerAccount else { throw CancellationError() }
                         try await whatsApp.setRead(read, chatJID: jid)
                     }
                     self?.emit(.applied(receipt, count: records.count))
@@ -833,10 +924,9 @@ final class MessagesCompositeSource: MailSource {
 
     private func reconcileLocalOverrides() {
         guard let whatsApp else { return }
+        guard !localArchived.isEmpty || !localUnarchived.isEmpty || !localUnread.isEmpty else { return }
         let byJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
-        for jid in Array(localArchived) where byJID[jid]?.isArchived == true || byJID[jid] == nil {
-            if byJID[jid]?.isArchived == true { localArchived.remove(jid) }
-        }
+        localArchived = localArchived.filter { byJID[$0]?.isArchived == false }
         for jid in Array(localUnarchived) where byJID[jid]?.isArchived == false {
             localUnarchived.remove(jid)
         }
@@ -853,39 +943,80 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func emailScope(for scope: MailScope) -> MailScope {
-        guard isWhatsAppEnabled,
-              isInboxPlace(scope.place),
-              controller.inboxFilter.hidesReadMail(scopeHasUnread: scope.filters.contains(.unread)),
-              !scope.filters.contains(.unread) else { return scope }
         var updated = scope
-        updated.filters.insert(.unread)
+        if scope.account == nil { updated.account = controller.emailAccount }
+        if isWhatsAppEnabled, isInboxPlace(scope.place), controller.inboxFilter.hidesReadMail(scopeHasUnread: false) {
+            updated.filters.insert(.unread)
+        }
         return updated
     }
 
     private func subscribeUpstream(for entry: ListSubscription) {
         entry.upstream?.cancel()
-        entry.upstream = email.observeList(entry.upstreamScope, limit: entry.limit) { [weak self] snapshot in
-            guard let self else { return }
+        entry.resetPages()
+        let requested = entry.upstreamScope
+        entry.upstream = email.observeList(requested, limit: entry.limit) { [weak self, weak entry] snapshot in
+            guard let self, let entry, requested == entry.upstreamScope else { return }
+            entry.resetPages()
+            entry.hasExtraPages = false
             entry.lastEmail = snapshot
             let force = entry.needsStructureMerge
             entry.needsStructureMerge = false
-            let merged = self.mergedSnapshot(snapshot, requestedScope: entry.scope, limit: entry.limit,
-                                             forcesStructureMerge: force)
-            entry.deliver(merged)
+            self.publish(entry, force: force)
+        }
+    }
+
+    private func hasUnloadedSecondaryMail(in page: MailListSnapshot) -> Bool {
+        let loaded = Set(page.rows.map { $0.id.messagesConversationKey })
+        return controller.routing.secondary.contains { key in
+            guard case .mail(let account, _) = key, !loaded.contains(key) else { return false }
+            return page.scope.account.map { $0.lowercased() == account.lowercased() } ?? true
+        }
+    }
+
+    private func publish(_ entry: ListSubscription, force: Bool) {
+        guard let base = entry.lastEmail else { return }
+        let snapshot = mergedSnapshot(base, requestedScope: entry.scope, limit: entry.limit,
+                                      forcesStructureMerge: force, hits: entry.hits, loadMore: true)
+        let revision = entry.revision
+        entry.deliver(snapshot)
+        guard entry.revision == revision, isInboxPlace(entry.scope.place),
+              snapshot.rows.count < entry.limit, effectiveAccountScope != .whatsApp,
+              base.hasMore, let last = base.rows.last, entry.continuation == nil else { return }
+        if effectiveLane == .secondary && !hasUnloadedSecondaryMail(in: base) { return }
+        var next = entry.upstreamScope
+        next.before = last.key
+        Task { @MainActor [weak self, weak entry] in
+            guard let self, let entry, entry.revision == revision, entry.continuation == nil else { return }
+            let token = email.observeList(next, limit: MailTuning.listStep) { [weak self, weak entry] page in
+                guard let self, let entry, entry.revision == revision, var combined = entry.lastEmail else { return }
+                entry.resetPages()
+                let now = clock()
+                let matching = combined.rows.filter { self.controller.includes($0.id, in: self.effectiveLane, now: now) }
+                let older = page.rows.filter { $0.key < last.key }
+                combined.rows = matching + older
+                combined.hasMore = page.hasMore && !older.isEmpty
+                combined.remote = page.remote
+                entry.hasExtraPages = true
+                entry.lastEmail = combined
+                publish(entry, force: true)
+            }
+            if entry.revision == revision { entry.continuation = token }
+            else { token.cancel() }
         }
     }
 
     private func republishAll(forcesStructureMerge: Bool = false) {
         for entry in Array(listSubscriptions.values) {
+            updateSearch(for: entry)
             let desired = emailScope(for: entry.scope)
-            if desired != entry.upstreamScope {
+            if desired != entry.upstreamScope || (forcesStructureMerge && (entry.hasExtraPages || entry.continuation != nil)) {
                 entry.upstreamScope = desired
                 entry.lastEmail = nil
                 entry.needsStructureMerge = true
                 subscribeUpstream(for: entry)
-            } else if let base = entry.lastEmail {
-                entry.deliver(mergedSnapshot(base, requestedScope: entry.scope, limit: entry.limit,
-                                             forcesStructureMerge: forcesStructureMerge))
+            } else {
+                publish(entry, force: forcesStructureMerge)
             }
         }
         for entry in placesSubscriptions.values {
@@ -919,23 +1050,25 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
-    private func triggerWhatsAppSearch(query: String, limit: Int) {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isWhatsAppEnabled, !trimmed.isEmpty, let whatsApp else {
-            cachedSearchQuery = trimmed
-            cachedSearchChats = []
-            searchTask?.cancel()
-            searchTask = nil
-            return
-        }
-        if cachedSearchQuery == trimmed && searchTask != nil { return }
-        cachedSearchQuery = trimmed
-        searchTask?.cancel()
-        searchTask = Task { @MainActor [weak self] in
-            let hits = await whatsApp.searchChats(query: trimmed, limit: limit)
-            guard !Task.isCancelled, let self, self.cachedSearchQuery == trimmed else { return }
-            self.cachedSearchChats = hits
-            self.republishAll()
+    private func updateSearch(for entry: ListSubscription) {
+        guard case .search(let text) = entry.scope.place else { return }
+        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canSearch = isWhatsAppEnabled && effectiveAccountScope != .email && !query.isEmpty
+        let request = canSearch ? Search(owner: whatsApp?.ownerAccount, query: query, limit: entry.limit) : nil
+        guard request != entry.search else { return }
+        entry.searchTask?.cancel()
+        entry.searchTask = nil
+        entry.search = request
+        entry.hits = []
+        guard let request, let whatsApp else { return }
+        entry.searchTask = Task { @MainActor [weak self, weak entry] in
+            guard !Task.isCancelled, request.owner == whatsApp.ownerAccount else { return }
+            let hits = await whatsApp.searchChats(query: request.query, limit: request.limit + 1)
+            guard !Task.isCancelled, let self, let entry, entry.search == request,
+                  request.owner == whatsApp.ownerAccount else { return }
+            entry.searchTask = nil
+            entry.hits = hits
+            publish(entry, force: false)
         }
     }
 
@@ -959,7 +1092,8 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func mergedSnapshot(_ base: MailListSnapshot, requestedScope: MailScope, limit: Int,
-                                forcesStructureMerge: Bool = false) -> MailListSnapshot {
+                                forcesStructureMerge: Bool = false, hits: [MessagesChatSummary] = [],
+                                loadMore: Bool = false) -> MailListSnapshot {
         for (emailSeq, compositeSeq) in Array(pendingEmailSeqs) where emailSeq <= base.appliedThrough {
             pendingEmailSeqs.removeValue(forKey: emailSeq)
             highestSettledSeq = max(highestSettledSeq, compositeSeq)
@@ -970,103 +1104,71 @@ final class MessagesCompositeSource: MailSource {
         snapshot.viewKey = viewKey(for: requestedScope)
         snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 
-        let currentNow = clock()
-        let lane = effectiveLane
-        let accountScope = effectiveAccountScope
-        let scope = requestedScope
-
-        switch scope.place {
+        let now = clock()
+        let includeMail = effectiveAccountScope != .whatsApp
+        var mailRows = includeMail ? base.rows : []
+        let chats: [MailRow]
+        var moreChats = false
+        var routed = false
+        var moreMail = includeMail && base.hasMore
+        switch requestedScope.place {
         case .mailbox(.inbox), .split:
-            let emailRows: [MailRow]
-            if accountScope == .whatsApp {
-                emailRows = []
-            } else {
-                emailRows = base.rows.filter { row in
-                    if let specific = controller.emailAccount,
-                       row.id.account.lowercased() != specific.lowercased() {
-                        return false
+            routed = effectiveLane == .secondary || !controller.routing.secondary.isEmpty || controller.routing.nextWake != nil
+            if routed { mailRows.removeAll { !controller.includes($0.id, in: effectiveLane, now: now) } }
+            chats = activeWhatsAppRows(for: requestedScope, lane: effectiveLane, now: now)
+            if effectiveLane == .secondary, moreMail {
+                moreMail = hasUnloadedSecondaryMail(in: base)
+            }
+            if includesChats(requestedScope), let whatsApp {
+                let unread = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: requestedScope.filters.contains(.unread))
+                moreChats = unread ? whatsApp.hasMoreUnreadChats : whatsApp.hasMoreChats
+                if moreChats, effectiveLane == .secondary {
+                    let owner = whatsApp.ownerAccount ?? "mobile"
+                    let loaded = Set((unread ? whatsApp.unreadChatSummaries ?? whatsApp.chatSummaries : whatsApp.chatSummaries).map(\.jid))
+                    moreChats = controller.routing.secondary.contains {
+                        guard case .whatsApp(let account, let jid) = $0 else { return false }
+                        return account == owner && !loaded.contains(jid)
                     }
-                    return controller.includes(row.id, in: lane, now: currentNow)
+                }
+                if moreChats, loadMore {
+                    let loaded = unread ? (whatsApp.unreadChatSummaries ?? whatsApp.chatSummaries).count : whatsApp.chatSummaries.count
+                    let visible = chats.lazy.filter { row in requestedScope.before.map { row.key < $0 } ?? true }.count
+                    if visible < limit {
+                        whatsApp.requestMoreChats(limit: max(limit, loaded + MailTuning.listStep), unreadOnly: unread)
+                    }
                 }
             }
-            let waRows = activeWhatsAppRows(for: scope, lane: lane, now: currentNow)
-            if accountScope == .email && controller.emailAccount == nil && lane == .main && waRows.isEmpty && base.rows.count == emailRows.count {
-                snapshot.rows = emailRows
-                return snapshot
-            }
-            var combined = (emailRows + waRows).sorted {
-                if $0.key != $1.key { return $0.key > $1.key }
-                return $0.id.text < $1.id.text
-            }
-            let targetLimit = max(limit, combined.count == 0 ? 0 : limit)
-            let truncated = targetLimit > 0 && combined.count > targetLimit
-            if truncated { combined = Array(combined.prefix(targetLimit)) }
-            snapshot.rows = combined
-            snapshot.hasMore = base.hasMore || truncated
-            if accountScope == .whatsApp {
-                snapshot.total = MailCount(value: waRows.count, isAtLeast: false)
-            } else if lane == .secondary || controller.emailAccount != nil {
-                snapshot.total = MailCount(value: emailRows.count + waRows.count, isAtLeast: base.hasMore)
-            } else {
-                snapshot.total = MailCount(value: base.total.value + waRows.count, isAtLeast: base.total.isAtLeast)
-            }
-            return snapshot
-
         case .mailbox(.snoozed):
-            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
-            let waRows = snoozedWhatsAppRows(now: currentNow)
-            let combined = (emailRows + waRows).sorted {
-                if $0.key != $1.key { return $0.key > $1.key }
-                return $0.id.text < $1.id.text
-            }
-            snapshot.rows = targetSlice(combined, limit: limit)
-            snapshot.total = MailCount(value: combined.count, isAtLeast: false)
-            return snapshot
-
+            chats = snoozedWhatsAppRows(now: now)
         case .mailbox(.drafts):
-            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
-            let waRows = draftWhatsAppRows()
-            let combined = (emailRows + waRows).sorted {
-                if $0.key != $1.key { return $0.key > $1.key }
-                return $0.id.text < $1.id.text
-            }
-            snapshot.rows = targetSlice(combined, limit: limit)
-            snapshot.total = MailCount(value: combined.count, isAtLeast: false)
-            return snapshot
-
+            chats = draftWhatsAppRows()
         case .search(let query):
-            let emailRows = accountScope == .whatsApp ? [] : filterEmailAccount(base.rows)
-            let waRows = searchWhatsAppRows(query: query)
-            let combined = (emailRows + waRows).sorted {
-                if $0.key != $1.key { return $0.key > $1.key }
-                return $0.id.text < $1.id.text
-            }
-            snapshot.rows = targetSlice(combined, limit: limit)
-            snapshot.total = MailCount(value: combined.count, isAtLeast: base.total.isAtLeast)
-            return snapshot
-
+            chats = searchWhatsAppRows(query: query, hits: hits)
+            moreChats = limit > 0 && hits.count > limit
         default:
-            if accountScope == .whatsApp {
-                snapshot.rows = []
-                snapshot.total = MailCount(value: 0, isAtLeast: false)
-                snapshot.hasMore = false
-            } else if controller.emailAccount != nil {
-                let filtered = filterEmailAccount(base.rows)
-                snapshot.rows = filtered
-                snapshot.total = MailCount(value: filtered.count, isAtLeast: base.total.isAtLeast)
-            }
-            return snapshot
+            chats = []
         }
-    }
-
-    private func filterEmailAccount(_ rows: [MailRow]) -> [MailRow] {
-        guard let specific = controller.emailAccount else { return rows }
-        return rows.filter { $0.id.account.lowercased() == specific.lowercased() }
-    }
-
-    private func targetSlice(_ rows: [MailRow], limit: Int) -> [MailRow] {
-        guard limit > 0, rows.count > limit else { return rows }
-        return Array(rows.prefix(limit))
+        let inWindow = requestedScope.before.map { boundary in chats.filter { $0.key < boundary } } ?? chats
+        var rows = mailRows
+        if !inWindow.isEmpty {
+            rows += inWindow
+            rows.sort { $0.key == $1.key ? $0.id.text < $1.id.text : $0.key > $1.key }
+        }
+        let truncated = limit > 0 && rows.count > limit
+        snapshot.rows = truncated ? Array(rows.prefix(limit)) : rows
+        snapshot.selectLoadedRowsOnly = routed || !chats.isEmpty || moreChats || !includeMail ? true : nil
+        snapshot.hasMore = truncated || moreChats || moreMail
+        let mailCount = routed ? mailRows.count : max(mailRows.count, base.total.value)
+        let partial = includeMail && (routed ? moreMail : base.total.isAtLeast)
+        snapshot.total = MailCount(value: (includeMail ? mailCount : 0) + chats.count,
+                                   isAtLeast: partial || moreChats || (routed && requestedScope.before != nil))
+        if !includeMail {
+            snapshot.remote = nil
+            snapshot.coverage = nil
+            snapshot.stillLoading = 0
+            snapshot.isRebuilding = false
+        }
+        return snapshot
     }
 
     private func effectiveUnread(_ chat: MessagesChatSummary) -> Bool {
@@ -1079,13 +1181,13 @@ final class MessagesCompositeSource: MailSource {
         return chat.isArchived
     }
 
+    private func includesChats(_ scope: MailScope) -> Bool {
+        isWhatsAppEnabled && effectiveAccountScope != .email &&
+            scope.filters.isDisjoint(with: [.starred, .important, .noReply])
+    }
+
     private func activeWhatsAppRows(for scope: MailScope, lane: MessagesInboxLane, now: Date) -> [MailRow] {
-        guard isWhatsAppEnabled,
-              effectiveAccountScope != .email,
-              let whatsApp,
-              !scope.filters.contains(.starred),
-              !scope.filters.contains(.important),
-              !scope.filters.contains(.noReply) else { return [] }
+        guard includesChats(scope), let whatsApp else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
         let unreadOnly = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scope.filters.contains(.unread))
         let pool: [MessagesChatSummary]
@@ -1138,7 +1240,7 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
-    private func searchWhatsAppRows(query: String) -> [MailRow] {
+    private func searchWhatsAppRows(query: String, hits: [MessagesChatSummary]) -> [MailRow] {
         guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
@@ -1148,11 +1250,7 @@ final class MessagesCompositeSource: MailSource {
             || chat.preview.localizedCaseInsensitiveContains(trimmed) {
             combined[chat.jid] = chat
         }
-        if cachedSearchQuery == trimmed {
-            for chat in cachedSearchChats {
-                combined[chat.jid] = chat
-            }
-        }
+        for chat in hits { combined[chat.jid] = chat }
         return combined.values.map { chat in
             makeRow(from: chat, owner: owner, isUnread: effectiveUnread(chat), reason: nil)
         }

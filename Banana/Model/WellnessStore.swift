@@ -46,7 +46,10 @@ final class WellnessStore: ObservableObject {
         return index
     }
     @Published private(set) var supplements: [SupplementSchedule] = []
-    @Published private(set) var supplementLogs: [SupplementLog] = []
+    @Published private(set) var supplementLogs: [SupplementLog] = [] {
+        didSet { logIndex = nil }
+    }
+    private var logIndex: SupplementLogIndex?
     @Published private(set) var workoutPlans: [WorkoutPlan] = []
     @Published private(set) var workoutCompletions: [WorkoutCompletion] = []
     @Published private(set) var foodCorrections: [String: FoodCorrection] = [:]
@@ -109,7 +112,7 @@ final class WellnessStore: ObservableObject {
         supplements = Self.merged(supplements, decoded.supplements, sortedBy: {
             ($0.safeHour, $0.safeMinute, $0.name) < ($1.safeHour, $1.safeMinute, $1.name)
         })
-        supplementLogs = Self.merged(supplementLogs, decoded.supplementLogs, sortedBy: { $0.date > $1.date }, cap: 2_000)
+        supplementLogs = Self.merged(supplementLogs, decoded.supplementLogs, sortedBy: { $0.date > $1.date }, cap: WellnessCloudMerge.logCap)
         workoutPlans = Self.merged(workoutPlans, decoded.workoutPlans, sortedBy: { $0.createdAt > $1.createdAt })
         workoutCompletions = Self.merged(workoutCompletions, decoded.workoutCompletions, sortedBy: { $0.startedAt > $1.startedAt })
         foodCorrections = decoded.foodCorrections.merging(foodCorrections) { _, inMemory in inMemory }
@@ -148,7 +151,7 @@ final class WellnessStore: ObservableObject {
                 supplements: snapshot.supplements.sorted {
                     ($0.safeHour, $0.safeMinute, $0.name) < ($1.safeHour, $1.safeMinute, $1.name)
                 },
-                supplementLogs: Array(snapshot.supplementLogs.sorted { $0.date > $1.date }.prefix(2_000)),
+                supplementLogs: Array(snapshot.supplementLogs.sorted { $0.date > $1.date }.prefix(WellnessCloudMerge.logCap)),
                 workoutPlans: snapshot.workoutPlans.sorted { $0.createdAt > $1.createdAt },
                 workoutCompletions: snapshot.workoutCompletions.sorted { $0.startedAt > $1.startedAt },
                 foodCorrections: snapshot.foodCorrections
@@ -322,7 +325,7 @@ final class WellnessStore: ObservableObject {
             supplements.append(sanitized)
         }
         supplements.sort { ($0.safeHour, $0.safeMinute, $0.name) < ($1.safeHour, $1.safeMinute, $1.name) }
-        updateNotification(for: sanitized)
+        AnchoredTimingHub.shared.refreshSoon()
         save()
         saved(.supplement(sanitized.id))
     }
@@ -338,16 +341,16 @@ final class WellnessStore: ObservableObject {
     }
 
     func supplementStatus(_ id: UUID, on date: Date = Date(), calendar: Calendar = .current) -> SupplementLog.Status? {
-        let key = WellnessCloudChanges.DoseKey(supplementID: id, day: WellnessCloudRecord.dayKey(date, calendar: calendar))
-        return supplementLogs.first { WellnessCloudRecord.doseKey($0, calendar: calendar) == key }?.status
+        if logIndex?.calendar != calendar { logIndex = SupplementLogIndex(supplementLogs, calendar: calendar) }
+        return logIndex?.status(id, on: date)
     }
 
     func logSupplement(_ id: UUID, status: SupplementLog.Status, at date: Date = Date(), calendar: Calendar = .current) {
         let day = WellnessCloudRecord.dayKey(date, calendar: calendar)
         let key = WellnessCloudChanges.DoseKey(supplementID: id, day: day)
-        supplementLogs.removeAll { WellnessCloudRecord.doseKey($0, calendar: calendar) == key }
-        supplementLogs.insert(.init(supplementID: id, date: date, status: status, day: day), at: 0)
-        supplementLogs = Array(supplementLogs.prefix(2_000))
+        let entry = SupplementLog(supplementID: id, date: date, status: status, day: day)
+        let others = supplementLogs.lazy.filter { WellnessCloudRecord.doseKey($0, calendar: calendar) != key }
+        supplementLogs = [entry] + others.prefix(WellnessCloudMerge.logCap - 1)
         save()
         saved(.dose(supplementID: id, day: day))
     }
@@ -356,7 +359,7 @@ final class WellnessStore: ObservableObject {
         var taken = Set(supplementLogs.map { WellnessCloudRecord.doseKey($0, calendar: calendar) })
         let fresh = logs.filter { taken.insert(WellnessCloudRecord.doseKey($0, calendar: calendar)).inserted }
         guard !fresh.isEmpty else { return }
-        supplementLogs = Array((supplementLogs + fresh).sorted { $0.date > $1.date }.prefix(2_000))
+        supplementLogs = Array((supplementLogs + fresh).sorted { $0.date > $1.date }.prefix(WellnessCloudMerge.logCap))
         save()
         for log in fresh { saved(WellnessCloudRecord.dose(log, calendar: calendar)) }
     }
@@ -373,11 +376,15 @@ final class WellnessStore: ObservableObject {
 
     func applySpaceChanges(_ changes: WellnessCloudChanges) {
         guard !changes.isEmpty else { return }
-        WellnessCloudMerge.apply(changes, meals: &meals, supplements: &supplements, logs: &supplementLogs)
-        for supplement in changes.supplements {
-            if let current = supplements.first(where: { $0.id == supplement.id }) { updateNotification(for: current) }
-        }
+        let update = WellnessCloudMerge(changes, meals: meals, supplements: supplements, logs: supplementLogs)
         for id in changes.deletedSupplements { removeNotification(id) }
+        guard update.meals != nil || update.supplements != nil || update.logs != nil else { return }
+        if let updated = update.meals { meals = updated }
+        if let updated = update.supplements {
+            supplements = updated
+            AnchoredTimingHub.shared.refreshSoon()
+        }
+        if let updated = update.logs { supplementLogs = updated }
         save()
     }
 
@@ -491,12 +498,8 @@ final class WellnessStore: ObservableObject {
     private func refreshSupplementNotificationsOnce() {
         let key = "supplementNotifications.timeSensitive.v1"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
-        for supplement in supplements { updateNotification(for: supplement) }
+        if !supplements.isEmpty { AnchoredTimingHub.shared.refreshSoon() }
         UserDefaults.standard.set(true, forKey: key)
-    }
-
-    private func updateNotification(for supplement: SupplementSchedule) {
-        AnchoredTimingHub.shared.refreshSoon()
     }
 
     private func removeNotification(_ id: UUID) {

@@ -74,6 +74,12 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
     var thenDone = false
     var conflict = false
     var generation: Int = 0
+    mutating func clearPending() {
+        pending = nil
+        pendingRevision = nil
+        pendingFiles = nil
+        deliveryFailed = nil
+    }
     var needsDelivery: Bool {
         (awaitingFirstEdit != true || state == .held) &&
         legacyReview != true && ![.sent, .deleted, .failed].contains(state) && !conflict &&

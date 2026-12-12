@@ -97,11 +97,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
         await runPass(night: night, source: source, isEditing: { session.composer?.host == $0 },
             invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider,
-            onVoiceFeedback: { event in
-                Task.detached(priority: .utility) {
-                    try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
-                }
-            })
+            onVoiceFeedback: MailVoiceFeedbackStore.writer(for: session.source))
         let active = targetAccounts(in: source)
         guard !Task.isCancelled, enabled, !active.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
         await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: active, now: clock())

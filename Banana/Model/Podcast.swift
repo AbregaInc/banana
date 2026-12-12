@@ -129,6 +129,16 @@ struct Podcast: Codable, Identifiable, Hashable {
         if let episodeSnapshot { return (try? episodeSnapshot.ids()) ?? [] }
         return Set(memoryEpisodes.map(\.id))
     }
+    func episodeIDs(matching ids: Set<String>) throws -> [String] {
+        guard !ids.isEmpty else { return [] }
+        if let episodeSnapshot { return try episodeSnapshot.ids(matching: ids) }
+        return memoryEpisodes.compactMap { ids.contains($0.id) ? $0.id : nil }
+    }
+    func episodes(matching ids: Set<String>) throws -> [Episode] {
+        guard !ids.isEmpty else { return [] }
+        if let episodeSnapshot { return try episodeSnapshot.episodes(matching: ids) }
+        return memoryEpisodes.filter { ids.contains($0.id) }
+    }
     func orderedEpisodeIDs() -> [String] {
         if let episodeSnapshot { return (try? episodeSnapshot.orderedIDs(newest: direction == .newestFirst)) ?? [] }
         return ordered().map(\.id)

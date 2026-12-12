@@ -13,6 +13,22 @@ struct MailSection: View {
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.sectionInFront) private var sectionInFront
+
+    private struct InboxRequest: Equatable {
+        let mode: MessagesInboxRefresh
+        let unreadOnly: Bool
+    }
+
+    private var inboxRequest: InboxRequest? {
+        let mode = MessagesInboxRefresh.mode(
+            active: scenePhase == .active, visible: sectionInFront, enabled: featureAccess.whatsAppAvailable,
+            scope: inboxController.accountScope, direct: mobileWhatsApp.hasSavedSession,
+            paired: mobileWhatsApp.relayClient.isPairedToMac
+        )
+        return mode.map { InboxRequest(mode: $0, unreadOnly: wantsWhatsAppUnreadRefresh) }
+    }
+
     #elseif os(macOS)
     @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
     #endif
@@ -26,6 +42,9 @@ struct MailSection: View {
 
     var body: some View {
         let _ = RenderStats.note("MailSection")
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let request = inboxRequest
+        #endif
         Group {
             if let session = application.session {
                 VStack(spacing: 0) {
@@ -56,15 +75,12 @@ struct MailSection: View {
                                     set: { mobileWhatsApp.setup = $0 })) {
             MobileWhatsAppSetup()
         }
-        .task(id: "\(scenePhase == .active)-\(featureAccess.whatsAppAvailable)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
-            guard scenePhase == .active, featureAccess.whatsAppAvailable,
-                  mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
-            mobileWhatsApp.startHubSync()
-            let unreadOnly = wantsWhatsAppUnreadRefresh
+        .task(id: request) {
+            guard let request else { return }
+            if request.mode == .relay { mobileWhatsApp.startHubSync() }
             while !Task.isCancelled {
-                try? await mobileWhatsApp.refresh(unread: unreadOnly, limit: 50)
-                let interval = mobileWhatsApp.isUsingMacHub ? 10 : 3
-                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                try? await mobileWhatsApp.refresh(unread: request.unreadOnly, limit: 50, polling: true)
+                do { try await Task.sleep(for: request.mode.interval, tolerance: .milliseconds(300)) } catch { return }
             }
         }
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -660,6 +676,35 @@ struct MailDivider: View {
 }
 
 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+extension MailSession {
+    func whatsAppChat(for id: MailConversationID) -> WhatsAppChat {
+        #if os(iOS)
+        let account = MobileWhatsApp.shared
+        #elseif os(macOS)
+        let account = MacWhatsAppAccount.shared
+        #endif
+        let jid = id.whatsAppChatJID ?? id.thread
+        #if os(iOS)
+        if let found = account.chats.first(where: { $0.id == jid }) { return found }
+        #elseif os(macOS)
+        if let found = account.chats.first(where: { $0.id == jid })
+            ?? account.unreadChats.first(where: { $0.id == jid })
+            ?? account.draftChats[jid] {
+            return found
+        }
+        #endif
+        let row = model.rows.first(where: { $0.id == id })
+        return WhatsAppChat(
+            jid: jid,
+            name: row?.subject ?? jid,
+            kind: jid.hasSuffix("@g.us") ? "group" : "dm",
+            last_message_ts: row?.date ?? Date(),
+            archived: false,
+            unread: row?.isUnread ?? false
+        )
+    }
+}
+
 struct MailWhatsAppConversationScreen: View {
     let session: MailSession
     let id: MailConversationID
@@ -672,27 +717,7 @@ struct MailWhatsAppConversationScreen: View {
     @ObservedObject private var account = MacWhatsAppAccount.shared
     #endif
 
-    private var chat: WhatsAppChat {
-        let jid = id.whatsAppChatJID ?? id.thread
-        #if os(iOS)
-        if let found = account.chats.first(where: { $0.id == jid }) { return found }
-        #elseif os(macOS)
-        if let found = account.chats.first(where: { $0.id == jid })
-            ?? account.unreadChats.first(where: { $0.id == jid })
-            ?? account.draftChats[jid] {
-            return found
-        }
-        #endif
-        let row = session.model.rows.first(where: { $0.id == id })
-        return WhatsAppChat(
-            jid: jid,
-            name: row?.subject ?? jid,
-            kind: jid.hasSuffix("@g.us") ? "group" : "dm",
-            last_message_ts: row?.date ?? Date(),
-            archived: false,
-            unread: row?.isUnread ?? false
-        )
-    }
+    private var chat: WhatsAppChat { session.whatsAppChat(for: id) }
 
     private var chatTitle: String {
         #if os(iOS) || os(macOS)
@@ -742,11 +767,11 @@ struct MailWhatsAppConversationScreen: View {
             .frame(minHeight: DS.Mail.header)
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
-            MobileWhatsAppReader(chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
-                .id(chat.id)
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+                .id(id)
             #elseif os(macOS)
             WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
-                .id(chat.id)
+                .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }
                 .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }

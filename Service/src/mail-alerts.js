@@ -105,7 +105,7 @@ export function buildMailBurstPayload({ accountEmail, count }) {
       alert: { title: "New mail", body: `${count} new messages` },
       sound: "default",
       "thread-id": `mail:${accountEmail}`,
-      category: MAIL_ALERT_CATEGORY,
+      category: "MAIL_SUMMARY",
       "content-available": 1,
     },
     b: {

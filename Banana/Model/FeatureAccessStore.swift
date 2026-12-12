@@ -7,6 +7,7 @@ final class FeatureAccessStore: ObservableObject {
     static let shared = FeatureAccessStore()
     nonisolated static let network = FeatureAccessGate()
     @Published private(set) var emailAvailable = false
+    @Published private(set) var publishedMailContext: String?
     @Published private(set) var emailOffered = false
     @Published private(set) var whatsAppAvailable = false
     @Published private(set) var whatsAppOffered = false
@@ -73,6 +74,7 @@ final class FeatureAccessStore: ObservableObject {
         if emailOffered != offered { emailOffered = offered }
         let available = allows("email")
         if emailAvailable != available { emailAvailable = available }
+        if publishedMailContext != mailContext { publishedMailContext = mailContext }
         let nextWhatsAppOffered = cached?.offers("whatsapp", context: context, now: time) == true
         if whatsAppOffered != nextWhatsAppOffered { whatsAppOffered = nextWhatsAppOffered }
         let nextWhatsAppAvailable = allows("whatsapp")

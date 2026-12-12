@@ -5,8 +5,8 @@ import UserNotifications
 enum EventAlerts {
     static let alertCategory = NotificationRoute.eventAlertCategory
     static let inviteCategory = NotificationRoute.eventInviteCategory
-    static let acceptAction = "EVENT_ACCEPT"
-    static let declineAction = "EVENT_DECLINE"
+    static let acceptAction = NotificationRoute.acceptInvite
+    static let declineAction = NotificationRoute.declineInvite
     static let localPrefix = NotificationRoute.eventLocalPrefix
 
     static func sharedID(infoID: String, lead: String) -> String? {
@@ -15,21 +15,6 @@ enum EventAlerts {
     }
 
     static func route(of id: String) -> (calendarID: String, eventID: String)? { BananaService.alertRoute(of: id) }
-
-    static func register() {
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationCategories { existing in
-            var categories = existing.filter { $0.identifier != alertCategory && $0.identifier != inviteCategory }
-            categories.insert(UNNotificationCategory(identifier: alertCategory, actions: [], intentIdentifiers: [],
-                                                     options: [.customDismissAction]))
-            categories.insert(UNNotificationCategory(
-                identifier: inviteCategory,
-                actions: [UNNotificationAction(identifier: acceptAction, title: "Accept", options: []),
-                          UNNotificationAction(identifier: declineAction, title: "Decline", options: [.destructive])],
-                intentIdentifiers: [], options: [.customDismissAction]))
-            center.setNotificationCategories(categories)
-        }
-    }
 
     static func isAlert(_ notification: UNNotification) -> Bool {
         let content = notification.request.content

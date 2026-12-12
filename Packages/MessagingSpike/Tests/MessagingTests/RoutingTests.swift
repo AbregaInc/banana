@@ -209,3 +209,49 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(routing.includes(chat, in: .secondary))
     #expect(routing.nextWake == nil)
 }
+
+@Test func unsnoozingKeepsOtherDeadlinesAndLaneMembership() {
+    let first = MessagesConversationKey.whatsApp(account: "1", chat: "2@g.us")
+    let other = MessagesConversationKey.mail(account: "noor@plan.example", thread: "notes")
+    var routing = MessagesInboxRouting()
+    routing.move(first, to: .secondary)
+    routing.snooze(first, until: .distantFuture)
+    routing.snooze(other, until: .distantFuture)
+    routing.unsnooze(first)
+    #expect(routing.snoozed == [other: .distantFuture])
+    #expect(routing.includes(first, in: .secondary))
+    #expect(!routing.includes(first, in: .main))
+}
+
+@Test func inboxRefreshRunsOnlyForVisibleActiveLinkedInbox() {
+    func mode(active: Bool = true, visible: Bool = true, enabled: Bool = true,
+              scope: MessagesAccountScope = .all, direct: Bool = false, paired: Bool = true) -> MessagesInboxRefresh? {
+        MessagesInboxRefresh.mode(active: active, visible: visible, enabled: enabled, scope: scope,
+                                  direct: direct, paired: paired)
+    }
+    #expect(mode() == .relay)
+    #expect(mode(scope: .whatsApp, direct: true, paired: false) == .direct)
+    #expect(mode(paired: false) == nil)
+    for direct in [true, false] {
+        #expect(mode(visible: false, direct: direct) == nil)
+        #expect(mode(active: false, direct: direct) == nil)
+        #expect(mode(enabled: false, direct: direct) == nil)
+        #expect(mode(scope: .email, direct: direct) == nil)
+    }
+}
+
+@Test func hiddenInboxSkipsSessionAndPairingChecks() {
+    var checks = 0
+    func linked() -> Bool {
+        checks += 1
+        return true
+    }
+    let hidden = MessagesInboxRefresh.mode(active: true, visible: false, enabled: true, scope: .all,
+                                          direct: linked(), paired: linked())
+    #expect(hidden == nil)
+    #expect(checks == 0)
+    let visible = MessagesInboxRefresh.mode(active: true, visible: true, enabled: true, scope: .all,
+                                           direct: linked(), paired: linked())
+    #expect(visible == .direct)
+    #expect(checks == 1)
+}

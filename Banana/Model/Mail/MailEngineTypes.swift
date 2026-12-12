@@ -84,17 +84,8 @@ struct StoredAssertion: Equatable, Sendable {
     var createdAt: Int64
 }
 struct SentKey: Hashable, Sendable { var account: String, messageID: String, labelRef: String; var sentSeq: Int64 }
-struct LabelBatch: Equatable, Sendable {
-    enum Call: Equatable, Sendable { case modifyEach, batchModify, trashEach, untrashEach }
-    var account: String
-    var messageIDs: [String]
-    var add: [String], remove: [String]
-    var call: Call
-    var keys: [SentKey]
-}
 struct EchoedIntent: Equatable, Sendable { var account: String, messageID: String, labelID: String; var want: Bool; var recordID: UInt64 }
 
-struct ListedID: Equatable, Sendable { var id: String, threadID: String }
 struct NewStub: Equatable, Sendable { var gmailID: String, threadID: String; var fetchClass: Int, listRank: Int; var historyID: UInt64 }
 struct LabelChange: Equatable, Sendable { var messageID: String; var add: Set<String>, remove: Set<String>; var recordID: UInt64 }
 struct StoredMessageState: Equatable, Sendable {
@@ -103,29 +94,11 @@ struct StoredMessageState: Equatable, Sendable {
     var labels: Set<String>, labelsKnown: Bool
     var historyID: UInt64?
 }
-struct Membership: Hashable, Sendable { var labelID: String?; var messageID: String }
-struct StoredMembership: Equatable, Sendable { var msgPK: Int64; var messageID: String, labelID: String; var historyID: UInt64? }
-struct PagePlan: Equatable, Sendable {
-    var stubs: [NewStub]
-    var addLabel: [String]
-    var verify: [String]
-    var marks: [Membership]
-}
-struct QueuedMessage: Equatable, Sendable { var gmailID: String, threadID: String; var fetchClass: Int; var internalDate: Int64 }
-enum FetchCall: Equatable, Sendable {
-    case message(id: String, format: GmailFormat)
-    case thread(id: String, format: GmailFormat, wanted: [String])
-}
 struct FetchedMessage: Sendable {
     var wire: GmailMessage
     var floor: UInt64
     var headers: MessageHeaders
     var structure: MIMEStructure?
-}
-enum AccountSyncChange: Sendable {
-    case checkpoint(String?), profileTotal(Int), enumeration(generation: Int, checkpoint: String?, state: String?)
-    case enumerationCompleted(at: Int64), through(headers: Int64?, bodies: Int64?)
-    case quota(String), result(MailSyncHealth, at: Int64), sendAs(String, at: Int64), labelsAt(Int64), removals(String)
 }
 
 struct PageRequest: Sendable { var view: MailViewKey; var account: String?; var filters: Set<MailFilter>; var before: MailOrderKey?; var limit: Int; var allowedAccounts: Set<String>? = nil }
@@ -141,7 +114,6 @@ struct IndexRow: Sendable {
     var actionBoundary: Int64? = nil
 }
 struct ViewCounts: Equatable, Sendable { var unread: Int; var total: MailCount; var stillLoading: Int }
-struct StoredLabel: Equatable, Sendable { var labelPK: Int64; var account: String, gmailID: String, name: String; var kind: Int; var colorHex: String? }
 struct StoredDraft: Equatable, Codable, Sendable {
     var localID: String, account: String, fromAlias: String?
     var kind: String
@@ -158,9 +130,6 @@ struct StoredDraft: Equatable, Codable, Sendable {
 struct StoredDraftAttachment: Equatable, Codable, Sendable {
     var id: String, filename: String, mime: String; var size: Int
     var contentID: String?; var source: String?
-}
-struct StoredChangeGroup: Equatable, Sendable {
-    var groupSeq: Int64; var account: String; var change: MailChange; var conversations: Int; var createdAt: Int64
 }
 
 #endif
