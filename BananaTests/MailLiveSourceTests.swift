@@ -1307,10 +1307,10 @@ import CoreText
         let (_, _, source, _) = try await actionSource()
         let controller = MessagesInboxController(defaults: nil)
         let fixture = MailFixtureSource(defaults: nil)
-        XCTAssertNotNil(MailApplication.voiceFeedback(for: source))
-        XCTAssertNotNil(MailApplication.voiceFeedback(for: MessagesCompositeSource(email: source, controller: controller)))
-        XCTAssertNil(MailApplication.voiceFeedback(for: fixture))
-        XCTAssertNil(MailApplication.voiceFeedback(for: MessagesCompositeSource(email: fixture, controller: controller)))
+        XCTAssertNotNil(MailVoiceFeedbackStore.writer(for: source))
+        XCTAssertNotNil(MailVoiceFeedbackStore.writer(for: MessagesCompositeSource(email: source, controller: controller)))
+        XCTAssertNil(MailVoiceFeedbackStore.writer(for: fixture))
+        XCTAssertNil(MailVoiceFeedbackStore.writer(for: MessagesCompositeSource(email: fixture, controller: controller)))
     }
     #endif
 

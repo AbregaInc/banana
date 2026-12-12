@@ -119,17 +119,6 @@ import Combine
             compose: { try GmailDraftComposition(snapshot: $0) })
     }
 
-    static func voiceFeedback(for source: MailSource) -> (@Sendable (MailVoiceDraftEvent) -> Void)? {
-        guard source.liveMailSource != nil else { return nil }
-        return { event in
-            MailApplication.voiceWrites.async {
-                try? MailVoiceFeedbackStore(baseDirectory: MailVoiceFeedbackStore.defaultDirectory).append(event)
-            }
-        }
-    }
-
-    private nonisolated static let voiceWrites = DispatchQueue(label: "MailVoiceFeedback", qos: .utility)
-
     private func installSession(_ created: MailSession) {
         created.onConversationNotificationClear = { account, thread, message in
             MailPushes.cleared(
@@ -141,7 +130,7 @@ import Combine
             guard let self, let created else { return }
             self.loadConversation(in: created, id: id, hintMessageID: hintMessageID, reader: reader)
         }
-        created.onVoiceFeedback = Self.voiceFeedback(for: created.source)
+        created.onVoiceFeedback = MailVoiceFeedbackStore.writer(for: created.source)
         if let pending = pendingPushOpen {
             pendingPushOpen = nil
             created.openFromPush(pending.conversation, hintMessageID: pending.messageID)
