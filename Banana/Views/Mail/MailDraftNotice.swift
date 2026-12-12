@@ -51,16 +51,4 @@ struct MailDraftNotice: View {
         }
     }
 }
-
-extension MailChoice {
-    var draftActionTitle: String? {
-        switch self {
-        case .keepMine: "Keep mine"
-        case .useOther: "Use Gmail's"
-        case .keepAsDraft: MailScheduleCopy.keepAsDraft
-        case .checkAgain: "Check again"
-        default: nil
-        }
-    }
-}
 #endif
