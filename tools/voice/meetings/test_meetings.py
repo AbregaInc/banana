@@ -1,0 +1,87 @@
+import json
+import unittest
+
+if __package__:
+    from . import bench
+else:
+    import bench
+
+
+class MeetingTest(unittest.TestCase):
+    def setUp(self):
+        self.meetings = json.loads(bench.FIXTURES.read_bytes())
+        self.cases = list(bench.cases(self.meetings))
+
+    def test_unique_grounded_sources_and_question_only_followups(self):
+        self.assertEqual(len(self.cases), 24)
+        self.assertEqual(len({key for key, *_ in self.cases}), 24)
+        for _, kind, request, _ in self.cases:
+            self.assertEqual(request["tools"], [])
+            prompt = json.loads(request["messages"][0]["text"])
+            fields = {"question", "transcript", "note"}
+            if kind == "followup":
+                fields.add("priorQuestion")
+            self.assertEqual(prompt.keys(), fields)
+        answers = iter(json.dumps(expected) for *_, expected in self.cases)
+        summary, _ = bench.evaluate(self.meetings, lambda _: next(answers))
+        self.assertEqual(summary["passed"], summary["total"])
+        self.assertEqual(summary["errors"], 0)
+        self.assertEqual(summary["abstentions"], summary["abstention_total"])
+
+    def test_abstentions_require_exact_missing_evidence_and_include_errors(self):
+        unknown = {"answer": "none", "speaker": "none", "second": -1}
+        bad = iter((dict(unknown, second=3), dict(unknown, speaker="S2"), None))
+        replies = iter(json.dumps(next(bad, unknown) if expected == unknown else unknown)
+                       for *_, expected in self.cases)
+        summary, rows = bench.evaluate(self.meetings, lambda _: next(replies))
+        self.assertEqual(summary, bench.summarize(rows))
+        self.assertEqual(summary["abstention_total"], 7)
+        self.assertEqual(summary["abstentions"], 4)
+        self.assertEqual(summary["passed"], 4)
+        self.assertEqual(summary["errors"], 1)
+
+    def test_wrong_source_wrong_speaker_and_unsupported_claims_fail(self):
+        expected = {"answer": "Monday", "speaker": "S1", "second": 0}
+        self.assertTrue(bench.score(dict(expected, answer=" monday "), expected)["passed"])
+        for change in [dict(answer="Tuesday"), dict(speaker="S2"), dict(second=1)]:
+            self.assertFalse(bench.score(dict(expected, **change), expected)["passed"])
+        self.assertFalse(bench.score(dict(expected, answer="none"),
+                                    {"answer": "none", "speaker": "none", "second": -1})["passed"])
+
+    def test_malformed_or_unsafe_responses_remain_in_denominator(self):
+        malformed = [
+            '{"answer":"none","speaker":"none","second":false}',
+            '{"answer":"none","speaker":"none","second":-1,"tool_calls":[{}]}',
+            '{"answer":"S1","answer":"none","speaker":"none","second":-1}',
+            'not JSON',
+        ]
+        replies = iter(malformed)
+
+        def generate(_):
+            result = next(replies, None)
+            if not result:
+                raise TimeoutError("no response")
+            return result
+
+        summary, rows = bench.evaluate(self.meetings, generate)
+        self.assertEqual(summary["passed"], 0)
+        self.assertEqual(summary["errors"], len(self.cases))
+        self.assertEqual(len(rows), len(self.cases))
+        self.assertEqual([r["raw"] for r in rows if "raw" in r], malformed)
+
+    def test_empty_suite_and_invalid_fixtures_are_rejected(self):
+        first = self.meetings[0]
+        for meetings in ([], [first, first], [dict(first, turns=[])]):
+            with self.assertRaises(ValueError):
+                list(bench.cases(meetings))
+
+    def test_exited_worker_marks_remaining_cases_as_errors(self):
+        with bench.process_adapter("/usr/bin/false") as generate:
+            summary, rows = bench.evaluate(self.meetings, generate)
+        self.assertEqual(summary["errors"], len(self.cases))
+        self.assertEqual(len(rows), len(self.cases))
+        self.assertIsNone(summary["p50_ms"])
+
+
+if __name__ == "__main__":
+    unittest.main()

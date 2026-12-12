@@ -1,0 +1,14 @@
+[
+  {"id":"short","text":"Done."},
+  {"id":"question","text":"Which meeting would you like to move?"},
+  {"id":"negation","text":"I did not cancel the appointment."},
+  {"id":"draft","text":"The reply is ready for review. I haven't sent it."},
+  {"id":"time","text":"Lunch starts at 12:30 tomorrow.","alternatives":["Lunch starts at twelve thirty tomorrow."]},
+  {"id":"contact","text":"Noor Haddad shared the budget."},
+  {"id":"date","text":"The renewal is on March 18.","alternatives":["The renewal is on March eighteenth.","The renewal is on March 18th.","The renewal is on March eighteen."]},
+  {"id":"amount","text":"The balance is $45.","alternatives":["The balance is forty five dollars.","The balance is 45 dollars."]},
+  {"id":"correction","text":"The deadline changed from Tuesday to Thursday."},
+  {"id":"followup","text":"Send the notes after the review, then check the figures with the team."},
+  {"id":"podcast","text":"The speaker explains why the train was late about twenty minutes into the episode.","alternatives":["The speaker explains why the train was late about 20 minutes into the episode."]},
+  {"id":"agenda","text":"Your morning is open. After lunch you have a project review, a planning call, and a short break. The last meeting ends before dinner."}
+]

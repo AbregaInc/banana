@@ -1,5 +1,9 @@
 # Offline dictation and spoken Assistant turns
 
+See the [voice evaluation suite](VOICE-EVALS.md) for repeatable comparisons
+of recognition, speaker attribution, playback, meeting questions, synthesis
+and full-duplex replies. It benchmarks a later FluidAudio revision in isolation.
+
 The keyboard mic edits the focused field. The waveform in an empty Assistant
 composer starts a conversation after confirmation. These are separate gestures
 because only the latter submits a question when speech stops. Dictation never
@@ -39,8 +43,9 @@ rate. The priority here is intelligible text with competing voices.
   [FluidAudio's port](https://github.com/FluidInference/FluidAudio/blob/v0.18.6/Documentation/ASR/Cohere.md)
   supports the Nano INT8 encoder and FP16 decoder in our existing Swift
   dependency. The two large files and nine smaller ones total 529,794,507
-  bytes. The full checkpoint's encoder alone is about 3.7 GB. The port is
-  beta and lacks the word timing output needed by the podcast player.
+  bytes. The full checkpoint's encoder alone is about 3.7 GB. The app’s
+  pinned port lacks word timings. [Newer code](https://github.com/FluidInference/FluidAudio/pull/1240)
+  supports them with different model files.
 - [cohere-metal](https://github.com/BradleyFarquharson/cohere-metal) and
   nanoattention are useful GPU comparisons. Mac throughput numbers don't
   predict an iPhone's time from the end of a short utterance to insertion.
