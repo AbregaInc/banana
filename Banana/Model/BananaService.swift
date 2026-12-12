@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 
@@ -618,6 +619,18 @@ enum BananaService {
 
     static func hex(_ token: Data) -> String {
         token.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func calendarWatchChanges(
+        calendars: some Publisher<[GoogleCalendar], Never>,
+        accounts: some Publisher<[GoogleAccountCredential], Never>,
+        unreadable: some Publisher<Set<String>, Never>,
+        excluded: some Publisher<Set<String>, Never>
+    ) -> some Publisher<Void, Never> {
+        Publishers.CombineLatest4(calendars.removeDuplicates(), accounts.removeDuplicates(),
+                                  unreadable.removeDuplicates(), excluded.removeDuplicates())
+            .dropFirst()
+            .map { _ in () }
     }
 
     static func watchPlan(wanted: [String: [String]], channels: [Channel], now: Date,

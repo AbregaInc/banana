@@ -194,10 +194,12 @@ struct MirrorTransaction {
         try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM record WHERE type = ?", arguments: [type]) ?? 0
     }
 
+    static let waitingReplaySQL = "SELECT id FROM record WHERE type = ? AND waitingReplay > 0 AND waitingReplay = ? ORDER BY id"
+
     func waitingIDs(type: String, _ state: RecordMirror.Waiting? = nil) throws -> [String] {
         if let state {
-            return try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = ? AND waitingReplay = ? ORDER BY id",
-                                       arguments: [type, state.rawValue])
+            let sql = state == .no ? "SELECT id FROM record WHERE type = ? AND waitingReplay = ? ORDER BY id" : Self.waitingReplaySQL
+            return try String.fetchAll(db, sql: sql, arguments: [type, state.rawValue])
         }
         return try String.fetchAll(db, sql: "SELECT id FROM record WHERE type = ? AND waitingReplay > 0 ORDER BY id", arguments: [type])
     }

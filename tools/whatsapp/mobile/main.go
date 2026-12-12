@@ -22,6 +22,15 @@ type request struct {
 	Unread                                           bool
 	Options                                          []string
 }
+
+func (r request) allowsLinkedAccount(jid string) bool {
+	if r.Op != "read" && r.Op != "send" {
+		return true
+	}
+	linked, err := types.ParseJID(jid)
+	return err == nil && !linked.IsEmpty() && linked.ToNonAD().String() == r.Owner
+}
+
 type status struct {
 	Owner          string `json:"linked_jid"`
 	Phase          string
@@ -282,6 +291,10 @@ func call(r request) (any, error) {
 		if !a.WA().IsConnected() || !a.WA().IsAuthed() {
 			return nil, errors.New("WhatsApp is offline")
 		}
+		linked := a.WA().LinkedJID()
+		if !r.allowsLinkedAccount(linked) {
+			return nil, errors.New("The linked WhatsApp account changed")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if r.Op == "archive" || r.Op == "unarchive" {
@@ -325,10 +338,6 @@ func call(r request) (any, error) {
 		if strings.TrimSpace(r.Text) == "" {
 			return nil, errors.New("Empty message")
 		}
-		linked, err := types.ParseJID(a.WA().LinkedJID())
-		if err != nil || linked.IsEmpty() || linked.ToNonAD().String() != r.Owner {
-			return nil, errors.New("The linked WhatsApp account changed")
-		}
 		id, err := a.WA().SendText(ctx, jid, r.Text)
 		if err != nil {
 			return sendReceipt{}, err
@@ -340,7 +349,7 @@ func call(r request) (any, error) {
 		if jid.Server == types.GroupServer {
 			kind = "group"
 		}
-		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked.String(), Text: r.Text, DisplayText: r.Text}, kind), nil
+		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: r.Text, DisplayText: r.Text}, kind), nil
 	}
 	return nil, errors.New("Unknown action")
 }

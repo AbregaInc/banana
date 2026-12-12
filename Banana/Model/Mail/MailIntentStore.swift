@@ -842,6 +842,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     func discardUndeliveredRuleAssertions(account: String) async throws -> [String] {
         try await queue.write { db in
             let messages = try String.fetchAll(db, sql: "SELECT DISTINCT gmail_msg_id FROM label_intent WHERE account=? AND origin=1 AND state=0 ORDER BY gmail_msg_id", arguments: [account])
+            guard !messages.isEmpty else { return [] }
             let groups = try Int64.fetchAll(db, sql: "SELECT DISTINCT group_seq FROM label_intent WHERE account=? AND origin=1 AND state=0", arguments: [account])
             try db.execute(sql: "DELETE FROM label_intent WHERE account=? AND origin=1 AND state=0", arguments: [account])
             for group in groups { try Self.removeEmptyGroup(group, db: db) }

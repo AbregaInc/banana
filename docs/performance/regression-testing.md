@@ -1396,6 +1396,38 @@ While visible, the direct inbox checks the leading chat and unread pages and 50 
 messages. It refreshes expanded pages on paging, explicit refresh and once a minute.
 A change outside the leading pages can take up to a minute to appear during idle polling.
 
+## Background work with a stationary inbox
+
+Compare the same inputs at `75c13c53` and with these changes. The earlier counts follow the
+previous loops. Run the named model tests and the messaging package command above to check
+the new behavior.
+
+| Input | Earlier work | Current work | Regression test |
+| --- | --- | --- | --- |
+| Six unchanged cloud Mail pages ten seconds apart | Six feed commits | Zero commits. New mail, an hour elapsed or a clock reversal still cause writes. | `testUnchangedPollsAvoidWritesWithoutLosingProgressOrHourlyCheckpoint` |
+| Empty or entirely deferred Mail content reply | The next step could immediately request the same batch | No new request in six checks before the five-second retry deadline. Partial success continues immediately. | `testEmptyAndDeferredPagesKeepOpenedWorkWithoutSpinning`, `testPartialPageContinuesImmediatelyWithOnlyDeferredMessages` |
+| Nineteen unchanged direct chat reads three seconds apart after the first page | Nineteen more resolutions of sender identities | Zero repeated resolutions. A changed receipt or edit takes effect on the next read. | `unchangedReaderPollsSkipRepeatedWorkAndRefreshChangedReceipts` |
+| Settings open for a minute awaiting another device | Display held awake and progress checked each second | No migration display hold or progress timer while waiting | `testASpokeSaysItWaitsForTheIPhone`, `testSettingsWatchesOnlyWhileAnUploadIsActuallyRunningInTheForeground` |
+| Six identical calendar reloads | Six calendar watch triggers before debouncing | Zero triggers. Account, access and exclusion changes still trigger work. | `testCalendarWatchChangesSkipTheStartupEchoAndRepeatedReloadsButPreserveRecovery` |
+| 10,000 progress callbacks for one podcast download | 10,000 main actor tasks | 101 deliveries including zero and completion | `testProgressCoalescesRepeatedPercentagesBeforeMainActorDelivery` |
+| Three downloaded episodes in a 10,000-episode catalog | 10,000 payloads decoded | Three decoded for transfer, zero for the Watch manifest | `testSparseDownloadReconciliationAvoidsWholeArchiveDecoding` |
+| Replaying identical wellness records | Three collections published and state saved | Zero publications or saves | `testSyncOnlyPublishesChangedCollectionsAndSuppressesReplays` |
+
+Two synthetic SQLite 3.54.0 comparisons on arm64 macOS use the schema and SQL at each revision.
+Check identical ordered output before timing. These warm median times measure database work only.
+
+* **Mail snooze rules** — Load `MailIndexSchema.schema` in memory with one account and 180,000
+  one-message threads. Give the first message one user snooze label and all others only INBOX.
+  Run the candidate-thread query from `deriveRules` twelve times after one warm-up. The median
+  fell from 60.26 ms to 0.0023 ms. A SQLite progress callback every 1,000 instructions fired
+  3,240 times before and zero times after. Check the plan with
+  `testIdleRuleLookupUsesLabelMembershipBeforeReadingMessages`.
+* **Sync replay** — Migrate an empty file with `RecordMirror`. Insert 100,000 records with decimal
+  IDs, 200-byte fields, empty clocks and no pending replay, cycling through 50 types. Time
+  `waitingIDs` for state 2 once per type, alternating revision order over 30 runs. The median
+  per 50 queries fell from 20.80 ms to 0.36 ms. Also check mixed queues and ordering with
+  `testReplayLookupsUseTheWaitingIndexAndPreserveOrderingAndState`.
+
 Measure energy separately on the same physical iPad with fixed brightness, charging conditions,
 account data and network. Compare equal idle intervals with Mail hidden, email only, a mixed
 inbox after paging and an open chat. Record CPU time, wakeups, network activity, thermal state

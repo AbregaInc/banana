@@ -9,6 +9,15 @@ import (
 	"github.com/openclaw/wacli/internal/store"
 )
 
+func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
+	for _, op := range []string{"send", "read"} {
+		r := request{Op: op, Owner: "100@s.whatsapp.net"}
+		if !r.allowsLinkedAccount("100:1@s.whatsapp.net") || r.allowsLinkedAccount("200@s.whatsapp.net") || r.allowsLinkedAccount("") {
+			t.Fatal("wrong account scope", op)
+		}
+	}
+}
+
 func TestOfflineArchive(t *testing.T) {
 	if _, err := call(request{Op: "open", Directory: t.TempDir()}); err != nil {
 		t.Fatal(err)

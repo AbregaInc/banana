@@ -36,11 +36,8 @@ actor GmailHistorySync {
         guard profile.emailAddress?.lowercased() == account else { throw Failure.wrongAccount }
         try Task.checkCancellation()
         try await recover(account)
-        let position = try await stores.index.read { db -> (String?, Int64?) in
-            guard let row = try Row.fetchOne(db, sql: "SELECT checkpoint,last_sync_at FROM account WHERE email=?", arguments: [account]) else { return (nil, nil) }
-            return (row["checkpoint"], row["last_sync_at"])
-        }
-        guard var rawPosition = position.0, var checkpoint = GmailNumber.unsigned(rawPosition), checkpoint > 0 else {
+        let position = try await stores.index.read { try MailSyncCheckpoint.position(account: account, in: $0) }
+        guard var rawPosition = position.checkpoint, var checkpoint = GmailNumber.unsigned(rawPosition), checkpoint > 0 else {
             return .needsReconcile
         }
         let requestStart = checkpoint
@@ -66,7 +63,7 @@ actor GmailHistorySync {
             }
             guard let latest = page.historyId, latest >= checkpoint else { throw Failure.malformed }
             if (page.history ?? []).isEmpty, page.nextPageToken == nil, pages == 0,
-               let synced = position.1, synced >= 0, nowMS >= synced, nowMS - synced < 3_600_000 {
+               MailSyncCheckpoint.isRecent(position.synced, nowMS: nowMS) {
                 return .current(checkpoint: checkpoint, committedPages: 0, hasMore: false)
             }
             let expected = checkpoint

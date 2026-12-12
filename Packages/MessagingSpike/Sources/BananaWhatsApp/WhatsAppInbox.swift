@@ -69,11 +69,12 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
     public let BananaArchiveNotice: String?
     public let PayloadKind: String?
 
-    private var missingPayloadKind: String? {
-        guard !Revoked, !DeletedForMe, Text.isEmpty, MediaType.isEmpty, (MediaCaption ?? "").isEmpty,
-              (Filename ?? "").isEmpty, (ReactionToID ?? "").isEmpty, DisplayText.isEmpty || DisplayText == "(message)" else { return nil }
-        return PayloadKind
+    var hasMissingPayload: Bool {
+        !Revoked && !DeletedForMe && Text.isEmpty && MediaType.isEmpty && (MediaCaption ?? "").isEmpty &&
+            (Filename ?? "").isEmpty && (ReactionToID ?? "").isEmpty && (DisplayText.isEmpty || DisplayText == "(message)")
     }
+
+    private var missingPayloadKind: String? { hasMissingPayload ? PayloadKind : nil }
 
     public var isProtocolOnly: Bool {
         if PayloadKind == "pollUpdateApplied" { return true }
@@ -425,6 +426,59 @@ public enum WhatsAppInbox {
         public var messages: [WhatsAppText] = []
         public var reactions: [String: [String: String]] = [:]
         public var cursor: String?
+    }
+
+    struct HistoryReader: Sendable {
+        let owner: String
+        let chat: String
+        let limit: Int
+        let anchor: String?
+        private var last: (data: Data, names: WhatsAppNames, time: ContinuousClock.Instant)?
+
+        init(owner: String, chat: String, limit: Int, anchor: String?) {
+            self.owner = owner
+            self.chat = chat
+            self.limit = limit
+            self.anchor = anchor
+        }
+
+        mutating func update(_ data: Data, names: WhatsAppNames, repair: WhatsAppHistoryRepair,
+                             at now: ContinuousClock.Instant = .now,
+                             resolve: (inout WhatsAppNames, Set<String>) throws -> Bool) throws -> Timeline? {
+            if let last, last.time.duration(to: now) < .seconds(60), last.names == names, last.data == data { return nil }
+            last = nil
+            guard let page = try decode(History.self, data) else { throw Failure.invalidResponse }
+            let rows = page.messages ?? []
+            var directory = names
+            let resolved = try resolve(&directory, identities(rows))
+            directory.rememberSenders(rows, history: true)
+            if rows.contains(where: WhatsAppHistoryRepair.needsLookup) {
+                let classified = repair.applying(to: data, owner: names.linkedJID)
+                return try timeline(repair.withMessageDetails(classified, names: directory), in: chat, names: directory)
+            }
+            if resolved, data.count <= 1_048_576 { last = (data, names, now) }
+            return timeline(records: rows, cursor: page.page?.next_cursor, in: chat, names: directory)
+        }
+    }
+
+    struct ReadBoundary: Sendable {
+        private var acknowledged: String?
+        private var sending: String?
+        private var retry: (id: String, after: ContinuousClock.Instant)?
+
+        mutating func begin(_ id: String, at now: ContinuousClock.Instant = .now) -> Bool {
+            guard sending == nil, id != acknowledged else { return false }
+            if let retry, id == retry.id, now < retry.after { return false }
+            sending = id
+            return true
+        }
+
+        mutating func finish(_ id: String, accepted: Bool, at now: ContinuousClock.Instant = .now) {
+            guard sending == id else { return }
+            sending = nil
+            if accepted { acknowledged = id; retry = nil }
+            else { retry = (id, now + .seconds(15)) }
+        }
     }
 
     public struct ChatItem: Identifiable, Equatable, Sendable {

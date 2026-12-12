@@ -803,6 +803,8 @@ final class MoveOverTests: XCTestCase {
         await phone.start(listening: false)
         XCTAssertLessThan(Date().timeIntervalSince(began), 5, "given up on, not waited for")
         XCTAssertEqual(phone.state.personal.phase, .waiting)
+        XCTAssertNil(MoveOver.progress.activity)
+        XCTAssertEqual(phone.progressNow?.stage, .willRetry("your data"))
         XCTAssertTrue(events.all.contains { $0.contains("didn't drain") && $0.contains("DrainTimedOut") })
 
         await phone.advance()
@@ -890,6 +892,7 @@ extension MoveOverTests {
         typealias P = MoveOver.Progress
         XCTAssertEqual(P(stage: .waitingForIPhone).text(locale: english), "Moving to Banana · waiting for your iPhone")
         XCTAssertEqual(P(stage: .reading("workouts")).text(locale: english), "Moving to Banana · reading workouts")
+        XCTAssertEqual(P(stage: .willRetry("workouts")).text(locale: english), "Moving to Banana · will retry workouts")
         XCTAssertEqual(P(stage: .uploading(done: 1_240, of: 6_800)).text(locale: english),
                        "Moving to Banana · uploading 1,240 of 6,800")
         XCTAssertEqual(P(stage: .moving).text(locale: english), "Moving to Banana")
@@ -908,18 +911,23 @@ extension MoveOverTests {
         let phone = move("phone", hub: true, engine: try await engine("phone", hub: true, store: store),
                          channels: [channel], adapters: [store], modes: phoneModes)
         var duringDrain: MoveOver.Progress?
-        channel.onDrain = { [weak phone] in duringDrain = phone?.progressNow }
+        channel.onDrain = { [weak phone] in
+            duringDrain = phone?.progressNow
+            XCTAssertEqual(MoveOver.progress.activity, .reading)
+        }
         channel.failing = true
         await phone.start(listening: false)
         XCTAssertEqual(duringDrain?.stage, .reading("voice notes"), "while the drain reads")
-        XCTAssertEqual(phone.progressNow?.stage, .reading("voice notes"), "a drain that stopped goes again from there")
-        try await waitUntil { MoveOver.progress.value?.stage == .reading("voice notes") }
+        XCTAssertEqual(phone.progressNow?.stage, .willRetry("voice notes"))
+        XCTAssertNil(MoveOver.progress.activity)
+        try await waitUntil { MoveOver.progress.value?.stage == .willRetry("voice notes") }
 
         channel.failing = false
         let server = self.server!
         channel.onDrain = { server.offline = ["phone"] }
         await phone.advance()
         XCTAssertEqual(phone.state.personal.phase, .seeding)
+        XCTAssertNil(MoveOver.progress.activity, "an offline backlog does not hold the display awake")
         let stage = try XCTUnwrap(phone.progressNow?.stage)
         XCTAssertTrue(stage == .uploading(done: 0, of: 3) || stage == .moving, "\(stage)")
 
@@ -941,7 +949,35 @@ extension MoveOverTests {
                        channels: [channel], adapters: [macStore], modes: macModes)
         await mac.start(listening: false)
         XCTAssertEqual(mac.progressNow?.stage, .waitingForIPhone)
+        XCTAssertNil(MoveOver.progress.activity)
+        XCTAssertFalse(MoveOver.progress.shouldWatch(active: true))
         mac.stop()
+    }
+
+    func testSettingsWatchesOnlyWhileAnUploadIsActuallyRunningInTheForeground() {
+        let model = MoveOver.ProgressModel()
+        model.interval = 0
+        defer { model.setActivity(nil) }
+        let idle = Array(repeating: true, count: 60)
+        model.publish(.init(stage: .waitingForIPhone))
+        XCTAssertNotNil(model.line)
+        XCTAssertEqual(idle.count, 60)
+        XCTAssertEqual(idle.filter { model.shouldWatch(active: $0) }.count, 0)
+        model.setActivity(.reading)
+        model.publish(.init(stage: .reading("plans")))
+        XCTAssertFalse(model.shouldWatch(active: true))
+        model.setActivity(.seeding)
+        model.publish(.init(stage: .uploading(done: 1, of: 2)))
+        XCTAssertEqual([true, false, true].map { model.shouldWatch(active: $0) }, [true, false, true])
+        model.setActivity(nil)
+        XCTAssertFalse(model.shouldWatch(active: true))
+        XCTAssertEqual(model.value?.stage, .uploading(done: 1, of: 2))
+        model.setActivity(.seeding)
+        XCTAssertTrue(model.shouldWatch(active: true))
+        model.setActivity(nil)
+        model.publish(nil)
+        XCTAssertNil(model.line)
+        XCTAssertFalse(model.shouldWatch(active: true))
     }
 
     func testNothingCoveredSaysNothing() async throws {

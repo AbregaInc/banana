@@ -5,6 +5,16 @@ import GRDB
 enum MailSyncCheckpoint {
     enum Failure: Error { case transactionRequired }
 
+    static func position(account: String, in db: Database) throws -> (checkpoint: String?, synced: Int64?) {
+        let row = try Row.fetchOne(db, sql: "SELECT checkpoint,last_sync_at FROM account WHERE email=?", arguments: [account])
+        return (row?["checkpoint"], row?["last_sync_at"])
+    }
+
+    static func isRecent(_ synced: Int64?, nowMS: Int64) -> Bool {
+        guard let synced, synced >= 0, nowMS >= synced else { return false }
+        return nowMS - synced < 3_600_000
+    }
+
     @discardableResult
     static func expire(account: String, expected: String, in db: Database) throws -> Bool {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }

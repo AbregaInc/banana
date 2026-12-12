@@ -53,9 +53,7 @@ final class DownloadManager: NSObject, ObservableObject {
     }
     private var manualDownloads: Set<String> = []
     private var transferred: Set<String> = []
-    private var taskEpisode: [Int: String] = [:]
-    private var taskPodcast: [Int: UUID] = [:]
-    private var activeTasks: [String: URLSessionDownloadTask] = [:]
+    private let activeTasks = PodcastDownloadTasks()
     private var peerTasks: [String: Task<Void, Never>] = [:]
 
     var powerSummary: String {
@@ -98,7 +96,6 @@ final class DownloadManager: NSObject, ObservableObject {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
-    private var lastPercent: [String: Int] = [:]
     private var resumeData: [String: Data] = [:]
     private var resumeDataOrder: [String] = []
     private static let maxResumeCheckpoints = 6
@@ -171,21 +168,12 @@ final class DownloadManager: NSObject, ObservableObject {
                 guard let self else { return }
                 for task in tasks {
                     guard let download = task as? URLSessionDownloadTask,
-                          let (episodeID, podcastID) = Self.identity(of: task) else { continue }
-                    self.taskEpisode[task.taskIdentifier] = episodeID
-                    self.taskPodcast[task.taskIdentifier] = podcastID
-                    self.activeTasks[episodeID] = download
-                    if self.index[episodeID] == nil { self.states[episodeID] = .downloading(0) }
+                          let episodeID = self.activeTasks.adopt(download),
+                          self.index[episodeID] == nil, !self.isInFlight(episodeID) else { continue }
+                    self.states[episodeID] = .downloading(0)
                 }
             }
         }
-    }
-
-    nonisolated private static func identity(of task: URLSessionTask) -> (episodeID: String, podcastID: UUID?)? {
-        guard let desc = task.taskDescription, desc.count > 36 else { return nil }
-        let podcastID = UUID(uuidString: String(desc.prefix(36)))
-        let episodeID = String(desc.dropFirst(37))
-        return episodeID.isEmpty ? nil : (episodeID, podcastID)
     }
 
     private func saveManual() {
@@ -238,9 +226,10 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func backfillWatch() {
         guard let library, connectivity != nil else { return }
+        let pending = downloadedEpisodeIDs.subtracting(transferred)
         for podcast in library.podcasts where podcast.syncToWatch {
-            for episode in podcast.episodes {
-                guard isDownloaded(episode.id), !transferred.contains(episode.id) else { continue }
+            guard let episodes = try? podcast.episodes(matching: pending) else { continue }
+            for episode in episodes {
                 if let instructed = watchInstructedAt[episode.id] {
                     guard Date().timeIntervalSince(instructed) > 3600 else { continue }
                     markWatchInstructed(episode.id)
@@ -422,10 +411,7 @@ final class DownloadManager: NSObject, ObservableObject {
         } else {
             task = session.downloadTask(with: URLRequest(url: episode.audioURL))
         }
-        task.taskDescription = "\(podcast.id.uuidString)|\(episode.id)"
-        taskEpisode[task.taskIdentifier] = episode.id
-        taskPodcast[task.taskIdentifier] = podcast.id
-        activeTasks[episode.id] = task
+        activeTasks.start(task, episodeID: episode.id, podcastID: podcast.id)
 
         let held = !allowCellular && !NetworkMonitor.shared.isCheap
         states[episode.id] = held ? .waitingForWiFi : .downloading(0)
@@ -450,14 +436,9 @@ final class DownloadManager: NSObject, ObservableObject {
             saveManual()
             return
         }
-        guard let task = activeTasks[episodeID] else { return }
-        taskEpisode[task.taskIdentifier] = nil
-        taskPodcast[task.taskIdentifier] = nil
-        activeTasks[episodeID] = nil
-        task.cancel()
+        guard activeTasks.cancel(episodeID) else { return }
         states[episodeID] = nil
         progressTicker.fractions[episodeID] = nil
-        lastPercent[episodeID] = nil
         resumeData[episodeID] = nil
         resumeDataOrder.removeAll { $0 == episodeID }
         manualDownloads.remove(episodeID)
@@ -499,41 +480,36 @@ final class DownloadManager: NSObject, ObservableObject {
                       let podcastID = note.userInfo?["podcastID"] as? UUID,
                       let episodeIDs = note.userInfo?["episodeIDs"] as? [String] else { return }
                 Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: ToastCenter.window + .seconds(1))
+                    do { try await Task.sleep(for: ToastCenter.window + .seconds(1)) } catch { return }
                     guard let self, let podcast = self.library?.podcast(podcastID) else { return }
-                    for id in episodeIDs { self.deleteIfPlayed(id, podcast: podcast) }
+                    let played = episodeIDs.filter { self.isDownloaded($0) && podcast.completed.contains($0) }
+                    guard !played.isEmpty else { return }
+                    self.withDeferredPersistence {
+                        for id in played where self.isDownloaded(id) { self.delete(id) }
+                    }
+                    self.pushWatchManifest()
                 }
             }
         }
     }
 
-    func deleteIfPlayed(_ episodeID: String, podcast: Podcast, pushManifest: Bool = true) {
-        guard index[episodeID] != nil, podcast.completed.contains(episodeID) else { return }
-        let keep = Set(podcast.nextUnplayed(podcast.downloadRule.count) {
-            NarratorVoiceStore.shared.voice(episodeID: $0, narrator: $1)
-        }.map(\.id))
-        guard !keep.contains(episodeID) else { return }
-        delete(episodeID)
-        if pushManifest { pushWatchManifest() }
-    }
-
     func removePlayedDownloads() {
         guard let library else { return }
+        let downloaded = downloadedEpisodeIDs
         withDeferredPersistence {
             for podcast in library.podcasts {
-                for episode in podcast.episodes where index[episode.id] != nil && podcast.completed.contains(episode.id) {
-                    deleteIfPlayed(episode.id, podcast: podcast, pushManifest: false)
-                }
+                let played = downloaded.intersection(podcast.completed)
+                guard let ids = try? podcast.episodeIDs(matching: played) else { continue }
+                for id in ids where isDownloaded(id) { delete(id) }
             }
         }
         pushWatchManifest()
     }
 
     func removeAllDownloads(for podcast: Podcast) {
+        guard let ids = try? podcast.episodeIDs(matching: downloadedEpisodeIDs) else { return }
         withDeferredPersistence {
-            for episode in podcast.episodes where index[episode.id] != nil {
-                delete(episode.id)
-            }
+            for id in ids where isDownloaded(id) { delete(id) }
         }
     }
 
@@ -548,11 +524,12 @@ final class DownloadManager: NSObject, ObservableObject {
             if case .downloading = state(episode.id) { continue }
             autoDownload(episode, podcast: podcast)
         }
+        let candidates = downloadedEpisodeIDs.subtracting(keep)
+        guard let ids = try? podcast.episodeIDs(matching: candidates) else { return }
         withDeferredPersistence {
-            for episode in podcast.episodes where index[episode.id] != nil && !keep.contains(episode.id) {
-                let played = podcast.completed.contains(episode.id)
-                guard played || !manualDownloads.contains(episode.id) else { continue }
-                delete(episode.id)
+            for id in ids where isDownloaded(id) {
+                guard podcast.completed.contains(id) || !manualDownloads.contains(id) else { continue }
+                delete(id)
             }
         }
         if pushManifest { pushWatchManifest() }
@@ -560,9 +537,11 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func resyncWatch() {
         guard let library, connectivity != nil else { return }
+        let downloaded = downloadedEpisodeIDs
         for podcast in library.podcasts where podcast.syncToWatch {
-            for episode in podcast.episodes {
-                guard isDownloaded(episode.id), let fileURL = localURL(for: episode.id) else { continue }
+            guard let episodes = try? podcast.episodes(matching: downloaded) else { continue }
+            for episode in episodes {
+                guard let fileURL = localURL(for: episode.id) else { continue }
                 markWatchInstructed(episode.id)
                 sendFile(episodeID: episode.id, title: episode.title, podcast: podcast, fileURL: fileURL)
             }
@@ -571,23 +550,21 @@ final class DownloadManager: NSObject, ObservableObject {
     }
 
     var watchPendingCount: Int {
-        guard let library else { return 0 }
-        var count = 0
+        watchManifest(matching: downloadedEpisodeIDs.subtracting(transferred))?.count ?? 0
+    }
+
+    private func watchManifest(matching downloaded: Set<String>) -> [String]? {
+        guard let library else { return nil }
+        var ids: [String] = []
         for podcast in library.podcasts where podcast.syncToWatch {
-            for episode in podcast.episodes
-            where isDownloaded(episode.id) && !transferred.contains(episode.id) {
-                count += 1
-            }
+            guard let matches = try? podcast.episodeIDs(matching: downloaded) else { return nil }
+            ids += matches
         }
-        return count
+        return ids
     }
 
     func pushWatchManifest() {
-        guard let library, let connectivity else { return }
-        var ids: [String] = []
-        for podcast in library.podcasts where podcast.syncToWatch {
-            for episode in podcast.episodes where isDownloaded(episode.id) { ids.append(episode.id) }
-        }
+        guard let connectivity, let ids = watchManifest(matching: downloadedEpisodeIDs) else { return }
         connectivity.syncWatchManifest(ids)
     }
 
@@ -643,7 +620,6 @@ final class DownloadManager: NSObject, ObservableObject {
     fileprivate func finishDownload(episodeID: String, podcastID: UUID?, tempURL: URL, ext: String,
                                     declaredSlots: DeclaredAdSlots? = nil) {
         progressTicker.fractions[episodeID] = nil
-        lastPercent[episodeID] = nil
         resumeData[episodeID] = nil
         resumeDataOrder.removeAll { $0 == episodeID }
         let name = "\(UUID().uuidString).\(ext)"
@@ -659,12 +635,12 @@ final class DownloadManager: NSObject, ObservableObject {
         saveIndex()
 
         let owner = podcastID.flatMap { library?.podcast($0) }
-        let downloaded = owner?.episodes.first(where: { $0.id == episodeID })
+        let downloaded = owner?.episode(episodeID)
         if let declaredSlots {
             skipPlans?.adopt(declaredSlots, episode: downloaded, podcast: owner)
         } else if let downloaded, let owner {
             skipPlans?.forget(episodeID: episodeID)
-        NarratorVoiceStore.shared.forget(episodeID: episodeID)
+            NarratorVoiceStore.shared.forget(episodeID: episodeID)
             skipPlans?.requestBuild(episode: downloaded, podcast: owner, reason: "download")
             classifyNarratorVoiceIfNeeded(episode: downloaded, podcast: owner)
         }
@@ -743,15 +719,10 @@ extension DownloadManager: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                                 totalBytesExpectedToWrite: Int64) {
-        let id = downloadTask.taskIdentifier
-        let fraction = totalBytesExpectedToWrite > 0
-            ? Double(totalBytesWritten) / Double(totalBytesExpectedToWrite) : 0
-        let carried = Self.identity(of: downloadTask)?.episodeID
+        guard let fraction = activeTasks.progress(downloadTask, written: totalBytesWritten,
+                                                 expected: totalBytesExpectedToWrite) else { return }
         Task { @MainActor in
-            guard let episodeID = self.taskEpisode[id] ?? carried else { return }
-            let percent = Int(fraction * 100)
-            guard percent != self.lastPercent[episodeID] else { return }
-            self.lastPercent[episodeID] = percent
+            guard let episodeID = self.activeTasks.adopt(downloadTask) else { return }
             if case .downloading = self.state(episodeID) {} else {
                 self.states[episodeID] = .downloading(0)
             }
@@ -761,60 +732,43 @@ extension DownloadManager: URLSessionDownloadDelegate {
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didFinishDownloadingTo location: URL) {
-        let id = downloadTask.taskIdentifier
-        let ext = downloadTask.originalRequest?.url?.pathExtension.isEmpty == false
-            ? downloadTask.originalRequest!.url!.pathExtension : "mp3"
+        let ext = downloadTask.originalRequest?.url?.pathExtension ?? ""
         let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try? FileManager.default.moveItem(at: location, to: staged)
 
-        let carried = Self.identity(of: downloadTask)
-        let declaredSlots: DeclaredAdSlots? = {
-            guard let episodeID = carried?.episodeID,
-                  let response = downloadTask.response as? HTTPURLResponse else { return nil }
-            let length = response.expectedContentLength
-            let slots = DeclaredAdSlots.capture(episodeID: episodeID, headers: response.allHeaderFields,
-                                                byteCount: length > 0 ? Int64(length) : nil)
-            return slots.isEmpty ? nil : slots
-        }()
+        let response = downloadTask.response as? HTTPURLResponse
         Task { @MainActor in
-            guard let episodeID = self.taskEpisode[id] ?? carried?.episodeID else {
+            guard let (episodeID, podcastID) = self.activeTasks.complete(downloadTask) else {
                 try? FileManager.default.removeItem(at: staged)
                 return
             }
-            let podcastID = self.taskPodcast[id] ?? carried?.podcastID
-            self.taskEpisode[id] = nil; self.taskPodcast[id] = nil
-            self.activeTasks[episodeID] = nil
-            self.finishDownload(episodeID: episodeID, podcastID: podcastID, tempURL: staged, ext: ext,
-                                declaredSlots: declaredSlots)
+            let declaredSlots = response.flatMap { response -> DeclaredAdSlots? in
+                let length = response.expectedContentLength
+                let slots = DeclaredAdSlots.capture(episodeID: episodeID, headers: response.allHeaderFields,
+                                                    byteCount: length > 0 ? length : nil)
+                return slots.isEmpty ? nil : slots
+            }
+            self.finishDownload(episodeID: episodeID, podcastID: podcastID, tempURL: staged,
+                                ext: ext.isEmpty ? "mp3" : ext, declaredSlots: declaredSlots)
         }
     }
 
     nonisolated func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        activeTasks.endProgress(task)
         guard let error else { return }
-        let nsError = error as NSError
-        if nsError.domain == NSURLErrorDomain, nsError.code == NSURLErrorCancelled,
-           nsError.userInfo[NSURLSessionDownloadTaskResumeData] == nil {
-            return
-        }
-        let id = task.taskIdentifier
-        let carried = Self.identity(of: task)?.episodeID
         let resume = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         Task { @MainActor in
-            if let episodeID = self.taskEpisode[id] ?? carried {
-                self.states[episodeID] = .failed
-                self.progressTicker.fractions[episodeID] = nil
-                self.lastPercent[episodeID] = nil
-                if let resume {
-                    self.resumeData[episodeID] = resume
-                    self.resumeDataOrder.removeAll { $0 == episodeID }
-                    self.resumeDataOrder.append(episodeID)
-                    while self.resumeDataOrder.count > Self.maxResumeCheckpoints {
-                        let evicted = self.resumeDataOrder.removeFirst()
-                        self.resumeData[evicted] = nil
-                    }
+            guard let episodeID = self.activeTasks.complete(task)?.episodeID else { return }
+            self.states[episodeID] = .failed
+            self.progressTicker.fractions[episodeID] = nil
+            if let resume {
+                self.resumeData[episodeID] = resume
+                self.resumeDataOrder.removeAll { $0 == episodeID }
+                self.resumeDataOrder.append(episodeID)
+                while self.resumeDataOrder.count > Self.maxResumeCheckpoints {
+                    let evicted = self.resumeDataOrder.removeFirst()
+                    self.resumeData[evicted] = nil
                 }
-                self.taskEpisode[id] = nil; self.taskPodcast[id] = nil
-                self.activeTasks[episodeID] = nil
             }
         }
     }

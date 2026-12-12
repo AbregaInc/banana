@@ -94,6 +94,63 @@ import Testing
     #expect(merged == ["kept": "Old text", "edited": "Noor: New text", "revoked": "Noor: Message deleted"])
 }
 
+@Test func unchangedReaderPollsSkipRepeatedWorkAndRefreshChangedReceipts() throws {
+    let now = ContinuousClock.now
+    let repair = WhatsAppHistoryRepair(store: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    var resolutions = 0
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    func data(_ text: String, receipt: Int = 0, media: String = "") throws -> Data {
+        let row: [String: Any] = ["ChatJID": chat, "MsgID": "one", "SenderName": "Noor", "SenderJID": owner,
+                                  "FromMe": true, "Revoked": false, "DeletedForMe": false, "Text": text,
+                                  "DisplayText": text, "MediaType": media, "ReadBy": receipt]
+        return try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]], options: .sortedKeys)
+    }
+    func poll(_ data: Data, seconds: Int, resolved: Bool = true) throws -> WhatsAppInbox.Timeline? {
+        try reader.update(data, names: directory, repair: repair, at: now + .seconds(seconds)) { _, _ in
+            resolutions += 1
+            return resolved
+        }
+    }
+    let first = try data("Hello")
+    #expect(try poll(first, seconds: 0)?.messages.first?.ReadBy == 0)
+    let repeats = stride(from: 3, to: 60, by: 3)
+    for tick in repeats { #expect(try poll(first, seconds: tick) == nil) }
+    #expect(Array(repeats).count == 19)
+    #expect(resolutions == 1)
+    #expect(try poll(first, seconds: 60) != nil)
+    #expect(try poll(data("Hello", receipt: 1), seconds: 61)?.messages.first?.ReadBy == 1)
+    #expect(try poll(data("Edited"), seconds: 62)?.messages.first?.Text == "Edited")
+    try directory.replaceGroups(Data(#"{"success":true,"data":[{"JID":"2@g.us","Name":"Plan"}]}"#.utf8))
+    #expect(try poll(data("Edited"), seconds: 63) != nil)
+    #expect(try poll(first, seconds: 64, resolved: false) != nil)
+    #expect(try poll(first, seconds: 65) != nil)
+    reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    #expect(try poll(first, seconds: 66) != nil)
+    for changedExternally in try [data("Poll: Check"), data("Poll vote"), data(""), data("Pin", media: "location")] {
+        #expect(try poll(changedExternally, seconds: 67) != nil)
+        #expect(try poll(changedExternally, seconds: 68) != nil)
+    }
+}
+
+@Test func readAcknowledgementFollowsAcceptanceAndRetriesOnlyWhileNeeded() {
+    let now = ContinuousClock.now
+    var boundary = WhatsAppInbox.ReadBoundary()
+    func begin(_ id: String, at instant: ContinuousClock.Instant) -> Bool { boundary.begin(id, at: instant) }
+    #expect(begin("first", at: now))
+    #expect(!begin("first", at: now))
+    boundary.finish("first", accepted: false, at: now)
+    #expect(!begin("first", at: now + .seconds(3)))
+    #expect(begin("first", at: now + .seconds(15)))
+    boundary.finish("first", accepted: true, at: now + .seconds(15))
+    #expect(!begin("first", at: now + .seconds(18)))
+    #expect(begin("second", at: now + .seconds(18)))
+    boundary.finish("second", accepted: false, at: now + .seconds(18))
+    #expect(begin("newest", at: now + .seconds(19)))
+}
+
 @Test func transcriptIsOrderedAndScoped() throws {
     let rows = ["new", "deleted", "foreign", "old"].map {
         ["ChatJID": $0 == "foreign" ? "other" : "selected", "MsgID": $0, "SenderName": "",
