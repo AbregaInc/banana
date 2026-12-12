@@ -653,6 +653,10 @@ private final class ResumeOnce<T> {
 enum MovePace {
     static let whileAway: TimeInterval = 5 * 60
 
+    static func shouldStartTicker(active: Bool, engineRunning: Bool, ticking: Bool) -> Bool {
+        active && engineRunning && !ticking
+    }
+
     static func stepDue(last: Date?, now: Date) -> Bool {
         last.map { now.timeIntervalSince($0) >= whileAway } ?? true
     }

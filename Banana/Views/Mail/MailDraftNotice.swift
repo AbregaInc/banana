@@ -14,15 +14,14 @@ struct MailDraftNotice: View {
                 VStack(alignment: .leading) {
                     Text("\(subjects[id] ?? "Draft") changed elsewhere")
                     HStack {
-                        action("Keep mine", question: question, draft: id, choice: .keepMine)
-                        action("Use Gmail's", question: question, draft: id, choice: .useOther)
+                        actions(question, draft: id)
                     }
                 }
                 .task(id: id) { await loadSubject(id) }
             case .sendUnconfirmed(let id, _):
                 VStack(alignment: .leading) {
                     Text("Send not confirmed: \(subjects[id] ?? "Draft")")
-                    action("Check again", question: question, draft: id, choice: .checkAgain)
+                    actions(question, draft: id)
                 }
                 .task(id: id) { await loadSubject(id) }
             default: EmptyView()
@@ -36,16 +35,32 @@ struct MailDraftNotice: View {
         }
     }
 
-    private func action(_ title: String, question: MailQuestion, draft: MailDraftID, choice: MailChoice) -> some View {
-        Button(title) {
-            answering.insert(question.id)
-            Task { @MainActor in
-                await session.resolveDraftQuestion(draft, choice: choice)
-                answering.remove(question.id)
+    private func actions(_ question: MailQuestion, draft: MailDraftID) -> some View {
+        ForEach(question.choices, id: \.self) { choice in
+            if let title = choice.draftActionTitle {
+                Button(title) {
+                    guard answering.insert(question.id).inserted else { return }
+                    Task { @MainActor in
+                        await session.resolveDraftQuestion(draft, choice: choice)
+                        answering.remove(question.id)
+                    }
+                }
+                .disabled(answering.contains(question.id))
+                .accessibilityIdentifier("mail.draft." + choice.rawValue)
             }
         }
-        .disabled(answering.contains(question.id) || !question.choices.contains(choice))
-        .accessibilityIdentifier("mail.draft." + choice.rawValue)
+    }
+}
+
+extension MailChoice {
+    var draftActionTitle: String? {
+        switch self {
+        case .keepMine: "Keep mine"
+        case .useOther: "Use Gmail's"
+        case .keepAsDraft: MailScheduleCopy.keepAsDraft
+        case .checkAgain: "Check again"
+        default: nil
+        }
     }
 }
 #endif

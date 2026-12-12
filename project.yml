@@ -610,6 +610,8 @@ targets:
       - path: Banana/Model/OneOffAlarm.swift
       - path: Banana/Model/PlanningWindowSlice.swift
       - path: Banana/Model/CalendarBlockHeight.swift
+      - path: Banana/Model/CalendarDayClockGeometry.swift
+      - path: Banana/Model/CalendarMobileFrames.swift
       - path: Banana/Model/CalendarWeekEdge.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
@@ -715,6 +717,8 @@ targets:
       - path: Banana/Model/GoogleEventSync.swift
       - path: Banana/Model/TripTimeZone.swift
       - path: Shared/WidgetAgenda.swift
+      - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/BananaDesign.swift
       - path: Banana/Model/CommandMenuDateParser.swift
       - path: Banana/Model/GoogleTokenMinter.swift
@@ -801,6 +805,7 @@ targets:
       - path: BananaTests/FoodCorrectionBookTests.swift
       - path: Brand/BananaAppIconMaster.png
       - path: Banana/Model/Sync/JSONValue.swift
+      - path: Banana/Model/Sync/SyncKeyStore.swift
       - path: Banana/Model/Sync/HLC.swift
       - path: Banana/Model/Sync/RecordMerge.swift
       - path: Banana/Model/Sync/DataCatalog.swift
@@ -897,6 +902,7 @@ targets:
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WorkoutRecoveryCheckpoint.swift
       - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/FitnessModels.swift
       - path: Shared/DiagnosticsTracing.swift
       - path: Shared/WorkoutMediaRouting.swift
@@ -960,6 +966,7 @@ targets:
       - path: BananaWatchWidget
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
     info:
       path: BananaWatchWidget/Info.plist
       properties:
@@ -1019,6 +1026,7 @@ targets:
         BananaSourceCommit: $(BANANA_SOURCE_COMMIT)
     sources:
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
       - path: Packages/MessagingSpike/Sources/LocalMessageDraft
       - path: BananaMac/container-migration.plist
         buildPhase: resources
@@ -1067,6 +1075,7 @@ targets:
     templates: [BetaMacApplication]
     sources:
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
       - path: Packages/MessagingSpike/Sources/LocalMessageDraft
     postBuildScripts:
       - name: Embed local WhatsApp connector
@@ -1084,6 +1093,7 @@ targets:
     templates: [BetaMacApplication]
     sources:
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
       - path: Packages/MessagingSpike/Sources/LocalMessageDraft
     postBuildScripts:
       - name: Embed direct WhatsApp connector

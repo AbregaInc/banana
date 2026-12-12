@@ -1377,3 +1377,26 @@ entries, no competing developer process and no sampling error. It still fails:
 235 of 237 cases pass; large HTML preparation takes 196–217 ms, and one standard
 500-message enumeration sample takes 101.13 ms. A clean developer-process sample
 does not prove idle hardware or physical UI acceptance. Earlier failures remain.
+
+## Idle inbox work
+
+Run the named Debug model tests and `tools/agents/xcode-lock.sh -l build -- swift test --package-path Packages/MessagingSpike -j 4`.
+The earlier counts follow the loops at `31220008` for the same inputs. The tests check scheduled work and cache decisions.
+
+| Input | Earlier behavior | Expected behavior | Regression test |
+| --- | --- | --- | --- |
+| Six unchanged account polls, seven Mail list subscriptions | 42 refresh requests | Zero requests. A pagination change still refreshes affected lists. | `MailLiveSourceTests.testIdleCloudPollsLeaveListReadsAloneAndRefreshOnlyChangedPagingScopes` |
+| Ten stored drafts, two open lists | 20 list refresh requests | Two requests, with the outstanding send question preserved | `MailLiveSourceTests.testInstallingDraftsRefreshesEachListOnceAndKeepsRecoveryQuestions` |
+| Eight chat history pages differing only in timestamp | Eight cache changes | Zero content changes. Stale pages still lose to the newest timestamp. | `MessagingRelaySyncTests.testRelayCacheSeparatesOwnersAndIgnoresFreshnessOnlyChanges` |
+| Nineteen three-second polls after resolving 2,000 identities | Contact resolution on every poll | No repeat lookups before 60 seconds unless the owner changes or a new identity arrives | `directInboxRechecksContactsAfterOneMinuteOrAChangeToOwnerOrIdentities` |
+| Poll after loading 2,000 chats | The old 50-row view had no continuation. Rereading a complete expanded page would request 2,001 rows. | An unchanged leading page needs 51 rows including the lookahead. Changing it triggers a full read. | `unchangedChatPagesKeepTheTailWithoutPollingTheWholeArchive` |
+| Active app with a hidden inbox | A linked account could continue polling | No inbox timer or session file lookup | `inboxRefreshRunsOnlyForVisibleActiveLinkedInbox`, `hiddenInboxSkipsSessionAndPairingChecks` |
+
+While visible, the direct inbox checks the leading chat and unread pages and 50 recent
+messages. It refreshes expanded pages on paging, explicit refresh and once a minute.
+A change outside the leading pages can take up to a minute to appear during idle polling.
+
+Measure energy separately on the same physical iPad with fixed brightness, charging conditions,
+account data and network. Compare equal idle intervals with Mail hidden, email only, a mixed
+inbox after paging and an open chat. Record CPU time, wakeups, network activity, thermal state
+and battery change for both builds. These operation counts alone cannot establish a power saving.

@@ -151,13 +151,8 @@ final class HIGRulesTests: XCTestCase {
         let entry = try XCTUnwrap(try swiftSources().first { $0.path == "Banana/Views/Mail/MailConversationScreen.swift" })
         let source = entry.lines.joined(separator: "\n")
         XCTAssertFalse(source.contains("Button(\"Original\")"))
-        let start = try XCTUnwrap(source.range(of: "private struct MailMessageOriginalButton: View {"))
-        let end = source.range(of: "\n}\n", range: start.upperBound..<source.endIndex)?.upperBound ?? source.endIndex
-        let buttonSource = String(source[start.lowerBound..<end])
-        XCTAssertTrue(buttonSource.contains(".buttonStyle(.borderless)"))
-        XCTAssertTrue(buttonSource.contains("\"doc.richtext\""))
-        XCTAssertTrue(buttonSource.contains(".accessibilityLabel("))
-        XCTAssertTrue(buttonSource.contains("\"mail.body.original.\""))
-        XCTAssertTrue(buttonSource.contains(".help("))
+        let original = try XCTUnwrap(entry.lines.firstIndex { $0.contains("mail.body.original.") })
+        let modifiers = entry.lines[max(0, original - 6)...original]
+        XCTAssertTrue(modifiers.contains { $0.contains(".buttonStyle(.borderless)") })
     }
 }

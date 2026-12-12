@@ -114,7 +114,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
         try Task.checkCancellation()
         guard allowed(), let draftTransport else { throw GmailError.networkDisabled }
         let body = try JSONEncoder().encode(request)
-        guard body.count <= 520 * 1024 else { throw GmailError.responseTooLarge }
+        guard body.count <= 520 * 1024 else { throw GmailDraftValidationFailure.requestTooLarge }
         let result = try await draftTransport(token, body)
         try Task.checkCancellation()
         guard allowed() else { throw GmailError.networkDisabled }

@@ -887,10 +887,10 @@ private final class PodcastPeerTransfer: NSObject {
     func broadcastSettings(_ data: Data) {
         latestSettingsPayload = data
         sendSettings(to: Array(authenticated))
-        settingsDeliveryUntil = Date().addingTimeInterval(8)
+        settingsDeliveryUntil = Date().addingTimeInterval(PeerBrowsePacing.settingsWindow)
         startBrowsingIfNeeded()
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(9))
+            try? await Task.sleep(for: .seconds(PeerBrowsePacing.settingsWindow + 1))
             self?.stopBrowsingIfIdle()
         }
     }
@@ -940,7 +940,7 @@ private final class PodcastPeerTransfer: NSObject {
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 let timeout = Task { @MainActor [weak self] in
-                    try? await Task.sleep(for: .milliseconds(750))
+                    try? await Task.sleep(for: .seconds(PeerBrowsePacing.requestTimeout))
                     guard !Task.isCancelled else { return }
                     self?.resolve(requestID: requestID, file: nil)
                 }
@@ -965,7 +965,12 @@ private final class PodcastPeerTransfer: NSObject {
         for requestID in matches { resolve(requestID: requestID, file: nil) }
     }
 
+    private var needsBrowser: Bool {
+        PeerBrowsePacing.needsBrowser(pending: !pending.isEmpty, settingsUntil: settingsDeliveryUntil, now: Date())
+    }
+
     private func startBrowsingIfNeeded() {
+        guard needsBrowser else { return }
         stopTask?.cancel()
         stopTask = nil
         guard !isBrowsing, startTask == nil else { return }
@@ -976,21 +981,28 @@ private final class PodcastPeerTransfer: NSObject {
             return
         }
         startTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(wait))
-            guard let self else { return }
+            do { try await Task.sleep(for: .seconds(wait)) } catch { return }
+            guard !Task.isCancelled, let self else { return }
             self.startTask = nil
             self.startBrowsingIfNeeded()
         }
     }
 
     private func stopBrowsingIfIdle() {
-        guard pending.isEmpty, isBrowsing, stopTask == nil else { return }
+        guard pending.isEmpty, stopTask == nil else { return }
+        guard isBrowsing else {
+            if !needsBrowser {
+                startTask?.cancel()
+                startTask = nil
+            }
+            return
+        }
         stopTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(PeerBrowsePacing.linger))
             guard !Task.isCancelled, let self else { return }
             self.stopTask = nil
             guard self.pending.isEmpty, self.isBrowsing else { return }
-            if let until = self.settingsDeliveryUntil, until > Date() { return self.stopBrowsingIfIdle() }
+            if self.needsBrowser { return self.stopBrowsingIfIdle() }
             self.isBrowsing = false
             self.lastStopped = Date()
             self.browser.stopBrowsingForPeers()

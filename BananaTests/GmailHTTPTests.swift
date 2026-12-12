@@ -31,6 +31,20 @@ final class GmailHTTPTests: XCTestCase {
         do { _ = try await transport().mutateDraft(token: "provider-token", request: request); XCTFail("Draft bypassed cloud") }
         catch { XCTAssertEqual(error as? GmailError, .networkDisabled) }
     }
+    func testDraftSizeErrorsDistinguishUnsentRequestsFromUncertainResponses() async throws {
+        var request = GmailDraftMutation(operationID: "10000000-0000-4000-8000-000000000001", email: "noor@plan.example",
+            action: .create, content: GmailDraftComposition(from: .init(address: "noor@plan.example"), to: [], cc: [], bcc: [],
+            subject: "Test", plain: String(repeating: "x", count: 520 * 1024), html: "", attachments: []))
+        let api = GmailHTTP(maximumBytes: 64, draftTransport: { _, data in
+            XCTAssertLessThan(data.count, 520 * 1024)
+            return Data(count: 65)
+        }, networkAllowed: { true })
+        do { _ = try await api.mutateDraft(token: "route", request: request); XCTFail() }
+        catch GmailDraftValidationFailure.requestTooLarge {}
+        request.content?.plain = "short"
+        do { _ = try await api.mutateDraft(token: "route", request: request); XCTFail() }
+        catch GmailError.responseTooLarge {}
+    }
     func testAttachmentChunksUseOnlyBoundedCloudTransport() async throws {
         let operation = "10000000-0000-4000-8000-000000000001", hash = String(repeating: "a", count: 64)
         let api = GmailHTTP(partTransport: { token, identity, digest, data in

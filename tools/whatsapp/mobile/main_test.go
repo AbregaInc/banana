@@ -104,3 +104,28 @@ func TestUnlinkClearsArchive(t *testing.T) {
 		t.Fatalf("expected unlinked clean state after reopen, got %+v", st)
 	}
 }
+
+type localCopyStore struct {
+	messageErr, chatErr error
+}
+
+func (db localCopyStore) UpsertMessage(store.UpsertMessageParams) error {
+	return db.messageErr
+}
+
+func (db localCopyStore) UpsertChat(string, string, string, time.Time) error {
+	return db.chatErr
+}
+
+func TestAcknowledgmentSurvivesLocalWriteFailure(t *testing.T) {
+	for _, db := range []localCopyStore{
+		{messageErr: os.ErrPermission},
+		{chatErr: os.ErrPermission},
+		{},
+	} {
+		receipt := recordSent(db, store.UpsertMessageParams{MsgID: "server-1"}, "dm")
+		if receipt.ServerID != "server-1" || receipt.LocalCopySaved != (db == (localCopyStore{})) {
+			t.Fatal(receipt)
+		}
+	}
+}

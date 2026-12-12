@@ -1,72 +1,6 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
-#if SWIFT_PACKAGE
-enum MessagesInboxLane: String, CaseIterable {
-    case main, secondary
-
-    var title: String { self == .main ? "Main" : "Secondary" }
-    var other: Self { self == .main ? .secondary : .main }
-}
-
-enum MessagesConversationKey: Codable, Hashable {
-    case mail(account: String, thread: String)
-    case whatsApp(account: String, chat: String)
-
-    func requiresUnread(mail: Bool, whatsApp: Bool) -> Bool {
-        switch self {
-        case .mail: mail
-        case .whatsApp: whatsApp
-        }
-    }
-}
-
-struct MessagesInboxRouting: Codable, Equatable {
-    private(set) var secondary = Set<MessagesConversationKey>()
-
-    private(set) var snoozed: [MessagesConversationKey: Date]?
-
-    mutating func snooze(_ key: MessagesConversationKey, until: Date) {
-        var dates = snoozed ?? [:]
-        dates = dates.filter { $0.value > Date() }
-        dates[key] = until
-        snoozed = dates
-    }
-
-    var nextWake: Date? { snoozed?.values.min() }
-
-    mutating func wake(at date: Date) {
-        snoozed = snoozed?.filter { $0.value > date }
-    }
-
-    func includes(_ key: MessagesConversationKey, in lane: MessagesInboxLane, now: Date = Date()) -> Bool {
-        if let until = snoozed?[key], until > now { return false }
-        return secondary.contains(key) == (lane == .secondary)
-    }
-
-    mutating func move(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
-        if lane == .secondary { secondary.insert(key) }
-        else { secondary.remove(key) }
-    }
-}
-
-public enum MessagesAccountScope: Equatable {
-    case all, email, whatsApp
-
-    public func showsMailList(whatsAppLinked: Bool) -> Bool {
-        self == .email || (self == .all && !whatsAppLinked)
-    }
-
-    public func title(email: String?) -> String {
-        switch self {
-        case .all: "All accounts"
-        case .email: email ?? "All Mail"
-        case .whatsApp: "WhatsApp"
-        }
-    }
-}
-#endif
-
 public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let jid: String
     public let name: String
@@ -381,7 +315,40 @@ public enum WhatsAppInbox {
     }
 
     public static func chats(_ data: Data) throws -> [WhatsAppChat] {
-        try (decode([WhatsAppChat].self, data) ?? []).filter { !$0.archived && ["dm", "group"].contains($0.kind) }
+        try chatPage(data, limit: .max).chats
+    }
+
+    public static func chatPage(_ data: Data, limit: Int) throws -> (chats: [WhatsAppChat], hasMore: Bool) {
+        let rows = try decode([WhatsAppChat].self, data) ?? []
+        let visible = rows.prefix(max(0, limit)).filter { !$0.archived && ["dm", "group"].contains($0.kind) }
+        return (visible, rows.count > limit)
+    }
+
+    static func refreshChatPage(requested: Int, limit: Int, previous: [WhatsAppChat]?, hasMore: Bool,
+                                fetch: (Int) async throws -> Data) async throws -> (chats: [WhatsAppChat], hasMore: Bool) {
+        if limit < requested, let previous, previous.count > limit {
+            let leading = try chatPage(await fetch(limit + 1), limit: limit)
+            guard leading.hasMore else { return leading }
+            if leading.chats.count == limit && previous.starts(with: leading.chats) { return (previous, hasMore) }
+            try Task.checkCancellation()
+        }
+        return try chatPage(await fetch(requested + 1), limit: requested)
+    }
+
+    struct ContactRefresh: Sendable {
+        let owner: String
+        let identities: Set<String>
+        let checkedAt: ContinuousClock.Instant
+        var expandedAt: ContinuousClock.Instant?
+
+        func covers(owner: String, identities: Set<String>, at now: ContinuousClock.Instant) -> Bool {
+            self.owner == owner && identities.isSubset(of: self.identities) && checkedAt.duration(to: now) < .seconds(60)
+        }
+
+        func pollLimit(owner: String, requested: Int, limit: Int, at now: ContinuousClock.Instant) -> Int {
+            guard self.owner == owner, let expandedAt, expandedAt.duration(to: now) < .seconds(60) else { return requested }
+            return min(requested, limit)
+        }
     }
 
     public static func cursor(_ data: Data) throws -> String? {
@@ -389,8 +356,12 @@ public enum WhatsAppInbox {
     }
 
     public static func previews(_ data: Data, names: WhatsAppNames = .init()) throws -> [String: String] {
+        previews(try records(data), names: names)
+    }
+
+    static func previews(_ records: [WhatsAppText], names: WhatsAppNames) -> [String: String] {
         var result: [String: String] = [:]
-        for message in try decode(History.self, data)?.messages ?? [] where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
+        for message in records where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
             let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
             let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
             let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
@@ -403,6 +374,20 @@ public enum WhatsAppInbox {
             } else if let content = message.resolvingMentions(names).content {
                 result[names.key(message.ChatJID)] = direct && !outgoing ? content : sender + ": " + content
             }
+        }
+        return result
+    }
+
+    static func retainingOlderPreviews(_ previews: [String: String], from previous: [WhatsAppChat],
+                                       in chats: [WhatsAppChat], recent: [WhatsAppText], names: WhatsAppNames) -> [String: String] {
+        let fresh = Self.previews(recent, names: names)
+        guard let oldest = recent.last?.Timestamp, !previews.isEmpty else { return fresh }
+        let covered = Set(recent.map { names.key($0.ChatJID) })
+        let prior = Dictionary(previous.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
+        var result = fresh
+        for chat in chats where chat.last_message_ts < oldest && prior[chat.jid] == chat {
+            let key = names.key(chat.jid)
+            if !covered.contains(key) { result[key] = previews[key] }
         }
         return result
     }
@@ -680,7 +665,7 @@ public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable
     }
 
     public var isProcessing: Bool { status == .sending }
-    public var canRetry: Bool { status == .failed || status == .unconfirmed }
+    public var canRetry: Bool { status == .failed }
 
     public var previewText: String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -775,11 +760,11 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
         items[index].errorMessage = nil
     }
 
-    public mutating func markSent(id: String, serverID: String?) {
+    public mutating func markSent(id: String, serverID: String?, localCopySaved: Bool = true) {
         guard let index = items.firstIndex(where: { $0.id == id }) else { return }
         items[index].status = .sent
         items[index].serverID = serverID
-        items[index].errorMessage = nil
+        items[index].errorMessage = localCopySaved ? nil : "Sent. Local copy unavailable."
     }
 
     public mutating func markFailed(id: String, message: String?) {
@@ -823,6 +808,7 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
 
         for (index, item) in items.enumerated() {
             guard !removedIndices.contains(index),
+                  item.serverID?.isEmpty != false,
                   item.account == account,
                   names.key(item.chatJID) == canonicalChat,
                   item.status == .sent || item.status == .unconfirmed else { continue }

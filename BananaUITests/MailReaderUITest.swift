@@ -99,9 +99,20 @@ final class MailReaderUITest: MailUITestCase {
     }
 
     func testOriginalLayoutOpensAndReturnsToReader() {
-        launch(open: "newsletter")
+        verifyOriginalLayout(readOnly: false)
+    }
+
+    func testOriginalRemainsAvailableWithoutReply() {
+        verifyOriginalLayout(readOnly: true)
+    }
+
+    private func verifyOriginalLayout(readOnly: Bool) {
+        launch(open: "newsletter", extra: readOnly ? ["--mail-read-only"] : [])
         let original = app.buttons["mail.body.original.newsletter~1"]
         XCTAssertTrue(original.waitForExistence(timeout: 10))
+        XCTAssertEqual(original.label, "View original")
+        XCTAssertTrue(original.isHittable)
+        if readOnly { XCTAssertFalse(element("mail.message.reply.newsletter~1").exists) }
         original.tap()
         XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
         XCTAssertTrue(app.webViews.staticTexts["Dispatch"].waitForExistence(timeout: 10))

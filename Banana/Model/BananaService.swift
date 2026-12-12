@@ -568,6 +568,13 @@ enum BananaService {
         var account: String
         var thread: String?
         var message: String?
+
+        func clears(_ alert: MailPushTarget) -> Bool {
+            guard account == alert.account else { return false }
+            if let message { return alert.message == message }
+            if let thread { return alert.thread == thread }
+            return alert.thread == nil && alert.message == nil
+        }
     }
 
     static func isMailAlertPush(_ userInfo: [AnyHashable: Any]) -> Bool {

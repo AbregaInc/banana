@@ -17,16 +17,32 @@ import (
 )
 
 type request struct {
-	Op, Directory, Phone, Chat, Text, Message string
-	Limit                                     int
-	Unread                                    bool
-	Options                                   []string
+	Op, Directory, Phone, Chat, Text, Message, Owner string
+	Limit                                            int
+	Unread                                           bool
+	Options                                          []string
 }
 type status struct {
 	Owner          string `json:"linked_jid"`
 	Phase          string
 	Code           string
 	Online, Linked bool
+}
+
+type sendReceipt struct {
+	ServerID       string `json:"serverID"`
+	LocalCopySaved bool   `json:"localCopySaved"`
+}
+
+type messageStore interface {
+	UpsertMessage(store.UpsertMessageParams) error
+	UpsertChat(string, string, string, time.Time) error
+}
+
+func recordSent(db messageStore, message store.UpsertMessageParams, kind string) sendReceipt {
+	messageErr := db.UpsertMessage(message)
+	chatErr := db.UpsertChat(message.ChatJID, kind, "", message.Timestamp)
+	return sendReceipt{ServerID: message.MsgID, LocalCopySaved: messageErr == nil && chatErr == nil}
 }
 
 var client *app.App
@@ -309,23 +325,22 @@ func call(r request) (any, error) {
 		if strings.TrimSpace(r.Text) == "" {
 			return nil, errors.New("Empty message")
 		}
+		linked, err := types.ParseJID(a.WA().LinkedJID())
+		if err != nil || linked.IsEmpty() || linked.ToNonAD().String() != r.Owner {
+			return nil, errors.New("The linked WhatsApp account changed")
+		}
 		id, err := a.WA().SendText(ctx, jid, r.Text)
 		if err != nil {
-			return nil, err
+			return sendReceipt{}, err
 		}
-		now := time.Now()
-		err = a.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: now, FromMe: true, SenderJID: a.WA().LinkedJID(), Text: r.Text, DisplayText: r.Text})
-		if err != nil {
-			return nil, errors.New("Message sent, but saving the local copy failed")
+		if id == "" {
+			return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
 		}
 		kind := "dm"
 		if jid.Server == types.GroupServer {
 			kind = "group"
 		}
-		if err = a.DB().UpsertChat(r.Chat, kind, "", now); err != nil {
-			return nil, err
-		}
-		return id, nil
+		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked.String(), Text: r.Text, DisplayText: r.Text}, kind), nil
 	}
 	return nil, errors.New("Unknown action")
 }

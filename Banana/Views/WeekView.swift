@@ -4663,6 +4663,60 @@ struct WeekView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private struct MobileEventLayout {
+        struct Band {
+            let frame: CGRect
+            let minutes: Int
+            let detail: TravelLegDetail?
+            let isReturn: Bool
+
+            @MainActor var view: TravelBand {
+                TravelBand(minutes: minutes, height: frame.height, detail: detail, isReturn: isReturn)
+            }
+        }
+
+        let event: CGRect
+        let outbound: Band?
+        let returning: Band?
+        let isDragging: Bool
+    }
+
+    private func mobileEventLayout(
+        _ placement: GridPlacement, among placements: [GridPlacement],
+        neighbors: [String: CalendarMobileNeighbors.Result]?, width: CGFloat,
+        clock: CalendarDayClockGeometry, visibleStart: Date, visibleEnd: Date, endHour: Int
+    ) -> MobileEventLayout {
+        let occurrence = placement.occurrence
+        let geometry = neighbors?[occurrence.id] ?? CalendarMobileNeighbors.Result(
+            visualEnd: mobileVisualEnd(for: placement, among: placements),
+            nextTop: mobileTopOfNextBlock(below: placement, among: placements, width: width,
+                                          visibleStart: visibleStart, clock: clock))
+        let outbound = outboundBand(for: occurrence)
+        let travelTop = outbound.map {
+            mobileTravelBandTop(placement, among: placements, clock: clock,
+                                preferred: clock.y(max($0.leaveBy, visibleStart)), neighbors: neighbors)
+        }
+        let returning = returnLeg(forGrid: occurrence).flatMap { ($0.end ?? $0.start) > Date() ? $0 : nil }
+        let isDragging = draggingEventID == occurrence.id
+        let frames = CalendarMobileFrames(
+            span: mobileLaneSpan(placement, width: width), start: displayStart(occurrence),
+            visualEnd: geometry.visualEnd, nextTop: geometry.nextTop, outboundTop: travelTop,
+            returnLeg: returning.map { (start: $0.start, end: $0.end ?? $0.start) },
+            clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd,
+            height: CGFloat(endHour - clock.startHour) * clock.hourHeight,
+            drag: isDragging ? CGSize(width: CGFloat(dragDayShift) * width, height: dragOffsetY) : .zero)
+        let departure = outbound.flatMap { leg in
+            frames.outbound.map { MobileEventLayout.Band(frame: $0, minutes: leg.minutes, detail: leg.detail, isReturn: false) }
+        }
+        let arrival = returning.flatMap { leg in
+            frames.returning.map {
+                MobileEventLayout.Band(frame: $0, minutes: Int((leg.end ?? leg.start).timeIntervalSince(leg.start) / 60),
+                                       detail: leg.travel, isReturn: true)
+            }
+        }
+        return MobileEventLayout(event: frames.event, outbound: departure, returning: arrival, isDragging: isDragging)
+    }
+
     private func mobileDayColumn(
         _ day: DayData,
         width: CGFloat,
@@ -4727,55 +4781,19 @@ struct WeekView: View {
             }
             ForEach(includesEvents ? placements : []) { placement in
                 let occurrence = placement.occurrence
-                let neighbor = neighbors?[occurrence.id]
-                let visualEnd = neighbor?.visualEnd ?? mobileVisualEnd(for: placement, among: placements)
-                let span = mobileLaneSpan(placement, width: width)
-                let laneWidth = span.upperBound - span.lowerBound
-                let x = span.lowerBound
-                let start = clock.y(
-                    max(displayStart(occurrence), visibleStart))
-                let end = clock.y(
-                    min(visualEnd, visibleEnd))
-                let blockHeight = CalendarBlockHeight.height(
-                    natural: end - start,
-                    minimum: 24,
-                    roomBelow: (neighbor != nil ? neighbor!.nextTop : mobileTopOfNextBlock(
-                        below: placement, among: placements, width: width,
-                        visibleStart: visibleStart, clock: clock
-                    )).map { $0 - start - 1 })
-                if let outbound = outboundBand(for: occurrence) {
-                    let preferred = clock.y(
-                        max(outbound.leaveBy, visibleStart))
-                    let travelTop = mobileTravelBandTop(
-                        placement, among: placements, clock: clock, preferred: preferred, neighbors: neighbors)
-                    let travelHeight = max(5, start - travelTop)
-                    if travelTop >= 0 {
-                        TravelBand(minutes: outbound.minutes, height: travelHeight, detail: outbound.detail)
-                            .frame(width: laneWidth, height: travelHeight)
-                            .offset(x: x, y: travelTop)
-                    }
+                let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                let laneWidth = layout.event.width
+                let blockHeight = layout.event.height
+                let isDragging = layout.isDragging
+                if let band = layout.outbound {
+                    band.view.frame(width: band.frame.width, height: band.frame.height)
+                        .offset(x: band.frame.minX, y: band.frame.minY)
                 }
-                if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
-                    let returnEnd = ret.end ?? ret.start
-                    let meetingBottom = max(0, start) + max(24, end - start)
-                    let bandTop = max(
-                        clock.y(max(ret.start, visibleStart)),
-                        meetingBottom)
-                    let bandBottom = clock.y(
-                        min(returnEnd, visibleEnd))
-                    let bandHeight = max(5, bandBottom - bandTop)
-                    if bandTop < CGFloat(endHour - startHour) * hourHeight {
-                        TravelBand(
-                            minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60),
-                            height: bandHeight,
-                            detail: ret.travel,
-                            isReturn: true
-                        )
-                            .frame(width: laneWidth, height: bandHeight)
-                            .offset(x: x, y: bandTop)
-                    }
+                if let band = layout.returning {
+                    band.view.frame(width: band.frame.width, height: band.frame.height)
+                        .offset(x: band.frame.minX, y: band.frame.minY)
                 }
-                let isDragging = draggingEventID == occurrence.id
                 gridBlock(occurrence, height: blockHeight, width: laneWidth)
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
@@ -4788,8 +4806,7 @@ struct WeekView: View {
                     .opacity(isDragging ? 0.75 : 1)
                     .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 6 : 0, y: 3)
                     .zIndex(isDragging ? 1 : 0)
-                    .offset(x: x + (isDragging ? CGFloat(dragDayShift) * width : 0),
-                            y: max(0, start) + (isDragging ? dragOffsetY : 0))
+                    .offset(x: layout.event.minX, y: layout.event.minY)
                     .onTapGesture {
                         guard GridZoom.gate.allowsTap(), occurrence.syncState == .failed,
                               let ticket = occurrence.pendingWriteID else { return }
@@ -4852,60 +4869,24 @@ struct WeekView: View {
         items.reserveCapacity(placements.count)
         for placement in placements {
                 let occurrence = placement.occurrence
-                let neighbor = neighbors?[occurrence.id]
-                let visualEnd = neighbor?.visualEnd ?? mobileVisualEnd(for: placement, among: placements)
-                let span = mobileLaneSpan(placement, width: width)
-                let laneWidth = span.upperBound - span.lowerBound
-                let x = span.lowerBound
-                let start = clock.y(
-                    max(displayStart(occurrence), visibleStart))
-                let end = clock.y(
-                    min(visualEnd, visibleEnd))
-                let blockHeight = CalendarBlockHeight.height(
-                    natural: end - start,
-                    minimum: 24,
-                    roomBelow: (neighbor != nil ? neighbor!.nextTop : mobileTopOfNextBlock(
-                        below: placement, among: placements, width: width,
-                        visibleStart: visibleStart, clock: clock
-                    )).map { $0 - start - 1 })
-                if let outbound = outboundBand(for: occurrence) {
-                    let preferred = clock.y(
-                        max(outbound.leaveBy, visibleStart))
-                    let travelTop = mobileTravelBandTop(
-                        placement, among: placements, clock: clock, preferred: preferred, neighbors: neighbors)
-                    let travelHeight = max(5, start - travelTop)
-                    if travelTop >= 0 {
-                        items.append(CalendarViewportItem(id: occurrence.id + ":outbound",
-                            frame: CGRect(x: gutter + x, y: travelTop, width: laneWidth, height: travelHeight)) {
-                            AnyView(TravelBand(minutes: outbound.minutes, height: travelHeight, detail: outbound.detail))
-                        })
-                    }
+                let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                let laneWidth = layout.event.width
+                let blockHeight = layout.event.height
+                let isDragging = layout.isDragging
+                if let band = layout.outbound {
+                    items.append(CalendarViewportItem(id: occurrence.id + ":outbound",
+                        frame: band.frame.offsetBy(dx: gutter, dy: 0)) { AnyView(band.view) })
                 }
-                if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
-                    let returnEnd = ret.end ?? ret.start
-                    let meetingBottom = max(0, start) + max(24, end - start)
-                    let bandTop = max(
-                        clock.y(max(ret.start, visibleStart)),
-                        meetingBottom)
-                    let bandBottom = clock.y(
-                        min(returnEnd, visibleEnd))
-                    let bandHeight = max(5, bandBottom - bandTop)
-                    if bandTop < CGFloat(endHour - startHour) * hourHeight {
-                        items.append(CalendarViewportItem(id: occurrence.id + ":return",
-                            frame: CGRect(x: gutter + x, y: bandTop, width: laneWidth, height: bandHeight)) {
-                            AnyView(TravelBand(minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60),
-                                height: bandHeight, detail: ret.travel, isReturn: true))
-                        })
-                    }
+                if let band = layout.returning {
+                    items.append(CalendarViewportItem(id: occurrence.id + ":return",
+                        frame: band.frame.offsetBy(dx: gutter, dy: 0)) { AnyView(band.view) })
                 }
-                let isDragging = draggingEventID == occurrence.id
                 let confirmedMeeting = CalendarDayCollectionView.nativeMovementEnabled && !isDragging
                     && occurrence.behavior == .event && occurrence.syncState == nil && occurrence.pendingWriteID == nil
                     ? occurrence.meeting : nil
                 items.append(CalendarViewportItem(id: occurrence.id,
-                    frame: CGRect(x: gutter + x + (isDragging ? CGFloat(dragDayShift) * width : 0),
-                                  y: max(0, start) + (isDragging ? dragOffsetY : 0),
-                                  width: laneWidth, height: blockHeight),
+                    frame: layout.event.offsetBy(dx: gutter, dy: 0),
                     zIndex: isDragging ? 1 : 0, retainsActiveGesture: isDragging,
                     move: occurrence.behavior == .event && occurrence.meeting != nil && occurrence.pendingWriteID == nil
                         ? CalendarViewportMove(id: occurrence.id, columnWidth: width,

@@ -817,6 +817,13 @@ final class MoveOverTests: XCTestCase {
         XCTAssertTrue(MovePace.stepDue(last: t, now: t.addingTimeInterval(5 * 60)))
     }
 
+    func testBackgroundEngineStartupWaitsForForegroundBeforePeriodicSync() {
+        XCTAssertFalse(MovePace.shouldStartTicker(active: true, engineRunning: false, ticking: false))
+        XCTAssertFalse(MovePace.shouldStartTicker(active: false, engineRunning: true, ticking: false))
+        XCTAssertTrue(MovePace.shouldStartTicker(active: true, engineRunning: true, ticking: false))
+        XCTAssertFalse(MovePace.shouldStartTicker(active: true, engineRunning: true, ticking: true))
+    }
+
     func testAColdBackgroundLaunchStartsTheEngineForTheMirrorsAccount() {
         XCTAssertTrue(MovePace.startsWithoutAccountYet(flagOn: true, serviceAvailable: true, signedIn: true,
                                                        bound: "acc", engineRunning: false), "a push or a refresh can advance")

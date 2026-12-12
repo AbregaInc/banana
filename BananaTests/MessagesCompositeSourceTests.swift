@@ -13,6 +13,9 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
     var unreadChatSummaries: [MessagesChatSummary]?
     var draftChatSummaries: [MessagesChatSummary]
     var searchResults: [MessagesChatSummary] = []
+    var hasMoreChats = false
+    var requestedLimits: [Int] = []
+    func requestMoreChats(limit: Int, unreadOnly: Bool) { requestedLimits.append(limit) }
     var failArchive = false
     var failRead = false
     var archivedCalls: [(Bool, String)] = []
@@ -81,6 +84,215 @@ final class MessagesCompositeSourceTests: XCTestCase {
         return (defaults, suiteName)
     }
 
+    private func chat(_ number: Int, draft: Bool = false) -> MessagesChatSummary {
+        MessagesChatSummary(jid: "\(number)@g.us", title: "Notes", preview: "Review",
+                            lastDate: MailFixtureConversations.now.addingTimeInterval(-Double(number)),
+                            isUnread: true, isArchived: false, isGroup: true, isDraft: draft)
+    }
+
+    func testSelectionPublishesOneCompleteValueAndLoadsAnOlderSecondaryRow() async throws {
+        let email = MailFixtureSource()
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller)
+        let first = try XCTUnwrap(email.cachedFirstPage(MailSession.inbox)?.rows.first)
+        let older = try XCTUnwrap(email.cachedFirstPage(MailSession.inbox)?.rows.last)
+        XCTAssertNotEqual(older.id, first.id)
+        var selections: [MessagesAccountSelection] = []
+        let changes = controller.changes.sink { selections.append(controller.selection) }
+        defer { changes.cancel() }
+        let selection = MessagesAccountSelection(.email, account: older.id.account)
+        controller.selection = selection
+        XCTAssertEqual(selections, [selection])
+        controller.move(older.id, to: .secondary)
+        controller.lane = .secondary
+        var page: MailListSnapshot?
+        let loaded = expectation(description: "Secondary finds the older thread")
+        let obs = source.observeList(MailSession.inbox, limit: 1) { snapshot in
+            page = snapshot
+            if snapshot.rows.first?.id == older.id { loaded.fulfill() }
+        }
+        defer { obs.cancel() }
+        await fulfillment(of: [loaded], timeout: 2)
+        XCTAssertEqual(page?.rows.map(\.id), [older.id])
+        controller.lane = .main
+        XCTAssertEqual(page?.rows.first?.id, first.id)
+    }
+
+    func testInboxDraftsSnoozedAndSearchKeepTheSecondRowAndRespectTheWindow() throws {
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let chats = [chat(1), chat(2)]
+        let feed = MockWhatsAppFeed(chats: chats, drafts: [chat(1, draft: true), chat(2, draft: true)])
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        for place in [MailPlace.mailbox(.inbox), .mailbox(.drafts), .search("Notes"), .mailbox(.snoozed)] {
+            if place == .mailbox(.snoozed) {
+                for chat in chats {
+                    controller.snooze(.whatsApp(account: "1@s.whatsapp.net", chat: chat.jid),
+                                      until: Date().addingTimeInterval(3_600))
+                }
+            }
+            var scope = MailScope(place: place)
+            var page: MailListSnapshot?
+            let first = source.observeList(scope, limit: 1) { page = $0 }
+            first.cancel()
+            XCTAssertEqual(page?.rows.map(\.id.thread), [chats[0].jid])
+            XCTAssertEqual(page?.total.value, 2)
+            XCTAssertEqual(page?.hasMore, true)
+            scope.before = try XCTUnwrap(page?.rows.first?.key)
+            let next = source.observeList(scope, limit: 1) { page = $0 }
+            next.cancel()
+            XCTAssertEqual(page?.rows.map(\.id.thread), [chats[1].jid])
+            XCTAssertEqual(page?.hasMore, false)
+        }
+    }
+
+    func testLocalMailSearchIgnoresInboxSelectionAndNeverQueriesChats() async throws {
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let feed = MockWhatsAppFeed(chats: [chat(1)])
+        let email = MailFixtureSource()
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed)
+        let scope = MailScope(place: .search("q3"), localSearchOnly: true)
+        var page: MailListSnapshot?
+        let obs = source.observeList(scope, limit: 10) { page = $0 }
+        defer { obs.cancel() }
+        await Task.yield()
+        let rows = try XCTUnwrap(page?.rows)
+        XCTAssertFalse(rows.isEmpty)
+        XCTAssertEqual(rows, email.cachedFirstPage(scope)?.rows)
+        XCTAssertTrue(feed.searchCalls.isEmpty)
+    }
+
+    func testMixedUndoLeavesAnIrreversibleChatArchived() async throws {
+        let email = MailFixtureSource()
+        let feed = MockWhatsAppFeed(supportsUnarchive: false, chats: [chat(1)])
+        let source = MessagesCompositeSource(email: email, controller: MessagesInboxController(defaults: nil), whatsApp: feed)
+        let mail = try XCTUnwrap(email.cachedFirstPage(MailSession.inbox)?.rows.first?.id)
+        let wa = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+        let settled = expectation(description: "Archive confirmed")
+        let obs = source.observeEvents { event in
+            if case .applied = event { settled.fulfill() }
+        }
+        let receipt = source.apply(.done, to: .conversations([wa, mail]))
+        await fulfillment(of: [settled], timeout: 2)
+        obs.cancel()
+        let undone = source.undo(receipt)
+        XCTAssertTrue(undone.restoresMailOnly)
+        XCTAssertEqual(undone.count, 1)
+        XCTAssertEqual(feed.archivedCalls.map(\.0), [true])
+        XCTAssertTrue(email.cachedFirstPage(MailSession.inbox)?.rows.contains { $0.id == mail } == true)
+    }
+
+    func testSelectAllTargetsOnlyTheChosenAccountOrTheShownConversations() throws {
+        let email = MailFixtureSource()
+        let feed = MockWhatsAppFeed(chats: [chat(1)])
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed)
+        let session = MailSession(source: source, now: email.now, deviceName: "Test", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+        session.send(.selectAll)
+        guard case .rows(let selected) = session.model.selection else { return XCTFail("Mixed selection escaped its inbox") }
+        XCTAssertEqual(selected, Set(session.model.rows.map(\.id)))
+        XCTAssertTrue(selected.contains(where: \.isWhatsApp))
+
+        let account = MailFixtureConversations.account
+        controller.selection = MessagesAccountSelection(.email, account: account)
+        var written: MailTarget?
+        email.onApply = { _, target in written = target }
+        source.apply(.read(true), to: .scope(MailSession.inbox, from: nil))
+        guard case .scope(let scoped, _) = written else { return XCTFail("Missing mail target") }
+        XCTAssertEqual(scoped.account, account)
+        written = nil
+        controller.accountScope = .whatsApp
+        source.apply(.read(true), to: .scope(MailSession.inbox, from: nil))
+        XCTAssertNil(written)
+    }
+
+    func testChatPagingGrowsBeyondFiftyAndIgnoresAnEmptySecondaryLane() {
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let feed = MockWhatsAppFeed(chats: (1...50).map { chat($0) })
+        feed.hasMoreChats = true
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        var page: MailListSnapshot?
+        let obs = source.observeList(MailSession.inbox, limit: 51) { page = $0 }
+        defer { obs.cancel() }
+        XCTAssertGreaterThanOrEqual(feed.requestedLimits.first ?? 0, 51)
+        XCTAssertEqual(page?.total.isAtLeast, true)
+        feed.chatSummaries.append(chat(51))
+        XCTAssertEqual(page?.rows.last?.id.thread, "51@g.us")
+        feed.requestedLimits.removeAll()
+        controller.lane = .secondary
+        XCTAssertEqual(page?.hasMore, false)
+        XCTAssertTrue(feed.requestedLimits.isEmpty)
+    }
+
+    func testRemoteSearchResetsAcrossOwnersAndGrowsForTheSameQuery() async {
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let feed = MockWhatsAppFeed()
+        feed.searchResults = [chat(1)]
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let scope = MailScope(place: .search("query"))
+        let loaded = expectation(description: "First owner's remote match")
+        var page: MailListSnapshot?
+        let first = source.observeList(scope, limit: 1) { snapshot in
+            page = snapshot
+            if snapshot.rows.first?.id.thread == "1@g.us" { loaded.fulfill() }
+        }
+        await fulfillment(of: [loaded], timeout: 2)
+        feed.searchResults = [chat(2), chat(3)]
+        feed.ownerAccount = "2@s.whatsapp.net"
+        feed.publishChange()
+        XCTAssertTrue(page?.rows.isEmpty == true)
+        first.cancel()
+        let grown = expectation(description: "Larger results from new owner")
+        let next = source.observeList(scope, limit: 2) { snapshot in
+            page = snapshot
+            if snapshot.rows.count == 2 { grown.fulfill() }
+        }
+        defer { next.cancel() }
+        await fulfillment(of: [grown], timeout: 2)
+        XCTAssertEqual(page?.rows.map(\.id.thread), ["2@g.us", "3@g.us"])
+        XCTAssertEqual(page?.rows.first?.id.whatsAppOwner, feed.ownerAccount)
+        XCTAssertGreaterThan(feed.searchCalls.last?.1 ?? 0, feed.searchCalls.first?.1 ?? 0)
+    }
+
+    func testPartialFailureKeepsOneSequenceAndOnlyUndoesSuccessfulActions() async throws {
+        for failEmail in [true, false] {
+            let email = MailFixtureSource()
+            let feed = MockWhatsAppFeed(chats: [chat(1)])
+            feed.failArchive = !failEmail
+            if failEmail { email.nextApplyFailure = .unavailable }
+            let source = MessagesCompositeSource(email: email, controller: MessagesInboxController(defaults: nil), whatsApp: feed)
+            let mail = try XCTUnwrap(email.cachedFirstPage(MailSession.inbox)?.rows.first?.id)
+            let wa = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+            let settled = expectation(description: "WhatsApp settled")
+            var failures: [UInt64] = []
+            let obs = source.observeEvents { event in
+                switch event {
+                case .batchFailure(let receipt, let failedMail, let remaining):
+                    failures.append(receipt.sequence)
+                    XCTAssertEqual(failedMail, failEmail)
+                    XCTAssertEqual(remaining, 1)
+                    if !failedMail { settled.fulfill() }
+                case .applied where failEmail:
+                    settled.fulfill()
+                default: break
+                }
+            }
+            let receipt = source.apply(.done, to: .conversations([wa, mail]))
+            await fulfillment(of: [settled], timeout: 2)
+            obs.cancel()
+            XCTAssertEqual(failures, [receipt.sequence])
+            XCTAssertEqual(source.undo(receipt).count, 1)
+            await Task.yield()
+            XCTAssertEqual(feed.archivedCalls.map(\.0), failEmail ? [true, false] : [true])
+            XCTAssertTrue(email.cachedFirstPage(MailSession.inbox)?.rows.contains { $0.id == mail } == true)
+        }
+    }
+
     func testChronologicalMergeAtBothScalesAndAccountFiltering() throws {
         for scale in [Int64(1), Int64(1_000)] {
             let (defaults, suiteName) = makeDefaults()
@@ -96,7 +308,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
                 let workMessage = MailMessage(
                     id: workMessageID, from: sender, to: [], cc: [], bcc: [],
                     replyTo: [], deliveredTo: MailFixtureConversations.secondAccount, listName: nil,
-                    date: baseNow.addingTimeInterval(-300), isUnread: true, isMine: false,
+                    date: baseNow.addingTimeInterval(-900_000), isUnread: true, isMine: false,
                     firstLine: "Second account update", body: .text, attachments: [], delivery: nil, draft: nil)
                 let workRow = MailRow(
                     id: workID,
@@ -146,6 +358,10 @@ final class MessagesCompositeSourceTests: XCTestCase {
             controller.emailAccount = MailFixtureConversations.secondAccount
             let altSnapshot = try XCTUnwrap(delivered)
             XCTAssertEqual(altSnapshot.rows.map(\.id), [workID])
+            let narrow = source.observeList(MailSession.inbox, limit: 1) { snapshot in
+                XCTAssertEqual(snapshot.rows.map(\.id), [workID])
+            }
+            narrow.cancel()
 
             controller.accountScope = .whatsApp
             let waSnapshot = try XCTUnwrap(delivered)

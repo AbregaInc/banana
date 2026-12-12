@@ -16,6 +16,17 @@ final class MailIntentStoreTests: XCTestCase {
         SentKey(account: "a@example.com", messageID: "m", labelRef: "STARRED", sentSeq: seq)
     }
 
+    func testReviewedAndEditableReplyLookupsSearchWithinOneConversation() async throws {
+        let (_, store) = try await setup()
+        let plans = try await store.explainReplyLookups()
+        XCTAssertEqual(plans.count, 2)
+        for plan in plans {
+            XCTAssertTrue(plan.contains("SEARCH draft_outbox"), plan)
+            XCTAssertTrue(plan.contains("scope=? AND account=? AND conversation=?"), plan)
+            XCTAssertFalse(plan.contains("SCAN draft_outbox"), plan)
+        }
+    }
+
     func testVerifiedRemovalClearsOnlyItsMessagesAndSurvivesRestart() async throws {
         let (directories, store) = try await setup()
         _ = try await store.record(.star(true), assertions: [assertion("gone"), assertion("stay"),

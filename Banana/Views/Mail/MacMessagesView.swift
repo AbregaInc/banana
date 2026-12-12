@@ -389,7 +389,7 @@ struct WhatsAppConversationView: View {
                                             canReact: false,
                                             online: account.connection == .online,
                                             statusFooter: AnyView(
-                                                MacWhatsAppPendingFooter(
+                                                WhatsAppPendingFooter(
                                                     pending: pending,
                                                     onRetry: { account.retryPending(id: pending.id) },
                                                     onCheck: {

@@ -322,14 +322,6 @@ private struct ShellSidebarMailPlaces: View {
         controller.accountScope.title(email: controller.emailAccount.map(displayName(for:)))
     }
 
-    private var mobileSourceSymbol: String {
-        switch controller.accountScope {
-        case .all: "tray.2"
-        case .email: controller.emailAccount == nil ? "envelope" : "person.crop.circle"
-        case .whatsApp: "bubble.left.and.bubble.right"
-        }
-    }
-
     private func displayName(for id: String) -> String {
         guard let name = accounts.first(where: { $0.id == id })?.shortName, !name.isEmpty else { return id }
         return name
@@ -337,40 +329,9 @@ private struct ShellSidebarMailPlaces: View {
 
     private var mobileSourceMenu: some View {
         Menu {
-            Button {
-                controller.accountScope = .all
-                controller.emailAccount = nil
-                switchScope(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All accounts", systemImage: controller.accountScope == .all ? "checkmark" : "tray.2")
-            }
-            Divider()
-            Button {
-                controller.accountScope = .email
-                controller.emailAccount = nil
-                switchScope(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All Mail", systemImage: controller.accountScope == .email && controller.emailAccount == nil ? "checkmark" : "envelope")
-            }
-            ForEach(accounts) { account in
-                let selected = controller.accountScope == .email && controller.emailAccount?.lowercased() == account.id.lowercased()
-                Button {
-                    controller.accountScope = .email
-                    controller.emailAccount = account.id
-                    switchScope(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-                } label: {
-                    Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
-                }
-            }
-            Divider()
-            if mobileWhatsApp.isLinked {
-                Button {
-                    controller.accountScope = .whatsApp
-                    controller.emailAccount = nil
-                    switchScope(compatibleWith: [.inbox, .snoozed, .drafts])
-                } label: {
-                    Label("WhatsApp", systemImage: controller.accountScope == .whatsApp ? "checkmark" : "bubble.left.and.bubble.right")
-                }
+            MessagesAccountMenuItems(session: session, scope: navigation.scope, accounts: accounts, linked: mobileWhatsApp.isLinked) {
+                open()
+                dismiss()
             }
             if !mobileWhatsApp.directSessionLinked {
                 Button {
@@ -382,7 +343,7 @@ private struct ShellSidebarMailPlaces: View {
             }
         } label: {
             HStack(spacing: DS.Space.s) {
-                Image(systemName: mobileSourceSymbol)
+                Image(systemName: controller.selection.symbol)
                     .font(.subheadline)
                     .foregroundStyle(DS.Palette.accent)
                     .frame(width: 18)
@@ -405,14 +366,6 @@ private struct ShellSidebarMailPlaces: View {
         .accessibilityIdentifier("shell.mail.account")
     }
 
-    private func switchScope(compatibleWith allowed: [MailMailbox]) {
-        let current = navigation.scope.mailbox ?? .inbox
-        let mailbox = allowed.contains(current) ? current : .inbox
-        let filters = mailbox == .inbox ? navigation.scope.filters : []
-        session.switchTo(MailScope(place: .mailbox(mailbox), filters: filters, account: nil))
-        open()
-        dismiss()
-    }
     #endif
     #endif
 
@@ -422,7 +375,7 @@ private struct ShellSidebarMailPlaces: View {
 
     private var availableMailboxes: [MailMailbox] {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if featureAccess.whatsAppAvailable, controller.accountScope == .whatsApp { return [.inbox, .snoozed, .drafts] }
+        if featureAccess.whatsAppAvailable { return controller.selection.mailboxes }
         #endif
         return [.inbox, .starred, .snoozed, .sent, .drafts]
     }
@@ -430,7 +383,7 @@ private struct ShellSidebarMailPlaces: View {
     private func show(_ mailbox: MailMailbox, account: String?) {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable,
-           mailbox != .inbox && mailbox != .snoozed && mailbox != .drafts && controller.accountScope == .whatsApp {
+           !controller.selection.mailboxes.contains(mailbox) {
             controller.accountScope = .email
         }
         #endif

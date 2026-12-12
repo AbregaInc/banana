@@ -112,21 +112,13 @@ struct BananaApp: App {
             #endif
             #if BANANA_MODULE_PODCASTS
             TranscriptCoordinator.shared.registerBackgroundTasks()
-            #endif
-            #if BANANA_MODULE_PODCASTS
             OvernightRefresh.register()
             #endif
             CalendarWriteBackRefresh.register()
+            AppNotificationDelegate.register()
             #if BANANA_MODULE_FOOD
-            DoseReminders.register()
-            #endif
-            EventAlerts.register()
-            #if !BANANA_PUBLIC
-            MailPushes.register()
-            #endif
-            #if BANANA_MODULE_FOOD
-            #if os(iOS)
             MealPhotoScanner.register()
+            #if os(iOS)
             MealPhotoNotifications.register()
             MealEstimateCatchUp.register()
             MealPhotoNotifications.onAnswered = {
@@ -135,8 +127,6 @@ struct BananaApp: App {
                     MealBacklogProcessor.shared.startIfNeeded(wellness: .shared)
                 }
             }
-            #else
-            MealPhotoScanner.register()
             #endif
             #endif
         }

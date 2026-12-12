@@ -266,20 +266,39 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             return try JSONDecoder().decode(MailDraftRecord.self, from: data)
         }
     }
+    private static let replyAnchor = """
+        scope=? AND account=? AND conversation=?
+        AND json_extract(CAST(payload AS TEXT),'$.snapshot.isReply')=1
+        AND (json_extract(CAST(payload AS TEXT),'$.snapshot.replyToMessage.message')=?
+          OR (json_extract(CAST(payload AS TEXT),'$.snapshot.replyToMessage') IS NULL
+            AND json_extract(CAST(payload AS TEXT),'$.snapshot.inReplyTo')=?))
+        """
+    private static let existingReply = """
+        SELECT EXISTS(SELECT 1 FROM draft_outbox INDEXED BY draft_outbox_conversation
+          WHERE \(replyAnchor) AND state NOT IN ('deleted','sent'))
+        """
+    private static let editableReplySQL = """
+        SELECT payload FROM draft_outbox INDEXED BY draft_outbox_conversation
+        WHERE \(replyAnchor) AND state='editing'
+        AND json_extract(CAST(payload AS TEXT), '$.snapshot.format')='banana'
+        AND json_extract(CAST(payload AS TEXT), '$.conflict')=0
+        AND json_extract(CAST(payload AS TEXT), '$.wantsDelete')=0
+        ORDER BY sort_key DESC,local_id DESC LIMIT 1
+        """
     func editableReply(scope: String, conversation: MailConversationID, message: MailMessageID, rfcID: String?) async throws -> MailDraftRecord? {
         try await queue.read { db in
-            let data = try Data.fetchOne(db, sql: """
-                SELECT payload FROM draft_outbox WHERE scope=? AND account=? AND conversation=? AND state='editing'
-                AND json_extract(CAST(payload AS TEXT), '$.snapshot.format')='banana'
-                AND json_extract(CAST(payload AS TEXT), '$.snapshot.isReply')=1
-                AND json_extract(CAST(payload AS TEXT), '$.conflict')=0
-                AND json_extract(CAST(payload AS TEXT), '$.wantsDelete')=0
-                AND (json_extract(CAST(payload AS TEXT), '$.snapshot.replyToMessage.message')=? OR
-                    (json_extract(CAST(payload AS TEXT), '$.snapshot.replyToMessage') IS NULL AND
-                     json_extract(CAST(payload AS TEXT), '$.snapshot.inReplyTo')=?))
-                ORDER BY sort_key DESC,local_id DESC LIMIT 1
-                """, arguments: [scope, conversation.account, conversation.thread, message.message, rfcID])
+            let data = try Data.fetchOne(db, sql: Self.editableReplySQL,
+                arguments: [scope, conversation.account, conversation.thread, message.message, rfcID])
             return try data.map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
+        }
+    }
+    func explainReplyLookups() async throws -> [String] {
+        try await queue.read { db in
+            try [Self.existingReply, Self.editableReplySQL].map { query in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + query,
+                    arguments: ["scope", "noor@plan.example", "thread", "message", "<message@plan.example>"])
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+            }
         }
     }
     func conversationsWithDrafts(scope: String, among conversations: [MailConversationID]) async throws -> Set<MailConversationID> {
@@ -346,7 +365,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
             return try Data.fetchAll(db, sql: sql, arguments: StatementArguments(arguments)).map { try JSONDecoder().decode(MailDraftRecord.self, from: $0) }
         }
     }
-    func putDraftRecord(_ record: MailDraftRecord, expectedGeneration: Int?) async throws -> Bool {
+    func putDraftRecord(_ record: MailDraftRecord, expectedGeneration: Int?, requireNewReply: Bool = false) async throws -> Bool {
         var updated = record
         updated.generation = (expectedGeneration ?? -1) + 1
         let next = updated
@@ -355,6 +374,10 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
                 try db.execute(sql: "UPDATE draft_outbox SET remote_id=?,generation=?,payload=?,state=?,dirty=?,conversation=?,sort_key=?,tie=? WHERE scope=? AND local_id=? AND generation=?",
                     arguments: [next.remote?.id, next.generation, try JSONEncoder().encode(next), next.state.rawValue, next.needsDelivery, next.snapshot.conversation.thread, Int64(next.snapshot.editedAt.timeIntervalSince1970 * 1000), MailMessageImporter.tie(account: next.snapshot.account, thread: next.snapshot.id.raw), next.scope, next.snapshot.id.raw, expectedGeneration])
             } else {
+                if requireNewReply, let anchor = next.snapshot.replyToMessage, next.snapshot.isReply,
+                   try Bool.fetchOne(db, sql: Self.existingReply,
+                     arguments: [next.scope, next.snapshot.account, next.snapshot.conversation.thread,
+                                 anchor.message, next.snapshot.inReplyTo]) == true { return false }
                 if next.awaitingFirstEdit == true, let anchor = next.snapshot.replyToMessage,
                    next.snapshot.isReply, try Bool.fetchOne(db, sql: """
                     SELECT EXISTS(SELECT 1 FROM draft_outbox WHERE scope=? AND local_id=? AND state='editing')
