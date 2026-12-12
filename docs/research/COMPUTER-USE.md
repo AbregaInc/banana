@@ -291,3 +291,73 @@ Keep the raw files when comparing future models.
 This is a browser-hosted test application using a predefined sequence of
 operations. It measures record selection and evidence retrieval separately
 from speech recognition, open-ended navigation and real permission enforcement.
+
+## Embedded browser profiles
+
+**Recommendation.** Use an app-owned WebKit browser for sites the owner
+chooses to open in Banana. Start with one persistent personal profile and a
+fresh temporary profile per Assistant task. A signed-in task requires an
+explicit handoff of a particular tab. Keep the separate guest option for
+general desktop automation. An embedded browser can serve the web-only case
+without control of the system browser or other apps.
+
+### Lessons from Orca
+
+[Orca's tabs](https://orca.dev/docs/browser/overview) are organized by worktree.
+Its [browser profiles](https://orca.dev/docs/browser/profiles) define which
+tabs share cookies, local storage and cache. Agent commands inherit the pane's
+active profile. External cookie import is optional. In Orca desktop 1.4.305
+the packaged Electron main process checks guest partitions on attachment,
+creates isolated or imported profiles, and uses
+[Electron sessions](https://www.electronjs.org/docs/latest/api/session#sessionfrompartitionpartition-options).
+A persistent partition name selects the same session again. For routed sessions
+the app derives a partition identity from the Orca profile, browser profile,
+connection authority and execution host. Grouping tabs by conversation alone
+would let them share a signed-in session.
+
+### Banana design
+
+- Use a new random UUID for each local owner, host and profile combination.
+  Store the mapping locally. Assign a [named store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/)
+  to the WKWebView configuration before creation. Reuse the store for tabs and
+  permitted popups in that profile. Create a new view on profile switch.
+  For temporary tasks use a fresh nonpersistent store shared only within that
+  task. Never silently substitute the default store for an unknown profile.
+  Keep [mail rendering](../../Banana/Views/Mail/MailOriginalView.swift) separate
+  with its existing temporary store and disabled page scripts.
+- Let the owner sign in directly in Banana. Skip cookie import, export,
+  browser history sync and credential transfer. Keep cookies on the execution
+  host. A phone invoking a paired Mac task can request a bounded result from
+  that Mac. A local iPhone tab has its own session even for the same account.
+- The browser owns the session. The model receives a scoped extract and
+  ephemeral references. Bind the grant to owner, host, profile, tab, document
+  revision, origin, permitted operation and expiry. Revoke on navigation,
+  account changes or cancellation. Verify the website account and target
+  separately before reading private data. A tab carries access to its whole
+  profile, so enforce scope in the host. Exclude login fields and browser
+  storage from model context. Avoid arbitrary script or network access.
+- Start with user-selected text or a bounded extract from the current page.
+  For the first trial forbid navigation by the agent, form submission, uploads,
+  downloads, new windows and external URL schemes. A signed-in page can
+  initiate network requests itself. Profile isolation alone cannot guarantee
+  a read-only site or prevent wrong-record access.
+- On removal revoke grants, close tabs, release their views and remove the
+  identified store. WebKit can reject deletion while a view is live. Keep
+  failed deletion visible and retryable. Clear any app-owned history and
+  snapshots independently.
+
+### Local verification
+
+The [Mac probe](../../tools/computer-use/ProfileProbe.swift) passed with two
+fresh named stores and temporary stores. It checked same-ID cookie reuse,
+same-domain isolation, temporary separation, clearing one store without
+affecting another, and deletion. It never consulted the default store,
+Safari, Chrome or real accounts. This was a cookie API test in one process.
+Before shipping, exercise actual tabs, popups, restart persistence, cache,
+local storage, IndexedDB and cross-origin navigation on both platforms.
+
+```sh
+mkdir -p .build/profile
+tools/agents/xcode-lock.sh xcrun swiftc -parse-as-library tools/computer-use/ProfileProbe.swift -o .build/profile/probe
+.build/profile/probe
+```
