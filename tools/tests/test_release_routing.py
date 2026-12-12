@@ -1,0 +1,269 @@
+import contextlib
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import plistlib
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+
+TOOLS = Path(__file__).resolve().parents[1]
+REVISION = 'a' * 40
+
+
+class ReleaseRoutingTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        (self.root / 'Service').mkdir()
+        self.env = dict(HOME=temporary.name, TMPDIR=temporary.name, BANANA_TESTFLIGHT_VERSION='1.2.3',
+                        PATH=os.pathsep.join([str(self.root / 'bin'), str(Path(sys.executable).parent), '/usr/bin', '/bin']))
+        for file in ('release/lib.sh', 'release/ship-beta.sh', 'release/ship-stable.sh', 'preflight.sh', 'testflight.sh'):
+            target = self.root / 'tools' / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(TOOLS / file, target)
+        self.write('notes', 'Test release')
+        self.write('bin/git', '''case "$1" in
+  rev-parse) echo ''' + REVISION + ''' ;;
+  symbolic-ref|branch) echo main ;;
+  status|fetch|diff|tag) ;;
+  *) exit 5 ;;
+esac''')
+        self.write('tools/config.sh', '''
+BUILD_JOBS=1
+BANANA_SIM_PHONE=simulation
+ASC_KEY_ID=test
+ASC_ISSUER_ID=test
+ASC_KEY_PATH="$PWD/notes"
+BANANA_UPDATE_PUBLIC_KEY_BETA=test
+BANANA_UPDATE_PUBLIC_KEY_STABLE=test
+BANANA_DEVELOPER_ID_PROFILE_BETA=test
+BANANA_DEVELOPER_ID_PROFILE_STABLE=test
+BANANA_DEVELOPER_ID_IDENTITY_BETA=test
+BANANA_DEVELOPER_ID_IDENTITY_STABLE=test
+BANANA_SPARKLE_BIN=test
+BANANA_SPARKLE_KEY_FILE_STABLE=test
+BANANA_SPARKLE_KEY_ACCOUNT_BETA=test
+banana_source_revision() { git rev-parse HEAD; }
+banana_setting() {
+  case "$1" in
+    BANANA_BUNDLE_ID) echo org.example.banana ;;
+    BANANA_SERVICE_HOST) echo api.plan.example ;;
+    BANANA_SERVICE_HOST_BETA) echo beta.plan.example ;;
+    DEVELOPMENT_TEAM) echo test ;;
+  esac
+}
+banana_xcode() { echo "$*" >> archive-args; exit 18; }
+''')
+        self.write('tools/mac-distribution/release-plan.py', '''
+import json, sys
+def arg(name):
+    return sys.argv[sys.argv.index("--"+name)+1]
+with open(arg("out"), "x") as f:
+    json.dump(dict(tag=arg("channel"), version=arg("build"), shortVersion=arg("version"),
+                   baseURL="https://plan.example", sourceCommit="a"*40), f)
+''')
+        self.write('tools/release/approval.py', '''
+import os, sys
+with open("checks", "a") as output:
+    print(*sys.argv[1:], file=output)
+if os.getenv("REFUSE") in sys.argv:
+    sys.exit(3)
+''')
+        self.write('tools/mac-release-tests.py', 'import sys\nsys.exit(0)')
+        self.write('tools/check-mac-package.py', 'import sys\nsys.exit(0)')
+        self.write('tools/modules/fences.py', 'import sys\nsys.exit(0)')
+        self.write('tools/check-release.sh', 'echo "$*" >> validated')
+        self.write('bin/xcodegen', 'exit 0')
+        self.write('bin/xcodebuild', '''while [ "$1" != -exportPath ]; do shift; done
+echo "$2" >> exported
+mkdir -p "$2"
+touch "$2/Test.pkg"''')
+        self.write('bin/xcrun', 'echo "$*" >> called; exit 8')
+        self.write('bin/gh', 'exit 9')
+        self.write('bin/curl', 'exit 9')
+        (self.root / 'TestFlightExportOptions.plist').write_bytes(plistlib.dumps({}))
+
+    def write(self, name, data):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(data if name.endswith('.py') else '#!/bin/sh\n' + data + '\n')
+        path.chmod(0o755)
+
+    def invoke(self, script, *args, expected=0):
+        result = subprocess.run(['bash', 'tools/' + script, *args], cwd=self.root, env=self.env,
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def ship(self, channel, *args, expected=0):
+        return self.invoke('release/ship-' + channel + '.sh', '123', '--notes-file', 'notes',
+                           '--version', '1.2.3', *args, expected=expected)
+
+    def test_stable_checks_and_uploads_store_only_without_devices_or_public_group(self):
+        output = self.ship('stable', '--dry-run')
+        for platform in ('ios', 'mac'):
+            for mode in ('check', 'prepare', 'upload'):
+                self.assertIn(f'tools/testflight.sh {platform} 123 {mode} appstore', output)
+        self.assertIn('tools/mac-release-tests.py verify', output)
+        self.assertIn('Mac stable build', output)
+        self.assertNotIn('devices.py', output)
+        self.assertNotIn('asc-public-beta.py', output)
+        self.assertNotIn('asc-submit.py', output)
+        self.assertNotIn('123 upload beta', output)
+        self.assertFalse((self.root / 'called').exists())
+        self.assertFalse((self.root / 'checks').exists())
+
+    def test_legacy_public_flags_cannot_promote_stable(self):
+        for flag in ('--testflight', '--public-beta', '--what-to-test', '--review-notes'):
+            with self.subTest(flag=flag):
+                self.assertIn('ship-beta.sh', self.ship('stable', flag, '--dry-run', expected=1))
+        self.invoke('preflight.sh', '--channel', 'stable', '--testflight', '--dry-run', expected=1)
+
+    def test_only_beta_can_opt_into_testflight_and_external_testing_is_separate(self):
+        self.write('.build/preflight/01-clean-tree.log', 'retained')
+        original = (self.root / '.build/preflight/01-clean-tree.log').read_bytes()
+        for extra in ([], ['--testflight'], ['--public-beta', '--what-to-test', 'notes', '--review-notes', 'notes']):
+            with self.subTest(extra=extra):
+                output = self.ship('beta', '--dry-run', *extra)
+                self.assertNotIn('devices.py run', output)
+                self.assertIn('Mac beta build', output)
+                self.assertNotIn('appstore', output)
+                for platform in ('ios', 'mac'):
+                    for mode in ('check', 'prepare', 'upload'):
+                        self.assertEqual(f'tools/testflight.sh {platform} 123 {mode} beta' in output, bool(extra))
+                self.assertEqual('asc-public-beta.py' in output, '--public-beta' in extra)
+        self.assertEqual((self.root / '.build/preflight/01-clean-tree.log').read_bytes(), original)
+        self.assertFalse((self.root / 'called').exists())
+        self.assertFalse((self.root / 'checks').exists())
+
+    def test_both_uploads_need_approval_before_the_first_upload(self):
+        self.write('tools/testflight.sh', 'echo "$*" >> calls')
+        self.env['REFUSE'] = 'appstore:mac:123'
+        self.ship('stable', '--skip-preflight', expected=1)
+        self.assertEqual((self.root / 'calls').read_text().splitlines(),
+                         ['ios 123 prepare appstore', 'mac 123 prepare appstore'])
+        self.assertEqual((self.root / 'checks').read_text().splitlines(),
+                         ['require upload appstore:ios:123 --bind-revision', 'require upload appstore:mac:123 --bind-revision'])
+
+    def test_beta_and_stable_approvals_are_separate(self):
+        for channel, flavour in [('beta', 'beta'), ('stable', 'appstore')]:
+            extra = ['--testflight'] if channel == 'beta' else []
+            output = self.ship(channel, '--dry-run', *extra)
+            self.assertIn(f'require upload {channel}:direct:123 --bind-revision', output)
+            self.assertIn(f'consume upload {channel}:direct:123', output)
+            for platform in ('ios', 'mac'):
+                self.assertIn(f'require upload {flavour}:{platform}:123 --bind-revision', output)
+
+    def test_device_install_is_explicit_and_precedes_the_site_commit(self):
+        for channel in ('stable', 'beta'):
+            output = self.ship(channel, '--install-devices', '--dry-run')
+            self.assertLess(output.index('devices.py run'), output.index('git commit'))
+
+    def test_stale_plan_stops_before_any_upload_and_is_retained(self):
+        plan = self.root / 'private/releases/stable-123/plan.json'
+        plan.parent.mkdir(parents=True)
+        original = json.dumps(dict(channel='stable', shortVersion='1.2.3', version='123', sourceCommit='b' * 40))
+        plan.write_text(original)
+        output = self.ship('stable', '--skip-preflight', expected=1)
+        self.assertIn('retained plan does not match', output)
+        self.assertEqual(plan.read_text(), original)
+        self.assertFalse((self.root / 'checks').exists())
+
+    def test_mac_testflight_package_must_pass_before_transport(self):
+        archive = self.root / '.build/mac-testflight/Banana-123.xcarchive'
+        info = archive / 'Products/Applications/Test.app/Contents/Info.plist'
+        info.parent.mkdir(parents=True)
+        info.write_bytes(plistlib.dumps(dict(BananaSourceCommit=REVISION, CFBundleVersion='123',
+                                         BananaReleaseChannel='testflight', CFBundleIdentifier='org.example.banana.beta',
+                                         CFBundleShortVersionString='1.2.3', BananaServiceHost='beta.plan.example')))
+        self.write('tools/check-mac-package.py', 'import sys\nsys.exit(19)')
+        self.invoke('testflight.sh', 'mac', '123', 'upload', 'beta', expected=19)
+        self.assertFalse((self.root / 'called').exists())
+        self.assertIn('mac-testflight/Banana-123.xcarchive', (self.root / 'validated').read_text())
+        self.assertEqual((self.root / 'checks').read_text().splitlines(), ['require upload beta:mac:123 --bind-revision'])
+
+    def test_scheme_selection_and_email_flag(self):
+        for platform, scheme in [('ios', 'Banana'), ('mac', 'BananaMac')]:
+            for flavour in ([], ['beta'], ['stable'], ['appstore']):
+                store = flavour in (['stable'], ['appstore'])
+                with self.subTest(platform=platform, flavour=flavour):
+                    self.invoke('testflight.sh', platform, '123', 'check', *flavour, expected=18)
+                    invocation = (self.root / 'archive-args').read_text().splitlines()[-1]
+                    self.assertIn('-scheme ' + scheme + ('AppStore' if store else 'Beta') +
+                                  ' -configuration ' + ('AppStore' if store else 'TestFlight'), invocation)
+                    self.assertIn('BANANA_LOCAL_EMAIL=' + ('NO' if store else 'YES'), invocation)
+                    self.assertIn('MARKETING_VERSION=1.2.3', invocation)
+
+    def test_testflight_rejects_production_then_adopts_and_reuses_beta(self):
+        archive = self.root / '.build/ios-testflight-check/Banana-123.xcarchive'
+        info = archive / 'Products/Applications/Test.app/Info.plist'
+        info.parent.mkdir(parents=True)
+        identity = dict(BananaSourceCommit=REVISION, CFBundleVersion='123', BananaReleaseChannel='testflight',
+                        CFBundleIdentifier='org.example.banana.beta', CFBundleShortVersionString='1.2.3',
+                        BananaServiceHost='beta.plan.example')
+        for field, wrong in [('CFBundleIdentifier', 'org.example.banana'), ('BananaServiceHost', 'api.plan.example'),
+                             ('BananaReleaseChannel', 'appstore'), ('BananaSourceCommit', 'b' * 40),
+                             ('CFBundleShortVersionString', '1.2.2')]:
+            with self.subTest(field=field):
+                info.write_bytes(plistlib.dumps({**identity, field: wrong}))
+                self.invoke('testflight.sh', 'ios', '123', 'prepare', expected=1)
+                self.assertTrue(info.exists())
+                self.assertFalse((self.root / 'exported').exists())
+        info.write_bytes(plistlib.dumps(identity))
+        self.invoke('testflight.sh', 'ios', '123', 'check')
+        self.invoke('testflight.sh', 'ios', '123', 'prepare')
+        self.invoke('testflight.sh', 'ios', '123', 'prepare')
+        self.assertEqual((self.root / 'exported').read_text().splitlines(), ['.build/ios-testflight/prepare-123'])
+        receipt = json.loads((self.root / '.build/ios-testflight/build-123.json').read_text())
+        self.assertEqual(receipt['environment'], 'beta')
+        self.assertEqual(receipt['channel'], 'testflight')
+        receipt['channel'] = 'appstore'
+        (self.root / '.build/ios-testflight/build-123.json').write_text(json.dumps(receipt))
+        self.invoke('testflight.sh', 'ios', '123', 'prepare', expected=1)
+        self.assertEqual((self.root / 'exported').read_text().splitlines(), ['.build/ios-testflight/prepare-123'])
+        self.assertFalse(archive.exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+
+
+class StoreSubmissionTests(unittest.TestCase):
+    def test_approval_consumed_only_after_successful_apply(self):
+        spec = importlib.util.spec_from_file_location('asc_submit', TOOLS / 'asc-submit.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for attach in (False, True):
+            for apply, valid in ((False, True), (True, True), (True, False)):
+                with self.subTest(attach=attach, apply=apply, valid=valid):
+                    owner = Mock()
+                    apple = Mock()
+                    apple.get.return_value = {'data': [{'id': 'app'}]}
+                    flags = ['--attach'] if attach else []
+                    if apply:
+                        flags.append('--apply')
+                    draft = dict(id='draft', build=None, attributes=dict(platform='IOS', versionString='1.2.3',
+                                 releaseType='MANUAL', appVersionState='PREPARE_FOR_SUBMISSION'))
+                    build = dict(id='candidate', platform='IOS', state='VALID', version='1.2.3', expired=False)
+                    with patch.object(module, 'asc_module', return_value=apple), \
+                         patch.object(module, 'owner_approval', return_value=owner), \
+                         patch.object(module, 'versions_in_preparation', return_value=[draft]), \
+                         patch.object(module, 'review_submissions', return_value=[]), \
+                         patch.object(module, 'builds_numbered', return_value=[build]), \
+                         patch.object(module, 'submit', return_value=valid) as submit, \
+                         patch.object(module, 'send', return_value={} if valid else {'error': 500}) as send, \
+                         patch.object(sys, 'argv', ['asc-submit.py', '123', '--platform', 'IOS', *flags]), \
+                         contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as result:
+                        module.main()
+                    self.assertEqual(result.exception.code, 0 if valid else 1)
+                    self.assertEqual(submit.called, not attach)
+                    self.assertEqual(send.called, attach and apply)
+                    if apply and valid:
+                        owner.consume.assert_called_once_with('submit', '123')
+                    else:
+                        owner.consume.assert_not_called()

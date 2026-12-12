@@ -9,9 +9,10 @@ They replace the per-build scripts that were copied with `sed` from the previous
 
 | Command | What it does |
 |---|---|
-| `tools/preflight.sh [--channel beta\|stable] [--build N --version V] [Class …]` | Everything a rollout can fail on, with the rollout's own builds; the rollout adopts its archives. Must pass before an app rollout; a Service deploy does not need it. |
-| `tools/release/ship-beta.sh N --notes-file F [--install-mac]` | From `origin/main` checked out detached (it switches a clean worktree there itself): iOS Beta on the iPhone and iPad; Mac Beta build, tag, draft, notarize, publish; site feed committed and pushed to `main`, then published. |
-| `tools/release/ship-stable.sh N --notes-file F [--public-beta --what-to-test F --review-notes F]` | TestFlight iOS and Mac (upload; the public beta group, What to Test and Beta App Review only with `--public-beta`); Mac direct; site; Stable on the iPhone and iPad. |
+| `tools/preflight.sh --channel stable --build N --version V` | Check the App Store archives, Mac launch evidence, direct Mac build and tests. Use `--channel appstore` to check only the Apple distribution. |
+| `tools/preflight.sh --channel beta --testflight --build N --version V` | Check device and direct Mac Beta builds, both Beta TestFlight archives and tests. Omit `--testflight` for a direct Beta rollout. |
+| `tools/release/ship-beta.sh N --version V --notes-file F [--testflight]` | Publish direct Mac Beta. Add `--testflight` to upload the two Beta archives or `--public-beta --what-to-test F --review-notes F` to also submit for external testing. |
+| `tools/release/ship-stable.sh N --version V --notes-file F` | Upload both App Store builds and publish the direct Stable Mac download. App Review submission is a separate step. |
 | `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
 | `python3 tools/release/approval.py approve\|require\|status …` | The owner's recorded word for an upload, a submission, the listing, the public group or a production deploy. Every Apple-bound script and `deploy-service.sh prod` checks it first. |
 | `tools/release/deploy-service.sh beta\|prod [--yes-prod] [--hotfix] [--replace-baseline]` | Service tests, additive migrations, deploy with the source offer, smoke test. For prod, deploy a branch made from the live revision (`/v1/source`) with the change cherry-picked. |
@@ -24,6 +25,15 @@ They replace the per-build scripts that were copied with `sed` from the previous
 The shipping shell scripts take `--dry-run`: it prints each step and command, and runs only what changes
 nothing (the plan into a temporary file, device discovery, the migration check). Output of a real
 run goes to `private/releases/<channel>-<build>/` (ignored), one log per step.
+
+Both scripts use the latest `origin/main` and leave devices alone unless you pass `--install-devices`.
+Only the Beta script accepts `--install-mac`. Uploading to Apple and distributing to public testers
+are separate approvals. Check [approval scopes](../../docs/release/RELEASE-PROCESS.md#4-the-owners-word)
+before each release.
+
+The Beta app needs its own App Store Connect record, Beta Watch and widget identifiers and, for
+external testing, a public testing group on that record. The status command includes both app
+identities when choosing a build number. Existing uploads on the primary app stay in its history.
 
 ## Mac App Store launch gate
 

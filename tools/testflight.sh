@@ -1,19 +1,23 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-usage() { echo 'Usage: tools/testflight.sh ios|mac BUILD_NUMBER [prepare|upload|check] [appstore]'; }
+usage() { echo 'Usage: tools/testflight.sh ios|mac BUILD_NUMBER [prepare|upload|check] [beta|appstore]'; }
 if [[ "${1:-}" == --help ]]; then usage; exit 0; fi
 platform=${1:-}
 build=${2:-}
 mode=${3:-prepare}
-flavour=${4:-stable}
+flavour=${4:-beta}
 [[ "$platform" == ios || "$platform" == mac ]] || { usage >&2; exit 2; }
 [[ "$build" =~ ^[1-9][0-9]*$ ]] || { usage >&2; exit 2; }
 [[ "$mode" == prepare || "$mode" == upload || "$mode" == check ]] || { usage >&2; exit 2; }
-[[ "$flavour" == stable || "$flavour" == appstore ]] || { usage >&2; exit 2; }
+case "$flavour" in
+  stable|appstore) flavour=appstore ;;
+  beta|testflight) flavour=beta ;;
+  *) usage >&2; exit 2 ;;
+esac
 [[ $# -le 4 ]] || { usage >&2; exit 2; }
 if [[ "$mode" == upload ]]; then
-  python3 "$(dirname "$0")/release/approval.py" require upload "$platform:$build" --bind-revision || exit 3
+  python3 "$(dirname "$0")/release/approval.py" require upload "$flavour:$platform:$build" --bind-revision || exit 3
 fi
 version=${BANANA_TESTFLIGHT_VERSION:-$(sed -n 's/^ *MARKETING_VERSION: *"\([0-9.]*\)".*/\1/p' project.yml | head -1)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo 'Invalid TestFlight version.' >&2; exit 2; }
@@ -29,20 +33,22 @@ revision=$(git rev-parse HEAD)
 [[ "$mode" != check ]] || revision=$(banana_source_revision)
 team=$(banana_setting DEVELOPMENT_TEAM)
 [[ -n "$team" ]] || { echo 'DEVELOPMENT_TEAM is missing.' >&2; exit 1; }
-lane=testflight configuration=TestFlight channel=testflight
-[[ "$flavour" == stable ]] || { lane=appstore; configuration=AppStore; channel=appstore; }
-root=".build/$platform-$lane"
+bundle=$(banana_setting BANANA_BUNDLE_ID)
+host=$(banana_setting BANANA_SERVICE_HOST)
+if [[ "$flavour" == appstore ]]; then
+  channel=appstore configuration=AppStore environment=production email=NO suffix=AppStore
+else
+  channel=testflight configuration=TestFlight environment=beta email=YES suffix=Beta
+  bundle+=.beta
+  beta_host=$(banana_setting BANANA_SERVICE_HOST_BETA)
+  [[ -n "$beta_host" && "$beta_host" != "$host" ]] || { echo 'TestFlight requires a separate Beta service.' >&2; exit 1; }
+  host=$beta_host
+fi
+root=".build/$platform-$channel"
 archive="$root/Banana-$build.xcarchive"
 export_path="$root/$mode-$build"
-checked=".build/$platform-$lane-check/Banana-$build.xcarchive"
-if [[ "$mode" == check ]]; then
-  if [[ ! -d "$archive" ]]; then
-    archive=$checked
-  fi
-fi
-[[ "$mode" == upload || "$mode" == check || ( ! -e "$archive" && ! -e "$export_path" ) ]] || {
-  echo 'That build already has retained artifacts. Use a new build number.' >&2; exit 1;
-}
+checked=".build/$platform-$channel-check/Banana-$build.xcarchive"
+if [[ "$mode" == check && ! -d "$archive" ]]; then archive=$checked; fi
 scheme=Banana
 platform_args=(-destination 'generic/platform=iOS')
 derived=.build/ios-prod
@@ -51,26 +57,21 @@ if [[ "$platform" == mac ]]; then
   platform_args=(-destination 'generic/platform=macOS' ARCHS=arm64)
   derived=.build/mac-check
 fi
-if [[ "$flavour" == appstore ]]; then
-  scheme="${scheme}AppStore"
-fi
+scheme+=$suffix
 mkdir -p "$root"
 options=$(mktemp -t banana-testflight)
 trap 'result=$?; rm -f "$options"; exit "$result"' EXIT
-python3 - "$options" "$team" "$mode" "$platform" "$flavour" <<'PY'
+python3 - "$options" "$team" "$mode" "$platform" <<'PY'
 import plistlib, sys
 options = plistlib.load(open('TestFlightExportOptions.plist', 'rb'))
 options['teamID'] = sys.argv[2]
-# Inspect the actual distribution-signed Mac package before sending that same
-# package. Xcode's upload export does not catch resource-bundle signer mismatches.
-inspect_mac = sys.argv[4:] == ['mac', 'appstore']
-options['destination'] = 'upload' if sys.argv[3] == 'upload' and not inspect_mac else 'export'
+options['destination'] = 'upload' if sys.argv[3:] == ['upload', 'ios'] else 'export'
 with open(sys.argv[1], 'wb') as output: plistlib.dump(options, output)
 PY
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$key_path"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
 identity_ok() {  # identity_ok ARCHIVE: one primary app with this commit, build, bundle id and channel
-  python3 - "$1" "$revision" "$build" "$(banana_setting BANANA_BUNDLE_ID)" "$channel" "$version" <<'PY'
+  python3 - "$1" "$revision" "$build" "$bundle" "$channel" "$version" "$host" <<'PY'
 import pathlib, plistlib, sys
 root = pathlib.Path(sys.argv[1]) / "Products/Applications"
 apps = list(root.glob("*.app"))
@@ -79,35 +80,54 @@ p = apps[0] / "Info.plist"
 if not p.exists(): p = apps[0] / "Contents/Info.plist"
 info = plistlib.load(p.open("rb"))
 expected = {"BananaSourceCommit": sys.argv[2], "CFBundleVersion": sys.argv[3],
-            "CFBundleIdentifier": sys.argv[4], "BananaReleaseChannel": sys.argv[5], "CFBundleShortVersionString": sys.argv[6]}
+            "CFBundleIdentifier": sys.argv[4], "BananaReleaseChannel": sys.argv[5], "CFBundleShortVersionString": sys.argv[6],
+            "BananaServiceHost": sys.argv[7]}
 sys.exit(0 if all(info.get(k) == v for k, v in expected.items()) else "Archive identity, channel or source does not match")
 PY
 }
-if [[ "$mode" == prepare && ! -d "$archive" && -d "$checked" ]]; then
-  if identity_ok "$checked" 2>/dev/null; then
-    mv "$checked" "$archive"
-    echo "Adopted the preflight archive of $revision, build $build"
-  fi
-  rmdir ".build/$platform-$lane-check" 2>/dev/null || true
+if [[ "$mode" == prepare && -e "$export_path" && ! -d "$archive" ]]; then
+  echo 'Refusing to overwrite a retained export without its archive.' >&2
+  exit 1
 fi
-if [[ ! -d "$archive" ]]; then
-xcodegen generate
-banana_xcode -project Banana.xcodeproj -scheme "$scheme" -configuration "$configuration" \
-  "${platform_args[@]}" -derivedDataPath "$derived" -archivePath "$archive" \
-  BANANA_UNRELEASED=NO BANANA_LOCAL_AI=YES BANANA_LOCAL_EMAIL=NO \
-  "CURRENT_PROJECT_VERSION=$build" "MARKETING_VERSION=$version" "BANANA_SOURCE_COMMIT=$revision" \
-  "${auth[@]}" archive
+if [[ "$mode" != check && ! -d "$archive" && -d "$checked" ]]; then
+  identity_ok "$checked"
+  mv "$checked" "$archive"
+  echo "Adopted the preflight archive of $revision, build $build"
+  rmdir ".build/$platform-$channel-check" 2>/dev/null || true
+elif [[ ! -d "$archive" ]]; then
+  xcodegen generate
+  banana_xcode -project Banana.xcodeproj -scheme "$scheme" -configuration "$configuration" \
+    "${platform_args[@]}" -derivedDataPath "$derived" -archivePath "$archive" \
+    BANANA_UNRELEASED=NO BANANA_LOCAL_AI=YES "BANANA_LOCAL_EMAIL=$email" \
+    "CURRENT_PROJECT_VERSION=$build" "MARKETING_VERSION=$version" "BANANA_SOURCE_COMMIT=$revision" \
+    "${auth[@]}" archive
 fi
 identity_ok "$archive"
 tools/check-release.sh "$archive"
 if [[ "$mode" == check ]]; then printf '%s check passed: %s %s\n' "$configuration" "$platform" "$build"; exit 0; fi
+receipt() {
+  python3 - "$1" "$root/build-$build.json" "$platform" "$build" "$revision" "$channel" "$environment" "$mode" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[2])
+candidate = dict(zip(("platform", "build", "revision", "channel", "environment", "action"), sys.argv[3:]))
+if sys.argv[1] == "write":
+    path.write_text(json.dumps(candidate, indent=2) + "\n")
+elif not path.is_file() or json.loads(path.read_text()) != candidate:
+    sys.exit("Retained export has no matching build receipt")
+PY
+}
+if [[ "$mode" == prepare && -e "$export_path" ]]; then
+  receipt verify
+  echo "Reusing prepared archive $archive"
+  exit 0
+fi
 if [[ "$platform" == mac && "$flavour" == appstore && "$mode" == upload ]]; then
   python3 tools/mac-release-tests.py verify "$archive"
 fi
 (umask 022
  xcodebuild -exportArchive -archivePath "$archive" -exportPath "$export_path" \
    -exportOptionsPlist "$options" "${auth[@]}")
-if [[ "$platform" == mac && "$flavour" == appstore ]]; then
+if [[ "$platform" == mac ]]; then
   packages=("$export_path"/*.pkg)
   [[ ${#packages[@]} == 1 && -f "${packages[0]}" ]] || { echo 'Expected one exported Mac package' >&2; exit 1; }
   python3 tools/check-mac-package.py "${packages[0]}"
@@ -118,11 +138,6 @@ if [[ "$platform" == mac && "$flavour" == appstore ]]; then
       --api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID"
   fi
 fi
-python3 - "$root/build-$build.json" "$platform" "$build" "$revision" "$mode" "$channel" <<'PY'
-import json, sys
-with open(sys.argv[1], 'w') as output:
-    json.dump(dict(platform=sys.argv[2], build=sys.argv[3], revision=sys.argv[4],
-                   channel=sys.argv[6], environment='production', action=sys.argv[5]), output, indent=2)
-PY
+receipt write
 printf '%s %s complete: %s\n' "$configuration" "$mode" "$archive"
-[[ "$mode" != upload ]] || python3 tools/release/approval.py consume upload "$platform:$build"
+[[ "$mode" != upload ]] || python3 tools/release/approval.py consume upload "$flavour:$platform:$build"

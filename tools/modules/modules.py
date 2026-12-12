@@ -308,6 +308,31 @@ def testflight_problems(info: dict, have: set[str]) -> list[str]:
     return problems
 
 
+def watch_problems(app: Path, info: dict) -> list[str]:
+    watches = list((app / "Watch").glob("*.app"))
+    if len(watches) != 1:
+        return ["TestFlight requires one embedded Watch app"]
+    widgets = list((watches[0] / "PlugIns").glob("*.appex"))
+    if len(widgets) != 1:
+        return ["TestFlight requires one embedded Watch widget"]
+    companion = info.get("CFBundleIdentifier")
+    versions = {key: info.get(key) for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+    if not companion or not all(versions.values()):
+        return ["Missing companion app identity or version"]
+    shared = dict(versions, BananaWatchCalendarGroup=companion + ".watch.calendar")
+    watch_id = companion + ".watchkitapp"
+    problems = []
+    for component, path, expected in (
+        ("Watch app", watches[0], dict(shared, CFBundleIdentifier=watch_id, WKCompanionAppBundleIdentifier=companion)),
+        ("Watch widget", widgets[0], dict(shared, CFBundleIdentifier=watch_id + ".watchface")),
+    ):
+        embedded = info_plist(path)
+        for key, value in expected.items():
+            if embedded.get(key) != value:
+                problems.append(f"{component} {key} does not match the companion")
+    return problems
+
+
 def check(target: Path) -> int:
     app = primary_app(target)
     info = info_plist(app)
@@ -336,6 +361,12 @@ def check(target: Path) -> int:
             print(f"Not for distribution: {app.name} is a {channel} build that carries {', '.join(refused)}, "
                   'which Config/Modules.json "appStore.allowedModules" does not allow')
             return 1
+        primary = info.get("BananaPrimaryBundleIdentifier")
+        if channel == "stable" or target.suffix == ".xcarchive" or primary:
+            if not primary or info.get("CFBundleIdentifier") != primary:
+                problems.append(f"{channel} requires the primary app identity")
+            if info.get("BananaServiceHost") == BETA_SERVICE_HOST:
+                problems.append(f"{channel} may not use the Beta service")
 
     for key in info:
         if removed("info", key, have):
@@ -377,6 +408,8 @@ def check(target: Path) -> int:
             helper = app / "Contents/Helpers/wacli"
             if helper.is_symlink() or not helper.is_file() or not helper.stat().st_mode & 0o100:
                 problems.append("TestFlight missing executable WhatsApp helper")
+        else:
+            problems.extend(watch_problems(app, info))
         if signed.get("com.apple.developer.icloud-container-identifiers") != [info.get("BananaCloudContainer")]:
             problems.append("TestFlight requires the Beta cloud entitlement alone")
     for key in signed:

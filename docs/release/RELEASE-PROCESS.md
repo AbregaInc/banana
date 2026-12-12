@@ -37,9 +37,8 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 | **Beta service** (`beta-api`) | any commit that contains the live revision | all capabilities | `tools/release/deploy-service.sh beta` | contains-live, lock, log: **enforced** |
 | **Production service** (`api`) | a commit **on `main`** | all capabilities; features gated per account on the server | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
 | **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | HEAD = `origin/main`, on `main` or detached (never a feature branch), clean tree, `check_site.py`, log: **enforced** |
-| **Beta apps** (iPhone, iPad, Mac direct) | `origin/main`, tagged (`mac-beta-v…`) | `BANANA_UNRELEASED=YES`: every module, Email included | `tools/release/ship-beta.sh` | built from `origin/main` checked out detached: **enforced**; the owner's word to install on his devices (convention) |
-| **Stable** (TestFlight, Mac direct) | `main` | every module except Email | `tools/testflight.sh ios\|mac N upload`, `ship-stable.sh` | owner's approval to upload: **enforced** |
-| **App Store** (iOS and Mac) | `main` | **no optional module**, Email off, Assistant (mlx) on | `tools/testflight.sh ios\|mac N upload appstore`, then `tools/asc-submit.py N --apply` | owner's approval to upload and to submit: **enforced**; no module: **enforced** |
+| **Beta** | `origin/main` | Full feature set with Watch, Mail and WhatsApp on the Beta service | `tools/release/ship-beta.sh` for Mac Beta, add `--testflight` for TestFlight or `--public-beta` with notes for external testing | Approve each upload, Mac notarization and publication, external testing and device installs separately |
+| **Stable** | `origin/main` | Plan, calendar and Assistant on production, with no optional modules or Watch app | `tools/release/ship-stable.sh` for iOS and Mac App Store uploads plus direct Mac, then `tools/asc-submit.py N --apply` for review | Approve uploads, Mac notarization and publication, and App Review separately |
 | **App Store listing** | `tools/app-store/metadata` | flavour of the listing | `update-draft.py`, `upload-assets.py` (`--apply`) | owner's approval: **enforced** |
 
 "Enforced" means the script refuses without it (tests in `tools/tests/`). "Convention" means it is a rule
@@ -49,14 +48,23 @@ people and agents keep, and nothing stops a script that is run anyway.
 
 `Config/Base.xcconfig` (per configuration) and `Config/Modules.json` decide what each app carries.
 
-| Flag | Meaning | App Store | Stable / TestFlight | Beta |
-|---|---|---|---|---|
-| `BANANA_APP_STORE_MODULES` | optional modules in the App Store app | **empty** | n/a | n/a |
-| `BANANA_MODULES` | modules compiled in (Workouts, Food, Notes, Podcasts, trip learning) | none | all but Email | all |
-| `BANANA_LOCAL_EMAIL` | Email | NO | NO | YES (`BANANA_UNRELEASED`) |
-| `BANANA_LOCAL_AI` | the Assistant, with mlx on the Mac | YES | YES | YES |
+| Setting | Stable and App Store | Beta and TestFlight |
+|---|---|---|
+| App identity | Primary | Primary with the `.beta` suffix |
+| Service and cloud configuration | Production | Beta |
+| Module selection | `BANANA_APP_STORE_MODULES` (empty) | All user modules plus trip learning and WhatsApp |
+| `BANANA_LOCAL_EMAIL` | NO | YES |
+| `BANANA_LOCAL_AI` | YES | YES |
+| Apple configuration | `AppStore` | `TestFlight` |
+| Mac direct update feed | `mac` | `mac-beta` |
 
-The App Store app is derived, not hand-edited: `tools/modules/modules.py generate` writes its Info.plist,
+The Apple build settings distinguish the two distribution methods. Stable and App Store share the same
+feature list and privacy manifest. The direct Mac app also carries the Sparkle updater and its entitlements.
+TestFlight uses the separate Beta app record in App Store Connect. Its iOS archive includes the matching
+Beta Watch companion and widget. Its Mac app and helper executables use the sandbox. A TestFlight
+build cannot be attached to a Stable App Store draft. Use an App Store build for review.
+
+Stable app metadata is generated. `tools/modules/modules.py generate` writes its Info.plist,
 entitlements and privacy manifest from the full ones, leaving out what each left-out module owns (its
 permissions, background modes, Bonjour services, framework links, resources) and rewriting purpose strings
 that described it.
@@ -75,11 +83,13 @@ Adding one is a release decision for the owner, with App Review's history (4.8, 
 
 ```sh
 python3 tools/release/approval.py status
-python3 tools/release/approval.py approve upload ios:205 --quote "<the owner's words>"
+python3 tools/release/approval.py approve upload appstore:ios:205 --quote "<the owner's words>"
 ```
 
-Actions: `upload` (scope `ios:N` or `mac:N`, bound to the commit checked out), `submit` (`N`), `listing`
-(`text` or `screens`), `beta` (`N`, the public TestFlight group), `deploy` (`prod`, bound to the commit).
+For `upload`, use `appstore:ios:N` and `appstore:mac:N` for the primary app or `beta:ios:N` and
+`beta:mac:N` for TestFlight. Use `stable:direct:N` or `beta:direct:N` for Mac notarization and publication.
+Each upload checks the source revision. Other actions include `submit N` for review, `listing text` or
+`listing screens`, `beta N` for the public TestFlight group, and `deploy prod` for production.
 
 Only the person acting for the owner records one, **after the owner's message that names this action and
 build**, and `--quote` is that message word for word. An agent never records one from its own judgement,
@@ -111,11 +121,12 @@ Production (`api`) converged from the curated `00eff112` baseline onto `main` at
 ## 6. Releasing an app
 
 1. `main` has what you mean to ship; the flags are right (section 3); `python3 -m unittest discover -s tools/tests`.
-2. **Version and build.** The version is chosen by the owner (App Store 1.0.2). The build number is one past
+2. **Version and build.** Use the version chosen by the owner. Give the direct Mac and App Store releases the same Stable version. The build number is one past
    the highest seen anywhere, Mac tags *and* App Store Connect (`status.py` prints it), so one number names one
    commit in every channel.
-3. **Prepare, never upload yet:** `BANANA_TESTFLIGHT_VERSION=1.0.2 tools/testflight.sh ios N prepare appstore`
-   (and `mac`). It archives, runs `check-release.sh` (the left-out modules must be absent) and exports.
+3. **Prepare, never upload yet:** `BANANA_TESTFLIGHT_VERSION=V tools/testflight.sh ios N prepare appstore`
+   (and `mac`). Use `prepare beta` for TestFlight. Each command checks its archive before exporting.
+   The two Apple apps use distinct build numbers. Never reuse a number for different channels.
 4. **Mac App Store only:** the launch gate needs passing evidence of the exact archive (`tools/release/README.md`,
    "Mac App Store launch gate"): visible tests in a dedicated test account on an idle desktop.
 5. **The owner approves** (section 4), per upload, per platform. Then `upload`, then (a separate word) the submission.

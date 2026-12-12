@@ -31,6 +31,7 @@ class TestFlightFeatureTests(unittest.TestCase):
             self.assertTrue(modules.testflight_target(target, valid))
             for key, wrong in dict(CONFIGURATION="Release", TARGET_NAME="Banana", BANANA_RELEASE_CHANNEL="appstore",
                                    PRODUCT_BUNDLE_IDENTIFIER=PRIMARY, BANANA_SERVICE_HOST_BETA="api.bananatheapp.com",
+                                   BANANA_MODULES="BANANA_MODULE_EMAIL", BANANA_LOCAL_AI="NO",
                                    BANANA_LOCAL_EMAIL="NO", SWIFT_ACTIVE_COMPILATION_CONDITIONS="BANANA_BETA MAIL_FIXTURES").items():
                 with self.subTest(target=target, key=key):
                     self.assertFalse(modules.testflight_target(target, {**valid, key: wrong}))
@@ -63,6 +64,19 @@ class TestFlightFeatureTests(unittest.TestCase):
                     info = {"BananaReleaseChannel": channel, "BananaModules": modules.MODULES[name]["condition"]}
                     with mock.patch.object(modules, "info_plist", return_value=info), contextlib.redirect_stdout(io.StringIO()):
                         self.assertEqual(modules.check(Path("Banana.app")), 1)
+
+    def test_stable_identity_and_service_are_separate_from_beta(self):
+        info = dict(CFBundleIdentifier=PRIMARY, BananaPrimaryBundleIdentifier=PRIMARY, BananaReleaseChannel="stable",
+                    BananaModules="", BananaServiceHost="api.bananatheapp.com", CFBundleExecutable="Banana")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(modules, "entitlements", return_value={}), \
+             mock.patch.object(modules.subprocess, "run", return_value=mock.Mock(stdout="")), \
+             contextlib.redirect_stdout(io.StringIO()):
+            path = Path(tmp) / "Banana.app"
+            with mock.patch.object(modules, "info_plist", return_value=info):
+                self.assertEqual(modules.check(path), 0)
+                for field, wrong in dict(CFBundleIdentifier=BETA, BananaServiceHost=HOST, BananaPrimaryBundleIdentifier="").items():
+                    with self.subTest(field=field), mock.patch.dict(info, {field: wrong}):
+                        self.assertEqual(modules.check(path), 1)
 
     def test_testflight_requires_full_beta_identity_and_no_direct_updater(self):
         info = dict(CFBundleIdentifier=BETA, BananaPrimaryBundleIdentifier=PRIMARY,
@@ -107,3 +121,26 @@ class TestFlightFeatureTests(unittest.TestCase):
                         missing = path.rename(path.with_suffix(".missing"))
                         self.assertEqual(modules.check(archive), 1)
                         missing.rename(path)
+
+    def test_watch_and_widget_match_beta_phone_identity_and_versions(self):
+        info = dict(CFBundleIdentifier=BETA, CFBundleVersion="123", CFBundleShortVersionString="1.2.3")
+        shared = dict(info, BananaWatchCalendarGroup=BETA + ".watch.calendar")
+        watch_info = dict(shared, CFBundleIdentifier=BETA + ".watchkitapp", WKCompanionAppBundleIdentifier=BETA)
+        widget_info = dict(shared, CFBundleIdentifier=BETA + ".watchkitapp.watchface")
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "Beta.app"
+            watch = app / "Watch/BananaWatch.app"
+            widget = watch / "PlugIns/BananaWatchWidget.appex"
+            for bundle, expected in ((watch, watch_info), (widget, widget_info)):
+                self.assertTrue(modules.watch_problems(app, info))
+                bundle.mkdir(parents=True)
+                (bundle / "Info.plist").write_bytes(plistlib.dumps(expected))
+            self.assertEqual(modules.watch_problems(app, info), [])
+            for bundle, expected in ((watch, watch_info), (widget, widget_info)):
+                for key in expected:
+                    with self.subTest(bundle=bundle.name, key=key):
+                        (bundle / "Info.plist").write_bytes(plistlib.dumps({**expected, key: PRIMARY}))
+                        self.assertTrue(modules.watch_problems(app, info))
+                        (bundle / "Info.plist").write_bytes(plistlib.dumps(expected))
+            (watch.parent / "Second.app").mkdir()
+            self.assertTrue(modules.watch_problems(app, info))

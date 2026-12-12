@@ -32,7 +32,7 @@ fi
 
 xcodegen generate
 banana_xcodebuild -project Banana.xcodeproj -scheme "$scheme" -configuration "$config" BANANA_UNRELEASED="$unreleased" \
-  BANANA_SOURCE_COMMIT="$(banana_source_revision)" ${BUILD_NUMBER:+"CURRENT_PROJECT_VERSION=$BUILD_NUMBER"} \
+  BANANA_SOURCE_COMMIT="$(banana_source_revision)" ${BUILD_NUMBER:+"CURRENT_PROJECT_VERSION=$BUILD_NUMBER"} ${RELEASE_VERSION:+"MARKETING_VERSION=$RELEASE_VERSION"} \
   -destination "id=$device" -derivedDataPath ".build/ios-$variant" \
   -allowProvisioningUpdates -quiet build
 

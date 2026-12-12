@@ -59,19 +59,19 @@ Banana is a daily planner and assistant for iPhone, iPad, Mac, and Apple Watch, 
 
 ### Wake alarms and optional modules
 
-- All channels include `AlarmKit` wake alarms that fire through system silent mode and optionally hand off playback to subscribed podcasts or Apple Music once you open the app (details in [`docs/features/alarm-podcast-fitness.md`](docs/features/alarm-podcast-fitness.md)).
-- Non-App-Store builds optionally compile in HealthKit workouts (`workouts`), food/nutrition logs (`food`), speech-transcribed voice notes (`notes`), podcast playback and Apple Watch sync (`podcasts`), and Beta-only Gmail (`email`). Excluded modules are stripped at build time along with their linked frameworks, entitlements, Info.plist usage descriptions, background modes, and privacy manifest entries via [`Config/Modules.json`](Config/Modules.json).
+- Banana includes `AlarmKit` wake alarms. Beta adds optional podcast and music playback when you open the app.
+- [Module definitions](Config/Modules.json) control the frameworks, entitlements, usage descriptions, background modes and privacy disclosures that travel with each feature.
 
 ## Channels and build flags
 
-A single `main` branch feeds all four distribution channels using build flags in [`Config/Base.xcconfig`](Config/Base.xcconfig) and [`docs/release/RELEASE-PROCESS.md`](docs/release/RELEASE-PROCESS.md):
+Both channels ship from `main`. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
 
-| Channel | Distribution | Modules flag | Email | Local AI |
-| --- | --- | --- | --- | --- |
-| App Store | App Store Connect (iOS/iPadOS) | `BANANA_APP_STORE_MODULES` empty (Plan + Assistant only) | `BANANA_LOCAL_EMAIL = NO` | `YES` |
-| Stable | TestFlight + direct Mac download | `BANANA_MODULES` enables `workouts`, `food`, `notes`, `podcasts` | `BANANA_LOCAL_EMAIL = NO` | `YES` |
-| Beta | Beta TestFlight + Mac Beta | `BANANA_MODULES` enables all modules (`BANANA_UNRELEASED = YES`) | `BANANA_LOCAL_EMAIL = YES` | `YES` |
-| Web / API | Hosted or self-hosted [`Service/`](Service/README.md) | Node 24 LTS + SQLite or Cloudflare Workers (D1, R2, Durable Objects) | N/A | N/A |
+| Channel | Distribution | Features | Service |
+| --- | --- | --- | --- |
+| Stable | App Store for iOS, iPadOS and Mac, plus the direct Mac download | Plan, calendar and Assistant | Production |
+| Beta | TestFlight for iOS, iPadOS and Mac, device builds and the direct Mac Beta download | Stable features plus Watch, Workouts, Food, Notes, Podcasts, trip learning, Mail and WhatsApp | Beta |
+
+Stable uses the primary app identity. TestFlight uses the separate Beta identity and cloud container. Account permissions still govern access to services. Only direct Mac downloads use Sparkle.
 
 ## Engineering and measured performance
 
