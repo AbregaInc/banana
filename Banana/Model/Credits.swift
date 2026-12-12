@@ -35,6 +35,7 @@ enum Credits {
             Entry("mlx-serve · MIT", "https://github.com/ddalcu/mlx-serve"),
         ]),
         Group(title: "Transcription", entries: [
+            Entry("Cohere Transcribe 2 Nano · Apache 2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"),
             Entry("Parakeet TDT v3 · NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
             Entry("FluidAudio · Apache 2.0", "https://github.com/FluidInference/FluidAudio"),
         ]),

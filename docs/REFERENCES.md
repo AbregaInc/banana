@@ -51,6 +51,8 @@ on-device first. Borrow the data model and the demo-mode idea, not the architect
 
 ## Voice
 
+See [offline dictation and spoken Assistant turns](design/VOICE.md) for the implementation and simulator comparison.
+
 ### moonshine-ai/moonshine
 <https://github.com/moonshine-ai/moonshine>
 
@@ -61,7 +63,7 @@ Manager bindings (`MoonshineVoice` via <https://github.com/moonshine-ai/moonshin
 
 *Why it's interesting here:* Banana currently uses Apple's built-in `SpeechAnalyzer` and opt-in
 Parakeet v3 via `FluidAudio` (`Banana/Model/TranscriptionService.swift`) for batch podcast and
-voice-note transcription, and has no live conversational voice loop for Assistant yet. Moonshine's
+voice-note transcription, and uses a separate turn-based Assistant voice loop on iOS. Moonshine's
 streaming ASR, embedded VAD, and Swift package are worth evaluating later for low-latency live
 voice input to Assistant (and potentially lighter on-device voice capture), benchmarked against our
 memory, latency, and battery budgets before adopting.

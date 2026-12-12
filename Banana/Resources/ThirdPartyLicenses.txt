@@ -436,8 +436,8 @@ FluidAudio
 ==========
 
 Source: https://github.com/FluidInference/FluidAudio.git
-Revision: 19600a485baa4998812e4654b70d2bab8f2c9949
-Version: 0.15.5
+Revision: c95fd7a2b744a70d6c58631093d5b6f8eabc81cd
+Version: 0.18.6
 
 LICENSE
 -------

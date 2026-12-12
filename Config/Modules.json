@@ -30,7 +30,12 @@
       "privacy": ["NSPrivacyCollectedDataTypeAudioData"],
       "frameworks": ["Speech"],
       "entitlements": ["com.apple.security.device.audio-input"],
-      "info": ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"],
+      "info": ["NSSpeechRecognitionUsageDescription"],
+      "rewords": [
+        {"key": "NSMicrophoneUsageDescription", "when": "voice notes", "and": "dictation",
+         "text": "Banana uses the microphone for on-device dictation and spoken questions."},
+        {"key": "NSMicrophoneUsageDescription", "when": "voice notes", "text": null}
+      ],
       "urlSchemes": ["banananote", "banananotebeta"],
       "markers": ["VoiceNoteStore", "VoiceMemoRecorder"]
     },
@@ -89,7 +94,7 @@
   },
   "core": {
     "info": ["NSAlarmKitUsageDescription", "NSRemindersFullAccessUsageDescription", "NSLocationWhenInUseUsageDescription",
-             "NSContactsUsageDescription",
+             "NSContactsUsageDescription", "NSMicrophoneUsageDescription",
              "NSSupportsLiveActivities", "NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSBonjourServices"],
     "entitlements": ["aps-environment", "com.apple.developer.aps-environment", "com.apple.developer.usernotifications.time-sensitive",
                      "com.apple.developer.weatherkit", "com.apple.developer.icloud-services",

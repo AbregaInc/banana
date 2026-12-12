@@ -97,7 +97,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana uses your location for forecasts, travel estimates, and—when you explicitly enable it—a route recorded only while a podcast is playing.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Banana records quick voice notes — pause a podcast, capture a thought, and it's saved with the moment it came from for later.</string>
+	<string>Banana uses the microphone for on-device dictation, spoken questions and voice notes.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Banana reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips — so it learns your real pace for each way of travelling.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

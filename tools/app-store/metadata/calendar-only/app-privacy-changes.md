@@ -1,8 +1,8 @@
 # App Privacy: what changes for the calendar-only App Store app
 
 The calendar-only build carries no modules (`BANANA_APP_STORE_MODULES` is empty): no Workouts and
-sleep, Food, Notes, Podcasts or Email, no Apple Watch app, no HealthKit, microphone,
-photos or speech access (the camera is back for one screen, see 1.0.2 below), and no trip learning (Always location and Motion). Starting from the published answers in `tools/app-store/app-privacy.md`,
+sleep, Food, Notes, Podcasts or Email, no Apple Watch app, no HealthKit,
+photos or Apple Speech recognition access (the camera is back for one screen, see 1.0.2 below), and no trip learning (Always location and Motion). Starting from the published answers in `tools/app-store/app-privacy.md`,
 these are the changes to make in App Store Connect › App Privacy. Nothing here has been entered.
 
 ## Untick (no longer collected)
@@ -60,3 +60,12 @@ Nothing here has been entered either. The owner decides each line.
   is sent with the request.
 - **Local network**: the Mac listens for paired devices (`_banana-link._tcp`, `network.server`); the
   phone reaches it. Both usage strings are in the Info.plists.
+
+
+## Offline dictation on iPhone and iPad
+
+The microphone is available independently of Notes. Dictation audio stays on
+the device and the recorder discards the temporary file after recognition or
+cancellation. An explicit download retrieves model files from Hugging Face.
+Spoken Assistant questions follow the same text route as typed questions.
+No raw microphone audio goes to the Assistant, the relay or the model host.

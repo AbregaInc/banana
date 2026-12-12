@@ -217,7 +217,7 @@ packages:
     exactVersion: 2.10.1
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    exactVersion: 0.15.5
+    exactVersion: 0.18.6
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS.git
     exactVersion: 9.1.0
@@ -307,7 +307,7 @@ targets:
         NSPhotoLibraryUsageDescription: "Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
         NSSpeechRecognitionUsageDescription: "Banana transcribes downloaded episodes on your device so you can follow along word-by-word while listening."
-        NSMicrophoneUsageDescription: "Banana records quick voice notes — pause a podcast, capture a thought, and it's saved with the moment it came from for later."
+        NSMicrophoneUsageDescription: "Banana uses the microphone for on-device dictation, spoken questions and voice notes."
         NSCameraUsageDescription: "Banana uses the camera only when you choose to photograph a meal or a supplement label, scan a food or supplement barcode, or pair with your Mac by QR code."
         NSContactsUsageDescription: "Banana looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
         NSLocalNetworkUsageDescription: "Banana uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
@@ -513,6 +513,7 @@ targets:
       - path: Banana/Gaze.xcassets
         buildPhase: resources
       - path: Banana/Model/AudioSegmentWriter.swift
+      - path: Banana/Voice
       - path: Banana/Model/TranscriptionSlot.swift
       - path: Shared/DateComparisonCompatibility.swift
       - path: Banana/Model/MorningBriefingSchedule.swift
@@ -873,6 +874,7 @@ targets:
         includes:
           - "**/*.swift"
     dependencies:
+      - package: FluidAudio
       - package: GRDB
       - package: MailTantivy
       - package: SwiftSoup
@@ -1188,7 +1190,7 @@ targetTemplates:
         NSHealthShareUsageDescription: "Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
         NSHealthUpdateUsageDescription: "Banana Beta saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
         NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
-        NSMicrophoneUsageDescription: "Banana Beta records quick voice notes."
+        NSMicrophoneUsageDescription: "Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes."
         NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
         NSContactsUsageDescription: "Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person."
         NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."

@@ -95,7 +95,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana Beta uses your location for your local forecast and travel estimates.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Banana Beta records quick voice notes.</string>
+	<string>Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Banana Beta reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

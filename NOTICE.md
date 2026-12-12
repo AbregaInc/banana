@@ -25,6 +25,7 @@ the scope. Third-party code, models, data and artwork keep their own licences:
 
 | Model | Where | Licence |
 |---|---|---|
+| [Cohere Transcribe 2 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | optional [Core ML conversion](https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml) for offline dictation | Apache 2.0 |
 | [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), NVIDIA | downloaded on first use, through FluidAudio | CC BY 4.0 |
 | [voice-gender-classifier](https://huggingface.co/JaesungHuh/voice-gender-classifier), Jaesung Huh | `Banana/Resources/NarratorVoiceModel.mlpackage`, converted to Core ML | MIT |
 

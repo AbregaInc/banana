@@ -14,6 +14,7 @@ struct AgentInputField: View {
     var focused: FocusState<Bool>.Binding
     var context: Context = .conversation
     let send: () -> Void
+    var talk: (() -> Void)? = nil
     @ObservedObject private var assistant = AssistantStore.shared
 
     #if os(macOS)
@@ -51,6 +52,21 @@ struct AgentInputField: View {
                 .frame(minHeight: buttonSize)
                 .accessibilityIdentifier("\(context.identifier).input")
 
+            #if os(iOS)
+            if let talk, text.isEmpty, !assistant.busy, assistant.available {
+                Button(action: talk) {
+                    Image(systemName: "waveform")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(DS.Palette.accent)
+                        .frame(width: buttonSize, height: buttonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(assistant.sending || assistant.changingConversation)
+                .accessibilityLabel("Talk to Banana")
+                .accessibilityIdentifier("assistant.voice")
+            }
+            #endif
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
                     actionIcon("stop.fill", enabled: true)

@@ -141,6 +141,7 @@ final class VoiceNoteStore: ObservableObject {
         parent: DiagnosticTraceContext? = nil
     ) {
         guard capturing == nil else { finishCapture(); return }
+        guard !VoiceSession.inUse else { return }
         let trace = DiagnosticJournal.shared.startSpan(
             "voiceNote.capture",
             parent: parent,

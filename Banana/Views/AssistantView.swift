@@ -431,7 +431,11 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
+            #if os(iOS)
+            SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: eventScope, send: send)
+            #else
             AgentInputField(text: composerText, focused: $composerFocused, send: send)
+            #endif
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
@@ -687,16 +691,20 @@ struct AssistantView: View {
         }
     }
 
-    private func send() {
-        let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
-        let owner = assistant.historyOwner, selection = assistant.selected
-        let scope = eventContext.map {
+    private var eventScope: String {
+        eventContext.map {
             let title = String(reflecting: $0.title)
             let date = $0.start.formatted(.iso8601)
             let id = $0.eventID.map { ", eventKey " + AssistantCalendarQuery.eventKey(for: $0) } ?? ""
             return "\n\nSelected calendar event: \(title), starts \(date)\(id). References to this event mean that occurrence."
         } ?? ""
+    }
+
+    private func send() {
+        let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let owner = assistant.historyOwner, selection = assistant.selected
+        let scope = eventScope
         let original = composerText.wrappedValue
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
@@ -730,7 +738,9 @@ private struct AssistantAgendaReply: View, Equatable {
         .accessibilityIdentifier("assistant.agenda")
     }
 
-    private var text: String {
+    private var text: String { Self.description(agenda, locale: locale) }
+
+    static func description(_ agenda: AssistantAgenda, locale: Locale) -> String {
         let heading = agenda.heading + " · " + agenda.zoneLabel + (agenda.sampleData == true ? " · Sample data" : "")
         let lines = agenda.items.map { item in
             var line = "• \(agenda.time(item, locale: locale)) — \(item.title)"
@@ -820,4 +830,76 @@ struct SavedNoteRow: View {
     }
 }
 
+#endif
+
+#if BANANA_AI && os(iOS)
+private struct SpokenAssistantInput: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    let scope: String
+    let send: () -> Void
+    @StateObject private var voice = VoiceSession()
+    @ObservedObject private var assistant = AssistantStore.shared
+    @State private var confirming = false
+
+    var body: some View {
+        Group {
+            if voice.phase == .idle {
+                AgentInputField(text: $text, focused: focused, send: send, talk: {
+                    focused.wrappedValue = false
+                    confirming = true
+                })
+                .alert("Talk to Banana?", isPresented: $confirming) {
+                    Button("Start", action: start)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("When you pause, Banana sends your words to the selected Assistant, reads the reply aloud and listens again.")
+                }
+            } else {
+                VoiceControls(voice: voice, conversation: true, start: start)
+                    .padding(.horizontal, DS.Space.s)
+                    .frame(minHeight: 52)
+                    .background(.regularMaterial, in: Capsule())
+            }
+        }
+        .onDisappear { voice.cancel() }
+        .onChange(of: scope) { voice.cancel() }
+        .onChange(of: assistant.historyOwner) { voice.cancel() }
+        .onChange(of: assistant.selected) { voice.cancel() }
+        .onChange(of: text) { if voice.phase != .idle { voice.cancel() } }
+    }
+
+    private func start() {
+        let owner = assistant.historyOwner, selection = assistant.selected
+        voice.start(conversation: true) { question in
+            guard owner == assistant.historyOwner, selection == assistant.selected, text.isEmpty else {
+                throw VoiceFailure.changed
+            }
+            let prompt = question + scope
+            let previous = assistant.messages.last(where: { $0.role == "user" })?.id
+            guard await assistant.send(prompt) else { throw VoiceFailure.answer }
+            try Task.checkCancellation()
+            for await busy in assistant.$busy.values {
+                try Task.checkCancellation()
+                guard owner == assistant.historyOwner, selection == assistant.selected, assistant.error == nil else {
+                    throw VoiceFailure.answer
+                }
+                if busy { continue }
+                guard let index = assistant.messages.lastIndex(where: { $0.role == "user" }),
+                      assistant.messages[index].id != previous, assistant.messages[index].text == prompt,
+                      let response = assistant.messages.dropFirst(index + 1).last(where: {
+                          $0.role == "assistant" || $0.agenda != nil || $0.card != nil
+                      })
+                else { throw VoiceFailure.answer }
+                if let agenda = response.agenda {
+                    return AssistantAgendaReply.description(agenda, locale: .current)
+                }
+                if let card = response.card, response.text.isEmpty { return card.title }
+                guard !response.text.isEmpty else { throw VoiceFailure.answer }
+                return (try? AttributedString(markdown: response.text)).map { String($0.characters) } ?? response.text
+            }
+            throw CancellationError()
+        }
+    }
+}
 #endif

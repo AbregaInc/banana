@@ -77,6 +77,16 @@ struct BananaApp: App {
         if MailKeyDriver.requested { MainActor.assumeIsolated { MailKeyDriver.prepareProcess() } }
         #endif
         #if os(iOS)
+        KeyboardDictation.shared.observe()
+        VoiceSession.prepareAudio = {
+            #if BANANA_MODULE_NOTES
+            guard !VoiceNoteStore.shared.isRecording else { throw VoiceFailure.busy }
+            #endif
+            #if BANANA_MODULE_PODCASTS
+            let player = WakeCoordinator.shared.player
+            if player.isPlaying { player.setPlaying(false, reason: "dictation") }
+            #endif
+        }
         UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
             .apportionsSegmentWidthsByContent = true
         #endif
