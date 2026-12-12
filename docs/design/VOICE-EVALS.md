@@ -5,6 +5,11 @@ can be a draft to edit, a question to answer or evidence of a meeting decision.
 Score those outcomes separately. Keep the recording, prompt, judgment rules
 and entire case list fixed when swapping a model.
 
+For voice requests involving another app, the [computer use pilot](../research/COMPUTER-USE.md)
+tests whether a self-hosted model can select a control or stop when the
+target is ambiguous, unavailable or disabled. It takes text as input so
+recognition errors and action selection can be measured separately.
+
 ## Run from the repository root
 
 Use an Apple silicon Mac with Xcode, Python 3.11+, uv, ffmpeg and a local English
