@@ -1,7 +1,5 @@
-Many calendars. One you.
+Banana Beta brings calendars, reminders, routines, weather and travel time into one daily plan on iPhone, iPad and Mac.
 
-Banana brings Google calendars, reminders, routines, weather and travel time into one daily plan on iPhone, iPad and Mac, with workouts and listening on Apple Watch.
+Try the new menus and search field, record workouts on Apple Watch, or turn on Food, Notes and Podcasts in Settings. Mail and WhatsApp require access on your Beta account.
 
-Choose optional Food, Notes, Podcasts and Workouts and sleep modules in Settings > Modules. Email is not included in this main Banana TestFlight build. The separate Banana Beta development app has different capabilities and storage.
-
-Calendar features require a Google account. Cross-device account sync uses Banana’s service; Health sync requires separate consent. Usage and diagnostic sharing are optional.
+TestFlight uses the Banana Beta service and keeps its data separate from the App Store app. Connecting a Google calendar requires a Google account. Health sync requires separate consent.
