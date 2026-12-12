@@ -239,6 +239,9 @@ test("blocked sender and muted thread suppress alert push; burst >3 coalesces", 
   assert.equal(burstAlerts[0].payload.aps["content-available"], 1);
   assert.equal(burstAlerts[0].payload.aps.alert.title, "Sender 1");
   assert.equal(burstAlerts[2].payload.aps.alert.title, "Sender 3");
+  assert.equal(burstAlerts[2].payload.aps.category, "MAIL_INCOMING");
+  assert.equal(burstAlerts[3].payload.aps.category, "MAIL_SUMMARY");
+  assert.deepEqual(burstAlerts[3].payload.b, { k: "mail-alert", a: EMAIL });
   assert.equal(burstAlerts[3].payload.aps["content-available"], 1);
   assert.equal(burstAlerts[3].payload.aps.alert.title, "New mail");
   assert.equal(burstAlerts[3].payload.aps.alert.body, "4 new messages");

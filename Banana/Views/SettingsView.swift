@@ -19,6 +19,24 @@ private struct SettingsSearchEntry: Identifiable {
     }
 }
 
+private struct MigrationProgressLine: View {
+    @Environment(\.scenePhase) private var phase
+    @ObservedObject private var progress = MoveOver.progress
+
+    var body: some View {
+        if let line = progress.line {
+            let watching = progress.shouldWatch(active: phase == .active)
+            Text(line)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("settings.bananaAccount.moving")
+                .task(id: watching) {
+                    if watching { await progress.watch() }
+                }
+        }
+    }
+}
+
 struct SettingsView: View {
     private static let tripLearningEntries: [SettingsSearchEntry] = {
         #if BANANA_FEATURE_TRIP_LEARNING
@@ -156,7 +174,6 @@ struct SettingsView: View {
     @StateObject private var googleCalendar = GoogleCalendarService.shared
     @ObservedObject private var bananaAccount = BananaAccount.shared
     @ObservedObject private var spaceQuestions = SpaceSyncQuestions.shared
-    @ObservedObject private var moveProgress = MoveOver.progress
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var booking = BookingCenter.shared
@@ -1387,8 +1404,9 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
-                    if downloads.watchPendingCount > 0 {
-                        Text("\(downloads.watchPendingCount) episode\(downloads.watchPendingCount == 1 ? "" : "s") not yet confirmed on the Watch")
+                    let pending = downloads.watchPendingCount
+                    if pending > 0 {
+                        Text("\(pending) episode\(pending == 1 ? "" : "s") not yet confirmed on the Watch")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -1825,12 +1843,7 @@ struct SettingsView: View {
             Section {
                 LabeledContent("Calendar changes", value: bananaAccount.updatesAreInstant ? "Instant" : "Every 2 minutes")
                     .accessibilityIdentifier("settings.bananaAccount.updates")
-                if SpaceSyncFlag.isOn, let line = moveProgress.line {
-                    Text(line)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings.bananaAccount.moving")
-                }
+                if SpaceSyncFlag.isOn { MigrationProgressLine() }
                 if SpaceSyncFlag.isOn, spaceQuestions.engineRunning, SpaceSyncQuestions.appliesToBuild() {
                     Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentGiven },
                                                         set: { spaceQuestions.setConsent($0) }))
@@ -1869,7 +1882,6 @@ struct SettingsView: View {
                 Text("Confirm by signing in with Google.")
             }
             .task { await bananaAccount.refresh() }
-            .task { if SpaceSyncFlag.isOn { await moveProgress.watch() } }
         } else if needsBananaSignIn, let email = googleCalendar.accounts.first?.email {
             Section {
                 HStack(spacing: DS.Space.m) {

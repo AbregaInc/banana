@@ -29,7 +29,7 @@ enum MailHistoryIndex {
         let accountPK: Int64 = owner["account_pk"]
         let next = page.nextPageToken == nil ? end : records.last!.id!
         var result = Applied(checkpoint: start)
-        if !finishesNonemptyPass, records.isEmpty, let synced: Int64 = owner["last_sync_at"], synced >= 0, nowMS >= synced, nowMS - synced < 3_600_000 {
+        if !finishesNonemptyPass, records.isEmpty, MailSyncCheckpoint.isRecent(owner["last_sync_at"], nowMS: nowMS) {
             return result
         }
         var changes: [GmailHistoryChange] = []

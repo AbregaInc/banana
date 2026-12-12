@@ -159,40 +159,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if unreadChats != oldValue { chatsSubject.send() } }
     }
     @Published private(set) var moreUnreadChats = false
-    private static let routingKey = "messages.inbox.routing"
-    @Published private(set) var inboxRouting = UserDefaults.standard.data(forKey: routingKey)
-        .flatMap { try? JSONDecoder().decode(MessagesInboxRouting.self, from: $0) } ?? MessagesInboxRouting()
-
-    func moveConversation(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
-        var updated = inboxRouting
-        updated.move(key, to: lane)
-        saveRouting(updated)
-    }
-
-    func snooze(_ key: MessagesConversationKey, until: Date) {
-        var updated = inboxRouting
-        updated.snooze(key, until: until)
-        saveRouting(updated)
-    }
-
-    func wakeSnoozed() {
-        var updated = inboxRouting
-        updated.wake(at: Date())
-        saveRouting(updated)
-    }
-
-    private func saveRouting(_ updated: MessagesInboxRouting) {
-        guard let data = try? JSONEncoder().encode(updated) else { return }
-        UserDefaults.standard.set(data, forKey: Self.routingKey)
-        inboxRouting = updated
-    }
 
     struct SearchDestination: Equatable {
         let account, chat, message: String
     }
     @Published var searchDestination: SearchDestination?
 
-    @Published var listLimit = 50
+    @Published private(set) var listLimit = 50
     let activity = MacWhatsAppActivity()
     @Published var selected: WhatsAppChat? {
         didSet { if oldValue?.id != selected?.id { activity.clear() } }
@@ -478,7 +451,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch { connection = .failed }
     }
 
-    private struct WhatsAppRejectedError: LocalizedError {
+    struct WhatsAppRejectedError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
@@ -919,11 +892,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if directory != names { names = directory }
     }
 
-    private struct ChatCount: Decodable {
-        struct Row: Decodable {}
-        let data: [Row]?
-    }
-
     func refresh(account: String, force: Bool = false, unreadOnly: Bool = false) async {
         guard isAccessAllowed else { return }
         do {
@@ -936,21 +904,22 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let changes = try await read(.changes(checkpoint: checkpoint), account: account)
             let page = try JSONDecoder().decode(Journal.self, from: changes).data
             guard accountID == account, !Task.isCancelled else { return }
+            let limit = listLimit
             var unread: [WhatsAppChat] = []
             var moreUnread = false
             if unreadOnly {
-                let data = try await read(.inboxChats(listLimit, unreadOnly: true), account: account)
-                unread = try WhatsAppInbox.chats(data)
-                moreUnread = (try JSONDecoder().decode(ChatCount.self, from: data).data?.count ?? 0) >= listLimit
+                let data = try await read(.inboxChats(limit + 1, unreadOnly: true), account: account)
+                (unread, moreUnread) = try WhatsAppInbox.chatPage(data, limit: limit)
             }
             guard accountID == account, !Task.isCancelled else { return }
-            let chatData = try await read(.inboxChats(listLimit), account: account)
-            let updated = try WhatsAppInbox.chats(chatData)
-            let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
+            let chatData = try await read(.inboxChats(limit + 1), account: account)
+            let (updated, hasMore) = try WhatsAppInbox.chatPage(chatData, limit: limit)
             guard accountID == account, !Task.isCancelled else { return }
-            let hasMore = rawCount >= listLimit
+            let pagingChanged = moreChats != hasMore || moreUnreadChats != moreUnread
             if moreChats != hasMore { moreChats = hasMore }
+            if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             if updated != chats { chats = updated }
+            else if pagingChanged { chatsSubject.send() }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
                 let recentData = try await read(.recentTexts(100), account: account)
                 let records = try WhatsAppInbox.records(recentData)
@@ -979,7 +948,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 refreshID += 1
             }
             if unreadChats != unread { unreadChats = unread }
-            if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             lastCheckpoint = page.next_checkpoint
             readFailed = false
         } catch {
@@ -1014,6 +982,12 @@ extension MacWhatsAppAccount: MessagesChatFeed {
     var isLinked: Bool { isAccessAllowed && accountID != nil && connection != .revoked }
     var ownerAccount: String? { accountID }
     var supportsUnarchive: Bool { false }
+    var hasMoreChats: Bool { moreChats }
+    var hasMoreUnreadChats: Bool { moreUnreadChats }
+
+    func requestMoreChats(limit: Int, unreadOnly: Bool) {
+        if limit > listLimit { listLimit = limit }
+    }
 
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }

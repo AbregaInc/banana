@@ -1187,6 +1187,15 @@ final class MailListModel {
             guard !rows.isEmpty else { return }
             start = 0
         }
+        if latest?.selectLoadedRowsOnly == true || rows.contains(where: { $0.id.isWhatsApp }) {
+            changeSelection {
+                selectionBase = Set(rows[start...].map(\.id))
+                runAnchor = nil
+                runAnchorKey = nil
+                scopeSelection = nil
+            }
+            return
+        }
         let key = rows[start].key
         let known = max(meta.total.value - arrivals, rows.count) - start
         changeSelection {

@@ -195,6 +195,16 @@ struct WhatsAppHistoryRepair {
     static let ballotLookup = "SELECT voter_jid,selected_options_json FROM poll_votes v WHERE chat_jid=? AND poll_msg_id=? AND NOT EXISTS (SELECT 1 FROM message_payload_purges p WHERE p.chat_jid=v.chat_jid AND p.msg_id IN (v.poll_msg_id,v.vote_msg_id)) ORDER BY ts DESC"
     static let voteLookup = "SELECT poll_msg_id FROM poll_votes WHERE chat_jid=? AND vote_msg_id=? LIMIT 1"
 
+    private static func mayBePoll(kind: String?, text: String) -> Bool {
+        kind?.hasPrefix("poll") == true || text.hasPrefix("Poll: ") || text == "Poll vote" || text.hasPrefix("Voted: ")
+    }
+
+    static func needsLookup(_ row: WhatsAppText) -> Bool {
+        guard !row.DeletedForMe, !row.Revoked else { return false }
+        return row.hasMissingPayload || ["location", "live_location"].contains(row.MediaType)
+            || mayBePoll(kind: row.PayloadKind, text: row.Text)
+    }
+
     func withMessageDetails(_ data: Data, names: WhatsAppNames) -> Data {
         guard var envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               var page = envelope["data"] as? [String: Any], var rows = page["messages"] as? [[String: Any]] else { return data }
@@ -202,8 +212,7 @@ struct WhatsAppHistoryRepair {
             let text = row["Text"] as? String ?? ""
             return row["DeletedForMe"] as? Bool == false && row["Revoked"] as? Bool == false &&
                 row["PayloadKind"] as? String != "viewOnce" && row["BananaArchiveNotice"] == nil &&
-                ((row["PayloadKind"] as? String)?.hasPrefix("poll") == true || text.hasPrefix("Poll: ") ||
-                 text == "Poll vote" || text.hasPrefix("Voted: "))
+                Self.mayBePoll(kind: row["PayloadKind"] as? String, text: text)
         }
         let indices = rows.indices.filter { index in
             let row = rows[index]

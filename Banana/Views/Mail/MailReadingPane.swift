@@ -355,35 +355,15 @@ private struct MailWhatsAppPaneReader: View {
     @ObservedObject private var account = MacWhatsAppAccount.shared
     #endif
 
-    private var chat: WhatsAppChat {
-        let jid = id.whatsAppChatJID ?? id.thread
-        #if os(iOS)
-        if let found = account.chats.first(where: { $0.id == jid }) { return found }
-        #elseif os(macOS)
-        if let found = account.chats.first(where: { $0.id == jid })
-            ?? account.unreadChats.first(where: { $0.id == jid })
-            ?? account.draftChats[jid] {
-            return found
-        }
-        #endif
-        let row = session.model.rows.first(where: { $0.id == id })
-        return WhatsAppChat(
-            jid: jid,
-            name: row?.subject ?? jid,
-            kind: jid.hasSuffix("@g.us") ? "group" : "dm",
-            last_message_ts: row?.date ?? Date(),
-            archived: false,
-            unread: row?.isUnread ?? false
-        )
-    }
+    private var chat: WhatsAppChat { session.whatsAppChat(for: id) }
 
     var body: some View {
         #if os(iOS)
-        MobileWhatsAppReader(chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
-            .id(chat.id)
+        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+            .id(id)
         #elseif os(macOS)
         WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
-            .id(chat.id)
+            .id(id)
             .onAppear { account.selected = chat }
             .onChange(of: id) { _, _ in account.selected = chat }
             .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }

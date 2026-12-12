@@ -2,6 +2,25 @@ import XCTest
 import UserNotifications
 
 final class MailPushRoutingTests: XCTestCase {
+    func testNotificationCategoriesKeepCoreActionsAndOfferOpenOnlyForMailSummaries() throws {
+        let core = NotificationRoute.categories(food: false, mail: false)
+        XCTAssertEqual(Set(core.map(\.identifier)), [NotificationRoute.eventAlertCategory, NotificationRoute.eventInviteCategory])
+        let withMail = NotificationRoute.categories(food: false)
+        let summary = try XCTUnwrap(withMail.first { $0.identifier == "MAIL_SUMMARY" })
+        XCTAssertTrue(summary.actions.isEmpty)
+        let route = NotificationRoute.of(identifier: "summary", category: summary.identifier, userInfo: [:])
+        XCTAssertTrue(route.showsInFront)
+        XCTAssertEqual(route.action(NotificationRoute.tap), .openMail)
+        XCTAssertEqual(route.action(NotificationRoute.mailDoneAction), .nothing)
+        XCTAssertEqual(route.action(NotificationRoute.mailReadAction), .nothing)
+        let individual = try XCTUnwrap(withMail.first { $0.identifier == NotificationRoute.mailCategory })
+        XCTAssertEqual(individual.actions.map(\.identifier), [NotificationRoute.mailDoneAction, NotificationRoute.mailReadAction])
+        #if BANANA_MODULE_FOOD && os(iOS)
+        XCTAssertEqual(Set(NotificationRoute.categories().map(\.identifier)),
+                       Set(withMail.map(\.identifier)).union([NotificationRoute.doseCategory, NotificationRoute.mealPhotoCategory]))
+        #endif
+    }
+
     func testIncomingMailAlertRoutesInFrontAndMapsActions() {
         let userInfo: [AnyHashable: Any] = [
             "aps": ["alert": ["title": "Noor Haddad", "body": "Lunch?"], "category": NotificationRoute.mailCategory],
@@ -23,6 +42,18 @@ final class MailPushRoutingTests: XCTestCase {
             userInfo: ["b": ["k": "mail-alert", "a": "noor@plan.example"]]
         )
         XCTAssertEqual(route, .mail)
+    }
+
+    func testClearingMailIsLimitedToTheSummaryThreadOrMessageRequested() {
+        let summary = BananaService.MailPushTarget(account: "noor@plan.example")
+        let thread = BananaService.MailPushTarget(account: summary.account, thread: "thr-1")
+        let first = BananaService.MailPushTarget(account: summary.account, thread: thread.thread, message: "msg-1")
+        let second = BananaService.MailPushTarget(account: summary.account, thread: thread.thread, message: "msg-2")
+        let other = BananaService.MailPushTarget(account: "other@plan.example", thread: thread.thread, message: first.message)
+        let delivered = [summary, first, second, other]
+        XCTAssertEqual(delivered.filter(summary.clears), [summary])
+        XCTAssertEqual(delivered.filter(thread.clears), [first, second])
+        XCTAssertEqual(delivered.filter(first.clears), [first])
     }
 
     func testMailAlertAndClearTargetsNormalizeAccountAndOptionalIDs() {

@@ -92,6 +92,12 @@ final class MessagingRelaySyncTests: XCTestCase {
             aliases: [:]
         )
 
+        var refreshed = sample
+        refreshed.updatedAtMS += 1
+        XCTAssertTrue(sample.hasSameContent(as: refreshed))
+        refreshed.macOnline.toggle()
+        XCTAssertFalse(sample.hasSameContent(as: refreshed))
+
         let envelope = try XCTUnwrap(
             cryptoA.seal(
                 sample,
@@ -254,6 +260,117 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertEqual(cappedThread.messages.last?.msgID, "msg-69")
         let threadBytes = try JSONEncoder().encode(cappedThread)
         XCTAssertLessThanOrEqual(threadBytes.count, 12_000)
+    }
+
+    func testDeliveryJoinsLiveAndCloudAndKeepsInterruptedSendsUnconfirmed() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let deliveries = MessagingRelayDeliveries(file: file)
+        let action = MessagingRelayAction(
+            id: "same-action", ownerJID: ownerJID, kind: .send, chatJID: groupJID, text: "Yes",
+            createdAtMS: 1, updatedAtMS: 1, status: .pending
+        )
+        let owner = ownerJID
+        var dispatches = 0
+        var suspended: CheckedContinuation<Void, Never>?
+        let dispatch: @MainActor () async -> MessagingRelayAction = {
+            dispatches += 1
+            if dispatches == 1 {
+                await withCheckedContinuation { suspended = $0 }
+            }
+            var sent = action
+            sent.status = .done
+            sent.messageID = "server-1"
+            return sent
+        }
+        let rejected = try await deliveries.execute(action, owner: contactJID) {
+            XCTFail("A relinked account must not dispatch the previous owner's action")
+            return action
+        }
+        XCTAssertEqual(rejected.status, .failed)
+        let live = Task { try await deliveries.execute(action, owner: owner, dispatch: dispatch) }
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(2)
+        while suspended == nil, clock.now < deadline { await Task.yield() }
+        let release = try XCTUnwrap(suspended)
+        let restarted = MessagingRelayDeliveries(file: file)
+        let uncertain = try await restarted.execute(action, owner: owner, dispatch: dispatch)
+        XCTAssertEqual(uncertain.deliveryUnconfirmed, true)
+        Task { release.resume() }
+        let second = try await deliveries.execute(action, owner: owner, dispatch: dispatch)
+        let first = try await live.value
+        XCTAssertEqual(first.messageID, "server-1")
+        XCTAssertEqual(first, second)
+        let replay = try await MessagingRelayDeliveries(file: file).execute(action, owner: owner, dispatch: dispatch)
+        XCTAssertEqual(replay, first)
+        XCTAssertEqual(dispatches, 1)
+    }
+
+    func testRelinkedCloudCopyKeepsTheOriginalReceiptAndRefreshesOnlyOnce() async throws {
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let deliveries = MessagingRelayDeliveries(file: file)
+        let action = MessagingRelayAction(
+            id: "relinked", ownerJID: ownerJID, kind: .send, chatJID: groupJID, text: "Yes",
+            createdAtMS: 1, updatedAtMS: 1, status: .pending
+        )
+        var refreshes = 0
+        let refresh: @MainActor () -> Void = { refreshes += 1 }
+        let original = try await deliveries.execute(action, owner: ownerJID, afterDelivery: refresh) {
+            var receipt = action
+            receipt.status = .done
+            receipt.messageID = "confirmed"
+            return receipt
+        }
+        for host in [deliveries, MessagingRelayDeliveries(file: file)] {
+            let replay = try await host.execute(action, owner: contactJID, afterDelivery: refresh) {
+                XCTFail("A linked account cannot dispatch another owner's send")
+                return action
+            }
+            XCTAssertEqual(replay, original)
+        }
+        XCTAssertEqual(refreshes, 1)
+        let missing = action.missingReceipt(error: "Store unavailable")
+        XCTAssertEqual(missing.status, .failed)
+        XCTAssertEqual(missing.deliveryUnconfirmed, true)
+        var read = action
+        read.kind = .read
+        XCTAssertEqual(read.missingReceipt(error: "Store unavailable").error, "Store unavailable")
+    }
+
+    func testRelayCacheSeparatesOwnersAndIgnoresFreshnessOnlyChanges() throws {
+        var cache = MessagingRelayThreadCache()
+        var thread = MessagingRelayThread(
+            ownerJID: ownerJID, chatJID: groupJID, updatedAtMS: 1, hasEarlierOnMac: false, messages: []
+        )
+        XCTAssertTrue(cache.adopt(thread))
+        let disk = try JSONEncoder().encode(thread)
+        var other = thread
+        other.ownerJID = contactJID
+        other.hasEarlierOnMac = true
+        XCTAssertTrue(cache.adopt(other))
+        var reloaded = MessagingRelayThreadCache()
+        XCTAssertTrue(reloaded.adopt(other))
+        XCTAssertTrue(reloaded.adopt(try JSONDecoder().decode(MessagingRelayThread.self, from: disk)))
+        XCTAssertEqual(reloaded.threads(owner: contactJID)[groupJID], other)
+        XCTAssertEqual(reloaded.threads(owner: ownerJID)[groupJID], thread)
+        XCTAssertTrue(reloaded.threads(owner: "unlinked").isEmpty)
+        var previous = thread
+        var oldWrites = 0
+        var newWrites = 0
+        for time in 2...9 {
+            thread.updatedAtMS = Int64(time)
+            if previous != thread { oldWrites += 1 }
+            previous = thread
+            if cache.adopt(thread) { newWrites += 1 }
+        }
+        XCTAssertEqual(oldWrites, 8)
+        XCTAssertEqual(newWrites, 0)
+        thread.hasEarlierOnMac = true
+        thread.updatedAtMS = 8
+        XCTAssertFalse(cache.adopt(thread))
+        thread.updatedAtMS = 10
+        XCTAssertTrue(cache.adopt(thread))
     }
 
     func testSpaceSyncEndToEndKeyHandoffActionsAndDowngradePurge() async throws {

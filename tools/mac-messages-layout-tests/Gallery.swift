@@ -12,6 +12,13 @@
     var names = WhatsAppNames()
     let recovery = WhatsAppRecovery()
     let refreshID = 0
+    struct SearchDestination: Equatable {
+        let account, chat, message: String
+    }
+    var searchDestination: SearchDestination?
+    var selected: WhatsAppChat?
+    let unreadChats: [WhatsAppChat] = []
+    var pending: [WhatsAppPendingMessage] = []
     let chats = ["Design group", "Project group"].enumerated().map {
         WhatsAppChat(jid: "\($0.offset + 1)@g.us", name: $0.element, kind: "group", last_message_ts: .now, archived: false, unread: false)
     }
@@ -28,7 +35,18 @@
     func rememberHistory(_ records: [WhatsAppText]) { names.rememberSenders(records) }
     func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }
-    func send(_ text: String, to chat: String, account: String) async { preconditionFailure() }
+    func markRead(chat: String, through message: String, account: String) async -> Bool { false }
+    func pendingMessages(in chat: String, account: String) -> [WhatsAppPendingMessage] {
+        pending.filter { $0.chatJID == chat && $0.account == account }
+    }
+    func reconcileOutbox(with messages: [WhatsAppText], in chat: String, account: String) {}
+    func retryPending(id: String) { preconditionFailure() }
+    func dismissPending(id: String) { preconditionFailure() }
+    func enqueueSend(
+        text: String, wireText: String?, to chat: WhatsAppChat, account: String,
+        quoteID: String, quoteSender: String, quoteAuthor: String?, quoteExcerpt: String?,
+        attachmentPath: String?, attachmentName: String?, mentionJIDs: [String], mentions: [WhatsAppMention]
+    ) -> WhatsAppPendingMessage? { preconditionFailure() }
     func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {}
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         guard let file = message.BananaMediaFile else { throw CocoaError(.fileNoSuchFile) }
@@ -37,7 +55,7 @@
 }
 
 private extension WhatsAppConversationView {
-    @MainActor func surface(_ mode: String, message: WhatsAppText?) -> AnyView {
+    @MainActor func surface(_ mode: String, message: WhatsAppText?, defaults: UserDefaults) -> AnyView {
         var view = self
         view._target = State(initialValue: message)
         view._originalID = State(initialValue: message?.id ?? "")
@@ -73,7 +91,10 @@ private extension WhatsAppConversationView {
             view._earlierPage = State(initialValue: "page-2")
             view._newerRecords = State(initialValue: (try? WhatsAppInbox.records(account.data)) ?? [])
         }
-        if mode == "attachment-draft" { view._attachment = State(initialValue: URL(filePath: "/Review.pdf")) }
+        let reply = WhatsAppReply(account: accountID, jid: chat.id, defaults: defaults)
+        let holder = MacWhatsAppDraftHolder(draftKey: reply.draftKey, defaults: defaults)
+        if mode == "attachment-draft" { holder.controller.attachment = URL(filePath: "/Review.pdf") }
+        view._draftHolder = StateObject(wrappedValue: holder)
         return AnyView(view)
     }
 }
@@ -110,6 +131,11 @@ private extension WhatsAppConversationView {
             ("missing-media",[media("image","unavailable.jpg")]),("full-profile",chat),("hidden-profile",chat),("direct",chat),("offline",chat)
         ]
         screens += added
+        let delivery: [String: WhatsAppPendingMessage.Status] = [
+            "pending-sending": .sending, "pending-failed": .failed,
+            "pending-unconfirmed": .unconfirmed, "pending-sent": .sent
+        ]
+        screens += delivery.keys.sorted().map { ($0, chat) }
         let conversations = Set(screens.map { $0.0 })
         for sheet in ["poll","edit","voice","voters","reactions","original","forward","contact","mention","addOption","timer","link","linking","qr","link-failed"] { screens.append((sheet,[poll])) }
         for mode in ["vote-change","vote-retract","vote-pending","voice-recording","voice-review","hover"] {
@@ -132,6 +158,9 @@ private extension WhatsAppConversationView {
             }
             if mode == "vote-pending" { defaults.set(try JSONEncoder().encode(["Tuesday"]), forKey:"gallery.ballot") }
             defaults.set(mode == "send-unconfirmed", forKey: reply.pendingKey)
+            account.pending = delivery[mode].map {
+                [WhatsAppPendingMessage(account: "gallery", chatJID: account.chats[0].id, text: "See you on Friday.", status: $0)]
+            } ?? []
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
 
@@ -145,7 +174,7 @@ private extension WhatsAppConversationView {
                 let direct = WhatsAppChat(jid:"456@lid",name:"Noor Haddad",kind:"dm",last_message_ts:.now,archived:false,unread:false)
                 let content = ["full-profile","hidden-profile"].contains(mode) ? AnyView(WhatsAppProfilePhoto(jid:mode == "full-profile" ? "456@lid" : "789@lid",full:true) { Text("Photo unavailable") }.frame(width:300,height:300)) : ["qr","link","linking","link-failed"].contains(mode)
                     ? AnyView(WhatsAppLinkView(account: account,retry:{},cancel:{}))
-                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : account.chats[0]).surface(mode,message:target)
+                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : account.chats[0]).surface(mode,message:target,defaults:defaults)
                 let width: CGFloat = isChat ? (compact ? 330 : 540) : mode == "qr" ? 420 : 380
                 let setup = ["qr","link","linking","link-failed"].contains(mode)
                 let fitted = isChat || setup ? nil : NSHostingView(rootView:content).fittingSize.height

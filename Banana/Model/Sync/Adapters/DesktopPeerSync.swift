@@ -28,7 +28,7 @@ struct DesktopPeerSyncEnvelope: Codable, Equatable, Sendable {
     var updatedAt: Int64
 }
 
-final class DesktopPeerSyncCrypto: @unchecked Sendable {
+final class DesktopPeerSyncCrypto: Sendable {
     enum OpenResult: Equatable, Sendable {
         case ok(DesktopPeerRecord)
         case missingKey
@@ -41,78 +41,26 @@ final class DesktopPeerSyncCrypto: @unchecked Sendable {
     private static let service = "com.bananatheapp.desktop-peer-sync"
     private static let accountPrefix = "desktop-peer-key-v1:"
 
-    private let lock = NSLock()
-    private let keychainBacked: Bool
-    private var keys: [String: SymmetricKey] = [:]
+    private let store: SyncKeyStore
 
     private init() {
-        self.keychainBacked = true
+        store = SyncKeyStore(service: Self.service, accountPrefix: Self.accountPrefix)
     }
 
-    init(key: SymmetricKey) {
-        self.keychainBacked = false
-        let kid = Self.keyID(for: key)
-        self.keys = [kid: key]
-    }
+    convenience init(key: SymmetricKey) { self.init(keys: [key]) }
+    init(keys: [SymmetricKey]) { store = SyncKeyStore(keys: keys) }
 
-    init(keys: [SymmetricKey]) {
-        self.keychainBacked = false
-        var map: [String: SymmetricKey] = [:]
-        for key in keys {
-            map[Self.keyID(for: key)] = key
-        }
-        self.keys = map
-    }
+    func registerTestKey(_ key: SymmetricKey) { store.registerTestKey(key) }
+    func canSeal() -> Bool { store.primaryKey() != nil }
 
-    func registerTestKey(_ key: SymmetricKey) {
-        guard !keychainBacked else { return }
-        lock.withLock {
-            keys[Self.keyID(for: key)] = key
-        }
-    }
-
-    func canSeal() -> Bool {
-        lock.withLock { primaryKeyLocked() != nil }
-    }
-
-    func exportPrimaryKeyBase64() -> String? {
-        lock.withLock {
-            guard let (_, key) = primaryKeyLocked() else { return nil }
-            return key.withUnsafeBytes { Data($0) }.base64EncodedString()
-        }
-    }
+    func exportPrimaryKeyBase64() -> String? { store.exportPrimaryKeyBase64() }
 
     @discardableResult
-    func importKeyBase64(_ raw: String) -> Bool {
-        guard let data = Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              data.count == 32 else { return false }
-        let key = SymmetricKey(data: data)
-        let kid = Self.keyID(for: key)
-        return lock.withLock {
-            if keys[kid] != nil { return true }
-            if keychainBacked {
-                let insertion: [String: Any] = [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: Self.service,
-                    kSecAttrAccount as String: Self.accountPrefix + kid,
-                    kSecAttrSynchronizable as String: true,
-                    kSecUseDataProtectionKeychain as String: true,
-                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-                    kSecValueData as String: data,
-                ]
-                let status = SecItemAdd(insertion as CFDictionary, nil)
-                if status != errSecSuccess && status != errSecDuplicateItem {
-                    return false
-                }
-            }
-            keys[kid] = key
-            return true
-        }
-    }
+    func importKeyBase64(_ raw: String) -> Bool { store.importKeyBase64(raw) }
 
     func seal(_ record: DesktopPeerRecord, recordID: String) -> DesktopPeerSyncEnvelope? {
         guard !recordID.isEmpty, recordID == DesktopPeerSyncAdapter.recordID(for: record.deviceId) else { return nil }
-        guard let (kid, key) = lock.withLock({ primaryKeyLocked() }) else { return nil }
+        guard let (kid, key) = store.primaryKey() else { return nil }
         guard let payload = try? JSONEncoder().encode(record),
               let box = try? ChaChaPoly.seal(payload, using: key, authenticating: Self.aad(recordID: recordID, keyID: kid)) else {
             return nil
@@ -137,7 +85,7 @@ final class DesktopPeerSyncCrypto: @unchecked Sendable {
               let box = try? ChaChaPoly.SealedBox(combined: combined) else {
             return .invalid
         }
-        guard let key = lock.withLock({ keyLocked(for: envelope.kid) }) else {
+        guard let key = store.key(for: envelope.kid) else {
             return .missingKey
         }
         guard let plaintext = try? ChaChaPoly.open(box, using: key, authenticating: Self.aad(recordID: recordID, keyID: envelope.kid)),
@@ -148,81 +96,11 @@ final class DesktopPeerSyncCrypto: @unchecked Sendable {
         return .ok(decoded)
     }
 
-    private func primaryKeyLocked() -> (kid: String, key: SymmetricKey)? {
-        if let kid = keys.keys.min(), let key = keys[kid] {
-            return (kid, key)
-        }
-        guard keychainBacked else { return nil }
-        reloadKeychainLocked()
-        if let kid = keys.keys.min(), let key = keys[kid] {
-            return (kid, key)
-        }
-        return createAndStoreKeychainKeyLocked()
-    }
-
-    private func keyLocked(for kid: String) -> SymmetricKey? {
-        if let existing = keys[kid] { return existing }
-        guard keychainBacked else { return nil }
-        reloadKeychainLocked()
-        return keys[kid]
-    }
-
-    private func reloadKeychainLocked() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return }
-        let items: [Data]
-        if let array = result as? [Data] { items = array }
-        else if let single = result as? Data { items = [single] }
-        else { items = [] }
-        for data in items where data.count == 32 {
-            let key = SymmetricKey(data: data)
-            keys[Self.keyID(for: key)] = key
-        }
-    }
-
-    private func createAndStoreKeychainKeyLocked() -> (kid: String, key: SymmetricKey)? {
-        let key = SymmetricKey(size: .bits256)
-        let kid = Self.keyID(for: key)
-        let data = key.withUnsafeBytes { Data($0) }
-        let insertion: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.accountPrefix + kid,
-            kSecAttrSynchronizable as String: true,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-            kSecValueData as String: data,
-        ]
-        let status = SecItemAdd(insertion as CFDictionary, nil)
-        if status == errSecSuccess {
-            keys[kid] = key
-            return (kid, key)
-        }
-        if status == errSecDuplicateItem {
-            reloadKeychainLocked()
-            if let existingKid = keys.keys.min(), let existingKey = keys[existingKid] {
-                return (existingKid, existingKey)
-            }
-        }
-        return nil
-    }
-
     private static func aad(recordID: String, keyID: String) -> Data {
         Data("banana.desktop.peer.v1:\(recordID):\(keyID)".utf8)
     }
 
-    static func keyID(for key: SymmetricKey) -> String {
-        let digest = key.withUnsafeBytes { SHA256.hash(data: $0) }
-        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
+    static func keyID(for key: SymmetricKey) -> String { SyncKeyStore.keyID(for: key) }
 }
 
 final class DesktopDeviceIdentity: @unchecked Sendable {

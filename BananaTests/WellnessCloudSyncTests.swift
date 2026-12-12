@@ -30,6 +30,43 @@ final class WellnessCloudSyncTests: XCTestCase {
         XCTAssertNil(WellnessCloudRecord(name: "health-cache"))
     }
 
+    func testLogIndexPreservesFirstMatchAndResolvesLegacyDaysInTheRequestedCalendar() {
+        let first = UUID(), second = UUID()
+        let morning = date(27, 1)
+        let logs = [
+            SupplementLog(supplementID: first, date: morning, status: .skipped, day: "20260927"),
+            SupplementLog(supplementID: first, date: morning, status: .taken, day: "20260927"),
+            SupplementLog(supplementID: second, date: morning, status: .taken)
+        ]
+        var west = calendar
+        west.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        let home = SupplementLogIndex(logs, calendar: calendar)
+        let away = SupplementLogIndex(logs, calendar: west)
+        XCTAssertEqual(home.status(first, on: morning), .skipped)
+        XCTAssertEqual(home.status(second, on: morning), .taken)
+        XCTAssertNil(away.status(first, on: morning))
+        XCTAssertEqual(away.status(second, on: morning), .taken)
+        XCTAssertEqual(away.status(first, on: date(27, 12)), .skipped)
+        XCTAssertNil(away.status(second, on: date(27, 12)))
+    }
+
+    func testSyncOnlyPublishesChangedCollectionsAndSuppressesReplays() {
+        let meal = meal(at: date(27, 9))
+        let dose = SupplementLog(supplementID: UUID(), date: date(27, 8), status: .taken)
+        let incoming = WellnessCloudChanges(doses: [dose])
+        let first = WellnessCloudMerge(incoming, meals: [meal], supplements: [], logs: [], calendar: calendar)
+        XCTAssertNil(first.meals)
+        XCTAssertNil(first.supplements)
+        XCTAssertEqual(first.logs, [dose])
+        let repeated = WellnessCloudMerge(incoming, meals: [meal], supplements: [], logs: [dose], calendar: calendar)
+        XCTAssertNil(repeated.meals)
+        XCTAssertNil(repeated.supplements)
+        XCTAssertNil(repeated.logs)
+        let removed = WellnessCloudMerge(.init(deletedMeals: [meal.id]), meals: [meal], supplements: [], logs: [dose], calendar: calendar)
+        XCTAssertEqual(removed.meals, [])
+        XCTAssertNil(removed.logs)
+    }
+
     func testADoseIsNamedByItsSupplementAndDay() {
         let supplement = UUID()
         let morning = SupplementLog(supplementID: supplement, date: date(27, 8), status: .taken)

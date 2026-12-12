@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 import XCTest
 
@@ -38,6 +39,37 @@ final class DesktopLinkAndSyncTests: XCTestCase {
     private func makeCatalog() throws -> DataCatalog {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
         return try DataCatalog.decode(Data(contentsOf: url))
+    }
+
+    func testSyncKeyReadFailureCannotGenerateReplacement() {
+        let bytes = Data(repeating: 42, count: 32)
+        var read = SyncKeyStore.Read.unavailable
+        var creations = 0
+        let store = SyncKeyStore(read: { read }, insert: { _, _ in
+            creations += 1
+            return errSecSuccess
+        })
+        XCTAssertNil(store.primaryKey())
+        read = .found([Data()])
+        XCTAssertNil(store.primaryKey())
+        read = .found([bytes])
+        XCTAssertEqual(store.exportPrimaryKeyBase64(), bytes.base64EncodedString())
+        XCTAssertEqual(creations, 0)
+    }
+
+    func testSyncKeyIsCreatedOnceAfterConfirmedAbsence() throws {
+        var writes: [Data] = []
+        let store = SyncKeyStore(read: { .missing }, insert: { id, bytes in
+            XCTAssertEqual(id, SyncKeyStore.keyID(for: SymmetricKey(data: bytes)))
+            writes.append(bytes)
+            return errSecSuccess
+        })
+        XCTAssertNil(store.key(for: "unknown"))
+        XCTAssertTrue(writes.isEmpty)
+        let primary = try XCTUnwrap(store.primaryKey())
+        XCTAssertEqual(store.primaryKey()?.kid, primary.kid)
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?.count, 32)
     }
 
     func testAssistantSyncCryptoRoundTripAndSecurityBoundaries() throws {

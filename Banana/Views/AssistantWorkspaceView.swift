@@ -120,6 +120,7 @@ struct AssistantWorkspaceView: View {
     @State private var rsvpChoice = "accepted"
     @State private var mailToText = ""
     @State private var mailCcText = ""
+    @State private var mailBccText = ""
     @State private var mailSubjectText = ""
     @State private var mailBodyText = ""
     #if !BANANA_PUBLIC
@@ -494,6 +495,16 @@ struct AssistantWorkspaceView: View {
         .padding(.vertical, DS.Space.s)
     }
 
+    private func recipientField(_ title: String, text: Binding<String>) -> some View {
+        mailDraftField(title, text: text)
+            #if os(iOS)
+            .keyboardType(.emailAddress)
+            .textInputAutocapitalization(.never)
+            #endif
+            .autocorrectionDisabled()
+            .accessibilityIdentifier("assistant.workspace.mailDraft." + title.lowercased())
+    }
+
     @ViewBuilder private var mailDraftContent: some View {
         #if !BANANA_PUBLIC
         if actionPhase == .saved {
@@ -502,22 +513,14 @@ struct AssistantWorkspaceView: View {
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
-                    mailDraftField("To", text: $mailToText)
-                        #if os(iOS)
-                        .keyboardType(.emailAddress)
-                        .textInputAutocapitalization(.never)
-                        #endif
-                        .autocorrectionDisabled()
-                        .accessibilityIdentifier("assistant.workspace.mailDraft.to")
+                    recipientField("To", text: $mailToText)
                     if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
                         Divider().padding(.leading, DS.Space.m)
-                        mailDraftField("Cc", text: $mailCcText)
-                            #if os(iOS)
-                            .keyboardType(.emailAddress)
-                            .textInputAutocapitalization(.never)
-                            #endif
-                            .autocorrectionDisabled()
-                            .accessibilityIdentifier("assistant.workspace.mailDraft.cc")
+                        recipientField("Cc", text: $mailCcText)
+                    }
+                    if !(action.mailBcc ?? []).isEmpty || !mailBccText.isEmpty {
+                        Divider().padding(.leading, DS.Space.m)
+                        recipientField("Bcc", text: $mailBccText)
                     }
                     Divider().padding(.leading, DS.Space.m)
                     mailDraftField("Subject", text: $mailSubjectText)
@@ -638,6 +641,7 @@ struct AssistantWorkspaceView: View {
         if action.kind == .mailDraft {
             mailToText = (action.mailTo ?? []).joined(separator: ", ")
             mailCcText = (action.mailCc ?? []).joined(separator: ", ")
+            mailBccText = (action.mailBcc ?? []).joined(separator: ", ")
             mailSubjectText = action.mailSubject ?? action.title
             mailBodyText = action.mailBody ?? ""
         }
@@ -699,16 +703,10 @@ struct AssistantWorkspaceView: View {
         actionPhase = .saving
         actionError = nil
         do {
-            let to = parseEmailField(mailToText)
-            let cc = parseEmailField(mailCcText)
-            _ = try await AssistantWorkspace.saveMailDraft(
-                action,
-                to: to,
-                cc: cc,
-                subject: mailSubjectText,
-                body: mailBodyText,
-                openInComposer: openInComposer
-            )
+            let reviewed = MailReviewedDraft(to: parseEmailField(mailToText), cc: parseEmailField(mailCcText),
+                bcc: parseEmailField(mailBccText), subject: mailSubjectText.trimmingCharacters(in: .whitespacesAndNewlines),
+                body: mailBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
+            _ = try await AssistantWorkspace.saveMailDraft(action, reviewed: reviewed, openInComposer: openInComposer)
             actionPhase = .saved
         } catch {
             actionError = error.localizedDescription

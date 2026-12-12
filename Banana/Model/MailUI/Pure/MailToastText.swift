@@ -7,6 +7,7 @@ struct MailToast: Equatable, Sendable {
         case undoDone
         case undoPrevious(String)
         case retry
+        case editDraft
 
         var title: String {
             switch self {
@@ -14,6 +15,7 @@ struct MailToast: Equatable, Sendable {
             case .undoDone: return "Undo Archive"
             case .undoPrevious(let what): return "Undo previous: \(what)"
             case .retry: return "Retry"
+            case .editDraft: return "Edit Draft"
             }
         }
     }

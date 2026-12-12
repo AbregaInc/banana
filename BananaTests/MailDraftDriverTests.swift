@@ -5,6 +5,10 @@ final class MailDraftDriverTests: XCTestCase {
         var requests: [GmailDraftMutation] = []
         var loseReply = false
         var fetched: GmailDraftValue?
+        var fetchedByID: [String: GmailDraftValue] = [:]
+        func setFetchedByID(_ values: [GmailDraftValue]) {
+            fetchedByID = Dictionary(uniqueKeysWithValues: values.map { ($0.id, $0) })
+        }
         var listing: GmailDraftPage?
         var reads = 0
         var parts: [(String, String, Int)] = []
@@ -22,7 +26,12 @@ final class MailDraftDriverTests: XCTestCase {
         func setLost(_ value: Bool) { loseReply = value }
         func setHook(_ value: @escaping @Sendable () async throws -> Void) { onWrite = value }
         func drafts(token: String, pageToken: String?) async throws -> GmailDraftPage { guard let listing else { throw GmailError.networkDisabled }; return listing }
-        func draft(token: String, id: String) async throws -> GmailDraftValue { if missing { throw GmailError.notFound }; guard let fetched else { throw GmailError.networkDisabled }; reads += 1; return fetched }
+        func draft(token: String, id: String) async throws -> GmailDraftValue {
+            if missing { throw GmailError.notFound }
+            guard let value = fetchedByID[id] ?? fetched else { throw GmailError.networkDisabled }
+            reads += 1
+            return value
+        }
         func profile(token: String) async throws -> GmailProfile { GmailProfile(emailAddress: "noor@plan.example") }
         func labels(token: String) async throws -> [GmailLabel] { [] }
         func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool, pageToken: String?, maxResults: Int) async throws -> GmailIDPage { GmailIDPage(messages: []) }
@@ -181,6 +190,109 @@ final class MailDraftDriverTests: XCTestCase {
         XCTAssertEqual(resolved?.state, .editing); XCTAssertEqual(resolved?.conflict, false)
         XCTAssertEqual(resolved?.needsDelivery, false)
     }
+    func testRejectedCompositionCanBeCorrectedWithoutReplayingStaleContent() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        var local = draft()
+        local.subject = String(repeating: "a", count: 999)
+        try await source.create(local)
+        await api.setHook { throw GmailDraftRejection(status: 400, body: Data(#"{"error":"bad_request"}"#.utf8)) }
+        do { try await source.flush(local.id); XCTFail() }
+        catch GmailDraftValidationFailure.badRequest {}
+        let failed = try await source.record(local.id)
+        XCTAssertEqual(failed?.state, .failed)
+        XCTAssertEqual(failed?.needsDelivery, false)
+        XCTAssertNil(failed?.pending)
+        local.subject = "Corrected"
+        try await source.save(local)
+        try await source.flush(local.id)
+        let requests = await api.requests
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertNotEqual(requests.first?.operationID, requests.last?.operationID)
+        XCTAssertEqual(requests.last?.content?.subject, "Corrected")
+        let corrected = try await source.record(local.id)
+        XCTAssertEqual(corrected?.needsDelivery, false)
+        XCTAssertNil(corrected?.deliveryFailed)
+    }
+
+    func testRejectedUpdateSurvivesRemoteEditsAndDeletionUntilUserResolvesIt() async throws {
+        for deleted in [false, true] {
+            let (_, store, api) = try await setup()
+            let source = driver(store, api)
+            let account = "noor@plan.example"
+            try await source.importDraft(remote("v1", subject: "Original"), account: account)
+            let imported = try await source.records()
+            var local = try XCTUnwrap(imported.first?.snapshot.value)
+            local.subject = String(repeating: "a", count: 999)
+            try await source.save(local)
+            await api.setHook { throw GmailDraftRejection(status: 400, body: Data(#"{"error":"bad_request"}"#.utf8)) }
+            do { try await source.flush(local.id); XCTFail() }
+            catch GmailDraftValidationFailure.badRequest {}
+
+            await api.setMissing(deleted)
+            await api.setFetched(remote("v2", subject: "Another device"))
+            let reopened = driver(store, api)
+            try await reopened.finishScan(account: account, scan: "scan")
+            let saved = try await reopened.record(local.id)
+            XCTAssertEqual(saved?.snapshot.subject, local.subject)
+            XCTAssertEqual(saved?.state, .failed)
+            XCTAssertEqual(saved?.conflict, true)
+            XCTAssertEqual(saved?.needsDelivery, false)
+
+            try await reopened.resolveConflict(local.id, keepMine: false)
+            let resolved = try await reopened.record(local.id)
+            XCTAssertEqual(resolved?.conflict, false)
+            XCTAssertEqual(resolved?.state, deleted ? .deleted : .editing)
+            if !deleted { XCTAssertEqual(resolved?.snapshot.subject, "Another device") }
+        }
+    }
+
+    func testCorrectionDuringValidationAndAmbiguousResponsePreserveTheRightOperation() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let local = draft()
+        try await source.create(local)
+        await api.setHook {
+            var edit = local
+            edit.subject = "Revised"
+            try await source.save(edit)
+            throw GmailDraftValidationFailure.requestTooLarge
+        }
+        do { try await source.flush(local.id); XCTFail() }
+        catch GmailDraftValidationFailure.requestTooLarge {}
+        await api.setHook { throw GmailError.responseTooLarge }
+        do { try await source.flush(local.id); XCTFail() }
+        catch GmailError.responseTooLarge {}
+        try await source.flush(local.id)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map { $0.content?.subject }, ["First", "Revised", "Revised"])
+        XCTAssertEqual(Set(requests.map(\.operationID)).count, 2)
+        XCTAssertEqual(requests.last, requests.dropLast().last)
+    }
+
+    func testMalformedBodyPreservesLastSeenDraftAndAllowsRemainingPages() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+        let account = "noor@plan.example"
+        try await source.importDraft(remote("v1", subject: "Previously saved"), account: account)
+        var bad = remote("v2", subject: "Broken")
+        bad.message.payload = GmailPart(mimeType: "text/plain", body: GmailPartBody(size: 4, data: "!!!!"))
+        var valid = remote("v3", subject: "Second")
+        valid.id = "second"
+        var last = remote("v4", subject: "Last")
+        last.id = "last"
+        await api.setFetchedByID([bad, valid, last])
+        await api.setListing(GmailDraftPage(drafts: [bad, valid].map { .init(id: $0.id, message: $0.message) }, nextPageToken: "more"))
+        let cursor = try await source.syncPage(account: account, scan: "scan")
+        XCTAssertEqual(cursor, "more")
+        await api.setListing(GmailDraftPage(drafts: [.init(id: last.id, message: last.message)], nextPageToken: nil))
+        _ = try await source.syncPage(account: account, pageToken: cursor, scan: "scan")
+        await api.setMissing(true)
+        try await source.finishScan(account: account, scan: "scan")
+        let records = try await source.records()
+        XCTAssertEqual(Set(records.filter { $0.state == .editing }.map { $0.snapshot.subject }), ["Previously saved", "Second", "Last"])
+    }
+
     func testProviderListingImportsChangedVersionsWithoutRepeatedBodyReads() async throws {
         let (_, store, api) = try await setup(); let source = driver(store, api)
         let wire = remote("v1", subject: "Cross-device draft")

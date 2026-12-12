@@ -311,7 +311,12 @@ enum SpaceSyncLaunch {
     #endif
 
     private static func startTicking() {
-        guard ticking == nil, engine != nil else { return }
+        #if os(iOS)
+        let active = UIApplication.shared.applicationState == .active
+        #else
+        let active = true
+        #endif
+        guard MovePace.shouldStartTicker(active: active, engineRunning: engine != nil, ticking: ticking != nil) else { return }
         ticking = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: tick)

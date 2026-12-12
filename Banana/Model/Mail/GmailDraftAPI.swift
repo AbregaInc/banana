@@ -51,9 +51,16 @@ struct GmailDraftMutation: Codable, Equatable, Sendable {
     var expectedMessageID: String?
     var content: GmailDraftComposition?
 }
+enum GmailDraftValidationFailure: Error, Sendable {
+    case requestTooLarge, badRequest
+}
 struct GmailDraftRejection: Error, Sendable {
     var status: Int
     var body: Data
+    var badRequest: Bool {
+        struct Envelope: Decodable { var error: String }
+        return status == 400 && (try? JSONDecoder().decode(Envelope.self, from: body).error) == "bad_request"
+    }
     var terminal: Bool {
         struct Envelope: Decodable { struct Operation: Decodable { var state: String }; var bananaOperation: Operation? }
         return (try? JSONDecoder().decode(Envelope.self, from: body).bananaOperation?.state) == "done"

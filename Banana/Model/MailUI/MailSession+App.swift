@@ -85,6 +85,7 @@ extension MailSession {
         #endif
         let session = MailSession(source: sessionSource, now: source.now, deviceName: DeviceRole.current.name,
                                   defaults: .standard, isSample: true, windowRows: windowRows,
+                                  allowsComposing: !arguments.contains("--mail-read-only"),
                                   dismissToast: { if let toastID { ToastCenter.shared.dismiss(ifMatching: toastID) } }) { toast, undo in
             ToastCenter.shared.present(toast.text, actionTitle: toast.action?.title ?? "",
                                        window: toast.lasts.map { .seconds($0) },

@@ -253,6 +253,40 @@ private struct MailListHeader: View {
     }
 }
 
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MessagesAccountMenuItems: View {
+    let session: MailSession
+    let scope: MailScope
+    let accounts: [MailAccount]
+    let linked: Bool
+    var didSelect: () -> Void = {}
+    @ObservedObject private var controller = MessagesInboxController.shared
+
+    var body: some View {
+        item(.init(.all))
+        Divider()
+        item(.init(.email))
+        ForEach(accounts) { account in
+            item(.init(.email, account: account.id), title: account.shortName.isEmpty ? account.id : account.shortName)
+        }
+        if linked {
+            Divider()
+            item(.init(.whatsApp))
+        }
+    }
+
+    private func item(_ choice: MessagesAccountSelection, title: String? = nil) -> some View {
+        Button {
+            controller.selection = choice
+            session.switchTo(choice.destination(from: scope))
+            didSelect()
+        } label: {
+            Label(title ?? choice.scope.title(email: nil), systemImage: controller.selection == choice ? "checkmark" : choice.symbol)
+        }
+    }
+}
+#endif
+
 #if os(macOS)
 private struct MacMailSourceMenu: View {
     let session: MailSession
@@ -289,11 +323,7 @@ private struct MacMailSourceMenu: View {
     private var activeSymbol: String {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
-            switch controller.accountScope {
-            case .all: return "tray.2"
-            case .email: return controller.emailAccount == nil ? "envelope" : "person.crop.circle"
-            case .whatsApp: return "bubble.left.and.bubble.right"
-            }
+            return controller.selection.symbol
         }
         #endif
         return scope.account == nil ? "tray.2" : "person.crop.circle"
@@ -351,41 +381,7 @@ private struct MacMailSourceMenu: View {
     @ViewBuilder private var items: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
-            Button {
-                controller.accountScope = .all
-                controller.emailAccount = nil
-                switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All accounts", systemImage: controller.accountScope == .all ? "checkmark" : "tray.2")
-            }
-            Divider()
-            Button {
-                controller.accountScope = .email
-                controller.emailAccount = nil
-                switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All Mail", systemImage: controller.accountScope == .email && controller.emailAccount == nil ? "checkmark" : "envelope")
-            }
-            ForEach(accounts) { account in
-                let selected = controller.accountScope == .email && controller.emailAccount?.lowercased() == account.id.lowercased()
-                Button {
-                    controller.accountScope = .email
-                    controller.emailAccount = account.id
-                    switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-                } label: {
-                    Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
-                }
-            }
-            Divider()
-            if messaging.accountID != nil {
-                Button {
-                    controller.accountScope = .whatsApp
-                    controller.emailAccount = nil
-                    switchMailbox(compatibleWith: [.inbox, .snoozed, .drafts])
-                } label: {
-                    Label("WhatsApp", systemImage: controller.accountScope == .whatsApp ? "checkmark" : "bubble.left.and.bubble.right")
-                }
-            }
+            MessagesAccountMenuItems(session: session, scope: scope, accounts: accounts, linked: messaging.accountID != nil)
             if let source = session.source.liveMailSource {
                 MessagesAddAccountMenu(source: source)
             }
@@ -413,12 +409,6 @@ private struct MacMailSourceMenu: View {
         }
     }
 
-    private func switchMailbox(compatibleWith allowed: [MailMailbox]) {
-        let current = scope.mailbox ?? .inbox
-        let mailbox = allowed.contains(current) ? current : .inbox
-        let filters = mailbox == .inbox ? scope.filters : []
-        session.switchTo(MailScope(place: .mailbox(mailbox), filters: filters, account: nil))
-    }
 }
 #endif
 

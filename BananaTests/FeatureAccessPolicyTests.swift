@@ -28,6 +28,26 @@ final class FeatureAccessPolicyTests: XCTestCase {
     }
 
     @MainActor
+    func testMailContextPublishesOwnerChangesWhileAccessRemainsGranted() throws {
+        let suite = "MailContext-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let clock = now
+        let store = FeatureAccessStore(defaults: defaults, now: { clock })
+        store.bind(session: "session", host: "https://beta.plan.example")
+        XCTAssertNil(store.publishedMailContext)
+        store.receive(account: "first", policy: cache().policy)
+        let first = try XCTUnwrap(store.publishedMailContext)
+        XCTAssertTrue(store.emailAvailable)
+        store.receive(account: "second", policy: cache().policy)
+        XCTAssertTrue(store.emailAvailable)
+        XCTAssertNotEqual(first, store.publishedMailContext)
+        XCTAssertEqual(store.publishedMailContext, store.mailContext)
+        store.bind(session: nil, host: nil)
+        XCTAssertNil(store.publishedMailContext)
+    }
+
+    @MainActor
     func testSavedMailMembershipIsAvailableOfflineOnlyToTheBoundSession() throws {
         let suite = "MailMembership-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

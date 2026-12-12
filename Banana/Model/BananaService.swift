@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 
@@ -568,6 +569,13 @@ enum BananaService {
         var account: String
         var thread: String?
         var message: String?
+
+        func clears(_ alert: MailPushTarget) -> Bool {
+            guard account == alert.account else { return false }
+            if let message { return alert.message == message }
+            if let thread { return alert.thread == thread }
+            return alert.thread == nil && alert.message == nil
+        }
     }
 
     static func isMailAlertPush(_ userInfo: [AnyHashable: Any]) -> Bool {
@@ -611,6 +619,18 @@ enum BananaService {
 
     static func hex(_ token: Data) -> String {
         token.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func calendarWatchChanges(
+        calendars: some Publisher<[GoogleCalendar], Never>,
+        accounts: some Publisher<[GoogleAccountCredential], Never>,
+        unreadable: some Publisher<Set<String>, Never>,
+        excluded: some Publisher<Set<String>, Never>
+    ) -> some Publisher<Void, Never> {
+        Publishers.CombineLatest4(calendars.removeDuplicates(), accounts.removeDuplicates(),
+                                  unreadable.removeDuplicates(), excluded.removeDuplicates())
+            .dropFirst()
+            .map { _ in () }
     }
 
     static func watchPlan(wanted: [String: [String]], channels: [Channel], now: Date,

@@ -466,7 +466,7 @@ struct Fixture: View {
                                             showsTime: true,
                                             reactions: [:],
                                             canReact: false,
-                                            statusFooter: AnyView(MacWhatsAppPendingFooter(
+                                            statusFooter: AnyView(WhatsAppPendingFooter(
                                                 pending: entry,
                                                 onRetry: {},
                                                 onCheck: {},
@@ -654,7 +654,7 @@ struct Fixture: View {
         let states: [(WhatsAppPendingMessage.Status, String?, [String])] = [
             (.sending, nil, ["Sending optimistically"]),
             (.failed, "Offline", ["Not accepted", "Offline", "Retry", "Dismiss"]),
-            (.unconfirmed, nil, ["Needs check", "Unconfirmed", "Check", "Retry", "Dismiss"]),
+            (.unconfirmed, nil, ["Needs check", "Unconfirmed", "Check", "Dismiss"]),
         ]
         for (index, (status, error, expected)) in states.enumerated() {
             let entry = WhatsAppPendingMessage(
@@ -673,7 +673,7 @@ struct Fixture: View {
                 showsTime: true,
                 reactions: [:],
                 canReact: false,
-                statusFooter: AnyView(MacWhatsAppPendingFooter(pending: entry, onRetry: {}, onCheck: {}, onDismiss: {}))
+                statusFooter: AnyView(WhatsAppPendingFooter(pending: entry, onRetry: {}, onCheck: {}, onDismiss: {}))
             ) { _ in }
             .padding()
             .frame(width: 360)
@@ -694,6 +694,7 @@ struct Fixture: View {
             let request = VNRecognizeTextRequest()
             try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([request])
             let recognized = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
+            precondition(recognized.localizedCaseInsensitiveContains("Retry") == entry.canRetry)
             precondition(expected.allSatisfy { recognized.localizedCaseInsensitiveContains($0) },
                          "Missing pending bubble text for \(status): got '\(recognized)'")
         }

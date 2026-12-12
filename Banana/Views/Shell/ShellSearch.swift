@@ -298,9 +298,10 @@ final class ShellSearch: ObservableObject {
         guard ModuleStore.shared.includes(.email) else { return }
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
-        let scope = MailScope(place: .search(LiveFilterParser.parse(query, scope: "mail").searchExpression), localSearchOnly: true)
+        let filter = LiveFilterParser.parse(query, scope: "mail")
+        let scope = MailScope(place: .search(filter.searchExpression), localSearchOnly: true)
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let searched = LiveFilterParser.parse(query, scope: "mail").text
+        let searched = filter.text
         let observation = session.source.observeList(scope, limit: shown + 1) {
             [weak self] snapshot in
             guard let self, self.answered == query else { return }

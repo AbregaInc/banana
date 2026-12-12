@@ -519,6 +519,10 @@ struct MailMessageCard: View {
         }
     }
 
+    private var canReply: Bool {
+        message.canReply && reply != nil && session?.allowsComposing == true
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(alignment: .top, spacing: DS.Space.s) {
@@ -589,7 +593,7 @@ struct MailMessageCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: DS.Space.xs) {
+        HStack(spacing: DS.Space.s) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 HStack(alignment: .firstTextBaseline) {
                     #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
@@ -623,42 +627,31 @@ struct MailMessageCard: View {
                         .lineLimit(1)
                         .textSelection(.enabled)
                 }
-                HStack {
-                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                    ScrollView(.horizontal) {
-                        LazyHStack(spacing: 4) {
-                            recipientNames(message.to, role: "To")
-                            recipientNames(message.cc, role: "Cc")
-                        }
-                    }.fixedSize(horizontal: false, vertical: true)
-                    .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
-                    #else
-                    Text(message.recipients)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .textSelection(.enabled)
-                    #endif
-                    Spacer()
+                #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+                ScrollView(.horizontal) {
+                    LazyHStack(spacing: 4) {
+                        recipientNames(message.to, role: "To")
+                        recipientNames(message.cc, role: "Cc")
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+                .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
+                #else
+                Text(message.recipients)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    .textSelection(.enabled)
+                #endif
+            }
+            if hasOriginal || canReply {
+                HStack(spacing: DS.Space.hair) {
                     if hasOriginal {
-                        Button("Original") { showsOriginal = true }
-                            .font(.caption)
-                            .accessibilityIdentifier("mail.body.original." + message.id.message)
+                        MailMessageOriginalButton(messageID: message.id.message) {
+                            showsOriginal = true
+                        }
+                    }
+                    if canReply, let reply {
+                        MailMessageReplyMenu(messageID: message.id.message, reply: reply)
                     }
                 }
-            }
-            if message.canReply, let reply, session?.allowsComposing == true {
-                Menu {
-                    Button("Reply") { reply(.reply) }
-                    Button("Reply to all") { reply(.replyAll) }
-                } label: {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                }
-                .menuStyle(.borderlessButton)
-                .menuIndicator(.hidden)
-                .fixedSize()
-                .accessibilityLabel("Reply to this message")
-                .accessibilityIdentifier("mail.message.reply." + message.id.message)
             }
         }
     }
@@ -725,6 +718,73 @@ struct MailMessageCard: View {
                     .accessibilityIdentifier("mail.body.load." + message.id.message)
             }
         }
+    }
+}
+
+private struct MailMessageHeaderActionLabel: View {
+    let symbol: String
+    let hovering: Bool
+
+    private var target: CGFloat {
+        #if os(macOS)
+        DS.Row.iconTile
+        #else
+        DS.Row.minHeight
+        #endif
+    }
+
+    var body: some View {
+        Image(systemName: symbol)
+            #if os(macOS)
+            .foregroundStyle(hovering ? Color.primary : Color.secondary)
+            .frame(width: target, height: target)
+            .background(hovering ? Color.primary.opacity(DS.Tint.subtle) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+            #else
+            .foregroundStyle(.secondary)
+            .frame(width: target, height: target)
+            .contentShape(Rectangle())
+            #endif
+    }
+}
+
+private struct MailMessageOriginalButton: View {
+    let messageID: String
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            MailMessageHeaderActionLabel(symbol: "doc.richtext", hovering: hovering)
+        }
+        .buttonStyle(.borderless)
+        .onHover { hovering = $0 }
+        .accessibilityLabel("View original")
+        .accessibilityIdentifier("mail.body.original." + messageID)
+        .help("View original email")
+    }
+}
+
+private struct MailMessageReplyMenu: View {
+    let messageID: String
+    let reply: (MailReplyStyle) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Menu {
+            Button("Reply") { reply(.reply) }
+            Button("Reply to all") { reply(.replyAll) }
+        } label: {
+            MailMessageHeaderActionLabel(symbol: "arrowshape.turn.up.left", hovering: hovering)
+        }
+        .onHover { hovering = $0 }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .accessibilityLabel("Reply to this message")
+        .accessibilityIdentifier("mail.message.reply." + messageID)
+        .help("Reply to this message")
     }
 }
 
