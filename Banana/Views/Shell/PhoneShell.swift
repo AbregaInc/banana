@@ -234,17 +234,6 @@ struct ShellBottomBar: View {
         .padding(.horizontal, ShellMetrics.gutter)
         .padding(.top, DS.Space.s)
         .padding(.bottom, DS.Space.xs)
-        .background {
-            VStack(spacing: 0) {
-                LinearGradient(colors: [Color(.systemBackground).opacity(0), Color(.systemBackground)],
-                               startPoint: .top, endPoint: .bottom)
-                    .frame(height: DS.Space.s)
-                Color(.systemBackground)
-            }
-            .ignoresSafeArea(.container, edges: .bottom)
-            .accessibilityHidden(true)
-            .allowsHitTesting(false)
-        }
         .animation(.snappy(duration: 0.25), value: placement)
         .animation(.snappy(duration: 0.25), value: mode.hidesSideButtons)
         .animation(.snappy(duration: 0.25), value: switcherShown)
@@ -769,7 +758,7 @@ private struct ShellPageModifier: ViewModifier {
         content
             .environment(\.bottomBarShell, bottomBar)
             .environment(\.wideShell, !bottomBar)
-            .scrollEdgeEffectHidden(bottomBar, for: .bottom)
+            .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
             .toolbarVisibility(.hidden, for: .tabBar)
             .background(TabBarHider())

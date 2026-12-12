@@ -2329,6 +2329,10 @@ struct CalendarColumnScrollConfiguration {
     let onColumnSettled: (Int) -> Void
 }
 
+extension UIScrollView {
+    var calendarViewportHeight: CGFloat { max(0, bounds.height - contentInset.bottom) }
+}
+
 struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     let resetToken: String
     let contentHeight: CGFloat
@@ -2366,13 +2370,22 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         return coordinator
     }
 
+    private func configureBottomEdge(_ view: UIScrollView, environment: EnvironmentValues) {
+        view.bottomEdgeEffect.style = environment.bottomBarShell ? .soft : .automatic
+        let inset = environment.bottomBarShell ? environment.toastBottomInset : 0
+        if view.contentInset.bottom != inset {
+            view.contentInset.bottom = inset
+            view.verticalScrollIndicatorInsets.bottom = inset
+        }
+    }
+
     func makeUIView(context: Context) -> UIScrollView {
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
         let scrollView: UIScrollView = nativeItems == nil ? UIScrollView() : CalendarDayCollectionView()
         scrollView.alwaysBounceVertical = true
         scrollView.alwaysBounceHorizontal = week != nil
-        scrollView.bottomEdgeEffect.isHidden = context.environment.bottomBarShell
+        configureBottomEdge(scrollView, environment: context.environment)
         scrollView.isDirectionalLockEnabled = true
         scrollView.isMultipleTouchEnabled = true
         scrollView.showsVerticalScrollIndicator = true
@@ -2483,7 +2496,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             }
             collection.openingRulerOffset = initialOffset
             collection.prepareOpeningPosition = { [weak coordinator = context.coordinator] view in
-                let maximum = max(0, view.contentSize.height - view.bounds.height)
+                let maximum = max(0, view.contentSize.height - view.calendarViewportHeight)
                 view.contentOffset.y = min(max(0, initialOffset), maximum)
                 coordinator?.applySelectedColumn(view)
             }
@@ -2491,16 +2504,16 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             DispatchQueue.main.async {
                 scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
                 scrollView.contentOffset.y = min(max(0, initialOffset),
-                                                 max(0, contentHeight - scrollView.bounds.height))
+                                                 max(0, contentHeight - scrollView.calendarViewportHeight))
             }
         }
         return scrollView
     }
 
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
-        scrollView.bottomEdgeEffect.isHidden = context.environment.bottomBarShell
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
+        configureBottomEdge(scrollView, environment: context.environment)
         let previousWeek = context.coordinator.week
         context.coordinator.week = week
         context.coordinator.fingerCounter?.tracksDayDrag = week?.pagesBetweenDays == true
@@ -2572,7 +2585,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         #if DEBUG
         context.coordinator.recordRebase("page after", in: scrollView, shift: shift)
         #endif
-        let maximum = max(0, contentHeight - scrollView.bounds.height)
+        let maximum = max(0, contentHeight - scrollView.calendarViewportHeight)
         let targetOffset = min(maximum, max(0, preservedOffset))
         let targetPoint = CGPoint(x: week == nil ? 0 : scrollView.contentOffset.x, y: targetOffset)
         if scrollView.contentOffset != targetPoint { scrollView.setContentOffset(targetPoint, animated: false) }
@@ -3058,7 +3071,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 scrollView.contentSize = CGSize(width: week?.contentWidth ?? scrollView.bounds.width, height: contentHeight)
                 scrollView.contentOffset.y = MobileZoom.offset(anchorHours: pinchAnchorHours, hourHeight: height,
                                                                fingersAt: onScreen, contentHeight: contentHeight,
-                                                               viewportHeight: scrollView.bounds.height)
+                                                               viewportHeight: scrollView.calendarViewportHeight)
                 onZoomChanged(height)
             case .ended, .cancelled, .failed:
                 guard isPinching else { return }
@@ -3124,7 +3137,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 if auditColumns { lastDayDrag["settled"] = ProcessInfo.processInfo.systemUptime }
                 #endif
                 horizontalDayAnchorY = nil
-                let y = min(max(0, anchor), max(0, scrollView.contentSize.height - scrollView.bounds.height))
+                let y = min(max(0, anchor), max(0, scrollView.contentSize.height - scrollView.calendarViewportHeight))
                 if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }
             }
             onVerticalOffset(scrollView.contentOffset.y)
@@ -4416,9 +4429,7 @@ struct WeekView: View {
                 if dayMode, let currentDay = calendarDays.first(where: { $0.id == 1 }) {
                     mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: 1,
-                        viewportHeight: nil, viewportWidth: geometry.size.width)
-                    .frame(minHeight: 1, maxHeight: .infinity)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        viewportWidth: geometry.size.width)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let zone = mobileSecondaryZone {
                             TripZoneNames(secondary: zone, date: currentDay.date)
@@ -4431,7 +4442,7 @@ struct WeekView: View {
                 } else {
                     mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: visibleDays,
-                        viewportHeight: max(1, geometry.size.height - 45), viewportWidth: measured)
+                        viewportWidth: measured)
                 }
             }
             .onChange(of: dayMode ? columns.first { $0.day.id == 1 }?.overflowItems.count ?? 0 : 0, initial: true) { _, count in
@@ -4567,7 +4578,7 @@ struct WeekView: View {
 
     private func mobileNativeCalendarViewport(
         columns: [MobileCalendarColumn], timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
-        gridHeight: CGFloat, visibleDays: Int, viewportHeight: CGFloat?, viewportWidth: CGFloat
+        gridHeight: CGFloat, visibleDays: Int, viewportWidth: CGFloat
     ) -> some View {
         #if DEBUG && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
         if StationaryCalendarProbe.tracksUpdates {
@@ -4659,8 +4670,7 @@ struct WeekView: View {
                 }
             }.frame(width: timeWidth + CGFloat(days.count) * dayWidth, height: gridHeight, alignment: .topLeading)
         )
-        .frame(height: viewportHeight)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 1, maxHeight: .infinity, alignment: .leading)
     }
 
     private func mobileDayColumn(

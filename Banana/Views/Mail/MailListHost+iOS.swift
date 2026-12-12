@@ -17,12 +17,12 @@ struct MailListHost: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UICollectionView {
         let view = context.coordinator.collectionView
-        view.bottomEdgeEffect.isHidden = bottomBarShell
+        view.bottomEdgeEffect.style = bottomBarShell ? .soft : .automatic
         return view
     }
 
     func updateUIView(_ uiView: UICollectionView, context: Context) {
-        uiView.bottomEdgeEffect.isHidden = bottomBarShell
+        uiView.bottomEdgeEffect.style = bottomBarShell ? .soft : .automatic
         context.coordinator.opensOnTap = opensOnTap
         context.coordinator.setStyle(style)
         if let list = uiView as? MailRestoringCollectionView {

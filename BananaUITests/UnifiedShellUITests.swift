@@ -27,6 +27,71 @@ final class UnifiedShellUITests: XCTestCase {
         add(picture)
     }
 
+    func testCompactCalendarScrollsTheEntireLastHourAboveTheControls() throws {
+        let app = launch(["--calendar-viewport-audit", "-mobileWeekLayout", "calendar", "-mobileDayScrollOffset", "0"])
+        let grid = app.collectionViews["calendar.nativeDay.viewport"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        let field = app.textFields["shell.field"]
+        grid.swipeDown(velocity: .slow)
+        capture("planEarlier")
+        func endOfDayY() throws -> CGFloat {
+            struct Position: Decodable {
+                let contentHeight: CGFloat
+                let y: CGFloat
+            }
+            let state = try XCTUnwrap(grid.value as? String)
+            let position = try JSONDecoder().decode(Position.self, from: Data(state.utf8))
+            return grid.frame.minY + position.contentHeight - position.y
+        }
+        for _ in 0..<3 {
+            grid.swipeUp(velocity: .fast)
+            if try endOfDayY() <= field.frame.minY + 1 { break }
+        }
+        capture("planEnd")
+        XCTAssertLessThanOrEqual(try endOfDayY(), field.frame.minY + 1)
+    }
+
+    func testCompactControlsStayAboveScrollingContentAndClearTheLastMessage() throws {
+        let app = launch(["-mobileWeekLayout", "calendar"])
+        let more = app.buttons["shell.switcher"]
+        let mail = app.buttons["shell.page.mail"]
+        let plan = app.buttons["shell.page.plan"]
+        let field = app.textFields["shell.field"]
+        let controls = [more, field, app.buttons["shell.ai"], mail, plan]
+        let grid = app.collectionViews["calendar.nativeDay.viewport"].firstMatch
+        XCTAssertTrue(grid.waitForExistence(timeout: 10))
+        let positions = controls.map(\.frame)
+        func checkBar(over viewport: XCUIElement) {
+            XCTAssertGreaterThan(viewport.frame.maxY, field.frame.midY)
+            for (control, position) in zip(controls, positions) {
+                XCTAssertTrue(control.isHittable)
+                XCTAssertEqual(control.frame, position)
+            }
+        }
+        capture("planStart")
+        grid.swipeUp(velocity: .slow)
+        checkBar(over: grid)
+        capture("planScroll")
+        mail.tap()
+        let list = app.collectionViews[MailID.list].firstMatch
+        XCTAssertTrue(list.cells.firstMatch.waitForExistence(timeout: 12))
+        capture("mailStart")
+        list.swipeUp(velocity: .slow)
+        checkBar(over: list)
+        capture("mailScroll")
+        for _ in 0..<4 {
+            list.swipeUp(velocity: .fast)
+            if let last = list.cells.allElementsBoundByIndex.last, last.isHittable, last.frame.maxY <= field.frame.minY { break }
+        }
+        let last = try XCTUnwrap(list.cells.allElementsBoundByIndex.last)
+        XCTAssertTrue(last.isHittable)
+        XCTAssertLessThanOrEqual(last.frame.maxY, field.frame.minY)
+        capture("mailEnd")
+        plan.tap()
+        XCTAssertTrue(waitUntil { plan.isSelected && grid.isHittable })
+        checkBar(over: grid)
+    }
+
     func testBrowseAndSearch() {
         let app = launch()
         let field = app.textFields["shell.field"]

@@ -38,10 +38,11 @@ The bar, player and top row use system glass. The phone’s More menu uses an op
 and full-width rows at least 48 pt high. If the available height is too short, the rows scroll.
 Results, rows and the page stay solid.
 
-The bottom controls sit over an opaque system-background backing, including the home-indicator
-area, so scrolling words cannot show through the controls. Feedback capsules also have opaque
-backings. The shell uses [SwiftUI’s native safe-area bar](https://developer.apple.com/documentation/swiftui/view/safeareabar%28edge%3Aalignment%3Aspacing%3Acontent%3A%29) for content insets and scroll-edge treatment.
-The skip notice follows the measured footer bounds at every width; a regular Undo toast clears
+The compact footer has a clear background. Each group of controls keeps its own glass surface.
+SwiftUI pages, the Mail list and the Plan grid use the system’s soft bottom scroll edge to blur
+content as it passes beneath the controls. Wide layouts use the automatic edge style.
+Feedback capsules keep their own opaque surfaces. The shell uses [SwiftUI’s native safe-area bar](https://developer.apple.com/documentation/swiftui/view/safeareabar%28edge%3Aalignment%3Aspacing%3Acontent%3A%29) for content insets and scroll-edge treatment.
+The skip notice follows the measured footer bounds at every width. A regular Undo toast clears
 both the footer and the skip notice. The page switcher stays above transient feedback.
 
 
