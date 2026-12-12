@@ -13,7 +13,15 @@ if [[ ! -x "$root/.venv/bin/python" ]]; then
 fi
 python=$root/.venv/bin/python
 uv pip install --python "$python" -r "$here/requirements.txt"
-"$python" -B "$here/fixtures.py" "$root"
+fixture_args=()
+runner=$here/bench.py
+if [[ ${1:-} == --spoken ]]; then
+    [[ $target = mac ]] || exit 2
+    shift
+    fixture_args+=(--models-only)
+    runner=$here/../spoken.py
+fi
+"$python" -B "$here/fixtures.py" "$root" "${fixture_args[@]}"
 cp "$here/Package.swift" "$root"
 cp "$here/main.swift" "$root/Sources/VoiceEval"
 build=(--package-path "$root" -c release -j 5)
@@ -28,7 +36,7 @@ case "$target" in
 esac
 tools/agents/xcode-lock.sh swift build "${build[@]}"
 binary="$(swift build "${build[@]}" --show-bin-path)/VoiceEval"
-command_args=("$python" -B "$here/bench.py" --root "$root" --binary "$binary" "$@")
+command_args=("$python" -B "$runner" --root "$root" --binary "$binary" "$@")
 if [[ $target = mac ]]; then
     "${command_args[@]}"
 else

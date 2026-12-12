@@ -15,6 +15,7 @@ QUALITY = {
     "speakers": ("der",),
     "playback": ("passed", "attributed", "aligned"),
 }
+QUALITY["spoken-meetings"] = (*QUALITY["meetings"], "word_errors")
 HIGHER = {"aligned", "attributed", "passed", "answer", "speaker", "evidence", "abstentions", "replies", "within_500ms", "matched"}
 
 
@@ -23,6 +24,15 @@ def snapshot(data):
     summary = data["summary"]
     if suite not in QUALITY or not re.fullmatch("[a-f0-9]{64}", data["fixture_sha256"]):
         raise ValueError("Unknown suite or invalid fixture checksum")
+    if suite == "spoken-meetings":
+        audio = data["audio"]
+        if set(audio) != {r["id"] for r in data["rows"]} or any(
+                not re.fullmatch("[a-f0-9]{64}", digest) for digest in audio.values()):
+            raise ValueError("Incomplete spoken fixture")
+        fingerprint = hashlib.sha256(json.dumps(audio, sort_keys=True).encode()).hexdigest()
+        data = dict(data, profile=fingerprint, mode=f"{data['input']} {data['mode']}")
+        summary = {k: v for k, v in summary.items() if k not in ("gained", "lost")}
+        data["summary"] = summary
     total = summary["total"]
     if not isinstance(total, int) or total <= 0 or not data["model"] or data["version"] != 1:
         raise ValueError("Empty or unsupported result")
@@ -47,7 +57,7 @@ def snapshot(data):
         for row in data["rows"]:
             if suite == "asr":
                 outcomes.append(row["errors"] == 0)
-            elif suite == "meetings" and "error" in row:
+            elif suite in ("meetings", "spoken-meetings") and "error" in row:
                 outcomes.append(False)
             else:
                 outcomes.append(row["passed"])

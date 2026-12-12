@@ -40,6 +40,18 @@ probe. Invalid meeting replies count as misses even if the engine produced them
 quickly. Inspect stderr and the individual logs before interpreting the snapshot.
 A completed job with a wrong answer can exit successfully.
 
+### Spoken meeting questions
+
+Run the [spoken meeting evaluation](VOICE-MEETINGS.md#spoken-questions)
+on a Mac with a local English system voice and Apple Intelligence available.
+The first command creates a new run and prints its directory. Use that
+directory for `$run` in the second command to reuse the same waveforms.
+
+```sh
+python3 -B tools/voice/run.py spoken
+python3 -B tools/voice/run.py spoken --spoken-replay "$run/spoken"
+```
+
 ### Additional voice candidates
 
 Use `python3 -B tools/voice/run.py persona sov` for the two large

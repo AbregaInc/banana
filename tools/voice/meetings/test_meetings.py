@@ -12,6 +12,30 @@ class MeetingTest(unittest.TestCase):
         self.meetings = json.loads(bench.FIXTURES.read_bytes())
         self.cases = list(bench.cases(self.meetings))
 
+    def test_citation_uses_transcript_metadata_only(self):
+        _, _, request, _ = self.cases[1]
+        prompt = json.loads(request["messages"][0]["text"])
+        def generate(sent):
+            self.assertEqual(sent["tools"], [])
+            rewritten = json.loads(sent["messages"][0]["text"])
+            self.assertEqual(rewritten["priorQuestion"], prompt["priorQuestion"])
+            self.assertEqual(rewritten["transcript"]["R2"], prompt["transcript"][1][1:])
+            self.assertIn("R2", sent["responseSchema"]["properties"]["source"]["enum"])
+            return json.dumps(dict(source="R2", value="sample"))
+        second, speaker, _ = prompt["transcript"][1]
+        self.assertEqual(bench.parse(bench.cite(request, generate)),
+                         dict(answer="sample", second=second, speaker=speaker))
+        self.assertEqual(json.loads(request["messages"][0]["text"]), prompt)
+
+    def test_no_source_suppresses_claim_and_malformed_references_fail(self):
+        request = self.cases[0][2]
+        answer = bench.cite(request, lambda _: '{"source":"none","value":"guess"}')
+        self.assertEqual(bench.parse(answer), dict(answer="none", second=-1, speaker="none"))
+        for text in ['{"source":"R0","value":"x"}', '{"source":"R1","value":false}', '[]',
+                     '{"source":"R2","source":"R3","value":"x"}', '{"source":"R3","value":"x","second":3}']:
+            with self.assertRaises(ValueError):
+                bench.cite(request, lambda _: text)
+
     def test_unique_grounded_sources_and_question_only_followups(self):
         self.assertEqual(len(self.cases), 24)
         self.assertEqual(len({key for key, *_ in self.cases}), 24)

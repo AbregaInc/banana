@@ -102,11 +102,15 @@ def recordings(root):
     return refs
 
 
+def render_question(path, text):
+    subprocess.run(["say", "-o", path, "--data-format=LEI16@16000", text], check=True)
+
+
 def questions(root):
     refs = {}
     for index, text in enumerate(json.loads((HERE / "questions.json").read_text())):
         key = f"prompt-{index:02d}"
-        subprocess.run(["say", "-o", root / "audio" / (key + ".wav"), "--data-format=LEI16@16000", text], check=True)
+        render_question(root / "audio" / (key + ".wav"), text)
         refs[key] = text
     return refs
 
@@ -133,13 +137,21 @@ def prepare_parakeet(root):
               target, checksum)
 
 
-def prepare(root):
-    (root / "audio").mkdir(exist_ok=True, parents=True)
-    prepare_fluid(root)
+def prepare_nano(root):
     for filename, checksum in json.loads((HERE / "nano.sha256.json").read_text()).items():
         fetch(f"https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/{NANO}/{filename}",
               root / filename, checksum)
+
+
+def prepare_models(root):
+    prepare_fluid(root)
+    prepare_nano(root)
     prepare_parakeet(root)
+
+
+def prepare(root):
+    (root / "audio").mkdir(exist_ok=True, parents=True)
+    prepare_models(root)
     refs = {**questions(root), **librispeech(root), **recordings(root)}
     (root / "refs.json").write_text(json.dumps(refs))
 
@@ -147,4 +159,9 @@ def prepare(root):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
-    prepare(parser.parse_args().root)
+    parser.add_argument("--models-only", action="store_true")
+    args = parser.parse_args()
+    if args.models_only:
+        prepare_models(args.root)
+    else:
+        prepare(args.root)

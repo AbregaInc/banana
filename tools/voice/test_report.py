@@ -60,12 +60,20 @@ class SnapshotTests(unittest.TestCase):
         args = SimpleNamespace(output=Path("out"), target="mac", profiles=["short", "call"], moonshine=False,
                                models=None, suites=["asr", "meetings", "duplex", "tts"], mlx=None)
         batch = list(jobs(args))
-        self.assertEqual(len(batch), 6)
+        self.assertEqual(len(batch), 7)
+        self.assertEqual(batch[-2][-3:], ["--citations", "--output", args.output / "meetings/apple-citations.json"])
         self.assertEqual(batch[0][3:5], args.profiles)
         self.assertEqual(batch[-1][0], "tools/voice/duplex/run.sh")
         args.mlx = Path("local")
         args.moonshine = True
-        self.assertEqual(len(list(jobs(args))), 9)
+        self.assertEqual(len(list(jobs(args))), 10)
+        args.suites = ["spoken"]
+        args.spoken_replay = None
+        [fresh] = jobs(args)
+        self.assertEqual(fresh, ["tools/voice/asr/run.sh", "mac", "--spoken", "--output", args.output / "spoken"])
+        args.spoken_replay = Path("previous")
+        [replay] = jobs(args)
+        self.assertEqual(replay, [*fresh, "--replay", args.spoken_replay.resolve()])
         args.suites = ["sov", "persona"]
         persona, sov = jobs(args)
         self.assertEqual(persona[-3:], ["persona", "--output", args.output / "persona"])
