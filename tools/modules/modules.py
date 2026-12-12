@@ -32,12 +32,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 MAP = json.loads((ROOT / "Config/Modules.json").read_text())
 MODULES: dict = {**MAP["modules"], **{k: v for k, v in MAP.get("features", {}).items() if isinstance(v, dict)}}
+BETA_SERVICE_HOST = "beta-api.bananatheapp.com"
+TESTFLIGHT_MODULES = set(MAP["modules"]) | {"whatsapp", "tripLearning"}
 
 APP_STORE_FILES = [
     ("Banana/Info.plist", "Config/Generated/Banana-AppStore-Info.plist"),
     ("Banana/Banana.entitlements", "Config/Generated/Banana-AppStore.entitlements"),
     ("BananaMac/Info.plist", "Config/Generated/BananaMac-AppStore-Info.plist"),
     ("BananaMac/BananaMacAppStore.entitlements", "Config/Generated/BananaMac-AppStore.entitlements"),
+    ("BananaMac/InfoDirect.plist", "Config/Generated/BananaMacDirect-Stable-Info.plist"),
+    ("BananaMac/BananaMacDirect.entitlements", "Config/Generated/BananaMacDirect-Stable.entitlements"),
 ]
 
 PRIVACY_MANIFEST = ("Banana/PrivacyInfo.xcprivacy", "Config/Generated/AppStore-PrivacyInfo.xcprivacy")
@@ -221,11 +225,13 @@ def embed_settings(have: set[str]) -> str:
     left_out = sorted({name for module, entry in MODULES.items() if module not in have
                        for name in entry.get("resources", [])
                        if not set(owners("resources", name)) & have})
-    if left_out:
-        lines.append("EXCLUDED_SOURCE_FILE_NAMES[config=AppStore] = $(inherited) " + " ".join(left_out))
+    lines.append("BANANA_STABLE_EXCLUSIONS =" + "".join(f" {name}" for name in left_out))
+    lines.append("EXCLUDED_SOURCE_FILE_NAMES[config=AppStore] = $(inherited) $(BANANA_STABLE_EXCLUSIONS)")
     for folder, modules in MAP["embeds"].items():
-        if not set(modules) & have:
-            lines.append(f"BANANA_{folder.upper()}_EMBED_PATH[config=AppStore] = ModulesLeftOut/{folder}")
+        destination = "$(CONTENTS_FOLDER_PATH)" if set(modules) & have else "ModulesLeftOut"
+        key = f"{folder.upper()}_EMBED_PATH"
+        lines.append(f"BANANA_STABLE_{key} = {destination}/{folder}")
+        lines.append(f"BANANA_{key}[config=AppStore] = $(BANANA_STABLE_{key})")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -271,6 +277,62 @@ def macho_files(root: Path):
                 yield path
 
 
+def testflight_target(target: str, settings: dict) -> bool:
+    primary = settings.get("BANANA_BUNDLE_ID")
+    flags = settings.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()
+    return bool(primary and target in ("BananaBeta", "BananaMacBeta")
+                and settings.get("TARGET_NAME") == target
+                and settings.get("CONFIGURATION") == "TestFlight"
+                and settings.get("BANANA_RELEASE_CHANNEL") == "testflight"
+                and settings.get("PRODUCT_BUNDLE_IDENTIFIER") == primary + ".beta"
+                and settings.get("BANANA_SERVICE_HOST_BETA") == BETA_SERVICE_HOST
+                and settings.get("BANANA_LOCAL_AI") == "YES"
+                and settings.get("BANANA_LOCAL_EMAIL") == "YES"
+                and carried(settings.get("BANANA_MODULES", "")) == TESTFLIGHT_MODULES
+                and "BANANA_BETA" in flags and "MAIL_FIXTURES" not in flags)
+
+
+def testflight_problems(info: dict, have: set[str]) -> list[str]:
+    primary = info.get("BananaPrimaryBundleIdentifier")
+    if not primary or info.get("CFBundleIdentifier") != f"{primary}.beta":
+        return ["TestFlight requires the dedicated Beta app identity"]
+    problems = []
+    if info.get("BananaServiceHost") != BETA_SERVICE_HOST:
+        problems.append("TestFlight requires the Beta service")
+    if info.get("BananaCloudContainer") != f"iCloud.{primary}.beta":
+        problems.append("TestFlight requires the Beta cloud container")
+    if "SUFeedURL" in info or "SUPublicEDKey" in info:
+        problems.append("TestFlight must not use a direct update feed")
+    if missing := sorted(TESTFLIGHT_MODULES - have):
+        problems.append("TestFlight missing Beta features: " + ", ".join(missing))
+    return problems
+
+
+def watch_problems(app: Path, info: dict) -> list[str]:
+    watches = list((app / "Watch").glob("*.app"))
+    if len(watches) != 1:
+        return ["TestFlight requires one embedded Watch app"]
+    widgets = list((watches[0] / "PlugIns").glob("*.appex"))
+    if len(widgets) != 1:
+        return ["TestFlight requires one embedded Watch widget"]
+    companion = info.get("CFBundleIdentifier")
+    versions = {key: info.get(key) for key in ("CFBundleVersion", "CFBundleShortVersionString")}
+    if not companion or not all(versions.values()):
+        return ["Missing companion app identity or version"]
+    shared = dict(versions, BananaWatchCalendarGroup=companion + ".watch.calendar")
+    watch_id = companion + ".watchkitapp"
+    problems = []
+    for component, path, expected in (
+        ("Watch app", watches[0], dict(shared, CFBundleIdentifier=watch_id, WKCompanionAppBundleIdentifier=companion)),
+        ("Watch widget", widgets[0], dict(shared, CFBundleIdentifier=watch_id + ".watchface")),
+    ):
+        embedded = info_plist(path)
+        for key, value in expected.items():
+            if embedded.get(key) != value:
+                problems.append(f"{component} {key} does not match the companion")
+    return problems
+
+
 def check(target: Path) -> int:
     app = primary_app(target)
     info = info_plist(app)
@@ -283,18 +345,28 @@ def check(target: Path) -> int:
     if local_only:
         print(f"Not for distribution: {app.name} carries local-only features: {', '.join(local_only)}")
         return 1
+    channel = info.get("BananaReleaseChannel")
+    testflight = channel == "testflight"
+    problems = testflight_problems(info, have) if testflight else []
     beta_only = sorted(name for name in have if MODULES[name].get("betaOnly"))
-    if beta_only and info.get("BananaReleaseChannel") != "beta":
+    if beta_only and channel != "beta" and (not testflight or problems):
         print(f"Not for distribution: {app.name} carries beta-only features: {', '.join(beta_only)}")
+        for problem in problems:
+            print(f"  - {problem}")
         return 1
     absent = [name for name in MODULES if name not in have]
-    problems: list[str] = []
-    if info.get("BananaReleaseChannel") == "appstore":
+    if channel in ("stable", "appstore"):
         refused = refused_for_app_store(have)
         if refused:
-            print(f"Not for distribution: {app.name} is an App Store build that carries {', '.join(refused)}, "
+            print(f"Not for distribution: {app.name} is a {channel} build that carries {', '.join(refused)}, "
                   'which Config/Modules.json "appStore.allowedModules" does not allow')
             return 1
+        primary = info.get("BananaPrimaryBundleIdentifier")
+        if channel == "stable" or target.suffix == ".xcarchive" or primary:
+            if not primary or info.get("CFBundleIdentifier") != primary:
+                problems.append(f"{channel} requires the primary app identity")
+            if info.get("BananaServiceHost") == BETA_SERVICE_HOST:
+                problems.append(f"{channel} may not use the Beta service")
 
     for key in info:
         if removed("info", key, have):
@@ -322,7 +394,25 @@ def check(target: Path) -> int:
                 problems.append(f"{reword['key']} still describes {name}: {text[:60]}")
 
     binary = executable(app, info)
-    for key in entitlements(binary):
+    signed = entitlements(binary)
+    if testflight and target.suffix == ".xcarchive":
+        resources = app / "Contents/Resources" if (app / "Contents").is_dir() else app
+        marker = resources / "banana-local-features.txt"
+        if not marker.is_file() or set(marker.read_text().split()) != {"AI", "EMAIL", "WHATSAPP"}:
+            problems.append("TestFlight missing Beta feature markers")
+        if not (resources / "wacli-LICENSE").is_file():
+            problems.append("TestFlight missing WhatsApp license")
+        if resources != app:
+            if signed.get("com.apple.security.app-sandbox") is not True:
+                problems.append("TestFlight requires a sandboxed Mac app")
+            helper = app / "Contents/Helpers/wacli"
+            if helper.is_symlink() or not helper.is_file() or not helper.stat().st_mode & 0o100:
+                problems.append("TestFlight missing executable WhatsApp helper")
+        else:
+            problems.extend(watch_problems(app, info))
+        if signed.get("com.apple.developer.icloud-container-identifiers") != [info.get("BananaCloudContainer")]:
+            problems.append("TestFlight requires the Beta cloud entitlement alone")
+    for key in signed:
         if removed("entitlements", key, have):
             problems.append(f"entitlement {key}")
     linked = subprocess.run(["otool", "-L", str(binary)], capture_output=True, text=True).stdout
@@ -332,6 +422,8 @@ def check(target: Path) -> int:
             problems.append(f"linked framework {framework}")
 
     for path in app.rglob("*"):
+        if testflight and path.name == "Sparkle.framework":
+            problems.append("TestFlight must not carry Sparkle")
         if removed("resources", path.name, have):
             problems.append(f"bundled file {path.relative_to(app)}")
     for manifest in (app / "PrivacyInfo.xcprivacy", app / "Contents/Resources/PrivacyInfo.xcprivacy"):
@@ -360,6 +452,11 @@ def check(target: Path) -> int:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[1] == "testflight-target":
+        if testflight_target(argv[2], os.environ):
+            return 0
+        print("TestFlight requires the dedicated Beta target, identity, features and service", file=sys.stderr)
+        return 1
     if len(argv) >= 2 and argv[1] == "generate":
         generate()
         return 0

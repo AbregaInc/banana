@@ -10,7 +10,10 @@ struct WatchCalendarItem: Codable, Hashable, Identifiable {
 
 enum WatchCalendarSnapshotStore {
     static let widgetKind = "BananaLaunch.v9"
-    private static let keychain = CalendarSnapshotKeychain(service: "com.boris.banana.watch.calendar", account: "upcoming-events")
+    private static let keychain = CalendarSnapshotKeychain(
+        service: Bundle.main.object(forInfoDictionaryKey: "BananaWatchCalendarGroup") as? String ?? "com.boris.banana.watch.calendar",
+        account: "upcoming-events"
+    )
 
     static func accessGroup(team: String?) -> [String: Any] { keychain.accessGroup(team: team) }
 

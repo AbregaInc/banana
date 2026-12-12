@@ -13,8 +13,10 @@ covers and the owner's own words; it expires, and the action that uses it spends
     approval.py status                                             what is approved right now
 
     ACTION   upload | submit | listing | beta | deploy
-    SCOPE    what it covers:  ios:192  mac:192 (an upload)  192 (a submission)  text|screens (a listing)
-             prod (a production service deploy, for the commit checked out)
+    SCOPE    appstore:ios:192 or appstore:mac:192 for Stable Apple uploads
+             beta:ios:193 or beta:mac:193 for TestFlight
+             stable:direct:192 or beta:direct:193 for direct Mac distribution
+             192 for a submission, text or screens for a listing, prod for the production service
 
 WHO RECORDS ONE: only the person acting for the owner, after the owner's message that names this
 action and build. `--quote` is that message, word for word, and the record keeps it. An agent

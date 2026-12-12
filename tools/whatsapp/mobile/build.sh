@@ -9,10 +9,13 @@ case " ${BANANA_MODULES:-} " in
 esac
 case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
     BananaLocalBeta:Debug:build) ;;
+    BananaBeta:TestFlight:build|BananaBeta:TestFlight:install)
+        python3 "$SRCROOT/tools/modules/modules.py" testflight-target BananaBeta
+        ;;
     BananaBeta:Release:build)
         [ "${BANANA_RELEASE_CHANNEL:-}" = beta ] || { echo "Mobile WhatsApp Release requires Beta channel." >&2; exit 1; }
         ;;
-    *) echo "Mobile WhatsApp requires local Debug or Beta Release." >&2; exit 1 ;;
+    *) echo "Mobile WhatsApp requires local Debug or a dedicated Beta build." >&2; exit 1 ;;
 esac
 export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/local/go/bin"
 base="$SRCROOT/tools/whatsapp"

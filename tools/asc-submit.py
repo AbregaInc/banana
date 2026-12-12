@@ -104,9 +104,7 @@ def attach(app, versions, number, platforms, apply):
         r = send("PATCH", f"/v1/appStoreVersions/{drafts[0]['id']}/relationships/build", {"data": {"type": "builds", "id": p[1]}})
         if "error" in r: print(f"{platform}: select build failed: {r}"); failed = True; continue
         print(f"{platform}: build {number} selected")
-    if a.apply and not failed:
-        approval.consume("submit", a.build)
-    sys.exit(1 if failed else 0)
+    return not failed
 
 
 def versions_in_preparation(app):
@@ -168,18 +166,27 @@ def main():
         print(f'draft {v["attributes"]["platform"]:7} {v["attributes"]["versionString"]} build {v["build"]} {v["attributes"]["appVersionState"]} release {v["attributes"]["releaseType"]}')
     for s in submissions:
         print(f'review submission {s["id"]} {s["attributes"]["platform"]} {s["attributes"]["state"]}')
+    platforms = a.platform or PLATFORMS
     if a.attach:
-        attach(app, versions, a.build, a.platform or PLATFORMS, a.apply)
+        success = attach(app, versions, a.build, platforms, a.apply)
+    else:
+        success = submit(app, versions, submissions, a.build, platforms, a.apply)
+    if a.apply and success:
+        approval.consume("submit", a.build)
+    sys.exit(0 if success else 1)
+
+
+def submit(app, versions, submissions, number, platforms, apply):
     failed = False
-    for platform in a.platform or PLATFORMS:
-        p = plan(platform, versions, submissions, a.build)
+    for platform in platforms:
+        p = plan(platform, versions, submissions, number)
         if p[0] == "stop":
             print(f"{platform}: not submitted: {p[1]}"); failed = True; continue
         action, version_id, submission_id = p
-        if not a.apply:
+        if not apply:
             if action == "resubmit":
-                print(f"{platform}: would resubmit rejected submission {submission_id}: mark version {version_id}'s rejected item resolved, then submit (build {a.build})"); continue
-            print(f"{platform}: would submit version {version_id} (build {a.build})" + (f" through existing submission {submission_id}" if submission_id else "")); continue
+                print(f"{platform}: would resubmit rejected submission {submission_id}: mark version {version_id}'s rejected item resolved, then submit (build {number})"); continue
+            print(f"{platform}: would submit version {version_id} (build {number})" + (f" through existing submission {submission_id}" if submission_id else "")); continue
         if not submission_id:
             r = send("POST", "/v1/reviewSubmissions", {"data": {"type": "reviewSubmissions", "attributes": {"platform": platform},
                                                               "relationships": {"app": {"data": {"type": "apps", "id": app}}}}})
@@ -207,7 +214,7 @@ def main():
         state = asc_module().get(f"/v1/reviewSubmissions/{submission_id}", **{"fields[reviewSubmissions]": "state,submittedDate"})["data"]["attributes"]
         vstate = asc_module().get(f"/v1/appStoreVersions/{version_id}", **{"fields[appStoreVersions]": "appVersionState"})["data"]["attributes"]
         print(f'{platform}: submitted. review submission {submission_id} {state.get("state")} at {state.get("submittedDate")}; version {vstate.get("appVersionState")}')
-    sys.exit(1 if failed else 0)
+    return not failed
 
 
 if __name__ == "__main__":
