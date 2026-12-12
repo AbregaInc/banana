@@ -32,9 +32,20 @@ final class UnifiedShellUITests: XCTestCase {
         let field = app.textFields["shell.field"]
         let more = app.buttons["shell.switcher"]
         XCTAssertTrue(field.waitForExistence(timeout: 10))
+        XCTAssertTrue(more.label.hasPrefix("More"))
+        XCTAssertEqual(app.buttons["shell.ai"].label, "Ask Banana")
+        let mail = app.buttons["shell.page.mail"]
+        let plan = app.buttons["shell.page.plan"]
+        XCTAssertTrue(["Mail", "Messages"].contains(mail.label))
+        XCTAssertEqual(plan.label, "Plan")
+        for shortcut in [more, mail, plan] {
+            XCTAssertFalse(shortcut.staticTexts.firstMatch.exists)
+        }
         capture("home")
         more.tap()
         XCTAssertTrue(app.buttons["shell.page.notes"].waitForExistence(timeout: 5))
+        XCTAssertEqual(more.label, "Close pages")
+        XCTAssertEqual(app.buttons["shell.page.notes"].label, "Notes")
         capture("more")
         if pad {
             app.buttons["shell.page.plan"].tap()
@@ -57,6 +68,8 @@ final class UnifiedShellUITests: XCTestCase {
         capture("focus")
         field.typeText("Lunch")
         XCTAssertTrue(app.buttons["shell.hit.plan"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.buttons["shell.ask"].label, "Ask Banana")
+        XCTAssertFalse(app.buttons["shell.ai"].exists)
         capture("query")
         app.buttons["shell.field.clear"].tap()
         XCTAssertTrue(app.buttons["shell.ai"].waitForExistence(timeout: 5))

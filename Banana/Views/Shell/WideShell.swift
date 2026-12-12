@@ -507,9 +507,13 @@ struct ShellField: View {
     #if os(iOS)
     private var height: CGFloat { toolbar ? 44 : 52 }
     private let target: CGFloat = 44
+    private var logoPlacement: BananaControlPlacement { toolbar ? .topTrailing : .bottomTrailing }
+    private let logoSize: CGFloat = 30
     #else
     private let height: CGFloat = 36
     private let target: CGFloat = 30
+    private let logoPlacement: BananaControlPlacement = .topTrailing
+    private let logoSize: CGFloat = 22
     #endif
 
     private var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
@@ -614,16 +618,8 @@ struct ShellField: View {
                         .foregroundStyle(.white)
                         .frame(width: target - 6, height: target - 6)
                         .background(DS.Palette.accent, in: Circle())
-                        .overlay(alignment: .topTrailing) {
-                            Image(systemName: "sparkle")
-                                .font(.system(size: target * 0.23))
-                                .foregroundStyle(.white)
-                                .padding(target * 0.11)
-                        }
                 } else {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: target * 0.54, weight: .medium))
-                        .foregroundStyle(DS.Palette.accent)
+                    BananaAIIcon(placement: focused ? .trailing : logoPlacement, size: logoSize)
                         .frame(width: target - 4, height: target - 4)
                         .background(DS.Palette.accent.opacity(isChatOpen ? 0.15 : 0), in: Circle())
                 }

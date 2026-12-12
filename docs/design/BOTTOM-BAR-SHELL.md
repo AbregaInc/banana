@@ -1,6 +1,8 @@
 # One navigation layer: the bottom bar (phone) and the rail (wide)
 
 The compact bar shows **More**, a single **Search or ask** field, then **Mail** and **Plan**.
+The grid, Mail and Plan buttons show icons only. The selected page has a tinted background.
+VoiceOver announces names, counts and selection. Expanded menus and sidebars keep their labels.
 Both primary destinations take one tap. Plan keeps its name because it includes tasks and
 events. If Mail is off, the first other enabled page takes its place. Sheets never occupy
 a shortcut. The phone's More menu excludes the shortcuts. The iPad drawer includes all pages
@@ -37,7 +39,7 @@ and full-width rows at least 48 pt high. If the available height is too short, t
 Results, rows and the page stay solid.
 
 The bottom controls sit over an opaque system-background backing, including the home-indicator
-area, so scrolling words cannot show through their labels. Feedback capsules also have opaque
+area, so scrolling words cannot show through the controls. Feedback capsules also have opaque
 backings. The shell uses [SwiftUI’s native safe-area bar](https://developer.apple.com/documentation/swiftui/view/safeareabar%28edge%3Aalignment%3Aspacing%3Acontent%3A%29) for content insets and scroll-edge treatment.
 The skip notice follows the measured footer bounds at every width; a regular Undo toast clears
 both the footer and the skip notice. The page switcher stays above transient feedback.
@@ -50,7 +52,7 @@ both the footer and the skip notice. The page switcher stays above transient fee
 | Tab bar | Mail and Plan on the right. More on the left shows other enabled pages. Tap again or tap the dimmed page to close it. |
 | Review: the chart button at the top left of every page | The switcher's **Review**, on the subject of the page showing (a sheet, as before) |
 | "…" › Settings | The switcher's **Settings** (a sheet, as before) |
-| "…" › Assistant | The sparkle button inside the field |
+| "…" › Assistant | The Banana logo inside the field |
 | "…" › Routines | Stays in "…" |
 | The + at the top right of every page (the one list of everything) | **The field**: with nothing typed, choose Add for the full list, this page's kinds first. Picking one opens it on its page (`onAdd`), as the + list did. `PageChrome`'s one-add rule holds: there is one way to add per page, and it is the same on every page. Mail's compose stays at the inbox's top right (the design) |
 | Now-playing bar (`tabViewBottomAccessory`) | A glass capsule just above the bar: artwork, show and episode, play/pause, a chevron that hides it. Hidden, it is a round artwork with a progress ring at the left end of the field: tap brings it back, a swipe left stops playback (VoiceOver: "Stop playback" action) |
@@ -82,7 +84,7 @@ mail"), and narrowed on 7 Nov to an iPad on its side and the Mac. No bottom bar 
 | iPad sidebar / floating top tab strip; Mac source list | Small icons and labeled rows, with separate disclosures for Plan accounts and Mail accounts and folders. The 202-point native Mac column contains the traffic lights and hides from the toolbar or View › Hide Sidebar (⌃⌘S). In a wide iPad window the 206-point sidebar stays beside the page. At narrower widths its existing Pages button opens the sidebar over the page, and selecting a destination dismisses it. |
 | Review row | A rail button (the page Review, as before) |
 | Routines row / tab | "…" on every page (`MoreMenu`), and the menu bar's section commands |
-| Assistant row (iPad) / "Ask or add" toolbar button (Mac) | The field includes a sparkle to open or close chat. With text it becomes a send arrow. Chat opens in the inspector beside the current page. |
+| Assistant row (iPad) / "Ask or add" toolbar button (Mac) | The Banana logo opens or closes chat. With a query it becomes a send arrow. Chat opens in the inspector beside the current page. |
 | The +, top right | The field, focused with nothing typed (as on the phone). C still creates on the Mac |
 | **Plan** (iPad) Day · Week switch; then (7–8 Nov) back, forward, Today and "Week ⌄" in the toolbar with the date line's back, name, Today and forward again under it | The Mac's toolbar, three groups (HIG, Toolbars; the owner, 9 Nov 2026; `PlanPagingToolbar`, one view on both): "‹", Today only away from the current period, "›"; then "Week ⌄" with the dates beside it ("Nov 2–8"; Day and Week under the chevron) and the weather; then the field and "…" (booking share, refresh, briefing, availability, setup, Routines) at the right, where the field is on every page. The rail hides like a system sidebar (its button at the toolbar's leading edge, ⌃⌘S) and stays as left. No date line under the toolbar (the owner, 8 Nov 2026: "duplicate week controls") |
 | **Plan** (Mac) toolbar | Previous, Today, date range, view menu (Day, 3 Days, 5 Days, Week), then Next, together on the left. Today stays visible and is disabled in the current period. Search is centered and becomes an icon in a narrow window. "…" holds sharing and Refresh. The View and Go menus carry the same commands. |
@@ -136,7 +138,7 @@ The owner chose direction A: the bottom field grows into the composer. `MailComp
   above it, inset by the box and the keyboard; when the box opens or grows the message answered
   (the newest, at the top) is brought up under the top row, its top first, so its text reads above
   the box. Once he moves the thread himself it stays where he put it until the box folds. On a phone the switcher and
-  the sparkle step away; on an upright iPad the switcher stays and the box takes the field's place
+  the Banana logo step away; on an upright iPad the switcher stays and the box takes the field's place
   beside it, growing upward.
 - **Reply all is the default.** A small "Reply all ⌄" at the start of To switches to Reply or
   Forward (the source makes the draft again by `MailReplyRules`; the text and anyone added by hand
@@ -171,7 +173,7 @@ After 24 ms without an edit, search runs the existing providers. Each edit cance
 
 Return runs the local search immediately. The last three distinct searches submitted or
 opened from a match are held in memory. Typing alone and sending to the assistant do not
-add to this list. In builds with `BANANA_AI`, tap the sparkle to open chat or use the arrow
+add to this list. In builds with `BANANA_AI`, tap the Banana logo to open chat or use the arrow
 (⌘Return) to send the field's words. Results inside chat restores the query in one action.
 Compact chat uses a sheet. Wide chat leaves the current page interactive. Builds without the
 assistant keep the search field and omit its chat controls.

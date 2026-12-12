@@ -169,7 +169,6 @@ struct ShellBottomBar: View {
     let pages: [ShellPage]
     let open: (ShellPage) -> Void
     let expandPlayer: () -> Void
-    @Environment(\.dynamicTypeSize) private var typeSize
 
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var field = ShellSearch.shared.fieldMode
@@ -267,7 +266,7 @@ struct ShellBottomBar: View {
                         chrome.switcherOpen = false
                         if !selected { open(page) }
                     } label: {
-                        buttonLabel(title: page.title, symbol: page.symbol, selected: selected)
+                        buttonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(page.title)
@@ -285,37 +284,27 @@ struct ShellBottomBar: View {
         .glassEffect(.regular, in: .capsule)
     }
 
-    private func buttonLabel(title: String, symbol: String, selected: Bool) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .medium))
-                .symbolVariant(selected ? .fill : .none)
-            if !typeSize.isAccessibilitySize {
-                Text(title)
-                    .font(.caption2.weight(.medium))
-                    .dynamicTypeSize(...DynamicTypeSize.xLarge)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-        }
-        .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
-        .frame(width: widthClass == .regular ? 80 : 54, height: 46)
-        .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
-        .contentShape(Rectangle())
+    private func buttonLabel(symbol: String, selected: Bool, width: CGFloat = 46) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .symbolVariant(selected ? .fill : .none)
+            .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
+            .frame(width: width, height: 46)
+            .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
+            .contentShape(Rectangle())
     }
 
     private func switcherButton(waiting: Int, selected: Bool) -> some View {
-        let title = chrome.switcherOpen ? "Close" : "More"
-        return Button {
+        Button {
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
         } label: {
-            buttonLabel(title: title, symbol: chrome.switcherOpen ? "xmark" : "square.grid.2x2", selected: selected)
+            buttonLabel(symbol: chrome.switcherOpen ? "xmark" : "square.grid.2x2", selected: selected)
                 .padding(3)
         }
         .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
         .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
-        .accessibilityLabel(chrome.switcherOpen ? "Close pages" : [title, ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityLabel(chrome.switcherOpen ? "Close pages" : ["More", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("shell.switcher")
         .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
