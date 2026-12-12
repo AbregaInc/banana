@@ -38,11 +38,18 @@ def jobs(args):
             yield [*bench, "--mlx", args.mlx, "--output", folder / "mlx.json"]
     if "duplex" in args.suites:
         yield ["tools/voice/duplex/run.sh", destination / "duplex"]
+    for model in ("persona", "sov"):
+        if model in args.suites:
+            local = HERE / "local"
+            options = ["--short"] if model == "sov" else []
+            yield ["uv", "run", "--no-project", "--no-build", "--python", "3.12",
+                   "--with-requirements", local / "requirements.txt", "python", "-B", local / "local_eval.py",
+                   model, *options, "--output", destination / model]
 
 
 def main():
     parser = argparse.ArgumentParser(description="Run voice evaluations serially on the local Mac or a pooled simulator.")
-    parser.add_argument("suites", nargs="+", choices=["asr", "tts", "meetings", "duplex"])
+    parser.add_argument("suites", nargs="+", choices=["asr", "tts", "meetings", "duplex", "persona", "sov"])
     parser.add_argument("--target", choices=["mac", "phone", "pad"], default="mac", help="ASR runtime")
     parser.add_argument("--profiles", nargs="+", choices=["smoke", "short", "call", "holdout"], default=["short", "call", "holdout"])
     parser.add_argument("--models", nargs="+", help="Select ASR candidates instead of all bundled adapters")

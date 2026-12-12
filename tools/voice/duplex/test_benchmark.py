@@ -28,6 +28,12 @@ def simulate(case, events):
 
 
 class DuplexTest(unittest.TestCase):
+    def test_speech_is_rendered_to_a_file_and_generated_text_stays_data(self):
+        with patch.object(benchmark.subprocess, "run", side_effect=RuntimeError) as command:
+            with self.assertRaises(RuntimeError):
+                benchmark.speech("-o other.wav", "target.wav")
+        self.assertEqual(command.call_args.args[0][-4:], ["-o", "target.wav", "--", "-o other.wav"])
+
     def test_first_audio_includes_backlog_without_double_counting_frame_waits(self):
         for duration, expected in ((0.025, 185), (0.100, 380)):
             clock = iter(value for i in range(300) for value in (i, i + duration))

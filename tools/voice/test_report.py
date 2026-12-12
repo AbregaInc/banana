@@ -14,6 +14,7 @@ class SnapshotTests(unittest.TestCase):
 
     def test_snapshot_excludes_replies_and_rejects_missing_duplicate_or_invalid_results(self):
         self.assertNotIn("private", str(snapshot(self.data)))
+        self.assertEqual(snapshot(dict(self.data, peak_mlx_bytes=32768))["peak_mlx_bytes"], 32768)
         for rows in ([], self.data["rows"][:1], [self.data["rows"][0]] * 2):
             with self.assertRaises(ValueError):
                 snapshot(dict(self.data, rows=rows))
@@ -65,3 +66,8 @@ class SnapshotTests(unittest.TestCase):
         args.mlx = Path("local")
         args.moonshine = True
         self.assertEqual(len(list(jobs(args))), 9)
+        args.suites = ["sov", "persona"]
+        persona, sov = jobs(args)
+        self.assertEqual(persona[-3:], ["persona", "--output", args.output / "persona"])
+        self.assertEqual(sov[-4:], ["sov", "--short", "--output", args.output / "sov"])
+        self.assertNotIn("--live", persona + sov)

@@ -11,6 +11,7 @@ QUALITY = {
     "meetings": ("passed", "answer", "speaker", "evidence", "errors", "abstentions"),
     "tts": ("passed", "clipped"),
     "duplex": ("passed", "replies"),
+    "turns": ("passed", "replies"),
     "speakers": ("der",),
     "playback": ("passed", "attributed", "aligned"),
 }
@@ -33,7 +34,7 @@ def snapshot(data):
     if suite != "speakers" and not 0 <= summary["passed"] <= total:
         raise ValueError("Invalid pass count")
     metadata = ("suite", "model", "version", "fixture_sha256", "mode", "profile", "host", "platform",
-                "macos", "arch", "fluid", "parakeet", "nano", "judge", "summary")
+                "macos", "arch", "fluid", "parakeet", "nano", "judge", "peak_mlx_bytes", "summary")
     entry = {k: data[k] for k in metadata if k in data}
     keys = []
     for row in data["rows"]:

@@ -35,6 +35,14 @@ probe. Invalid meeting replies count as misses even if the engine produced them
 quickly. Inspect stderr and the individual logs before interpreting the snapshot.
 A completed job with a wrong answer can exit successfully.
 
+### Additional voice candidates
+
+Use `python3 -B tools/voice/run.py persona sov` for the two large
+[local models](VOICE-LOCAL.md). This explicitly opts into about 39 GB of
+weight transfers per run. Both use the same meeting questions and
+single-turn prompts. SOV also takes the 58-clip transcription test.
+All inference stays local. These jobs write speech to files without playback.
+
 ### Compare runs
 
 ```sh

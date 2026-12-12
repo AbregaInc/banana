@@ -111,17 +111,17 @@ def questions(root):
     return refs
 
 
-def prepare(root):
-    (root / "audio").mkdir(exist_ok=True, parents=True)
+def prepare_fluid(root):
+    root.mkdir(exist_ok=True, parents=True)
     if not (root / "FluidAudio").exists():
         with tempfile.TemporaryDirectory(dir=root) as temp:
             subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", Path(temp) / "fluid.tgz",
                             "https://codeload.github.com/FluidInference/FluidAudio/tar.gz/" + FLUID], check=True)
             subprocess.run(["tar", "-xzf", "fluid.tgz"], check=True, cwd=temp)
             (Path(temp) / ("FluidAudio-" + FLUID)).replace(root / "FluidAudio")
-    for filename, checksum in json.loads((HERE / "nano.sha256.json").read_text()).items():
-        fetch(f"https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/{NANO}/{filename}",
-              root / filename, checksum)
+
+
+def prepare_parakeet(root):
     cache = Path.home() / "Library/Application Support/FluidAudio/Models/parakeet-tdt-0.6b-v3"
     for name, checksum in json.loads((HERE / "parakeet.sha256.json").read_text()).items():
         target = root / "v3" / name
@@ -131,6 +131,15 @@ def prepare(root):
             subprocess.run(["cp", "-c", source, target], check=True)
         fetch(f"https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml/resolve/{PARAKEET}/{name}",
               target, checksum)
+
+
+def prepare(root):
+    (root / "audio").mkdir(exist_ok=True, parents=True)
+    prepare_fluid(root)
+    for filename, checksum in json.loads((HERE / "nano.sha256.json").read_text()).items():
+        fetch(f"https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml/resolve/{NANO}/{filename}",
+              root / filename, checksum)
+    prepare_parakeet(root)
     refs = {**questions(root), **librispeech(root), **recordings(root)}
     (root / "refs.json").write_text(json.dumps(refs))
 

@@ -54,7 +54,7 @@ def speech(text, path):
     if not text:
         return b""
     subprocess.run(["say", "-v", "Samantha", "-r", "175", "--file-format=WAVE",
-                    "--data-format=LEI16@16000", "-o", str(path), text], check=True)
+                    "--data-format=LEI16@16000", "-o", str(path), "--", text], check=True)
     with wave.open(str(path)) as file:
         if (file.getframerate(), file.getsampwidth(), file.getnchannels()) != (16000, 2, 1):
             raise ValueError("Expected mono PCM16 at 16 kHz")
@@ -75,6 +75,12 @@ def fixtures(folder):
         for pcm in clips[case.name]:
             digest.update(sha256(pcm).digest())
     return digest.hexdigest(), clips
+
+
+def correct_answer(case, texts):
+    tokens = set(re.findall(r"[a-z]+", texts[-1].lower())) if texts else set()
+    return (case.expect in tokens and case.reject not in tokens
+            and not re.search(r"\bbanana\b", " ".join(texts), re.I))
 
 
 def replay(case, clips, step):
@@ -121,13 +127,10 @@ def replay(case, clips, step):
                     incoming = incoming.ljust(int(interrupt_ms * 32), b"\0") + interruption
                     deadline = len(incoming) / 32 + 12000
     texts = list(replies.values())
-    last = texts[-1] if texts else ""
     complete = bool(replies) and next(reversed(replies)) in completed
     if question:
-        tokens = set(re.findall(r"[a-z]+", last.lower()))
-        passed = (complete and first_ms is not None and first_ms >= 0 and case.expect in tokens
-                  and case.reject not in tokens and not re.search(r"\bbanana\b", " ".join(texts), re.I)
-                  and tools == 0)
+        passed = (complete and first_ms is not None and first_ms >= 0
+                  and correct_answer(case, texts) and tools == 0)
         if interruption:
             passed = passed and yield_ms is not None and audio_after_yield and len(replies) == 2
         else:

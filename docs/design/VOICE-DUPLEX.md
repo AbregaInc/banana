@@ -85,20 +85,19 @@ Keep the existing voice assistant for now. These results apply to serial
 replay with the bundled Dots voice. The [upstream Mac example](https://github.com/AmphionTeam/AmphionLive/blob/main/mac/README.md)
 also offers Qwen3-TTS, which needs separate timing and quality measurements.
 
-## Candidates outside this local run
+## Additional candidates
 
-- [Familiar-1](https://familiar.io/blog/introducing-familiar-1) describes a hosted
-  playground and single-A100 inference. No public local checkpoint or reuse license
-  surfaced in the review.
-- [Bland Oatmeal](https://docs.bland.ai/api-v1/post/oatmeal) simulates the caller.
-  Its WebSocket requires a full-access key. It could drive a future paired test,
-  with separate scores for the assistant under test.
-- [SOV-Omni-1-Mini](https://huggingface.co/salesforce-sovereign-intelligence/SOV-Omni-1-Mini)
-  takes speech and emits text or tool calls. The Apache 2.0
-  [mixed-precision MLX conversion](https://huggingface.co/Sawfwair/SOV-Omni-1-Mini-MLX-Mixed)
-  needs a specific runtime and 21.85 GB of disk, exceeding available space. Evaluate
-  speech understanding separately before pairing it with a synthesizer.
-- [Gemma Persona](https://github.com/egotv/open-cascade) is a text model in a
-  cascade with Parakeet and Breeze TTS. The publisher's
-  [Apache 2.0 weights](https://huggingface.co/ego-ai/Gemma-4-31B-Persona-Voice-GGUF)
-  alone start at 16.7 GB for GGUF. The complete stack exceeded available space.
+[Gemma Persona and SOV-Omni](VOICE-LOCAL.md) now run on the Mac. Their answers
+can be rendered to speech, but neither model provides the streaming speech
+output and interruption protocol scored here. Compare their answers on the
+same three single-turn questions and the same 24 meeting questions.
+
+The suite is self-hosted only. The December review found no public
+downloadable weights for either of the following candidates.
+
+- [Familiar-1](https://familiar.io/pricing) offers an enterprise on-premises
+  deployment. Its [self-service API](https://familiar.io/docs) uses a hosted
+  WebRTC session. Revisit if we can run a licensed local deployment.
+- [Bland Oatmeal](https://docs.bland.ai/api-v1/post/oatmeal) simulates a caller
+  through a hosted WebSocket. Even with a local release its role would be to
+  drive a test. Score the assistant answering that caller separately.
