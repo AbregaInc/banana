@@ -4,6 +4,8 @@
 <dict>
 	<key>BananaTeamID</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>BananaWatchCalendarGroup</key>
+	<string>$(BANANA_WATCH_COMPANION_ID).watch.calendar</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

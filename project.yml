@@ -342,11 +342,6 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUp AppIconUpRight AppIconLeft AppIconRight AppIconDownLeft AppIconDown AppIconDownRight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
-        TestFlight:
-          BANANA_RELEASE_CHANNEL: testflight
-          BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
-          BANANA_LOCAL_AI: YES
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO
@@ -355,6 +350,11 @@ targets:
           INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
         Release:
           BANANA_UNRELEASED: NO
+          BANANA_LOCAL_EMAIL: NO
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
+          BANANA_WATCH_EMBED_PATH: $(BANANA_STABLE_WATCH_EMBED_PATH)
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
+          INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
     dependencies:
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
@@ -379,6 +379,12 @@ targets:
 
   BananaBeta:
     templates: [BetaMobileApplication]
+    dependencies:
+      - target: BananaWatch
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(BANANA_BETA_WATCH_EMBED_PATH)
     sources:
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift
       - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift
@@ -391,7 +397,15 @@ targets:
     settings:
       configs:
         Release:
+          BANANA_LOCAL_EMAIL: YES
           BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
+          OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
+        TestFlight:
+          BANANA_RELEASE_CHANNEL: testflight
+          BANANA_LOCAL_EMAIL: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
 
@@ -924,16 +938,17 @@ targets:
       path: BananaWatch/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
         CFBundleDisplayName: Banana
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
-            CFBundleURLName: $(BANANA_BUNDLE_ID).watchkitapp
+            CFBundleURLName: $(BANANA_WATCH_COMPANION_ID).watchkitapp
             CFBundleURLSchemes:
               - bananawatch
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
-        WKCompanionAppBundleIdentifier: $(BANANA_BUNDLE_ID)
+        WKCompanionAppBundleIdentifier: $(BANANA_WATCH_COMPANION_ID)
         WKBackgroundModes:
           - workout-processing
         NSHealthShareUsageDescription: "Banana reads heart rate, energy, and distance during a workout so it can record your session."
@@ -946,11 +961,11 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
-        keychain-access-groups: [$(AppIdentifierPrefix)com.boris.banana.watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
     settings:
       base:
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).watchkitapp
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_WATCH_COMPANION_ID).watchkitapp
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "4"
         ENABLE_PREVIEWS: YES
@@ -972,6 +987,7 @@ targets:
       path: BananaWatchWidget/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
         CFBundleDisplayName: Banana
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -980,13 +996,13 @@ targets:
     settings:
       base:
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).watchkitapp.watchface
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_WATCH_COMPANION_ID).watchkitapp.watchface
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "4"
     entitlements:
       path: BananaWatchWidget/BananaWatchWidget.entitlements
       properties:
-        keychain-access-groups: [$(AppIdentifierPrefix)com.boris.banana.watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
 
   BananaWidgetExtension:
     type: app-extension
@@ -1016,6 +1032,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).widget
         ENABLE_PREVIEWS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Release:
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
 
   BananaMac:
     templates: [MacApplication]
@@ -1039,6 +1058,9 @@ targets:
       configs:
         Debug:
           BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+        Release:
+          INFOPLIST_FILE: Config/Generated/BananaMacDirect-Stable-Info.plist
+          CODE_SIGN_ENTITLEMENTS: Config/Generated/BananaMacDirect-Stable.entitlements
 
   BananaMacInstallerTest:
     templates: [DirectMacApplication]
@@ -1068,9 +1090,30 @@ targets:
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: BananaMac/InstallerTest.entitlements
+        Release:
+          INFOPLIST_FILE: BananaMac/InfoInstallerTest.plist
+          CODE_SIGN_ENTITLEMENTS: BananaMac/InstallerTest.entitlements
+          BANANA_MODULES: $(BANANA_ALL_MODULES)
+          EXCLUDED_SOURCE_FILE_NAMES: ""
 
   BananaMacBeta:
     templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed TestFlight WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      configs:
+        TestFlight:
+          BANANA_RELEASE_CHANNEL: testflight
+          BANANA_LOCAL_EMAIL: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA"
+          CODE_SIGN_ENTITLEMENTS: Config/MacTestFlight.entitlements
 
   BananaMacLocalBeta:
     templates: [BetaMacApplication]
@@ -1448,12 +1491,14 @@ targetTemplates:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP"
       configs:
-        TestFlight:
-          BANANA_RELEASE_CHANNEL: testflight
+        Release:
           BANANA_UNRELEASED: NO
           BANANA_LOCAL_EMAIL: NO
           BANANA_LOCAL_AI: YES
-          CODE_SIGN_ENTITLEMENTS: BananaMac/BananaMacAppStore.entitlements
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
+          INFOPLIST_FILE: Config/Generated/BananaMac-AppStore-Info.plist
+          CODE_SIGN_ENTITLEMENTS: Config/Generated/BananaMac-AppStore.entitlements
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO

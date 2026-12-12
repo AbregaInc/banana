@@ -7,6 +7,9 @@ sandbox=$(plutil -extract 'com\.apple\.security\.app-sandbox' raw -o - -- "$enti
 set --
 if [ "$sandbox" = true ] || [ "${ENABLE_APP_SANDBOX:-NO}" = YES ]; then
     set -- --entitlements "$SRCROOT/tools/whatsapp/helper.entitlements"
+elif [ "${BANANA_RELEASE_CHANNEL:-}" = testflight ]; then
+    echo "TestFlight requires sandbox inheritance for the WhatsApp helper." >&2
+    exit 1
 fi
 identity="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 timestamp_flag="--timestamp"
