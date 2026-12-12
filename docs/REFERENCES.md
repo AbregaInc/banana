@@ -3,6 +3,15 @@
 Outside work worth borrowing from, with enough detail to judge it without opening the link.
 Licence is recorded because "MIT" on a repo often covers the code and not the media inside it.
 
+## Assistant research
+
+- [Voice agent and offline dictation](design/VOICE.md) and [evaluation suites](design/VOICE-EVALS.md).
+- [Self-hosted computer use](research/COMPUTER-USE.md) covers model comparisons,
+  wrong-record access and platform constraints. Research paused.
+- [Agent browser control](research/COMPUTER-USE.md#agent-browser-and-remote-takeover)
+  covers isolated profiles, remote takeover, login approvals and selective import.
+  Research paused.
+
 ## UX design
 
 [Jon Yablonski’s Laws of UX](https://lawsofux.com/llms.txt) is an ongoing design reference,

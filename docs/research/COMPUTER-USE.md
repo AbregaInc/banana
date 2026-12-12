@@ -1,6 +1,21 @@
 # Self-hosted computer use for Assistant
 
-12 December 2026 · research, no app permission or runtime changes
+12 December 2026 · research only · development paused
+
+## Decision record
+
+- **Computer use.** Keep native, typed actions as the first choice. Local
+  visual models can locate controls, but even agreement between models
+  allowed a wrong-record action. See the [locator comparison](#pilot) and
+  [linked workflow](#calendar-to-recording-to-cited-answer).
+- **Browser control.** The intended browser belongs to the agent. It runs
+  on a paired host with isolated sessions. The owner can take over the same
+  tab remotely, approve selected logins and choose which supported browser
+  data to import. See [remote takeover](#agent-browser-and-remote-takeover)
+  for platform constraints and unverified integrations.
+- **Status.** Retain these notes and offline experiments for future reference.
+  No live browser, password-manager integration, import service or remote
+  control is enabled in Banana. Voice work is independent of this proposal.
 
 Start with a named action on a record. A voice request for “the Product kickoff
 transcript” should resolve to one accessible meeting or ask which date. In this
@@ -17,7 +32,7 @@ when a semantic interface is unavailable.
 
 See the [linked meeting experiment](#calendar-to-recording-to-cited-answer) for the limits of automatic record lookup.
 
-## What to build
+## Options if work resumes
 
 1. **Inside Banana**, keep [dictation and Assistant](../../Banana/Views/AssistantView.swift)
    separate. Text inserted in a field cannot authorize a tool. A submitted voice
