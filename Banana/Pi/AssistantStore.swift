@@ -136,6 +136,7 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var changingConversation = false
     @Published private(set) var available = false
     @Published private(set) var loadingLocalModel = false
+    @Published private(set) var checkingAvailability = true
     @Published private(set) var availabilityReason = "Checking Apple Intelligence…"
     @Published private(set) var hasEarlier = false
     @Published private(set) var hasMoreConversations = false
@@ -642,6 +643,11 @@ final class AssistantStore: ObservableObject {
         transitions = Task { [weak self] in
             await previous?.value
             guard let self, self.historyGeneration == generation, !Task.isCancelled else { return }
+            let checking = value && !self.available
+            if checking && !self.checkingAvailability { self.checkingAvailability = true }
+            defer {
+                if checking && self.historyGeneration == generation { self.checkingAvailability = false }
+            }
             do {
                 if value {
                     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -987,6 +993,7 @@ final class AssistantStore: ObservableObject {
         hasEarlier = false
         hasMoreConversations = false
         available = false
+        checkingAvailability = true
         error = nil
         #if BANANA_MODULE_FOOD
         surface = nil

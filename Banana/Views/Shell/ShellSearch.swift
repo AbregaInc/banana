@@ -26,7 +26,13 @@ struct ShellSearchHit: Identifiable, Equatable {
 final class ShellSearch: ObservableObject {
     static let shared = ShellSearch()
 
-    @Published var text = "" { didSet { updateFieldMode() } }
+    @Published var text = "" {
+        didSet {
+            guard oldValue != text else { return }
+            updateFieldMode()
+            textChanged()
+        }
+    }
     @Published var focused = false {
         didSet {
             if focused && !presented { presented = true }
@@ -50,7 +56,45 @@ final class ShellSearch: ObservableObject {
 
     let focusRequests = PassthroughSubject<Bool, Never>()
 
+    @Published private(set) var recent: [String] = []
     private var pending: Task<Void, Never>?
+    private var accountChanges: AnyCancellable?
+
+    init() {
+        accountChanges = BananaAccount.shared.$account
+            .map { $0?.id }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                recent.removeAll()
+                mailSentences.removeAll()
+                if mode != .idle { clear() }
+            }
+    }
+
+    func submitSearch() {
+        guard let query = ShellSearchRules.query(text) else { return }
+        rememberSearch()
+        if answered != query {
+            pending?.cancel()
+            pending = Task { [weak self] in await self?.run(query) }
+        }
+        #if os(iOS)
+        focusRequests.send(false)
+        #endif
+    }
+
+    private func rememberSearch() {
+        recent = ShellSearchRules.record(text, in: recent)
+    }
+
+    func restore(_ words: String) {
+        text = words
+        presented = true
+        focusRequests.send(true)
+    }
+
     private typealias PlanFound = ShellSearchRules.PlanFound<ShellSearchHit>
     #if !BANANA_PUBLIC
     private var mailObservation: MailObservation?
@@ -122,7 +166,7 @@ final class ShellSearch: ObservableObject {
     }
 
     #endif
-    func textChanged() {
+    private func textChanged() {
         pending?.cancel()
         guard let query = ShellSearchRules.query(text) else {
             stopMail()
@@ -131,8 +175,9 @@ final class ShellSearch: ObservableObject {
             searchingNotes = false
             return
         }
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: ShellSearchRules.settle)
+        let ready = ContinuousClock.now + ShellSearchRules.settle
+        pending = Task(priority: .userInitiated) { [weak self] in
+            try? await Task.sleep(until: ready, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled else { return }
             await self?.run(query)
         }
@@ -143,14 +188,12 @@ final class ShellSearch: ObservableObject {
     func edit(mailSearch expression: String) {
         let filter = LiveFilter.fromSearchExpression(expression, scope: "mail")
         text = mailSentences[expression] ?? filter?.text ?? (expression.hasPrefix("banana-filter:") ? "" : expression)
-        textChanged()
         focusRequests.send(true)
     }
 
     func clear() {
         presented = false
         text = ""
-        textChanged()
         focusRequests.send(false)
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -298,9 +341,10 @@ final class ShellSearch: ObservableObject {
         guard ModuleStore.shared.includes(.email) else { return }
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
-        let scope = MailScope(place: .search(LiveFilterParser.parse(query, scope: "mail").searchExpression), localSearchOnly: true)
+        let filter = LiveFilterParser.parse(query, scope: "mail")
+        let scope = MailScope(place: .search(filter.searchExpression), localSearchOnly: true)
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let searched = LiveFilterParser.parse(query, scope: "mail").text
+        let searched = filter.text
         let observation = session.source.observeList(scope, limit: shown + 1) {
             [weak self] snapshot in
             guard let self, self.answered == query else { return }
@@ -340,6 +384,7 @@ final class ShellSearch: ObservableObject {
 
     func open(_ hit: ShellSearchHit) {
         let words = text
+        rememberSearch()
         clear()
         let shell = ShellNavigation.shared
         switch hit.target {
@@ -419,6 +464,7 @@ final class ShellSearch: ObservableObject {
 
     func ask(submit: Bool) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, ShellAssistant.isAvailable else { return }
         clear()
         ShellAssistant.ask(words, submit: submit)
     }
@@ -444,6 +490,7 @@ enum ShellAssistant {
 
     @MainActor static func ask(_ words: String, submit: Bool) {
         #if BANANA_AI
+        PageChrome.shared.assistantSearch = words.isEmpty ? nil : words
         PageChrome.shared.agentPrefill = words.isEmpty ? nil : (words, submit)
         open()
         #endif
@@ -490,12 +537,13 @@ struct ShellSearchResults: View {
     let section: AppSection
     @ObservedObject private var modules = ModuleStore.shared
     @State private var showsAddKinds = false
+    var fitsContent = false
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
         let _ = RenderStats.note("ShellSearchResults")
         let mode = search.mode
         let draft = mode == .results ? ShellSearchRules.creation(search.text) : nil
-        let directAsk = mode == .results && draft == nil && ShellSearchRules.isDirectAsk(search.text)
         VStack(spacing: 0) {
             List {
                 switch mode {
@@ -504,19 +552,16 @@ struct ShellSearchResults: View {
                 case .add:
                     addRows
                 case .results:
-                    resultRows(draft: draft, directAsk: directAsk)
+                    resultRows(draft: draft)
                 }
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.immediately)
             .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
-
-            if mode == .results, ShellAssistant.isAvailable, draft == nil, !directAsk {
-                Divider()
-                actionRow("Ask Banana…") { search.ask(submit: false) }
-                    .padding(.horizontal, DS.Space.l)
-                    .background(DS.Palette.page)
-            }
+            .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                fitsContent ? min(520, max(84, ceil(geometry.contentSize.height))) : nil
+            } action: { _, height in contentHeight = height }
+            .frame(maxHeight: fitsContent ? contentHeight ?? 520 : nil)
         }
         .onChange(of: search.mode) { _, mode in
             if mode != .add { showsAddKinds = false }
@@ -538,6 +583,19 @@ struct ShellSearchResults: View {
                 }
             }
         } else {
+            if !search.recent.isEmpty {
+                Section("Recent searches") {
+                    ForEach(search.recent, id: \.self) { words in
+                        Button { search.restore(words) } label: {
+                            Label(words, systemImage: "clock").lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("shell.recent")
+                    }
+                }
+            }
             Button { showsAddKinds = true } label: {
                 HStack {
                     Label("Add", systemImage: "plus")
@@ -552,17 +610,19 @@ struct ShellSearchResults: View {
         }
     }
 
-    @ViewBuilder private func resultRows(draft: ShellSearchRules.Creation?, directAsk: Bool) -> some View {
+    @ViewBuilder private func resultRows(draft: ShellSearchRules.Creation?) -> some View {
         if let draft {
             if case .event(let phrase) = draft {
                 actionRow(draft.title, symbol: "calendar.badge.plus") { pick(.event, phrase: phrase) }
             } else if ShellAssistant.isAvailable {
                 actionRow(draft.title) { search.ask(submit: true) }
             }
-        } else if ShellAssistant.isAvailable, directAsk {
-            actionRow("Ask Banana") { search.ask(submit: true) }
         }
-        let currentAnswer = search.answered != nil && search.answered == ShellSearchRules.query(search.text)
+        let query = ShellSearchRules.query(search.text)
+        let currentAnswer = search.answered != nil && search.answered == query
+        if query == nil && draft == nil {
+            Text("Keep typing…").foregroundStyle(.secondary)
+        }
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
         let providers: Set<ShellSearchGroups<ShellSearchHit>.Group> = currentAnswer
             ? (ModuleStore.shared.includes(.email) ? [.plan, .mail] : [.plan]) : []
@@ -611,7 +671,7 @@ struct ShellSearchResults: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(symbol == nil ? "shell.ask" : "shell.draft.event")
+        .accessibilityIdentifier(symbol == nil ? "shell.draft.assistant" : "shell.draft.event")
     }
 
     @State private var showsCalendarSearch = false

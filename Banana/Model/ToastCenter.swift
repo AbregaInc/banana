@@ -184,6 +184,7 @@ extension ToastCenter {
 
 extension EnvironmentValues {
     @Entry var toastBottomInset: CGFloat = 0
+    @Entry var toastObscured = false
 }
 
 extension View {
@@ -197,12 +198,13 @@ struct ToastView: View {
     @ObservedObject private var current = ToastCenter.shared.current
     private var center: ToastCenter { .shared }
     @Environment(\.toastBottomInset) private var pageInset
+    @Environment(\.toastObscured) private var obscured
     @Environment(\.isPresented) private var isPresented
     private var barInset: CGFloat { isPresented ? 0 : pageInset }
 
     var body: some View {
         ZStack {
-            if let toast = current.toast {
+            if !obscured, let toast = current.toast {
                 HStack(spacing: DS.Space.m) {
                     Text(toast.message)
                         .font(.callout)

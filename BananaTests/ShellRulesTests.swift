@@ -1,6 +1,29 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testShortcutsOnlyIncludeEnabledDestinationsInEveryModuleCombination() {
+        for mask in 0..<64 {
+            let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
+                                               food: mask & 4 != 0, notes: mask & 8 != 0,
+                                               library: mask & 16 != 0, review: mask & 32 != 0))
+            let direct = ShellPage.shortcuts(pages)
+            XCTAssertEqual(direct.last, .plan)
+            XCTAssertEqual(direct.count, min(2, pages.filter { !$0.opensOver }.count))
+            XCTAssertEqual(Set(direct).count, direct.count)
+            XCTAssertTrue(direct.allSatisfy { pages.contains($0) && !$0.opensOver })
+            if pages.contains(.mail) { XCTAssertEqual(direct, [.mail, .plan]) }
+        }
+        XCTAssertEqual(ShellPage.shortcuts([.plan, .notes, .library, .settings]), [.notes, .plan])
+    }
+
+    func testRecentSearchesTrimDeduplicateAndBoundExplicitSelections() {
+        let previous = ["Lunch", "Tomorrow", "Run"]
+        XCTAssertEqual(ShellSearchRules.record("  lunch \n", in: previous), ["lunch", "Tomorrow", "Run"])
+        XCTAssertEqual(ShellSearchRules.record("New", in: previous), ["New", "Lunch", "Tomorrow"])
+        XCTAssertEqual(ShellSearchRules.record(" ", in: previous), previous)
+        XCTAssertEqual(ShellSearchRules.record(String(repeating: "x", count: 129), in: previous), previous)
+    }
+
     func testEventSelectionKeepsChatUntilDetailsAreRequested() {
         XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat), .chat)
         XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat, explicitlyInspecting: true), .details)

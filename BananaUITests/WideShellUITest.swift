@@ -148,8 +148,10 @@ final class WideShellUITest: XCTestCase {
         let plan = app.buttons["shell.page.plan"]
         XCTAssertTrue(plan.waitForExistence(timeout: 5) && plan.isSelected)
         capture("iPad-compact-sidebar")
-        app.buttons["shell.page.mail"].tap()
-        XCTAssertTrue(waitUntil { !plan.exists })
+        let mail = app.buttons["shell.page.mail"]
+        mail.tap()
+        let sidebar = app.descendants(matching: .any)["shell.rail"].firstMatch
+        XCTAssertTrue(waitUntil { !sidebar.exists && mail.isSelected && plan.isHittable && !plan.isSelected })
     }
 
     func testSkipNoticeAndUndoClearTheWidePlayer() throws {
@@ -238,7 +240,8 @@ final class WideShellUITest: XCTestCase {
         let app = try launch(["--tab", "plan", "--plan", "--outstanding-reminders", "--mail-fresh"])
         let switcher = app.buttons["shell.switcher"]
         XCTAssertTrue(switcher.waitForExistence(timeout: 15))
-        XCTAssertTrue(waitUntil(timeout: 10) { switcher.label.contains("need") }, switcher.label)
+        XCTAssertTrue(waitUntil(timeout: 10) { (app.buttons["shell.page.mail"].value as? String)?.contains("need") == true })
+        XCTAssertTrue((app.buttons["shell.page.plan"].value as? String)?.contains("need") == true)
         XCUIDevice.shared.orientation = .landscapeLeft
         let plan = app.buttons["shell.page.plan"]
         XCTAssertTrue(app.descendants(matching: .any)["shell.rail"].waitForExistence(timeout: 8))
@@ -438,8 +441,8 @@ final class WideShellUITest: XCTestCase {
         app.buttons["mail.more"].tap()
         tapDetailsItem(app)
         XCTAssertTrue(column.waitForNonExistence(timeout: 5), "and closes it")
-        sender.tap()
-        XCTAssertTrue(column.waitForExistence(timeout: 5), "a tap on the sender opens it")
+        app.openMessageDetails(from: sender)
+        XCTAssertTrue(column.waitForExistence(timeout: 5), "the sender’s Message details opens it")
 
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.buttons["shell.switcher"].waitForExistence(timeout: 8))
@@ -451,7 +454,7 @@ final class WideShellUITest: XCTestCase {
         shot("pad-portrait-details")
         sheet.tap()
         XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-        sender.tap()
+        app.openMessageDetails(from: sender)
         XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the sender opens the sheet upright")
     }
 

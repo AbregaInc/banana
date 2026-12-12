@@ -35,6 +35,10 @@ final class MacNavigator: ObservableObject {
     func setPanel(_ panel: WorkspacePanel?) {
         guard workspacePanel != panel else { return }
         if showsAvailability { offeredSlots = [] }
+        if showsAssistant {
+            PageChrome.shared.assistantSearch = nil
+            PageChrome.shared.agentPrefill = nil
+        }
         workspacePanel = panel
     }
 
@@ -196,7 +200,7 @@ struct MacRootView: View {
         case .chat:
             #if BANANA_AI
             Divider()
-            AssistantView(panelClose: { nav.setPanel(nil) })
+            AssistantView(searchOrigin: chrome.assistantSearch, panelClose: { nav.setPanel(nil) })
                 .frame(width: 376)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("assistant.panel")
@@ -263,7 +267,7 @@ struct MacRootView: View {
                         case .plan:      PlannerTab()
                         case .mail:
                             #if BANANA_UNRELEASED
-                            MailSection().frame(minWidth: LayoutClass.regularWidth)
+                            MailSection()
                             #else
                             ContentUnavailableView("Email is coming soon", systemImage: "envelope")
                             #endif

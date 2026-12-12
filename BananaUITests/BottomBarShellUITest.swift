@@ -120,8 +120,21 @@ final class BottomBarShellUITest: XCTestCase {
 
         let sender = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mail.sender.'")).firstMatch
         XCTAssertTrue(sender.waitForExistence(timeout: 5), "the sender is a button: \(app.debugDescription)")
-        sender.tap()
+        app.openMessageDetails(from: sender)
         XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap on the sender opens Details too")
+    }
+
+    func testSenderKeepsCopyAddressOnLongPress() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let row = app.collectionViews.cells.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        let sender = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mail.sender.'")).firstMatch
+        XCTAssertTrue(sender.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        sender.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["Copy address"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Message details"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["mail.details.close"].exists)
     }
 
     func testAToastStandsAboveTheBarAndThePlayer() throws {
@@ -161,7 +174,9 @@ final class BottomBarShellUITest: XCTestCase {
         app.buttons["shell.switcher"].tap()
         let settings = app.buttons["shell.page.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
-        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 3), "\(settings.frame) \(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        XCTAssertFalse(app.buttons["toast.undo"].exists)
         shot("skip-with-switcher")
         app.buttons["shell.switcher"].tap()
         XCTAssertTrue(settings.waitForNonExistence(timeout: 3))
@@ -192,11 +207,12 @@ final class BottomBarShellUITest: XCTestCase {
         shot("podcast-scrolled-bottom-edge")
     }
 
-    func testTheSwitcherBadgeAddsUpThePagesCounts() throws {
+    func testEachShortcutHasItsOwnCountAndMoreExcludesThem() throws {
         let app = try launch(["--tab", "plan", "--plan", "--outstanding-reminders", "--mail-fresh"])
         let switcher = app.buttons["shell.switcher"]
-        XCTAssertTrue(waitUntil(timeout: 10) { switcher.label.contains("need") }, "Pages, N need attention: \(switcher.label)")
-        XCTAssertTrue(switcher.label.hasPrefix("Pages, "))
+        XCTAssertTrue(waitUntil(timeout: 10) { (app.buttons["shell.page.mail"].value as? String)?.contains("need") == true })
+        XCTAssertTrue(switcher.label.hasPrefix("More"))
+        XCTAssertTrue((app.buttons["shell.page.plan"].value as? String)?.contains("need") == true)
         shot("switcher-badge")
         switcher.tap()
         let plan = app.buttons["shell.page.plan"]
@@ -340,8 +356,9 @@ final class BottomBarShellUITest: XCTestCase {
         let notes = app.buttons["shell.page.notes"]
         XCTAssertTrue(notes.waitForExistence(timeout: 3))
         let plan = app.buttons["shell.page.plan"], settings = app.buttons["shell.page.settings"]
-        XCTAssertLessThan(plan.frame.maxY, switcher.frame.minY + 1)
-        XCTAssertLessThan(settings.frame.minY, plan.frame.minY, "Settings is the top of the column")
+        XCTAssertEqual(plan.frame.midY, switcher.frame.midY, accuracy: 2)
+        XCTAssertLessThan(notes.frame.maxY, switcher.frame.minY + 1)
+        XCTAssertLessThan(settings.frame.minY, notes.frame.minY, "Settings is the top of the column")
         XCTAssertTrue(plan.isSelected, "the page showing is marked")
 
         switcher.tap()
@@ -377,7 +394,7 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(app.buttons["shell.add"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["mobile.week.add.event"].exists)
         XCTAssertFalse(app.buttons["shell.switcher"].exists)
-        XCTAssertFalse(app.buttons["shell.ai"].exists)
+        XCTAssertTrue(app.buttons["shell.ai"].isHittable)
 
         field.typeText("lunch")
         let ask = app.buttons["shell.ask"]
@@ -527,18 +544,19 @@ final class BottomBarShellUITest: XCTestCase {
         let app = try launch(["--tab", "plan", "-planMode", "day", "--mail-fresh", "--hidden-plan-recompute-regression"])
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
         XCTAssertTrue(waitUntil(timeout: 10) { count("day.performance.renderCount") > 0 }, app.debugDescription)
-        app.buttons["shell.switcher"].tap()
         let mail = app.buttons["shell.page.mail"]
         XCTAssertTrue(mail.waitForExistence(timeout: 5), app.debugDescription)
         mail.tap()
         XCTAssertTrue(app.collectionViews.cells.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let prepared = count("calendar.performance.preparations")
-        _ = waitUntil(timeout: 9) { false }
+        XCTAssertTrue(mail.isSelected)
+        XCTAssertTrue(waitUntil(timeout: 12) { count("calendar.performance.offscreenChanges") == 20 })
+        XCTAssertTrue(mail.isSelected)
         XCTAssertEqual(count("calendar.performance.preparations"), prepared, "Plan prepared its days behind Mail")
-        app.buttons["shell.switcher"].tap()
         let plan = app.buttons["shell.page.plan"]
         XCTAssertTrue(plan.waitForExistence(timeout: 3))
         plan.tap()
+        XCTAssertTrue(waitUntil { plan.isSelected })
         XCTAssertTrue(waitUntil(timeout: 5) { count("calendar.performance.preparations") > prepared },
                       "back in front, Plan drew what changed while it was behind")
     }
