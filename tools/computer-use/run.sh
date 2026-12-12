@@ -25,6 +25,7 @@ fi
 export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
 test_workflow() {
     "$vision" -B -m unittest discover -s "$here" -p test_workflow.py
+    "$vision" -B -m unittest discover -s "$here" -p test_handoff.py
 }
 if [[ $# == 1 && "$1" == --test-workflow ]]; then
     test_workflow

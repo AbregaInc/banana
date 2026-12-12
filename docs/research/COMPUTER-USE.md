@@ -292,14 +292,14 @@ This is a browser-hosted test application using a predefined sequence of
 operations. It measures record selection and evidence retrieval separately
 from speech recognition, open-ended navigation and real permission enforcement.
 
-## Embedded browser profiles
+## Agent browser and remote takeover
 
-**Recommendation.** Use an app-owned WebKit browser for sites the owner
-chooses to open in Banana. Start with one persistent personal profile and a
-fresh temporary profile per Assistant task. A signed-in task requires an
-explicit handoff of a particular tab. Keep the separate guest option for
-general desktop automation. An embedded browser can serve the web-only case
-without control of the system browser or other apps.
+**Decision.** The agent starts and operates the browser on a paired, self-hosted
+Mac. The phone is a remote controller for the same running tab. Keep the task
+in the Assistant conversation with its current site and status. The owner can
+interrupt at any time. Bring the browser forward only for a handoff or inspection.
+A new login on the phone in an independent WebKit view would lose the Mac's
+page state and might authorize the wrong session.
 
 ### Lessons from Orca
 
@@ -315,36 +315,111 @@ the app derives a partition identity from the Orca profile, browser profile,
 connection authority and execution host. Grouping tabs by conversation alone
 would let them share a signed-in session.
 
-### Banana design
+### Execution host
 
-- Use a new random UUID for each local owner, host and profile combination.
-  Store the mapping locally. Assign a [named store](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/)
-  to the WKWebView configuration before creation. Reuse the store for tabs and
-  permitted popups in that profile. Create a new view on profile switch.
-  For temporary tasks use a fresh nonpersistent store shared only within that
-  task. Never silently substitute the default store for an unknown profile.
-  Keep [mail rendering](../../Banana/Views/Mail/MailOriginalView.swift) separate
-  with its existing temporary store and disabled page scripts.
-- Let the owner sign in directly in Banana. Skip cookie import, export,
-  browser history sync and credential transfer. Keep cookies on the execution
-  host. A phone invoking a paired Mac task can request a bounded result from
-  that Mac. A local iPhone tab has its own session even for the same account.
-- The browser owns the session. The model receives a scoped extract and
-  ephemeral references. Bind the grant to owner, host, profile, tab, document
-  revision, origin, permitted operation and expiry. Revoke on navigation,
-  account changes or cancellation. Verify the website account and target
-  separately before reading private data. A tab carries access to its whole
-  profile, so enforce scope in the host. Exclude login fields and browser
-  storage from model context. Avoid arbitrary script or network access.
-- Start with user-selected text or a bounded extract from the current page.
-  For the first trial forbid navigation by the agent, form submission, uploads,
-  downloads, new windows and external URL schemes. A signed-in page can
-  initiate network requests itself. Profile isolation alone cannot guarantee
-  a read-only site or prevent wrong-record access.
-- On removal revoke grants, close tabs, release their views and remove the
-  identified store. WebKit can reject deletion while a view is live. Keep
-  failed deletion visible and retryable. Clear any app-owned history and
-  snapshots independently.
+Use a dedicated Chromium process and storage directory per agent profile
+outside the personal browser, ideally in a disposable guest with no access to
+personal files. Use a temporary profile for public research. Let the owner
+explicitly retain a named profile for a site and account that require future
+access. Separate accounts into separate profiles. Grant one task access at a
+time. Cookie persistence does not imply standing permission for another task.
+
+Prefer Chromium for the remote worker pilot. It fits the existing Playwright
+tests and offers [extension support in persistent contexts](https://playwright.dev/docs/chrome-extensions).
+Evaluate [agent-browser streaming](https://github.com/vercel-labs/agent-browser/blob/main/docs/content/docs/streaming.mdx)
+for viewport frames and input. Keep browser automation endpoints private to
+the worker. The paired Banana connection must authenticate each participant
+and expose only authorized operations. Reuse the direct peer route described
+above, including a private network when away. Never fall back to cloud routing
+or automatic pairing. Measure latency and bandwidth on an actual remote link.
+
+The phone displays only the authorized tab. Browser chrome, password-manager
+dialogs and operating system prompts may be outside the viewport. Test each
+separately. If the provider cannot approve remotely, pause for approval on the
+host or offer another supported sign-in. Never stream the owner's desktop.
+Keep [WebKit named stores](https://webkit.org/blog/14423/building-profiles-with-new-webkit-api/)
+as a candidate for local-only tasks. Preserve the independent temporary
+[mail renderer](../../Banana/Views/Mail/MailOriginalView.swift).
+
+### Who has control
+
+1. **Agent working.** Show the actual origin, account label and current action.
+   Permit navigation within the approved task scope. Use bounded actions and
+   fresh document references. Keep writes under separate review.
+2. **Needs help.** Pause on login, an unfamiliar origin, ambiguous choices,
+   repeated failure or user interruption. Show the reason and offer Take over
+   and Cancel. Notifications omit private page content.
+3. **You have control.** The host first stops agent observations and commands,
+   invalidates queued actions, drains in-flight work and checks its outcome.
+   Acknowledge control only then. Issue one short-lived grant bound to the
+   paired device, task, profile, tab and current document. Discard stale
+   frames and input. Refresh the binding after approved navigation. Suppress
+   agent snapshots, recording and traces throughout private interaction.
+4. **Resume agent.** Require an explicit handback. Drop pending remote input,
+   revalidate the site, account, intent and document, then take a fresh
+   observation. Never replay an uncertain submit. If the connection drops,
+   remain paused. Reconnect with a fresh grant. Cancellation is terminal.
+
+Announce control changes to assistive technology and show the current
+controller in text. Keep Cancel reachable with the keyboard visible. A pixel
+stream alone is insufficient for VoiceOver. Provide native controls and scoped
+accessibility information for non-sensitive content. Verify focus recovery,
+reconnection and takeover with a slow network and a narrow phone screen.
+
+### Password managers
+
+Offer a sign-in request for a particular verified site, account and task.
+The default grant is one use. Show a separate choice for retaining the signed-in
+profile. The owner selects a login in the provider's trusted UI. A supported
+provider fills the browser directly while automation is paused. The model
+receives only an outcome. No vault search, password, one-time code, credential
+clipboard or login screenshot enters the assistant context. Revoke access to
+the resulting browser session separately from any future fill permission.
+
+[1Password for Agents](https://support.1password.com/1password-for-agents/)
+demonstrates provider-controlled approval but requires a supported agent and
+a co-located app. Its approval can outlive one task. Do not assume Banana
+support, phone-only approval or self-hosted operation. Evaluate the
+[Bitwarden Agent Access SDK](https://bitwarden.com/blog/introducing-agent-access-sdk/)
+as an integration candidate. Its protocol alone does not establish a working
+self-hosted browser fill. Require a local deployment and verify the provider's
+approval, revocation and secret isolation before enabling it. Support manual
+takeover independently of either vendor.
+
+### Optional one-time import
+
+- Only the owner can initiate import from the source browser. Choose the
+  source profile, destination agent profile, specific sites and categories.
+  Preview affected domains, cookie names and counts, conflicts and skipped
+  items without revealing values. Offer bookmarks and selected history
+  separately. Never ingest an entire profile, saved passwords or payment data.
+- Prefer a source-browser-supported, consented transfer. Chromium's
+  [cookie permissions](https://developer.chrome.com/docs/extensions/reference/api/cookies)
+  require separate review of site scope and partition semantics. Reject
+  broadened scope, unsupported partitioning and incomplete transfers.
+  [Safari's Mac export](https://support.apple.com/guide/safari/export-browsing-data-ibrwebf10132/mac)
+  offers bookmarks and history but does not list session cookies. Use a fresh
+  sign-in where transfer is unsupported. Defer raw site storage and caches.
+- Treat a session as sensitive account access. Prefer local import on the
+  execution host. Require separate destination confirmation for a paired
+  transfer. Exclude payloads from model context, logs, backups and history.
+  Stage in an isolated profile, verify the resulting account with the owner,
+  and discard on mismatch. Keep unrelated data unchanged. No continuous sync.
+  Revoking a task, clearing a local profile and signing out at the provider
+  have different effects. Report which succeeded.
+
+### Handoff proof and limits
+
+[Five offline tests](../../tools/computer-use/test_handoff.py) use a muted
+Chromium tab, synthetic page state, a simulated phone identity and a host
+controller. They check frame changes on the same page, exclusive control,
+old command rejection, wrong peer and session, pause on disconnect, account
+and document checks, expiry and cancellation. Run with
+`tools/computer-use/run.sh --test-workflow` after workflow preparation.
+The tests exercise serialized state transitions. They do not establish network
+authentication, in-flight cancellation, streaming performance, actual vault
+integration or real session transfer. Browser page attributes stand in for
+trusted account metadata only in the fixture.
 
 ### Local verification
 
