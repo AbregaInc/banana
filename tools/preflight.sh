@@ -31,7 +31,7 @@ done
 [ "$channel" = beta ] || [ "$channel" = stable ] || [ "$channel" = appstore ] || die "--channel beta|stable|appstore"
 [ "$channel" = beta ] || [ "$testflight" = 0 ] || die "--testflight requires the beta channel"
 build=${build:-$(next_build)}
-version=${version:-$(last_release_version)}
+if [ "$channel" = beta ]; then version=${version:-$(last_release_version)}; fi
 version=${version:-$(project_setting MARKETING_VERSION)}
 export BANANA_TESTFLIGHT_VERSION="$version"
 [ ${#tests[@]} -gt 0 ] || tests=(BananaTests)

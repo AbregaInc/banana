@@ -107,6 +107,15 @@ touch "$2/Test.pkg"''')
         return self.invoke('release/ship-' + channel + '.sh', '123', '--notes-file', 'notes',
                            '--version', '1.2.3', *args, expected=expected)
 
+    def test_stable_and_app_store_default_to_the_project_version(self):
+        (self.root / 'project.yml').write_text('    MARKETING_VERSION: "1.0.9"\n')
+        output = self.invoke('release/ship-stable.sh', '123', '--notes-file', 'notes', '--dry-run')
+        self.assertIn('Ship Stable 1.0.9 (123)', output)
+        for channel in ('appstore', 'stable'):
+            with self.subTest(channel=channel):
+                preflight = self.invoke('preflight.sh', '--channel', channel, '--build', '123', '--dry-run')
+                self.assertIn('version 1.0.9', preflight)
+
     def test_stable_checks_and_uploads_store_only_without_devices_or_public_group(self):
         output = self.ship('stable', '--dry-run')
         for platform in ('ios', 'mac'):

@@ -23,7 +23,7 @@ while [ $# -gt 0 ]; do
 done
 [ -f "$notes" ] || die "--notes-file FILE is required"
 release_from_main "$SELF" "${ARGS[@]}"
-version=${version:-$(last_release_version)}
+version=${version:-$(project_setting MARKETING_VERSION)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no user version (pass --version)"
 [ -n "$feed_notes" ] || feed_notes=$(grep -v -e '^#' -e '^Source:' -e '^Released:' -e '^[[:space:]]*$' "$notes" | head -1 | sed -E 's/^[-*] +//')
 need ASC_KEY_ID ASC_ISSUER_ID
