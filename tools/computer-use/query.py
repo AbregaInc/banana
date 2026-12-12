@@ -47,7 +47,7 @@ def quoted(value, request):
     return bool(value and re.search(r"(?<!\w)" + re.escape(value) + r"(?!\w)", request))
 
 
-def resolve(text, entries, target):
+def select(text, entries, target):
     invalid = None, "invalid"
     stop = None, "abstain"
     try:
@@ -77,4 +77,9 @@ def resolve(text, entries, target):
                and all(key in record and normal(record[key]) == value for key, value in conditions.items())]
     if len(matches) != 1 or matches[0]["disabled"]:
         return stop
-    return reference(matches[0])
+    return matches[0], "reference"
+
+
+def resolve(text, entries, target):
+    match, kind = select(text, entries, target)
+    return reference(match) if match is not None else (None, kind)

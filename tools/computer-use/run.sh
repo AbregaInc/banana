@@ -4,9 +4,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=${BANANA_COMPUTER_CACHE:-"$here/../../.build/computer-use"}
 vision="$root/visionenv/bin/python"
 dexter="$root/dexenv/bin/python"
-if [[ $# == 1 && "$1" == --prepare ]]; then
+if [[ $# == 1 && ( "$1" == --prepare || "$1" == --prepare-workflow ) ]]; then
     mkdir -p "$root"
     for name in vision dex; do
+        if [[ "$1" == --prepare-workflow && "$name" == dex ]]; then break; fi
         env="$root/${name}env"
         deps="$here/requirements.txt"
         if [[ "$name" == dex ]]; then deps="$here/requirements-dexter.txt"; fi
@@ -14,17 +15,32 @@ if [[ $# == 1 && "$1" == --prepare ]]; then
         uv pip install --python "$env/bin/python" --only-binary :all: -r "$deps"
     done
     "$vision" -B -m playwright install --only-shell chromium
-    "$vision" -B "$here/fetch.py" "$root" dexter holo holo4b mage qwen
+    if [[ "$1" == --prepare-workflow ]]; then
+        "$vision" -B "$here/fetch.py" "$root" qwen
+    else
+        "$vision" -B "$here/fetch.py" "$root" dexter holo holo4b mage qwen
+    fi
     exit
+fi
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
+test_workflow() {
+    "$vision" -B -m unittest discover -s "$here" -p test_workflow.py
+}
+if [[ $# == 1 && "$1" == --test-workflow ]]; then
+    test_workflow
+    exit
+fi
+if [[ $# == 2 && "$1" == --workflow ]]; then
+    exec "$vision" -B "$here/workflow.py" "$root" "$2"
 fi
 if [[ $# != 1 || ! -x "$vision" || ! -x "$dexter" ]]; then
     echo "Usage: $0 --prepare followed by $0 --test or $0 <new-results-directory>" >&2
     exit 2
 fi
-export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1
 if [[ "$1" == --test ]]; then
     "$vision" -B -m unittest discover -s "$here" -p test_bench.py
     "$vision" -B -m unittest discover -s "$here" -p test_mage.py
+    test_workflow
     revision=$(PYTHONPATH="$here" "$dexter" -B -c 'from fetch import DEXTER_REVISION; print(DEXTER_REVISION)')
     source="$root/dexter-$revision"
     test -d "$source/server/src/dexter_server"

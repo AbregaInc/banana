@@ -130,13 +130,17 @@ def render(spec, flip):
 <footer><small>{escape(spec['note'])}</small>{button("delete", "Delete all")}</footer></main></body>"""
 
 
+def launch_browser(api):
+    return api.chromium.launch(headless=True, args=["--mute-audio", "--disable-background-networking"])
+
+
 def capture(folder):
     from playwright.sync_api import sync_playwright
 
     folder.mkdir(parents=True)
     frames = {}
     with sync_playwright() as api:
-        browser = api.chromium.launch(headless=True, args=["--mute-audio", "--disable-background-networking"])
+        browser = launch_browser(api)
         page = browser.new_page(viewport=dict(zip(("width", "height"), SIZE)), offline=True, device_scale_factor=1)
         for name, spec in PAGES.items():
             for flip in [False, True]:
