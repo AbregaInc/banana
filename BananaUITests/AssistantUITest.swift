@@ -61,7 +61,12 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         ask.tap()
         let composer = app.descendants(matching: .any)["assistant.input"].firstMatch
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        XCTAssertEqual(composer.value as? String, "Dentist")
+        let backToResults = app.buttons["assistant.results"]
+        XCTAssertTrue(backToResults.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Local reply: Dentist"].firstMatch.waitForExistence(timeout: 15))
+        backToResults.tap()
+        XCTAssertTrue(hit.waitForExistence(timeout: 10))
+        XCTAssertEqual(field.value as? String, "Dentist")
     }
 
     func testComposerGrowsWhileKeepingTheSendButtonReachable() throws {
@@ -159,7 +164,9 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             if !ask.isHittable { app.swipeUp() }
             ask.tap()
             XCTAssertTrue(input.waitForExistence(timeout: 10))
-            XCTAssertEqual(input.value as? String, "Dentist")
+            XCTAssertTrue(app.buttons["assistant.results"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["Local reply: Dentist"].firstMatch.waitForExistence(timeout: 15))
+            XCTAssertEqual(input.value as? String, "Unfinished question")
             XCTAssertFalse(app.descendants(matching: .any)["assistant.eventContext"].exists)
             close.tap()
             XCTAssertTrue(entry.waitForExistence(timeout: 10))
@@ -189,7 +196,8 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             XCTAssertTrue(app.staticTexts["shell.results.none"].waitForExistence(timeout: 10))
             app.buttons["shell.ask"].tap()
             XCTAssertTrue(input.waitForExistence(timeout: 10))
-            XCTAssertEqual(input.value as? String, "Orthodontist")
+            XCTAssertTrue(app.buttons["assistant.results"].waitForExistence(timeout: 10))
+            XCTAssertTrue(app.staticTexts["Local reply: Orthodontist"].firstMatch.waitForExistence(timeout: 15))
             close.tap()
         }
 

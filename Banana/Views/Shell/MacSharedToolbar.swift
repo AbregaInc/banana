@@ -20,12 +20,12 @@ struct MacSharedToolbar: ViewModifier {
         var leading: CGFloat { self == .narrow ? 228 : 294 }
         var search: CGFloat {
             switch self {
-            case .narrow: 136
-            case .standard: 176
+            case .narrow: 166
+            case .standard: 210
             case .wide: 272
             }
         }
-        var trailing: CGFloat { self == .narrow ? 152 : self == .standard ? 176 : 206 }
+        var trailing: CGFloat { self == .narrow ? 122 : self == .standard ? 142 : 170 }
     }
 
     func body(content: Content) -> some View {
@@ -42,7 +42,7 @@ struct MacSharedToolbar: ViewModifier {
                         }
                         .sharedBackgroundVisibility(.hidden)
                         ToolbarItem(placement: .principal) {
-                            ShellWideField(search: .shared)
+                            ShellWideField(search: .shared, toggleChat: { togglePanel(.chat) }, chatOpen: panel == .chat)
                                 .frame(width: layout.search)
                         }
                         .sharedBackgroundVisibility(.hidden)
@@ -62,9 +62,6 @@ struct MacSharedToolbar: ViewModifier {
                                 if section == .plan {
                                     panelButton(.details, label: "Details", symbol: panel == .details ? "info.circle.fill" : "info.circle")
                                 }
-                                #if BANANA_AI
-                                MacToolbarChatButton(isOpen: panel == .chat) { togglePanel(.chat) }
-                                #endif
                             }
                             .frame(width: layout.trailing, height: 36, alignment: .trailing)
                             .environment(\.wideShell, true)
@@ -99,37 +96,6 @@ struct MacSharedToolbar: ViewModifier {
         } else {
             PageTitleText(title: section.sidebarHome.title)
         }
-    }
-}
-
-private struct MacToolbarChatButton: View {
-    let isOpen: Bool
-    let action: () -> Void
-    @ObservedObject private var field = ShellSearch.shared.fieldMode
-
-    private var placement: BananaControlPlacement {
-        if isOpen { return .top }
-        return field.mode == .idle ? .topTrailing : .trailing
-    }
-
-    var body: some View {
-        let shape = BananaIconTile.shape(for: 36)
-        Button(action: action) {
-            BananaAIIcon(placement: placement, size: 26)
-                .frame(width: 36, height: 36)
-                .contentShape(shape)
-        }
-        .buttonStyle(.borderless)
-        .glassEffect(.regular.interactive(), in: shape)
-        .overlay {
-            if isOpen {
-                shape.strokeBorder(DS.Palette.accent.opacity(0.6), lineWidth: 1.5)
-                    .allowsHitTesting(false)
-            }
-        }
-        .help(isOpen ? "Hide Chat" : "Show Chat")
-        .accessibilityLabel(isOpen ? "Hide chat" : "Show chat")
-        .accessibilityIdentifier("shell.ai")
     }
 }
 

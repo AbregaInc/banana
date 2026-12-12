@@ -377,7 +377,6 @@ struct BananaApp: App {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
                 ShellSearch.shared.text = words
-                ShellSearch.shared.textChanged()
             }
         }
         #if BANANA_AI

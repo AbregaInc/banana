@@ -412,12 +412,6 @@ struct MailWideTopRow: View {
             #endif
             MailShellHeaderStatus(session: session)
             ShellToolbarField()
-            if ShellAssistant.isAvailable {
-                ShellAIButton()
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
             MailActionsMenu(session: session)
                 .font(.title3)
                 .frame(width: 44, height: 44)

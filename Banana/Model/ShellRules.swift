@@ -70,6 +70,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         return pages
     }
 
+    static func shortcuts(_ pages: [ShellPage]) -> [ShellPage] {
+        guard pages.contains(.plan) else { return [] }
+        let secondary = pages.contains(.mail) ? Self.mail : pages.first { $0 != .plan && !$0.opensOver }
+        return [secondary, .plan].compactMap { $0 }
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 
@@ -230,7 +236,13 @@ enum ShellSearchRules {
                 "what is", "what are", "how many", "where is", "where are"].contains(prefix)
     }
 
-    static let settle: Duration = .milliseconds(120)
+    static func record(_ text: String, in recent: [String]) -> [String] {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, words.count <= 128 else { return recent }
+        return [words] + recent.filter { $0.caseInsensitiveCompare(words) != .orderedSame }.prefix(2)
+    }
+
+    static let settle: Duration = .milliseconds(24)
 
     static func titleMatches(_ title: String, query: String) -> Bool {
         let wanted = words(query)

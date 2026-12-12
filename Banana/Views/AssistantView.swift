@@ -10,6 +10,7 @@ struct AssistantView: View {
     @State private var showingHistory = false
     @State private var incomingDraft: String?
     @State private var pendingQuestion: String?
+    @State var searchOrigin: String? = nil
     @State private var eventContext: MeetingInfo?
     @State private var selectedSlot: CalendarSlotDraft?
     #if PI_DEVELOPMENT
@@ -49,15 +50,21 @@ struct AssistantView: View {
         Group {
             if panelClose != nil {
                 assistantContent
+                    #if os(iOS)
+                    .ignoresSafeArea(.keyboard, edges: composerFocused ? [] : .bottom)
+                    #endif
             } else {
                 NavigationStack {
                     assistantContent
-                        .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : "Banana")
+                        .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : (searchOrigin == nil ? "Banana" : ""))
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
                         .toolbar {
                             #if os(iOS)
+                            if let searchOrigin {
+                                ToolbarItem(placement: .topBarLeading) { resultsButton(searchOrigin) }
+                            }
                             ToolbarItem(placement: .topBarTrailing) {
                                 conversationNavigation
                             }
@@ -143,7 +150,7 @@ struct AssistantView: View {
             restoreDraft()
             eventContext = initialEventContext
             assistant.activate()
-            let opensDirectly = PageChrome.shared.agentPrefill == nil
+            let opensDirectly = searchOrigin == nil && PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
             #if os(macOS)
             let focusesPanelComposer = panelClose != nil
@@ -161,7 +168,11 @@ struct AssistantView: View {
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
             if panelClose != nil { consumeShellPrompt() }
         }
-        .onChange(of: assistant.historyOwner) { _, _ in resetComposer() }
+        .onChange(of: assistant.historyOwner) { _, _ in
+            searchOrigin = nil
+            PageChrome.shared.assistantSearch = nil
+            resetComposer()
+        }
         .onChange(of: assistant.selected) { old, _ in
             if old == nil {
                 restoreDraft()
@@ -201,6 +212,7 @@ struct AssistantView: View {
             conversationLabel("History", icon: "clock.arrow.circlepath")
         }
         .disabled(conversationActionsDisabled)
+        .accessibilityLabel("History")
         .accessibilityIdentifier("assistant.conversations")
     }
 
@@ -225,12 +237,16 @@ struct AssistantView: View {
     private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
         HStack(spacing: DS.Space.xs) {
             Image(systemName: icon)
+            #if os(iOS)
+            if searchOrigin == nil { Text(title) }
+            #else
             Text(title)
+            #endif
         }
         .font(.subheadline.weight(.medium))
         .padding(.horizontal, DS.Space.s)
         #if os(iOS)
-        .frame(minHeight: 44)
+        .frame(minWidth: 44, minHeight: 44)
         #else
         .frame(minHeight: 36)
         #endif
@@ -315,14 +331,38 @@ struct AssistantView: View {
         #endif
     }
 
+    private func resultsButton(_ words: String) -> some View {
+        Button {
+            if let panelClose { panelClose() } else { dismiss() }
+            ShellSearch.shared.restore(words)
+        } label: {
+            #if os(iOS)
+            ViewThatFits(in: .horizontal) {
+                Label("Results", systemImage: "chevron.left").labelStyle(.titleAndIcon).fixedSize()
+                Image(systemName: "chevron.left").frame(width: 44, height: 44)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .accessibilityLabel("Back to search results")
+            #else
+            Label("Results", systemImage: "chevron.left").labelStyle(.titleAndIcon)
+            #endif
+        }
+        .accessibilityIdentifier("assistant.results")
+    }
+
     private var assistantContent: some View {
         VStack(spacing: 0) {
             if let panelClose {
                 HStack(spacing: DS.Space.xs) {
-                    Text("Chat")
-                        .font(.headline)
-                        .fixedSize()
-                        .accessibilityAddTraits(.isHeader)
+                    if let searchOrigin {
+                        resultsButton(searchOrigin)
+                    } else {
+                        Text("Chat")
+                            .font(.headline)
+                            .fixedSize()
+                            .accessibilityAddTraits(.isHeader)
+                    }
                     Spacer(minLength: 0)
                     #if os(macOS)
                     desktopConversationControls
@@ -405,6 +445,11 @@ struct AssistantView: View {
                     .font(.footnote)
                     .accessibilityValue("In progress")
                     .accessibilityIdentifier("assistant.model.loading")
+            } else if !assistant.available && assistant.checkingAvailability {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Opening chat")
+                    .accessibilityIdentifier("assistant.opening")
             } else if !assistant.available && !assistant.busy {
                 HStack(spacing: 8) {
                     Label(assistant.availabilityReason, systemImage: "exclamationmark.circle")
@@ -660,6 +705,7 @@ struct AssistantView: View {
     private func consumeShellPrompt() {
         guard let request = PageChrome.shared.agentPrefill else { return }
         PageChrome.shared.agentPrefill = nil
+        searchOrigin = request.text
         eventContext = nil
         if request.submit {
             pendingQuestion = request.text

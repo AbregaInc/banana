@@ -434,6 +434,7 @@ final class PageChrome: ObservableObject {
     var reviewFrom: AppSection = .plan
     @Published var showSettings = false
     @Published var showAdd = false
+    var assistantSearch: String?
     var agentPrefill: (text: String, submit: Bool)?
     @Published var pendingAdd: AddKind?
     var pendingEventPhrase: String?
@@ -444,7 +445,14 @@ final class PageChrome: ObservableObject {
     }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
-    @Published var workspacePanel: WorkspacePanel?
+    @Published var workspacePanel: WorkspacePanel? {
+        didSet {
+            if oldValue == .chat && workspacePanel != .chat {
+                assistantSearch = nil
+                agentPrefill = nil
+            }
+        }
+    }
     #if os(iOS)
     @Published private(set) var inspectedPlanEvent: CalendarEventSheet?
 
@@ -481,7 +489,6 @@ struct ReviewToolbarItem: ToolbarContent {
         if wideShell, !fieldInDetail {
             ToolbarItem(placement: .topBarTrailing) { ShellToolbarField() }
                 .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) { ShellAIButton() }
         }
         ToolbarItem(placement: .topBarLeading) {
             if !bottomBarShell, !wideShell, !ReviewSubject.shown(with: modules.effectiveChoice).isEmpty {

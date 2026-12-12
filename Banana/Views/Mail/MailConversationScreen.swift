@@ -608,18 +608,26 @@ struct MailMessageCard: View {
                         }
                     }
                     #else
-                    Button { session?.askForDetails(toggles: false) } label: {
-                        senderLabel
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(session == nil)
-                    .accessibilityHint("Shows the details")
-                    .accessibilityIdentifier("mail.sender." + message.id.message)
-                    .contextMenu {
+                    Menu {
+                        Button("Message details") { session?.askForDetails(toggles: false) }
                         if MailAddressRules.isValid(message.senderAddress) {
                             Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
                         }
+                    } label: {
+                        senderLabel
+                            .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
+                            .contentShape(Rectangle())
+                    } primaryAction: {
+                        session?.askForDetails(toggles: false)
                     }
+                    .menuStyle(.borderlessButton)
+                    .menuIndicator(.hidden)
+                    .tint(.primary)
+                    .zIndex(1)
+                    .disabled(session == nil)
+                    .accessibilityLabel(message.sender)
+                    .accessibilityHint("Shows the details")
+                    .accessibilityIdentifier("mail.sender." + message.id.message)
                     #endif
                     Spacer(minLength: DS.Space.s)
                     Text(message.date)
@@ -627,6 +635,7 @@ struct MailMessageCard: View {
                         .lineLimit(1)
                         .textSelection(.enabled)
                 }
+                .zIndex(1)
                 #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
                 ScrollView(.horizontal) {
                     LazyHStack(spacing: 4) {
