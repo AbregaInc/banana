@@ -53,11 +53,19 @@ final class MailPaneModel: ObservableObject {
 
     private func cursorMoved() {
         guard isActive else { return }
-        cancelRest?()
-        cancelRest = timers.schedule(Self.rest) { [weak self] in
-            self?.cancelRest = nil
-            self?.showCursor()
+        if model?.cursorChangeDefersPane == true,
+           let displayed = reader?.id ?? whatsAppID,
+           model?.rows.contains(where: { $0.id == displayed }) == true {
+            cancelRest?()
+            cancelRest = timers.schedule(Self.rest) { [weak self] in
+                self?.cancelRest = nil
+                self?.showCursor()
+            }
+            return
         }
+        cancelRest?()
+        cancelRest = nil
+        showCursor()
     }
 
     private func showCursor() {

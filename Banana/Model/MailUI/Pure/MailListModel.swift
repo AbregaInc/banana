@@ -202,6 +202,7 @@ final class MailListModel {
     private(set) var limit = MailTuning.listStep
     let cap: Int
     private(set) var windowBefore: MailOrderKey?
+    private(set) var cursorChangeDefersPane = false
     var windowScope: MailScope {
         var window = scope
         window.before = windowBefore
@@ -369,6 +370,11 @@ final class MailListModel {
         case .move, .step, .jumpToOldest, .jumpToNewest, .place, .extendSelection: cursorMovedLast = true
         default: break
         }
+        switch input {
+        case .move, .extendSelection: cursorChangeDefersPane = true
+        default: cursorChangeDefersPane = false
+        }
+        defer { cursorChangeDefersPane = false }
 
         switch input {
         case .snapshot(let snapshot, let answersEntry, let answersRequest):

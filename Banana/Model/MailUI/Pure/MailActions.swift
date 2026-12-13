@@ -1,11 +1,15 @@
 #if !BANANA_PUBLIC
 import Foundation
 
-struct MailArchiveCommand {
+struct MailArchiveCommand: Equatable {
     let archived: Bool
 
     init(_ row: MailRow?) {
         archived = row?.id.isWhatsApp == true && row?.inInbox == false
+    }
+
+    init(archived: Bool) {
+        self.archived = archived
     }
 
     var action: MailAction { archived ? .notDone : .done }

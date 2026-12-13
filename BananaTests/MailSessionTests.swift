@@ -1193,5 +1193,149 @@ final class MailSessionTests: XCTestCase {
         h.session.send(.move(.older))
         XCTAssertFalse(h.model.rows.contains { $0.id == second })
     }
+
+    func testProgrammaticReaderAdvancesBumpPagerEpochWhileSwipeSettlePreservesIt() throws {
+        let h = Harness()
+        let rows = h.model.rows
+        XCTAssertGreaterThanOrEqual(rows.count, 7)
+
+        let initialEpoch = h.session.navigation.pagerEpoch
+        h.session.open(rows[0].id)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[0].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, initialEpoch &+ 1)
+
+        var epoch = h.session.navigation.pagerEpoch
+        for step in 1...4 {
+            h.session.act(.done)
+            XCTAssertEqual(h.session.navigation.reader?.id, h.model.open?.id)
+            XCTAssertEqual(h.session.navigation.reader?.id, rows[step].id)
+            XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+            epoch = h.session.navigation.pagerEpoch
+        }
+
+        XCTAssertTrue(h.session.settle(on: rows[5].id))
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[5].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch)
+
+        h.session.step(.older)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[6].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+        epoch = h.session.navigation.pagerEpoch
+
+        h.session.step(.newer)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[5].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+        epoch = h.session.navigation.pagerEpoch
+
+        h.session.undoTop()
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[3].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+    }
+
+    func testRapidDoneInPaneAdvancesVisibleReaderImmediatelyWithoutWaitingForRest() {
+        let h = Harness()
+        let rows = h.model.rows
+        XCTAssertGreaterThanOrEqual(rows.count, 8)
+        h.session.setPaneVisible(true)
+        XCTAssertEqual(h.session.pane.reader?.id, rows[0].id)
+
+        for step in 1...3 {
+            XCTAssertTrue(h.press("e"))
+            XCTAssertEqual(h.session.pane.reader?.id, rows[step].id)
+            XCTAssertEqual(h.cursor, rows[step].id.thread)
+            XCTAssertFalse(h.timers.contains { $0.delay == MailPaneModel.rest && !$0.cancelled })
+        }
+
+        XCTAssertTrue(h.press("j"))
+        XCTAssertEqual(h.cursor, rows[4].id.thread)
+        XCTAssertEqual(h.session.pane.reader?.id, rows[3].id)
+        XCTAssertTrue(h.timers.contains { $0.delay == MailPaneModel.rest && !$0.cancelled })
+
+        XCTAssertTrue(h.press("e"))
+        XCTAssertEqual(h.cursor, rows[5].id.thread)
+        XCTAssertEqual(h.session.pane.reader?.id, rows[5].id)
+        XCTAssertFalse(h.timers.contains { $0.delay == MailPaneModel.rest && !$0.cancelled })
+
+        h.session.select(rows[6].id)
+        XCTAssertEqual(h.session.pane.reader?.id, rows[6].id)
+
+        XCTAssertTrue(h.press("j"))
+        XCTAssertEqual(h.session.pane.reader?.id, rows[6].id)
+        XCTAssertTrue(h.timers.contains { $0.delay == MailPaneModel.rest && !$0.cancelled })
+
+        h.session.undoTop()
+        XCTAssertEqual(h.cursor, rows[4].id.thread)
+        XCTAssertEqual(h.session.pane.reader?.id, rows[4].id)
+        XCTAssertFalse(h.timers.contains { $0.delay == MailPaneModel.rest && !$0.cancelled })
+
+        while h.session.pane.reader != nil {
+            XCTAssertTrue(h.press("e"))
+            XCTAssertEqual(h.session.pane.reader?.id, h.model.cursor)
+        }
+        XCTAssertTrue(h.model.rows.isEmpty)
+        XCTAssertNil(h.session.pane.reader)
+    }
+
+    func testCommandStateTracksDraftAndScopeAndSuppressesIdenticalMoves() async throws {
+        let h = Harness()
+        var publications = 0
+        let watch = h.session.commands.$snapshot.dropFirst().sink { _ in publications += 1 }
+        defer { watch.cancel() }
+
+        h.session.setPaneVisible(true)
+        XCTAssertEqual(publications, 1)
+        XCTAssertTrue(h.session.commands.snapshot.paneHasReader)
+        XCTAssertNil(h.session.commands.snapshot.draft)
+
+        for _ in 0..<5 {
+            XCTAssertTrue(h.press("j"))
+            h.fire(after: MailPaneModel.rest)
+        }
+        XCTAssertEqual(publications, 1)
+
+        let draftRow = try XCTUnwrap(h.session.pane.reader?.id)
+        h.session.reply(.reply)
+        let composer = try XCTUnwrap(h.session.composer)
+        await composer.waitForDraft()
+        let draft = try XCTUnwrap(composer.draftID)
+        composer.body = "Saved in pane"
+        h.session.closeComposer()
+        for _ in 0..<10 where h.session.commands.snapshot.draft != draft { await Task.yield() }
+        XCTAssertEqual(h.session.commands.snapshot.draft, draft)
+
+        XCTAssertTrue(h.press("j"))
+        h.fire(after: MailPaneModel.rest)
+        XCTAssertNotEqual(h.session.pane.reader?.id, draftRow)
+        XCTAssertNil(h.session.commands.snapshot.draft)
+
+        h.session.select(draftRow)
+        XCTAssertEqual(h.session.commands.snapshot.draft, draft)
+
+        h.session.show(.spam)
+        XCTAssertEqual(h.session.commands.snapshot.scope.place, .mailbox(.spam))
+        h.session.show(.trash)
+        XCTAssertEqual(h.session.commands.snapshot.scope.place, .mailbox(.trash))
+        h.session.show(.inbox)
+        XCTAssertEqual(h.session.commands.snapshot.scope, MailSession.inbox)
+    }
+
+    func testReanchorPagerBumpsEpochOnlyWhenOpen() {
+        let h = Harness()
+        let baseline = h.session.navigation.pagerEpoch
+        h.session.reanchorPager()
+        XCTAssertEqual(h.session.navigation.pagerEpoch, baseline)
+
+        h.session.open(h.model.rows[0].id)
+        let openEpoch = h.session.navigation.pagerEpoch
+        XCTAssertEqual(openEpoch, baseline &+ 1)
+
+        h.session.reanchorPager()
+        XCTAssertEqual(h.session.navigation.pagerEpoch, openEpoch &+ 1)
+
+        let closedEpoch = h.session.navigation.pagerEpoch
+        h.session.close()
+        h.session.reanchorPager()
+        XCTAssertEqual(h.session.navigation.pagerEpoch, closedEpoch)
+    }
 }
 #endif

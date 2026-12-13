@@ -22,6 +22,8 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
     var archivedCalls: [(Bool, String)] = []
     var readCalls: [(Bool, String)] = []
     var searchCalls: [(String, Int)] = []
+    var onSetArchived: (@MainActor (Bool, String) async throws -> Void)?
+    var onSetRead: (@MainActor (Bool, String) async throws -> Void)?
 
     private let subject = PassthroughSubject<Void, Never>()
 
@@ -44,6 +46,7 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
     func setArchived(_ archived: Bool, chatJID: String) async throws {
         archivedCalls.append((archived, chatJID))
         if archived && delayArchive { try await Task.sleep(for: .milliseconds(20)) }
+        if let onSetArchived { try await onSetArchived(archived, chatJID) }
         if failArchive { throw MockFeedError.unavailable }
         if let index = chatSummaries.firstIndex(where: { $0.jid == chatJID }) {
             let existing = chatSummaries[index]
@@ -56,6 +59,7 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
 
     func setRead(_ isRead: Bool, chatJID: String) async throws {
         readCalls.append((isRead, chatJID))
+        if let onSetRead { try await onSetRead(isRead, chatJID) }
         if failRead { throw MockFeedError.unavailable }
         if let index = chatSummaries.firstIndex(where: { $0.jid == chatJID }) {
             let existing = chatSummaries[index]
@@ -1093,6 +1097,424 @@ final class MessagesCompositeSourceTests: XCTestCase {
                 shouldAdoptStatus: false
             )
         )
+    }
+
+    func testRapidEmailArchivesNeverResurrectArchivedRowsFromStaleSnapshots() throws {
+        let email = DelayedEmailArchiveSource()
+        let oldChat = MessagesChatSummary(
+            jid: "99@g.us",
+            title: "Notes",
+            preview: "Review",
+            lastDate: MailFixtureConversations.now.addingTimeInterval(-86_400 * 30),
+            isUnread: true,
+            isArchived: false,
+            isGroup: true,
+            isDraft: false
+        )
+        let feed = MockWhatsAppFeed(chats: [oldChat])
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1)
+        let session = MailSession(source: source, now: MailFixtureConversations.now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let ids = session.model.rows.prefix(4).map(\.id)
+        XCTAssertEqual(ids.count, 4)
+        XCTAssertFalse(ids[0].isWhatsApp)
+        XCTAssertFalse(ids[1].isWhatsApp)
+        XCTAssertFalse(ids[2].isWhatsApp)
+        let rowA = ids[0], rowB = ids[1], rowC = ids[2]
+
+        session.open(rowA)
+        XCTAssertEqual(session.navigation.reader?.id, rowA)
+
+        session.act(.done)
+        XCTAssertEqual(session.navigation.reader?.id, rowB)
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+
+        session.act(.done)
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB })
+        XCTAssertEqual(email.appliedSequences, [1, 2])
+
+        email.emitApplied(sequence: 1)
+        email.emitApplied(sequence: 2)
+
+        feed.publishChange()
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA }, "WhatsApp republish must not resurrect rowA from seq-0 email snapshot")
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB }, "WhatsApp republish must not resurrect rowB from seq-0 email snapshot")
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+
+        email.deliverSnapshot(appliedThrough: 1, archived: [rowA])
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB }, "Stale seq-1 email snapshot must not resurrect rowB before seq-2 settles")
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+
+        email.deliverSnapshot(appliedThrough: 2, archived: [rowA, rowB])
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB })
+        XCTAssertEqual(session.model.rows.first(where: { !$0.id.isWhatsApp })?.id, rowC)
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+    }
+
+    func testCommandStateUpdatesWhenSwitchingBetweenWhatsAppAndEmailInPane() async throws {
+        let now = MailFixtureConversations.now
+        let wa1Chat = MessagesChatSummary(
+            jid: "11@g.us", title: "WA One", preview: "First",
+            lastDate: now.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: true, isDraft: false
+        )
+        let wa2Chat = MessagesChatSummary(
+            jid: "12@g.us", title: "WA Two", preview: "Second",
+            lastDate: now.addingTimeInterval(500), isUnread: false, isArchived: false, isGroup: true, isDraft: false
+        )
+        let archivedSearchChat = MessagesChatSummary(
+            jid: "13@g.us", title: "WA Archived", preview: "Findme",
+            lastDate: now.addingTimeInterval(-100), isUnread: false, isArchived: true, isGroup: true, isDraft: false
+        )
+        let feed = MockWhatsAppFeed(chats: [wa1Chat, wa2Chat])
+        feed.searchResults = [archivedSearchChat]
+        let email = MailFixtureSource()
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, now: { now })
+        let session = MailSession(
+            source: source, now: now, deviceName: "Mac",
+            timers: MailTimers { _, _ in {} },
+            supportsAction: { $0.isIntegratedGmailAction },
+            allowsTarget: { [weak feed] target in target.containsWhatsApp ? (feed?.isLinked == true) : true },
+            present: { _, _ in }
+        )
+        session.enter()
+        defer { session.leave() }
+
+        let wa1 = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "11@g.us")
+        let wa2 = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "12@g.us")
+        let emailID = MailConversationID(account: MailFixtureConversations.account, thread: "q3")
+        session.setPaneVisible(true)
+        XCTAssertEqual(session.commands.snapshot.paneWhatsAppID, wa1)
+        XCTAssertTrue(session.commands.snapshot.targetIsWhatsApp)
+        XCTAssertFalse(session.commands.snapshot.canToggleStar)
+        XCTAssertFalse(session.commands.snapshot.paneArchiveArchived)
+        XCTAssertTrue(session.commands.snapshot.canPaneArchive)
+
+        session.select(wa2)
+        XCTAssertEqual(session.commands.snapshot.paneWhatsAppID, wa2)
+        XCTAssertTrue(session.commands.snapshot.targetIsWhatsApp)
+        XCTAssertTrue(session.commands.snapshot.canPaneArchive)
+
+        session.select(emailID)
+        XCTAssertNil(session.commands.snapshot.paneWhatsAppID)
+        XCTAssertTrue(session.commands.snapshot.paneHasReader)
+        XCTAssertFalse(session.commands.snapshot.targetIsWhatsApp)
+        XCTAssertTrue(session.commands.snapshot.canToggleStar)
+        XCTAssertTrue(session.commands.snapshot.canArchive)
+
+        session.select(wa1)
+        XCTAssertEqual(session.commands.snapshot.paneWhatsAppID, wa1)
+        XCTAssertFalse(session.commands.snapshot.canToggleStar)
+        XCTAssertTrue(session.commands.snapshot.canPaneArchive)
+
+        let waArchived = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "13@g.us")
+        let searchLoaded = expectation(description: "Archived WhatsApp search row arrives")
+        session.switchTo(MailScope(place: .search("WA Archived")))
+        var searchFulfilled = false
+        let searchObs = session.feed.$shown.sink { shown in
+            if !searchFulfilled, shown.rows.contains(where: { $0.id == waArchived }) {
+                searchFulfilled = true
+                searchLoaded.fulfill()
+            }
+        }
+        await fulfillment(of: [searchLoaded], timeout: 2)
+        searchObs.cancel()
+        session.select(waArchived)
+        XCTAssertEqual(session.commands.snapshot.paneWhatsAppID, waArchived)
+        XCTAssertTrue(session.commands.snapshot.paneArchiveArchived)
+        XCTAssertTrue(session.commands.snapshot.archiveArchived)
+        XCTAssertTrue(session.commands.snapshot.canPaneArchive)
+    }
+
+    func testWhatsAppArchiveThenUndoSurvivesStalePreArchivePoll() async throws {
+        let now = MailFixtureConversations.now
+        let feed = MockWhatsAppFeed(chats: [MessagesChatSummary(
+            jid: "1@g.us", title: "Notes", preview: "Review",
+            lastDate: now.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: true, isDraft: false
+        )])
+        var archiveStarted = false
+        var archiveContinuation: CheckedContinuation<Void, Error>?
+        var undoStarted = false
+        var undoContinuation: CheckedContinuation<Void, Error>?
+        let archiveEntered = expectation(description: "Archive entered")
+        let undoEntered = expectation(description: "Undo entered")
+        feed.onSetArchived = { archived, _ in
+            if archived {
+                archiveStarted = true
+                archiveEntered.fulfill()
+                try await withCheckedThrowingContinuation { archiveContinuation = $0 }
+            } else {
+                undoStarted = true
+                undoEntered.fulfill()
+                try await withCheckedThrowingContinuation { undoContinuation = $0 }
+            }
+        }
+
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed, now: { now })
+        let session = MailSession(source: source, now: now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let waID = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID })
+
+        let archived = expectation(description: "Archive settled")
+        let unarchived = expectation(description: "Undo settled")
+        var settledCount = 0
+        let events = source.observeEvents { event in
+            if case .applied = event {
+                settledCount += 1
+                if settledCount == 1 { archived.fulfill() }
+                if settledCount == 2 { unarchived.fulfill() }
+            }
+        }
+        defer { events.cancel() }
+
+        session.act(.done)
+        XCTAssertFalse(session.model.rows.contains { $0.id == waID })
+
+        session.undoTop()
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID })
+
+        feed.publishChange()
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID }, "Pre-archive poll must not clear pending unarchive override")
+
+        await fulfillment(of: [archiveEntered], timeout: 2)
+        XCTAssertTrue(archiveStarted)
+        archiveContinuation?.resume()
+        archiveContinuation = nil
+        await fulfillment(of: [archived], timeout: 2)
+
+        XCTAssertEqual(feed.chatSummaries.first?.isArchived, true)
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID }, "Archive completion while undo is in flight must not vanish the restored chat")
+
+        feed.publishChange()
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID })
+
+        await fulfillment(of: [undoEntered], timeout: 2)
+        XCTAssertTrue(undoStarted)
+        undoContinuation?.resume()
+        undoContinuation = nil
+        await fulfillment(of: [unarchived], timeout: 2)
+
+        XCTAssertEqual(feed.chatSummaries.first?.isArchived, false)
+        XCTAssertTrue(session.model.rows.contains { $0.id == waID })
+    }
+
+    func testWhatsAppRapidReadToggleSurvivesStalePoll() async throws {
+        let now = MailFixtureConversations.now
+        let feed = MockWhatsAppFeed(chats: [MessagesChatSummary(
+            jid: "1@g.us", title: "Notes", preview: "Review",
+            lastDate: now.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: true, isDraft: false
+        )])
+        var readContinuation: CheckedContinuation<Void, Error>?
+        var unreadContinuation: CheckedContinuation<Void, Error>?
+        let readEntered = expectation(description: "Read entered")
+        let unreadEntered = expectation(description: "Unread entered")
+        feed.onSetRead = { isRead, _ in
+            if isRead {
+                readEntered.fulfill()
+                try await withCheckedThrowingContinuation { readContinuation = $0 }
+            } else {
+                unreadEntered.fulfill()
+                try await withCheckedThrowingContinuation { unreadContinuation = $0 }
+            }
+        }
+
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed, now: { now })
+        let session = MailSession(source: source, now: now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let waID = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, true)
+
+        let firstSettled = expectation(description: "First read settled")
+        let secondSettled = expectation(description: "Second read settled")
+        var settledCount = 0
+        let events = source.observeEvents { event in
+            if case .applied = event {
+                settledCount += 1
+                if settledCount == 1 { firstSettled.fulfill() }
+                if settledCount == 2 { secondSettled.fulfill() }
+            }
+        }
+        defer { events.cancel() }
+
+        let firstReceipt = source.apply(.read(true), to: .conversations([waID]))
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, false)
+
+        _ = source.apply(.read(false), to: .conversations([waID]))
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, true)
+        XCTAssertGreaterThan(firstReceipt.sequence, 0)
+
+        feed.publishChange()
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, true)
+
+        await fulfillment(of: [readEntered], timeout: 2)
+        readContinuation?.resume()
+        readContinuation = nil
+        await fulfillment(of: [firstSettled], timeout: 2)
+
+        XCTAssertEqual(feed.chatSummaries.first?.isUnread, false)
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, true)
+
+        await fulfillment(of: [unreadEntered], timeout: 2)
+        unreadContinuation?.resume()
+        unreadContinuation = nil
+        await fulfillment(of: [secondSettled], timeout: 2)
+
+        XCTAssertEqual(feed.chatSummaries.first?.isUnread, true)
+        XCTAssertEqual(session.model.rows.first(where: { $0.id == waID })?.isUnread, true)
+    }
+
+    func testWhatsAppPartialPollAndStaleFailureDoNotClobberActiveOverrides() async throws {
+        let now = MailFixtureConversations.now
+        let c1 = MessagesChatSummary(
+            jid: "1@g.us", title: "One", preview: "First",
+            lastDate: now.addingTimeInterval(600), isUnread: true, isArchived: false, isGroup: true, isDraft: false
+        )
+        let c2 = MessagesChatSummary(
+            jid: "2@g.us", title: "Two", preview: "Second",
+            lastDate: now.addingTimeInterval(500), isUnread: true, isArchived: false, isGroup: true, isDraft: false
+        )
+        let feed = MockWhatsAppFeed(chats: [c1, c2])
+        var continuations: [(Bool, String, CheckedContinuation<Void, Error>)] = []
+        feed.onSetArchived = { archived, jid in
+            try await withCheckedThrowingContinuation { continuations.append((archived, jid, $0)) }
+        }
+
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed, now: { now })
+        let session = MailSession(source: source, now: now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let wa1 = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+        let wa2 = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "2@g.us")
+
+        _ = source.apply(.done, to: .conversations([wa1]))
+        XCTAssertFalse(session.model.rows.contains { $0.id == wa1 })
+
+        feed.chatSummaries = [c2]
+        feed.chatSummaries = [c1, c2]
+        XCTAssertFalse(session.model.rows.contains { $0.id == wa1 }, "Partial poll omitting chat 1 must not clear its unsettled archive override")
+
+        let receipt2 = source.apply(.done, to: .conversations([wa2]))
+        _ = source.undo(receipt2)
+
+        for _ in 0..<20 where continuations.isEmpty { await Task.yield() }
+        continuations.removeFirst().2.resume()
+        for _ in 0..<20 where continuations.isEmpty { await Task.yield() }
+        let failed = expectation(description: "Archive failed")
+        let recovered = expectation(description: "Unarchive succeeded")
+        let events = source.observeEvents { event in
+            switch event {
+            case .notSaved: failed.fulfill()
+            case .applied: recovered.fulfill()
+            default: break
+            }
+        }
+        defer { events.cancel() }
+
+        continuations.removeFirst().2.resume(throwing: MockFeedError.unavailable)
+        await fulfillment(of: [failed], timeout: 2)
+        XCTAssertTrue(session.model.rows.contains { $0.id == wa2 }, "Older failing mutation must not clear newer override for the same chat")
+
+        for _ in 0..<20 where continuations.isEmpty { await Task.yield() }
+        continuations.removeFirst().2.resume()
+        await fulfillment(of: [recovered], timeout: 2)
+        XCTAssertTrue(session.model.rows.contains { $0.id == wa2 })
+    }
+}
+
+@MainActor
+private final class DelayedEmailArchiveSource: MailSource {
+    private let backing = MailFixtureSource(samples: Array(MailFixtureConversations.threads().prefix(5)), defaults: nil)
+    private let baseSnapshot: MailListSnapshot
+    private var listObservers: [UUID: (scope: MailScope, callback: @MainActor (MailListSnapshot) -> Void)] = [:]
+    private var eventObservers: [UUID: @MainActor (MailEvent) -> Void] = [:]
+    private var nextSequence: UInt64 = 0
+    private(set) var appliedSequences: [UInt64] = []
+
+    init() {
+        var initial = backing.cachedFirstPage(MailSession.inbox)!
+        initial.appliedThrough = 0
+        self.baseSnapshot = initial
+    }
+
+    var accounts: [MailAccount] { backing.accounts }
+    var canCompose: Bool { backing.canCompose }
+    var supportsScheduledSend: Bool { false }
+    var supportsAccountSwitching: Bool { false }
+    var supportsSenderBlocking: Bool { false }
+    var status: MailStatus { backing.status }
+    var badges: MailBadges { backing.badges }
+    func activate() {}
+    func setVisible(_ visible: Bool) {}
+    func onScreen(_ ids: [MailConversationID]) {}
+    func wants(_ ids: [MailConversationID]) {}
+    func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
+        scope == MailSession.inbox ? baseSnapshot : nil
+    }
+    func observeAccounts(_ onChange: @escaping @MainActor ([MailAccount]) -> Void) -> MailObservation {
+        backing.observeAccounts(onChange)
+    }
+    func observePlaces(_ onChange: @escaping @MainActor (MailPlaces) -> Void) -> MailObservation {
+        backing.observePlaces(onChange)
+    }
+    func observeList(_ scope: MailScope, limit: Int,
+                     _ onChange: @escaping @MainActor (MailListSnapshot) -> Void) -> MailObservation {
+        let token = UUID()
+        listObservers[token] = (scope, onChange)
+        if scope == MailSession.inbox { onChange(baseSnapshot) }
+        return MailObservation { [weak self] in
+            Task { @MainActor [weak self] in self?.listObservers[token] = nil }
+        }
+    }
+    func observeConversation(_ id: MailConversationID,
+                             _ onChange: @escaping @MainActor (MailConversation?) -> Void) -> MailObservation {
+        backing.observeConversation(id, onChange)
+    }
+    func conversation(_ id: MailConversationID) async -> MailConversation? { await backing.conversation(id) }
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? { await backing.cachedConversation(id) }
+    func body(_ id: MailMessageID) async -> MailBody { await backing.body(id) }
+    func observeEvents(_ onEvent: @escaping @MainActor (MailEvent) -> Void) -> MailObservation {
+        let token = UUID()
+        eventObservers[token] = onEvent
+        return MailObservation { [weak self] in
+            Task { @MainActor [weak self] in self?.eventObservers[token] = nil }
+        }
+    }
+    @discardableResult
+    func apply(_ change: MailChange, to target: MailTarget) -> MailReceipt {
+        nextSequence += 1
+        appliedSequences.append(nextSequence)
+        return MailReceipt(sequence: nextSequence, count: 1)
+    }
+    func emitApplied(sequence: UInt64) {
+        let event = MailEvent.applied(MailReceipt(sequence: sequence, count: 1), count: 1)
+        for observer in Array(eventObservers.values) { observer(event) }
+    }
+    func deliverSnapshot(appliedThrough: UInt64, archived: Set<MailConversationID>) {
+        var snapshot = baseSnapshot
+        snapshot.rows = baseSnapshot.rows.filter { !archived.contains($0.id) }
+        snapshot.total = MailCount(value: snapshot.rows.count, isAtLeast: false)
+        snapshot.appliedThrough = appliedThrough
+        for entry in Array(listObservers.values) where entry.scope == MailSession.inbox {
+            entry.callback(snapshot)
+        }
     }
 }
 #endif

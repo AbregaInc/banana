@@ -16,12 +16,12 @@ struct MailReadingPane: View {
         VStack(spacing: 0) {
             if !bottomBarShell {
                 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                let hasWhatsApp = featureAccess.whatsAppAvailable && pane.whatsAppID != nil
+                let whatsAppAvailable = featureAccess.whatsAppAvailable
                 #else
-                let hasWhatsApp = false
+                let whatsAppAvailable = false
                 #endif
-                MailPaneHeader(session: session, arrangement: arrangement,
-                               hasConversation: pane.reader != nil || hasWhatsApp)
+                MailPaneHeader(session: session, commands: session.commands,
+                               arrangement: arrangement, whatsAppAvailable: whatsAppAvailable)
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
             if let composer = navigation.composer {
@@ -115,30 +115,38 @@ private struct MailReadingPaneReaderContent: View {
 
 private struct MailPaneHeader: View {
     let session: MailSession
+    @ObservedObject var commands: MailCommandState
     let arrangement: MailArrangement
-    let hasConversation: Bool
+    let whatsAppAvailable: Bool
     @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
 
+    private var hasConversation: Bool {
+        let state = commands.snapshot
+        return state.paneHasReader || (whatsAppAvailable && state.paneWhatsAppID != nil)
+    }
+
     var body: some View {
+        let state = commands.snapshot
+        let hasWhatsApp = whatsAppAvailable && state.paneWhatsAppID != nil
         HStack(spacing: DS.Space.hair) {
             Spacer(minLength: 0)
-            if let id = session.pane.whatsAppID {
+            if hasWhatsApp, let id = state.paneWhatsAppID {
                 button("arrowshape.turn.up.left", "Reply (R)", "mail.whatsapp.reply") { session.reply(.reply) }
-                let archive = MailArchiveCommand(session.model.rows.first { $0.id == id })
+                let archive = MailArchiveCommand(archived: state.paneArchiveArchived)
                 button(archive.icon, archive.archived ? "Unarchive (⇧E)" : "Archive (E)", MailID.done) {
                     session.act(archive.action, on: id)
                 }
-                .disabled(!session.canPerform(archive.action, on: id))
+                .disabled(!state.canPaneArchive)
             } else {
                 MailReplyMenu(session: session)
                     .disabled(!hasConversation)
                 button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
-                    .disabled(!session.canPerform(.done))
+                    .disabled(!state.canArchive)
                 button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
-                    .disabled(!session.canPerform(.toggleStar))
+                    .disabled(!state.canToggleStar)
             }
             button("envelope.badge", "Mark unread (U)", MailID.unread) { session.act(.toggleRead) }
-                .disabled(!session.canPerform(.toggleRead))
+                .disabled(!state.canToggleRead)
             button("arrow.up.left.and.arrow.down.right", "Open full width (Return)", MailID.expand) {
                 if let id = session.model.cursor { session.open(id) }
             }
@@ -176,14 +184,15 @@ private struct MailPaneHeader: View {
 
 struct MailPaneMoreMenu: View {
     let session: MailSession
-    @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var commands: MailCommandState
 
     init(session: MailSession) {
         self.session = session
-        _navigation = ObservedObject(wrappedValue: session.navigation)
+        _commands = ObservedObject(wrappedValue: session.commands)
     }
 
     var body: some View {
+        let state = commands.snapshot
         Menu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
@@ -194,13 +203,13 @@ struct MailPaneMoreMenu: View {
             Section { MailSpamItems(session: session) }
             Section {
                 Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
-                    .disabled(!session.canPerform(.done))
+                    .disabled(!state.canArchive)
                     .accessibilityIdentifier(MailID.done)
                 Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                    .disabled(!session.canPerform(.toggleStar))
+                    .disabled(!state.canToggleStar)
                     .accessibilityIdentifier(MailID.star)
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                    .disabled(!session.canPerform(.toggleRead))
+                    .disabled(!state.canToggleRead)
                     .accessibilityIdentifier(MailID.unread)
                 MailSnoozeMenu(session: session)
             }
@@ -231,22 +240,30 @@ struct MailPaneMoreMenu: View {
 
 struct MailSpamItems: View {
     let session: MailSession
-    private var inSpam: Bool { session.scope.place == .mailbox(.spam) }
-    private var inTrash: Bool { session.scope.place == .mailbox(.trash) }
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    private var inSpam: Bool { commands.snapshot.scope.place == .mailbox(.spam) }
+    private var inTrash: Bool { commands.snapshot.scope.place == .mailbox(.trash) }
     var body: some View {
+        let state = commands.snapshot
         Button {
             session.act(inSpam ? .notSpam : .spam)
         } label: {
             Label(inSpam ? "Not spam" : "Mark as spam", systemImage: inSpam ? "tray" : "exclamationmark.shield")
         }
-        .disabled(!session.canPerform(inSpam ? .notSpam : .spam))
+        .disabled(!state.canSpam)
         .accessibilityIdentifier(inSpam ? "mail.action.notSpam" : "mail.action.spam")
         Button {
             session.act(inTrash ? .restore : .trash)
         } label: {
             Label(inTrash ? "Restore" : "Move to Trash", systemImage: inTrash ? "arrow.uturn.backward" : "trash")
         }
-        .disabled(!session.canPerform(inTrash ? .restore : .trash))
+        .disabled(!state.canTrash)
         .accessibilityIdentifier(inTrash ? "mail.action.restore" : "mail.action.trash")
         MailCurrentSenderBlockItem(session: session)
     }
