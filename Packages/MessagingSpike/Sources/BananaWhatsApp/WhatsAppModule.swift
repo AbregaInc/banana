@@ -1,5 +1,6 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
+import SystemConfiguration
 
 public enum WhatsAppAction {
     case pair
@@ -248,6 +249,15 @@ public struct WhatsAppModule {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        switch action {
+        case .pair, .pairInApp, .sync:
+            var environment = ProcessInfo.processInfo.environment
+            let name = SCDynamicStoreCopyComputerName(nil, nil) as String?
+            environment["WACLI_DEVICE_LABEL"] = WhatsAppDeviceLabel.make(name)
+            process.environment = environment
+        default:
+            break
+        }
         return process
     }
 }

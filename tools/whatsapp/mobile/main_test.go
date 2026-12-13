@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openclaw/wacli/internal/store"
+	wastore "go.mau.fi/whatsmeow/store"
 )
 
 func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
@@ -19,10 +20,15 @@ func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
 }
 
 func TestOfflineArchive(t *testing.T) {
-	if _, err := call(request{Op: "open", Directory: t.TempDir()}); err != nil {
+	previous := wastore.DeviceProps.Os
+	t.Cleanup(func() { wastore.DeviceProps.Os = previous })
+	if _, err := call(request{Op: "open", Directory: t.TempDir(), DeviceLabel: "Banana - iPad"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close(); client = nil })
+	if wastore.DeviceProps.GetOs() != "Banana - iPad" {
+		t.Fatal("missing linked device label")
+	}
 	result, err := call(request{Op: "resume"})
 	if err != nil || result.(status).Linked || running {
 		t.Fatal("unlinked archive started a session", err)

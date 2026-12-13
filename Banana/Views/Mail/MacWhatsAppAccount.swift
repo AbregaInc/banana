@@ -228,8 +228,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
     }
 
-    private func desktopImportEnvironment(id: String) -> [String:String] {
-        var env = ProcessInfo.processInfo.environment
+    private func addDesktopImportEnvironment(id: String, to env: inout [String:String]) {
         env["BANANA_AUTO_HISTORY"] = "1"
         env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path
         var stale = false
@@ -239,7 +238,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if folder.startAccessingSecurityScopedResource() { desktopFolder = folder }
             env["BANANA_DESKTOP_PATH"] = folder.path
         }
-        return env
     }
 
     private var activeConnector: (account: String, module: WhatsAppModule)?
@@ -380,7 +378,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
             let pipe = Pipe()
-            if !pairing { worker.environment = desktopImportEnvironment(id: id) }
+            if !pairing, var environment = worker.environment {
+                addDesktopImportEnvironment(id: id, to: &environment)
+                worker.environment = environment
+            }
             worker.standardError = pipe
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()

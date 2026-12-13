@@ -255,3 +255,16 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(visible == .direct)
     #expect(checks == 1)
 }
+
+@Test func whatsAppLinkedDeviceUsesBananaAndTheSystemName() throws {
+    #expect(WhatsAppDeviceLabel.make("  Studio Mac\n") == "Banana - Studio Mac")
+    #expect(WhatsAppDeviceLabel.make("iPad") == "Banana - iPad")
+    #expect(WhatsAppDeviceLabel.make(" \n") == "Banana")
+    #expect(WhatsAppDeviceLabel.make(nil) == "Banana")
+    let module = WhatsAppModule(executable: executable, store: store)
+    let label = try #require(module.process(for: .pairInApp).environment?["WACLI_DEVICE_LABEL"])
+    #expect(label == "Banana" || label.hasPrefix("Banana - "))
+    for action in [WhatsAppAction.pair, .sync] {
+        #expect(try module.process(for: action).environment?["WACLI_DEVICE_LABEL"] == label)
+    }
+}

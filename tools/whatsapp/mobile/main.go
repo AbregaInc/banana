@@ -8,6 +8,7 @@ import (
 	"github.com/openclaw/wacli/internal/app"
 	"github.com/openclaw/wacli/internal/store"
 	"github.com/openclaw/wacli/internal/wa"
+	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"os"
 	"path/filepath"
@@ -17,10 +18,10 @@ import (
 )
 
 type request struct {
-	Op, Directory, Phone, Chat, Text, Message, Owner string
-	Limit                                            int
-	Unread                                           bool
-	Options                                          []string
+	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner string
+	Limit                                                         int
+	Unread                                                        bool
+	Options                                                       []string
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
@@ -87,6 +88,9 @@ func call(r request) (any, error) {
 		}
 		if r.Op != "open" {
 			return nil, errors.New("WhatsApp is not open")
+		}
+		if r.DeviceLabel != "" {
+			wastore.DeviceProps.Os = new(r.DeviceLabel)
 		}
 		wa.SetHistorySyncLimits(wa.HistorySyncLimits{Full: true})
 		a, err := app.New(app.Options{StoreDir: r.Directory, AllowUnauthed: true, JSON: true})

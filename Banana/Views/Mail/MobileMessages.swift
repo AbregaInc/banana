@@ -10,6 +10,7 @@ private actor MobileWhatsAppTransport {
     struct Request: Encodable {
         let op: String
         var directory = ""
+        var deviceLabel: String?
         var phone = ""
         var owner = ""
         var chat = ""
@@ -302,7 +303,8 @@ private actor MobileWhatsAppTransport {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
-        _ = try await transport.run(.init(op: "open", directory: folder.path))
+        let label = WhatsAppDeviceLabel.make(UIDevice.current.name)
+        _ = try await transport.run(.init(op: "open", directory: folder.path, deviceLabel: label))
         _ = try await transport.run(.init(op: "resume"))
         opened = true
     }
