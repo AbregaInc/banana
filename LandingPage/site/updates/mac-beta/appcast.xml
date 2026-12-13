@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (223)</title>
-      <description>Archive and restore WhatsApp chats, undo changes and reply from the inbox on Mac, iPhone and iPad.</description>
+      <title>Banana Beta 1.0.9 (224)</title>
+      <description>Fix rapid Mail archiving, split-pane sync, action chrome, WhatsApp override races, and iOS inbox lanes.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-223/Banana.dmg" length="398393443" type="application/octet-stream" sparkle:version="223" sparkle:shortVersionString="1.0.9" sparkle:edSignature="iO45G5hUXjB2/DYmcoZzojDL6awIfOAC1fEOeoPFdJcbhaEz3APQh2l+BKCVVczQ/o3b8oh30EyDnM5RUdvFBA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-224/Banana.dmg" length="398428441" type="application/octet-stream" sparkle:version="224" sparkle:shortVersionString="1.0.9" sparkle:edSignature="7tnpb1KqBtlKGLlCkXniDWNLPAhwomMwJtkcJjLQ2FBnIaq5UCfcsKeeQp63cr3ragLdNZAxPDkqnZm2rUI1BQ==" />
     </item>
   </channel>
 </rss>
