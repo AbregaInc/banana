@@ -67,9 +67,25 @@ func clearStoreFiles(dir string) {
 	if dir == "" {
 		return
 	}
-	for _, name := range []string{"linked", "session.db", "session.db-wal", "session.db-shm", "wacli.db", "wacli.db-wal", "wacli.db-shm"} {
+	for _, name := range []string{"linked", "linked.tmp", "session.db", "session.db-wal", "session.db-shm", "wacli.db", "wacli.db-wal", "wacli.db-shm"} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
+}
+
+func writeLinkedMarker(dir, owner string) error {
+	owner = strings.TrimSpace(owner)
+	if dir == "" || owner == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "linked")
+	if existing, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(existing)) == owner {
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(owner), 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func call(r request) (any, error) {
@@ -108,7 +124,10 @@ func call(r request) (any, error) {
 	case "open", "status":
 		state.Online = a.WA().IsConnected() && a.WA().IsAuthed()
 		state.Linked = a.WA().IsAuthed()
-		state.Owner = a.WA().LinkedJID()
+		state.Owner = strings.TrimSpace(a.WA().LinkedJID())
+		if state.Linked && state.Owner != "" {
+			_ = writeLinkedMarker(a.StoreDir(), state.Owner)
+		}
 		if state.Owner == "" {
 			if saved, err := os.ReadFile(filepath.Join(a.StoreDir(), "linked")); err == nil {
 				state.Owner = strings.TrimSpace(string(saved))
@@ -169,6 +188,9 @@ func call(r request) (any, error) {
 			}
 		}
 		if r.Op == "link" && a.WA().IsAuthed() {
+			if owner := strings.TrimSpace(a.WA().LinkedJID()); owner != "" {
+				_ = writeLinkedMarker(a.StoreDir(), owner)
+			}
 			return nil, errors.New("Account already linked")
 		}
 		state = status{Phase: "connecting"}
@@ -185,7 +207,7 @@ func call(r request) (any, error) {
 			defer close(done)
 			defer cancel()
 			_, err := a.Sync(ctx, app.SyncOptions{Mode: app.SyncModeFollow, PresenceMode: app.SyncPresenceModeQuiet, AutoHistory: true, AllowQR: r.Op == "link", PairPhoneNumber: r.Phone, OnQRCode: func(code string) { set("qr", code) }, OnPairCode: func(code string) { set("code", code) }, AfterConnect: func(context.Context) error {
-				return os.WriteFile(filepath.Join(a.StoreDir(), "linked"), []byte(a.WA().LinkedJID()), 0600)
+				return writeLinkedMarker(a.StoreDir(), a.WA().LinkedJID())
 			}, RefreshContacts: true, RefreshGroups: true})
 			lock.Lock()
 			defer lock.Unlock()

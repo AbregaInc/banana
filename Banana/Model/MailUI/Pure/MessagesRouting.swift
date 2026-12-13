@@ -113,4 +113,34 @@ public enum MessagesAccountScope: Equatable {
         }
     }
 }
+
+struct WhatsAppDirectLinkTransition: Equatable {
+    let keepDirectLinking: Bool
+    let endBackgroundTask: Bool
+    let shouldResume: Bool
+    let shouldAdoptStatus: Bool
+
+    static func evaluate(
+        linked: Bool,
+        online: Bool,
+        phase: String,
+        hasSavedSession: Bool,
+        wasDirectLinking: Bool,
+        allowResume: Bool
+    ) -> Self {
+        let completed = hasSavedSession && linked
+        let failedUnlinked = !linked && phase == "failed"
+        let keepDirectLinking = wasDirectLinking && !completed && !failedUnlinked
+        let endBackgroundTask = completed || failedUnlinked
+        let inProgress = phase == "connecting" || phase == "qr" || phase == "code"
+        let shouldResume = allowResume && linked && !online && !inProgress
+        let shouldAdoptStatus = hasSavedSession || keepDirectLinking || linked
+        return Self(
+            keepDirectLinking: keepDirectLinking,
+            endBackgroundTask: endBackgroundTask,
+            shouldResume: shouldResume,
+            shouldAdoptStatus: shouldAdoptStatus
+        )
+    }
+}
 #endif

@@ -9,12 +9,9 @@ struct MailListColumn: View {
     @Environment(\.wideShell) private var wideShell
     #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @ObservedObject private var inboxController = MessagesInboxController.shared
-    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
 
     private var showsInboxLaneControls: Bool {
-        let _ = (featureAccess.whatsAppAvailable, macWhatsApp.accountID, macWhatsApp.chats.count,
-                 inboxController.lane, inboxController.accountScope, inboxController.inboxFilter)
+        let _ = featureAccess.whatsAppAvailable
         return MessagesInboxLanePicker.shows(for: scope)
     }
     #endif
@@ -77,7 +74,7 @@ private struct MailListHeader: View {
 
     private var showsPhoneLanes: Bool {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = featureAccess.whatsAppAvailable
         return bottomBarShell && !wideShell && MessagesInboxLanePicker.shows(for: scope)
         #else
         return false

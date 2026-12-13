@@ -245,19 +245,45 @@ final class MessagingSyncCrypto: Sendable {
     private let store: SyncKeyStore
 
     private init() {
+        #if os(iOS)
+        store = SyncKeyStore(
+            service: Self.service,
+            accountPrefix: Self.accountPrefix,
+            allowsGeneration: false,
+            preferredKeyStorageKey: "messaging.sync.preferredKeyID"
+        )
+        #else
         store = SyncKeyStore(service: Self.service, accountPrefix: Self.accountPrefix)
+        #endif
     }
 
     convenience init(key: SymmetricKey) { self.init(keys: [key]) }
     init(keys: [SymmetricKey]) { store = SyncKeyStore(keys: keys) }
 
+    init(
+        read: @escaping () -> SyncKeyStore.Read,
+        insert: @escaping (String, Data) -> OSStatus,
+        allowsGeneration: Bool,
+        preferredKeyStorageKey: String? = nil,
+        defaults: UserDefaults? = nil
+    ) {
+        store = SyncKeyStore(
+            read: read,
+            insert: insert,
+            allowsGeneration: allowsGeneration,
+            preferredKeyStorageKey: preferredKeyStorageKey,
+            defaults: defaults
+        )
+    }
+
     func registerTestKey(_ key: SymmetricKey) { store.registerTestKey(key) }
+    func hasExistingKey() -> Bool { store.existingPrimaryKey() != nil }
     func canSeal() -> Bool { store.primaryKey() != nil }
 
     func exportPrimaryKeyBase64() -> String? { store.exportPrimaryKeyBase64() }
 
     @discardableResult
-    func importKeyBase64(_ raw: String) -> Bool { store.importKeyBase64(raw) }
+    func importKeyBase64(_ raw: String, prefer: Bool = false) -> Bool { store.importKeyBase64(raw, prefer: prefer) }
 
     func seal<Value: Encodable>(_ value: Value, syncType: String, recordID: String, updatedAt: Int64) -> MessagingSyncEnvelope? {
         guard !syncType.isEmpty, !recordID.isEmpty else { return nil }

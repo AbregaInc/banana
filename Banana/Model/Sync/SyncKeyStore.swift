@@ -11,21 +11,46 @@ final class SyncKeyStore: @unchecked Sendable {
 
     private let lock = NSLock()
     private var keys: [String: SymmetricKey] = [:]
+    private var preferredKeyID: String?
     private let read: (() -> Read)?
     private let insert: ((String, Data) -> OSStatus)?
+    private let allowsGeneration: Bool
+    private let preferredKeyStorageKey: String?
+    private let preferredDefaults: UserDefaults?
 
     init(keys: [SymmetricKey]) {
         read = nil
         insert = nil
+        allowsGeneration = false
+        preferredKeyStorageKey = nil
+        preferredDefaults = nil
         for key in keys { self.keys[Self.keyID(for: key)] = key }
     }
 
-    init(read: @escaping () -> Read, insert: @escaping (String, Data) -> OSStatus) {
+    init(
+        read: @escaping () -> Read,
+        insert: @escaping (String, Data) -> OSStatus,
+        allowsGeneration: Bool = true,
+        preferredKeyStorageKey: String? = nil,
+        defaults: UserDefaults? = nil
+    ) {
         self.read = read
         self.insert = insert
+        self.allowsGeneration = allowsGeneration
+        self.preferredKeyStorageKey = preferredKeyStorageKey
+        self.preferredDefaults = defaults
+        if let preferredKeyStorageKey {
+            self.preferredKeyID = defaults?.string(forKey: preferredKeyStorageKey)
+        }
     }
 
-    convenience init(service: String, accountPrefix: String) {
+    convenience init(
+        service: String,
+        accountPrefix: String,
+        allowsGeneration: Bool = true,
+        preferredKeyStorageKey: String? = nil,
+        defaults: UserDefaults? = .standard
+    ) {
         let match: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -50,7 +75,7 @@ final class SyncKeyStore: @unchecked Sendable {
             insertion[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
             insertion[kSecValueData as String] = data
             return SecItemAdd(insertion as CFDictionary, nil)
-        })
+        }, allowsGeneration: allowsGeneration, preferredKeyStorageKey: preferredKeyStorageKey, defaults: defaults)
     }
 
     func registerTestKey(_ key: SymmetricKey) {
@@ -58,16 +83,33 @@ final class SyncKeyStore: @unchecked Sendable {
         lock.withLock { keys[Self.keyID(for: key)] = key }
     }
 
-    func primaryKey() -> (kid: String, key: SymmetricKey)? {
+    func existingPrimaryKey() -> (kid: String, key: SymmetricKey)? {
         lock.withLock {
-            if let cached = primaryLocked() { return cached }
-            guard let read, let insert else { return nil }
+            if let cached = cachedPrimaryLocked() { return cached }
+            guard let read else { return primaryLocked() }
             switch read() {
             case .unavailable: return nil
             case .found(let items):
                 cacheLocked(items)
                 return primaryLocked()
             case .missing:
+                return primaryLocked()
+            }
+        }
+    }
+
+    func primaryKey() -> (kid: String, key: SymmetricKey)? {
+        lock.withLock {
+            if let cached = cachedPrimaryLocked() { return cached }
+            guard let read else { return primaryLocked() }
+            switch read() {
+            case .unavailable: return nil
+            case .found(let items):
+                cacheLocked(items)
+                return primaryLocked()
+            case .missing:
+                if let existing = primaryLocked() { return existing }
+                guard allowsGeneration, let insert else { return nil }
                 let key = SymmetricKey(size: .bits256)
                 let kid = Self.keyID(for: key)
                 switch insert(kid, key.withUnsafeBytes { Data($0) }) {
@@ -93,7 +135,18 @@ final class SyncKeyStore: @unchecked Sendable {
         }
     }
 
+    private func cachedPrimaryLocked() -> (kid: String, key: SymmetricKey)? {
+        if let preferredKeyID {
+            guard let key = keys[preferredKeyID] else { return nil }
+            return (preferredKeyID, key)
+        }
+        return primaryLocked()
+    }
+
     private func primaryLocked() -> (kid: String, key: SymmetricKey)? {
+        if let preferredKeyID, let key = keys[preferredKeyID] {
+            return (preferredKeyID, key)
+        }
         guard let kid = keys.keys.min(), let key = keys[kid] else { return nil }
         return (kid, key)
     }
@@ -110,18 +163,25 @@ final class SyncKeyStore: @unchecked Sendable {
         return primary.key.withUnsafeBytes { Data($0) }.base64EncodedString()
     }
 
-    func importKeyBase64(_ raw: String) -> Bool {
+    func importKeyBase64(_ raw: String, prefer: Bool = false) -> Bool {
         guard let data = Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
               data.count == 32 else { return false }
         let key = SymmetricKey(data: data)
         let kid = Self.keyID(for: key)
         return lock.withLock {
-            if keys[kid] != nil { return true }
-            if let insert {
-                let status = insert(kid, data)
-                guard status == errSecSuccess || status == errSecDuplicateItem else { return false }
+            if keys[kid] == nil {
+                if let insert {
+                    let status = insert(kid, data)
+                    guard status == errSecSuccess || status == errSecDuplicateItem else { return false }
+                }
+                keys[kid] = key
             }
-            keys[kid] = key
+            if prefer {
+                preferredKeyID = kid
+                if let preferredKeyStorageKey {
+                    preferredDefaults?.set(kid, forKey: preferredKeyStorageKey)
+                }
+            }
             return true
         }
     }

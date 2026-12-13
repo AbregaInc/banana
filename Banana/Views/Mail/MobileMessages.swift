@@ -125,7 +125,7 @@ private actor MobileWhatsAppTransport {
     @Published private var inbox = Inbox()
     private var activeInbox: Inbox {
         guard isAccessAllowed, let owner = inbox.owner else { return Inbox() }
-        let current = inbox.viaRelay ? relayClient.ownerJID : directStatus.linked_jid
+        let current = inbox.viaRelay ? relayClient.ownerJID : (directStatus.linked_jid ?? savedLinkedJID)
         return owner == current ? inbox : Inbox()
     }
     var chats: [WhatsAppChat] { activeInbox.chats }
@@ -159,9 +159,27 @@ private actor MobileWhatsAppTransport {
     private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var opened = false
     @Published private(set) var directLinking = false
+    @Published private(set) var hasSavedSession = false
+    @Published private(set) var hasCheckedDirectStatus = false
+    @Published private(set) var isPairedToMac = false
     private var linkTime: UIBackgroundTaskIdentifier = .invalid
 
+    private static var whatsAppFolder: URL {
+        URL.applicationSupportDirectory.appending(path: "WhatsApp")
+    }
+
+    private static var linkedMarkerURL: URL {
+        whatsAppFolder.appending(path: "linked")
+    }
+
+    private static var sessionDatabaseURL: URL {
+        whatsAppFolder.appending(path: "session.db")
+    }
+
     private init() {
+        syncSavedSessionFromDisk()
+        isPairedToMac = isAccessAllowed && relayClient.isPairedToMac
+
         relayClient.$state.combineLatest(relayClient.$macReachable)
             .dropFirst()
             .receive(on: DispatchQueue.main)
@@ -184,6 +202,19 @@ private actor MobileWhatsAppTransport {
             }
             .store(in: &cancellables)
 
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        NotificationCenter.default.publisher(for: DesktopAssistantLink.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self else { return }
+                let paired = self.isAccessAllowed && self.relayClient.isPairedToMac
+                if self.isPairedToMac != paired {
+                    self.isPairedToMac = paired
+                }
+            }
+            .store(in: &cancellables)
+        #endif
+
         accessObservation = FeatureAccessStore.shared.$whatsAppAvailable
             .removeDuplicates()
             .dropFirst()
@@ -192,7 +223,9 @@ private actor MobileWhatsAppTransport {
             }
 
         if isAccessAllowed {
-            syncFromRelayIfUsingHub()
+            if !hasSavedSession {
+                syncFromRelayIfUsingHub()
+            }
             let defaults = UserDefaults.standard
             if defaults.string(forKey: Self.legacyOwnerKey) == nil {
                 defaults.set(ownerAccount ?? "", forKey: Self.legacyOwnerKey)
@@ -208,13 +241,19 @@ private actor MobileWhatsAppTransport {
 
     private func handleFeatureAccessChanged(_ allowed: Bool) {
         if allowed {
-            startHubSync()
+            syncSavedSessionFromDisk()
+            let paired = relayClient.isPairedToMac
+            if isPairedToMac != paired { isPairedToMac = paired }
+            if !hasSavedSession { startHubSync() }
             chatsSubject.send()
         } else {
             sendQueues.values.forEach { $0.cancel() }
             sendQueues.removeAll()
             endLinkTime()
             directLinking = false
+            hasCheckedDirectStatus = false
+            hasSavedSession = false
+            if isPairedToMac { isPairedToMac = false }
             directStatus = Status()
             status = Status()
             inbox = Inbox()
@@ -279,16 +318,25 @@ private actor MobileWhatsAppTransport {
         publish(Inbox(owner: owner, viaRelay: true, chats: relayClient.chats, previews: relayClient.previews, names: relayClient.names))
     }
 
-    var hasSavedSession: Bool {
-        let linked = URL.applicationSupportDirectory.appending(path: "WhatsApp/linked")
-        return FileManager.default.fileExists(atPath: linked.path)
+    private var hasDirectStoreFiles: Bool {
+        FileManager.default.fileExists(atPath: Self.sessionDatabaseURL.path)
     }
 
     private var savedLinkedJID: String? {
-        let linked = URL.applicationSupportDirectory.appending(path: "WhatsApp/linked")
-        guard let raw = try? String(contentsOf: linked, encoding: .utf8) else { return nil }
+        guard let raw = try? String(contentsOf: Self.linkedMarkerURL, encoding: .utf8) else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
+    }
+
+    private func syncSavedSessionFromDisk() {
+        let saved = isAccessAllowed && savedLinkedJID != nil
+        if hasSavedSession != saved { hasSavedSession = saved }
+    }
+
+    private func writeLinkedMarkerFallback(_ owner: String?) {
+        guard let owner = owner?.trimmingCharacters(in: .whitespacesAndNewlines), !owner.isEmpty else { return }
+        guard savedLinkedJID != owner else { return }
+        try? Data(owner.utf8).write(to: Self.linkedMarkerURL, options: .atomic)
     }
 
     private func endLinkTime() {
@@ -298,7 +346,7 @@ private actor MobileWhatsAppTransport {
     func open() async throws {
         guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         guard !opened else { return }
-        var folder = URL.applicationSupportDirectory.appending(path: "WhatsApp")
+        var folder = Self.whatsAppFolder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
@@ -315,29 +363,68 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: "resume"))
     }
 
-    @discardableResult func refreshStatus() async throws -> Data {
-        guard isAccessAllowed else { return Data() }
-        if isUsingMacHub && !directLinking {
-            relayClient.start()
-            await relayClient.ensureSyncKeyAndRefresh()
-            return Data()
-        }
+    func recoverDirectSessionIfPresent() async {
+        guard isAccessAllowed else { return }
+        syncSavedSessionFromDisk()
+        guard hasSavedSession || hasDirectStoreFiles else { return }
+        _ = try? await refreshDirectStatus(resumingIfNeeded: true)
+    }
+
+    @discardableResult
+    private func refreshDirectStatus(resumingIfNeeded: Bool) async throws -> Data {
         try await open()
         struct Response: Decodable { let data: Status }
         let statusData = try await transport.run(.init(op: "status"))
         let next = try JSONDecoder().decode(Response.self, from: statusData).data
-        if next.Linked || next.Phase == "failed" { endLinkTime() }
-        if next.Linked { directLinking = false }
+        hasCheckedDirectStatus = true
+        if next.Linked {
+            writeLinkedMarkerFallback(next.linked_jid)
+        }
+        syncSavedSessionFromDisk()
+        let transition = WhatsAppDirectLinkTransition.evaluate(
+            linked: next.Linked,
+            online: next.Online,
+            phase: next.Phase,
+            hasSavedSession: hasSavedSession,
+            wasDirectLinking: directLinking,
+            allowResume: resumingIfNeeded
+        )
+        if transition.endBackgroundTask { endLinkTime() }
+        if directLinking != transition.keepDirectLinking {
+            directLinking = transition.keepDirectLinking
+        }
+        if transition.shouldResume {
+            _ = try? await transport.run(.init(op: "resume"))
+        }
         if directStatus != next {
             directStatus = next
             contactRefresh = nil
         }
-        if status != next { status = next }
+        if transition.shouldAdoptStatus {
+            if status != next { status = next }
+        } else {
+            syncFromRelayIfUsingHub()
+        }
         if inbox.owner != nil && (inbox.owner != ownerAccount || (inbox.viaRelay && !isUsingMacHub)) {
             listLimit = 50
             publish(Inbox())
         }
         return statusData
+    }
+
+    @discardableResult func refreshStatus() async throws -> Data {
+        guard isAccessAllowed else { return Data() }
+        syncSavedSessionFromDisk()
+        if isUsingMacHub && !directLinking {
+            if hasDirectStoreFiles && !hasCheckedDirectStatus {
+                let data = try await refreshDirectStatus(resumingIfNeeded: true)
+                if !isUsingMacHub { return data }
+            }
+            relayClient.start()
+            await relayClient.ensureSyncKeyAndRefresh()
+            return Data()
+        }
+        return try await refreshDirectStatus(resumingIfNeeded: !directLinking)
     }
 
     func refresh(unread: Bool, limit: Int, polling: Bool = false) async throws {
@@ -418,11 +505,24 @@ private actor MobileWhatsAppTransport {
 
     func cancelLink() async {
         endLinkTime()
-        if directLinking || opened {
+        let wasDirectLinking = directLinking
+        if wasDirectLinking || opened {
             _ = try? await transport.run(.init(op: "cancelLink"))
         }
-        directLinking = false
-        syncFromRelayIfUsingHub()
+        if wasDirectLinking {
+            _ = try? await refreshDirectStatus(resumingIfNeeded: true)
+        }
+        if !directSessionLinked {
+            directLinking = false
+        }
+        syncSavedSessionFromDisk()
+        if directSessionLinked {
+            Task { [weak self] in
+                try? await self?.refresh(unread: false, limit: 50)
+            }
+        } else if isUsingMacHub {
+            syncFromRelayIfUsingHub()
+        }
     }
 
     func searchMessages(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
@@ -640,7 +740,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func unlink() async throws {
-        let folder = URL.applicationSupportDirectory.appending(path: "WhatsApp")
+        let folder = Self.whatsAppFolder
         _ = try await transport.run(.init(op: "unlink", directory: folder.path))
         sendQueues.values.forEach { $0.cancel() }
         sendQueues.removeAll()
@@ -649,6 +749,8 @@ private actor MobileWhatsAppTransport {
         listLimit = 50
         opened = false
         directLinking = false
+        hasCheckedDirectStatus = false
+        syncSavedSessionFromDisk()
         directStatus = Status()
         endLinkTime()
         status = Status()
@@ -667,8 +769,13 @@ struct MobileWhatsAppSettings: View {
         if featureAccess.whatsAppAvailable {
             Section("WhatsApp") {
                 if account.hasSavedSession {
-                    if account.status.Linked {
-                        LabeledContent("WhatsApp account", value: account.status.Online ? "Connected (this device)" : "Offline (this device)")
+                    if account.directStatus.Linked || !account.hasCheckedDirectStatus {
+                        LabeledContent(
+                            "WhatsApp account",
+                            value: account.directStatus.Online
+                                ? "Connected (this device)"
+                                : (account.hasCheckedDirectStatus ? "Offline (this device)" : "Connecting…")
+                        )
                     } else {
                         Button("Link WhatsApp") { account.setup = true }
                     }
@@ -683,7 +790,7 @@ struct MobileWhatsAppSettings: View {
                         LabeledContent("Account", value: owner)
                     }
                     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                    if account.relayClient.isPairedToMac {
+                    if account.isPairedToMac {
                         if account.relayClient.needsSyncKey {
                             Button("Sync key from Mac") { Task { _ = await account.relayClient.syncKeyFromMac() } }
                         }
@@ -754,7 +861,11 @@ struct MobileWhatsAppSetup: View {
             guard account.directLinking || account.hasSavedSession else { return }
             while !Task.isCancelled {
                 _ = try? await account.refreshStatus()
-                if account.directSessionLinked { dismiss(); return }
+                if account.directSessionLinked {
+                    Task { try? await account.refresh(unread: false, limit: 50) }
+                    dismiss()
+                    return
+                }
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
             }
         }

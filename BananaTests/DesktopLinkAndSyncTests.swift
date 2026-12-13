@@ -72,6 +72,58 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(writes.first?.count, 32)
     }
 
+    func testNonGeneratingSyncKeyStoreDoesNotCreateAndPrefersImportedKey() throws {
+        var stored: [Data] = []
+        var inserts = 0
+        let suiteName = "SyncKeyStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let clientStore = SyncKeyStore(
+            read: { stored.isEmpty ? .missing : .found(stored) },
+            insert: { _, bytes in
+                inserts += 1
+                stored.append(bytes)
+                return errSecSuccess
+            },
+            allowsGeneration: false,
+            preferredKeyStorageKey: "preferred",
+            defaults: defaults
+        )
+
+        XCTAssertNil(clientStore.existingPrimaryKey())
+        XCTAssertNil(clientStore.primaryKey())
+        XCTAssertEqual(inserts, 0)
+
+        let strayKey = SymmetricKey(data: Data(repeating: 0x00, count: 32))
+        var hubBytes = Data(repeating: 0xff, count: 32)
+        var hubKey = SymmetricKey(data: hubBytes)
+        while SyncKeyStore.keyID(for: strayKey) >= SyncKeyStore.keyID(for: hubKey) {
+            hubBytes[0] &-= 1
+            hubKey = SymmetricKey(data: hubBytes)
+        }
+        let strayBase64 = strayKey.withUnsafeBytes { Data($0) }.base64EncodedString()
+        let hubBase64 = hubKey.withUnsafeBytes { Data($0) }.base64EncodedString()
+
+        XCTAssertTrue(clientStore.importKeyBase64(strayBase64))
+        XCTAssertEqual(clientStore.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: strayKey))
+
+        XCTAssertTrue(clientStore.importKeyBase64(hubBase64, prefer: true))
+        XCTAssertEqual(clientStore.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
+        XCTAssertEqual(clientStore.primaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
+        XCTAssertNotNil(clientStore.key(for: SyncKeyStore.keyID(for: strayKey)))
+        XCTAssertNotNil(clientStore.key(for: SyncKeyStore.keyID(for: hubKey)))
+
+        let reloaded = SyncKeyStore(
+            read: { stored.isEmpty ? .missing : .found(stored) },
+            insert: { _, _ in errSecDuplicateItem },
+            allowsGeneration: false,
+            preferredKeyStorageKey: "preferred",
+            defaults: defaults
+        )
+        XCTAssertEqual(reloaded.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
+    }
+
     func testAssistantSyncCryptoRoundTripAndSecurityBoundaries() throws {
         let key = SymmetricKey(size: .bits256)
         let crypto = AssistantSyncCrypto(key: key)

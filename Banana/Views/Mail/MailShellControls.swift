@@ -198,23 +198,7 @@ struct MessagesInboxLanePicker: View {
     }
 
     static func shows(for scope: MailScope) -> Bool {
-        guard FeatureAccessStore.shared.whatsAppAvailable else { return false }
-        let controller = MessagesInboxController.shared
-        let isInbox = scope.place == .mailbox(.inbox) || {
-            if case .split = scope.place { return true }
-            return false
-        }()
-        guard isInbox else { return false }
-        #if os(macOS)
-        return MacWhatsAppAccount.shared.accountID != nil || !MacWhatsAppAccount.shared.chats.isEmpty
-            || controller.lane == .secondary || controller.accountScope != .all || controller.inboxFilter.isEnabled
-        #elseif os(iOS)
-        let whatsApp = MobileWhatsApp.shared
-        return whatsApp.isLinked || !whatsApp.chats.isEmpty
-            || controller.lane == .secondary || controller.accountScope != .all || controller.inboxFilter.isEnabled
-        #else
-        return false
-        #endif
+        MessagesInboxLane.showsPicker(for: scope, available: FeatureAccessStore.shared.whatsAppAvailable)
     }
 }
 
@@ -342,12 +326,9 @@ private struct MessagesWideInboxControls: View {
     let session: MailSession
     @ObservedObject var navigation: MailNavigation
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @ObservedObject private var inboxController = MessagesInboxController.shared
-    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count,
-                 inboxController.lane, inboxController.accountScope, inboxController.inboxFilter)
+        let _ = featureAccess.whatsAppAvailable
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
             MessagesInboxFilterControl(session: session, scope: navigation.scope)
@@ -358,11 +339,9 @@ private struct MessagesWideInboxControls: View {
 private struct MessagesShellInboxControls: View {
     @ObservedObject var navigation: MailNavigation
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @ObservedObject private var inboxController = MessagesInboxController.shared
-    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
-        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = featureAccess.whatsAppAvailable
         if MessagesInboxLanePicker.shows(for: navigation.scope) {
             MessagesInboxLanePicker()
         }

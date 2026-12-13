@@ -51,6 +51,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private var mediaIndex: [String: String] = [:]
     private var keySyncTask: Task<Bool, Never>?
     private var refreshTask: Task<Void, Never>?
+    private var syncedKeyFromMacThisSession = false
     private var retrying = Set<String>()
 
     private init() {
@@ -92,6 +93,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         mediaIndex = [:]
         macReachable = false
         needsSyncKey = false
+        syncedKeyFromMacThisSession = false
         lastError = nil
     }
 
@@ -202,7 +204,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             guard DesktopAssistantLink.shared.isPaired else { return false }
             do {
                 let rawKey = try await DesktopAssistantLink.shared.fetchWhatsAppSyncKey()
-                if MessagingSyncCrypto.shared.importKeyBase64(rawKey) {
+                if MessagingSyncCrypto.shared.importKeyBase64(rawKey, prefer: true) {
+                    self.syncedKeyFromMacThisSession = true
                     if self.needsSyncKey { self.needsSyncKey = false }
                     if AppSettings.currentWhatsAppCloudSyncEnabled {
                         SpaceSyncLaunch.replay(types: MessagingSyncAdapter.allTypes)
@@ -223,7 +226,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     func ensureSyncKeyAndRefresh() async {
         guard isAccessAllowed else { return }
-        if AppSettings.currentWhatsAppCloudSyncEnabled && (needsSyncKey || !MessagingSyncCrypto.shared.canSeal()) {
+        if AppSettings.currentWhatsAppCloudSyncEnabled
+            && (needsSyncKey || !syncedKeyFromMacThisSession || !MessagingSyncCrypto.shared.hasExistingKey()) {
             _ = await syncKeyFromMac()
         }
         await refreshFromMac()
@@ -247,7 +251,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 guard self.isAccessAllowed, !Task.isCancelled else { return }
                 self.setReachability(true)
                 self.adoptState(remote)
-                if AppSettings.currentWhatsAppCloudSyncEnabled && (self.needsSyncKey || !MessagingSyncCrypto.shared.canSeal()) {
+                if AppSettings.currentWhatsAppCloudSyncEnabled
+                    && (self.needsSyncKey || !self.syncedKeyFromMacThisSession || !MessagingSyncCrypto.shared.hasExistingKey()) {
                     _ = await self.syncKeyFromMac()
                 }
             } catch {
@@ -427,8 +432,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             if attemptedSend { throw MobileWhatsAppRelayError.unconfirmed }
             throw MobileWhatsAppRelayError.macOffline("Mac is offline")
         }
-        if !MessagingSyncCrypto.shared.canSeal() {
-            guard await syncKeyFromMac(), MessagingSyncCrypto.shared.canSeal() else {
+        if !MessagingSyncCrypto.shared.hasExistingKey() {
+            guard await syncKeyFromMac(), MessagingSyncCrypto.shared.hasExistingKey() else {
                 if attemptedSend { throw MobileWhatsAppRelayError.unconfirmed }
                 throw MobileWhatsAppRelayError.macOffline("Mac is offline and cloud sync key has not been synced yet.")
             }
@@ -599,6 +604,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         mediaIndex = [:]
         macReachable = false
         needsSyncKey = false
+        syncedKeyFromMacThisSession = false
         lastError = nil
         try? FileManager.default.removeItem(at: Self.hubDirectory)
     }
