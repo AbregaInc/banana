@@ -8,6 +8,7 @@ import (
 	"github.com/openclaw/wacli/internal/app"
 	"github.com/openclaw/wacli/internal/store"
 	"github.com/openclaw/wacli/internal/wa"
+	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"os"
 	"path/filepath"
@@ -17,10 +18,10 @@ import (
 )
 
 type request struct {
-	Op, Directory, Phone, Chat, Text, Message, Owner string
-	Limit                                            int
-	Unread                                           bool
-	Options                                          []string
+	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner string
+	Limit                                                         int
+	Unread                                                        bool
+	Options                                                       []string
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
@@ -87,6 +88,9 @@ func call(r request) (any, error) {
 		}
 		if r.Op != "open" {
 			return nil, errors.New("WhatsApp is not open")
+		}
+		if r.DeviceLabel != "" {
+			wastore.DeviceProps.Os = new(r.DeviceLabel)
 		}
 		wa.SetHistorySyncLimits(wa.HistorySyncLimits{Full: true})
 		a, err := app.New(app.Options{StoreDir: r.Directory, AllowUnauthed: true, JSON: true})
@@ -221,7 +225,10 @@ func call(r request) (any, error) {
 		return a.DB().GetChat(r.Chat)
 	case "chats":
 		archived := false
-		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit, Archived: &archived}
+		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit}
+		if r.Text == "" {
+			filter.Archived = &archived
+		}
 		if r.Unread {
 			filter.Unread = &r.Unread
 		}
@@ -243,7 +250,7 @@ func call(r request) (any, error) {
 			}
 			seen[msg.ChatJID] = true
 			chat, err := a.DB().GetChat(msg.ChatJID)
-			if err == nil && !chat.Archived && (!r.Unread || chat.Unread) {
+			if err == nil && (!r.Unread || chat.Unread) {
 				chats = append(chats, chat)
 			}
 		}

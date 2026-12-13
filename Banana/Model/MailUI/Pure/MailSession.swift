@@ -106,6 +106,17 @@ final class MailSession {
     let source: MailSource
     let now: Date
     let navigation: MailNavigation
+    let whatsAppReplyTarget = CurrentValueSubject<MailConversationID?, Never>(nil)
+
+    func whatsAppReplyRequests(for id: MailConversationID, inPane: Bool = false) -> AnyPublisher<Void, Never> {
+        whatsAppReplyTarget.compactMap { [weak self] target -> Void? in
+            guard let self, target == id, whatsAppReplyTarget.value == id,
+                  inPane ? navigation.open == nil : navigation.openWhatsApp == id else { return nil }
+            whatsAppReplyTarget.send(nil)
+            return ()
+        }.eraseToAnyPublisher()
+    }
+
     let places: MailPlacesModel
     let pane: MailPaneModel
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
@@ -493,6 +504,12 @@ final class MailSession {
     }
 
     func send(_ input: MailListInput) {
+        if whatsAppReplyTarget.value != nil {
+            switch input {
+            case .move, .close, .place, .open, .back: whatsAppReplyTarget.send(nil)
+            default: break
+            }
+        }
         switch input {
         case .act(let action, let explicit):
             guard allowsChanges, supportsAction(action) else { explainChangesUnavailable(); return }

@@ -214,7 +214,11 @@ class PipelineTests(unittest.TestCase):
             pgrep.chmod(0o755)
             shutil.copy(ROOT / "tools/clean-builds.sh", root / "tools/clean-builds.sh")
             keep = ("ios-appstore", "mac-appstore", "ios-appstore-check", "mac-appstore-check", "dsyms")
-            for name in (*keep, "mac-check"):
+            live = root.resolve() / ".build/mac-check-live"
+            ps = root / "bin/ps"
+            ps.write_text(f'#!/bin/sh\necho "{live}/Build/Products/Debug/Banana Local Beta.app/Contents/MacOS/Banana Local Beta"\n')
+            ps.chmod(0o755)
+            for name in (*keep, "mac-check", live.name):
                 path = root / ".build" / name
                 path.mkdir(parents=True)
                 (path / "evidence").write_text("retained artifact")
@@ -224,12 +228,14 @@ class PipelineTests(unittest.TestCase):
             recording.write_text("temporary recording")
             preview = subprocess.run(["sh", str(root / "tools/clean-builds.sh"), "-n"],
                                      env=env, check=True, capture_output=True, text=True)
+            self.assertIn("in use  .build/mac-check-live", preview.stdout)
             self.assertIn("would delete " + str(recording), preview.stdout)
             self.assertTrue(recording.is_file())
             self.assertTrue((root / ".build/mac-check/evidence").is_file())
             subprocess.run(["sh", str(root / "tools/clean-builds.sh")], env=env, check=True, capture_output=True)
             for name in keep:
                 self.assertTrue((root / ".build" / name / "evidence").exists(), name)
+            self.assertTrue((live / "evidence").is_file())
             self.assertFalse((root / ".build/mac-check").exists())
             self.assertFalse(recording.exists())
 

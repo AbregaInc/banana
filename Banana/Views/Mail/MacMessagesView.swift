@@ -1,6 +1,7 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import Combine
 import UniformTypeIdentifiers
 import QuickLook
 import Contacts
@@ -291,10 +292,13 @@ struct WhatsAppConversationView: View {
     private var draftController: MacWhatsAppDraftController { draftHolder.controller }
     @AppStorage private var unconfirmed: Bool
 
-    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, onMarkRead: (() -> Void)? = nil) {
+    let replyRequests: AnyPublisher<Void, Never>
+
+    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, replyRequests: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher(), onMarkRead: (() -> Void)? = nil) {
         self.account = account
         self.accountID = accountID
         self.chat = chat
+        self.replyRequests = replyRequests
         self.onMarkRead = onMarkRead
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
         _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
@@ -526,6 +530,7 @@ struct WhatsAppConversationView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10).frame(minWidth: 260)
         .quickLookPreview($albumSelection, in: albumURLs)
+        .onReceive(replyRequests) { draftController.requestFocus() }
         .onAppear {
             draftController.setPresenceHandler { [weak account] hasText in
                 account?.recordDraft(chat, account: accountID, hasText: hasText)

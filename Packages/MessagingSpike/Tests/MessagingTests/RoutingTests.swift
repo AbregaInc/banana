@@ -193,7 +193,8 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 }
 
 @Test func chatRowMutationsUseExactChatAndSnoozeRestoresOriginalLane() throws {
-    for change in [WhatsAppAction.ChatChange.archive, .read, .unread] {
+    #expect(try command(.archivedChats("work", limit: 25)) == ["--read-only", "--json", "chats", "list", "--archived", "--query", "work", "--limit", "25"])
+    for change in [WhatsAppAction.ChatChange.archive, .unarchive, .read, .unread] {
         #expect(try command(.changeChat("1@g.us", change)) == ["--json","chats",change.rawValue,"--chat","1@g.us"])
         #expect(throws: WhatsAppFailure.self) { try command(.changeChat("--help", change)) }
     }
@@ -254,4 +255,17 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
                                            direct: linked(), paired: linked())
     #expect(visible == .direct)
     #expect(checks == 1)
+}
+
+@Test func whatsAppLinkedDeviceUsesBananaAndTheSystemName() throws {
+    #expect(WhatsAppDeviceLabel.make("  Studio Mac\n") == "Banana - Studio Mac")
+    #expect(WhatsAppDeviceLabel.make("iPad") == "Banana - iPad")
+    #expect(WhatsAppDeviceLabel.make(" \n") == "Banana")
+    #expect(WhatsAppDeviceLabel.make(nil) == "Banana")
+    let module = WhatsAppModule(executable: executable, store: store)
+    let label = try #require(module.process(for: .pairInApp).environment?["WACLI_DEVICE_LABEL"])
+    #expect(label == "Banana" || label.hasPrefix("Banana - "))
+    for action in [WhatsAppAction.pair, .sync] {
+        #expect(try module.process(for: action).environment?["WACLI_DEVICE_LABEL"] == label)
+    }
 }

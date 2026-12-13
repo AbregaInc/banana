@@ -1,6 +1,18 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+struct MailArchiveCommand {
+    let archived: Bool
+
+    init(_ row: MailRow?) {
+        archived = row?.id.isWhatsApp == true && row?.inInbox == false
+    }
+
+    var action: MailAction { archived ? .notDone : .done }
+    var title: String { archived ? "Unarchive" : "Archive" }
+    var icon: String { archived ? "tray.and.arrow.down" : "archivebox" }
+}
+
 enum MailActionKind: Equatable, Sendable {
     case disposing
     case marking

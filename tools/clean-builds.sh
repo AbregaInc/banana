@@ -16,10 +16,13 @@ while [ $# -gt 0 ]; do
 done
 verb=deleted; [ "$dry" = 1 ] && verb="would delete"
 
+executables=$(ps -axww -o comm=) || { echo "Cannot check running programs" >&2; exit 1; }
+
 clean() {
     [ -d "$1" ] || return 0
     if [ -e "$1/.keep-build" ]; then echo "kept    $1 (.keep-build)"; return 0; fi
     full=$(cd "$1" && pwd -P)
+    if printf '%s\n' "$executables" | grep -Fq -- "$full/"; then echo "in use  $1 (running program)"; return 0; fi
     if pgrep -f "xcodebuild.*($1|$full)" >/dev/null 2>&1; then echo "in use  $1"; return 0; fi
     echo "$verb $1 ($(du -sh "$1" 2>/dev/null | cut -f1))"
     [ "$dry" = 1 ] || rm -rf "$1"

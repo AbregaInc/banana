@@ -249,7 +249,7 @@ final class MessagesInboxController: ObservableObject {
 @MainActor
 final class MessagesCompositeSource: MailSource {
     private enum UndoRecord {
-        case archived(String)
+        case archived(String, restore: Bool)
         case readState(String, previousUnread: Bool)
         case snoozed(MailConversationID, previousUntil: Date?)
         case unsnoozed(MailConversationID, previousUntil: Date)
@@ -320,6 +320,7 @@ final class MessagesCompositeSource: MailSource {
     private var pendingEmailSeqs: [UInt64: UInt64] = [:]
     private var localUndo: [UInt64: [UndoRecord]] = [:]
 
+    private var mutationTail: Task<Void, Never>?
     private var localArchived: Set<String> = []
     private var localUnarchived: Set<String> = []
     private var localUnread: [String: Bool] = [:]
@@ -741,47 +742,19 @@ final class MessagesCompositeSource: MailSource {
         }
         let currentNow = clock()
         switch change {
-        case .done:
-            let records: [UndoRecord] = ids.compactMap { id in
-                guard let jid = id.whatsAppChatJID else { return nil }
-                localUnarchived.remove(jid)
-                localArchived.insert(jid)
-                return .archived(jid)
-            }
-            if whatsApp?.supportsUnarchive == true { localUndo[seq] = records }
-            highestSettledSeq = max(highestSettledSeq, seq)
-            republishAll(forcesStructureMerge: true)
-            runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
-                for jid in ids.compactMap(\.whatsAppChatJID) { self?.localArchived.remove(jid) }
-                self?.localUndo.removeValue(forKey: seq)
-            }) { feed, owner in
-                for jid in ids.compactMap(\.whatsAppChatJID) {
-                    guard owner == feed.ownerAccount else { throw CancellationError() }
-                    try await feed.setArchived(true, chatJID: jid)
-                }
-            }
-            return receipt
-
-        case .notDone:
-            guard whatsApp?.supportsUnarchive != false else {
+        case .done, .notDone:
+            let archived = change == .done
+            let reversible = whatsApp?.supportsUnarchive == true
+            guard archived || reversible else {
                 highestSettledSeq = max(highestSettledSeq, seq)
                 emit(.refused(receipt, .other))
                 return receipt
             }
-            for jid in ids.compactMap(\.whatsAppChatJID) {
-                localArchived.remove(jid)
-                localUnarchived.insert(jid)
+            let chats = ids.compactMap(\.whatsAppChatJID)
+            if reversible {
+                localUndo[seq] = chats.map { .archived($0, restore: !archived) }
             }
-            highestSettledSeq = max(highestSettledSeq, seq)
-            republishAll(forcesStructureMerge: true)
-            runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
-                for jid in ids.compactMap(\.whatsAppChatJID) { self?.localUnarchived.remove(jid) }
-            }) { feed, owner in
-                for jid in ids.compactMap(\.whatsAppChatJID) {
-                    guard owner == feed.ownerAccount else { throw CancellationError() }
-                    try await feed.setArchived(false, chatJID: jid)
-                }
-            }
+            changeArchive(chats, archived: archived, receipt: receipt)
             return receipt
 
         case .read(let isRead):
@@ -840,6 +813,30 @@ final class MessagesCompositeSource: MailSource {
         }
     }
 
+    private func changeArchive(_ chats: [String], archived: Bool, receipt: MailReceipt) {
+        for jid in chats {
+            if archived {
+                localUnarchived.remove(jid)
+                localArchived.insert(jid)
+            } else {
+                localArchived.remove(jid)
+                localUnarchived.insert(jid)
+            }
+        }
+        highestSettledSeq = max(highestSettledSeq, receipt.sequence)
+        republishAll(forcesStructureMerge: true)
+        runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
+            if archived { self?.localArchived.subtract(chats) }
+            else { self?.localUnarchived.subtract(chats) }
+            self?.localUndo.removeValue(forKey: receipt.sequence)
+        }) { feed, owner in
+            for jid in chats {
+                guard owner == feed.ownerAccount else { throw CancellationError() }
+                try await feed.setArchived(archived, chatJID: jid)
+            }
+        }
+    }
+
     private func runWhatsAppMutations(receipt: MailReceipt,
                                       rollback: @escaping @MainActor () -> Void,
                                       work: @escaping @MainActor (MessagesChatFeed, String?) async throws -> Void) {
@@ -850,7 +847,9 @@ final class MessagesCompositeSource: MailSource {
             return
         }
         let owner = whatsApp.ownerAccount
-        Task { @MainActor [weak self] in
+        let previous = mutationTail
+        mutationTail = Task { @MainActor [weak self] in
+            await previous?.value
             do {
                 try await work(whatsApp, owner)
                 self?.emit(.applied(receipt, count: receipt.count ?? 1))
@@ -865,18 +864,20 @@ final class MessagesCompositeSource: MailSource {
     private func undoWhatsApp(_ records: [UndoRecord], sequence seq: UInt64) -> MailReceipt {
         let receipt = MailReceipt(sequence: seq, count: records.count)
         let currentNow = clock()
-        var needsArchivedRevert: [(String, Bool)] = []
+        if case .archived(_, let restore) = records.first {
+            guard whatsApp?.supportsUnarchive == true else { return MailReceipt(sequence: 0, count: 0) }
+            let chats = records.compactMap { record -> String? in
+                guard case .archived(let jid, _) = record else { return nil }
+                return jid
+            }
+            changeArchive(chats, archived: restore, receipt: receipt)
+            return receipt
+        }
         var needsReadRevert: [(String, Bool)] = []
 
         for record in records {
             switch record {
-            case .archived(let jid):
-                guard whatsApp?.supportsUnarchive == true else {
-                    return MailReceipt(sequence: 0, count: 0)
-                }
-                localArchived.remove(jid)
-                localUnarchived.insert(jid)
-                needsArchivedRevert.append((jid, false))
+            case .archived: break
             case .readState(let jid, let previousUnread):
                 localUnread[jid] = previousUnread
                 needsReadRevert.append((jid, !previousUnread))
@@ -894,21 +895,13 @@ final class MessagesCompositeSource: MailSource {
         highestSettledSeq = max(highestSettledSeq, seq)
         republishAll(forcesStructureMerge: true)
 
-        if !needsArchivedRevert.isEmpty || !needsReadRevert.isEmpty, let whatsApp {
-            let owner = whatsApp.ownerAccount
-            Task { @MainActor [weak self] in
-                do {
-                    for (jid, archived) in needsArchivedRevert {
-                        guard owner == whatsApp.ownerAccount else { throw CancellationError() }
-                        try await whatsApp.setArchived(archived, chatJID: jid)
-                    }
-                    for (jid, read) in needsReadRevert {
-                        guard owner == whatsApp.ownerAccount else { throw CancellationError() }
-                        try await whatsApp.setRead(read, chatJID: jid)
-                    }
-                    self?.emit(.applied(receipt, count: records.count))
-                } catch {
-                    self?.emit(.notSaved(receipt, .unavailable))
+        if !needsReadRevert.isEmpty {
+            runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
+                for (jid, _) in needsReadRevert { self?.localUnread.removeValue(forKey: jid) }
+            }) { feed, owner in
+                for (jid, read) in needsReadRevert {
+                    guard owner == feed.ownerAccount else { throw CancellationError() }
+                    try await feed.setRead(read, chatJID: jid)
                 }
             }
         } else {

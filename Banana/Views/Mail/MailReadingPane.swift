@@ -122,12 +122,21 @@ private struct MailPaneHeader: View {
     var body: some View {
         HStack(spacing: DS.Space.hair) {
             Spacer(minLength: 0)
-            MailReplyMenu(session: session)
-                .disabled(!hasConversation || session.pane.whatsAppID != nil)
-            button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
-                .disabled(!session.canPerform(.done))
-            button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
-                .disabled(!session.canPerform(.toggleStar))
+            if let id = session.pane.whatsAppID {
+                button("arrowshape.turn.up.left", "Reply (R)", "mail.whatsapp.reply") { session.reply(.reply) }
+                let archive = MailArchiveCommand(session.model.rows.first { $0.id == id })
+                button(archive.icon, archive.archived ? "Unarchive (⇧E)" : "Archive (E)", MailID.done) {
+                    session.act(archive.action, on: id)
+                }
+                .disabled(!session.canPerform(archive.action, on: id))
+            } else {
+                MailReplyMenu(session: session)
+                    .disabled(!hasConversation)
+                button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
+                    .disabled(!session.canPerform(.done))
+                button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
+                    .disabled(!session.canPerform(.toggleStar))
+            }
             button("envelope.badge", "Mark unread (U)", MailID.unread) { session.act(.toggleRead) }
                 .disabled(!session.canPerform(.toggleRead))
             button("arrow.up.left.and.arrow.down.right", "Open full width (Return)", MailID.expand) {
@@ -359,10 +368,10 @@ private struct MailWhatsAppPaneReader: View {
 
     var body: some View {
         #if os(iOS)
-        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), onMarkRead: { session.noteConversationRead(id) })
             .id(id)
         #elseif os(macOS)
-        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
+        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), onMarkRead: { session.noteConversationRead(id) })
             .id(id)
             .onAppear { account.selected = chat }
             .onChange(of: id) { _, _ in account.selected = chat }

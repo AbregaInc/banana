@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openclaw/wacli/internal/store"
+	wastore "go.mau.fi/whatsmeow/store"
 )
 
 func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
@@ -19,10 +20,15 @@ func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
 }
 
 func TestOfflineArchive(t *testing.T) {
-	if _, err := call(request{Op: "open", Directory: t.TempDir()}); err != nil {
+	previous := wastore.DeviceProps.Os
+	t.Cleanup(func() { wastore.DeviceProps.Os = previous })
+	if _, err := call(request{Op: "open", Directory: t.TempDir(), DeviceLabel: "Banana - iPad"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close(); client = nil })
+	if wastore.DeviceProps.GetOs() != "Banana - iPad" {
+		t.Fatal("missing linked device label")
+	}
 	result, err := call(request{Op: "resume"})
 	if err != nil || result.(status).Linked || running {
 		t.Fatal("unlinked archive started a session", err)
@@ -72,6 +78,17 @@ func TestOfflineArchive(t *testing.T) {
 	filtered, err := call(request{Op: "chats", Unread: true})
 	if err != nil || len(filtered.([]store.Chat)) != 0 {
 		t.Fatal("read chat in unread results", filtered, err)
+	}
+	if err := client.DB().SetChatArchived(group, true); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := call(request{Op: "chats", Limit: 10})
+	if err != nil || len(inbox.([]store.Chat)) != 1 || inbox.([]store.Chat)[0].Archived {
+		t.Fatal("archive leaked into inbox", err)
+	}
+	matches, err := call(request{Op: "chats", Text: "earlier", Limit: 10})
+	if err != nil || len(matches.([]store.Chat)) != 1 || !matches.([]store.Chat)[0].Archived {
+		t.Fatal("archived chat missing from search", err)
 	}
 	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive", "unarchive"} {
 		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {

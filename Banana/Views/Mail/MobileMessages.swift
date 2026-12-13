@@ -10,6 +10,7 @@ private actor MobileWhatsAppTransport {
     struct Request: Encodable {
         let op: String
         var directory = ""
+        var deviceLabel: String?
         var phone = ""
         var owner = ""
         var chat = ""
@@ -302,7 +303,8 @@ private actor MobileWhatsAppTransport {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
-        _ = try await transport.run(.init(op: "open", directory: folder.path))
+        let label = WhatsAppDeviceLabel.make(UIDevice.current.name)
+        _ = try await transport.run(.init(op: "open", directory: folder.path, deviceLabel: label))
         _ = try await transport.run(.init(op: "resume"))
         opened = true
     }
@@ -488,7 +490,7 @@ private actor MobileWhatsAppTransport {
         if isUsingMacHub {
             switch action {
             case "archive": try await relayClient.perform(kind: .archive, chatJID: chat)
-            case "unarchive": throw MobileWhatsAppRelayError.actionFailed("Unarchiving WhatsApp chats is unsupported")
+            case "unarchive": try await relayClient.perform(kind: .unarchive, chatJID: chat)
             case "mark-read": try await relayClient.perform(kind: .read, chatJID: chat)
             case "mark-unread": try await relayClient.perform(kind: .markUnread, chatJID: chat)
             default: throw MobileWhatsAppRelayError.unavailable
@@ -795,9 +797,13 @@ struct MobileWhatsAppReader: View {
     @Binding var anchor: String?
     var onMarkRead: (() -> Void)? = nil
 
-    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, onMarkRead: (() -> Void)? = nil) {
+    @FocusState private var replyFocused: Bool
+    let replyRequests: AnyPublisher<Void, Never>
+
+    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, replyRequests: AnyPublisher<Void, Never>, onMarkRead: (() -> Void)? = nil) {
         self.owner = owner
         _anchor = anchor
+        self.replyRequests = replyRequests
         self.onMarkRead = onMarkRead
         self.chat = chat
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
@@ -979,6 +985,8 @@ struct MobileWhatsAppReader: View {
                     ? "Message via WhatsApp"
                     : (account.canSendNow ? "Queue for Mac" : (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline"))
                 TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                    .focused($replyFocused)
+                    .onReceive(replyRequests) { replyFocused = true }
                     .textFieldStyle(.plain)
                     .lineLimit(1...5)
                     .padding(.leading, DS.Space.l)
@@ -1130,7 +1138,7 @@ extension MobileWhatsApp: MessagesChatFeed {
         if let linked = directStatus.linked_jid, !linked.isEmpty { return linked }
         return savedLinkedJID
     }
-    var supportsUnarchive: Bool { !isUsingMacHub }
+    var supportsUnarchive: Bool { true }
     var hasMoreChats: Bool { isAccessAllowed && !isUsingMacHub && activeInbox.moreChats }
     var hasMoreUnreadChats: Bool {
         guard isAccessAllowed, !isUsingMacHub else { return false }
@@ -1179,7 +1187,9 @@ extension MobileWhatsApp: MessagesChatFeed {
         if isUsingMacHub {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return Array(chatSummaries.prefix(limit)) }
-            return Array(
+            let archived = await relayClient.archivedChats(matching: trimmed, limit: limit)
+            guard ownerAccount == owner, isUsingMacHub else { return [] }
+            return archived.map(activeInbox.summary) + Array(
                 chatSummaries.filter {
                     $0.title.localizedCaseInsensitiveContains(trimmed)
                         || $0.preview.localizedCaseInsensitiveContains(trimmed)
@@ -1190,7 +1200,7 @@ extension MobileWhatsApp: MessagesChatFeed {
         do {
             let data = try await transport.run(.init(op: "chats", text: query, limit: limit, unread: false))
             guard owner == ownerAccount, !isUsingMacHub else { return [] }
-            return try WhatsAppInbox.chats(data).map(activeInbox.summary)
+            return try WhatsAppInbox.chats(data, includingArchived: true).map(activeInbox.summary)
         } catch {
             return []
         }

@@ -9,6 +9,7 @@ import Testing
     }
     let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
     let chats = try WhatsAppInbox.chats(data)
+    #expect(try WhatsAppInbox.chats(data, includingArchived: true).map(\.jid) == ["0", "1", "2"])
     #expect(chats.map(\.title) == ["Unnamed group", "Unknown contact"])
     #expect(try WhatsAppInbox.chats(Data(#"{"success":true,"data":null}"#.utf8)).isEmpty)
 }

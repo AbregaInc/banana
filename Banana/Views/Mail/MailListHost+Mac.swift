@@ -243,9 +243,11 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         let id = order[row]
         menuTargetID = id
 
-        let archive = NSMenuItem(title: "Archive", action: #selector(menuArchive), keyEquivalent: "")
+        let command = MailArchiveCommand(item)
+        let archive = NSMenuItem(title: command.title, action: #selector(menuArchive(_:)), keyEquivalent: "")
+        archive.representedObject = command.action
         archive.target = self
-        archive.isEnabled = session.canPerform(.done, on: id)
+        archive.isEnabled = session.canPerform(command.action, on: id)
         menu.addItem(archive)
 
         let toggleRead = NSMenuItem(title: item.isUnread ? "Mark as Read" : "Mark as Unread",
@@ -304,10 +306,10 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         }
     }
 
-    @objc private func menuArchive() {
-        guard let id = menuTargetID else { return }
+    @objc private func menuArchive(_ sender: NSMenuItem) {
+        guard let id = menuTargetID, let action = sender.representedObject as? MailAction else { return }
         session.send(.place(id))
-        session.act(.done, on: id)
+        session.act(action, on: id)
     }
 
     @objc private func menuToggleRead() {

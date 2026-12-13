@@ -415,6 +415,26 @@ private struct MailScreen: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @State private var contactCard: EntityCardRequest?
     @State private var whatsAppAnchor: String?
+    @FocusState private var keyboardFocused: Bool
+
+    private func handleMailKey(_ press: KeyPress) -> KeyPress.Result {
+        guard sectionInFront, scenePhase == .active, navigation.composer == nil,
+              !UIResponder.isTyping, press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        let key: MailKey
+        switch press.key {
+        case .upArrow: key = .up
+        case .downArrow: key = .down
+        case .leftArrow: key = .left
+        case .rightArrow: key = .right
+        case .return: key = .returnKey
+        case .escape: key = .escape
+        default:
+            let text = press.characters.lowercased()
+            guard text.count == 1, let character = text.first else { return .ignored }
+            key = .character(character)
+        }
+        return session.handle(key, shift: press.modifiers.contains(.shift), isRepeat: press.phase == .repeat) ? .handled : .ignored
+    }
     #endif
 
     init(session: MailSession) {
@@ -508,6 +528,15 @@ private struct MailScreen: View {
         }
         .modifier(MailSnoozeSheetHost(session: session, navigation: navigation))
         .modifier(MailSenderBlockHost(session: session, navigation: navigation))
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .focusable()
+        .focusEffectDisabled()
+        .focused($keyboardFocused)
+        .onKeyPress(phases: [.down, .repeat], action: handleMailKey)
+        .onChange(of: sectionInFront, initial: true) { _, visible in
+            if visible && !UIResponder.isTyping { keyboardFocused = true }
+        }
+        #endif
         .onAppear {
             onScreen = true
             #if os(iOS)
@@ -699,7 +728,7 @@ extension MailSession {
             name: row?.subject ?? jid,
             kind: jid.hasSuffix("@g.us") ? "group" : "dm",
             last_message_ts: row?.date ?? Date(),
-            archived: false,
+            archived: row?.inInbox == false,
             unread: row?.isUnread ?? false
         )
     }
@@ -753,8 +782,10 @@ struct MailWhatsAppConversationScreen: View {
                 Menu {
                     Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
                         .disabled(!session.canPerform(.toggleRead, on: id))
-                    Button("Archive") { session.act(.done, on: id) }
-                        .disabled(!session.canPerform(.done, on: id))
+                    let archive: MailAction = chat.archived ? .notDone : .done
+                    Button(chat.archived ? "Unarchive" : "Archive") { session.act(archive, on: id) }
+                        .disabled(!session.canPerform(archive, on: id))
+                    Button("Snooze") { session.askToSnooze(id) }
                 } label: {
                     Image(systemName: "ellipsis")
                         .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
@@ -767,10 +798,10 @@ struct MailWhatsAppConversationScreen: View {
             .frame(minHeight: DS.Mail.header)
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
-            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
             #elseif os(macOS)
-            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }

@@ -30,6 +30,12 @@ extension MailSession {
     var composer: MailComposerModel? { navigation.composer }
 
     func reply(_ style: MailReplyStyle, requestFocus: Bool = true) {
+        if let id = model.open?.id ?? model.cursor, id.isWhatsApp {
+            guard allowsChanges, style != .forward, requestFocus, composer == nil else { return }
+            if model.open == nil && !pane.isActive { open(id) }
+            whatsAppReplyTarget.send(id)
+            return
+        }
         guard allowsComposing else { explainComposingUnavailable(); return }
         if let composer {
             if !composer.isForeign { composer.askForFocus(); return }
@@ -41,7 +47,6 @@ extension MailSession {
         } else if pane.isActive, let cursor = model.cursor {
             target = cursor
         } else {
-            guard model.cursor?.isWhatsApp != true else { return }
             switch style {
             case .reply: send(.openAndReply(.reply))
             case .forward: send(.openAndReply(.forward))

@@ -362,12 +362,14 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     fileprivate func trailingSwipes(at path: IndexPath) -> UISwipeActionsConfiguration? {
         guard let id = dataSource.itemIdentifier(for: path) else { return nil }
-        let done = UIContextualAction(style: .destructive, title: "Archive") { [weak self] _, _, finished in
+        let archive = MailArchiveCommand(rows[id])
+        guard session.canPerform(archive.action, on: id) else { return nil }
+        let done = UIContextualAction(style: .destructive, title: archive.title) { [weak self] _, _, finished in
             self?.session.send(.place(id))
-            self?.session.act(.done, on: id)
+            self?.session.act(archive.action, on: id)
             finished(true)
         }
-        done.image = UIImage(systemName: "archivebox")
+        done.image = UIImage(systemName: archive.icon)
         done.backgroundColor = UIColor(DS.Palette.success)
         let configuration = UISwipeActionsConfiguration(actions: [done])
         configuration.performsFirstActionWithFullSwipe = true
@@ -380,12 +382,13 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         guard let id = dataSource.itemIdentifier(for: indexPath) else { return nil }
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             guard let self else { return nil }
+            let archive = MailArchiveCommand(self.rows[id])
             let unread = self.rows[id]?.isUnread ?? false
             var children: [UIMenuElement] = [
-                UIAction(title: "Archive", image: UIImage(systemName: "archivebox"),
-                         attributes: self.session.canPerform(.done, on: id) ? [] : [.disabled]) { [weak self] _ in
+                UIAction(title: archive.title, image: UIImage(systemName: archive.icon),
+                         attributes: self.session.canPerform(archive.action, on: id) ? [] : [.disabled]) { [weak self] _ in
                     self?.session.send(.place(id))
-                    self?.session.act(.done, on: id)
+                    self?.session.act(archive.action, on: id)
                 },
                 UIAction(title: unread ? "Mark as Read" : "Mark as Unread",
                          image: UIImage(systemName: unread ? "envelope.open" : "envelope.badge"),

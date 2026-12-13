@@ -299,6 +299,18 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         throw MobileWhatsAppRelayError.unavailable
     }
 
+    func archivedChats(matching query: String, limit: Int) async -> [WhatsAppChat] {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        guard let owner = ownerJID, DesktopAssistantLink.shared.isPaired,
+              let response = try? await DesktopAssistantLink.shared.searchWhatsApp(
+                MessagingRelaySearchRequest(archivedChatsOnly: true, query: query, limit: limit, cursor: nil)),
+              ownerJID == owner, response.ownerJID == owner else { return [] }
+        return response.archivedChats?.map(\.whatsAppChat) ?? []
+        #else
+        return []
+        #endif
+    }
+
     func search(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
         guard let owner = ownerJID else { return ([], nil) }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT

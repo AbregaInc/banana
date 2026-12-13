@@ -1,6 +1,13 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
 
+public enum WhatsAppDeviceLabel {
+    public static func make(_ deviceName: String?) -> String {
+        let name = deviceName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Banana" : "Banana - " + name
+    }
+}
+
 public struct WhatsAppMention: Codable, Equatable, Sendable {
     public let range: NSRange
     public let jid: String

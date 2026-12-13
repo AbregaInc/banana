@@ -315,13 +315,13 @@ public enum WhatsAppInbox {
         return result.data
     }
 
-    public static func chats(_ data: Data) throws -> [WhatsAppChat] {
-        try chatPage(data, limit: .max).chats
+    public static func chats(_ data: Data, includingArchived: Bool = false) throws -> [WhatsAppChat] {
+        try chatPage(data, limit: .max, includingArchived: includingArchived).chats
     }
 
-    public static func chatPage(_ data: Data, limit: Int) throws -> (chats: [WhatsAppChat], hasMore: Bool) {
+    public static func chatPage(_ data: Data, limit: Int, includingArchived: Bool = false) throws -> (chats: [WhatsAppChat], hasMore: Bool) {
         let rows = try decode([WhatsAppChat].self, data) ?? []
-        let visible = rows.prefix(max(0, limit)).filter { !$0.archived && ["dm", "group"].contains($0.kind) }
+        let visible = rows.prefix(max(0, limit)).filter { (includingArchived || !$0.archived) && ["dm", "group"].contains($0.kind) }
         return (visible, rows.count > limit)
     }
 
