@@ -1193,5 +1193,43 @@ final class MailSessionTests: XCTestCase {
         h.session.send(.move(.older))
         XCTAssertFalse(h.model.rows.contains { $0.id == second })
     }
+
+    func testProgrammaticReaderAdvancesBumpPagerEpochWhileSwipeSettlePreservesIt() throws {
+        let h = Harness()
+        let rows = h.model.rows
+        XCTAssertGreaterThanOrEqual(rows.count, 7)
+
+        let initialEpoch = h.session.navigation.pagerEpoch
+        h.session.open(rows[0].id)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[0].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, initialEpoch &+ 1)
+
+        var epoch = h.session.navigation.pagerEpoch
+        for step in 1...4 {
+            h.session.act(.done)
+            XCTAssertEqual(h.session.navigation.reader?.id, h.model.open?.id)
+            XCTAssertEqual(h.session.navigation.reader?.id, rows[step].id)
+            XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+            epoch = h.session.navigation.pagerEpoch
+        }
+
+        XCTAssertTrue(h.session.settle(on: rows[5].id))
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[5].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch)
+
+        h.session.step(.older)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[6].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+        epoch = h.session.navigation.pagerEpoch
+
+        h.session.step(.newer)
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[5].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+        epoch = h.session.navigation.pagerEpoch
+
+        h.session.undoTop()
+        XCTAssertEqual(h.session.navigation.reader?.id, rows[3].id)
+        XCTAssertEqual(h.session.navigation.pagerEpoch, epoch &+ 1)
+    }
 }
 #endif

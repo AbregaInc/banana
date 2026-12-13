@@ -39,6 +39,7 @@ struct MailConversationScreen: View {
         } else {
             MailConversationPager(session: session, reader: reader, feed: session.feed,
                                   inlineComposer: inlineComposer)
+                .id(navigation.pagerEpoch)
         }
         #else
         MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)

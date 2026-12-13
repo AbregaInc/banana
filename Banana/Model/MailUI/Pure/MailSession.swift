@@ -15,6 +15,7 @@ final class MailNavigation: ObservableObject {
     static let detailsKey = "mailShowsDetails"
 
     @Published fileprivate(set) var reader: MailReaderModel?
+    @Published fileprivate(set) var pagerEpoch: UInt64 = 0
     @Published fileprivate(set) var openWhatsApp: MailConversationID?
     @Published fileprivate(set) var scope: MailScope
     @Published fileprivate(set) var detailsAsks = 0
@@ -162,6 +163,7 @@ final class MailSession {
     private var queue: [MailListEffect] = []
     private var isDraining = false
     private var preparedReaders: [MailConversationID: MailReaderModel] = [:]
+    private var settlingBySwipe = false
 
     init(source: MailSource, now: Date, deviceName: String, defaults: UserDefaults? = nil,
          timers: MailTimers = .live, clock: @escaping () -> Date = Date.init, isSample: Bool = false, allowsChanges: Bool = true,
@@ -590,6 +592,8 @@ final class MailSession {
     func settle(on id: MailConversationID) -> Bool {
         guard navigation.composer == nil, let open = navigation.open, open != id else { return false }
         for direction in [MailDirection.older, .newer] where model.neighbourID(of: open, direction) == id {
+            settlingBySwipe = true
+            defer { settlingBySwipe = false }
             step(direction)
             return navigation.open == id
         }
@@ -734,6 +738,7 @@ final class MailSession {
                     }
                     let reader = preparedReaders.removeValue(forKey: id) ?? MailReaderModel(id: id, source: source)
                     reader.startObserving()
+                    if !settlingBySwipe { navigation.pagerEpoch &+= 1 }
                     navigation.reader = reader
                     keepPreparedNeighbours()
                     #else

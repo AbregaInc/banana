@@ -1094,5 +1094,142 @@ final class MessagesCompositeSourceTests: XCTestCase {
             )
         )
     }
+
+    func testRapidEmailArchivesNeverResurrectArchivedRowsFromStaleSnapshots() throws {
+        let email = DelayedEmailArchiveSource()
+        let oldChat = MessagesChatSummary(
+            jid: "99@g.us",
+            title: "Notes",
+            preview: "Review",
+            lastDate: MailFixtureConversations.now.addingTimeInterval(-86_400 * 30),
+            isUnread: true,
+            isArchived: false,
+            isGroup: true,
+            isDraft: false
+        )
+        let feed = MockWhatsAppFeed(chats: [oldChat])
+        let controller = MessagesInboxController(defaults: nil)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1)
+        let session = MailSession(source: source, now: MailFixtureConversations.now, deviceName: "Phone", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+
+        let ids = session.model.rows.prefix(4).map(\.id)
+        XCTAssertEqual(ids.count, 4)
+        XCTAssertFalse(ids[0].isWhatsApp)
+        XCTAssertFalse(ids[1].isWhatsApp)
+        XCTAssertFalse(ids[2].isWhatsApp)
+        let rowA = ids[0], rowB = ids[1], rowC = ids[2]
+
+        session.open(rowA)
+        XCTAssertEqual(session.navigation.reader?.id, rowA)
+
+        session.act(.done)
+        XCTAssertEqual(session.navigation.reader?.id, rowB)
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+
+        session.act(.done)
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB })
+        XCTAssertEqual(email.appliedSequences, [1, 2])
+
+        email.emitApplied(sequence: 1)
+        email.emitApplied(sequence: 2)
+
+        feed.publishChange()
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA }, "WhatsApp republish must not resurrect rowA from seq-0 email snapshot")
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB }, "WhatsApp republish must not resurrect rowB from seq-0 email snapshot")
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+
+        email.deliverSnapshot(appliedThrough: 1, archived: [rowA])
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB }, "Stale seq-1 email snapshot must not resurrect rowB before seq-2 settles")
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+
+        email.deliverSnapshot(appliedThrough: 2, archived: [rowA, rowB])
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowA })
+        XCTAssertFalse(session.model.rows.contains { $0.id == rowB })
+        XCTAssertEqual(session.model.rows.first(where: { !$0.id.isWhatsApp })?.id, rowC)
+        XCTAssertEqual(session.navigation.reader?.id, rowC)
+    }
+}
+
+@MainActor
+private final class DelayedEmailArchiveSource: MailSource {
+    private let backing = MailFixtureSource(samples: Array(MailFixtureConversations.threads().prefix(5)), defaults: nil)
+    private let baseSnapshot: MailListSnapshot
+    private var listObservers: [UUID: (scope: MailScope, callback: @MainActor (MailListSnapshot) -> Void)] = [:]
+    private var eventObservers: [UUID: @MainActor (MailEvent) -> Void] = [:]
+    private var nextSequence: UInt64 = 0
+    private(set) var appliedSequences: [UInt64] = []
+
+    init() {
+        var initial = backing.cachedFirstPage(MailSession.inbox)!
+        initial.appliedThrough = 0
+        self.baseSnapshot = initial
+    }
+
+    var accounts: [MailAccount] { backing.accounts }
+    var canCompose: Bool { backing.canCompose }
+    var supportsScheduledSend: Bool { false }
+    var supportsAccountSwitching: Bool { false }
+    var supportsSenderBlocking: Bool { false }
+    var status: MailStatus { backing.status }
+    var badges: MailBadges { backing.badges }
+    func activate() {}
+    func setVisible(_ visible: Bool) {}
+    func onScreen(_ ids: [MailConversationID]) {}
+    func wants(_ ids: [MailConversationID]) {}
+    func cachedFirstPage(_ scope: MailScope) -> MailListSnapshot? {
+        scope == MailSession.inbox ? baseSnapshot : nil
+    }
+    func observeAccounts(_ onChange: @escaping @MainActor ([MailAccount]) -> Void) -> MailObservation {
+        backing.observeAccounts(onChange)
+    }
+    func observePlaces(_ onChange: @escaping @MainActor (MailPlaces) -> Void) -> MailObservation {
+        backing.observePlaces(onChange)
+    }
+    func observeList(_ scope: MailScope, limit: Int,
+                     _ onChange: @escaping @MainActor (MailListSnapshot) -> Void) -> MailObservation {
+        let token = UUID()
+        listObservers[token] = (scope, onChange)
+        if scope == MailSession.inbox { onChange(baseSnapshot) }
+        return MailObservation { [weak self] in
+            Task { @MainActor [weak self] in self?.listObservers[token] = nil }
+        }
+    }
+    func observeConversation(_ id: MailConversationID,
+                             _ onChange: @escaping @MainActor (MailConversation?) -> Void) -> MailObservation {
+        backing.observeConversation(id, onChange)
+    }
+    func conversation(_ id: MailConversationID) async -> MailConversation? { await backing.conversation(id) }
+    func cachedConversation(_ id: MailConversationID) async -> MailConversation? { await backing.cachedConversation(id) }
+    func body(_ id: MailMessageID) async -> MailBody { await backing.body(id) }
+    func observeEvents(_ onEvent: @escaping @MainActor (MailEvent) -> Void) -> MailObservation {
+        let token = UUID()
+        eventObservers[token] = onEvent
+        return MailObservation { [weak self] in
+            Task { @MainActor [weak self] in self?.eventObservers[token] = nil }
+        }
+    }
+    @discardableResult
+    func apply(_ change: MailChange, to target: MailTarget) -> MailReceipt {
+        nextSequence += 1
+        appliedSequences.append(nextSequence)
+        return MailReceipt(sequence: nextSequence, count: 1)
+    }
+    func emitApplied(sequence: UInt64) {
+        let event = MailEvent.applied(MailReceipt(sequence: sequence, count: 1), count: 1)
+        for observer in Array(eventObservers.values) { observer(event) }
+    }
+    func deliverSnapshot(appliedThrough: UInt64, archived: Set<MailConversationID>) {
+        var snapshot = baseSnapshot
+        snapshot.rows = baseSnapshot.rows.filter { !archived.contains($0.id) }
+        snapshot.total = MailCount(value: snapshot.rows.count, isAtLeast: false)
+        snapshot.appliedThrough = appliedThrough
+        for entry in Array(listObservers.values) where entry.scope == MailSession.inbox {
+            entry.callback(snapshot)
+        }
+    }
 }
 #endif

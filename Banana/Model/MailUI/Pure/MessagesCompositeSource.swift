@@ -307,6 +307,8 @@ final class MessagesCompositeSource: MailSource {
 
     private var nextSeq: UInt64 = 1
     private var highestSettledSeq: UInt64 = 0
+    private var highestObservedEmailAppliedThrough: UInt64 = 0
+    private var draftCompositeSeqs: Set<UInt64> = []
     private var emailToComposite: [UInt64: UInt64] = [:]
     private var compositeToEmail: [UInt64: MailReceipt] = [:]
     private struct Batch {
@@ -491,7 +493,7 @@ final class MessagesCompositeSource: MailSource {
         }
         bufferedEvents = []
         defer { flushEmailEvents() }
-        let mail = mapOutgoingEmailReceipt(email.apply(change, to: emailTarget))
+        let mail = mapOutgoingEmailReceipt(email.apply(change, to: emailTarget), tracksListSnapshot: true)
         guard !split.whatsApp.isEmpty else { return mail }
         let sequence = mail.sequence == 0 ? allocateSequence() : mail.sequence
         let batch = Batch(emailCount: mail.count ?? 0, chatCount: split.whatsApp.count)
@@ -508,7 +510,7 @@ final class MessagesCompositeSource: MailSource {
         bufferedEvents = []
         defer { flushEmailEvents() }
         if let raw = compositeToEmail[seq], batch?.emailCount != 0 {
-            answer = mapOutgoingEmailReceipt(email.undo(raw))
+            answer = mapOutgoingEmailReceipt(email.undo(raw), tracksListSnapshot: !draftCompositeSeqs.contains(seq))
         }
         guard let records = localUndo.removeValue(forKey: seq), !records.isEmpty else {
             answer.restoresMailOnly = batch != nil
@@ -618,6 +620,7 @@ final class MessagesCompositeSource: MailSource {
             let expired = current - retention
             batches[expired] = nil
             localUndo[expired] = nil
+            draftCompositeSeqs.remove(expired)
             if let raw = compositeToEmail.removeValue(forKey: expired) {
                 emailToComposite[raw.sequence] = nil
                 pendingEmailSeqs[raw.sequence] = nil
@@ -626,12 +629,20 @@ final class MessagesCompositeSource: MailSource {
         return current
     }
 
-    private func mapOutgoingEmailReceipt(_ raw: MailReceipt) -> MailReceipt {
+    private func mapOutgoingEmailReceipt(_ raw: MailReceipt, tracksListSnapshot: Bool = false) -> MailReceipt {
         guard raw.sequence > 0 else { return raw }
         let composite = allocateSequence()
         emailToComposite[raw.sequence] = composite
         compositeToEmail[composite] = raw
-        pendingEmailSeqs[raw.sequence] = composite
+        if tracksListSnapshot {
+            if raw.sequence > highestObservedEmailAppliedThrough {
+                pendingEmailSeqs[raw.sequence] = composite
+            } else {
+                highestSettledSeq = max(highestSettledSeq, composite)
+            }
+        } else {
+            draftCompositeSeqs.insert(composite)
+        }
         return MailReceipt(sequence: composite, count: raw.count)
     }
 
@@ -650,20 +661,11 @@ final class MessagesCompositeSource: MailSource {
         let translated: MailEvent
         switch event {
         case .applied(let receipt, let count):
-            let mapped = mapIncomingEmailReceipt(receipt)
-            pendingEmailSeqs.removeValue(forKey: receipt.sequence)
-            highestSettledSeq = max(highestSettledSeq, mapped.sequence)
-            translated = .applied(mapped, count: count)
+            translated = .applied(mapIncomingEmailReceipt(receipt), count: count)
         case .notSaved(let receipt, let problem):
-            let mapped = mapIncomingEmailReceipt(receipt)
-            pendingEmailSeqs.removeValue(forKey: receipt.sequence)
-            highestSettledSeq = max(highestSettledSeq, mapped.sequence)
-            translated = .notSaved(mapped, problem)
+            translated = .notSaved(mapIncomingEmailReceipt(receipt), problem)
         case .refused(let receipt, let failure):
-            let mapped = mapIncomingEmailReceipt(receipt)
-            pendingEmailSeqs.removeValue(forKey: receipt.sequence)
-            highestSettledSeq = max(highestSettledSeq, mapped.sequence)
-            translated = .refused(mapped, failure)
+            translated = .refused(mapIncomingEmailReceipt(receipt), failure)
         case .sendGone(let receipt):
             translated = .sendGone(mapIncomingEmailReceipt(receipt))
         default:
@@ -953,6 +955,7 @@ final class MessagesCompositeSource: MailSource {
             entry.resetPages()
             entry.hasExtraPages = false
             entry.lastEmail = snapshot
+            self.highestObservedEmailAppliedThrough = max(self.highestObservedEmailAppliedThrough, snapshot.appliedThrough)
             let force = entry.needsStructureMerge
             entry.needsStructureMerge = false
             self.publish(entry, force: force)
@@ -1093,7 +1096,11 @@ final class MessagesCompositeSource: MailSource {
         }
         var snapshot = base
         snapshot.scope = requestedScope
-        snapshot.appliedThrough = max(base.appliedThrough, highestSettledSeq)
+        if let earliestUnreflected = pendingEmailSeqs.values.min() {
+            snapshot.appliedThrough = earliestUnreflected - 1
+        } else {
+            snapshot.appliedThrough = max(base.appliedThrough, highestSettledSeq)
+        }
         snapshot.viewKey = viewKey(for: requestedScope)
         snapshot.forcesStructureMerge = forcesStructureMerge ? true : nil
 

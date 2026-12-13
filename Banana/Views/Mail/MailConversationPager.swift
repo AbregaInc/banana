@@ -10,7 +10,7 @@ struct MailConversationPager: View {
     let inlineComposer: Bool
 
     @State private var pages: [MailReaderModel]
-    @State private var scroll = ScrollPosition(idType: MailConversationID.self)
+    @State private var scroll: ScrollPosition
     @State private var phase: ScrollPhase = .idle
     @State private var swiped = false
     @State private var stale = false
@@ -21,6 +21,7 @@ struct MailConversationPager: View {
         self.feed = feed
         self.inlineComposer = inlineComposer
         _pages = State(initialValue: Self.pages(around: reader, in: session))
+        _scroll = State(initialValue: ScrollPosition(id: reader.id))
     }
 
     var body: some View {
@@ -47,11 +48,13 @@ struct MailConversationPager: View {
         }
         .onChange(of: reader.id) { _, _ in refresh() }
         .onReceive(feed.$shown.dropFirst()) { _ in
+            guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
             if phase == .idle { refresh() } else { stale = true }
         }
     }
 
     private func cameToRest() {
+        guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
         let landed = scroll.viewID(type: MailConversationID.self)
         let byHand = swiped
         swiped = false
@@ -66,6 +69,7 @@ struct MailConversationPager: View {
     }
 
     private func refresh() {
+        guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
         let next = Self.pages(around: reader, in: session)
         var transaction = Transaction()
         transaction.disablesAnimations = true
