@@ -96,6 +96,19 @@ final class TaskTicksTests: XCTestCase {
         XCTAssertLessThan(long.count, 60)
     }
 
+    func testFailureMessageNamesTheReminderAndReason() {
+        XCTAssertEqual(
+            TaskTicks.failureMessage(title: "Call the plumber", reason: "This reminder list is read-only."),
+            "Couldn\u{2019}t update \u{201C}Call the plumber\u{201D}: This reminder list is read-only."
+        )
+        let long = TaskTicks.failureMessage(
+            title: "Ask the building manager about the boiler inspection and the roof",
+            reason: "Permission denied."
+        )
+        XCTAssertTrue(long.contains("\u{2026}\u{201D}: Permission denied."), long)
+        XCTAssertLessThan(long.count, 80)
+    }
+
     func testANarrowBlockOpensAsAWhole() {
         XCTAssertFalse(TaskTicks.blockHasTickTarget(width: 50))
         XCTAssertTrue(TaskTicks.blockHasTickTarget(width: 360))

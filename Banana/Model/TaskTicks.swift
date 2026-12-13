@@ -62,6 +62,10 @@ enum TaskTicks {
         return completed ? "Completed \u{201C}\(shown)\u{201D}" : "\u{201C}\(shown)\u{201D} is not done"
     }
 
+    static func failureMessage(title: String, reason: String) -> String {
+        "Couldn\u{2019}t update \u{201C}\(shortened(title))\u{201D}: \(reason)"
+    }
+
     private static func shortened(_ title: String) -> String {
         let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.count > 40 ? String(name.prefix(39)).trimmingCharacters(in: .whitespaces) + "\u{2026}" : name
