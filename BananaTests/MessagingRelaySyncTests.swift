@@ -574,4 +574,102 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertTrue(iosSource.removed.contains { $0.type == MessagingSyncAdapter.stateType && $0.ids.contains(MessagingSyncAdapter.whatsAppStateID) })
         XCTAssertTrue(iosSource.removed.contains { $0.type == MessagingSyncAdapter.threadType && $0.ids.contains(threadID) })
     }
+
+    func testClientSyncCryptoAvoidsLocalKeyGenerationAndPrefersMacHubKey() throws {
+        var stored: [Data] = []
+        var inserts = 0
+        let suiteName = "MessagingRelaySyncClientTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let clientCrypto = MessagingSyncCrypto(
+            read: { stored.isEmpty ? .missing : .found(stored) },
+            insert: { _, bytes in
+                inserts += 1
+                stored.append(bytes)
+                return errSecSuccess
+            },
+            allowsGeneration: false,
+            preferredKeyStorageKey: "messaging.sync.preferredKeyID",
+            defaults: defaults
+        )
+
+        XCTAssertFalse(clientCrypto.hasExistingKey())
+        XCTAssertFalse(clientCrypto.canSeal())
+        XCTAssertEqual(inserts, 0)
+
+        let strayKey = SymmetricKey(data: Data(repeating: 0x01, count: 32))
+        var hubBytes = Data(repeating: 0xfe, count: 32)
+        var hubKey = SymmetricKey(data: hubBytes)
+        while MessagingSyncCrypto.keyID(for: strayKey) >= MessagingSyncCrypto.keyID(for: hubKey) {
+            hubBytes[0] &-= 1
+            hubKey = SymmetricKey(data: hubBytes)
+        }
+        let macCrypto = MessagingSyncCrypto(key: hubKey)
+        let exported = try XCTUnwrap(macCrypto.exportPrimaryKeyBase64())
+
+        XCTAssertTrue(clientCrypto.importKeyBase64(strayKey.withUnsafeBytes { Data($0) }.base64EncodedString()))
+        XCTAssertTrue(clientCrypto.importKeyBase64(exported, prefer: true))
+
+        let state = MessagingRelayState(
+            ownerJID: ownerJID,
+            accountID: "acct-mac",
+            macOnline: true,
+            updatedAtMS: 1_760_100_000_000,
+            chats: [],
+            names: [:],
+            groups: [:],
+            aliases: [:]
+        )
+        let sealedFromMac = try XCTUnwrap(
+            macCrypto.seal(
+                state,
+                syncType: MessagingSyncAdapter.stateType,
+                recordID: MessagingSyncAdapter.whatsAppStateID,
+                updatedAt: state.updatedAtMS
+            )
+        )
+        XCTAssertEqual(
+            clientCrypto.open(
+                MessagingRelayState.self,
+                envelope: sealedFromMac,
+                syncType: MessagingSyncAdapter.stateType,
+                recordID: MessagingSyncAdapter.whatsAppStateID
+            ),
+            .ok(state)
+        )
+
+        let action = MessagingRelayAction(
+            id: "act-prefer-hub",
+            ownerJID: ownerJID,
+            kind: .archive,
+            chatJID: contactJID,
+            text: nil,
+            messageID: nil,
+            senderJID: nil,
+            options: nil,
+            createdAtMS: 1_760_100_001_000,
+            updatedAtMS: 1_760_100_001_000,
+            status: .pending,
+            error: nil
+        )
+        let sealedFromClient = try XCTUnwrap(
+            clientCrypto.seal(
+                action,
+                syncType: MessagingSyncAdapter.actionType,
+                recordID: MessagingSyncAdapter.actionRecordID(action.id),
+                updatedAt: action.updatedAtMS
+            )
+        )
+        XCTAssertEqual(sealedFromClient.kid, MessagingSyncCrypto.keyID(for: hubKey))
+        XCTAssertEqual(
+            macCrypto.open(
+                MessagingRelayAction.self,
+                envelope: sealedFromClient,
+                syncType: MessagingSyncAdapter.actionType,
+                recordID: MessagingSyncAdapter.actionRecordID(action.id)
+            ),
+            .ok(action)
+        )
+    }
 }

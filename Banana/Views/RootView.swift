@@ -318,6 +318,7 @@ struct RootView: View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .task(id: "\(scenePhase == .active)-\(modules.whatsAppEligible)") {
             guard scenePhase == .active, modules.whatsAppEligible else { return }
+            await MobileWhatsApp.shared.recoverDirectSessionIfPresent()
             if MobileWhatsApp.shared.hasSavedSession {
                 try? await MobileWhatsApp.shared.resume()
                 #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT

@@ -1303,4 +1303,14 @@ extension MailTarget {
         }
     }
 }
+
+extension MessagesInboxLane {
+    static func showsPicker(for scope: MailScope, available: Bool) -> Bool {
+        guard available else { return false }
+        switch scope.place {
+        case .mailbox(.inbox), .split: return true
+        default: return false
+        }
+    }
+}
 #endif

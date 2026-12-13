@@ -974,5 +974,125 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertTrue(reGated.rows.filter(\.id.isWhatsApp).isEmpty)
         XCTAssertEqual(Set(reGated.rows.map(\.id)), expectedEmailIDs)
     }
+
+    func testLanePickerShowsAcrossInboxAndSplitWhenAvailable() {
+        let inbox = MailScope(place: .mailbox(.inbox))
+        let unreadInbox = MailScope(place: .mailbox(.inbox), filters: [.unread], account: "noor@plan.example")
+        let split = MailScope(place: .split(MailSplit.importantID))
+        let hiddenScopes = [
+            MailScope(place: .mailbox(.sent)),
+            MailScope(place: .mailbox(.done)),
+            MailScope(place: .mailbox(.drafts)),
+            MailScope(place: .mailbox(.snoozed)),
+            MailScope(place: .label(account: "noor@plan.example", id: "L1")),
+            MailScope(place: .search("dinner")),
+        ]
+
+        XCTAssertTrue(MessagesInboxLane.showsPicker(for: inbox, available: true))
+        XCTAssertTrue(MessagesInboxLane.showsPicker(for: unreadInbox, available: true))
+        XCTAssertTrue(MessagesInboxLane.showsPicker(for: split, available: true))
+        for scope in hiddenScopes {
+            XCTAssertFalse(MessagesInboxLane.showsPicker(for: scope, available: true))
+        }
+
+        XCTAssertFalse(MessagesInboxLane.showsPicker(for: inbox, available: false))
+        XCTAssertFalse(MessagesInboxLane.showsPicker(for: unreadInbox, available: false))
+        XCTAssertFalse(MessagesInboxLane.showsPicker(for: split, available: false))
+        for scope in hiddenScopes {
+            XCTAssertFalse(MessagesInboxLane.showsPicker(for: scope, available: false))
+        }
+    }
+
+    func testDirectLinkTransitionPreservesLinkingUntilMarkerExistsAndResumesOfflineSessions() {
+        let raceBeforeMarker = WhatsAppDirectLinkTransition.evaluate(
+            linked: true,
+            online: false,
+            phase: "connecting",
+            hasSavedSession: false,
+            wasDirectLinking: true,
+            allowResume: false
+        )
+        XCTAssertEqual(
+            raceBeforeMarker,
+            WhatsAppDirectLinkTransition(
+                keepDirectLinking: true,
+                endBackgroundTask: false,
+                shouldResume: false,
+                shouldAdoptStatus: true
+            )
+        )
+
+        let completedWithMarker = WhatsAppDirectLinkTransition.evaluate(
+            linked: true,
+            online: true,
+            phase: "online",
+            hasSavedSession: true,
+            wasDirectLinking: true,
+            allowResume: false
+        )
+        XCTAssertEqual(
+            completedWithMarker,
+            WhatsAppDirectLinkTransition(
+                keepDirectLinking: false,
+                endBackgroundTask: true,
+                shouldResume: false,
+                shouldAdoptStatus: true
+            )
+        )
+
+        let droppedAfterLinkWithoutMarker = WhatsAppDirectLinkTransition.evaluate(
+            linked: true,
+            online: false,
+            phase: "failed",
+            hasSavedSession: false,
+            wasDirectLinking: false,
+            allowResume: true
+        )
+        XCTAssertEqual(
+            droppedAfterLinkWithoutMarker,
+            WhatsAppDirectLinkTransition(
+                keepDirectLinking: false,
+                endBackgroundTask: false,
+                shouldResume: true,
+                shouldAdoptStatus: true
+            )
+        )
+
+        let failedUnlinked = WhatsAppDirectLinkTransition.evaluate(
+            linked: false,
+            online: false,
+            phase: "failed",
+            hasSavedSession: false,
+            wasDirectLinking: true,
+            allowResume: true
+        )
+        XCTAssertEqual(
+            failedUnlinked,
+            WhatsAppDirectLinkTransition(
+                keepDirectLinking: false,
+                endBackgroundTask: true,
+                shouldResume: false,
+                shouldAdoptStatus: false
+            )
+        )
+
+        let unauthedStoreProbe = WhatsAppDirectLinkTransition.evaluate(
+            linked: false,
+            online: false,
+            phase: "",
+            hasSavedSession: false,
+            wasDirectLinking: false,
+            allowResume: true
+        )
+        XCTAssertEqual(
+            unauthedStoreProbe,
+            WhatsAppDirectLinkTransition(
+                keepDirectLinking: false,
+                endBackgroundTask: false,
+                shouldResume: false,
+                shouldAdoptStatus: false
+            )
+        )
+    }
 }
 #endif

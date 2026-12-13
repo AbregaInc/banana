@@ -24,7 +24,7 @@ struct MailSection: View {
         let mode = MessagesInboxRefresh.mode(
             active: scenePhase == .active, visible: sectionInFront, enabled: featureAccess.whatsAppAvailable,
             scope: inboxController.accountScope, direct: mobileWhatsApp.hasSavedSession,
-            paired: mobileWhatsApp.relayClient.isPairedToMac
+            paired: mobileWhatsApp.isPairedToMac
         )
         return mode.map { InboxRequest(mode: $0, unreadOnly: wantsWhatsAppUnreadRefresh) }
     }

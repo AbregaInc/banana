@@ -155,3 +155,50 @@ func TestAcknowledgmentSurvivesLocalWriteFailure(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteLinkedMarker(t *testing.T) {
+	dir := t.TempDir()
+	linkedPath := filepath.Join(dir, "linked")
+	tmpPath := linkedPath + ".tmp"
+
+	if err := writeLinkedMarker("", "15550100001@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, "   "); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(linkedPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no marker for empty inputs, got err=%v", err)
+	}
+
+	if err := os.WriteFile(linkedPath, []byte(" \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, " 15550100001@s.whatsapp.net "); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(linkedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "15550100001@s.whatsapp.net" {
+		t.Fatalf("unexpected marker contents: %q", string(data))
+	}
+	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
+		t.Fatalf("expected temp file removed after rename, got err=%v", err)
+	}
+
+	if err := writeLinkedMarker(dir, "15550100001@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, "15550100002@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(linkedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(updated) != "15550100002@s.whatsapp.net" {
+		t.Fatalf("expected stale marker overwritten, got %q", string(updated))
+	}
+}
