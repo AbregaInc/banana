@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (221)</title>
-      <description>Mail and WhatsApp do less work while idle. This Beta also updates the iPhone and iPad menus, toolbar and calendar.</description>
+      <title>Banana Beta 1.0.9 (223)</title>
+      <description>Archive and restore WhatsApp chats, undo changes and reply from the inbox on Mac, iPhone and iPad.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-221/Banana.dmg" length="398349395" type="application/octet-stream" sparkle:version="221" sparkle:shortVersionString="1.0.8" sparkle:edSignature="6JJBSPZ5KQEg1fVLT8/+ot+qrKs90bmeDn/bNHkkdXnuqMLI5bl9fuDjhoveWEVPCagh97CzTzOJEx10y27/BQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-223/Banana.dmg" length="398393443" type="application/octet-stream" sparkle:version="223" sparkle:shortVersionString="1.0.9" sparkle:edSignature="iO45G5hUXjB2/DYmcoZzojDL6awIfOAC1fEOeoPFdJcbhaEz3APQh2l+BKCVVczQ/o3b8oh30EyDnM5RUdvFBA==" />
     </item>
   </channel>
 </rss>
