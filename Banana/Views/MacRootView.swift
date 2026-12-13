@@ -188,11 +188,20 @@ struct MacRootView: View {
         }
     }
 
-    @AppStorage(ShellRailVisibility.key) private var railShown = true
+    @AppStorage(ShellRailVisibility.key) private var railPreference: Bool?
+
+    private var railShown: Bool {
+        ShellRailVisibility.macShown(preference: railPreference, pages: railPages,
+                                     hasCalendars: !ShellCalendarScope.shared.accounts.isEmpty)
+    }
+
+    private func setRailShown(_ shown: Bool) {
+        if shown != railShown { railPreference = shown }
+    }
 
     private var railVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(get: { railShown ? .all : .detailOnly },
-                set: { railShown = $0 != .detailOnly })
+                set: { setRailShown($0 != .detailOnly) })
     }
 
     @ViewBuilder private var rightPanel: some View {
@@ -312,7 +321,7 @@ struct MacRootView: View {
                     #endif
                     .environment(\.wideShell, true)
                     .environment(\.showsWorkspaceChat, nav.showsAssistant)
-                    .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
+                    .overlay(alignment: .top) { ShellWideResults(section: nav.section, railShown: railShown) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
                         nav.setPanel(.chat)
                     }
@@ -374,7 +383,8 @@ struct MacRootView: View {
                 }
                 #endif
             }
-            .modifier(MacSharedToolbar(section: nav.section, railShown: railShown,
+            .modifier(MacSharedToolbar(section: nav.section,
+                                       railShown: Binding(get: { railShown }, set: setRailShown),
                                        panel: nav.workspacePanel, togglePanel: nav.togglePanel))
             #if BANANA_MODULE_PODCASTS
             .sheet(isPresented: $nav.showFullPlayer) { NowPlayingView() }

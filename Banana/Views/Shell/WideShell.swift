@@ -394,7 +394,11 @@ private struct ShellSidebarMailPlaces: View {
 #endif
 
 struct ShellRailToggle: View {
+    #if os(macOS)
+    @Binding var shown: Bool
+    #else
     @AppStorage(ShellRailVisibility.key) private var shown = true
+    #endif
 
     var body: some View {
         Button { withAnimation(.snappy) { shown.toggle() } } label: {
@@ -614,7 +618,7 @@ private struct ShellDetailToolbar: ViewModifier {
 struct ShellWideResults: View {
     let section: AppSection
     #if os(macOS)
-    @AppStorage(ShellRailVisibility.key) private var railShown = true
+    let railShown: Bool
     #endif
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
