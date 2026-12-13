@@ -120,6 +120,10 @@ enum PlanAttentionLine {
 
 enum ShellRailVisibility {
     static let key = "shellRailShown"
+
+    static func macShown(preference: Bool?, pages: [ShellPage], hasCalendars: Bool) -> Bool {
+        preference ?? (pages.count > 1 || hasCalendars)
+    }
 }
 
 enum ShellFieldMode: Equatable, Sendable {

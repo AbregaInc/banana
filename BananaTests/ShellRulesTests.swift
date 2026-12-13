@@ -1,6 +1,18 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testMacSidebarStartsHiddenOnlyWhenPlanHasNoOtherDestinations() {
+        for pages: [ShellPage] in [[.plan], [.plan, .mail], [.plan, .body]] {
+            for calendars in [false, true] {
+                XCTAssertEqual(ShellRailVisibility.macShown(preference: nil, pages: pages, hasCalendars: calendars),
+                               pages != [.plan] || calendars)
+                for choice in [true, false] {
+                    XCTAssertEqual(ShellRailVisibility.macShown(preference: choice, pages: pages, hasCalendars: calendars), choice)
+                }
+            }
+        }
+    }
+
     func testShortcutsOnlyIncludeEnabledDestinationsInEveryModuleCombination() {
         for mask in 0..<64 {
             let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,

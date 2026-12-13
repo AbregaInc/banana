@@ -3,7 +3,7 @@ import SwiftUI
 
 struct MacSharedToolbar: ViewModifier {
     let section: AppSection
-    let railShown: Bool
+    @Binding var railShown: Bool
     let panel: WorkspacePanel?
     let togglePanel: (WorkspacePanel) -> Void
     @State private var layout = Layout.standard
@@ -34,7 +34,7 @@ struct MacSharedToolbar: ViewModifier {
                 Color.clear
                     .frame(width: 0, height: 0)
                     .toolbar {
-                        ToolbarItem(placement: .navigation) { ShellRailToggle() }
+                        ToolbarItem(placement: .navigation) { ShellRailToggle(shown: $railShown) }
                         ToolbarItem(placement: .navigation) {
                             leading(slots.leading)
                                 .frame(width: layout.leading, height: 36, alignment: .leading)
