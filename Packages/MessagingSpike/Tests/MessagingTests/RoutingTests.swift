@@ -193,7 +193,8 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 }
 
 @Test func chatRowMutationsUseExactChatAndSnoozeRestoresOriginalLane() throws {
-    for change in [WhatsAppAction.ChatChange.archive, .read, .unread] {
+    #expect(try command(.archivedChats("work", limit: 25)) == ["--read-only", "--json", "chats", "list", "--archived", "--query", "work", "--limit", "25"])
+    for change in [WhatsAppAction.ChatChange.archive, .unarchive, .read, .unread] {
         #expect(try command(.changeChat("1@g.us", change)) == ["--json","chats",change.rawValue,"--chat","1@g.us"])
         #expect(throws: WhatsAppFailure.self) { try command(.changeChat("--help", change)) }
     }

@@ -203,12 +203,14 @@ struct MessagingRelayHistoryRequest: Codable, Equatable, Sendable {
 }
 
 struct MessagingRelaySearchRequest: Codable, Equatable, Sendable {
+    var archivedChatsOnly: Bool? = nil
     var query: String
     var limit: Int
     var cursor: String?
 }
 
 struct MessagingRelaySearchResponse: Codable, Equatable, Sendable {
+    var archivedChats: [MessagingRelayChat]? = nil
     var messages: [MessagingRelayMessage]
     var nextCursor: String?
     var ownerJID: String?

@@ -162,7 +162,11 @@ Build the Debug configuration of the `BananaLocalBeta` scheme. When built with `
 
 The connector build runs the mobile archive regression test on the host, covering an unlinked store, chronological history, continuation, unread filtering, search, and offline mutation handling. Simulator review can open a seeded conversation with `--mail --mail-fixtures --messages-open-chat <fixture-chat-jid>`. Live delivery requires a linked test account.
 
-The shell’s Search or ask field searches mail and the local WhatsApp archive. Opening a WhatsApp result shows the matched message in context. The mobile inbox offers leading swipe actions for read state and snooze, and a trailing swipe archives the conversation. The Mac row context menu exposes the same actions and the inbox lane choice. Mail uses its existing action queue; WhatsApp archive and read-state commands use the active WhatsApp session. A WhatsApp snooze belongs to the local Banana inbox and expires into the original lane.
+The shell’s Search or ask field searches mail and WhatsApp. Search by chat name to find an archived conversation. Search for archived chats through Desktop Link requires a connected Mac with support for the same query. The row menu and trailing swipe offer Unarchive for archived results. Archiving affects the whole WhatsApp chat. Snooze stays in Banana and returns the chat to its original lane.
+
+With focus outside a text field, E archives, Shift-E moves a chat back to the inbox, Z undoes the last supported change, U toggles read status, H opens Snooze and R focuses the WhatsApp composer. The pane and full conversation share the reply command so only the visible editor takes focus. Star and Forward are message actions in WhatsApp and have no conversation shortcut.
+
+Check a direct link and a Mac relay with the same sequence. Archive a chat and immediately undo it, then archive again and find the chat by name. Unarchive from search and verify the inbox on the paired phone. In both the pane and full conversation, press R and type the shortcut letters. They should go into the draft without changing the inbox. Verify new links show Banana followed by the device name when available.
 
 On iPhone, request a phone-number linking code in Banana and enter it in WhatsApp’s linked-device settings on the same phone. For Banana Desktop Link, Settings accepts either a live scan of the Mac pairing QR or a screenshot selected from Photos.
 

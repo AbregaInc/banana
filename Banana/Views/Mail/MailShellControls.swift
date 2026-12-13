@@ -124,17 +124,23 @@ struct MailActionsMenu: View {
 
     var body: some View {
         Menu {
+            let target = session.openConversation ?? session.model.cursor
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                if target?.isWhatsApp != true {
+                    Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
+                    Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                }
             }
-            .disabled(!session.allowsComposing)
+            .disabled(target?.isWhatsApp == true ? !session.allowsChanges : !session.allowsComposing)
             Section {
-                Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
-                    .disabled(!session.canPerform(.done))
-                Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                    .disabled(!session.canPerform(.toggleStar))
+                let archive = MailArchiveCommand(session.model.rows.first { $0.id == target })
+                Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
+                    .disabled(!session.canPerform(archive.action))
+                if target?.isWhatsApp != true {
+                    Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                        .disabled(!session.canPerform(.toggleStar))
+                }
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
                     .disabled(!session.canPerform(.toggleRead))
                 MailSnoozeMenu(session: session)

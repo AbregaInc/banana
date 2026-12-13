@@ -17,6 +17,7 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
     var requestedLimits: [Int] = []
     func requestMoreChats(limit: Int, unreadOnly: Bool) { requestedLimits.append(limit) }
     var failArchive = false
+    var delayArchive = false
     var failRead = false
     var archivedCalls: [(Bool, String)] = []
     var readCalls: [(Bool, String)] = []
@@ -42,6 +43,7 @@ private final class MockWhatsAppFeed: MessagesChatFeed {
 
     func setArchived(_ archived: Bool, chatJID: String) async throws {
         archivedCalls.append((archived, chatJID))
+        if archived && delayArchive { try await Task.sleep(for: .milliseconds(20)) }
         if failArchive { throw MockFeedError.unavailable }
         if let index = chatSummaries.firstIndex(where: { $0.jid == chatJID }) {
             let existing = chatSummaries[index]
@@ -161,6 +163,52 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertFalse(rows.isEmpty)
         XCTAssertEqual(rows, email.cachedFirstPage(scope)?.rows)
         XCTAssertTrue(feed.searchCalls.isEmpty)
+    }
+
+    func testArchivedSearchResultCanBeUnarchivedAndUndone() async throws {
+        let feed = MockWhatsAppFeed()
+        feed.searchResults = [MessagesChatSummary(jid: "1@g.us", title: "Notes", preview: "",
+                                                 lastDate: Date(), isUnread: false, isArchived: true,
+                                                 isGroup: true, isDraft: false)]
+        let controller = MessagesInboxController(defaults: nil)
+        controller.accountScope = .whatsApp
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let found = expectation(description: "Archived result")
+        var row: MailRow?
+        let list = source.observeList(MailScope(place: .search("Notes")), limit: 25) { snapshot in
+            if row == nil && !snapshot.rows.isEmpty { found.fulfill() }
+            row = snapshot.rows.first
+        }
+        defer { list.cancel() }
+        await fulfillment(of: [found], timeout: 2)
+        let id = try XCTUnwrap(row?.id)
+        XCTAssertEqual(MailArchiveCommand(row).action, .notDone)
+        let settled = expectation(description: "Unarchived and archived again")
+        settled.expectedFulfillmentCount = 2
+        let events = source.observeEvents { if case .applied = $0 { settled.fulfill() } }
+        defer { events.cancel() }
+        let receipt = source.apply(.notDone, to: .conversations([id]))
+        XCTAssertEqual(MailArchiveCommand(row).action, .done)
+        XCTAssertEqual(source.undo(receipt).count, 1)
+        await fulfillment(of: [settled], timeout: 2)
+        XCTAssertEqual(feed.archivedCalls.map(\.0), [false, true])
+        XCTAssertEqual(MailArchiveCommand(row).action, .notDone)
+    }
+
+    func testRapidArchiveAndUndoReachTheChatInOrder() async throws {
+        let feed = MockWhatsAppFeed(chats: [chat(1)])
+        feed.delayArchive = true
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: MessagesInboxController(defaults: nil), whatsApp: feed)
+        let id = MailConversationID.whatsApp(account: "1@s.whatsapp.net", chat: "1@g.us")
+        let completed = expectation(description: "Both changes confirmed")
+        completed.expectedFulfillmentCount = 2
+        let observation = source.observeEvents { if case .applied = $0 { completed.fulfill() } }
+        defer { observation.cancel() }
+        let receipt = source.apply(.done, to: .conversations([id]))
+        XCTAssertEqual(source.undo(receipt).count, 1)
+        await fulfillment(of: [completed], timeout: 2)
+        XCTAssertEqual(feed.archivedCalls.map(\.0), [true, false])
+        XCTAssertEqual(feed.chatSummaries.first?.isArchived, false)
     }
 
     func testMixedUndoLeavesAnIrreversibleChatArchived() async throws {
@@ -587,12 +635,25 @@ final class MessagesCompositeSourceTests: XCTestCase {
         let sessObs = source.observeEvents { sessionEvents.append($0) }
         defer { sessObs.cancel() }
 
+        var paneFocus = 0
+        let paneRequests = session.whatsAppReplyRequests(for: waID, inPane: true).sink { paneFocus += 1 }
+        defer { paneRequests.cancel() }
+        XCTAssertTrue(session.handle(.character("r")))
+        XCTAssertEqual(paneFocus, 1)
         session.open(waID)
         XCTAssertEqual(session.navigation.openWhatsApp, waID)
         XCTAssertNil(session.navigation.reader)
         XCTAssertEqual(session.openConversation, waID)
         XCTAssertTrue(session.handle(.character("s"), shift: false, typed: "s"))
+        var focusCount = 0
+        let focus = session.whatsAppReplyRequests(for: waID).sink { focusCount += 1 }
+        defer { focus.cancel() }
+        XCTAssertTrue(session.handle(.character("f")))
+        XCTAssertEqual(focusCount, 0)
         XCTAssertTrue(session.handle(.character("r"), shift: false, typed: "r"))
+        XCTAssertEqual(focusCount, 1)
+        XCTAssertEqual(paneFocus, 1)
+        XCTAssertNil(session.whatsAppReplyTarget.value)
         XCTAssertNil(session.composer)
         XCTAssertTrue(sessionEvents.isEmpty)
         XCTAssertEqual(session.openConversation, waID)

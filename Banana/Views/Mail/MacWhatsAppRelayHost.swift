@@ -233,6 +233,13 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
               account.connection != .revoked, account.connection != .failed else {
             throw WhatsAppRelayHostError.unavailable
         }
+        if query.archivedChatsOnly == true {
+            let chats = try await account.archivedChats(matching: query.query, limit: query.limit, account: accountID)
+            let owner = await resolvedOwnerJID(accountID: accountID)
+            guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+            let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: "") }
+            return MessagingRelaySearchResponse(archivedChats: results, messages: [], nextCursor: nil, ownerJID: owner)
+        }
         let data = try await account.read(.search(query.query, limit: max(1, min(query.limit, 100)), cursor: query.cursor), account: accountID)
         let rows = try WhatsAppInbox.records(data)
         await account.resolveNames(WhatsAppInbox.identities(rows), account: accountID)
@@ -341,7 +348,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             case .archive:
                 try await account.changeChat(action.chatJID, action: .archive, account: accountID)
             case .unarchive:
-                throw WhatsAppRelayHostError.actionFailed("Unarchiving WhatsApp chats is unsupported")
+                try await account.changeChat(action.chatJID, action: .unarchive, account: accountID)
             case .markUnread:
                 try await account.changeChat(action.chatJID, action: .unread, account: accountID)
             }

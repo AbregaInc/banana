@@ -225,7 +225,10 @@ func call(r request) (any, error) {
 		return a.DB().GetChat(r.Chat)
 	case "chats":
 		archived := false
-		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit, Archived: &archived}
+		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit}
+		if r.Text == "" {
+			filter.Archived = &archived
+		}
 		if r.Unread {
 			filter.Unread = &r.Unread
 		}
@@ -247,7 +250,7 @@ func call(r request) (any, error) {
 			}
 			seen[msg.ChatJID] = true
 			chat, err := a.DB().GetChat(msg.ChatJID)
-			if err == nil && !chat.Archived && (!r.Unread || chat.Unread) {
+			if err == nil && (!r.Unread || chat.Unread) {
 				chats = append(chats, chat)
 			}
 		}
