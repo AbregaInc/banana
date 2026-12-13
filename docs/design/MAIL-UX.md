@@ -1130,7 +1130,7 @@ drops the filters (T31).
 
 | Key | Action | Versus Superhuman |
 |---|---|---|
-| ⌘↩ | Send | Same |
+| ⌘↩ | Send (archives a reply while the Archive toggle is on) | **Configurable**: default-on Archive toggle with explicit override via ⌘⇧↩ |
 | ⌘⇧↩ | Send and Done | Same |
 | ⌥⌘↩ | Send now, with no undo hold | **Differs**: Superhuman's ⌘⇧Z is Redo in every Mac text field |
 | ⌘⇧O / ⌘⇧C / ⌘⇧B | To / Cc / Bcc | Same |
@@ -1204,7 +1204,7 @@ release.
 |---|---|
 | Conversation *(when there is a target)* | Mark Done (`E`) · Not done / Not spam / Restore (`⇧E`) · Star (`S`) · Mark unread (`U`) · Label… (`L`) · Move… (`V`) · Remove label (`Y`) · Trash (`#`) · Spam (`!`) · Snooze… (`H`) · Open attachment… · Find in conversation (⌘F) · Open in Gmail · Copy link |
 | Reply | Reply to all (`↵`) · Reply (`R`) · Forward (`F`) · Next conversation (`J`) · Previous conversation (`K`) |
-| Compose | New message (`C`) · *in a composer:* Send (⌘↩) · Send and Done (⌘⇧↩) · Send now (⌥⌘↩) · Send later… (⌘⇧L) · Remind me if no reply… (⌘⇧H) · Attach file (⌘⇧A) · Discard draft (⌘⇧,) · *during a hold:* Undo send |
+| Compose | New message (`C`) · *in a composer:* Send (⌘↩, honoring the default-on Archive toggle on replies) · Send and Archive (⌘⇧↩) · Send now (⌥⌘↩) · Send later… (⌘⇧L) · Remind me if no reply… (⌘⇧H) · Attach file (⌘⇧A) · Discard draft (⌘⇧,) · *during a hold:* Undo send |
 | Go to | Each split · Starred (`G S`) · Drafts (`G D`) · Sent (`G T`) · Outbox (`G U`) · Done (`G E`) · All mail (`G A`) · Spam (`G !`) · Trash (`G #`) · Label… (`G L`) |
 | Filter | Unread (`⇧U`) · Starred (`⇧S`) · Important (`⇧I`) · No reply (`⇧R`) · Show only *account* (`⌃n`) · All accounts (`⌃0`) |
 | Select | Select (`X`) · Select all from here (⌘A) · Select all (⌘⇧A) |
@@ -2439,8 +2439,8 @@ was asleep is fixed in 6.5.5 and does not wait for the probes.
 
 | | Key · touch | What is seen, in the next frame |
 |---|---|---|
-| **Send** | ⌘↩ · Send | The composer is gone. The message is the last card of the conversation, reading "Sending… · **Undo**" where its date will be. Toast: "Sending · Undo", for the length of the hold. When Gmail has it, the line is replaced by the time. A send that completes inside a minute announces nothing more. |
-| **Send and Done** | ⌘⇧↩ · hold Send, or More | The same, and the conversation is marked Done and the next one opens (T16, T38). Toast: "Sending · marked Done · Undo". After ⌘↩ alone, the conversation stays open. |
+| **Send** | ⌘↩ · Send | The composer is gone. The message is the last card of the conversation, reading "Sending… · **Undo**" where its date will be. On a reply with the default-on Archive toggle enabled, the conversation is archived and the next one opens (T16, T38); with the toggle off (or on a new message), it stays open and toast reads "Sending · Undo". When Gmail has it, the line is replaced by the time. |
+| **Send and Archive** | ⌘⇧↩ · Archive toggle + Send | Archives the reply even if the Archive toggle was turned off. Toast: "Sending · archived · Undo". |
 | **Send now** | ⌥⌘↩ · hold Send, or More | As Send, with no hold and so no Undo. Toast: "Sent." |
 | **Offline** | | Toast: "Will send when Banana is next open and online · Undo". The card reads "Waiting to send", with **Edit** and **Don't send** (7.6). |
 

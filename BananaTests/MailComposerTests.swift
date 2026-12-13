@@ -1022,6 +1022,7 @@ final class MailComposerTests: XCTestCase {
 
     func testConfirmedSendShowsSentOnlyForItsOwnDraftAndStopsOfferingUndo() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "A reply"
         let draft = try XCTUnwrap(composer.draftID)
@@ -1036,6 +1037,7 @@ final class MailComposerTests: XCTestCase {
 
     func testFailedSendOffersRetryWithoutClaimingDelivery() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "A reply"
         let draft = try XCTUnwrap(composer.draftID)
@@ -1122,6 +1124,7 @@ final class MailComposerTests: XCTestCase {
 
     func testSendLeavesTheComposerAddsTheMessageMarkedAsSampleAndOffersUndoForTenSeconds() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.focusLanded(on: .body)
         composer.body = "Looks right. Send it."
@@ -1201,6 +1204,7 @@ final class MailComposerTests: XCTestCase {
 
     func testUndoAfterTheHoldSaysAlreadySentAndUnsendsNothing() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "Gone"
         h.session.sendComposer()
@@ -1278,6 +1282,7 @@ final class MailComposerTests: XCTestCase {
 
     func testTheSendChordSendsAndLeavesTheConversationInTheInbox() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "On it."
         XCTAssertTrue(h.session.perform(.send))
@@ -1308,6 +1313,7 @@ final class MailComposerTests: XCTestCase {
 
     func testTheTwoSendChordsInEitherOrderWithAnUndoBetween() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "On it."
         XCTAssertTrue(h.session.perform(.sendAndDone))
@@ -1701,6 +1707,66 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(events6.count, 1)
         XCTAssertEqual(events6.first?.outcome, .sentLightlyEdited)
         XCTAssertEqual(events6.first?.register, "sameDomain")
+    }
+
+    func testArchiveOnSendDefaultsEnabledAndRepliesArchiveOnSend() async throws {
+        let suiteName = "MailComposerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let source = MailFixtureSource()
+        let session = MailSession(source: source, now: source.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        session.enter()
+        XCTAssertTrue(session.navigation.archiveOnSend)
+
+        XCTAssertTrue(session.handle(.character("r"), shift: false, typed: "r"))
+        let reply = try XCTUnwrap(session.composer)
+        await reply.waitForDraft()
+        reply.body = "On it."
+        XCTAssertTrue(session.perform(.send))
+        XCTAssertFalse(session.model.rows.contains { $0.id == id("q3") })
+        let archivedThread = await source.conversation(id("q3"))
+        XCTAssertEqual(archivedThread?.inInbox, false)
+
+        session.begin(.new, from: account)
+        let standalone = try XCTUnwrap(session.composer)
+        await standalone.waitForDraft()
+        standalone.to = [MailPerson(name: nil, address: "noor@plan.example", isMe: false, isKnown: false, fromTheirMail: false)]
+        standalone.subject = "Standalone"
+        standalone.body = "Hello"
+        let beforeInbox = session.model.rows.count
+        session.sendComposer()
+        XCTAssertEqual(session.model.rows.count, beforeInbox)
+    }
+
+    func testTurningOffArchiveOnSendLeavesReplyInInboxAndPersists() async throws {
+        let suiteName = "MailComposerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let source1 = MailFixtureSource()
+        let s1 = MailSession(source: source1, now: source1.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        s1.enter()
+        s1.navigation.setArchiveOnSend(false)
+
+        let source2 = MailFixtureSource()
+        let s2 = MailSession(source: source2, now: source2.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        s2.enter()
+        XCTAssertFalse(s2.navigation.archiveOnSend)
+
+        XCTAssertTrue(s2.handle(.character("r"), shift: false, typed: "r"))
+        let reply = try XCTUnwrap(s2.composer)
+        await reply.waitForDraft()
+        reply.body = "Keeping in inbox."
+        s2.sendComposer()
+        XCTAssertTrue(s2.model.rows.contains { $0.id == id("q3") })
+
+        XCTAssertTrue(s2.handle(.character("r"), shift: false, typed: "r"))
+        let explicit = try XCTUnwrap(s2.composer)
+        await explicit.waitForDraft()
+        explicit.body = "Archive anyway."
+        XCTAssertTrue(s2.perform(.sendAndDone))
+        XCTAssertFalse(s2.model.rows.contains { $0.id == id("q3") })
     }
 
 }

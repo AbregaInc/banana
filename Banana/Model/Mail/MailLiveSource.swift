@@ -2552,6 +2552,16 @@ extension MailLiveSource {
         }
     }
 
+    nonisolated static let latestConversationReadingSQL = """
+        SELECT m.internal_date, m.arrival_seq
+        FROM account a
+        JOIN thread t ON t.account_pk=a.account_pk
+        JOIN message m ON m.thread_pk=t.thread_pk
+        WHERE a.email=? AND t.gmail_id=?
+        ORDER BY m.internal_date DESC
+        LIMIT 1
+        """
+
     private func enqueue(_ change: MailChange, to target: MailTarget, accepted: ((Bool) -> Void)?) -> MailReceipt {
         guard nextActionSequence > 0, nextActionSequence < Int64.max else {
             status.value.store = .cannotSave(.unavailable)
@@ -2611,6 +2621,16 @@ extension MailLiveSource {
                         }
                         return [MailActionReading(id: MailConversationID(account: message.account, thread: row["thread"]),
                             asOf: row["internal_date"], arrivalSequence: row["arrival_seq"])]
+                    }
+                } else if case .conversations(let conversations) = target, !conversations.isEmpty {
+                    resolved = try await self.stores.index.read { db in
+                        try conversations.map { id in
+                            guard let row = try Row.fetchOne(db, sql: Self.latestConversationReadingSQL,
+                                arguments: [id.account.lowercased(), id.thread]) else {
+                                throw MailActionCoordinator.Failure.missingConversation
+                            }
+                            return MailActionReading(id: id, asOf: row["internal_date"], arrivalSequence: row["arrival_seq"])
+                        }
                     }
                 } else { throw MailIntentStore.Failure.invalidGroup }
                 let targets = resolved.map {

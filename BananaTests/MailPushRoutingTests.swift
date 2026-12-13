@@ -85,4 +85,19 @@ final class MailPushRoutingTests: XCTestCase {
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         XCTAssertEqual(json, ["account": "noor@plan.example", "device": "dev-1", "message": "msg-1", "thread": "thr-1"])
     }
+
+    func testThreadOnlyMailAlertStillOffersAndMapsArchiveAction() throws {
+        let categories = NotificationRoute.categories(food: false)
+        let mailCategory = try XCTUnwrap(categories.first { $0.identifier == NotificationRoute.mailCategory })
+        let archiveAction = try XCTUnwrap(mailCategory.actions.first { $0.identifier == NotificationRoute.mailDoneAction })
+        XCTAssertFalse(archiveAction.options.contains(.foreground))
+
+        let route = NotificationRoute.of(
+            identifier: "thread-notif",
+            category: NotificationRoute.mailCategory,
+            userInfo: ["b": ["k": "mail-alert", "a": "noor@plan.example", "t": "thr-77"]]
+        )
+        XCTAssertEqual(route, .mail)
+        XCTAssertEqual(route.action(NotificationRoute.mailDoneAction), .markMailDone)
+    }
 }

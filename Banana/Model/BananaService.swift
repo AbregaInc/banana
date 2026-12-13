@@ -294,6 +294,7 @@ enum BananaService {
             var invited: Bool
             var guest: Guest
             var place: Place?
+            var createdAt: Date? = nil
         }
         var bookings: [Booking]
 

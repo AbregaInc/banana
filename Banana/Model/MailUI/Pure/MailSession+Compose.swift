@@ -205,7 +205,7 @@ extension MailSession {
         return true
     }
 
-    func sendComposer(thenDone: Bool = false) {
+    func sendComposer(thenDone: Bool? = nil) {
         guard let composer, composer.isReady else { return }
         if let problem = composer.sendProblem() {
             switch problem {
@@ -236,7 +236,8 @@ extension MailSession {
             return
         }
 
-        if thenDone, let host, canPerform(.sendAndDone, on: host) {
+        let archive = thenDone ?? navigation.archiveOnSend
+        if archive, let host, canPerform(.sendAndDone, on: host) {
             if model.rows.contains(where: { $0.id == host }) {
                 pendingSend = PendingSend(draft: draft.id, host: host)
                 send(.act(.sendAndDone, on: host))

@@ -1411,3 +1411,43 @@ test("a guest cookie's POST: the CSRF token must match exactly", async () => {
   }
   assert.equal((await s.page("POST", "/b/undo", { body: { manage: "x" }, cookies: jar, csrf: right })).status, 404);
 });
+
+test("host booking emails: confirmed, moved, cancelled reach the host in their zone and /v1/booking/upcoming includes createdAt", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+  const booked = await s.book(slots[0].start, { note: "Discuss milestones", zone: "Europe/London" });
+  await s.settle();
+  const [hostConfirmed] = s.mails("hostConfirmed");
+  assert.equal(hostConfirmed.to, "noor@example.com");
+  assert.equal(hostConfirmed.replyTo, "sam@example.com");
+  assert.match(hostConfirmed.subject, /Booked: Sam Lee .* New York time/);
+  assert.match(hostConfirmed.text, /Discuss milestones/);
+  assert.match(hostConfirmed.text, /Manage booking:/);
+
+  const upcoming = await s.call("GET", "/v1/booking/upcoming", { session: s.session });
+  assert.equal(upcoming.json.bookings.length, 1);
+  assert.ok(Date.parse(upcoming.json.bookings[0].createdAt) > 0);
+
+  const m = ref(booked.json.booking);
+  await s.page("POST", `/m/${m}/move`, { body: { start: slots[4].start, zone: "Europe/Paris" } });
+  await s.settle();
+  const [hostMoved] = s.mails("hostMoved");
+  assert.equal(hostMoved.to, "noor@example.com");
+  assert.equal(hostMoved.replyTo, "sam@example.com");
+  assert.match(hostMoved.subject, /Moved: Sam Lee .* New York time/);
+
+  await s.page("POST", `/m/${m}/cancel`, { body: { reason: "Conflict came up" } });
+  await s.settle();
+  const [hostCancelled] = s.mails("hostCancelled");
+  assert.equal(hostCancelled.to, "noor@example.com");
+  assert.equal(hostCancelled.replyTo, "sam@example.com");
+  assert.match(hostCancelled.subject, /Cancelled: Sam Lee .* New York time/);
+  assert.match(hostCancelled.text, /Conflict came up/);
+
+  const deleted = await s.book(slots[8].start, { email: "kim@example.com", cookies: new Map() });
+  await s.settle();
+  const confirmedBeforeHostDelete = s.mails("hostCancelled").length;
+  s.google.events.set("primary-refresh-noor", []);
+  await s.page("GET", `/m/${ref(deleted.json.booking)}`);
+  assert.equal(s.mails("hostCancelled").length, confirmedBeforeHostDelete, "host-deleted event sends no self-cancel mail");
+});

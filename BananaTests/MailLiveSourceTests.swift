@@ -1890,6 +1890,16 @@ import CoreText
         XCTAssertTrue(saved)
     }
 
+    func testMailNotificationConversationsTargetResolvesIndexedReadingWithoutLoadedRows() async throws {
+        let (stores, _, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let missing = await source.applyFromNotification(.done, to: .conversations([MailConversationID(account: row.id.account, thread: "absent")]))
+        XCTAssertFalse(missing)
+        let saved = await source.applyFromNotification(.done, to: .conversations([row.id]))
+        XCTAssertTrue(saved)
+        let inbox = try await MailIndexReader(stores: stores).page(PageRequest(view: .unified(.inbox), account: nil, filters: [], before: nil, limit: 20))
+        XCTAssertFalse(inbox.contains { $0.thread == row.id.thread })
+    }
+
     func testLiveIntentFailurePublishesFailureAndUnchangedAcknowledgedRows() async throws {
         let (stores, intent, source, row) = try await actionSource()
         let injection = try await Task.detached { try DatabaseQueue(path: stores.directories.intentDatabase.path) }.value

@@ -5,7 +5,7 @@ import { dayAround, generateSlots, MINUTE, nearest, shortWhen } from "./slots.js
 import { placed, publicPlace, typesFrom } from "./types.js";
 import { whereaboutsFrom, zoneOf } from "./whereabouts.js";
 import { readDay, STALE, rebuildSnapshot } from "./busy.js";
-import { bookingEmail } from "./email.js";
+import { bookingEmail, hostBookingEmail } from "./email.js";
 import { icsFile } from "./ics.js";
 
 const DAY = 24 * 60 * MINUTE;
@@ -138,6 +138,7 @@ async function mailFields(ctx, row, host) {
   const type = host?.types.find((x) => x.id === row.type_id);
   return {
     ...row, hostName: host?.name ?? "your host", hostEmail: host?.email ?? null,
+    hostZone: host?.accountZone ?? type?.timeZone ?? "UTC",
     manageUrl: `${base}/m/${ref}`, pageUrl: host ? `${base}/${host.handle}${type ? `/${type.slug}` : ""}` : base,
   };
 }
@@ -155,6 +156,17 @@ export async function mail(ctx, kind, row, host, extra = {}) {
   if (!row.guest_email) return false;
   try {
     await ctx.deps.email.send(bookingEmail(kind, { ...(await mailFields(ctx, row, host)), ...extra }, { from: ctx.config.emailFrom }));
+    return true;
+  } catch (error) {
+    console.log(`booking: ${kind} email failed (${error.code ?? error.name})`);
+    return false;
+  }
+}
+
+export async function mailHost(ctx, kind, row, host, extra = {}) {
+  if (!ctx.deps.email?.enabled || !host?.email) return false;
+  try {
+    await ctx.deps.email.send(hostBookingEmail(kind, { ...(await mailFields(ctx, row, host)), ...extra }, { from: ctx.config.emailFrom }));
     return true;
   } catch (error) {
     console.log(`booking: ${kind} email failed (${error.code ?? error.name})`);
@@ -394,6 +406,7 @@ async function confirmedNews(ctx, id, host) {
   if (fresh.invite === "sent") {
     const zone = host?.accountZone ?? type?.timeZone ?? "UTC";
     await pushHost(ctx, fresh.account_id, `${fresh.guest_name ?? "Someone"} booked ${fresh.type_title}, ${shortWhen(Number(fresh.start_at), zone)}`, `bk-${fresh.manage_id}`, { row: fresh });
+    await mailHost(ctx, "hostConfirmed", fresh, host);
   }
 }
 
@@ -474,6 +487,7 @@ export async function cancel(ctx, row, host, { by = "guest", reason = null } = {
     const zone = host?.accountZone ?? "UTC";
     const why = reason ? `: ${String(reason).slice(0, 120)}` : "";
     deps.defer(pushHost(ctx, row.account_id, `${row.guest_name ?? "A guest"} cancelled ${row.type_title}, ${shortWhen(Number(row.start_at), zone)}${why}`, `bk-${row.manage_id}`, { row, gone: true, cancelled: true }));
+    deps.defer(mailHost(ctx, "hostCancelled", row, host, { reason }));
   }
   return true;
 }
@@ -534,7 +548,10 @@ export async function patchTime(ctx, id, access = null, { fromJob = false, zone:
     if (!patched) throw new GoogleError("event gone", 404);
     await deps.db.run("UPDATE bookings SET patch_pending = 0, work_tries = 0, next_at = NULL, move_undo_until = NULL, moved_from = NULL WHERE id = ?", id);
     const told = await deps.db.run("UPDATE bookings SET pending_push = NULL WHERE id = ? AND pending_push IS NOT NULL", id);
-    if (told.changes && row.pending_push) await pushHost(ctx, row.account_id, row.pending_push, `bk-${row.manage_id}`, { row });
+    if (told.changes && row.pending_push) {
+      await pushHost(ctx, row.account_id, row.pending_push, `bk-${row.manage_id}`, { row });
+      await mailHost(ctx, "hostMoved", row, host ?? await readHost(ctx, { account: row.account_id }));
+    }
     return true;
   } catch (error) {
     console.log(`booking: move failed at Google (${error.name} ${error.status ?? ""})`.trim());

@@ -233,10 +233,14 @@ final class GoogleCalendarService: ObservableObject {
     var isConnected: Bool { !accounts.isEmpty }
 
     private func account(forCalendarID id: String) -> GoogleAccountCredential? {
-        guard let email = calendars.first(where: { $0.id == id })?.accountEmail else {
-            return accounts.count == 1 ? accounts.first : nil
+        let normalized = id.lowercased()
+        if let email = calendars.first(where: { $0.id == id || $0.id.lowercased() == normalized })?.accountEmail {
+            return accounts.first { $0.id == email.lowercased() }
         }
-        return accounts.first { $0.id == email.lowercased() }
+        if let direct = accounts.first(where: { $0.id == normalized }) {
+            return direct
+        }
+        return accounts.count == 1 ? accounts.first : nil
     }
 
     var writableCalendarInfos: [CalendarSourceInfo] {
@@ -1838,18 +1842,19 @@ final class GoogleCalendarService: ObservableObject {
         lastError = nil
     }
 
-    func respond(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async throws {
+    func respond(to meeting: MeetingInfo, with response: GoogleCalendarRSVP, accountEmail: String? = nil) async throws {
         guard let infoID = meeting.eventID, let route = Self.rawEventRoute(from: infoID) else {
             throw GoogleCalendarError.eventUnavailable
         }
-        try await respondToInvite(calendarID: route.calendarID, eventID: route.eventID, with: response)
+        try await respondToInvite(calendarID: route.calendarID, eventID: route.eventID, with: response, accountEmail: accountEmail)
     }
 
-    func respondToInvite(calendarID: String, eventID: String, with response: GoogleCalendarRSVP) async throws {
+    func respondToInvite(calendarID: String, eventID: String, with response: GoogleCalendarRSVP, accountEmail: String? = nil) async throws {
         await restoreIfNeeded()
+        let credential = accountEmail.flatMap { email in accounts.first { $0.id == email.lowercased() } }
         let route = (calendarID: calendarID, eventID: eventID)
         let url = Self.eventURL(calendarID: route.calendarID, eventID: route.eventID)
-        let data = try await send(url: url, method: "GET", body: nil, account: nil)
+        let data = try await send(url: url, method: "GET", body: nil, account: credential)
         guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let attendees = json["attendees"] as? [[String: Any]],
               let updated = GoogleRSVPPatch.attendees(attendees, replying: response) else {
@@ -1859,7 +1864,7 @@ final class GoogleCalendarService: ObservableObject {
         noteOwnWrite(route.eventID)
         _ = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: route.eventID,
                                               sendUpdates: true),
-                           method: "PATCH", body: body, account: nil)
+                           method: "PATCH", body: body, account: credential)
         lastError = nil
         invalidateEventCache()
     }
@@ -1965,8 +1970,7 @@ final class GoogleCalendarService: ObservableObject {
         var events: [GoogleEvent] = [], seen = Set<String>(), token: String?
         repeat {
             try Task.checkCancellation()
-            components.queryItems = [URLQueryItem(name: "iCalUID", value: iCalUID)]
-            if let token { components.queryItems?.append(URLQueryItem(name: "pageToken", value: token)) }
+            components.queryItems = MailInviteEvent.lookupQueryItems(iCalUID: iCalUID, pageToken: token)
             let page: GoogleEventsResponse = try await request(url: components.url!, account: credential)
             events.append(contentsOf: (page.items ?? []).filter { $0.status != "cancelled" })
             token = page.nextPageToken

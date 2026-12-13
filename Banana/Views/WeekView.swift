@@ -23,20 +23,6 @@ private struct CalendarRefreshStatus<Content: View>: View {
     var body: some View { content(loading.active) }
 }
 
-@MainActor
-private final class CalendarMountSnapshot<Value> {
-    private var value: Value?
-
-    func resolve(_ prepare: () -> Value) -> Value {
-        if let value { return value }
-        let prepared = prepare()
-        value = prepared
-        return prepared
-    }
-
-    func clear() { value = nil }
-}
-
 enum GridDraftSelection {
     static func rangeLabel(start: Date, durationMinutes: Int, calendar: Calendar = .current) -> String {
         let end = calendar.date(byAdding: .minute, value: durationMinutes, to: start)
@@ -260,11 +246,21 @@ struct MacWeekView: View {
     private var visibleDayCount: Int { dayMode ? 1 : weekSpan.rawValue }
 
     @State private var mountedDays: [MacWeekDay]?
-    @State private var mountSnapshot = CalendarMountSnapshot<[MacWeekDay]>()
-    private var days: [MacWeekDay] {
-        mountedDays ?? mountSnapshot.resolve { makeDays(occurrences.occurrences) }
-    }
     private typealias TimedLayout = (placements: [MacWeekPlacement], overflow: [OverflowCluster])
+    private typealias PreparedWeekMount = (days: [MacWeekDay], timedLayouts: [Date: TimedLayout])
+    @State private var mountSnapshot = CalendarMountSnapshot<PreparedWeekMount>()
+    private var resolvedMount: PreparedWeekMount {
+        mountSnapshot.resolve {
+            let resolvedDays = makeDays(occurrences.occurrences)
+            let layouts = Self.reuseTimedLayouts
+                ? Dictionary(uniqueKeysWithValues: resolvedDays.map { ($0.date, Self.makeTimedLayout(for: $0)) })
+                : [:]
+            return (resolvedDays, layouts)
+        }
+    }
+    private var days: [MacWeekDay] {
+        mountedDays ?? resolvedMount.days
+    }
     @State private var preparedTimedLayouts: [Date: TimedLayout] = [:]
     private static let reuseTimedLayouts: Bool = {
         #if DEBUG
@@ -1670,12 +1666,14 @@ struct MacWeekView: View {
         let nextDays = makeDays(all)
         if nextDays != mountedDays {
             if Self.reuseTimedLayouts {
-                let previousDays = Dictionary(uniqueKeysWithValues: (mountedDays ?? []).map { ($0.date, $0) })
+                let priorDays = mountedDays ?? mountSnapshot.current?.days ?? []
+                let previousDays = Dictionary(uniqueKeysWithValues: priorDays.map { ($0.date, $0) })
+                let priorLayouts = mountedDays != nil ? preparedTimedLayouts : (mountSnapshot.current?.timedLayouts ?? preparedTimedLayouts)
                 preparedTimedLayouts = MacWeekTimedLayoutCache.rebuild(
                     days: nextDays,
                     date: \.date,
                     previousDays: previousDays,
-                    previousLayouts: preparedTimedLayouts,
+                    previousLayouts: priorLayouts,
                     makeLayout: Self.makeTimedLayout(for:)
                 )
             }
@@ -1692,7 +1690,10 @@ struct MacWeekView: View {
     private static let maxVisibleLanes = 3
 
     private func timedLayout(for day: MacWeekDay) -> TimedLayout {
-        if Self.reuseTimedLayouts, let layout = preparedTimedLayouts[day.date] { return layout }
+        if Self.reuseTimedLayouts,
+           let layout = preparedTimedLayouts[day.date] ?? (mountedDays == nil ? mountSnapshot.current?.timedLayouts[day.date] : nil) {
+            return layout
+        }
         return Self.makeTimedLayout(for: day)
     }
 

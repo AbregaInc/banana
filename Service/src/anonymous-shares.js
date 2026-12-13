@@ -2,6 +2,7 @@ import { purposeHmac } from "./derived-keys.js";
 
 export const SHARES = {
   report: { n: 20, bytes: 64 * 1024 * 1024 },
+  problem_report: { n: 20, bytes: 64 * 1024 * 1024 },
   diagnostics: { n: 200, bytes: 2 * 1024 * 1024 },
   usage: { n: 2000, bytes: 4 * 1024 * 1024 },
 };

@@ -91,6 +91,52 @@ export function bookingEmail(kind, b, { from }) {
   return message;
 }
 
+function hostPlaceLine(b, guest) {
+  switch (b.place_kind) {
+    case "meet": return b.place_detail ? `Google Meet: <a href="${esc(b.place_detail)}">${esc(b.place_detail)}</a>` : "Google Meet (on the calendar event)";
+    case "zoom": return `Zoom: <a href="${esc(b.place_detail)}">${esc(b.place_detail)}</a>`;
+    case "link": return `Join: <a href="${esc(b.place_detail)}">${esc(b.place_detail)}</a>`;
+    case "phone_host_calls": return `Phone: call ${esc(guest)} on ${esc(b.guest_phone ?? "")}`;
+    case "phone_guest_calls": return `Phone: ${esc(guest)} calls you on ${esc(b.place_detail ?? "")}`;
+    case "in_person": return `Where: ${esc(b.place_detail ?? "")}`;
+    default: return "";
+  }
+}
+
+export function hostBookingEmail(kind, b, { from }) {
+  const zone = b.hostZone || "UTC";
+  const when = whenLine(Number(b.start_at), Number(b.end_at), zone);
+  const guest = b.guest_name || b.guest_email || "A guest";
+  const guestContact = b.guest_name && b.guest_email ? `${b.guest_name} (${b.guest_email})` : (b.guest_name || b.guest_email || "");
+  const manage = { label: "Manage booking", url: b.manageUrl };
+  const noteLine = b.note ? `Note: ${esc(b.note)}` : "";
+  const reasonLine = b.reason ? `Reason: ${esc(b.reason)}` : "";
+  const shapes = {
+    hostConfirmed: {
+      subject: `Booked: ${guest} — ${b.type_title}, ${when}`,
+      title: `${guest} booked ${b.type_title}`,
+      lines: [esc(when), guestContact ? `Guest: ${esc(guestContact)}` : "", hostPlaceLine(b, guest), noteLine].filter(Boolean),
+      button: manage,
+    },
+    hostMoved: {
+      subject: `Moved: ${guest} — ${b.type_title}, ${when}`,
+      title: `${guest} moved ${b.type_title}`,
+      lines: [`New time: ${esc(when)}`, guestContact ? `Guest: ${esc(guestContact)}` : "", hostPlaceLine(b, guest)].filter(Boolean),
+      button: manage,
+    },
+    hostCancelled: {
+      subject: `Cancelled: ${guest} — ${b.type_title}, ${when}`,
+      title: `${guest} cancelled ${b.type_title}`,
+      lines: [esc(when), guestContact ? `Guest: ${esc(guestContact)}` : "", reasonLine].filter(Boolean),
+    },
+  };
+  const s = shapes[kind];
+  return {
+    kind, to: b.hostEmail, from, subject: s.subject, html: layout(s), text: plain(s),
+    ...(b.guest_email ? { replyTo: b.guest_email } : {}),
+  };
+}
+
 function othersLine(others, zone) {
   if (!others?.length) return "";
   const items = others.map(({ row, manageUrl }) =>

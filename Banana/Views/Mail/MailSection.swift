@@ -29,8 +29,6 @@ struct MailSection: View {
         return mode.map { InboxRequest(mode: $0, unreadOnly: wantsWhatsAppUnreadRefresh) }
     }
 
-    #elseif os(macOS)
-    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
     #endif
     private var wantsWhatsAppUnreadRefresh: Bool {
         guard featureAccess.whatsAppAvailable else { return false }
@@ -84,21 +82,8 @@ struct MailSection: View {
             }
         }
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .environment(\.whatsAppDirectory, featureAccess.whatsAppAvailable ? macWhatsApp : nil)
-        .environment(\.whatsAppPhotoSession, featureAccess.whatsAppAvailable ? macWhatsApp.portraitSessionID : nil)
-        .task(id: featureAccess.whatsAppAvailable) {
-            if featureAccess.whatsAppAvailable { macWhatsApp.resume() }
-        }
-        .task(id: "\(featureAccess.whatsAppAvailable)-\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
-            guard featureAccess.whatsAppAvailable, let id = macWhatsApp.accountID else { return }
-            let unread = wantsWhatsAppUnreadRefresh
-            var first = true
-            while !Task.isCancelled {
-                await macWhatsApp.refresh(account: id, force: first, unreadOnly: unread)
-                first = false
-                do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            }
-        }
+        .modifier(MailSectionMacWhatsAppBridge(enabled: featureAccess.whatsAppAvailable,
+                                              unreadOnly: wantsWhatsAppUnreadRefresh))
         #endif
         #if os(macOS)
         .macToolbarLeading {
@@ -823,5 +808,57 @@ extension Color {
         #endif
     }
 }
+
+#if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+@MainActor
+private struct MailSectionMacWhatsAppBridge: ViewModifier {
+    let enabled: Bool
+    let unreadOnly: Bool
+
+    private struct Projection: Equatable {
+        let accountID: String?
+        let listLimit: Int
+        let readRevision: Int
+        let portraitSessionID: String?
+
+        @MainActor
+        static func current() -> Projection {
+            let account = MacWhatsAppAccount.shared
+            return Projection(
+                accountID: account.accountID,
+                listLimit: account.listLimit,
+                readRevision: account.readRevision,
+                portraitSessionID: account.portraitSessionID
+            )
+        }
+    }
+
+    @State private var projection = Projection.current()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.whatsAppDirectory, enabled ? MacWhatsAppAccount.shared : nil)
+            .environment(\.whatsAppPhotoSession, enabled ? projection.portraitSessionID : nil)
+            .onReceive(MacWhatsAppAccount.shared.objectWillChange) { _ in
+                Task { @MainActor in
+                    let next = Projection.current()
+                    if next != projection { projection = next }
+                }
+            }
+            .task(id: enabled) {
+                if enabled { MacWhatsAppAccount.shared.resume() }
+            }
+            .task(id: "\(enabled)-\(projection.accountID ?? "")-\(projection.listLimit)-\(unreadOnly)-\(projection.readRevision)") {
+                guard enabled, let id = projection.accountID else { return }
+                var first = true
+                while !Task.isCancelled {
+                    await MacWhatsAppAccount.shared.refresh(account: id, force: first, unreadOnly: unreadOnly)
+                    first = false
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                }
+            }
+    }
+}
+#endif
 
 #endif
