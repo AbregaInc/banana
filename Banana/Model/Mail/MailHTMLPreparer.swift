@@ -223,8 +223,93 @@ enum MailHTMLPreparer {
             || collapsed.hasPrefix("---------- forwarded message")
     }
 
+    private struct ReplyDividerPrefixProbe {
+        var count = 0
+        var bytes: (UInt8, UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0, 0)
+        var failed = false
+
+        var isComplete: Bool { failed || count == 5 }
+
+        var matches: Bool {
+            !failed && count == 5 && (
+                (bytes.0 == 0x66 && bytes.1 == 0x72 && bytes.2 == 0x6F && bytes.3 == 0x6D && bytes.4 == 0x3A)
+                || (bytes.0 == 0x2D && bytes.1 == 0x2D && bytes.2 == 0x2D && bytes.3 == 0x2D && bytes.4 == 0x2D)
+            )
+        }
+
+        mutating func feed(_ text: String) {
+            guard !isComplete else { return }
+            for scalar in text.unicodeScalars {
+                let v = scalar.value
+                if v == 0 || isInvisible(v) { continue }
+                if count == 0 && isSpace(v) { continue }
+                guard v < 128 else {
+                    failed = true
+                    return
+                }
+                let lower = (v >= 0x41 && v <= 0x5A) ? UInt8(v + 32) : UInt8(v)
+                switch count {
+                case 0:
+                    guard lower == 0x66 || lower == 0x2D else { failed = true; return }
+                    bytes.0 = lower
+                case 1:
+                    guard lower == (bytes.0 == 0x66 ? 0x72 : 0x2D) else { failed = true; return }
+                    bytes.1 = lower
+                case 2:
+                    guard lower == (bytes.0 == 0x66 ? 0x6F : 0x2D) else { failed = true; return }
+                    bytes.2 = lower
+                case 3:
+                    guard lower == (bytes.0 == 0x66 ? 0x6D : 0x2D) else { failed = true; return }
+                    bytes.3 = lower
+                case 4:
+                    guard lower == (bytes.0 == 0x66 ? 0x3A : 0x2D) else { failed = true; return }
+                    bytes.4 = lower
+                    count = 5
+                    return
+                default:
+                    return
+                }
+                count += 1
+            }
+        }
+    }
+
+    private static func scanReplyDividerPrefix(in element: Element, probe: inout ReplyDividerPrefixProbe, depth: Int) {
+        guard depth < 16, !probe.isComplete else { return }
+        for node in element.getChildNodes() {
+            if let text = node as? TextNode {
+                probe.feed(text.getWholeText())
+                if probe.isComplete { return }
+            } else if let child = node as? Element {
+                let childTag = child.tagNameNormal()
+                if childTag == "table" {
+                    probe.failed = true
+                    return
+                }
+                if childTag == "style" || childTag == "script" { continue }
+                scanReplyDividerPrefix(in: child, probe: &probe, depth: depth + 1)
+                if probe.isComplete { return }
+            }
+        }
+    }
+
+    private static func containsDescendantTable(_ element: Element) -> Bool {
+        var stack: [Element] = [element]
+        while let current = stack.popLast() {
+            for node in current.getChildNodes() {
+                guard let child = node as? Element else { continue }
+                if child.tagNameNormal() == "table" { return true }
+                stack.append(child)
+            }
+        }
+        return false
+    }
+
     private static func isInlineReplyDividerElement(_ element: Element, tag: String) -> Bool {
         guard tag == "div" || tag == "p" else { return false }
+        var probe = ReplyDividerPrefixProbe()
+        scanReplyDividerPrefix(in: element, probe: &probe, depth: 0)
+        guard probe.matches else { return false }
         if tag == "div" {
             let style = ((try? element.attr("style")) ?? "").lowercased()
             if !style.contains("border-top") {
@@ -236,7 +321,7 @@ enum MailHTMLPreparer {
                 }
             }
         }
-        guard (try? element.select("table").isEmpty()) != false else { return false }
+        guard !containsDescendantTable(element) else { return false }
         return isReplyHeaderBlockText((try? element.text()) ?? "")
     }
 
