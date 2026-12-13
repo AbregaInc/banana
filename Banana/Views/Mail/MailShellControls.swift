@@ -97,6 +97,7 @@ struct MailShellHeaderStatus: View {
 
 struct MailActionsMenu: View {
     let session: MailSession
+    @ObservedObject private var commands: MailCommandState
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @State private var showsNewWhatsApp = false
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
@@ -106,6 +107,11 @@ struct MailActionsMenu: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     #endif
     #endif
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
 
     private var whatsAppLinked: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -123,26 +129,26 @@ struct MailActionsMenu: View {
     }
 
     var body: some View {
+        let state = commands.snapshot
         Menu {
-            let target = session.openConversation ?? session.model.cursor
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                if target?.isWhatsApp != true {
+                if !state.targetIsWhatsApp {
                     Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
                     Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
                 }
             }
-            .disabled(target?.isWhatsApp == true ? !session.allowsChanges : !session.allowsComposing)
+            .disabled(state.targetIsWhatsApp ? !session.allowsChanges : !session.allowsComposing)
             Section {
-                let archive = MailArchiveCommand(session.model.rows.first { $0.id == target })
+                let archive = MailArchiveCommand(archived: state.archiveArchived)
                 Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
-                    .disabled(!session.canPerform(archive.action))
-                if target?.isWhatsApp != true {
+                    .disabled(!state.canArchive)
+                if !state.targetIsWhatsApp {
                     Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                        .disabled(!session.canPerform(.toggleStar))
+                        .disabled(!state.canToggleStar)
                 }
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                    .disabled(!session.canPerform(.toggleRead))
+                    .disabled(!state.canToggleRead)
                 MailSnoozeMenu(session: session)
             }
             Section { MailSpamItems(session: session) }

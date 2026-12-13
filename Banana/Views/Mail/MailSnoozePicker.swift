@@ -3,8 +3,15 @@ import SwiftUI
 
 struct MailSnoozeMenu: View {
     let session: MailSession
-    var target: MailConversationID? = nil
+    let target: MailConversationID?
+    @ObservedObject private var commands: MailCommandState
     @Environment(\.layoutClass) private var layoutClass
+
+    init(session: MailSession, target: MailConversationID? = nil) {
+        self.session = session
+        self.target = target
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
 
     private var asSheet: Bool {
         #if os(macOS)
@@ -15,7 +22,9 @@ struct MailSnoozeMenu: View {
     }
 
     var body: some View {
+        let state = commands.snapshot
         let probe = MailAction.snooze(until: .distantFuture, ifNoReply: false)
+        let enabled = target == nil ? state.canSnooze : session.canPerform(probe, on: target)
         Group {
             if asSheet {
                 Button { session.askToSnooze(target) } label: { Label("Snooze\u{2026}", systemImage: "clock") }
@@ -35,7 +44,7 @@ struct MailSnoozeMenu: View {
                     Divider()
                     Button("Pick a date and time\u{2026}") { session.askToSnooze(target, custom: true) }
                         .accessibilityIdentifier(MailID.snoozeCustom)
-                    if session.scope.place == .mailbox(.snoozed) {
+                    if state.scope.place == .mailbox(.snoozed) {
                         Button("Unsnooze") { session.unsnooze(target) }
                             .accessibilityIdentifier(MailID.unsnooze)
                     }
@@ -43,7 +52,7 @@ struct MailSnoozeMenu: View {
                 .accessibilityIdentifier(MailID.snoozeMenu)
             }
         }
-        .disabled(!session.canPerform(probe, on: target))
+        .disabled(!enabled)
     }
 }
 

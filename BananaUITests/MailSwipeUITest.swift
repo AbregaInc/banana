@@ -60,6 +60,28 @@ final class MailSwipeUITest: MailUITestCase {
         XCTAssertTrue(row(keys[1]).isHittable, "the list is at the row where the swiping stopped")
     }
 
+    func testConsecutiveLeftSwipesKeepVisiblePageAnchoredOnScreen() {
+        launch()
+        let keys = visibleRowKeys()
+        XCTAssertGreaterThanOrEqual(keys.count, 5, "the sample inbox shows enough rows for consecutive swipes")
+        guard keys.count >= 5 else { return }
+        openConversation(keys[0])
+        var seen: [String] = [subject()]
+        assertTitleOnScreen()
+        for step in 1...4 {
+            let previous = seen[seen.count - 1]
+            swipe(left: true)
+            let next = subject(after: previous)
+            assertTitleOnScreen()
+            XCTAssertFalse(seen.contains(next), "swipe \(step) should advance to a distinct conversation")
+            seen.append(next)
+        }
+        element(MailID.back).tap()
+        XCTAssertTrue(waitGone(element(MailID.conversation)))
+        XCTAssertTrue(row(keys[4]).waitForExistence(timeout: 5))
+        XCTAssertTrue(row(keys[4]).isHittable)
+    }
+
     func testTheNewestConversationRubberBandsAtTheTop() {
         launch()
         let keys = visibleRowKeys()

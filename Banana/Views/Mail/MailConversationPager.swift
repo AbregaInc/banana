@@ -46,10 +46,10 @@ struct MailConversationPager: View {
             if new == .interacting { swiped = true }
             if new == .idle { cameToRest() }
         }
-        .onChange(of: reader.id) { _, _ in refresh() }
+        .onChange(of: reader.id) { _, _ in refresh(fromFeed: false) }
         .onReceive(feed.$shown.dropFirst()) { _ in
             guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
-            if phase == .idle { refresh() } else { stale = true }
+            if phase == .idle { refresh(fromFeed: true) } else { stale = true }
         }
     }
 
@@ -64,13 +64,20 @@ struct MailConversationPager: View {
         }
         if stale {
             stale = false
-            refresh()
+            refresh(fromFeed: true)
         }
     }
 
-    private func refresh() {
+    private func refresh(fromFeed: Bool = false) {
         guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
         let next = Self.pages(around: reader, in: session)
+        let oldIndex = pages.firstIndex { $0.id == reader.id }
+        let newIndex = next.firstIndex { $0.id == reader.id }
+        if fromFeed, oldIndex != newIndex {
+            session.reanchorPager()
+            session.keepPreparedNeighbours()
+            return
+        }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {

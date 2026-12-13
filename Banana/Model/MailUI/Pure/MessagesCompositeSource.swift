@@ -322,10 +322,15 @@ final class MessagesCompositeSource: MailSource {
     private var pendingEmailSeqs: [UInt64: UInt64] = [:]
     private var localUndo: [UInt64: [UndoRecord]] = [:]
 
+    private struct PendingChatOverride<Value: Equatable> {
+        var value: Value
+        var generation: UInt64
+        var settled: Bool
+    }
+
     private var mutationTail: Task<Void, Never>?
-    private var localArchived: Set<String> = []
-    private var localUnarchived: Set<String> = []
-    private var localUnread: [String: Bool] = [:]
+    private var archiveOverrides: [String: PendingChatOverride<Bool>] = [:]
+    private var unreadOverrides: [String: PendingChatOverride<Bool>] = [:]
     private struct Search: Equatable {
         let owner: String?
         let query: String
@@ -359,9 +364,8 @@ final class MessagesCompositeSource: MailSource {
             if currentOwner != whatsApp?.ownerAccount {
                 currentOwner = whatsApp?.ownerAccount
                 localUndo.removeAll()
-                localArchived.removeAll()
-                localUnarchived.removeAll()
-                localUnread.removeAll()
+                archiveOverrides.removeAll()
+                unreadOverrides.removeAll()
             }
             reconcileLocalOverrides()
             republishAll(forcesStructureMerge: false)
@@ -766,15 +770,28 @@ final class MessagesCompositeSource: MailSource {
                 guard let jid = id.whatsAppChatJID else { continue }
                 let prior = currentIsUnread(jid: jid)
                 previousStates[jid] = prior
-                localUnread[jid] = !isRead
+                unreadOverrides[jid] = PendingChatOverride(value: !isRead, generation: seq, settled: false)
                 records.append(.readState(jid, previousUnread: prior))
             }
             localUndo[seq] = records
             highestSettledSeq = max(highestSettledSeq, seq)
             republishAll(forcesStructureMerge: true)
-            runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
-                for (jid, prior) in previousStates { self?.localUnread[jid] = prior }
-                self?.localUndo.removeValue(forKey: seq)
+            runWhatsAppMutations(receipt: receipt, onSuccess: { [weak self] in
+                guard let self else { return }
+                for jid in ids.compactMap(\.whatsAppChatJID) where self.unreadOverrides[jid]?.generation == seq {
+                    self.unreadOverrides[jid]?.settled = true
+                }
+            }, rollback: { [weak self] in
+                guard let self else { return }
+                let byJID = Dictionary(self.whatsApp?.chatSummaries.map { ($0.jid, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+                for (jid, prior) in previousStates where self.unreadOverrides[jid]?.generation == seq {
+                    if byJID[jid]?.isUnread == prior {
+                        self.unreadOverrides.removeValue(forKey: jid)
+                    } else {
+                        self.unreadOverrides[jid] = PendingChatOverride(value: prior, generation: seq, settled: true)
+                    }
+                }
+                self.localUndo.removeValue(forKey: seq)
             }) { feed, owner in
                 for jid in ids.compactMap(\.whatsAppChatJID) {
                     guard owner == feed.ownerAccount else { throw CancellationError() }
@@ -817,20 +834,21 @@ final class MessagesCompositeSource: MailSource {
 
     private func changeArchive(_ chats: [String], archived: Bool, receipt: MailReceipt) {
         for jid in chats {
-            if archived {
-                localUnarchived.remove(jid)
-                localArchived.insert(jid)
-            } else {
-                localArchived.remove(jid)
-                localUnarchived.insert(jid)
-            }
+            archiveOverrides[jid] = PendingChatOverride(value: archived, generation: receipt.sequence, settled: false)
         }
         highestSettledSeq = max(highestSettledSeq, receipt.sequence)
         republishAll(forcesStructureMerge: true)
-        runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
-            if archived { self?.localArchived.subtract(chats) }
-            else { self?.localUnarchived.subtract(chats) }
-            self?.localUndo.removeValue(forKey: receipt.sequence)
+        runWhatsAppMutations(receipt: receipt, onSuccess: { [weak self] in
+            guard let self else { return }
+            for jid in chats where self.archiveOverrides[jid]?.generation == receipt.sequence {
+                self.archiveOverrides[jid]?.settled = true
+            }
+        }, rollback: { [weak self] in
+            guard let self else { return }
+            for jid in chats where self.archiveOverrides[jid]?.generation == receipt.sequence {
+                self.archiveOverrides.removeValue(forKey: jid)
+            }
+            self.localUndo.removeValue(forKey: receipt.sequence)
         }) { feed, owner in
             for jid in chats {
                 guard owner == feed.ownerAccount else { throw CancellationError() }
@@ -840,6 +858,7 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func runWhatsAppMutations(receipt: MailReceipt,
+                                      onSuccess: @escaping @MainActor () -> Void,
                                       rollback: @escaping @MainActor () -> Void,
                                       work: @escaping @MainActor (MessagesChatFeed, String?) async throws -> Void) {
         guard let whatsApp else {
@@ -854,6 +873,11 @@ final class MessagesCompositeSource: MailSource {
             await previous?.value
             do {
                 try await work(whatsApp, owner)
+                if owner == whatsApp.ownerAccount {
+                    onSuccess()
+                    self?.reconcileLocalOverrides()
+                    self?.republishAll(forcesStructureMerge: true)
+                }
                 self?.emit(.applied(receipt, count: receipt.count ?? 1))
             } catch {
                 if owner == whatsApp.ownerAccount { rollback() }
@@ -881,7 +905,7 @@ final class MessagesCompositeSource: MailSource {
             switch record {
             case .archived: break
             case .readState(let jid, let previousUnread):
-                localUnread[jid] = previousUnread
+                unreadOverrides[jid] = PendingChatOverride(value: previousUnread, generation: seq, settled: false)
                 needsReadRevert.append((jid, !previousUnread))
             case .snoozed(let id, let previousUntil):
                 if let previousUntil, previousUntil > currentNow {
@@ -898,8 +922,22 @@ final class MessagesCompositeSource: MailSource {
         republishAll(forcesStructureMerge: true)
 
         if !needsReadRevert.isEmpty {
-            runWhatsAppMutations(receipt: receipt, rollback: { [weak self] in
-                for (jid, _) in needsReadRevert { self?.localUnread.removeValue(forKey: jid) }
+            runWhatsAppMutations(receipt: receipt, onSuccess: { [weak self] in
+                guard let self else { return }
+                for (jid, _) in needsReadRevert where self.unreadOverrides[jid]?.generation == seq {
+                    self.unreadOverrides[jid]?.settled = true
+                }
+            }, rollback: { [weak self] in
+                guard let self else { return }
+                let byJID = Dictionary(self.whatsApp?.chatSummaries.map { ($0.jid, $0) } ?? [], uniquingKeysWith: { first, _ in first })
+                for (jid, read) in needsReadRevert where self.unreadOverrides[jid]?.generation == seq {
+                    let priorUnread = read
+                    if byJID[jid]?.isUnread == priorUnread {
+                        self.unreadOverrides.removeValue(forKey: jid)
+                    } else {
+                        self.unreadOverrides[jid] = PendingChatOverride(value: priorUnread, generation: seq, settled: true)
+                    }
+                }
             }) { feed, owner in
                 for (jid, read) in needsReadRevert {
                     guard owner == feed.ownerAccount else { throw CancellationError() }
@@ -913,20 +951,27 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func currentIsUnread(jid: String) -> Bool {
-        if let override = localUnread[jid] { return override }
+        if let override = unreadOverrides[jid] { return override.value }
         return whatsApp?.chatSummaries.first(where: { $0.jid == jid })?.isUnread ?? false
     }
 
     private func reconcileLocalOverrides() {
         guard let whatsApp else { return }
-        guard !localArchived.isEmpty || !localUnarchived.isEmpty || !localUnread.isEmpty else { return }
+        guard !archiveOverrides.isEmpty || !unreadOverrides.isEmpty else { return }
         let byJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
-        localArchived = localArchived.filter { byJID[$0]?.isArchived == false }
-        for jid in Array(localUnarchived) where byJID[jid]?.isArchived == false {
-            localUnarchived.remove(jid)
+        for (jid, override) in Array(archiveOverrides) where override.settled {
+            if override.value {
+                if byJID[jid]?.isArchived != false {
+                    archiveOverrides.removeValue(forKey: jid)
+                }
+            } else if byJID[jid]?.isArchived == false {
+                archiveOverrides.removeValue(forKey: jid)
+            }
         }
-        for (jid, desiredUnread) in Array(localUnread) where byJID[jid]?.isUnread == desiredUnread {
-            localUnread.removeValue(forKey: jid)
+        for (jid, override) in Array(unreadOverrides) where override.settled {
+            if byJID[jid]?.isUnread == override.value {
+                unreadOverrides.removeValue(forKey: jid)
+            }
         }
     }
 
@@ -1064,7 +1109,7 @@ final class MessagesCompositeSource: MailSource {
                   request.owner == whatsApp.ownerAccount else { return }
             entry.searchTask = nil
             entry.hits = hits
-            publish(entry, force: false)
+            publish(entry, force: true)
         }
     }
 
@@ -1074,8 +1119,7 @@ final class MessagesCompositeSource: MailSource {
         let owner = whatsApp.ownerAccount ?? "mobile"
         let activeChats = whatsApp.chatSummaries.filter { summary in
             let id = MailConversationID.whatsApp(account: owner, chat: summary.jid)
-            let isArchived = localArchived.contains(summary.jid) || (summary.isArchived && !localUnarchived.contains(summary.jid))
-            return !isArchived && controller.snoozedUntil(id, now: currentNow) == nil
+            return !effectiveArchived(summary) && controller.snoozedUntil(id, now: currentNow) == nil
         }
         let unreadWA = activeChats.filter { effectiveUnread($0) }.count
         var next = places
@@ -1172,13 +1216,11 @@ final class MessagesCompositeSource: MailSource {
     }
 
     private func effectiveUnread(_ chat: MessagesChatSummary) -> Bool {
-        localUnread[chat.jid] ?? chat.isUnread
+        unreadOverrides[chat.jid]?.value ?? chat.isUnread
     }
 
     private func effectiveArchived(_ chat: MessagesChatSummary) -> Bool {
-        if localArchived.contains(chat.jid) { return true }
-        if localUnarchived.contains(chat.jid) { return false }
-        return chat.isArchived
+        archiveOverrides[chat.jid]?.value ?? chat.isArchived
     }
 
     private func includesChats(_ scope: MailScope) -> Bool {
@@ -1195,7 +1237,7 @@ final class MessagesCompositeSource: MailSource {
             let baseByJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
             var merged: [String: MessagesChatSummary] = [:]
             for chat in explicitUnread { merged[chat.jid] = chat }
-            for (jid, overrideUnread) in localUnread where overrideUnread {
+            for (jid, override) in unreadOverrides where override.value {
                 if let existing = baseByJID[jid] { merged[jid] = existing }
             }
             pool = Array(merged.values)

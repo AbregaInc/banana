@@ -659,22 +659,19 @@ struct MailComposerFoldedField: View {
 
 struct MailDiscardDraftItem: View {
     let session: MailSession
-    @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var commands: MailCommandState
 
     init(session: MailSession) {
         self.session = session
-        _navigation = ObservedObject(wrappedValue: session.navigation)
-    }
-
-    private var draft: MailDraftID? {
-        (navigation.reader ?? session.pane.reader)?.conversation?.draft
+        _commands = ObservedObject(wrappedValue: session.commands)
     }
 
     var body: some View {
-        if navigation.composer != nil || draft != nil {
+        let state = commands.snapshot
+        if state.hasComposer || state.draft != nil {
             Button(role: .destructive) {
-                if navigation.composer != nil { session.discardComposer() }
-                else if let draft { session.discardKept(draft) }
+                if state.hasComposer { session.discardComposer() }
+                else if let draft = state.draft { session.discardKept(draft) }
             } label: { Label("Discard draft", systemImage: "trash") }
                 .accessibilityIdentifier(MailID.discardDraft)
         }

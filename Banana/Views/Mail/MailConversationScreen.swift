@@ -390,16 +390,24 @@ struct MailReplyMenu: View {
 private struct MailConversationHeader: View {
     let session: MailSession
     let open: MailConversationID
+    @ObservedObject private var commands: MailCommandState
     @Environment(\.bottomBarShell) private var bottomBarShell
+
+    init(session: MailSession, open: MailConversationID) {
+        self.session = session
+        self.open = open
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
 
     var body: some View {
         if bottomBarShell { shellRow } else { classicRow }
     }
 
     private var shellRow: some View {
-        HStack(spacing: 0) {
+        let state = commands.snapshot
+        return HStack(spacing: 0) {
             Button { session.close() } label: {
-                Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
+                Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
                     .font(.body.weight(.medium))
                     .lineLimit(1)
                     .padding(.horizontal, DS.Space.m)
@@ -414,10 +422,10 @@ private struct MailConversationHeader: View {
             Menu {
                 Section {
                     Button { session.step(.newer) } label: { Label("Newer", systemImage: "chevron.up") }
-                        .disabled(!session.model.canStep(.newer))
+                        .disabled(!state.canStepNewer)
                         .accessibilityIdentifier(MailID.newer)
                     Button { session.step(.older) } label: { Label("Older", systemImage: "chevron.down") }
-                        .disabled(!session.model.canStep(.older))
+                        .disabled(!state.canStepOlder)
                         .accessibilityIdentifier(MailID.older)
                 }
                 Section {
@@ -428,13 +436,13 @@ private struct MailConversationHeader: View {
                 .disabled(!session.allowsComposing)
                 Section {
                     Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                        .disabled(!session.canPerform(.toggleStar))
+                        .disabled(!state.canToggleStar)
                         .accessibilityIdentifier(MailID.star)
                     Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                        .disabled(!session.canPerform(.toggleRead))
+                        .disabled(!state.canToggleRead)
                         .accessibilityIdentifier(MailID.unread)
                     Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
-                        .disabled(!session.canPerform(.done))
+                        .disabled(!state.canArchive)
                         .accessibilityIdentifier(MailID.done)
                     MailSnoozeMenu(session: session)
                 }
@@ -461,24 +469,25 @@ private struct MailConversationHeader: View {
     }
 
     private var classicRow: some View {
-        HStack(spacing: 0) {
+        let state = commands.snapshot
+        return HStack(spacing: 0) {
             Button { session.close() } label: {
-                Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
+                Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
                     .lineLimit(1)
             }
             .accessibilityIdentifier(MailID.back)
             .help("Back (Esc)")
             Spacer(minLength: DS.Space.s)
-            button("chevron.up", "Newer (K)", MailID.newer, enabled: session.model.canStep(.newer)) {
+            button("chevron.up", "Newer (K)", MailID.newer, enabled: state.canStepNewer) {
                 session.step(.newer)
             }
-            button("chevron.down", "Older (J)", MailID.older, enabled: session.model.canStep(.older)) {
+            button("chevron.down", "Older (J)", MailID.older, enabled: state.canStepOlder) {
                 session.step(.older)
             }
             MailReplyMenu(session: session)
-            button("archivebox", "Archive (E)", MailID.done, enabled: session.canPerform(.done)) { session.act(.done) }
+            button("archivebox", "Archive (E)", MailID.done, enabled: state.canArchive) { session.act(.done) }
             MailPaneMoreMenu(session: session)
-            button("envelope.badge", "Mark unread (U)", MailID.unread, enabled: session.canPerform(.toggleRead)) { session.act(.toggleRead) }
+            button("envelope.badge", "Mark unread (U)", MailID.unread, enabled: state.canToggleRead) { session.act(.toggleRead) }
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, DS.Space.l)
