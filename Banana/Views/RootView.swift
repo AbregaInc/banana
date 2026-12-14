@@ -327,7 +327,7 @@ struct RootView: View {
             #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             while !Task.isCancelled {
                 let more = await MobileWhatsApp.shared.backfill()
-                do { try await Task.sleep(for: .seconds(more ? 1 : 60)) } catch { return }
+                do { try await Task.sleep(for: .seconds(MobileWhatsApp.shared.backfillPause(more: more))) } catch { return }
             }
             #endif
         }

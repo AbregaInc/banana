@@ -1641,33 +1641,42 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return true
     }
 
-    func walkWhatsAppArchive(owner: String, directory: URL, proceed: @MainActor () -> Bool) async throws -> WhatsAppArchivePass {
+    func walkWhatsAppArchive(owner: String, directory: URL,
+                             proceed: @MainActor () -> Bool) async throws -> (pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         let archive = WhatsAppPeerArchive(directory: directory, receiver: owner)
         let file = WhatsAppArchiveProgress.file(in: directory)
-        let local = try await Task.detached(priority: .utility) { try archive.identity() }.value
-        let saved = WhatsAppArchiveProgress.load(file)
-        guard saved.map({ $0.owner == owner }) ?? true else { throw WhatsAppPeerArchive.Failure.wrongAccount }
-        var pass = WhatsAppArchivePass(resuming: saved ?? WhatsAppArchiveProgress(owner: owner))
+        let begun = try await Task.detached(priority: .utility) { () -> (WhatsAppPeerArchive.Identity, WhatsAppArchivePass) in
+            let local = try archive.identity()
+            let saved = WhatsAppArchiveProgress.load(file)
+            guard saved.map({ $0.owner == owner }) ?? true else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+            return (local, WhatsAppArchivePass(resuming: saved ?? WhatsAppArchiveProgress(owner: owner)))
+        }.value
+        let local = begun.0
+        var pass = begun.1
+        var pace = WhatsAppArchivePace.gentle
         while let request = pass.next {
             try Task.checkCancellation()
             let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
-            let slice = try await firstAnswer(for: .whatsApp) { host, target in
-                let reply = try await self.call(.init(WhatsAppPeerArchive.Request.operation, payload: payload), target: target,
-                                                tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(20))
-                return try JSONDecoder().decode(WhatsAppPeerArchive.Slice.self, from: Data(reply.payload.utf8))
+            let reply = try await firstAnswer(for: .whatsApp) { host, target in
+                try await self.call(.init(WhatsAppPeerArchive.Request.operation, payload: payload), target: target,
+                                    tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(20))
             }
-            var advanced = pass
-            let records = try advanced.adopt(slice, answering: request)
             guard proceed() else { throw CancellationError() }
-            if !records.isEmpty {
-                let page = WhatsAppPeerArchive.Page(source: slice.source, end: 0, more: false, records: records)
-                try await Task.detached(priority: .utility) { try archive.merge(page, into: local) }.value
-            }
-            try advanced.progress.save(file)
-            pass = advanced
+            pace = WhatsAppArchivePace(local: reply.route == .local)
+            let before = pass
+            let body = reply.payload
+            pass = try await Task.detached(priority: .utility) {
+                let slice = try JSONDecoder().decode(WhatsAppPeerArchive.Slice.self, from: Data(body.utf8))
+                var advanced = before
+                let change = try advanced.adopt(slice, answering: request)
+                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local)
+                try advanced.progress.save(file)
+                return advanced
+            }.value
+            if pass.requests >= pace.requests { break }
         }
-        return pass
+        return (pass, pace)
     }
 
     func fetchWhatsAppSyncKey() async throws -> String {
