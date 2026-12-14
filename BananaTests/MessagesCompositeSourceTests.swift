@@ -1232,6 +1232,64 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertTrue(session.commands.snapshot.canPaneArchive)
     }
 
+    func testUnreadWhatsAppFilterReadsOnlyTheChatChosenAndNeverCascades() throws {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let now = MailFixtureConversations.now
+        let email = MailFixtureSource(clock: { now })
+        let feed = MockWhatsAppFeed(chats: [chat(1), chat(2), chat(3)])
+        let controller = MessagesInboxController(defaults: defaults)
+        controller.accountScope = .whatsApp
+        controller.setFilterUnreadWhatsApp(true)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { now })
+        let session = MailSession(
+            source: source, now: now, deviceName: "Test", defaults: defaults,
+            timers: MailTimers { _, _ in {} }, clock: { now },
+            supportsAction: { $0.isIntegratedGmailAction }, present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+        session.setPaneVisible(true)
+        func id(_ number: Int) -> MailConversationID { .whatsApp(account: "1@s.whatsapp.net", chat: "\(number)@g.us") }
+        func markReadAtWhatsApp(_ number: Int) {
+            feed.chatSummaries = feed.chatSummaries.map { existing in
+                guard existing.jid == "\(number)@g.us" else { return existing }
+                return MessagesChatSummary(jid: existing.jid, title: existing.title, preview: existing.preview,
+                                           lastDate: existing.lastDate, isUnread: false, isArchived: false,
+                                           isGroup: existing.isGroup, isDraft: existing.isDraft)
+            }
+        }
+        XCTAssertEqual(session.model.rows.map(\.id), [id(1), id(2), id(3)])
+
+        XCTAssertEqual(session.pane.whatsAppID, id(1))
+        XCTAssertFalse(session.pane.readsWhatsApp, "The chat shown on arrival was not chosen")
+
+        session.select(id(1))
+        XCTAssertTrue(session.pane.readsWhatsApp)
+        session.noteConversationBeingRead(id(1))
+        markReadAtWhatsApp(1)
+        session.send(.idle)
+        XCTAssertEqual(session.model.cursor, id(1), "The chat being read stays although the poll saw it read first")
+        XCTAssertTrue(session.model.isDimmed(id(1)))
+        XCTAssertEqual(session.pane.whatsAppID, id(1))
+        session.noteConversationRead(id(1))
+        XCTAssertEqual(session.model.rows.map(\.id), [id(1), id(2), id(3)])
+        XCTAssertEqual(session.model.rows.map(\.isUnread), [false, true, true])
+
+        session.select(id(2))
+        XCTAssertEqual(session.model.rows.map(\.id), [id(2), id(3)], "Leaving the row reapplies the filter")
+        XCTAssertTrue(session.pane.readsWhatsApp)
+        markReadAtWhatsApp(2)
+        session.send(.idle)
+        XCTAssertEqual(session.model.rows.map(\.id), [id(3)])
+        XCTAssertEqual(session.pane.whatsAppID, id(3))
+        XCTAssertFalse(session.pane.readsWhatsApp, "Landing on a chat because another left does not read it")
+        XCTAssertEqual(session.model.rows.first?.isUnread, true)
+
+        session.select(id(3))
+        XCTAssertTrue(session.pane.readsWhatsApp, "Choosing the chat it landed on reads it")
+        XCTAssertTrue(feed.readCalls.isEmpty)
+    }
+
     func testWhatsAppArchiveThenUndoSurvivesStalePreArchivePoll() async throws {
         let now = MailFixtureConversations.now
         let feed = MockWhatsAppFeed(chats: [MessagesChatSummary(

@@ -92,7 +92,7 @@ private struct MailReadingPaneReaderContent: View {
     var body: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable, let whatsAppID = pane.whatsAppID {
-            MailWhatsAppPaneReader(session: session, id: whatsAppID)
+            MailWhatsAppPaneReader(session: session, id: whatsAppID, marksRead: pane.readsWhatsApp)
                 .id(whatsAppID)
         } else if let reader = pane.reader {
             MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
@@ -405,6 +405,7 @@ private struct MailPaneEmpty: View {
 private struct MailWhatsAppPaneReader: View {
     let session: MailSession
     let id: MailConversationID
+    let marksRead: Bool
 
     #if os(iOS)
     @ObservedObject private var account = MobileWhatsApp.shared
@@ -417,10 +418,10 @@ private struct MailWhatsAppPaneReader: View {
 
     var body: some View {
         #if os(iOS)
-        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), onMarkRead: { session.noteConversationRead(id) })
+        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
             .id(id)
         #elseif os(macOS)
-        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), onMarkRead: { session.noteConversationRead(id) })
+        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
             .id(id)
             .onAppear { account.selected = chat }
             .onChange(of: id) { _, _ in account.selected = chat }

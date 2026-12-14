@@ -906,15 +906,19 @@ struct MobileWhatsAppReader: View {
     @State private var preview: URL?
     @AppStorage private var draft: String
     @Binding var anchor: String?
+    var marksRead = true
+    var onReading: (() -> Void)? = nil
     var onMarkRead: (() -> Void)? = nil
 
     @FocusState private var replyFocused: Bool
     let replyRequests: AnyPublisher<Void, Never>
 
-    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, replyRequests: AnyPublisher<Void, Never>, onMarkRead: (() -> Void)? = nil) {
+    init(owner: String, chat: WhatsAppChat, anchor: Binding<String?>, replyRequests: AnyPublisher<Void, Never>, marksRead: Bool = true, onReading: (() -> Void)? = nil, onMarkRead: (() -> Void)? = nil) {
         self.owner = owner
         _anchor = anchor
         self.replyRequests = replyRequests
+        self.marksRead = marksRead
+        self.onReading = onReading
         self.onMarkRead = onMarkRead
         self.chat = chat
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
@@ -1137,13 +1141,14 @@ struct MobileWhatsAppReader: View {
         let relayRevision: Int?
         let sendRevision: Int
         let checkRevision: Int
+        let marksRead: Bool
     }
 
     private var refreshRequest: RefreshRequest? {
         guard inFront, phase == .active else { return nil }
         return RefreshRequest(owner: owner, chat: chat.id, limit: limit, anchor: anchor,
                               relayRevision: account.isUsingMacHub ? account.relayThreadRevision(for: chat.id) : nil,
-                              sendRevision: account.sendCompletionRevision, checkRevision: checkRevision)
+                              sendRevision: account.sendCompletionRevision, checkRevision: checkRevision, marksRead: marksRead)
     }
 
     private func refreshHistoryPage(_ reader: inout WhatsAppInbox.HistoryReader) async {
@@ -1159,8 +1164,9 @@ struct MobileWhatsAppReader: View {
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
-            guard anchor == nil, atBottom, account.canSendNow,
+            guard marksRead, anchor == nil, atBottom, account.canSendNow,
                   let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
+            onReading?()
             do {
                 try await account.read(chat.id, through: id, owner: owner)
                 readBoundary.finish(id, accepted: true)
