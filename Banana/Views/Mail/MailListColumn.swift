@@ -83,20 +83,13 @@ private struct MailListHeader: View {
 
     #if os(iOS)
     private var barHeader: some View {
-        HStack(spacing: 0) {
-            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            if showsPhoneLanes {
-                Spacer(minLength: 0)
-                MessagesInboxLanePicker()
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: 0)
+            .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
+            .toolbar {
+                MailListBarItems(session: session, scope: scope, showsLanes: showsPhoneLanes) { composeControl }
             }
-            #endif
-        }
-        .padding(.horizontal, DS.Space.l)
-        .frame(maxWidth: .infinity)
-        .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
-        .toolbar {
-            MailListBarItems(session: session, scope: scope) { composeControl }
-        }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
             if !allowed { showsNewWhatsApp = false }
@@ -291,12 +284,15 @@ private struct MailListHeader: View {
 private struct MailListBarItems<Compose: View>: ToolbarContent {
     let session: MailSession
     let scope: MailScope
+    let showsLanes: Bool
     @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var chrome = ShellChrome.shared
     private let compose: Compose
 
-    init(session: MailSession, scope: MailScope, @ViewBuilder compose: () -> Compose) {
+    init(session: MailSession, scope: MailScope, showsLanes: Bool, @ViewBuilder compose: () -> Compose) {
         self.session = session
         self.scope = scope
+        self.showsLanes = showsLanes
         self.compose = compose()
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
@@ -304,7 +300,7 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
     var body: some ToolbarContent {
         let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
                                                 chatOpen: navigation.openWhatsApp != nil)
-        if screen == .mailList {
+        if screen == .mailList, !chrome.mailComposing {
             ToolbarItem(placement: .topBarLeading) {
                 if case .search = scope.place {
                     HStack(spacing: DS.Space.s) {
@@ -326,6 +322,13 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
             }
             .sharedBackgroundVisibility(.hidden)
             .horizontalBarOnly()
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if showsLanes {
+                ToolbarItem(placement: .topBarLeading) { MessagesInboxLanePicker() }
+                    .sharedBackgroundVisibility(.hidden)
+                    .horizontalBarOnly()
+            }
+            #endif
             ToolbarItem(placement: .topBarTrailing) { compose }
                 .verticalBarPreferred()
             ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
@@ -665,15 +668,18 @@ private struct MailEmptyState: View {
 struct MessagesFilterMenuItems: View {
     let session: MailSession
     let scope: MailScope
+    var showsLanes = true
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
         if featureAccess.whatsAppAvailable {
-            Picker("View", selection: $inboxController.lane) {
-                ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
-                    Text(lane.title).tag(lane)
+            if showsLanes {
+                Picker("View", selection: $inboxController.lane) {
+                    ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
+                        Text(lane.title).tag(lane)
+                    }
                 }
             }
             Picker("Source", selection: $inboxController.accountScope) {

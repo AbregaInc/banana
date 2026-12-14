@@ -51,8 +51,8 @@ final class FeatureAccessStore: ObservableObject {
     }
 
     #if DEBUG
-    private static let picturesMessages = ["--ui-preview", "--mail-fixtures", "--messages-open-chat"]
-        .allSatisfy(ProcessInfo.processInfo.arguments.contains)
+    private static let picturesMessages = ["--ui-preview", "--mail-fixtures"].allSatisfy(ProcessInfo.processInfo.arguments.contains)
+        && !Set(["--messages-open-chat", "--messages-lanes"]).isDisjoint(with: ProcessInfo.processInfo.arguments)
     #else
     private static let picturesMessages = false
     #endif
