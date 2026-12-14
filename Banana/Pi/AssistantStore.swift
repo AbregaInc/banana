@@ -194,8 +194,10 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var desktopRouteLabel: String?
     @Published private(set) var desktopUnavailableReason: String?
     @Published private(set) var failedPeerPrompt: String?
+    @Published private(set) var checkingDesktopLink = false
 
     var isDesktopPaired: Bool { DesktopAssistantLink.shared.isPaired }
+    var desktopHostName: String? { DesktopAssistantLink.shared.targetHost?.name }
     var usesDesktopPeer: Bool { selectionUsesPeer }
     var hasConnectedDesktopModel: Bool { desktopModel != nil }
     var modelPillLabel: String {
@@ -653,7 +655,12 @@ final class AssistantStore: ObservableObject {
                     #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
                     if !self.diagnostic && !self.busy && !self.sending {
                         let link = DesktopAssistantLink.shared
-                        let model = link.isPaired ? await link.model() : nil
+                        let shouldProbe = link.isPaired
+                        if shouldProbe && !self.checkingDesktopLink { self.checkingDesktopLink = true }
+                        defer {
+                            if shouldProbe && self.historyGeneration == generation { self.checkingDesktopLink = false }
+                        }
+                        let model = shouldProbe ? await link.model() : nil
                         guard self.historyGeneration == generation else { return }
                         let recipient = model == nil ? nil : link.recipient
                         let allowMail = link.allowPeerMail
@@ -1542,8 +1549,31 @@ extension AssistantStore {
                             text: "Tomorrow you're free from 10:15 AM to 1:00 PM and from 2:00 to 3:30 PM. After 4:30 PM nothing else is planned."),
         ]
         available = true
+        checkingAvailability = false
         #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        selectionUsesPeer = true
+        let previewMode = ProcessInfo.processInfo.arguments
+            .first(where: { $0.hasPrefix("--desktop-link-preview=") })
+            .map { String($0.dropFirst("--desktop-link-preview=".count)) }
+        if previewMode == "unavailable" {
+            desktopModel = nil
+            desktopModelName = nil
+            desktopRouteLabel = nil
+            desktopUnavailableReason = "Could not reach Noor’s Mac."
+            selectionUsesPeer = false
+        } else {
+            let previewModel = DesktopAssistantLink.Model(
+                modelId: "gemma-4",
+                name: "Gemma 4",
+                contextWindow: 131_072,
+                maxTokens: 4096,
+                thinkingLevel: "low"
+            )
+            desktopModel = previewModel
+            desktopModelName = previewModel.name
+            desktopRouteLabel = DesktopPeerLink.Route.local.rawValue
+            desktopUnavailableReason = nil
+            selectionUsesPeer = (previewMode != "local")
+        }
         #endif
         availabilityReason = modelLocation
     }

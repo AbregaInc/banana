@@ -2359,6 +2359,19 @@ import CoreText
         ]))
         XCTAssertEqual(paged2.rows.map(\.subject), ["Contract"])
         XCTAssertFalse(paged2.hasMore)
+
+        let disjunctive = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Kyoto OR Contract",
+            "includeRemote": false,
+        ]))
+        XCTAssertEqual(Set(disjunctive.rows.map(\.subject)), Set(["Kyoto Trip", "Contract"]))
+
+        let disjunctiveMulti = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "query": "Kyoto Trip OR Lunch",
+            "maxThreads": 4,
+            "includeRemote": false,
+        ]))
+        XCTAssertEqual(Set(disjunctiveMulti.matches), Set(["Kyoto Trip", "Lunch"]))
     }
 
     func testAssistantThreadEvidenceSelectionKeyComparePaginationDraftsAndAttachments() async throws {

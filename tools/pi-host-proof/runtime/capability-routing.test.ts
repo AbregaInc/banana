@@ -2492,3 +2492,228 @@ test('routeGeneration supports read_personal_context and preserves personal-cont
     'Weekly Design Digest covers weekly design updates.',
   );
 });
+
+test('routeGeneration handles noisy Stage-1 flags, disjunctive queries, parallel searches, and follow-up turns for mailbox search', async () => {
+  const fullMailTools: NativeToolDefinition[] = [
+    {
+      name: 'search_mail',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          sender: { type: 'string' },
+          mailbox: { type: 'string' },
+          label: { type: 'string' },
+          hasAttachment: { type: 'boolean' },
+          includeRemote: { type: 'boolean' },
+          limit: { type: 'integer' },
+        },
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'read_mail_thread',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string' },
+          sender: { type: 'string' },
+          mailbox: { type: 'string' },
+          label: { type: 'string' },
+          hasAttachment: { type: 'boolean' },
+          includeDrafts: { type: 'boolean' },
+          includeRemote: { type: 'boolean' },
+          maxThreads: { type: 'integer' },
+        },
+        additionalProperties: false,
+      },
+    },
+    tool('read_mail_inbox'),
+    { name: 'open_page', parameters: { type: 'object', properties: { section: { type: 'string', enum: ['plan', 'mail'] } }, additionalProperties: false } },
+  ];
+  const makeMailReq = (messages: NativeModelRequest['messages']): NativeModelRequest => ({
+    instructions: 'Context',
+    messages,
+    tools: fullMailTools,
+  });
+
+  const broadPrompt =
+    'Can you search my emails and help understand where I can possibly have any kind of financial accounts whether it’s a bank account or credit card or a IRA or 401(k) or HSA or anything else like that';
+  let broadStage = 0;
+  const broadOut = await routeGeneration(makeMailReq([{ role: 'user', text: broadPrompt }]), async (next) => {
+    broadStage += 1;
+    if (broadStage === 1) {
+      return pick('search_mail', {
+        section: 'mail',
+        needsUnavailableData: true,
+        requirements: ['recurrence', 'multiple_timezones', 'existing_record_change'],
+        secondaryOperations: ['read_mail_inbox'],
+      });
+    }
+    assert.deepEqual(next.tools.map((t) => t.name), ['read_mail_thread']);
+    return response('read_mail_thread', {
+      query: 'bank account credit card IRA 401k HSA',
+      includeDrafts: true,
+      includeRemote: true,
+    });
+  });
+  assert.equal(broadStage, 2);
+  assert.equal(callPart(broadOut).name, 'read_mail_thread');
+  assert.deepEqual(callPart(broadOut).arguments, {
+    query: 'bank account OR credit card OR IRA OR 401k OR HSA',
+    includeRemote: true,
+    maxThreads: 4,
+  });
+
+  let followStage = 0;
+  const followOut = await routeGeneration(
+    makeMailReq([
+      { role: 'user', text: broadPrompt },
+      { role: 'assistant', content: [{ type: 'text', text: 'I can search your email.' }] },
+      { role: 'user', text: 'Great, please search all of it' },
+    ]),
+    async (next) => {
+      followStage += 1;
+      if (followStage === 1) {
+        return pick('search_mail', {
+          section: 'mail',
+          needsUnavailableData: true,
+          requirements: ['recurrence', 'multiple_timezones', 'existing_record_change'],
+        });
+      }
+      assert.equal(next.messages.length, 3);
+      return response('search_mail', { query: 'bank OR credit card OR IRA OR 401(k) OR HSA', mailbox: 'all' });
+    },
+  );
+  assert.equal(followStage, 2);
+  assert.equal(callPart(followOut).name, 'search_mail');
+  assert.deepEqual(callPart(followOut).arguments, {
+    query: 'bank OR credit card OR IRA OR 401(k) OR HSA',
+    mailbox: 'all',
+    includeRemote: true,
+  });
+
+  let parallelStage = 0;
+  const parallelOut = await routeGeneration(
+    makeMailReq([{ role: 'user', text: 'Can you search my emails for bank statements or credit card statements?' }]),
+    async () => {
+      parallelStage += 1;
+      if (parallelStage === 1) {
+        return pick('search_mail', { section: 'mail', needsUnavailableData: true, requirements: ['existing_record_change'] });
+      }
+      return {
+        content: [
+          { type: 'toolCall', id: 's1', name: 'search_mail', arguments: { query: 'bank statement', includeRemote: true } },
+          { type: 'toolCall', id: 's2', name: 'search_mail', arguments: { query: 'credit card statement', includeRemote: true } },
+        ],
+      };
+    },
+  );
+  assert.equal(parallelOut.content.length, 2);
+  assert.deepEqual(callPart(parallelOut, 0).arguments, { query: 'bank statement', includeRemote: true });
+  assert.deepEqual(callPart(parallelOut, 1).arguments, { query: 'credit card statement', includeRemote: true });
+
+  let pruneStage = 0;
+  const prunedOut = await routeGeneration(
+    makeMailReq([{ role: 'user', text: 'Search my mailbox for tax documents from this year' }]),
+    async () => {
+      pruneStage += 1;
+      if (pruneStage === 1) return pick('search_mail', { section: 'mail', needsUnavailableData: true });
+      return response('search_mail', { query: 'tax OR forms OR documents', label: 'tax', hasAttachment: true });
+    },
+  );
+  assert.equal(callPart(prunedOut).name, 'search_mail');
+  assert.deepEqual(callPart(prunedOut).arguments, { query: 'tax OR documents' });
+
+  let receiptStage = 0;
+  const receiptOut = await routeGeneration(
+    makeMailReq([{ role: 'user', text: 'Search my emails for receipts' }]),
+    async () => {
+      receiptStage += 1;
+      if (receiptStage === 1) return pick('search_mail', { section: 'mail', secondaryOperations: ['read_mail_inbox'] });
+      return response('search_mail', { query: 'receipt', label: 'receipt', hasAttachment: true });
+    },
+  );
+  assert.deepEqual(callPart(receiptOut).arguments, { query: 'receipt' });
+
+  const multiResultOut = await routeGeneration(
+    makeMailReq([
+      { role: 'user', text: 'Search my emails for bank or HSA accounts' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', id: 't1', name: 'read_mail_thread', arguments: { query: 'bank', maxThreads: 4 } },
+          { type: 'toolCall', id: 't2', name: 'read_mail_thread', arguments: { query: 'HSA', maxThreads: 4 } },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 't1',
+        toolName: 'read_mail_thread',
+        text: JSON.stringify({
+          matches: ['Summit Bank Statement'],
+          messages: [{ sender: 'Summit Bank <alerts@summitbank.example>', sent: '2026-11-20', text: 'Your checking statement is ready.' }],
+        }),
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 't2',
+        toolName: 'read_mail_thread',
+        text: JSON.stringify({ matches: [], choices: [], messages: [] }),
+      },
+    ]),
+    async (next) => {
+      assert.deepEqual(next.tools, []);
+      return { content: [{ type: 'text', text: 'You have a checking account at Summit Bank; no HSA emails were found.' }] };
+    },
+  );
+  assert.match(textPart(multiResultOut).text, /Summit Bank/);
+
+  let starredStage = 0;
+  const starredLabelOut = await routeGeneration(
+    makeMailReq([{ role: 'user', text: 'Find my starred emails labeled Travel' }]),
+    async () => {
+      starredStage += 1;
+      if (starredStage === 1) return pick('read_mail_thread', { section: 'mail' });
+      return response('read_mail_thread', { query: 'starred Travel', label: 'Travel', includeRemote: true });
+    },
+  );
+  assert.deepEqual(callPart(starredLabelOut).arguments, { mailbox: 'starred', label: 'Travel', includeRemote: true });
+
+  let remindStage = 0;
+  const remindOut = await routeGeneration(
+    request('Remind me tomorrow at 10:00 to call Cedar Retirement about my 401(k)', ['prepare_event', 'prepare_task']),
+    async (next) => {
+      remindStage += 1;
+      if (remindStage === 1) {
+        return pick('prepare_event', {
+          section: 'plan',
+          requirements: ['recurrence', 'multiple_timezones', 'existing_record_change'],
+        });
+      }
+      assert.deepEqual(next.tools.map((t) => t.name), ['prepare_task']);
+      assert.equal(next.toolChoice, 'required');
+      return response('prepare_task', { title: 'Call Cedar Retirement about my 401(k)', day: 'tomorrow', time: '10:00' });
+    },
+  );
+  assert.equal(callPart(remindOut).name, 'prepare_task');
+
+  let flightStage = 0;
+  const flightReadOut = await routeGeneration(
+    makeMailReq([{ role: 'user', text: 'Check my Flight Confirmation email and tell me the flight number, departure date, and confirmation code.' }]),
+    async (next) => {
+      flightStage += 1;
+      if (flightStage === 1) {
+        return pick('unavailable', {
+          section: 'mail',
+          needsUnavailableData: true,
+          requirements: ['multiple_timezones'],
+        });
+      }
+      assert.deepEqual(next.tools.map((t) => t.name), ['read_mail_thread']);
+      return response('read_mail_thread', { query: 'Flight Confirmation', includeRemote: true });
+    },
+  );
+  assert.equal(flightStage, 2);
+  assert.equal(callPart(flightReadOut).name, 'read_mail_thread');
+});

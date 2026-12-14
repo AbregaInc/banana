@@ -368,7 +368,9 @@ struct BananaApp: App {
     private func applyStoreCaptureExtras(_ arguments: [String]) {
         guard SmartScheduleStore.isStoreCapture else { return }
         #if BANANA_AI && os(iOS)
-        if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
+        if arguments.contains("--assistant-canned")
+            || arguments.contains("--settings-desktop-link")
+            || arguments.contains(where: { $0.hasPrefix("--desktop-link-preview=") }) {
             DesktopAssistantLink.shared.injectStoreCapturePairing()
         }
         #endif

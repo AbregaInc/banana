@@ -62,6 +62,9 @@ struct AssistantView: View {
                         #endif
                         .toolbar {
                             #if os(iOS)
+                            if showsDoneButton {
+                                SheetClose { dismiss() }
+                            }
                             if let searchOrigin {
                                 ToolbarItem(placement: .topBarLeading) { resultsButton(searchOrigin) }
                             }
@@ -70,13 +73,18 @@ struct AssistantView: View {
                             }
                             .sharedBackgroundVisibility(.hidden)
                             ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                            #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                            if showsDesktopStatus {
+                                ToolbarItem(placement: .topBarTrailing) { desktopStatusMenu }
+                            }
+                            #endif
                             ToolbarItem(placement: .topBarTrailing) { conversationOptions }
                             #else
                             ToolbarItem(placement: .primaryAction) { desktopConversationControls }
-                            #endif
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
+                            #endif
                         }
                 }
             }
@@ -234,11 +242,19 @@ struct AssistantView: View {
         .accessibilityIdentifier("assistant.new")
     }
 
+    private var showsDesktopStatus: Bool {
+        #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        !assistant.isDiagnostic && assistant.isDesktopPaired
+        #else
+        false
+        #endif
+    }
+
     private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
         HStack(spacing: DS.Space.xs) {
             Image(systemName: icon)
             #if os(iOS)
-            if searchOrigin == nil { Text(title) }
+            if searchOrigin == nil && !showsDesktopStatus { Text(title) }
             #else
             Text(title)
             #endif
@@ -273,6 +289,58 @@ struct AssistantView: View {
     }
     #endif
 
+    #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    private var desktopIndicator: AssistantDesktopIndicator {
+        AssistantDesktopIndicator.resolve(
+            isPaired: assistant.isDesktopPaired,
+            isDiagnostic: assistant.isDiagnostic,
+            usesDesktopPeer: assistant.usesDesktopPeer,
+            hasConnectedDesktopModel: assistant.hasConnectedDesktopModel,
+            isChecking: assistant.checkingDesktopLink || (!assistant.available && assistant.checkingAvailability),
+            deviceName: DeviceRole.current.name,
+            hostName: assistant.desktopHostName,
+            modelName: assistant.modelName ?? assistant.desktopModelName,
+            routeLabel: assistant.desktopRouteLabel
+        )
+    }
+
+    private var desktopStatusMenu: some View {
+        let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
+        let indicator = desktopIndicator
+        return Menu {
+            Text(assistant.modelLocation)
+            if assistant.usesDesktopPeer && assistant.hasConnectedDesktopModel {
+                if let model = assistant.modelName ?? assistant.desktopModelName, !model.isEmpty {
+                    Text(model)
+                }
+                if let route = assistant.desktopRouteLabel { Text("Connected via \(route)") }
+                Button("Use this \(DeviceRole.current.name)", systemImage: DeviceRole.current == .pad ? "ipad" : "iphone") {
+                    Task { await assistant.setUseDesktopPeer(false) }
+                }
+            } else if assistant.hasConnectedDesktopModel {
+                Button(assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac", systemImage: "desktopcomputer") {
+                    Task { await assistant.setUseDesktopPeer(true) }
+                }
+            } else {
+                Button("Reconnect Mac", systemImage: "arrow.clockwise") {
+                    Task { await assistant.reconnectDesktopLink(presentError: true) }
+                }
+                if let issue = assistant.desktopUnavailableReason {
+                    Button("Why Mac is unavailable…", systemImage: "info.circle") { assistant.error = issue }
+                }
+            }
+        } label: {
+            DesktopLinkStatusGlyph(indicator: indicator)
+                .frame(width: controlSize, height: controlSize)
+                .contentShape(Rectangle())
+        }
+        .disabled(conversationActionsDisabled)
+        .accessibilityLabel(indicator.accessibilityLabel)
+        .accessibilityValue(indicator.accessibilityValue)
+        .accessibilityIdentifier("assistant.model.location")
+    }
+    #endif
+
     private var conversationOptions: some View {
         #if os(macOS)
         let controlSize: CGFloat? = panelControlSize
@@ -282,32 +350,6 @@ struct AssistantView: View {
         return Menu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
-            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            if !assistant.isDiagnostic && assistant.isDesktopPaired {
-                Menu("Answer on", systemImage: assistant.usesDesktopPeer ? "desktopcomputer" : "iphone") {
-                    Text(assistant.modelLocation)
-                    if assistant.usesDesktopPeer {
-                        Button("Use this \(DeviceRole.current.name)") {
-                            Task { await assistant.setUseDesktopPeer(false) }
-                        }
-                        if let route = assistant.desktopRouteLabel { Text("Connected via \(route)") }
-                    } else if assistant.hasConnectedDesktopModel {
-                        Button(assistant.desktopModelName.map { "Use Mac (\($0))" } ?? "Use Mac") {
-                            Task { await assistant.setUseDesktopPeer(true) }
-                        }
-                    } else {
-                        Button("Reconnect Mac") {
-                            Task { await assistant.reconnectDesktopLink(presentError: true) }
-                        }
-                        if let issue = assistant.desktopUnavailableReason {
-                            Button("Why Mac is unavailable…") { assistant.error = issue }
-                        }
-                    }
-                }
-                .disabled(conversationActionsDisabled)
-                .accessibilityIdentifier("assistant.model.location")
-            }
-            #endif
             ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
@@ -367,6 +409,11 @@ struct AssistantView: View {
                     #if os(macOS)
                     desktopConversationControls
                     #else
+                    #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+                    if !assistant.isDiagnostic && assistant.isDesktopPaired {
+                        desktopStatusMenu
+                    }
+                    #endif
                     conversationNavigation
                     conversationOptions
                     #endif

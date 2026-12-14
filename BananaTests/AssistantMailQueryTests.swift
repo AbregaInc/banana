@@ -171,4 +171,33 @@ final class AssistantMailQueryTests: XCTestCase {
         XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse(["action": "add_label", "query": "Invoice", "label": "Spam"], now: now, calendar: cal))
         XCTAssertThrowsError(try AssistantMailQuery.MailTriageRequest.parse(["action": "archive", "mailbox": "trash"], now: now, calendar: cal))
     }
+
+    func testDisjunctiveFTSAndGmailExpressions() {
+        XCTAssertEqual(AssistantMailQuery.ftsMatch(for: "bank statement"), "\"bank\"* AND \"statement\"*")
+        XCTAssertEqual(AssistantMailQuery.ftsMatch(for: "401k OR IRA"), "\"401k\"* OR \"IRA\"*")
+        XCTAssertEqual(
+            AssistantMailQuery.ftsMatch(for: "bank account OR credit card OR IRA OR 401k OR HSA"),
+            "(\"bank\"* AND \"account\"*) OR (\"credit\"* AND \"card\"*) OR \"IRA\"* OR \"401k\"* OR \"HSA\"*"
+        )
+        XCTAssertEqual(AssistantMailQuery.ftsMatch(for: "or and"), "\"or\"* AND \"and\"*")
+        XCTAssertNil(AssistantMailQuery.ftsMatch(for: "   !!!  "))
+
+        let identity: (String) -> String? = { raw in
+            let cleaned = raw.filter { !"\"(){}".contains($0) }
+            return cleaned.isEmpty ? nil : cleaned
+        }
+        XCTAssertEqual(
+            AssistantMailQuery.gmailQueryExpression(for: "bank statement", sanitizeWord: identity),
+            "bank statement"
+        )
+        XCTAssertEqual(
+            AssistantMailQuery.gmailQueryExpression(for: "401k OR IRA", sanitizeWord: identity),
+            "401k OR IRA"
+        )
+        XCTAssertEqual(
+            AssistantMailQuery.gmailQueryExpression(for: "bank account OR credit card OR HSA", sanitizeWord: identity),
+            "(bank account) OR (credit card) OR HSA"
+        )
+        XCTAssertNil(AssistantMailQuery.gmailQueryExpression(for: "   ", sanitizeWord: identity))
+    }
 }

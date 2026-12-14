@@ -177,7 +177,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     @Published private(set) var lastModelError: String?
     @Published private(set) var lastConnectedRoute: DesktopPeerLink.Route?
     @Published private(set) var lastConnectedModel: Model?
+    @Published private(set) var isProbingAvailability = false
+    @Published private(set) var hasProbedAvailability = false
 
+    private var lastProbeCompletedAt: Date?
+    private var activeModelProbe: Task<Model?, Never>?
+    private var probeGeneration: UInt64 = 0
     private var clientState = PersistedClientState()
     #endif
 
@@ -1369,6 +1374,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         lastModelError = nil
         lastConnectedRoute = nil
         lastConnectedModel = nil
+        isProbingAvailability = false
+        hasProbedAvailability = false
+        lastProbeCompletedAt = nil
+        probeGeneration &+= 1
+        activeModelProbe?.cancel()
+        activeModelProbe = nil
         savePersistedState()
         reconcileHosts()
         postDidChange()
@@ -1456,12 +1467,16 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             lastConnectedRoute = describeRoute
             lastConnectedModel = model
             lastModelError = nil
+            hasProbedAvailability = true
+            lastProbeCompletedAt = Date()
             postDidChange()
             return ConnectionCheckResult(route: describeRoute, model: model, modelIssue: nil)
         } catch {
             lastConnectedRoute = route
             lastConnectedModel = nil
             lastModelError = error.localizedDescription
+            hasProbedAvailability = true
+            lastProbeCompletedAt = Date()
             postDidChange()
             return ConnectionCheckResult(route: route, model: nil, modelIssue: error.localizedDescription)
         }
@@ -1475,27 +1490,69 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return reply.route
     }
 
+    func probeAvailabilityIfNeeded(maxAge: TimeInterval = 30) async {
+        guard isPaired, !storeCaptureInjected, targetHost?.target != nil else { return }
+        if let activeModelProbe {
+            _ = await activeModelProbe.value
+            return
+        }
+        if hasProbedAvailability,
+           let lastProbeCompletedAt,
+           Date().timeIntervalSince(lastProbeCompletedAt) < maxAge {
+            return
+        }
+        _ = await model()
+    }
+
     func model() async -> Model? {
         guard targetHost?.target != nil else {
             lastModelError = nil
             lastConnectedRoute = nil
             lastConnectedModel = nil
+            hasProbedAvailability = false
+            lastProbeCompletedAt = nil
             return nil
         }
-        do {
-            let (value, route) = try await firstAnswer(for: .assistant) { host, target in
-                try await self.describeModel(using: target, tailscaleAddress: self.awayAddress(for: host))
+        if let activeModelProbe {
+            return await activeModelProbe.value
+        }
+        let targetID = targetHost?.id
+        probeGeneration &+= 1
+        let generation = probeGeneration
+        isProbingAvailability = true
+        let task = Task<Model?, Never> { @MainActor [weak self] in
+            guard let self else { return nil }
+            defer {
+                if self.probeGeneration == generation {
+                    self.isProbingAvailability = false
+                    self.activeModelProbe = nil
+                }
             }
-            lastConnectedRoute = route
-            lastConnectedModel = value
-            lastModelError = nil
-            return value
-        } catch {
-            lastConnectedModel = nil
-            lastConnectedRoute = nil
-            lastModelError = error.localizedDescription
-            return nil
+            do {
+                let (value, route) = try await self.firstAnswer(for: .assistant) { host, target in
+                    try await self.describeModel(using: target, tailscaleAddress: self.awayAddress(for: host))
+                }
+                guard self.probeGeneration == generation, self.targetHost?.id == targetID else { return nil }
+                self.lastConnectedRoute = route
+                self.lastConnectedModel = value
+                self.lastModelError = nil
+                self.hasProbedAvailability = true
+                self.lastProbeCompletedAt = Date()
+                return value
+            } catch is CancellationError {
+                return self.lastConnectedModel
+            } catch {
+                guard self.probeGeneration == generation, self.targetHost?.id == targetID else { return nil }
+                self.lastConnectedModel = nil
+                self.lastConnectedRoute = nil
+                self.lastModelError = error.localizedDescription
+                self.hasProbedAvailability = true
+                self.lastProbeCompletedAt = Date()
+                return nil
+            }
         }
+        activeModelProbe = task
+        return await task.value
     }
 
     private func describeModel(using target: DesktopPeerLink.HostTarget,
@@ -1888,6 +1945,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
         }
 
+        if previousTarget?.id != nextTarget?.id {
+            lastConnectedModel = nil
+            lastConnectedRoute = nil
+            lastModelError = nil
+            isProbingAvailability = false
+            hasProbedAvailability = false
+            lastProbeCompletedAt = nil
+            probeGeneration &+= 1
+            activeModelProbe?.cancel()
+            activeModelProbe = nil
+        }
+
         if previousTarget != nextTarget {
             postDidChange()
         }
@@ -1959,6 +2028,25 @@ extension DesktopAssistantLink {
         isPaired = true
         tailscaleAddress = "100.101.102.103"
         allowTailscale = true
+        let previewMode = ProcessInfo.processInfo.arguments
+            .first(where: { $0.hasPrefix("--desktop-link-preview=") })
+            .map { String($0.dropFirst("--desktop-link-preview=".count)) }
+        if previewMode == "unavailable" {
+            lastConnectedModel = nil
+            lastConnectedRoute = nil
+            lastModelError = "Could not reach Noor’s Mac."
+        } else {
+            lastConnectedModel = Model(
+                modelId: "gemma-4",
+                name: "Gemma 4",
+                contextWindow: 131_072,
+                maxTokens: 4096,
+                thinkingLevel: "low"
+            )
+            lastConnectedRoute = .local
+            lastModelError = nil
+        }
+        hasProbedAvailability = true
     }
 }
 #endif
