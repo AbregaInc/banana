@@ -500,6 +500,27 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         )
     }
 
+    func testHostOrderTriesTheMacThatLastAnsweredThenTheChosenOneThenTheRest() {
+        let hosts = ["study", "kitchen", "office"]
+
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "office", chosen: "kitchen"), ["office", "kitchen", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: nil, chosen: "kitchen"), ["kitchen", "study", "office"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "gone", chosen: "study"), ["study", "kitchen", "office"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "study", chosen: "study"), ["study", "kitchen", "office"])
+        XCTAssertEqual(DesktopHostOrder.order([], answered: "study", chosen: nil), [])
+    }
+
+    func testReachabilityJournalSpeaksOnTheFirstFailureAndOnEveryChange() {
+        var journal = ReachabilityJournal()
+
+        XCTAssertEqual(journal.note(reachable: false, reason: "timed out", peer: "Mac"), "Mac not reachable: timed out")
+        XCTAssertNil(journal.note(reachable: false, reason: "timed out", peer: "Mac"))
+        XCTAssertEqual(journal.note(reachable: false, reason: "refused", peer: "Mac"), "Mac not reachable: refused")
+        XCTAssertEqual(journal.note(reachable: true, reason: "ignored", peer: "Mac"), "Mac reachable")
+        XCTAssertNil(journal.note(reachable: true, peer: "Mac"))
+        XCTAssertEqual(journal.note(reachable: false, peer: "Mac"), "Mac not reachable")
+    }
+
     func testHostRetryBacksOffToFiveMinutesAndStartsOverOnceListening() {
         var retry = DesktopHostRetry()
 

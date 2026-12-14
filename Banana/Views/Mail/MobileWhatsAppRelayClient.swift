@@ -38,10 +38,12 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private(set) var lastError: String?
     private var latestStateMS: Int64 = 0
 
+    private var reachabilityJournal = ReachabilityJournal()
+
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
-        if macReachable != reachable {
-            macReachable = reachable
-            PlaybackDiagnostics.shared.log("💬 relay", reachable ? "Mac reachable" : "Mac not reachable\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        if macReachable != reachable { macReachable = reachable }
+        if let line = reachabilityJournal.note(reachable: reachable, reason: error?.localizedDescription, peer: "Mac") {
+            PlaybackDiagnostics.shared.log("💬 relay", line)
         }
         lastError = error?.localizedDescription
     }

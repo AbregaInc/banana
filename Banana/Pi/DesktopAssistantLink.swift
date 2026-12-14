@@ -96,6 +96,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var revokedByHostNames: [String: String] = [:]
         var autoTailscaleAddress: String?
         var hostMemory: DesktopHostMemory?
+        var answeringHostIDs: [String: String]?
     }
 
     private static let enroll = "desktop.enroll.v2"
@@ -1324,6 +1325,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     func connectToHost(id: String) {
         clientState.locallyDisconnectedHostIDs.remove(id)
+        clientState.answeringHostIDs = nil
         clientState.selectedHostID = id
         savePersistedState()
         reconcileHosts()
@@ -1424,7 +1426,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
         let route = try await authenticate(target, tailscaleAddress: awayAddress)
         do {
-            let (model, describeRoute) = try await describeModel(using: target)
+            let (model, describeRoute) = try await describeModel(using: target, tailscaleAddress: awayAddress)
             lastConnectedRoute = describeRoute
             lastConnectedModel = model
             lastModelError = nil
@@ -1448,14 +1450,16 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     func model() async -> Model? {
-        guard let target = targetHost?.target else {
+        guard targetHost?.target != nil else {
             lastModelError = nil
             lastConnectedRoute = nil
             lastConnectedModel = nil
             return nil
         }
         do {
-            let (value, route) = try await describeModel(using: target)
+            let (value, route) = try await firstAnswer(for: .assistant) { host, target in
+                try await self.describeModel(using: target, tailscaleAddress: self.awayAddress(for: host))
+            }
             lastConnectedRoute = route
             lastConnectedModel = value
             lastModelError = nil
@@ -1468,8 +1472,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
     }
 
-    private func describeModel(using target: DesktopPeerLink.HostTarget) async throws -> (Model, DesktopPeerLink.Route) {
-        let reply = try await call(.init(Self.describe), target: target, tailscaleAddress: awayAddress, timeout: .seconds(8))
+    private func describeModel(using target: DesktopPeerLink.HostTarget,
+                               tailscaleAddress: String?) async throws -> (Model, DesktopPeerLink.Route) {
+        let reply = try await call(.init(Self.describe), target: target, tailscaleAddress: tailscaleAddress, timeout: .seconds(8))
         let value = try JSONDecoder().decode(Model.self, from: Data(reply.payload.utf8))
         guard !value.modelId.isEmpty, (4096...1_048_576).contains(value.contextWindow),
               (1..<value.contextWindow).contains(value.maxTokens),
@@ -1482,7 +1487,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func generate(_ raw: String,
                   onStatus: (@MainActor (String) -> Void)? = nil,
                   onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .assistant), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        let awayAddress = self.awayAddress(for: host)
         let payload = try LocalInferenceTransport.pairedPayload(raw, recipient: target.serviceName)
         do {
             let result = try await callStream(
@@ -1545,13 +1551,17 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     func fetchWhatsAppSyncKey() async throws -> String {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
-        return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress, timeout: .seconds(10)).payload
+        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress(for: host), timeout: .seconds(10)).payload
     }
 
     func fetchWhatsAppState() async throws -> MessagingRelayState {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        return try await callJSON("whatsapp.hub.state.v1", body: Optional<String>.none, as: MessagingRelayState.self, timeout: .seconds(12))
+        return try await firstAnswer(for: .whatsApp) { host, target in
+            let reply = try await self.call(.init("whatsapp.hub.state.v1"), target: target,
+                                            tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(12))
+            return try JSONDecoder().decode(MessagingRelayState.self, from: Data(reply.payload.utf8))
+        }
     }
 
     func fetchWhatsAppHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {
@@ -1580,12 +1590,59 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         as outputType: Output.Type,
         timeout: Duration
     ) async throws -> Output {
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
         let payload = try body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
-        let reply = try await call(.init(operation, payload: payload), target: target, tailscaleAddress: awayAddress, timeout: timeout)
+        let reply = try await call(.init(operation, payload: payload), target: target, tailscaleAddress: awayAddress(for: host), timeout: timeout)
         return try JSONDecoder().decode(Output.self, from: Data(reply.payload.utf8))
     }
     #endif
+
+    private func hosts(for feature: DesktopHostFeature) -> [DiscoveredHost] {
+        let eligible = availableHosts.filter { !clientState.locallyDisconnectedHostIDs.contains($0.id) && $0.target != nil }
+        let order = DesktopHostOrder.order(eligible.map(\.id),
+                                           answered: clientState.answeringHostIDs?[feature.rawValue],
+                                           chosen: targetHost?.id)
+        return order.compactMap { id in eligible.first { $0.id == id } }
+    }
+
+    private func host(for feature: DesktopHostFeature) -> DiscoveredHost? {
+        hosts(for: feature).first
+    }
+
+    private func awayAddress(for host: DiscoveredHost) -> String? {
+        guard allowTailscale else { return nil }
+        if host.id == targetHost?.id { return awayAddress }
+        return host.tailscaleAddress.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private func firstAnswer<Output>(
+        for feature: DesktopHostFeature,
+        _ ask: (DiscoveredHost, DesktopPeerLink.HostTarget) async throws -> Output
+    ) async throws -> Output {
+        var firstFailure: Error?
+        for host in hosts(for: feature) {
+            guard let target = host.target else { continue }
+            do {
+                let output = try await ask(host, target)
+                noteAnswer(from: host, for: feature)
+                return output
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if firstFailure == nil { firstFailure = error }
+            }
+        }
+        throw firstFailure ?? DesktopPeerLink.Failure.unavailable
+    }
+
+    private func noteAnswer(from host: DiscoveredHost, for feature: DesktopHostFeature) {
+        guard clientState.answeringHostIDs?[feature.rawValue] != host.id else { return }
+        var answering = clientState.answeringHostIDs ?? [:]
+        answering[feature.rawValue] = host.id
+        clientState.answeringHostIDs = answering
+        savePersistedState()
+        PlaybackDiagnostics.shared.log("🖥 link", "\(feature.rawValue) answered by \(host.name)")
+    }
 
     func syncConversations(_ payload: String) async throws -> String {
         guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }

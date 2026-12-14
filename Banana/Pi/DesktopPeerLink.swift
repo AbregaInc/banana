@@ -17,6 +17,21 @@ struct DesktopHostRetry: Equatable, Sendable {
     }
 }
 
+enum DesktopHostFeature: String, Codable, Sendable {
+    case assistant
+    case whatsApp
+}
+
+enum DesktopHostOrder {
+    static func order(_ hosts: [String], answered: String?, chosen: String?) -> [String] {
+        var ordered: [String] = []
+        for id in [answered, chosen].compactMap({ $0 }) + hosts where hosts.contains(id) && !ordered.contains(id) {
+            ordered.append(id)
+        }
+        return ordered
+    }
+}
+
 enum DesktopPeerLink {
     static let port = NWEndpoint.Port(rawValue: 47979)!
     static let serviceType = "_banana-link._tcp"
