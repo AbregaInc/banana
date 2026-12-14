@@ -350,7 +350,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
             self.accountKeyAdopted = true
             PlaybackDiagnostics.shared.log("🖥 link", changed ? "account key adopted" : "account key current")
-            if changed { self.lastPublishedOwnRecord = nil }
+            guard await SpaceSyncLaunch.adaptersJoined() else { return }
+            self.lastPublishedOwnRecord = nil
             self.publishOwnPeerRecordIfNeeded()
             SpaceSyncLaunch.replay(types: [DesktopPeerSyncAdapter.type])
         }
