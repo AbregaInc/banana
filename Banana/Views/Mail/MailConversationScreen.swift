@@ -180,6 +180,7 @@ struct MailConversationContent: View {
                                 .accessibilityIdentifier("mail.unsubscribe")
                             }
                             if titleMenu {
+                                MailPaneTitleActions(session: session)
                                 MailPaneMoreMenu(session: session)
                             }
                         }
