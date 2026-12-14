@@ -39,7 +39,10 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private var latestStateMS: Int64 = 0
 
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
-        if macReachable != reachable { macReachable = reachable }
+        if macReachable != reachable {
+            macReachable = reachable
+            PlaybackDiagnostics.shared.log("💬 relay", reachable ? "Mac reachable" : "Mac not reachable\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        }
         lastError = error?.localizedDescription
     }
 
@@ -159,6 +162,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         wantsStarted = true
         guard isAccessAllowed, !started else { return }
         started = true
+        PlaybackDiagnostics.shared.log("💬 relay", "starting, paired \(isPairedToMac)")
 
         NotificationCenter.default.publisher(for: AppSettings.whatsAppCloudSyncDidChange)
             .receive(on: RunLoop.main)
@@ -214,6 +218,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 }
             } catch {
                 self.lastError = error.localizedDescription
+                PlaybackDiagnostics.shared.log("💬 relay", "key from Mac failed: \(error.localizedDescription)")
             }
             #endif
             return false

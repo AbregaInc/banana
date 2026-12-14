@@ -21,6 +21,18 @@ struct DesktopPeerRecord: Codable, Equatable, Sendable {
     var updatedAtMS: Int64
 }
 
+struct DesktopHostMemory: Codable, Equatable, Sendable {
+    private(set) var records: [String: DesktopPeerRecord] = [:]
+
+    @discardableResult
+    mutating func remember(_ synced: [String: DesktopPeerRecord]) -> Bool {
+        let hosts = synced.filter { $0.value.role == .host }
+        guard hosts != records else { return false }
+        records = hosts
+        return true
+    }
+}
+
 struct DesktopPeerSyncEnvelope: Codable, Equatable, Sendable {
     var v: Int
     var kid: String
@@ -44,7 +56,8 @@ final class DesktopPeerSyncCrypto: Sendable {
     private let store: SyncKeyStore
 
     private init() {
-        store = SyncKeyStore(service: Self.service, accountPrefix: Self.accountPrefix)
+        store = SyncKeyStore(service: Self.service, accountPrefix: Self.accountPrefix,
+                             preferredKeyStorageKey: "desktopPeer.sync.preferredKeyID")
     }
 
     convenience init(key: SymmetricKey) { self.init(keys: [key]) }
@@ -57,6 +70,8 @@ final class DesktopPeerSyncCrypto: Sendable {
 
     @discardableResult
     func importKeyBase64(_ raw: String) -> Bool { store.importKeyBase64(raw) }
+
+    func adoptAccountKeyBase64(_ raw: String) -> Bool? { store.adoptPreferredKeyBase64(raw) }
 
     func seal(_ record: DesktopPeerRecord, recordID: String) -> DesktopPeerSyncEnvelope? {
         guard !recordID.isEmpty, recordID == DesktopPeerSyncAdapter.recordID(for: record.deviceId) else { return nil }

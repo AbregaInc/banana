@@ -57,6 +57,23 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(creations, 0)
     }
 
+    func testAccountKeyIsUsedEvenWhenTheKeychainCannotBeReadOrWritten() throws {
+        let local = Data(repeating: 7, count: 32)
+        let account = Data(repeating: 9, count: 32)
+        let unreadable = SyncKeyStore(read: { .unavailable }, insert: { _, _ in errSecMissingEntitlement })
+        XCTAssertNil(unreadable.primaryKey())
+        XCTAssertNil(unreadable.adoptPreferredKeyBase64("not a key"))
+        XCTAssertEqual(unreadable.adoptPreferredKeyBase64(account.base64EncodedString()), true)
+        XCTAssertEqual(unreadable.exportPrimaryKeyBase64(), account.base64EncodedString())
+        XCTAssertEqual(unreadable.adoptPreferredKeyBase64(account.base64EncodedString()), false)
+
+        let holdingAnother = SyncKeyStore(read: { .found([local]) }, insert: { _, _ in errSecSuccess })
+        XCTAssertEqual(holdingAnother.exportPrimaryKeyBase64(), local.base64EncodedString())
+        XCTAssertEqual(holdingAnother.adoptPreferredKeyBase64(account.base64EncodedString()), true)
+        XCTAssertEqual(holdingAnother.exportPrimaryKeyBase64(), account.base64EncodedString())
+        XCTAssertNotNil(holdingAnother.key(for: SyncKeyStore.keyID(for: SymmetricKey(data: local))))
+    }
+
     func testSyncKeyIsCreatedOnceAfterConfirmedAbsence() throws {
         var writes: [Data] = []
         let store = SyncKeyStore(read: { .missing }, insert: { id, bytes in
@@ -479,6 +496,26 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             try DesktopCloudRelay.openResponseV2(frame: respFrame, id: id, session: clientSession).payload,
             "ready"
         )
+    }
+
+    func testHostMemoryKeepsOnlyHostRecordsAndReportsChanges() throws {
+        func record(_ id: String, _ role: DesktopPeerRecord.Role) -> DesktopPeerRecord {
+            DesktopPeerRecord(deviceId: id, name: id, platform: "test", role: role, publicKey: "key-" + id, updatedAtMS: 1)
+        }
+        let mac = record("mac", .host)
+        let phone = record("phone", .client)
+        var memory = DesktopHostMemory()
+
+        XCTAssertTrue(memory.remember(["peer:mac": mac, "peer:phone": phone]))
+        XCTAssertEqual(Set(memory.records.keys), ["peer:mac"])
+        XCTAssertFalse(memory.remember(["peer:mac": mac, "peer:phone": phone]))
+
+        let restored = try JSONDecoder().decode(DesktopHostMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(restored, memory)
+        XCTAssertEqual(restored.records["peer:mac"], mac)
+
+        XCTAssertTrue(memory.remember(["peer:phone": phone]))
+        XCTAssertTrue(memory.records.isEmpty)
     }
 
     func testDesktopPeerSyncAdapterEndToEndAndRevocation() async throws {

@@ -95,6 +95,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var locallyDisconnectedHostIDs: Set<String> = []
         var revokedByHostNames: [String: String] = [:]
         var autoTailscaleAddress: String?
+        var hostMemory: DesktopHostMemory?
     }
 
     private static let enroll = "desktop.enroll.v2"
@@ -154,6 +155,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     @Published private(set) var targetHost: DiscoveredHost? {
         didSet {
             isPaired = targetHost != nil
+            PlaybackDiagnostics.shared.log("🖥 link", "host \(targetHost?.name ?? "none"), \(availableHosts.count) available")
             if targetHost != nil {
                 UserDefaults.standard.set(true, forKey: "desktopLink.hasPairing")
             } else {
@@ -225,6 +227,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     func clearSyncedPeerDataForAccountChange() {
+        accountKeyRefresh?.cancel()
+        accountKeyRefresh = nil
+        accountKeyAdopted = false
         syncedRecords.removeAll()
         lastPublishedOwnRecordID = nil
         lastPublishedOwnRecord = nil
@@ -235,6 +240,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #else
         if !storeCaptureInjected {
             clientState.autoTailscaleAddress = nil
+            clientState.hostMemory = nil
             savePersistedState()
             reconcileHosts()
         }
@@ -261,6 +267,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #if os(macOS)
         reconcileSyncedClients()
         #else
+        PlaybackDiagnostics.shared.log("🖥 link", "adopted \(incoming.count) peer record(s), \(syncedRecords.values.filter { $0.role == .host }.count) host(s) known")
+        rememberHosts()
         reconcileHosts()
         #endif
         return result
@@ -274,17 +282,34 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #if os(macOS)
         reconcileSyncedClients()
         #else
+        rememberHosts()
         reconcileHosts()
         #endif
     }
 
-    func noteMissingDesktopPeerSyncKey() {}
+    #if !os(macOS)
+    private func rememberHosts() {
+        var memory = clientState.hostMemory ?? DesktopHostMemory()
+        guard memory.remember(syncedRecords) else { return }
+        clientState.hostMemory = memory
+        savePersistedState()
+    }
+    #endif
+
+    func noteMissingDesktopPeerSyncKey() {
+        guard !loggedMissingPeerKey else { return }
+        loggedMissingPeerKey = true
+        PlaybackDiagnostics.shared.log("🖥 link", "host records wait for the account key")
+    }
+
+    private var loggedMissingPeerKey = false
 
     private func postDidChange() {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     private func reconcileForAccountChange() {
+        refreshAccountKey()
         #if os(macOS)
         if BananaAccount.shared.isSignedIn && UserDefaults.standard.object(forKey: Self.hostingDisabledKey) == nil {
             hostingEnabled = true
@@ -308,6 +333,27 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         reconcileHosts()
         publishOwnPeerRecordIfNeeded()
         #endif
+    }
+
+    private var accountKeyRefresh: Task<Void, Never>?
+    private var accountKeyAdopted = false
+
+    private func refreshAccountKey() {
+        guard BananaAccount.shared.isSignedIn, !accountKeyAdopted, accountKeyRefresh == nil else { return }
+        accountKeyRefresh = Task { [weak self] in
+            let raw = await BananaAccount.shared.linkKey()
+            guard let self else { return }
+            self.accountKeyRefresh = nil
+            guard let raw, let changed = DesktopPeerSyncCrypto.shared.adoptAccountKeyBase64(raw) else {
+                PlaybackDiagnostics.shared.log("🖥 link", "account key not received")
+                return
+            }
+            self.accountKeyAdopted = true
+            PlaybackDiagnostics.shared.log("🖥 link", changed ? "account key adopted" : "account key current")
+            if changed { self.lastPublishedOwnRecord = nil }
+            self.publishOwnPeerRecordIfNeeded()
+            SpaceSyncLaunch.replay(types: [DesktopPeerSyncAdapter.type])
+        }
     }
 
     private func publishOwnPeerRecordIfNeeded() {
@@ -1767,6 +1813,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #else
         if let decoded = try? JSONDecoder().decode(PersistedClientState.self, from: data) {
             clientState = decoded
+            for (id, record) in decoded.hostMemory?.records ?? [:] where syncedRecords[id] == nil {
+                syncedRecords[id] = record
+            }
         }
         #endif
     }
