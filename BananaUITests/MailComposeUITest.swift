@@ -12,7 +12,7 @@ final class MailComposeUITest: MailUITestCase {
         send.tap()
         XCTAssertTrue(waitForToast(containing: "Sending", timeout: 5))
         XCTAssertTrue(undoButton.exists)
-        XCTAssertTrue(waitUntil(timeout: 15) { self.toastText == "Sent" })
+        XCTAssertTrue(waitUntil(timeout: 15) { self.toastText == "Sent and archived" })
         XCTAssertTrue(waitGone(undoButton, timeout: 3))
         snap("delivery-confirmed")
     }
@@ -24,7 +24,10 @@ final class MailComposeUITest: MailUITestCase {
         typeIntoBody("Thanks.")
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let action = button(MailID.sendAndDone)
+        let archiveToggle = element(MailID.archiveOnSend)
+        XCTAssertTrue(archiveToggle.exists)
+        XCTAssertEqual(archiveToggle.value as? String, "1")
+        let action = button(MailID.send)
         XCTAssertTrue(action.isHittable)
         XCTAssertLessThanOrEqual(action.frame.maxY, keyboard.frame.minY + 1)
         snap("reply-keyboard-send-and-done")
@@ -102,6 +105,8 @@ final class MailComposeUITest: MailUITestCase {
         snap("06-undone-send")
         XCTAssertTrue(bodyText.contains("Thanks, tonight. More tomorrow."), "with its text: \(bodyText)")
         hideKeyboard()
+        let archiveToggle = element(MailID.archiveOnSend)
+        if archiveToggle.exists && (archiveToggle.value as? String) == "1" { archiveToggle.tap() }
         let again = button(MailID.send)
         if !again.isHittable { app.swipeUp() }
         again.tap()
@@ -577,7 +582,10 @@ final class MobileMessagesInteractionTests: XCTestCase {
         let body = app.textViews[MailID.composerBody]
         tap(body)
         body.typeText("Fixture reply")
-        let done = app.buttons[MailID.sendAndDone]
+        let archiveToggle = app.switches[MailID.archiveOnSend].firstMatch
+        XCTAssertTrue(archiveToggle.exists)
+        XCTAssertEqual(archiveToggle.value as? String, "1")
+        let done = app.buttons[MailID.send]
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let keyboardIsVisible = NSPredicate { _, _ in

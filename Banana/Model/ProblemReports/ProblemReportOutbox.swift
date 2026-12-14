@@ -102,19 +102,35 @@ actor ProblemReportOutbox {
         return Task { await drain(host: host, transport: transport, now: now, automatic: automatic) }
     }
 
+    private func nextEntry(automatic: Bool) -> (url: URL, waiting: Waiting)? {
+        var firstAutomatic: (url: URL, waiting: Waiting)?
+        for url in files() {
+            guard let waiting = load(url) else { try? FileManager.default.removeItem(at: url); continue }
+            if waiting.report.kind == .problem { return (url, waiting) }
+            if automatic, firstAutomatic == nil { firstAutomatic = (url, waiting) }
+        }
+        return firstAutomatic
+    }
+
     private func drain(host: String, transport: Transport, now: Date, automatic: Bool) async -> Int {
         defer { sending = false }
         var sent = 0
-        for url in files() {
-            guard let waiting = load(url) else { try? FileManager.default.removeItem(at: url); continue }
-            if waiting.report.kind != .problem, !automatic { continue }
-            guard let body = waiting.report.body(device: waiting.device) else { try? FileManager.default.removeItem(at: url); continue }
+        var automaticBlocked = false
+        while let next = nextEntry(automatic: automatic && !automaticBlocked) {
+            guard let body = next.waiting.report.body(device: next.waiting.device) else {
+                try? FileManager.default.removeItem(at: next.url)
+                continue
+            }
             let status = await transport(Self.request(body: body, host: host))
             switch status {
             case 204?, 200?, 400?, 413?:
-                try? FileManager.default.removeItem(at: url)
+                try? FileManager.default.removeItem(at: next.url)
                 sent += 1
                 failures = 0
+            case 429? where next.waiting.report.kind != .problem:
+                automaticBlocked = true
+                failures += 1
+                retryAfter = now.addingTimeInterval(min(3600, 60 * pow(2, Double(failures - 1))))
             default:
                 failures += 1
                 retryAfter = now.addingTimeInterval(min(3600, 60 * pow(2, Double(failures - 1))))

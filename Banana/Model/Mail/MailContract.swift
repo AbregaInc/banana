@@ -357,6 +357,9 @@ struct MailInvite: Equatable, Sendable {
     var uid: String
     var proposedStart: Date? = nil
     var proposedEnd: Date? = nil
+    var start: Date? = nil
+    var end: Date? = nil
+    var isAllDay: Bool = false
     var summary: String? = nil
     var comment: String? = nil
 }

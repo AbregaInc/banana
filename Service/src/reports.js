@@ -126,7 +126,8 @@ export async function keepReport(deps, parsed, now) {
   let pending = await db.first("SELECT signature,generation,at FROM pending_reports WHERE id=?",row.id);
   if (!pending) {
     const generation = crypto.randomUUID();
-    const share = parsed.address === undefined ? null : await shareStatement(deps,"report",parsed.address,1,bytes);
+    const shareKind = row.kind === "problem" ? "problem_report" : "report";
+    const share = parsed.address === undefined ? null : await shareStatement(deps, shareKind, parsed.address, 1, bytes);
     if (parsed.address !== undefined && !share) return 429;
     try {
       await db.batch([admission("report",now,1,bytes,text,MOST_PER_DAY,MOST_BYTES_PER_DAY,MOST_ROW_TEXT_PER_DAY),

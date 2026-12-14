@@ -196,6 +196,34 @@ struct MailQuotedBlock: View {
     }
 }
 
+struct MailArchiveOnSendToggle: View {
+    @ObservedObject var navigation: MailNavigation
+
+    private var isOn: Binding<Bool> {
+        Binding(
+            get: { navigation.archiveOnSend },
+            set: { navigation.setArchiveOnSend($0) }
+        )
+    }
+
+    var body: some View {
+        #if os(macOS)
+        Toggle("Archive", isOn: isOn)
+            .toggleStyle(.checkbox)
+            .accessibilityIdentifier(MailID.archiveOnSend)
+            .help("Archive the conversation when sending")
+        #else
+        Toggle("Archive", isOn: isOn)
+            .toggleStyle(.switch)
+            .tint(DS.Palette.accent)
+            .font(.subheadline.weight(.medium))
+            .fixedSize()
+            .accessibilityIdentifier(MailID.archiveOnSend)
+            .help("Archive the conversation when sending")
+        #endif
+    }
+}
+
 struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
@@ -218,23 +246,27 @@ struct MailComposerFooter: View {
             #if os(iOS)
             if model.allowsScheduling { MailSendLaterButton(model: model) }
             if model.canSendAndDone, model.schedule == nil {
-                sendButton.buttonStyle(.bordered)
-                doneButton.buttonStyle(.borderedProminent)
-            } else { sendButton.buttonStyle(.borderedProminent) }
+                MailArchiveOnSendToggle(navigation: session.navigation)
+            }
+            sendButton.buttonStyle(.borderedProminent)
             #else
-            if model.canSendAndDone, model.schedule == nil { doneButton }
+            if model.canSendAndDone, model.schedule == nil {
+                MailArchiveOnSendToggle(navigation: session.navigation)
+            }
             if model.allowsScheduling { MailSendLaterButton(model: model) }
             sendButton.buttonStyle(.borderedProminent)
             #endif
         }
-    }
-
-    private var doneButton: some View {
-        Button("Send and Archive") { session.sendComposer(thenDone: true) }
-            .composerShortcut(.return, [.command, .shift])
-            .disabled(!model.isReady)
-            .accessibilityIdentifier(MailID.sendAndDone)
-            .help("Send and archive the conversation")
+        .background {
+            if model.canSendAndDone, model.schedule == nil {
+                Button("") { session.sendComposer(thenDone: true) }
+                    .composerShortcut(.return, [.command, .shift])
+                    .disabled(!model.isReady)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     private var sendButton: some View {

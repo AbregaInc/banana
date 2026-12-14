@@ -13,6 +13,7 @@ struct MailSenderBlockAsk {
 final class MailNavigation: ObservableObject {
     static let paneKey = "mailShowsPane"
     static let detailsKey = "mailShowsDetails"
+    static let archiveOnSendKey = "mailArchiveOnSend"
 
     @Published fileprivate(set) var reader: MailReaderModel?
     @Published fileprivate(set) var pagerEpoch: UInt64 = 0
@@ -22,6 +23,7 @@ final class MailNavigation: ObservableObject {
     fileprivate(set) var detailsAskToggles = false
     @Published fileprivate(set) var showsPane: Bool
     @Published fileprivate(set) var showsDetails: Bool
+    @Published fileprivate(set) var archiveOnSend: Bool
     @Published private(set) var composer: MailComposerModel?
     @Published fileprivate(set) var dock: MailComposerDock?
     @Published fileprivate(set) var snoozeAsk: MailSnoozeAsk?
@@ -35,6 +37,7 @@ final class MailNavigation: ObservableObject {
         self.defaults = defaults
         showsPane = defaults?.object(forKey: Self.paneKey) as? Bool ?? true
         showsDetails = defaults?.object(forKey: Self.detailsKey) as? Bool ?? false
+        archiveOnSend = defaults?.object(forKey: Self.archiveOnSendKey) as? Bool ?? true
     }
 
     var open: MailConversationID? { reader?.id ?? openWhatsApp }
@@ -54,6 +57,12 @@ final class MailNavigation: ObservableObject {
         guard showsDetails != on else { return }
         showsDetails = on
         if persist { defaults?.set(on, forKey: Self.detailsKey) }
+    }
+
+    func setArchiveOnSend(_ on: Bool, persist: Bool = true) {
+        guard archiveOnSend != on else { return }
+        archiveOnSend = on
+        if persist { defaults?.set(on, forKey: Self.archiveOnSendKey) }
     }
 }
 

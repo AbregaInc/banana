@@ -17,6 +17,17 @@ struct MailVoiceReader: Sendable {
     static let candidatePoolLimit = 80
     static let blobFetchLimit = 24
     static let trainingCandidatePoolLimit = 600
+
+    static func normalizedSenderName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        if trimmed.contains(where: \.isLetter), !trimmed.contains(where: \.isLowercase) {
+            return trimmed.localizedCapitalized
+        }
+        return trimmed
+    }
     static let sftBaseSystemPrompt = (
         "You are Banana, writing an email reply on the owner's behalf. " +
         "Write in the owner's voice to the person who wrote, answering what they actually asked. " +
@@ -285,7 +296,7 @@ struct MailVoiceReader: Sendable {
                     .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 let prompt = Self.formatTrainingUserPrompt(
                     account: normalizedAccount,
-                    senderName: MailPiReply.normalizedSenderName(inbound.fromName) ?? "",
+                    senderName: Self.normalizedSenderName(inbound.fromName) ?? "",
                     senderEmail: inbound.fromAddr,
                     replyGoesTo: row.recipients,
                     subject: row.subject,

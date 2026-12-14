@@ -69,4 +69,23 @@ final class MailIndexSchemaTests: XCTestCase {
             }
         }
     }
+
+    func testConversationNotificationReadingQueryUsesIndexesWithoutSorting() throws {
+        let queue = try DatabaseQueue()
+        var migrations = DatabaseMigrator()
+        MailIndexSchema.register(in: &migrations)
+        MailActionIndex.register(in: &migrations)
+        try migrations.migrate(queue)
+        try queue.read { db in
+            let details = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + MailLiveSource.latestConversationReadingSQL,
+                                           arguments: ["a@example.com", "thread-1"])
+                .map { $0["detail"] as String }
+                .joined(separator: "\n")
+            XCTAssertFalse(details.contains("TEMP B-TREE"), details)
+            XCTAssertFalse(details.contains("SCAN "), details)
+            XCTAssertTrue(details.contains("SEARCH a "), details)
+            XCTAssertTrue(details.contains("SEARCH t "), details)
+            XCTAssertTrue(details.contains("SEARCH m USING INDEX message_by_thread"), details)
+        }
+    }
 }

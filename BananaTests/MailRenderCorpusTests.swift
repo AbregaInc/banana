@@ -66,6 +66,8 @@ final class MailRenderCorpusTests: XCTestCase {
             }
             let page = MailOriginalDocument.page(fragment, embedded: true)
             XCTAssertTrue(page.contains("img-src banana-mail-image:;"), "\(name): remote images require consent")
+        } else if let prefersOriginal = expect.prefersOriginal {
+            XCTAssertEqual(prepared.prefersOriginal, prefersOriginal, "\(name): selects the expected reader")
         }
         if let start = expect.quoteStartsAt { XCTAssertEqual(prepared.quoteStartsAt, start, "\(name): folds quoted history") }
         for text in expect.contains ?? [] { XCTAssertTrue(shown.contains(text), "\(name): shows \(text.debugDescription)") }

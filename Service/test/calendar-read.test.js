@@ -79,3 +79,22 @@ test('reconnecting the grant invalidates previously issued cursors',async()=>{
  const result=await call(s,a,read({query:[...read().query,{name:'syncToken',value:first.json.nextSyncToken}]}));
  assert.equal(result.status,410);assert.equal(calls,1);
 });
+
+test('invitation lookup query accepts and forwards iCalUID and showHiddenInvitations', async () => {
+ const s = setup(), a = await signed(s);
+ const forwarded = [];
+ s.google.calendarRead = async (token, r) => {
+  forwarded.push(r);
+  return { status: 200, body: { items: [{ id: 'hidden-1', iCalUID: 'invite-1@plan.example', status: 'confirmed' }] } };
+ };
+ const payload = read({
+  calendarID: 'noor@plan.example',
+  query: [{ name: 'iCalUID', value: 'invite-1@plan.example' }, { name: 'showHiddenInvitations', value: 'true' }],
+ });
+ assert.ok(parseCalendarRead(payload));
+ const answer = await call(s, a, payload);
+ assert.equal(answer.status, 200);
+ assert.equal(answer.json.items.length, 1);
+ assert.equal(forwarded.length, 1);
+ assert.deepEqual(forwarded[0].query, payload.query);
+});

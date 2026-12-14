@@ -191,6 +191,13 @@ struct MailConversationContent: View {
                             MailInviteCard(account: reader.id.account, invite: invite,
                                            calendar: session.isSample ? .sample : .live)
                         }
+                        if let conversation = reader.conversation {
+                            MailThreadBookingBanner(conversation: conversation, isSample: session.isSample)
+                                .task(id: reader.id) {
+                                    guard !session.isSample else { return }
+                                    await BookingCenter.shared.refreshUpcoming()
+                                }
+                        }
                         MailReplySlot(session: session, navigation: session.navigation,
                                       conversation: reader.id, draft: reader.conversation?.draft,
                                       inline: inlineComposer) {
@@ -652,12 +659,18 @@ struct MailMessageCard: View {
                         recipientNames(message.to, role: "To")
                         recipientNames(message.cc, role: "Cc")
                     }
+                    .frame(minHeight: DS.Space.l, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture { session?.askForDetails(toggles: false) }
                 .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
                 #else
                 Text(message.recipients)
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
+                    .onTapGesture { session?.askForDetails(toggles: false) }
                 #endif
             }
             if hasOriginal || canReply {
@@ -683,11 +696,31 @@ struct MailMessageCard: View {
 
     @ViewBuilder private func recipientNames(_ people: [MailPerson], role: String) -> some View {
         if !people.isEmpty {
-            Text(verbatim: role)
+            Button {
+                session?.askForDetails(toggles: false)
+            } label: {
+                Text(verbatim: role)
+                    .padding(.vertical, 2)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
             ForEach(Array(people.enumerated()), id: \.offset) { index, person in
                 let name = person.name ?? person.address
-                EntityNameButton(reference: .init(endpoint: .email(person.address), name: name, context: role), email: composeContact) {
-                    Text(verbatim: (person.isMe ? "me" : name) + (index < people.count - 1 ? "," : ""))
+                let suffix = index < people.count - 1 ? "," : ""
+                if person.isMe {
+                    Button {
+                        session?.askForDetails(toggles: false)
+                    } label: {
+                        Text(verbatim: "me" + suffix)
+                            .padding(.vertical, 2)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    EntityNameButton(reference: .init(endpoint: .email(person.address), name: name, context: role),
+                                     email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
+                        Text(verbatim: name + suffix)
+                    }
                 }
             }
         }

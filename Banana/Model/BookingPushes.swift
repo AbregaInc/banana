@@ -16,6 +16,7 @@ enum BookingPushes {
         ShellNavigation.shared.state.tab = .plan
         #endif
         PlanOpenRequests.shared.pending = target
+        Task { @MainActor in await BookingCenter.shared.refreshUpcoming(force: true) }
     }
 
     static func meeting(for target: BananaService.BookingPushTarget, in occurrences: [Occurrence]? = nil) -> MeetingInfo? {

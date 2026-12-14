@@ -115,6 +115,9 @@ struct MailConversationReader: Sendable {
                         uid: uid,
                         proposedStart: invite.proposedStart,
                         proposedEnd: invite.proposedEnd,
+                        start: invite.start,
+                        end: invite.end,
+                        isAllDay: invite.isAllDay == true,
                         summary: invite.summary,
                         comment: invite.comment
                     )

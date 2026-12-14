@@ -64,14 +64,7 @@ enum MailPiReply {
     static let maxRecords = 8
 
     static func normalizedSenderName(_ raw: String?) -> String? {
-        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !trimmed.isEmpty else {
-            return nil
-        }
-        if trimmed.contains(where: \.isLetter), !trimmed.contains(where: \.isLowercase) {
-            return trimmed.localizedCapitalized
-        }
-        return trimmed
+        MailVoiceReader.normalizedSenderName(raw)
     }
 
     final class Passages: @unchecked Sendable {

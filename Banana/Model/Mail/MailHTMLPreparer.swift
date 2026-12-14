@@ -79,7 +79,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 }
 
 enum MailHTMLPreparer {
-    static let version = 17
+    static let version = 18
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     static let maximumTags = 100_000
@@ -211,12 +211,146 @@ enum MailHTMLPreparer {
         return plainBody(clipped(plain ?? ""), shownAsText: false)
     }
 
+    private static func isReplyHeaderBlockText(_ raw: String) -> Bool {
+        let collapsed = collapse(raw).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard collapsed.count > 12, collapsed.count < 1200 else { return false }
+        if collapsed.hasPrefix("from:")
+            && (collapsed.contains("sent:") || collapsed.contains("date:"))
+            && (collapsed.contains("to:") || collapsed.contains("subject:") || collapsed.contains("cc:")) {
+            return true
+        }
+        return collapsed.hasPrefix("-----original message-----")
+            || collapsed.hasPrefix("---------- forwarded message")
+    }
+
+    private struct ReplyDividerPrefixProbe {
+        var count = 0
+        var bytes: (UInt8, UInt8, UInt8, UInt8, UInt8) = (0, 0, 0, 0, 0)
+        var failed = false
+
+        var isComplete: Bool { failed || count == 5 }
+
+        var matches: Bool {
+            !failed && count == 5 && (
+                (bytes.0 == 0x66 && bytes.1 == 0x72 && bytes.2 == 0x6F && bytes.3 == 0x6D && bytes.4 == 0x3A)
+                || (bytes.0 == 0x2D && bytes.1 == 0x2D && bytes.2 == 0x2D && bytes.3 == 0x2D && bytes.4 == 0x2D)
+            )
+        }
+
+        mutating func feed(_ text: String) {
+            guard !isComplete else { return }
+            for scalar in text.unicodeScalars {
+                let v = scalar.value
+                if v == 0 || isInvisible(v) { continue }
+                if count == 0 && isSpace(v) { continue }
+                guard v < 128 else {
+                    failed = true
+                    return
+                }
+                let lower = (v >= 0x41 && v <= 0x5A) ? UInt8(v + 32) : UInt8(v)
+                switch count {
+                case 0:
+                    guard lower == 0x66 || lower == 0x2D else { failed = true; return }
+                    bytes.0 = lower
+                case 1:
+                    guard lower == (bytes.0 == 0x66 ? 0x72 : 0x2D) else { failed = true; return }
+                    bytes.1 = lower
+                case 2:
+                    guard lower == (bytes.0 == 0x66 ? 0x6F : 0x2D) else { failed = true; return }
+                    bytes.2 = lower
+                case 3:
+                    guard lower == (bytes.0 == 0x66 ? 0x6D : 0x2D) else { failed = true; return }
+                    bytes.3 = lower
+                case 4:
+                    guard lower == (bytes.0 == 0x66 ? 0x3A : 0x2D) else { failed = true; return }
+                    bytes.4 = lower
+                    count = 5
+                    return
+                default:
+                    return
+                }
+                count += 1
+            }
+        }
+    }
+
+    private static func scanReplyDividerPrefix(in element: Element, probe: inout ReplyDividerPrefixProbe, depth: Int) {
+        guard depth < 16, !probe.isComplete else { return }
+        for node in element.getChildNodes() {
+            if let text = node as? TextNode {
+                probe.feed(text.getWholeText())
+                if probe.isComplete { return }
+            } else if let child = node as? Element {
+                let childTag = child.tagNameNormal()
+                if childTag == "table" {
+                    probe.failed = true
+                    return
+                }
+                if childTag == "style" || childTag == "script" { continue }
+                scanReplyDividerPrefix(in: child, probe: &probe, depth: depth + 1)
+                if probe.isComplete { return }
+            }
+        }
+    }
+
+    private static func containsDescendantTable(_ element: Element) -> Bool {
+        var stack: [Element] = [element]
+        while let current = stack.popLast() {
+            for node in current.getChildNodes() {
+                guard let child = node as? Element else { continue }
+                if child.tagNameNormal() == "table" { return true }
+                stack.append(child)
+            }
+        }
+        return false
+    }
+
+    private static func isInlineReplyDividerElement(_ element: Element, tag: String) -> Bool {
+        guard tag == "div" || tag == "p" else { return false }
+        var probe = ReplyDividerPrefixProbe()
+        scanReplyDividerPrefix(in: element, probe: &probe, depth: 0)
+        guard probe.matches else { return false }
+        if tag == "div" {
+            let style = ((try? element.attr("style")) ?? "").lowercased()
+            if !style.contains("border-top") {
+                for child in elements(element) {
+                    let childTag = child.tagNameNormal()
+                    if childTag == "div" || childTag == "blockquote" || childTag == "table" {
+                        return false
+                    }
+                }
+            }
+        }
+        guard !containsDescendantTable(element) else { return false }
+        return isReplyHeaderBlockText((try? element.text()) ?? "")
+    }
+
     private static func needsFormattedLayout(_ root: Element, needs: DocNeeds, native: MailText) -> Bool {
         var stack: [Element] = [root]
+        var sawAuthoredContent = false
         while let element = stack.popLast() {
             let tag = element.tagNameNormal()
             let traits = look(of: element, tag: tag, needs: needs)
-            if traits.contains(.hidden) || traits.contains(.quoteHeader) || traits.contains(.outlookReply) || tag == "blockquote" { continue }
+            if traits.contains(.hidden) || traits.contains(.quoteHeader) || tag == "blockquote" { continue }
+            if traits.contains(.outlookReply) || (sawAuthoredContent && isInlineReplyDividerElement(element, tag: tag)) {
+                if sawAuthoredContent { return false }
+                continue
+            }
+            if !sawAuthoredContent, tag != "style", tag != "script" {
+                if element.getChildNodes().contains(where: { node in
+                    guard let text = node as? TextNode else { return false }
+                    return text.getWholeText().unicodeScalars.contains { !isSpace($0.value) && !isInvisible($0.value) }
+                }) {
+                    sawAuthoredContent = true
+                } else if tag == "img",
+                          (try? element.attr("role")) != "presentation",
+                          (try? element.attr("aria-hidden")) != "true" {
+                    var scratch = PictureCounts()
+                    if picture(of: element, link: nil, counts: &scratch, preserveSmall: false) != nil {
+                        sawAuthoredContent = true
+                    }
+                }
+            }
             if tag == "td", traits.contains(.backgroundImage), !hasReadableForegroundText(element, needs: needs, native: native) {
                 guard let alternate = backgroundAlternate(in: element), let url = URL(string: alternate.source),
                       native.blocks.contains(where: {
@@ -239,7 +373,7 @@ enum MailHTMLPreparer {
                 }
                 if elements(element).contains(where: { $0.tagNameNormal() == "caption" }) || (!isStackedSection(element) && tableShape(element, needs: needs) == nil) { return true }
             }
-            stack.append(contentsOf: elements(element))
+            stack.append(contentsOf: elements(element).reversed())
         }
         return false
     }
@@ -1716,7 +1850,9 @@ enum MailHTMLPreparer {
                 return
             }
             let previous = kind
-            let enteredParagraph = preserveBlankLines && tag == "p" && quote == 0 && !outlookQuote && !inCell && lists.isEmpty
+            let startsReplyQuote = traits.contains(.outlookReply)
+                || (!outlookQuote && quote == 0 && (!blocks.isEmpty || hasVisible) && isInlineReplyDividerElement(element, tag: tag))
+            let enteredParagraph = preserveBlankLines && tag == "p" && quote == 0 && !outlookQuote && !startsReplyQuote && !inCell && lists.isEmpty
             let previousParagraphHadBreak = paragraphHadBreak
             if enteredParagraph {
                 flush()
@@ -1736,7 +1872,7 @@ enum MailHTMLPreparer {
             if enteredSignature || enteredParagraph {
                 steps.append(.restore(enteredSignature, enteredParagraph ? previousParagraphHadBreak : nil))
             }
-            if traits.contains(.outlookReply) { outlookQuote = true }
+            if startsReplyQuote { outlookQuote = true }
             if tag == "hr" {
                 flush()
                 if quote == 0 && !outlookQuote { recordBlock(MailTextBlock(kind: .rule, runs: [])) }

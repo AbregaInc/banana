@@ -27750,6 +27750,39 @@ ${message.text}` }];
     if (!readTools.length) return null;
     return { label: "the requested records", suggested: "the needed read tool", tools: readTools };
   }
+  var SCRUBBED_MAIL_OMITTED_TEXT = "Cached email excerpts omitted from later turns.";
+  var ACKNOWLEDGMENT_ONLY = /^[\s.,!?"']*(?:thanks?(?:\s+you)?(?:\s+so\s+much|\s+a\s+lot)?|ty|ok(?:ay)?|k|got\s+it|sounds\s+good|looks\s+good|great|awesome|perfect|cool|nice|alright|sure|yep|yeah|yes|no|nope|never\s*mind|nvm|all\s+good|all\s+set|understood|makes\s+sense)[\s.,!?"']*$/i;
+  function isUngroundedMailFollowUp(request2, response) {
+    const responseCalls = (response.content ?? []).filter((p) => p.type === "toolCall");
+    if (responseCalls.length > 0 || !combinedText(response)) return false;
+    const mailReadToolNames = new Set(READ_DOMAINS[0].retryTools);
+    if (!request2.tools.some((t) => mailReadToolNames.has(t.name))) return false;
+    const messages = request2.messages ?? [];
+    let lastUserIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (isUser2(messages[i])) {
+        lastUserIndex = i;
+        break;
+      }
+    }
+    if (lastUserIndex <= 0) return false;
+    const lastUser = messages[lastUserIndex];
+    const latestUserText = isUser2(lastUser) ? lastUser.text : "";
+    const prompt = hideQuotedData(latestUserText).trim();
+    if (!prompt || ACKNOWLEDGMENT_ONLY.test(prompt)) return false;
+    const explicitMailPrompt = READ_DOMAINS[0].noun.test(prompt) || /\b(?:reply|draft|forward|attachments?)\b/i.test(prompt);
+    if (!explicitMailPrompt && READ_DOMAINS.slice(1).some((domain) => domain.noun.test(prompt))) {
+      return false;
+    }
+    const hasScrubbedPriorMail = messages.slice(0, lastUserIndex).some(
+      (message) => isToolResult2(message) && deviceOnlyMailTools.includes(message.toolName) && message.text.includes(SCRUBBED_MAIL_OMITTED_TEXT)
+    );
+    if (!hasScrubbedPriorMail) return false;
+    const hasCurrentTurnMailTool = messages.slice(lastUserIndex + 1).some(
+      (message) => isToolResult2(message) && (mailReadToolNames.has(message.toolName) || message.toolName === "read_mail_attachments")
+    );
+    return !hasCurrentTurnMailTool;
+  }
   function isUnfetchedDisambiguationFollowUp(messages, lastUserIndex, latestUserText, tools, turnToolResults) {
     if (turnToolResults.length > 0 || lastUserIndex <= 0) return false;
     const trimmed = latestUserText.trim();
@@ -27997,6 +28030,25 @@ You have not checked ${uncheckedDomain.label} yet in this turn. Never claim noth
                   signal
                 );
                 return acceptOrFallback(retry2, retriesLeft - 1, nextGuards("disambigFollowUp"), {
+                  tools: mailReadTools,
+                  toolChoice: "required"
+                });
+              }
+            }
+            if (canRetry("scrubbedMailFollowUp") && isUngroundedMailFollowUp(effectiveRequest, candidate)) {
+              const mailReadToolNames = new Set(READ_DOMAINS[0].retryTools);
+              const mailReadTools = effectiveRequest.tools.filter((tool2) => mailReadToolNames.has(tool2.name));
+              if (mailReadTools.length > 0) {
+                const retry2 = await rawGenerate(
+                  {
+                    ...effectiveRequest,
+                    tools: mailReadTools,
+                    toolChoice: "required",
+                    instructions: effectiveRequest.instructions + "\nEarlier email excerpts from prior turns were omitted from context, and no email tool ran in this turn. Never invent, guess, or recall email contents from omitted prior turns\u2014call read_mail_thread, search_mail, or read_mail_inbox now before answering."
+                  },
+                  signal
+                );
+                return acceptOrFallback(retry2, retriesLeft - 1, nextGuards("scrubbedMailFollowUp"), {
                   tools: mailReadTools,
                   toolChoice: "required"
                 });

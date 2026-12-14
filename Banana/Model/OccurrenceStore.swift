@@ -1030,12 +1030,24 @@ final class OccurrenceStore: ObservableObject {
     private func flushTaskCompletions() {
         guard !pendingTaskCompletions.isEmpty else { return }
         let changes = pendingTaskCompletions
+        let dueMoves = pendingTaskDueMoves
         pendingTaskCompletions.removeAll(keepingCapacity: true)
-        for (id, due) in pendingTaskDueMoves where changes[id] == true {
-            reminders.moveDue(id, to: due)
-        }
         pendingTaskDueMoves.removeAll()
-        _ = reminders.setCompleted(changes)
+        let failures = reminders.applyCompleted(changes, dueMoves: dueMoves)
+        guard !failures.isEmpty else { return }
+        let attention = planAttentionIndex
+        var toastMessage: String?
+        for id in failures.keys.sorted() {
+            let title = attention.reminderOffsets[id]?.first.map { occurrences[$0].title }
+            let reason = failures[id] ?? "Couldn\u{2019}t save changes."
+            PlaybackDiagnostics.shared.log("☑️ tick", "\(PlaybackDiagnostics.personal(title ?? id)) save failed: \(reason)")
+            if toastMessage == nil {
+                toastMessage = TaskTicks.failureMessage(title: title ?? "Reminder", reason: reason)
+            }
+        }
+        if let toastMessage {
+            ToastCenter.shared.notify(toastMessage)
+        }
     }
 
     func taskCompletionIsSettling(_ reminderID: String?) -> Bool {

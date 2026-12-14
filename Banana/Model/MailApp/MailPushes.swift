@@ -71,8 +71,12 @@ enum MailPushes {
         } else if let thread = target.thread {
             destination = .conversations([MailConversationID(account: target.account, thread: thread)])
         } else { return }
-        guard let source = await MailApplication.shared.readySession()?.source.liveMailSource,
-              await source.applyFromNotification(change, to: destination) else { return }
+        guard let source = await MailApplication.shared.readySession()?.source.liveMailSource else { return }
+        var applied = await source.applyFromNotification(change, to: destination)
+        if !applied, await MailPushWake.catchUp(budget: .seconds(12), target: target) {
+            applied = await source.applyFromNotification(change, to: destination)
+        }
+        guard applied else { return }
         cleared(target, tellService: true)
     }
 

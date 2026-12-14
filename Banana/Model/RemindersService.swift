@@ -31,7 +31,7 @@ enum ReminderCreationError: LocalizedError {
         case .saveFailed(let detail):
             return "Apple Reminders couldn’t save this reminder: \(detail)"
         case .betaReadOnly:
-            return "Banana Beta only changes reminders in its own \u{201C}Banana Beta\u{201D} list."
+            return "This build only changes reminders in its own \u{201C}\(AppVariant.betaRemindersList)\u{201D} list."
         }
     }
 }
@@ -320,13 +320,13 @@ final class RemindersService {
 
     private func listForNewReminders() -> EKCalendar? {
         let standard = store.defaultCalendarForNewReminders()
-        guard AppVariant.current == .beta else { return standard }
+        guard let fenced = AppVariant.current.fencedRemindersList else { return standard }
         if let own = store.calendars(for: .reminder).first(where: {
-            $0.title == AppVariant.betaRemindersList && $0.allowsContentModifications
+            $0.title == fenced && $0.allowsContentModifications
         }) { return own }
         guard let source = standard?.source else { return nil }
         let list = EKCalendar(for: .reminder, eventStore: store)
-        list.title = AppVariant.betaRemindersList
+        list.title = fenced
         list.source = source
         return (try? store.saveCalendar(list, commit: true)) != nil ? list : nil
     }
@@ -513,23 +513,32 @@ final class RemindersService {
 
     @discardableResult
     func setCompleted(_ changes: [String: Bool]) -> Bool {
-        do {
-            var hasChanges = false
-            for (id, completed) in changes {
-                guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder,
-                      reminder.isCompleted != completed else { continue }
-                reminder.isCompleted = completed
-                try save(reminder, commit: false)
-                hasChanges = true
+        applyCompleted(changes).isEmpty
+    }
+
+    func applyCompleted(_ changes: [String: Bool], dueMoves: [String: Date] = [:]) -> [String: String] {
+        var failures: [String: String] = [:]
+        for (id, completed) in changes.sorted(by: { $0.key < $1.key }) {
+            guard let reminder = store.calendarItem(withIdentifier: id) as? EKReminder,
+                  reminder.isCompleted != completed else { continue }
+            if let calendar = reminder.calendar, !calendar.allowsContentModifications {
+                failures[id] = "This reminder list is read-only."
+                continue
             }
-            if hasChanges {
-                try store.commit()
+            if completed, let due = dueMoves[id], !moveDue(id, to: due, commit: false) {
+                store.reset()
+                failures[id] = "Apple Reminders couldn\u{2019}t update this reminder."
+                continue
             }
-            return true
-        } catch {
-            store.reset()
-            return false
+            reminder.isCompleted = completed
+            do {
+                try save(reminder, commit: true)
+            } catch {
+                store.reset()
+                failures[id] = error.localizedDescription
+            }
         }
+        return failures
     }
 
     @discardableResult
