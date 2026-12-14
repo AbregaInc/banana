@@ -64,13 +64,73 @@ private actor MobileWhatsAppTransport {
     let relayClient = MobileWhatsAppRelayClient.shared
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     @Published private(set) var historyStatus = ""
+    private var hubArchiveTask: Task<Bool, Never>?
+    private var hubArchiveGeneration = 0
+    private var hubArchiveJournal = (started: false, caughtUp: false, pause: "")
+    private var hubArchivePace: WhatsAppArchivePace?
+
+    func backfillPause(more: Bool) -> Int {
+        guard isUsingMacHub, let hubArchivePace else { return more ? 1 : 60 }
+        return hubArchivePace.pause(more: more)
+    }
+
+    private func backfillHubArchive() async -> Bool {
+        if relayClient.ownerJID == nil { await relayClient.refreshFromMac() }
+        historyStatus = relayClient.statusLabel
+        let link = DesktopAssistantLink.shared
+        guard link.isPaired, isUsingMacHub else { return false }
+        if let hubArchiveTask { return await hubArchiveTask.value }
+        let generation = hubArchiveGeneration
+        let task = Task { @MainActor [weak self] () -> Bool in
+            guard let self else { return false }
+            do {
+                guard let store = try await self.prepareHubArchive(), generation == self.hubArchiveGeneration else { return false }
+                if !self.hubArchiveJournal.started {
+                    self.hubArchiveJournal.started = true
+                    let saved = WhatsAppArchiveProgress.load(Self.hubArchiveFile)
+                    PlaybackDiagnostics.shared.log("💬 archive", "starting, \(saved?.delivered ?? 0) messages so far, \(saved?.caughtUp == true ? "caught up" : "walking")")
+                }
+                let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder) {
+                    generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
+                }
+                self.noteHubArchive(walk.pass, pace: walk.pace)
+                return walk.pass.more
+            } catch {
+                let reason = error is CancellationError ? "" : error.localizedDescription
+                if !reason.isEmpty, self.hubArchiveJournal.pause != reason {
+                    self.hubArchiveJournal.pause = reason
+                    PlaybackDiagnostics.shared.log("💬 archive", "paused: \(reason)")
+                }
+                return false
+            }
+        }
+        hubArchiveTask = task
+        let more = await task.value
+        if generation == hubArchiveGeneration { hubArchiveTask = nil }
+        return more
+    }
+
+    private func noteHubArchive(_ pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
+        hubArchive = pass.progress
+        hubArchiveJournal.pause = ""
+        if hubArchivePace != pace {
+            hubArchivePace = pace
+            PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(pace.pause(more: true)) s between passes")
+        }
+        if pass.delivered > 0 || pass.removed > 0 || pass.restarted || pass.switched {
+            PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")
+        }
+        if pass.progress.caughtUp != hubArchiveJournal.caughtUp {
+            hubArchiveJournal.caughtUp = pass.progress.caughtUp
+            if pass.progress.caughtUp {
+                PlaybackDiagnostics.shared.log("💬 archive", "caught up, \(pass.progress.delivered) messages")
+            }
+        }
+    }
+
     func backfill() async -> Bool {
         guard isAccessAllowed else { return false }
-        guard hasSavedSession else {
-            await relayClient.refreshFromMac()
-            historyStatus = relayClient.statusLabel
-            return false
-        }
+        guard hasSavedSession else { return await backfillHubArchive() }
         let link = DesktopAssistantLink.shared
         guard link.isPaired else { historyStatus = "Pair a Mac in Desktop Link"; return false }
         do {
@@ -175,6 +235,117 @@ private actor MobileWhatsAppTransport {
     private static var sessionDatabaseURL: URL {
         whatsAppFolder.appending(path: "session.db")
     }
+
+    #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    private static var hubArchiveFile: URL { WhatsAppArchiveProgress.file(in: whatsAppFolder) }
+    private var hubArchive: WhatsAppArchiveProgress?
+
+    private var hubArchiveOwner: String? {
+        guard isAccessAllowed, isUsingMacHub, !directLinking, savedLinkedJID == nil,
+              let owner = relayClient.ownerJID.map(WhatsAppNames.userIdentity), owner.hasSuffix("@s.whatsapp.net") else { return nil }
+        return owner
+    }
+
+    private func prepareHubArchive() async throws -> (owner: String, folder: URL)? {
+        guard hubArchiveOwner != nil else { return nil }
+        try await open()
+        if !hasCheckedDirectStatus { _ = try await refreshDirectStatus(resumingIfNeeded: true) }
+        guard let owner = hubArchiveOwner, !directStatus.Linked else { return nil }
+        let folder = Self.whatsAppFolder
+        let foreign: Bool
+        if let saved = WhatsAppArchiveProgress.load(Self.hubArchiveFile) {
+            foreign = saved.owner != owner
+        } else {
+            let archive = WhatsAppPeerArchive(directory: folder, receiver: owner)
+            foreign = try await Task.detached(priority: .utility) { try archive.holdsMessages() }.value
+        }
+        if foreign {
+            guard hubArchiveOwner == owner else { return nil }
+            try await removeHubArchive()
+            try await open()
+            guard hubArchiveOwner == owner else { return nil }
+        }
+        return (owner, folder)
+    }
+
+    private func removeHubArchive() async throws {
+        let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
+        guard savedLinkedJID == nil, !directStatus.Linked,
+              try await Task.detached(priority: .utility, operation: { try store.linkedDevices() }).value == 0 else { return }
+        _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path))
+        try? FileManager.default.removeItem(at: Self.hubArchiveFile)
+        hubArchive = nil
+        opened = false
+        hasCheckedDirectStatus = false
+    }
+
+    func discardHubArchive() async {
+        guard savedLinkedJID == nil else { return }
+        let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
+        let held = await Task.detached(priority: .utility) { (try? store.holdsMessages()) ?? false }.value
+        guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path) else { return }
+        hubArchiveGeneration += 1
+        let running = hubArchiveTask
+        hubArchiveTask = nil
+        running?.cancel()
+        _ = await running?.value
+        try? await removeHubArchive()
+        if hubArchiveJournal.started {
+            hubArchiveJournal = (false, false, "")
+            PlaybackDiagnostics.shared.log("💬 archive", "removed")
+        }
+    }
+
+    private func holdHubArchiveForLinking() async {
+        guard savedLinkedJID == nil else { return }
+        hubArchiveGeneration += 1
+        let running = hubArchiveTask
+        hubArchiveTask = nil
+        running?.cancel()
+        _ = await running?.value
+        let file = Self.hubArchiveFile
+        let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
+        await Task.detached(priority: .utility) {
+            guard var progress = WhatsAppArchiveProgress.load(file), let top = try? store.highestRow() else { return }
+            progress.copiedThrough = top
+            try? progress.save(file)
+        }.value
+    }
+
+    private func settleHubArchive(linked owner: String?) async {
+        let file = Self.hubArchiveFile
+        guard let owner = owner.map(WhatsAppNames.userIdentity), !owner.isEmpty,
+              FileManager.default.fileExists(atPath: file.path) else { return }
+        hubArchiveGeneration += 1
+        hubArchive = nil
+        let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
+        let kept = await Task.detached(priority: .utility) { () -> Bool? in
+            guard let progress = WhatsAppArchiveProgress.load(file) else {
+                try? FileManager.default.removeItem(at: file)
+                return nil
+            }
+            let same = progress.owner == owner
+            if !same {
+                guard let through = progress.copiedThrough ?? (try? store.highestRow()),
+                      (try? store.removeCopied(through: through)) != nil else { return nil }
+            }
+            try? FileManager.default.removeItem(at: file)
+            return same
+        }.value
+        if let kept {
+            PlaybackDiagnostics.shared.log("💬 archive", kept ? "kept for the linked account" : "removed for another account")
+        }
+    }
+
+    private func hubArchiveProgress() async -> WhatsAppArchiveProgress? {
+        guard let owner = hubArchiveOwner,
+              let progress = hubArchive ?? WhatsAppArchiveProgress.load(Self.hubArchiveFile),
+              progress.owner == owner, progress.started else { return nil }
+        hubArchive = progress
+        guard (try? await open()) != nil, hubArchiveOwner == owner else { return nil }
+        return progress
+    }
+    #endif
 
     private init() {
         syncSavedSessionFromDisk()
@@ -378,6 +549,9 @@ private actor MobileWhatsAppTransport {
         let next = try JSONDecoder().decode(Response.self, from: statusData).data
         hasCheckedDirectStatus = true
         if next.Linked {
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            await settleHubArchive(linked: next.linked_jid)
+            #endif
             writeLinkedMarkerFallback(next.linked_jid)
         }
         syncSavedSessionFromDisk()
@@ -493,6 +667,9 @@ private actor MobileWhatsAppTransport {
     func link(_ phone: String) async {
         guard isAccessAllowed else { return }
         directLinking = true
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        await holdHubArchiveForLinking()
+        #endif
         do {
             try await open()
             if !phone.isEmpty && linkTime == .invalid {
@@ -528,6 +705,15 @@ private actor MobileWhatsAppTransport {
     func searchMessages(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
         guard isAccessAllowed else { return ([], nil) }
         if isUsingMacHub {
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if let progress = await hubArchiveProgress() {
+                let transport = transport
+                return try await relayClient.search(query, limit: limit, cursor: cursor, archive: .init(complete: progress.complete) { position in
+                    let data = try await transport.run(.init(op: "search", text: query, message: position ?? "", limit: limit))
+                    return (try WhatsAppInbox.records(data), try WhatsAppInbox.cursor(data))
+                })
+            }
+            #endif
             return try await relayClient.search(query, limit: limit, cursor: cursor)
         }
         let data = try await transport.run(.init(op: "search", text: query, message: cursor ?? "", limit: limit))
@@ -537,6 +723,15 @@ private actor MobileWhatsAppTransport {
     func history(_ reader: inout WhatsAppInbox.HistoryReader) async throws -> WhatsAppInbox.Timeline? {
         guard ownerAccount == reader.owner else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if let progress = await hubArchiveProgress() {
+                var page = WhatsAppInbox.HistoryReader(owner: reader.owner, chat: reader.chat, limit: reader.limit, anchor: reader.anchor)
+                let held = try? await transport.timeline(&page, names: names)
+                guard ownerAccount == reader.owner, isUsingMacHub else { throw MobileWhatsAppRelayError.unavailable }
+                return try await relayClient.history(reader.chat, limit: reader.limit, anchor: reader.anchor,
+                                                     archive: held, archiveComplete: progress.complete)
+            }
+            #endif
             return try await relayClient.history(reader.chat, limit: reader.limit, anchor: reader.anchor)
         }
         try await open()
@@ -547,10 +742,20 @@ private actor MobileWhatsAppTransport {
 
     func chat(_ id: String) async throws -> WhatsAppChat {
         guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
-        if isUsingMacHub {
-            return try relayClient.chat(id)
-        }
         struct Response: Decodable { let data: WhatsAppChat }
+        if isUsingMacHub {
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if let known = try? relayClient.chat(id) { return known }
+            guard await hubArchiveProgress() != nil else { throw MobileWhatsAppRelayError.unavailable }
+            let held = try await transport.run(.init(op: "chat", chat: id))
+            guard isUsingMacHub else { throw MobileWhatsAppRelayError.unavailable }
+            let archived = JSONDecoder()
+            archived.dateDecodingStrategy = .iso8601
+            return try archived.decode(Response.self, from: held).data
+            #else
+            return try relayClient.chat(id)
+            #endif
+        }
         let data = try await transport.run(.init(op: "chat", chat: id))
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601

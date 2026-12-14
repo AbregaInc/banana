@@ -1,6 +1,7 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
@@ -200,5 +201,52 @@ func TestWriteLinkedMarker(t *testing.T) {
 	}
 	if string(updated) != "15550100002@s.whatsapp.net" {
 		t.Fatalf("expected stale marker overwritten, got %q", string(updated))
+	}
+}
+
+func TestAFreshDirectoryOpensAnUnlinkedStoreWithIdentityAndAChangeJournal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "WhatsApp")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(request{Op: "open", Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close(); client = nil })
+	count := func(file, query string) int {
+		db, err := sql.Open("sqlite3", filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var n int
+		if err := db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(file, query, err)
+		}
+		return n
+	}
+	if count("session.db", "SELECT count(*) FROM whatsmeow_device") != 0 {
+		t.Fatal("a fresh store holds a device")
+	}
+	if count("wacli.db", "SELECT count(*) FROM retrieval_state WHERE id=1 AND store_id<>''") != 1 {
+		t.Fatal("a fresh store has no identity")
+	}
+	if count("wacli.db", "SELECT count(*) FROM change_state WHERE id=1") != 1 || count("wacli.db", "SELECT count(*) FROM message_changes") != 0 {
+		t.Fatal("a fresh store has no empty change journal")
+	}
+	now := time.Now().Truncate(time.Second)
+	if err := client.DB().UpsertChat("1@g.us", "group", "Study group", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first", "edited"} {
+		if err := client.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: "1@g.us", MsgID: "one", SenderJID: "3@lid", Text: text, Timestamp: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count("wacli.db", "SELECT count(*) FROM messages") != 1 || count("wacli.db", "SELECT max(rowid) FROM messages") != 1 {
+		t.Fatal("a rewritten message moved")
+	}
+	if count("wacli.db", "SELECT count(*) FROM message_changes WHERE chat_jid='1@g.us' AND msg_id='one' AND operation='upsert'") != 2 {
+		t.Fatal("a rewritten message left no change record")
 	}
 }

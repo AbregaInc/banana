@@ -577,6 +577,39 @@ public enum WhatsAppInbox {
         return result
     }
 
+    public static func merged(archive: Timeline?, live: Timeline?, complete: Bool) -> Timeline {
+        func chronological(_ rows: [WhatsAppText]) -> [WhatsAppText] {
+            rows.enumerated().sorted { left, right in
+                let earlier = left.element.Timestamp ?? .distantPast
+                let later = right.element.Timestamp ?? .distantPast
+                return earlier != later ? earlier < later : left.offset < right.offset
+            }.map(\.element)
+        }
+        guard let archive, !archive.messages.isEmpty else {
+            var result = live ?? Timeline()
+            result.messages = chronological(result.messages)
+            return result
+        }
+        guard let live, !live.messages.isEmpty else { return archive }
+        let known = Set(archive.messages.map(\.id))
+        if live.cursor != nil, !live.messages.contains(where: { known.contains($0.id) }),
+           let oldest = live.messages.compactMap(\.Timestamp).min(),
+           let newest = archive.messages.compactMap(\.Timestamp).max(), newest < oldest {
+            var result = live
+            result.messages = chronological(live.messages)
+            return result
+        }
+        let fresh = Dictionary(live.messages.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let rows = archive.messages.map { fresh[$0.id] ?? $0 } + live.messages.filter { !known.contains($0.id) }
+        var result = Timeline(quotes: archive.quotes.merging(live.quotes) { _, current in current },
+                              messages: chronological(rows), reactions: archive.reactions,
+                              cursor: archive.cursor ?? (complete ? nil : live.cursor))
+        for (target, actors) in live.reactions {
+            result.reactions[target, default: [:]].merge(actors) { _, current in current }
+        }
+        return result
+    }
+
     public static func isReactionEmoji(_ value: String) -> Bool {
         value.count == 1 && value.unicodeScalars.contains { $0.properties.isEmoji && ($0.value > 127 || value.unicodeScalars.contains("\u{20E3}")) }
     }

@@ -590,3 +590,63 @@ import Testing
     #expect(repeated.items.first?.canRetry == false)
     #expect(repeated.items.first?.errorMessage != nil)
 }
+
+private func archiveRow(_ id: String, at second: TimeInterval, text: String = "Example") -> WhatsAppText {
+    WhatsAppText(ChatJID: "1@g.us", MsgID: id, SenderName: "Noor Haddad", SenderJID: "15550001111@s.whatsapp.net",
+                 Timestamp: Date(timeIntervalSince1970: second), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+                 MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: false, DisplayText: text,
+                 Text: text, MediaType: "", Revoked: false, DeletedForMe: false, BananaLocation: nil, BananaPollTarget: nil,
+                 BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil, BananaMediaFile: nil, Buttons: nil, ReadBy: nil,
+                 DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil)
+}
+
+@Test func archivedHistoryTakesFresherCopiesAndNewMessagesFromTheMac() {
+    let archive = WhatsAppInbox.Timeline(quotes: ["2": .init(author: "You", excerpt: "Old")],
+                                         messages: [archiveRow("1", at: 10), archiveRow("2", at: 20), archiveRow("3", at: 30)],
+                                         reactions: ["1": ["me": "👍"], "2": ["me": "👍"]], cursor: "older")
+    let live = WhatsAppInbox.Timeline(quotes: ["2": .init(author: "You", excerpt: "New")],
+                                      messages: [archiveRow("4", at: 40), archiveRow("3", at: 30, text: "Edited")],
+                                      reactions: ["2": ["me": ""]], cursor: "mac-earlier")
+    let merged = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+    #expect(merged.messages.map(\.id) == ["1", "2", "3", "4"])
+    #expect(merged.messages[2].Text == "Edited")
+    #expect(merged.quotes["2"]?.excerpt == "New")
+    #expect(merged.reactions == ["1": ["me": "👍"], "2": ["me": ""]])
+    #expect(merged.cursor == "older")
+    let again = WhatsAppInbox.merged(archive: merged, live: live, complete: false)
+    #expect(again.messages.map(\.id) == merged.messages.map(\.id))
+}
+
+@Test func archivedHistoryIsServedAloneWhenNoMacAnswers() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: nil)
+    #expect(WhatsAppInbox.merged(archive: archive, live: nil, complete: true).messages.map(\.id) == ["1", "2"])
+    #expect(WhatsAppInbox.merged(archive: archive, live: WhatsAppInbox.Timeline(), complete: true).cursor == nil)
+}
+
+@Test func macHistoryIsChronologicalWhenThePhoneHasNoArchive() {
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("3", at: 30), archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: "mac-earlier")
+    for archive in [nil, WhatsAppInbox.Timeline()] {
+        let merged = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+        #expect(merged.messages.map(\.id) == ["1", "2", "3"])
+        #expect(merged.cursor == "mac-earlier")
+    }
+    #expect(WhatsAppInbox.merged(archive: nil, live: nil, complete: false).messages.isEmpty)
+}
+
+@Test func aGapBetweenTheArchiveAndTheMacShowsOnlyTheMacPage() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: "older")
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("8", at: 80), archiveRow("9", at: 90)], cursor: "mac-earlier")
+    let gapped = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+    #expect(gapped.messages.map(\.id) == ["8", "9"])
+    #expect(gapped.cursor == "mac-earlier")
+    var whole = live
+    whole.cursor = nil
+    #expect(WhatsAppInbox.merged(archive: archive, live: whole, complete: false).messages.map(\.id) == ["1", "2", "8", "9"])
+}
+
+@Test func earlierMessagesComeFromTheMacOnlyWhileTheArchiveIsIncomplete() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("2", at: 20), archiveRow("3", at: 30)], cursor: nil)
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("3", at: 30), archiveRow("4", at: 40)], cursor: "mac-earlier")
+    #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: false).cursor == "mac-earlier")
+    #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: true).cursor == nil)
+}

@@ -860,6 +860,7 @@ targets:
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
+      - path: Banana/Model/WhatsAppPeerArchive.swift
       - path: Banana/Model/Sync/Adapters/DesktopPeerSync.swift
       - path: Banana/Model/NotificationRoute.swift
       - path: Banana/Model/PlanOpenRequests.swift
@@ -904,7 +905,7 @@ targets:
         BANANA_LOCAL_AI: YES
         BANANA_LOCAL_EMAIL: YES
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES BANANA_WHATSAPP_ARCHIVE_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: BananaTests/Info.plist

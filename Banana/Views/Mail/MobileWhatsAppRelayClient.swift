@@ -97,6 +97,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         threadRevisions = [:]
         names = WhatsAppNames()
         mediaIndex = [:]
+        toppingUp = []
+        toppedUp = [:]
         macReachable = false
         needsSyncKey = false
         syncedKeyFromMacThisSession = false
@@ -284,33 +286,69 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         throw MobileWhatsAppRelayError.unavailable
     }
 
-    func history(_ chatJID: String, limit: Int, anchor: String?) async throws -> WhatsAppInbox.Timeline {
+    func history(_ chatJID: String, limit: Int, anchor: String?, archive: WhatsAppInbox.Timeline? = nil,
+                 archiveComplete: Bool = false) async throws -> WhatsAppInbox.Timeline {
         guard let owner = ownerJID else { throw MobileWhatsAppRelayError.unavailable }
+        let held = archive?.messages ?? []
+        let covered = anchor.map { id in held.contains { $0.id == id } } ?? !held.isEmpty
+        if covered, anchor != nil, let archive { return archive }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if DesktopAssistantLink.shared.isPaired {
-            do {
-                let remote = try await DesktopAssistantLink.shared.fetchWhatsAppHistory(
-                    MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: anchor)
-                )
-                guard ownerJID == owner, remote.ownerJID == owner, remote.chatJID == chatJID else {
-                    throw MobileWhatsAppRelayError.unavailable
+            if covered {
+                topUp(chatJID, owner: owner, limit: archive?.cursor == nil && !archiveComplete ? limit : Self.topUpLimit)
+            } else {
+                do {
+                    let remote = try await DesktopAssistantLink.shared.fetchWhatsAppHistory(
+                        MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: anchor)
+                    )
+                    guard ownerJID == owner, remote.ownerJID == owner, remote.chatJID == chatJID else {
+                        throw MobileWhatsAppRelayError.unavailable
+                    }
+                    setReachability(true)
+                    adoptThread(remote, notifyReader: false)
+                    return WhatsAppInbox.merged(archive: nil, live: timeline(from: remote), complete: false)
+                } catch {
+                    setReachability(false, error: error)
                 }
-                setReachability(true)
-                adoptThread(remote, notifyReader: false)
-                return timeline(from: remote)
-            } catch {
-                setReachability(false, error: error)
             }
         }
         #endif
         guard ownerJID == owner else { throw MobileWhatsAppRelayError.unavailable }
-        if let cached = cache.threads(owner: owner)[chatJID] {
-            return timeline(from: cached)
+        let cached = cache.threads(owner: owner)[chatJID]
+        if covered || cached != nil {
+            return WhatsAppInbox.merged(archive: archive, live: cached.map(timeline(from:)), complete: archiveComplete)
         }
         if hasLinkedMac {
             return WhatsAppInbox.timeline(records: [], cursor: nil, in: chatJID, names: names)
         }
         throw MobileWhatsAppRelayError.unavailable
+    }
+
+    private static let topUpLimit = 75
+    private var toppingUp = Set<String>()
+    private var toppedUp: [String: ContinuousClock.Instant] = [:]
+
+    private func topUp(_ chatJID: String, owner: String, limit: Int) {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        if let last = toppedUp[chatJID], last.duration(to: .now) < .seconds(4) { return }
+        guard toppingUp.insert(chatJID).inserted else { return }
+        Task { [weak self] in
+            let remote = try? await DesktopAssistantLink.shared.fetchWhatsAppHistory(
+                MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: nil)
+            )
+            guard let self else { return }
+            self.toppingUp.remove(chatJID)
+            self.toppedUp[chatJID] = .now
+            guard self.ownerJID == owner else { return }
+            guard let remote else {
+                self.setReachability(false)
+                return
+            }
+            guard remote.ownerJID == owner, remote.chatJID == chatJID else { return }
+            self.setReachability(true)
+            self.adoptThread(remote, notifyReader: true)
+        }
+        #endif
     }
 
     func archivedChats(matching query: String, limit: Int) async -> [WhatsAppChat] {
@@ -325,28 +363,46 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         #endif
     }
 
-    func search(_ query: String, limit: Int, cursor: String?) async throws -> (messages: [WhatsAppText], cursor: String?) {
+    struct ArchiveSearch {
+        let complete: Bool
+        let run: (String?) async throws -> (messages: [WhatsAppText], cursor: String?)
+    }
+
+    func search(_ query: String, limit: Int, cursor: String?, archive: ArchiveSearch? = nil) async throws -> (messages: [WhatsAppText], cursor: String?) {
         guard let owner = ownerJID else { return ([], nil) }
-        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        if DesktopAssistantLink.shared.isPaired {
-            do {
-                let response = try await DesktopAssistantLink.shared.searchWhatsApp(
-                    MessagingRelaySearchRequest(query: query, limit: limit, cursor: cursor)
-                )
-                guard ownerJID == owner, response.ownerJID == owner else { return ([], nil) }
-                setReachability(true)
-                let rows = response.messages.map {
-                    $0.whatsAppText(localMediaPath: cachedMediaPath(chatJID: $0.chatJID, msgID: $0.msgID))
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        var route = WhatsAppArchiveSearch.route(cursor: cursor, archive: archive != nil && !trimmed.isEmpty,
+                                                complete: archive?.complete ?? false)
+        if case .mac(let position) = route {
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if DesktopAssistantLink.shared.isPaired {
+                do {
+                    let response = try await DesktopAssistantLink.shared.searchWhatsApp(
+                        MessagingRelaySearchRequest(query: query, limit: limit, cursor: position)
+                    )
+                    guard ownerJID == owner, response.ownerJID == owner else { return ([], nil) }
+                    setReachability(true)
+                    let rows = response.messages.map {
+                        $0.whatsAppText(localMediaPath: cachedMediaPath(chatJID: $0.chatJID, msgID: $0.msgID))
+                    }
+                    return (rows, response.nextCursor)
+                } catch {
+                    setReachability(false, error: error)
                 }
-                return (rows, response.nextCursor)
-            } catch {
-                setReachability(false, error: error)
+            }
+            #endif
+            if archive != nil, !trimmed.isEmpty {
+                guard position == nil else { return ([], nil) }
+                route = .archive(nil)
             }
         }
-        #endif
-
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, ownerJID == owner else { return ([], nil) }
+        if case .archive(let position) = route, let archive {
+            let page = try await archive.run(position)
+            guard ownerJID == owner else { return ([], nil) }
+            return (page.messages, WhatsAppArchiveSearch.cursor(continuing: page.cursor))
+        }
+        guard case .mac = route else { return ([], nil) }
         let hits = cache.threads(owner: owner).values
             .flatMap(\.messages)
             .filter {
@@ -611,6 +667,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         threadRevisions = [:]
         names = WhatsAppNames()
         mediaIndex = [:]
+        toppingUp = []
+        toppedUp = [:]
         macReachable = false
         needsSyncKey = false
         syncedKeyFromMacThisSession = false
