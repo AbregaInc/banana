@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (226)</title>
-      <description>A new device now sets itself up: Desktop Link, WhatsApp through whichever Mac has it, and the newest mail first.</description>
+      <title>Banana Beta 1.0.9 (227)</title>
+      <description>The assistant searches the right mailbox when you ask about mail, and shows when a paired Mac is answering.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-226/Banana.dmg" length="398462926" type="application/octet-stream" sparkle:version="226" sparkle:shortVersionString="1.0.9" sparkle:edSignature="vaGHn5ibJWy3RyPG8EjVUxC+rtQIfN8rOowhBtqgqKiSxlBvbzI78tRTwOu56dtpsE1wWr7zJjWWBioOhpcsBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-227/Banana.dmg" length="398456358" type="application/octet-stream" sparkle:version="227" sparkle:shortVersionString="1.0.9" sparkle:edSignature="21KN+KRsQ1Ysjx1w9DPLMF/v56jvtjVB6pG7JcRE/guwQIb/lPfFvhCKRM05DdZJCE51gkXlaISvXb7Xk5yxBA==" />
     </item>
   </channel>
 </rss>

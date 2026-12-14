@@ -28,6 +28,7 @@ The original audit compared the local Mac edition with wacli, mautrix-whatsapp a
 | An old local build still showed Mail or failed to link and a later build crashed | Linking, account addition and crash-free operation on a real linked session still need smoke testing for each installed build. |
 | Users wanted mail and WhatsApp mixed, an email-only view and familiar account setup | The local module has shared inbox, mail-only and WhatsApp scopes and a WhatsApp entry in Add Account. |
 | Poll vote events appeared as standalone text and portraits were missing | Ballots fold into the exact original poll. Profile requests use the active sync owner, a scoped cache and a fallback. |
+| With an unread filter on, reading one chat marked the following chats read in turn | The list model tests cover the rule for mail and WhatsApp: a chat is read only when the person placed the cursor on it, and the chat being read stays in the list when the poll reports it read first. A linked account has not exercised the receipts. |
 
 ## Implementation inventory
 
@@ -145,7 +146,7 @@ WhatsApp saves fetched profile thumbnails and full-size pictures in the linked a
 
 An edit updates its original bubble in place. The linked archive keeps the earliest known position for an edited message across repeated deliveries. When an older archive places a message after its own edit, Banana uses the edit time as an upper bound until an earlier original is available. A verified WhatsApp Desktop record can supply the original sent time. Both repairs also update an affected inbox timestamp.
 
-With Hide read WhatsApp chats enabled, Main and Secondary keep the selected row visible when its read state changes. Leaving that row reapplies the unread filter. Opening the latest messages in the active reader marks through the displayed inbound message ID. Background windows and older history pages leave the read position alone. On-demand history pages preserve the live unread count.
+With Hide read WhatsApp chats enabled, Main and Secondary keep the selected row visible when its read state changes. Leaving that row reapplies the unread filter. When a row leaves and the cursor lands on a neighbour, the pane shows that conversation and leaves it unread until the person selects it. The same holds for the conversation shown on entering a list. Opening the latest messages in the active reader marks through the displayed inbound message ID. Background windows and older history pages leave the read position alone. On-demand history pages preserve the live unread count.
 
 ## Local iPhone and iPad edition
 

@@ -194,6 +194,8 @@ struct WhatsAppConversationView: View {
     @ObservedObject var account: MacWhatsAppAccount
     let accountID: String
     let chat: WhatsAppChat
+    var marksRead = true
+    var onReading: (() -> Void)? = nil
     var onMarkRead: (() -> Void)? = nil
     @State private var messages: [WhatsAppText] = []
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
@@ -220,7 +222,7 @@ struct WhatsAppConversationView: View {
     @State private var prependAnchor: String?
     @State private var lastScrollMetrics = ScrollMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
     private var readBoundary: String? {
-        guard windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
+        guard marksRead, windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
               account.connection == .online, account.selected?.id == chat.id,
               account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
                 account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
@@ -294,11 +296,13 @@ struct WhatsAppConversationView: View {
 
     let replyRequests: AnyPublisher<Void, Never>
 
-    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, replyRequests: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher(), onMarkRead: (() -> Void)? = nil) {
+    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, replyRequests: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher(), marksRead: Bool = true, onReading: (() -> Void)? = nil, onMarkRead: (() -> Void)? = nil) {
         self.account = account
         self.accountID = accountID
         self.chat = chat
         self.replyRequests = replyRequests
+        self.marksRead = marksRead
+        self.onReading = onReading
         self.onMarkRead = onMarkRead
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
         _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
@@ -577,6 +581,7 @@ struct WhatsAppConversationView: View {
         .task(id: readBoundary) {
             guard let boundary = readBoundary else { return }
             while !Task.isCancelled {
+                onReading?()
                 if await account.markRead(chat: chat.id, through: boundary, account: accountID) {
                     onMarkRead?()
                     return

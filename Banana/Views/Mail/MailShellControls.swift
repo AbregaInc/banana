@@ -9,6 +9,7 @@ struct MailPlaceTitleMenu: View {
     @State private var observation: MailObservation?
     #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @Environment(\.verticalBarShell) private var verticalBarShell
     #endif
 
     init(session: MailSession, font: Font? = nil) {
@@ -75,7 +76,16 @@ struct MailPlaceTitleMenu: View {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
             Divider()
-            MessagesFilterMenuItems(session: session, scope: navigation.scope)
+            if verticalBarShell {
+                Menu {
+                    MessagesFilterMenuItems(session: session, scope: navigation.scope, showsLanes: false)
+                } label: {
+                    Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityIdentifier("messages.inbox.filter.menu")
+            } else {
+                MessagesFilterMenuItems(session: session, scope: navigation.scope)
+            }
         }
         #endif
     }

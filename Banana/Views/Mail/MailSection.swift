@@ -3,6 +3,9 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
+#if os(iOS)
+import GameController
+#endif
 
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
@@ -409,6 +412,20 @@ private struct MailScreen: View {
     @State private var contactCard: EntityCardRequest?
     @State private var whatsAppAnchor: String?
     @FocusState private var keyboardFocused: Bool
+    @State private var hardwareKeyboard = Self.hardwareKeyboardAttached
+
+    private static var hardwareKeyboardAttached: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--no-hardware-keyboard") { return false }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
+
+    private func takeKeyFocus(inFront: Bool) {
+        if MailKeyFocus.takes(inFront: inFront, typing: UIResponder.isTyping, hardwareKeyboard: hardwareKeyboard) {
+            keyboardFocused = true
+        }
+    }
 
     private func handleMailKey(_ press: KeyPress) -> KeyPress.Result {
         guard sectionInFront, scenePhase == .active, navigation.composer == nil,
@@ -522,12 +539,20 @@ private struct MailScreen: View {
         .modifier(MailSnoozeSheetHost(session: session, navigation: navigation))
         .modifier(MailSenderBlockHost(session: session, navigation: navigation))
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .focusable()
+        .focusable(hardwareKeyboard)
         .focusEffectDisabled()
         .focused($keyboardFocused)
         .onKeyPress(phases: [.down, .repeat], action: handleMailKey)
         .onChange(of: sectionInFront, initial: true) { _, visible in
-            if visible && !UIResponder.isTyping { keyboardFocused = true }
+            takeKeyFocus(inFront: visible)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
+            hardwareKeyboard = Self.hardwareKeyboardAttached
+            takeKeyFocus(inFront: sectionInFront)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
+            hardwareKeyboard = Self.hardwareKeyboardAttached
+            if !hardwareKeyboard { keyboardFocused = false }
         }
         #endif
         .onAppear {
@@ -829,10 +854,10 @@ struct MailWhatsAppConversationScreen: View {
             #endif
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
-            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
             #elseif os(macOS)
-            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }
