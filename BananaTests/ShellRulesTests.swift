@@ -362,6 +362,13 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(SideBarControls.controls(on: .chat, verticalBar: true), [.back, .options])
     }
 
+    func testMailTakesKeyFocusOnlyWithAHardwareKeyboard() {
+        XCTAssertTrue(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: true))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: false))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: true, typing: true, hardwareKeyboard: true))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: false, typing: false, hardwareKeyboard: true))
+    }
+
     func testAnOpenConversationTakesTheSideBarFromTheMailList() {
         XCTAssertEqual(SideBarControls.mailScreen(readerOpen: false, chatOpen: false), .mailList)
         XCTAssertEqual(SideBarControls.mailScreen(readerOpen: true, chatOpen: false), .mailReader)

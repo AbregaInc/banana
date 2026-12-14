@@ -424,6 +424,12 @@ enum ShellToastInset {
     }
 }
 
+enum MailKeyFocus {
+    static func takes(inFront: Bool, typing: Bool, hardwareKeyboard: Bool) -> Bool {
+        inFront && !typing && hardwareKeyboard
+    }
+}
+
 enum SideBarControls {
     enum Control: Equatable, Sendable { case back, compose, archive, reply, options, review }
     enum Screen: Equatable, Sendable { case plan(reviewAvailable: Bool), mailList, mailReader, chat }
