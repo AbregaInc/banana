@@ -9,7 +9,7 @@ final class FeatureAccessStore: ObservableObject {
     @Published private(set) var emailAvailable = false
     @Published private(set) var publishedMailContext: String?
     @Published private(set) var emailOffered = false
-    @Published private(set) var whatsAppAvailable = false
+    @Published private(set) var whatsAppAvailable = FeatureAccessStore.picturesMessages
     @Published private(set) var whatsAppOffered = false
     @Published private(set) var policyLoaded = false
     private let key = "featureAccess.sessionPolicy.v1"
@@ -50,6 +50,13 @@ final class FeatureAccessStore: ObservableObject {
         publish()
     }
 
+    #if DEBUG
+    private static let picturesMessages = ["--ui-preview", "--mail-fixtures", "--messages-open-chat"]
+        .allSatisfy(ProcessInfo.processInfo.arguments.contains)
+    #else
+    private static let picturesMessages = false
+    #endif
+
     func allows(_ feature: String) -> Bool {
         cached?.allows(feature, context: context, now: now()) == true
     }
@@ -77,7 +84,7 @@ final class FeatureAccessStore: ObservableObject {
         if publishedMailContext != mailContext { publishedMailContext = mailContext }
         let nextWhatsAppOffered = cached?.offers("whatsapp", context: context, now: time) == true
         if whatsAppOffered != nextWhatsAppOffered { whatsAppOffered = nextWhatsAppOffered }
-        let nextWhatsAppAvailable = allows("whatsapp")
+        let nextWhatsAppAvailable = allows("whatsapp") || Self.picturesMessages
         if whatsAppAvailable != nextWhatsAppAvailable { whatsAppAvailable = nextWhatsAppAvailable }
         let loaded = cached != nil
         if policyLoaded != loaded { policyLoaded = loaded }

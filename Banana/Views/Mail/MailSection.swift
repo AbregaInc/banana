@@ -7,6 +7,9 @@ import AppKit
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
     @Environment(\.wideShell) private var wideShell
+    #if os(iOS)
+    @Environment(\.verticalBarShell) private var verticalBarShell
+    #endif
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
@@ -66,6 +69,11 @@ struct MailSection: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        #if os(iOS)
+        .pageNavigationTitle(AppSection.mail.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(verticalBarShell ? .automatic : .hidden, for: .navigationBar)
+        #endif
         .task { application.start() }
         .modifier(GooglePermissionUpgradePrompt())
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -626,12 +634,13 @@ private struct MailColumns: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
         VStack(spacing: 0) {
             if session.isSample && !bottomBarShell && !wideShell { MailSampleNote(); MailDivider(axis: .horizontal) }
             #if os(iOS)
-            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session, scope: scope) }
+            if bottomBarShell && arrangement.showsPane && !verticalBarShell { MailShellTopRow(session: session, scope: scope) }
             #endif
             HStack(spacing: 0) {
                 if arrangement.showsControl {
@@ -724,6 +733,7 @@ struct MailWhatsAppConversationScreen: View {
     let id: MailConversationID
     @Binding var anchor: String?
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     #if os(iOS)
     @ObservedObject private var account = MobileWhatsApp.shared
@@ -741,46 +751,82 @@ struct MailWhatsAppConversationScreen: View {
         #endif
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: DS.Space.s) {
+    @ViewBuilder private var titleView: some View {
+        #if os(iOS)
+        let label = Text(chatTitle).font(.headline).lineLimit(1)
+        if let ref = EntityReference.whatsAppChat(account.names.key(chat.id), name: chatTitle) {
+            EntityNameButton(reference: ref) { label }
+        } else {
+            label
+        }
+        #else
+        Text(chatTitle).font(.headline).lineLimit(1)
+        #endif
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
+            .disabled(!session.canPerform(.toggleRead, on: id))
+        let archive: MailAction = chat.archived ? .notDone : .done
+        Button(chat.archived ? "Unarchive" : "Archive") { session.act(archive, on: id) }
+            .disabled(!session.canPerform(archive, on: id))
+        Button("Snooze") { session.askToSnooze(id) }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: DS.Space.s) {
+            Button { session.close() } label: {
+                Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
+                    .lineLimit(1)
+                    .frame(minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier(MailID.back)
+            Spacer(minLength: 0)
+            titleView
+            Spacer(minLength: 0)
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("More")
+        }
+        .padding(.horizontal, DS.Space.m)
+        .frame(minHeight: DS.Mail.header)
+    }
+
+    #if os(iOS)
+    private var barRow: some View {
+        Color.clear.frame(height: 0).toolbar {
+            ToolbarItem(placement: .topBarLeading) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
-                        .lineLimit(1)
-                        .frame(minHeight: DS.Row.minHeight)
-                        .contentShape(Rectangle())
+                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.borderless)
                 .accessibilityIdentifier(MailID.back)
-                Spacer(minLength: 0)
-                #if os(iOS)
-                let titleView = Text(chatTitle).font(.headline).lineLimit(1)
-                if let ref = EntityReference.whatsAppChat(account.names.key(chat.id), name: chatTitle) {
-                    EntityNameButton(reference: ref) { titleView }
-                } else {
-                    titleView
-                }
-                #else
-                Text(chatTitle).font(.headline).lineLimit(1)
-                #endif
-                Spacer(minLength: 0)
-                Menu {
-                    Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
-                        .disabled(!session.canPerform(.toggleRead, on: id))
-                    let archive: MailAction = chat.archived ? .notDone : .done
-                    Button(chat.archived ? "Unarchive" : "Archive") { session.act(archive, on: id) }
-                        .disabled(!session.canPerform(archive, on: id))
-                    Button("Snooze") { session.askToSnooze(id) }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("More")
             }
-            .padding(.horizontal, DS.Space.m)
-            .frame(minHeight: DS.Mail.header)
+            .verticalBarPreferred()
+            ToolbarItem(placement: .principal) { titleView }
+                .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
+            }
+            .verticalBarPreferred()
+        }
+    }
+    #endif
+
+    var body: some View {
+        VStack(spacing: 0) {
+            #if os(iOS)
+            if bottomBarShell && verticalBarShell { barRow } else { headerRow }
+            #else
+            headerRow
+            #endif
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
             MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })

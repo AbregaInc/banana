@@ -423,3 +423,22 @@ enum ShellToastInset {
         max(0, footerHeight) + (noticeHeight > 0 ? noticeHeight + 8 : 0)
     }
 }
+
+enum SideBarControls {
+    enum Control: Equatable, Sendable { case back, compose, archive, reply, options, review }
+    enum Screen: Equatable, Sendable { case plan(reviewAvailable: Bool), mailList, mailReader, chat }
+
+    static func mailScreen(readerOpen: Bool, chatOpen: Bool) -> Screen {
+        chatOpen ? .chat : readerOpen ? .mailReader : .mailList
+    }
+
+    static func controls(on screen: Screen, verticalBar: Bool) -> [Control] {
+        guard verticalBar else { return [] }
+        switch screen {
+        case .plan(let reviewAvailable): return reviewAvailable ? [.options, .review] : [.options]
+        case .mailList: return [.compose, .options]
+        case .mailReader: return [.back, .archive, .reply, .options]
+        case .chat: return [.back, .options]
+        }
+    }
+}

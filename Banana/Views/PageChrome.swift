@@ -507,6 +507,28 @@ struct ReviewToolbarItem: ToolbarContent {
     }
 }
 
+struct SideBarReviewItem: ToolbarContent {
+    let section: AppSection
+    @ObservedObject private var modules = ModuleStore.shared
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        let available = !ReviewSubject.shown(with: modules.effectiveChoice).isEmpty
+        if SideBarControls.controls(on: .plan(reviewAvailable: available), verticalBar: true).contains(.review) {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { PageChrome.shared.review = section } label: {
+                    Image(systemName: "chart.bar.fill")
+                }
+                .accessibilityLabel("Review")
+                .accessibilityIdentifier("page.review")
+            }
+        }
+        #else
+        ToolbarItemGroup(placement: .automatic) {}
+        #endif
+    }
+}
+
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
     var accessibilityName: LocalizedStringKey = "More"

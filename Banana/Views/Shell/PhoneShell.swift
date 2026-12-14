@@ -761,6 +761,25 @@ extension ToolbarContent {
             self
         }
     }
+
+    @ToolbarContentBuilder func verticalBarPreferred() -> some ToolbarContent {
+        if #available(iOS 27.1, *) {
+            axisBehavior(.verticalPreferred)
+        } else {
+            self
+        }
+    }
+}
+
+struct SideBarEdgeClip: ViewModifier {
+    @Environment(\.verticalBarShell) private var verticalBar
+    func body(content: Content) -> some View {
+        if verticalBar {
+            content.clipped()
+        } else {
+            content
+        }
+    }
 }
 
 struct VerticalBarShellReader: ViewModifier {

@@ -40,6 +40,7 @@ struct MailConversationScreen: View {
             MailConversationPager(session: session, reader: reader, feed: session.feed,
                                   inlineComposer: inlineComposer)
                 .id(navigation.pagerEpoch)
+                .modifier(SideBarEdgeClip())
         }
         #else
         MailConversationContent(session: session, reader: reader, inlineComposer: inlineComposer)
@@ -399,6 +400,7 @@ private struct MailConversationHeader: View {
     let open: MailConversationID
     @ObservedObject private var commands: MailCommandState
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     init(session: MailSession, open: MailConversationID) {
         self.session = session
@@ -407,7 +409,83 @@ private struct MailConversationHeader: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        if bottomBarShell && verticalBarShell { barRow } else if bottomBarShell { shellRow } else { classicRow }
+        #else
         if bottomBarShell { shellRow } else { classicRow }
+        #endif
+    }
+
+    #if os(iOS)
+    private var barRow: some View {
+        let state = commands.snapshot
+        return Color.clear.frame(height: 0).toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Button { session.close() } label: {
+                    Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
+                        .labelStyle(.iconOnly)
+                }
+                .accessibilityIdentifier(MailID.back)
+            }
+            .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { session.act(.done) } label: { Image(systemName: "archivebox") }
+                    .disabled(!state.canArchive)
+                    .accessibilityLabel("Archive")
+                    .accessibilityIdentifier("mail.reader.archive")
+            }
+            .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { session.reply(.replyAll) } label: { Image(systemName: "arrowshape.turn.up.left") }
+                    .disabled(!session.allowsComposing)
+                    .accessibilityLabel("Reply")
+                    .accessibilityIdentifier("mail.reader.reply")
+            }
+            .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu { shellMenuItems(state) } label: { Image(systemName: "ellipsis") }
+                    .menuOrder(.fixed)
+                    .accessibilityLabel("More")
+                    .accessibilityIdentifier("mail.reader.more")
+            }
+            .verticalBarPreferred()
+        }
+    }
+    #endif
+
+    @ViewBuilder private func shellMenuItems(_ state: MailCommandState.Snapshot) -> some View {
+        Section {
+            Button { session.step(.newer) } label: { Label("Newer", systemImage: "chevron.up") }
+                .disabled(!state.canStepNewer)
+                .accessibilityIdentifier(MailID.newer)
+            Button { session.step(.older) } label: { Label("Older", systemImage: "chevron.down") }
+                .disabled(!state.canStepOlder)
+                .accessibilityIdentifier(MailID.older)
+        }
+        Section {
+            Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
+            Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+        }
+        .disabled(!session.allowsComposing)
+        Section {
+            Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                .disabled(!state.canToggleStar)
+                .accessibilityIdentifier(MailID.star)
+            Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
+                .disabled(!state.canToggleRead)
+                .accessibilityIdentifier(MailID.unread)
+            Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
+                .disabled(!state.canArchive)
+                .accessibilityIdentifier(MailID.done)
+            MailSnoozeMenu(session: session)
+        }
+        MailDiscardDraftItem(session: session)
+        Section { MailSpamItems(session: session) }
+        Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
+            .accessibilityIdentifier("mail.more.details")
+        Divider()
+        ReportProblemMenuItem()
     }
 
     private var shellRow: some View {
@@ -427,38 +505,7 @@ private struct MailConversationHeader: View {
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: DS.Space.s)
             Menu {
-                Section {
-                    Button { session.step(.newer) } label: { Label("Newer", systemImage: "chevron.up") }
-                        .disabled(!state.canStepNewer)
-                        .accessibilityIdentifier(MailID.newer)
-                    Button { session.step(.older) } label: { Label("Older", systemImage: "chevron.down") }
-                        .disabled(!state.canStepOlder)
-                        .accessibilityIdentifier(MailID.older)
-                }
-                Section {
-                    Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                    Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                    Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-                }
-                .disabled(!session.allowsComposing)
-                Section {
-                    Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                        .disabled(!state.canToggleStar)
-                        .accessibilityIdentifier(MailID.star)
-                    Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                        .disabled(!state.canToggleRead)
-                        .accessibilityIdentifier(MailID.unread)
-                    Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
-                        .disabled(!state.canArchive)
-                        .accessibilityIdentifier(MailID.done)
-                    MailSnoozeMenu(session: session)
-                }
-                MailDiscardDraftItem(session: session)
-                Section { MailSpamItems(session: session) }
-                Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
-                    .accessibilityIdentifier("mail.more.details")
-                Divider()
-                ReportProblemMenuItem()
+                shellMenuItems(state)
             } label: {
                 Image(systemName: "ellipsis")
                     .font(.body.weight(.semibold))

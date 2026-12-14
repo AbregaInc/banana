@@ -641,7 +641,7 @@ struct RootView: View {
 
     #if !BANANA_PUBLIC
     @ViewBuilder private var mobileMailSection: some View {
-        MailSection()
+        NavigationStack { MailSection() }
     }
     #endif
 

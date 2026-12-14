@@ -3821,6 +3821,7 @@ struct WeekView: View {
                             planMoreItems
                         }
                     }
+                    SideBarReviewItem(section: .plan)
                 } else if !bottomBarShell {
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)
@@ -4289,6 +4290,7 @@ struct WeekView: View {
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(SideBarEdgeClip())
             .background(Color(.systemBackground))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")
