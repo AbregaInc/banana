@@ -182,6 +182,38 @@ private struct MailPaneHeader: View {
     }
 }
 
+struct MailPaneTitleActions: View {
+    let session: MailSession
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    var body: some View {
+        let state = commands.snapshot
+        HStack(spacing: 0) {
+            button("arrowshape.turn.up.left", "Reply", "mail.pane.reply") { session.reply(.replyAll) }
+                .disabled(!session.allowsComposing)
+            button("archivebox", "Archive", MailID.done) { session.act(.done) }
+                .disabled(!state.canArchive)
+        }
+    }
+
+    private func button(_ symbol: String, _ label: String, _ identifier: String,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
 struct MailPaneMoreMenu: View {
     let session: MailSession
     @ObservedObject private var commands: MailCommandState

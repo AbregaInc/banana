@@ -54,6 +54,7 @@ private struct MailListHeader: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
     #endif
@@ -69,8 +70,43 @@ private struct MailListHeader: View {
     #endif
 
     var body: some View {
+        #if os(iOS)
+        if bottomBarShell && verticalBarShell {
+            barHeader
+        } else if !(bottomBarShell && arrangement.showsPane) {
+            header
+        }
+        #else
         if !(bottomBarShell && arrangement.showsPane) { header }
+        #endif
     }
+
+    #if os(iOS)
+    private var barHeader: some View {
+        HStack(spacing: 0) {
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if showsPhoneLanes {
+                Spacer(minLength: 0)
+                MessagesInboxLanePicker()
+            }
+            #endif
+        }
+        .padding(.horizontal, DS.Space.l)
+        .frame(maxWidth: .infinity)
+        .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
+        .toolbar {
+            MailListBarItems(session: session, scope: scope) { composeControl }
+        }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed { showsNewWhatsApp = false }
+        }
+        .sheet(isPresented: $showsNewWhatsApp) {
+            NewWhatsAppMessageSheet(session: session)
+        }
+        #endif
+    }
+    #endif
 
     private var showsPhoneLanes: Bool {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -165,11 +201,12 @@ private struct MailListHeader: View {
     }
 
     @ViewBuilder private var composeControl: some View {
+        let inBar = bottomBarShell && verticalBarShell
         let icon = Image(systemName: "square.and.pencil")
             #if os(iOS)
-            .font(.system(size: 20))
+            .font(inBar ? nil : .system(size: 20))
             #endif
-            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+            .frame(width: inBar ? nil : DS.Row.minHeight, height: inBar ? nil : DS.Mail.header)
             .contentShape(Rectangle())
 
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -249,6 +286,54 @@ private struct MailListHeader: View {
         return bottomBarShell ? .title.weight(.bold) : .title3.weight(.semibold)
     }
 }
+
+#if os(iOS)
+private struct MailListBarItems<Compose: View>: ToolbarContent {
+    let session: MailSession
+    let scope: MailScope
+    @ObservedObject private var navigation: MailNavigation
+    private let compose: Compose
+
+    init(session: MailSession, scope: MailScope, @ViewBuilder compose: () -> Compose) {
+        self.session = session
+        self.scope = scope
+        self.compose = compose()
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+    }
+
+    var body: some ToolbarContent {
+        let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
+                                                chatOpen: navigation.openWhatsApp != nil)
+        if screen == .mailList {
+            ToolbarItem(placement: .topBarLeading) {
+                if case .search = scope.place {
+                    HStack(spacing: DS.Space.s) {
+                        MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
+                        Button { session.show(.inbox) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("Close search")
+                        .accessibilityIdentifier("mail.search.close")
+                    }
+                } else {
+                    MailPlaceTitleMenu(session: session)
+                }
+            }
+            .horizontalBarOnly()
+            ToolbarItem(placement: .topBarLeading) {
+                MailHeaderSyncStatus(source: session.source, scope: scope, alignment: .leading)
+                    .frame(width: 22)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) { compose }
+                .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
+                .verticalBarPreferred()
+        }
+    }
+}
+#endif
 
 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 struct MessagesAccountMenuItems: View {

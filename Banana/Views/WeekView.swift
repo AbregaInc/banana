@@ -3577,6 +3577,7 @@ struct WeekView: View {
     private let calendarScope = ShellCalendarScope.shared
     @Environment(\.tabBarPlacement) private var tabBarPlacement
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
     @Environment(\.wideShell) private var wideShell
     @ObservedObject private var booking = BookingCenter.shared
     private var occurrences: OccurrenceStore { .shared }
@@ -3780,9 +3781,9 @@ struct WeekView: View {
                 Text(moveError ?? "")
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(bottomBarShell ? .hidden : .automatic, for: .navigationBar)
+            .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if bottomBarShell { mobileTopRow }
+                if bottomBarShell && !verticalBarShell { mobileTopRow }
             }
             .toolbar {
                 if wideShell {
@@ -3810,6 +3811,17 @@ struct WeekView: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .sharedBackgroundVisibility(.hidden)
+                } else if verticalBarShell {
+                    ToolbarItem(placement: .topBarLeading) { mobileTopRow }
+                        .sharedBackgroundVisibility(.hidden)
+                        .horizontalBarOnly()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
+                            if booking.canShare { BookingShareButton() }
+                            planMoreItems
+                        }
+                    }
+                    SideBarReviewItem(section: .plan)
                 } else if !bottomBarShell {
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)
@@ -4094,15 +4106,17 @@ struct WeekView: View {
             PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
                                glass: true, toCurrent: moveMobileWeekToCurrent)
             if dayMode { mobileDayOverflowSlot }
-            MoreMenu(identifier: "mobile.week.more") {
-                if booking.canShare { BookingShareButton() }
-                planMoreItems
+            if !verticalBarShell {
+                MoreMenu(identifier: "mobile.week.more") {
+                    if booking.canShare { BookingShareButton() }
+                    planMoreItems
+                }
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
             }
-            .font(.title3)
-            .frame(width: 44, height: 44)
-            .glassEffect(.regular.interactive(), in: .circle)
         }
-        .padding(.horizontal, DS.Space.l)
+        .padding(.horizontal, verticalBarShell ? 0 : DS.Space.l)
         .padding(.vertical, DS.Space.xs)
     }
 
@@ -4276,6 +4290,7 @@ struct WeekView: View {
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(SideBarEdgeClip())
             .background(Color(.systemBackground))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")

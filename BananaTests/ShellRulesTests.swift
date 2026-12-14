@@ -348,4 +348,32 @@ final class ShellRulesTests: XCTestCase {
                                                    people: "Mei Chen", date: "Yesterday", searched: "invoice"),
                        "Mei Chen · Yesterday", "a preview that doesn't explain it either keeps the date")
     }
+
+    func testSideBarHoldsEachScreensControlsOnlyWhereThereIsASideBar() {
+        let screens: [SideBarControls.Screen] = [.plan(reviewAvailable: true), .plan(reviewAvailable: false),
+                                                 .mailList, .mailReader, .chat]
+        for screen in screens {
+            XCTAssertEqual(SideBarControls.controls(on: screen, verticalBar: false), [])
+        }
+        XCTAssertEqual(SideBarControls.controls(on: .plan(reviewAvailable: true), verticalBar: true), [.options, .review])
+        XCTAssertEqual(SideBarControls.controls(on: .plan(reviewAvailable: false), verticalBar: true), [.options])
+        XCTAssertEqual(SideBarControls.controls(on: .mailList, verticalBar: true), [.compose, .options])
+        XCTAssertEqual(SideBarControls.controls(on: .mailReader, verticalBar: true), [.back, .archive, .reply, .options])
+        XCTAssertEqual(SideBarControls.controls(on: .chat, verticalBar: true), [.back, .options])
+    }
+
+    func testAnOpenConversationTakesTheSideBarFromTheMailList() {
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: false, chatOpen: false), .mailList)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: true, chatOpen: false), .mailReader)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: false, chatOpen: true), .chat)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: true, chatOpen: true), .chat)
+        for reader in [false, true] {
+            for chat in [false, true] where reader || chat {
+                let open = SideBarControls.controls(on: SideBarControls.mailScreen(readerOpen: reader, chatOpen: chat),
+                                                    verticalBar: true)
+                XCTAssertEqual(open.first, .back)
+                XCTAssertFalse(open.contains(.compose))
+            }
+        }
+    }
 }
