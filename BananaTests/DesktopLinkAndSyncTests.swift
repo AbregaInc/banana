@@ -268,9 +268,11 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         await phoneEngine.syncNow(reason: "test-upload")
 
         let serverRecord = try XCTUnwrap(server.record(AssistantConversationAdapter.type, conv.syncId))
-        XCTAssertEqual(serverRecord.fields.keys.sorted(), ["kid", "sealed", "updatedAt", "v"])
-        XCTAssertNil(serverRecord.fields["messages"])
-        XCTAssertEqual(serverRecord.fields["v"], .int(1))
+        XCTAssertEqual(serverRecord.fields.keys.sorted(), ["v"], "a whole-record kind carries one field, or the service refuses it")
+        guard case .object(let sealed)? = serverRecord.fields["v"] else { return XCTFail("the envelope is the one field") }
+        XCTAssertEqual(sealed.keys.sorted(), ["kid", "sealed", "updatedAt", "v"])
+        XCTAssertNil(sealed["messages"])
+        XCTAssertEqual(sealed["v"], .int(1))
 
         let ipadSource = FakeConversationSyncSource()
         var ipadConfig = SpaceSync.Configuration(device: "ipad", isHub: false, catalog: catalog)
