@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (225)</title>
-      <description>Fix Mail rendering, Apple Reminders completion in Beta, calendar invitations, booking details, and problem report delivery.</description>
+      <title>Banana Beta 1.0.9 (226)</title>
+      <description>A new device now sets itself up: Desktop Link, WhatsApp through whichever Mac has it, and the newest mail first.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-225/Banana.dmg" length="398418578" type="application/octet-stream" sparkle:version="225" sparkle:shortVersionString="1.0.9" sparkle:edSignature="RRw/6IOB1S2KveN9zZ+TAEUGERdlduDEMmx/sP7ZroRE//zbD9pLcWfuiIdC9DOs77XtprnukzCUTn2HqUF4Cg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-226/Banana.dmg" length="398462926" type="application/octet-stream" sparkle:version="226" sparkle:shortVersionString="1.0.9" sparkle:edSignature="vaGHn5ibJWy3RyPG8EjVUxC+rtQIfN8rOowhBtqgqKiSxlBvbzI78tRTwOu56dtpsE1wWr7zJjWWBioOhpcsBw==" />
     </item>
   </channel>
 </rss>
