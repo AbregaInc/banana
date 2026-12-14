@@ -533,6 +533,9 @@ struct ShellField: View {
                 .accessibilityIdentifier("shell.field.clear")
             }
             if ShellAssistant.isAvailable {
+                if search.mode != .idle {
+                    ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)
+                }
                 assistantButton
             }
         }

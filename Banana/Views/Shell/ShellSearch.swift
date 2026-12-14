@@ -664,6 +664,9 @@ struct ShellSearchResults: View {
                 else { BananaAIIcon(placement: .leading) }
                 Text(title).foregroundStyle(DS.Palette.accent)
                 Spacer(minLength: 0)
+                if symbol == nil {
+                    ShellDesktopLinkIndicator(font: .subheadline, triggersProbe: true, accessibilityHidden: true)
+                }
                 RowChevron()
             }
             .font(.body.weight(.semibold))
