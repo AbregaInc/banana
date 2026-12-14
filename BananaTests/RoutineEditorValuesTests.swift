@@ -54,3 +54,38 @@ final class RoutineEditorValuesTests: XCTestCase {
         XCTAssertEqual(RoutineEditorValues.weekdays(RoutineEditorValues.days(stored)), stored)
     }
 }
+
+final class RedundantDefaultsTests: XCTestCase {
+    private func candidate(_ kind: String, untouched: Bool, order: Int64? = nil) -> RedundantDefaults.Candidate {
+        RedundantDefaults.Candidate(id: UUID(), kind: kind, untouched: untouched, order: order)
+    }
+
+    func testAnEditedCueKeepsItsPlaceAndEveryUntouchedCopyGoes() {
+        let edited = candidate("wake", untouched: false, order: 900)
+        let first = candidate("wake", untouched: true, order: 10), second = candidate("wake", untouched: true, order: 20)
+        XCTAssertEqual(RedundantDefaults.ids(among: [first, edited, second]), [first.id, second.id])
+    }
+
+    func testAmongUntouchedCopiesTheAccountsFirstStays() {
+        let original = candidate("sleep", untouched: true, order: 6)
+        let later = candidate("sleep", untouched: true, order: 13974), unsynced = candidate("sleep", untouched: true)
+        XCTAssertEqual(RedundantDefaults.ids(among: [later, unsynced, original]), [later.id, unsynced.id])
+    }
+
+    func testALoneDefaultAndOtherKindsStay() {
+        let all = [candidate("wake", untouched: true), candidate("sleep", untouched: true),
+                   candidate("custom:Commute", untouched: true), candidate("custom:School run", untouched: false)]
+        XCTAssertTrue(RedundantDefaults.ids(among: all).isEmpty)
+    }
+
+    func testTwoEditedCuesOfOneKindBothStay() {
+        XCTAssertTrue(RedundantDefaults.ids(among: [candidate("wake", untouched: false, order: 1),
+                                                    candidate("wake", untouched: false, order: 2)]).isEmpty)
+    }
+
+    func testUnsyncedCopiesSettleOnOneByIdentifier() {
+        let a = candidate("wake", untouched: true), b = candidate("wake", untouched: true)
+        let kept = [a, b].min { $0.id.uuidString < $1.id.uuidString }!
+        XCTAssertEqual(RedundantDefaults.ids(among: [a, b]), Set([a.id, b.id]).subtracting([kept.id]))
+    }
+}

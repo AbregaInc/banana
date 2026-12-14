@@ -274,6 +274,11 @@ enum SpaceSyncLaunch {
         return engine
     }
 
+    static func accountOrder(type: String) async -> [String: Int64] {
+        guard let engine else { return [:] }
+        return await engine.accountOrder(type: type)
+    }
+
     static func replay(types: [String]) {
         guard let engine, adapters != nil else { return }
         Task { await engine.replay(types: types) }

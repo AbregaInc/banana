@@ -218,6 +218,13 @@ actor SpaceSync {
         for type in types.sorted() { await replayWaiting(type: type, only: nil) }
     }
 
+    func accountOrder(type: String) -> [String: Int64] {
+        let stored = read { try $0.records(type: type) } ?? []
+        return Dictionary(uniqueKeysWithValues: stored.compactMap { record in
+            record.state.isVisible ? record.seq.map { (record.key.id, $0) } : nil
+        })
+    }
+
     var isSeeded: Bool { computeIsSeeded() }
 
     func status() -> Status {
