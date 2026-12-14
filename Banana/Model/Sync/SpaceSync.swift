@@ -201,7 +201,10 @@ actor SpaceSync {
         if intents.note(type, ids, .offered) { Task { await self.scheduleDebounced() } }
     }
 
-    func seed(types: [String]) async {
+    private var seedsWithoutHub: Set<String> = []
+
+    func seed(types: [String], waitsForHub: Bool = true) async {
+        if !waitsForHub { seedsWithoutHub.formUnion(types) }
         wantSeed.formUnion(types)
         saveMeta { try $0.setMeta(Meta.wantSeed, self.wantSeed) }
         await syncNow(reason: "seed")
@@ -216,6 +219,13 @@ actor SpaceSync {
         await acquire()
         defer { release() }
         for type in types.sorted() { await replayWaiting(type: type, only: nil) }
+    }
+
+    func accountOrder(type: String) -> [String: Int64] {
+        let stored = read { try $0.records(type: type) } ?? []
+        return Dictionary(uniqueKeysWithValues: stored.compactMap { record in
+            record.state.isVisible ? record.seq.map { (record.key.id, $0) } : nil
+        })
     }
 
     var isSeeded: Bool { computeIsSeeded() }
@@ -922,7 +932,7 @@ actor SpaceSync {
                 continue
             }
             var mode = entry.seed
-            if !config.isHub {
+            if !config.isHub, !seedsWithoutHub.contains(type) {
                 switch hub {
                 case .unknown: continue
                 case .seeded(let types) where !types.contains(type): continue

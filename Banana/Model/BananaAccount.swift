@@ -890,6 +890,12 @@ final class BananaAccount: ObservableObject {
     }
     #endif
 
+    func linkKey() async -> String? {
+        struct Answer: Decodable { var key: String }
+        guard isSignedIn, case let (data, 200)? = await send(.linkKey) else { return nil }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.key
+    }
+
     private func send(_ call: BananaService.Call) async -> (Data, Int)? {
         guard let host = BananaService.host else { return nil }
         let requestSession = session

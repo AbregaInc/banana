@@ -412,6 +412,20 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(try mac.mirror.read { try $0.waitingIDs(type: self.extra) }, [])
     }
 
+    func testASpokeSeedsAKindThatNeverLivedInICloudWithoutWaitingForAPhone() async throws {
+        let macStore = TestStore(types: [extra])
+        macStore.items[extra] = ["a": ["title": .string("Mine")]]
+        macStore.editedAt = ["\(extra)/a": t0]
+        let mac = try await engine("mac", hub: false, store: macStore)
+        await mac.setHubPresence(.seeded([]))
+        await mac.seed(types: [extra])
+        XCTAssertTrue(server.visible(type: extra).isEmpty, "a kind a phone moves over waits for the phone")
+        await mac.seed(types: [extra], waitsForHub: false)
+        XCTAssertEqual(server.visible(type: extra)["a"], ["title": .string("Mine")])
+        let status = await mac.status()
+        XCTAssertTrue(status.seeded.contains(extra))
+    }
+
     func testASpokeTakesThePhonesSetOfAPhoneSetKindAndDropsItsOwn() async throws {
         let routine = "plan.routine"
         let phoneStore = TestStore(types: [routine])

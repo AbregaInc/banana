@@ -17,3 +17,11 @@ export function derivedKey(tokenKey, purpose) {
 }
 
 export const purposeHmac = async (tokenKey, purpose, text) => hmacHex(await derivedKey(tokenKey, purpose), text);
+
+export async function accountKey(tokenKey, purpose, account) {
+  const root = await subtle.importKey("raw", await derivedKey(tokenKey, purpose), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const bytes = new Uint8Array(await subtle.sign("HMAC", root, new TextEncoder().encode(String(account))));
+  let text = "";
+  for (const b of bytes) text += String.fromCharCode(b);
+  return btoa(text);
+}

@@ -175,6 +175,7 @@ enum BananaService {
         case signIn(code: String, device: Device)
         case identity(idToken: String, device: Device)
         case account
+        case linkKey
         case calendarSnapshot(from: Int64, to: Int64)
         case calendarRead(CloudCalendarRequest)
         case calendarOperation(Data)
@@ -321,6 +322,8 @@ enum BananaService {
                 return ("POST", "/v1/google/identity", encode(["idToken": idToken, "device": deviceJSON(device)]))
             case .account:
                 return ("GET", "/v1/account", nil)
+            case .linkKey:
+                return ("GET", "/v1/account/link-key", nil)
             case .serverCalendars(let email, let ids):
                 return ("PUT", "/v1/google/calendars", encode(["email": email, "ids": ids]))
             case .mailRead(let body): return ("POST", "/v1/mail/read", body)

@@ -17,6 +17,7 @@ struct MailCloudFeedPage: Decodable, Equatable, Sendable {
     var more: Bool
     var complete: Bool
     var entries: [Entry]
+    var head: Bool? = nil
 }
 
 enum MailCloudFeedError: Error, Equatable, Sendable {
@@ -40,11 +41,13 @@ enum MailCloudContent: Equatable, Sendable {
 
 protocol MailCloudFeedSource: Sendable {
     func page(account: String, after: String?, limit: Int, fresh: Bool) async throws -> MailCloudFeedPage
+    func head(account: String, limit: Int) async throws -> MailCloudFeedPage
     func check(account: String, ids: [String]) async throws
     func contents(account: String, ids: [String]) async throws -> [MailCloudContent]
 }
 
 extension MailCloudFeedSource {
+    func head(account: String, limit: Int) async throws -> MailCloudFeedPage { throw MailCloudFeedError.unavailable }
     func contents(account: String, ids: [String]) async throws -> [MailCloudContent] { throw MailCloudFeedError.unavailable }
 }
 

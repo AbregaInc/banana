@@ -210,12 +210,11 @@ enum SpaceSyncLaunch {
         let status = await engine.status()
         let registered = Set(adapters.flatMap(\.types))
         let fresh = LegacyInventory.withoutLegacy.filter {
-            registered.contains($0) && !status.seeded.contains($0) && !status.waitingToSeed.contains($0)
-                && !status.awaitingPhoneSet.contains($0)
+            registered.contains($0) && !status.seeded.contains($0) && !status.awaitingPhoneSet.contains($0)
         }
         guard !fresh.isEmpty else { return }
         PlaybackDiagnostics.shared.log("☁️ space", "seeding \(fresh.sorted().joined(separator: ", ")), which never lived in iCloud")
-        await engine.seed(types: fresh.sorted())
+        await engine.seed(types: fresh.sorted(), waitsForHub: false)
     }
 
     private static func accountSummary(for account: String, maxAge: TimeInterval) async -> MoveOver.Account? {
@@ -272,6 +271,19 @@ enum SpaceSyncLaunch {
         }
         await starting?.value
         return engine
+    }
+
+    static func accountOrder(type: String) async -> [String: Int64] {
+        guard let engine else { return [:] }
+        return await engine.accountOrder(type: type)
+    }
+
+    static func adaptersJoined() async -> Bool {
+        for _ in 0..<120 {
+            if engine != nil, adapters != nil { return true }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        return false
     }
 
     static func replay(types: [String]) {

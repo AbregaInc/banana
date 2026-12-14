@@ -302,6 +302,42 @@ test("the feed answers only an eligible account's own Mail link, and refuses wha
   assert.equal(t.gmail.calls.length, 0);
 });
 
+test("a device asks for the head before it walks the feed, and the walk is unchanged by it", async () => {
+  const t = await mailbox({ count: 9 });
+  const ask = (body) => t.s.call("POST", "/v1/mail/feed", { session: t.phone.session, body: { email: EMAIL, ...body } });
+  for (const body of [{ head: false }, { head: "yes" }, { head: true, after: "3" }])
+    assert.equal((await ask(body)).status, 400, JSON.stringify(body));
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const head = (await ask({ head: true, limit: 4 })).json;
+  assert.equal(head.head, true);
+  assert.equal(head.entries.length, 4);
+  assert.ok(head.entries.every((e) => e.labels.includes("INBOX")));
+  const walked = await t.all(t.phone);
+  assert.equal(walked.entries.length, 9);
+  assert.equal((await ask({ head: true })).json.entries.length, walked.entries.filter((e) => e.labels.includes("INBOX")).length);
+});
+
+test("the head is the current Inbox newest first, read through its own index, and leaves the feed cursor alone", () => {
+  const port = sqlitePort(new DatabaseSync(":memory:"));
+  box.ensure(port, { sub: "sub", email: EMAIL, account: "acc", epoch: "e", now: 1 });
+  box.begin(port, { historyId: 100, labels: ["INBOX", "UNREAD"], now: 1 });
+  const day = 86_400_000;
+  box.applyRead(port, { id: "old", threadId: "t1", labelIds: ["INBOX"], historyId: "110", internalDate: String(1 * day) }, { now: 2 });
+  box.applyRead(port, { id: "archived", threadId: "t2", labelIds: ["Label_1"], historyId: "111", internalDate: String(5 * day) }, { now: 2 });
+  box.applyRead(port, { id: "new", threadId: "t3", labelIds: ["INBOX", "UNREAD"], historyId: "112", internalDate: String(9 * day) }, { now: 2 });
+  box.applyRead(port, { id: "gone", threadId: "t4", labelIds: ["INBOX"], historyId: "113", internalDate: String(7 * day) }, { now: 2 });
+  box.applyGone(port, "gone", { now: 3 });
+  const answer = box.head(port, { limit: 10 });
+  assert.deepEqual(answer.entries.map((e) => e.id), ["new", "old"]);
+  assert.deepEqual([answer.head, answer.more, answer.cursor, answer.epoch], [true, false, "0", "e"]);
+  assert.deepEqual(box.head(port, { limit: 1 }).entries.map((e) => e.id), ["new"]);
+  assert.equal(box.feed(port, { after: null, limit: 10 }).entries.length, 4);
+  const plan = port.exec(`EXPLAIN QUERY PLAN ${box.INBOX_HEAD}`, 10).map((r) => r.detail).join("\n");
+  assert.match(plan, /msg_inbox/);
+  assert.doesNotMatch(plan, /TEMP B-TREE/);
+});
+
 test("listings add and never remove; a read older than what is stored changes nothing", () => {
   const port = sqlitePort(new DatabaseSync(":memory:"));
   box.ensure(port, { sub: "sub", email: EMAIL, account: "acc", epoch: "e", now: 1 });

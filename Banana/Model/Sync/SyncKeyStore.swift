@@ -186,6 +186,25 @@ final class SyncKeyStore: @unchecked Sendable {
         }
     }
 
+    func adoptPreferredKeyBase64(_ raw: String) -> Bool? {
+        guard let data = Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
+              data.count == 32 else { return nil }
+        let key = SymmetricKey(data: data)
+        let kid = Self.keyID(for: key)
+        return lock.withLock {
+            if keys[kid] == nil {
+                _ = insert?(kid, data)
+                keys[kid] = key
+            }
+            guard preferredKeyID != kid else { return false }
+            preferredKeyID = kid
+            if let preferredKeyStorageKey {
+                preferredDefaults?.set(kid, forKey: preferredKeyStorageKey)
+            }
+            return true
+        }
+    }
+
     static func keyID(for key: SymmetricKey) -> String {
         let digest = key.withUnsafeBytes { SHA256.hash(data: $0) }
         return digest.prefix(8).map { String(format: "%02x", $0) }.joined()

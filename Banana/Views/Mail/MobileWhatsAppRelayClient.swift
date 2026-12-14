@@ -38,8 +38,13 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private(set) var lastError: String?
     private var latestStateMS: Int64 = 0
 
+    private var reachabilityJournal = ReachabilityJournal()
+
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
         if macReachable != reachable { macReachable = reachable }
+        if let line = reachabilityJournal.note(reachable: reachable, reason: error?.localizedDescription, peer: "Mac") {
+            PlaybackDiagnostics.shared.log("💬 relay", line)
+        }
         lastError = error?.localizedDescription
     }
 
@@ -159,6 +164,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         wantsStarted = true
         guard isAccessAllowed, !started else { return }
         started = true
+        PlaybackDiagnostics.shared.log("💬 relay", "starting, paired \(isPairedToMac)")
 
         NotificationCenter.default.publisher(for: AppSettings.whatsAppCloudSyncDidChange)
             .receive(on: RunLoop.main)
@@ -168,6 +174,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             .store(in: &cancellables)
 
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        DesktopAssistantLink.shared.start()
         NotificationCenter.default.publisher(for: DesktopAssistantLink.didChangeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
@@ -214,6 +221,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 }
             } catch {
                 self.lastError = error.localizedDescription
+                PlaybackDiagnostics.shared.log("💬 relay", "key from Mac failed: \(error.localizedDescription)")
             }
             #endif
             return false
