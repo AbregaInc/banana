@@ -854,10 +854,10 @@ struct MailWhatsAppConversationScreen: View {
             #endif
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
-            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
             #elseif os(macOS)
-            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onMarkRead: { session.noteConversationRead(id) })
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
                 .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }

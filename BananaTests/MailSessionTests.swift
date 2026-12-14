@@ -1014,6 +1014,8 @@ final class MailSessionTests: XCTestCase {
         }, markRead: { targets.append($0) })
         pane.follow(h.model)
         pane.setActive(true)
+        XCTAssertNil(timers.first { $0.0 == MailListModel.readDelay }, "A row the cursor only landed on is not read")
+        _ = h.model.handle(.place(row.id))
         let dwell = try XCTUnwrap(timers.first { $0.0 == MailListModel.readDelay })
         dwell.1()
         XCTAssertEqual(targets, [.asShown([row])])
@@ -1025,8 +1027,11 @@ final class MailSessionTests: XCTestCase {
         let h = Harness()
         XCTAssertTrue(h.model.rows[0].isUnread)
         h.session.setPaneVisible(true)
-        XCTAssertTrue(h.model.rows[0].isUnread, "shown, not yet read")
+        h.fire(after: MailListModel.readDelay)
+        XCTAssertTrue(h.model.rows[0].isUnread, "shown on arrival, not chosen, so not read")
 
+        h.session.select(h.model.rows[0].id)
+        XCTAssertTrue(h.model.rows[0].isUnread, "chosen, not yet read")
         h.fire(after: MailListModel.readDelay)
 
         XCTAssertFalse(h.model.rows[0].isUnread)
@@ -1192,6 +1197,75 @@ final class MailSessionTests: XCTestCase {
         XCTAssertTrue(h.model.rows.contains { $0.id == second })
         h.session.send(.move(.older))
         XCTAssertFalse(h.model.rows.contains { $0.id == second })
+    }
+
+    func testUnreadFilterReadsOnlyTheConversationChosenInThePane() throws {
+        let h = Harness()
+        h.session.switchTo(MailScope(place: .mailbox(.inbox), filters: [.unread]))
+        h.session.setPaneVisible(true)
+        let ids = h.model.rows.prefix(3).map(\.id)
+        XCTAssertEqual(ids.count, 3)
+        XCTAssertTrue(h.model.rows.prefix(3).allSatisfy(\.isUnread))
+        var read: [MailTarget] = []
+        h.source.onApply = { change, target in if change == .read(true) { read.append(target) } }
+        func waitingToRead() -> Bool { h.timers.contains { $0.delay == MailListModel.readDelay && !$0.cancelled } }
+        func isUnread(_ id: MailConversationID) -> Bool? { h.model.rows.first { $0.id == id }?.isUnread }
+
+        XCTAssertEqual(h.session.pane.reader?.id, ids[0])
+        XCTAssertFalse(h.model.cursorWasChosen)
+        XCTAssertFalse(waitingToRead(), "The row shown on arrival was not chosen")
+
+        h.session.select(ids[0])
+        XCTAssertTrue(h.model.cursorWasChosen)
+        XCTAssertTrue(waitingToRead())
+        h.fire(after: MailListModel.readDelay)
+        h.session.send(.idle)
+        XCTAssertEqual(read.count, 1)
+        XCTAssertEqual(h.model.cursor, ids[0])
+        XCTAssertTrue(h.model.isDimmed(ids[0]), "What is being read stays in the list")
+        XCTAssertEqual(h.session.pane.reader?.id, ids[0])
+        XCTAssertFalse(waitingToRead())
+        XCTAssertEqual(isUnread(ids[1]), true)
+        XCTAssertEqual(isUnread(ids[2]), true)
+
+        h.session.select(ids[1])
+        XCTAssertFalse(h.model.rows.contains { $0.id == ids[0] }, "Leaving the row reapplies the filter")
+        XCTAssertTrue(waitingToRead())
+        h.fire(after: MailListModel.readDelay)
+        XCTAssertEqual(read.count, 2)
+        XCTAssertEqual(isUnread(ids[2]), true)
+    }
+
+    func testARowReadElsewhereMovesTheCursorWithoutReadingWhereItLands() throws {
+        let h = Harness()
+        h.session.switchTo(MailScope(place: .mailbox(.inbox), filters: [.unread]))
+        h.session.setPaneVisible(true)
+        let ids = h.model.rows.prefix(3).map(\.id)
+        var read: [MailTarget] = []
+        func waitingToRead() -> Bool { h.timers.contains { $0.delay == MailListModel.readDelay && !$0.cancelled } }
+
+        h.session.select(ids[1])
+        XCTAssertTrue(waitingToRead())
+        h.source.onApply = { change, target in if change == .read(true) { read.append(target) } }
+        _ = h.source.apply(.read(true), to: .conversations([ids[1]]))
+        read.removeAll()
+        h.session.send(.idle)
+
+        XCTAssertFalse(h.model.rows.contains { $0.id == ids[1] })
+        XCTAssertEqual(h.model.cursor, ids[2])
+        XCTAssertEqual(h.session.pane.reader?.id, ids[2])
+        XCTAssertFalse(h.model.cursorWasChosen)
+        XCTAssertFalse(waitingToRead(), "Landing on a row because another left does not read it")
+        h.fire(after: MailListModel.readDelay)
+        XCTAssertTrue(read.isEmpty)
+        XCTAssertEqual(h.model.rows.first { $0.id == ids[2] }?.isUnread, true)
+        XCTAssertEqual(h.model.rows.first { $0.id == ids[0] }?.isUnread, true)
+
+        h.session.select(ids[2])
+        XCTAssertTrue(h.model.cursorWasChosen)
+        XCTAssertTrue(waitingToRead(), "Choosing the row it landed on reads it")
+        h.fire(after: MailListModel.readDelay)
+        XCTAssertEqual(read.count, 1)
     }
 
     func testProgrammaticReaderAdvancesBumpPagerEpochWhileSwipeSettlePreservesIt() throws {

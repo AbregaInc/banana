@@ -687,6 +687,10 @@ final class MailSession {
         send(.keptRead(id))
     }
 
+    func noteConversationBeingRead(_ id: MailConversationID) {
+        send(.reading(id))
+    }
+
     func send(_ input: MailListInput) {
         if whatsAppReplyTarget.value != nil {
             switch input {
