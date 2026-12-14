@@ -14,16 +14,14 @@ struct MailReadingPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !bottomBarShell {
-                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                let whatsAppAvailable = featureAccess.whatsAppAvailable
-                #else
-                let whatsAppAvailable = false
-                #endif
-                MailPaneHeader(session: session, commands: session.commands,
-                               arrangement: arrangement, whatsAppAvailable: whatsAppAvailable)
-                if !wideShell { MailDivider(axis: .horizontal) }
-            }
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            let whatsAppAvailable = featureAccess.whatsAppAvailable
+            #else
+            let whatsAppAvailable = false
+            #endif
+            MailPaneHeader(session: session, commands: session.commands,
+                           arrangement: arrangement, whatsAppAvailable: whatsAppAvailable)
+            if !wideShell && !bottomBarShell { MailDivider(axis: .horizontal) }
             if let composer = navigation.composer {
                 MailReadingPaneWithComposer(session: session, pane: pane, navigation: navigation, composer: composer)
             } else {
