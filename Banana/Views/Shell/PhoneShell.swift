@@ -178,6 +178,7 @@ struct ShellBottomBar: View {
     @EnvironmentObject private var music: MusicController
     #endif
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalBarShell) private var verticalBar
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -196,7 +197,7 @@ struct ShellBottomBar: View {
         let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
         let remaining = pages.filter { !shortcuts.contains($0) }
         let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
-        let switcherShown = !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
+        let switcherShown = !verticalBar && !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
         VStack(spacing: DS.Space.s) {
             #if BANANA_MODULE_PODCASTS
             if placement == .capsule {
@@ -752,24 +753,58 @@ extension View {
     }
 }
 
+extension ToolbarContent {
+    @ToolbarContentBuilder func horizontalBarOnly() -> some ToolbarContent {
+        if #available(iOS 27.1, *) {
+            axisBehavior(.horizontalOnly)
+        } else {
+            self
+        }
+    }
+}
+
+struct VerticalBarShellReader: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.modifier(VerticalBarEdgeReader())
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalBarEdgeReader: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    func body(content: Content) -> some View {
+        content.environment(\.verticalBarShell, edge != nil)
+    }
+}
+
 private struct ShellPageModifier: ViewModifier {
     let bottomBar: Bool
+    @Environment(\.verticalBarShell) private var verticalBar
     func body(content: Content) -> some View {
         content
             .environment(\.bottomBarShell, bottomBar)
             .environment(\.wideShell, !bottomBar)
             .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
-            .toolbarVisibility(.hidden, for: .tabBar)
-            .background(TabBarHider())
+            .toolbarVisibility(bottomBar && verticalBar ? .automatic : .hidden, for: .tabBar)
+            .background(TabBarHider(shows: bottomBar && verticalBar))
     }
 }
 
 private struct TabBarHider: UIViewControllerRepresentable {
+    let shows: Bool
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.hide() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.shows = shows
+        controller.hide()
+    }
 
     final class Controller: UIViewController {
+        var shows = false
         override func loadView() {
             view = UIView(frame: .zero)
             view.isUserInteractionEnabled = false
@@ -792,7 +827,7 @@ private struct TabBarHider: UIViewControllerRepresentable {
         }
         func hide() {
             guard let tabs = tabBarController else { return }
-            if !tabs.isTabBarHidden { tabs.setTabBarHidden(true, animated: false) }
+            if tabs.isTabBarHidden == shows { tabs.setTabBarHidden(!shows, animated: false) }
             if !tabs.sidebar.isHidden { tabs.sidebar.isHidden = true }
         }
     }

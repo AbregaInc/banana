@@ -16,11 +16,12 @@ private struct PageNavigationTitle: ViewModifier {
     let presented: Bool
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(presented ? title : "")
-            .toolbarVisibility(bottomBarShell || wideShell ? .hidden : .automatic, for: .tabBar)
+            .toolbarVisibility((bottomBarShell && !verticalBarShell) || wideShell ? .hidden : .automatic, for: .tabBar)
     }
 }
 #endif
@@ -302,6 +303,7 @@ extension EnvironmentValues {
     @Entry var addOpensList = false
     @Entry var bottomBarShell = false
     @Entry var wideShell = false
+    @Entry var verticalBarShell = false
     @Entry var shellFieldInDetail = false
 }
 
@@ -512,6 +514,7 @@ struct MoreMenu<Items: View>: View {
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
         Menu {
@@ -524,7 +527,7 @@ struct MoreMenu<Items: View>: View {
                 }
                 .accessibilityIdentifier("page.more.routines")
             }
-            if !bottomBarShell && !wideShell {
+            if verticalBarShell || (!bottomBarShell && !wideShell) {
                 Button { PageChrome.shared.showSettings = true } label: {
                     Label("Settings", systemImage: "gearshape")
                 }

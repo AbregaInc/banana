@@ -628,6 +628,7 @@ struct RootView: View {
                     .transition(.move(edge: .leading))
             }
             browseTabs
+                .modifier(VerticalBarShellReader())
         }
         .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell))
         .onGeometryChange(for: ShellLayout.self) { ShellLayout.of(width: Double($0.size.width)) } action: { layout in
