@@ -1158,11 +1158,16 @@ struct MobileWhatsAppReader: View {
                                         let reference = EntityReference.whatsAppParticipant(sender, name: name)
                                             ?? EntityReference(endpoint: .whatsApp(sender), name: name, context: "WhatsApp", allowsMatching: false)
                                         EntityNameButton(reference: reference) {
-                                            Text(name)
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                                .padding(.horizontal, 4)
-                                                .padding(.vertical, 2)
+                                            HStack(spacing: DS.Space.xs) {
+                                                WhatsAppProfilePhoto(jid: sender, thumbnailSize: DS.Mail.faceInline) { Color.clear.frame(width: 0, height: 1) }
+                                                    .clipShape(Circle())
+                                                    .accessibilityHidden(true)
+                                                Text(name)
+                                            }
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                            .padding(.horizontal, 4)
+                                            .padding(.vertical, 2)
                                         }
                                         .accessibilityIdentifier("whatsapp.sender." + message.id)
                                     }
@@ -1325,6 +1330,7 @@ struct MobileWhatsAppReader: View {
             .padding(.horizontal, DS.Space.l)
             .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
+        .modifier(MobileWhatsAppPhotos())
         .quickLookPreview($preview)
         .task(id: refreshRequest) {
             guard inFront, phase == .active else { return }

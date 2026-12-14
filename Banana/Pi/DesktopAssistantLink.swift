@@ -1229,6 +1229,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
             let media = try await MacWhatsAppRelayHost.shared.liveMedia(query)
             return String(decoding: try JSONEncoder().encode(media), as: UTF8.self)
+        case WhatsAppPortrait.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let payload = request.payload,
+                  let query = try? JSONDecoder().decode(WhatsAppPortrait.Request.self, from: Data(payload.utf8)) else {
+                throw DesktopPeerLink.Failure.invalidMessage
+            }
+            let portrait = try await MacWhatsAppRelayHost.shared.livePortrait(query)
+            return String(decoding: try JSONEncoder().encode(portrait), as: UTF8.self)
         case "whatsapp.hub.action.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
@@ -1707,6 +1715,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func fetchWhatsAppMedia(_ query: MessagingRelayMediaRequest) async throws -> MessagingRelayMediaPayload {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         return try await callJSON("whatsapp.hub.media.v1", body: query, as: MessagingRelayMediaPayload.self, timeout: .seconds(25))
+    }
+
+    func fetchWhatsAppPortrait(_ query: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        do {
+            return try await callJSON(WhatsAppPortrait.operation, body: query, as: WhatsAppPortrait.Reply.self, timeout: .seconds(20))
+        } catch {
+            if WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) {
+                throw WhatsAppPortrait.Failure.declined
+            }
+            throw error
+        }
     }
 
     func performWhatsAppAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {

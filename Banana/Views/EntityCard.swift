@@ -1,23 +1,35 @@
-#if os(macOS) && BANANA_UNRELEASED
+#if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
 import SwiftUI
-import ContactsUI
-import Contacts
 
-@MainActor protocol MacWhatsAppChatDirectory: AnyObject {
+@MainActor protocol WhatsAppPhotoDirectory: AnyObject {
     var portraitSessionID: String? { get }
     func profilePhoto(for jid: String, full: Bool) async -> CGImage?
     func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage?
+    func cachedProfilePhoto(for jid: String, full: Bool) -> CGImage?
+}
+
+extension WhatsAppPhotoDirectory {
+    var portraitSessionID: String? { nil }
+    func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage? { nil }
+    func cachedProfilePhoto(for jid: String, full: Bool) -> CGImage? { nil }
+}
+
+#if os(macOS)
+@MainActor protocol MacWhatsAppChatDirectory: WhatsAppPhotoDirectory {
     func openDirectChat(for jid: String) -> (() -> Void)?
 }
 
-extension MacWhatsAppChatDirectory {
-    var portraitSessionID: String? { nil }
-    func savedProfilePhoto(for jid: String, full: Bool) async -> CGImage? { nil }
+extension EnvironmentValues {
+    @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
 }
+#else
+extension EnvironmentValues {
+    @Entry var whatsAppDirectory: (any WhatsAppPhotoDirectory)?
+}
+#endif
 
 extension EnvironmentValues {
     @Entry var whatsAppPhotoSession: String?
-    @Entry var whatsAppDirectory: (any MacWhatsAppChatDirectory)?
 }
 
 struct WhatsAppProfilePhoto<Placeholder: View>: View {
@@ -34,9 +46,11 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
 
     var body: some View {
         let request = Request(session: session, jid: jid, full: full, savedOnly: savedOnly)
+        let ready = loaded.flatMap { $0.0 == request ? $0.1 : nil }
+            ?? (session == nil ? nil : directory?.cachedProfilePhoto(for: jid, full: full))
         ZStack {
-            if let loaded, loaded.0 == request {
-                Image(decorative: loaded.1, scale: 1).renderingMode(.original).resizable().aspectRatio(contentMode: full ? .fit : .fill)
+            if let ready {
+                Image(decorative: ready, scale: 1).renderingMode(.original).resizable().aspectRatio(contentMode: full ? .fit : .fill)
                     .frame(width: thumbnailSize, height: thumbnailSize).clipped()
             } else if full && session != nil && attempted != request { ProgressView() }
             else { placeholder() }
@@ -53,6 +67,12 @@ struct WhatsAppProfilePhoto<Placeholder: View>: View {
         }
     }
 }
+#endif
+
+#if os(macOS) && BANANA_UNRELEASED
+import SwiftUI
+import ContactsUI
+import Contacts
 
 struct EntityNameButton<Title: View>: View {
     let reference: EntityReference
@@ -307,6 +327,24 @@ struct MobileEntityCard: View {
     @State private var saved: CNContact?
     @State private var revision = 0
     @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
+    @State private var showsPhoto = false
+
+    private static let portrait: CGFloat = 48
+
+    private var usesSavedPhoto: Bool {
+        if case .whatsApp = reference.endpoint { return false }
+        return true
+    }
+
+    @ViewBuilder private func savedPicture(_ kind: ContactEntity.Kind) -> some View {
+        if let bytes = entity?.thumbnail, let image = UIImage(data: bytes) {
+            Image(uiImage: image).resizable().scaledToFill()
+        } else {
+            Image(systemName: kind == .organization ? "building.2.fill" : kind == .group ? "person.2.fill" : "person.fill")
+                .foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color.accentColor.opacity(DS.Tint.fill))
+        }
+    }
 
     var body: some View {
         let profile = EntityProfile(reference: reference, contact: entity)
@@ -314,8 +352,16 @@ struct MobileEntityCard: View {
             List {
                 Section {
                     HStack {
-                        if let bytes = entity?.thumbnail, let image = UIImage(data: bytes) {
-                            Image(uiImage: image).resizable().scaledToFill().frame(width: 48, height: 48).clipShape(Circle())
+                        if let jid = profile.portraitJID {
+                            Button { showsPhoto = true } label: {
+                                WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto, thumbnailSize: Self.portrait) { savedPicture(profile.kind) }
+                                    .frame(width: Self.portrait, height: Self.portrait).clipShape(Circle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Open profile photo")
+                            .accessibilityIdentifier("contact.card.portrait")
+                        } else if let bytes = entity?.thumbnail, let image = UIImage(data: bytes) {
+                            Image(uiImage: image).resizable().scaledToFill().frame(width: Self.portrait, height: Self.portrait).clipShape(Circle())
                         }
                         VStack(alignment: .leading) {
                             Text(profile.name).font(.title2.bold())
@@ -356,7 +402,18 @@ struct MobileEntityCard: View {
             }
             .navigationTitle("Contact").navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
+            .navigationDestination(isPresented: $showsPhoto) {
+                if let jid = profile.portraitJID {
+                    WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {
+                        WhatsAppProfilePhoto(jid: jid, savedOnly: usesSavedPhoto) { savedPicture(profile.kind) }
+                    }
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .navigationTitle(profile.name).navigationBarTitleDisplayMode(.inline)
+                }
+            }
         }
+        .modifier(MobileWhatsAppPhotos())
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in refresh() }

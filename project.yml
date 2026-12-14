@@ -861,6 +861,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
       - path: Banana/Model/WhatsAppPeerArchive.swift
+      - path: Banana/Model/WhatsAppPortraits.swift
       - path: Banana/Model/Sync/Adapters/DesktopPeerSync.swift
       - path: Banana/Model/NotificationRoute.swift
       - path: Banana/Model/PlanOpenRequests.swift

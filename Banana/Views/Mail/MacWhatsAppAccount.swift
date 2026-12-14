@@ -45,11 +45,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
         let requestKey = key + (savedOnly ? ":local" : "")
         if let pending = portraitRequests[requestKey] { return await pending.value }
-        let folder = root.appending(path: account).appending(path: "portraits")
-        let files = identities.map { identity in
-            let hash = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-            return folder.appending(path: hash + (full ? ".full" : ".thumb"))
-        }
+        let files = portraitFiles(identities, account: account, full: full)
         let request = Task<CGImage?, Never> {
             let saved = await Task.detached(priority: .userInitiated) { () -> (image: CGImage, needsRefresh: Bool)? in
                 for file in files {
@@ -87,6 +83,31 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return image
     }
 
+    private func portraitFiles(_ identities: [String], account: String, full: Bool) -> [URL] {
+        let folder = root.appending(path: account).appending(path: "portraits")
+        return identities.map { folder.appending(path: WhatsAppPortrait.fileName(identity: $0, full: full)) }
+    }
+
+    struct SavedPortrait: Sendable {
+        let identity: String
+        let bytes: Data
+        let modified: Date
+    }
+
+    func savedPortrait(for jid: String, full: Bool) async -> SavedPortrait? {
+        guard isAccessAllowed, let account = accountID, connection != .revoked else { return nil }
+        let identities = names.portraitIdentities(for: jid)
+        let files = portraitFiles(identities, account: account, full: full)
+        return await Task.detached(priority: .utility) {
+            for (identity, file) in zip(identities, files) {
+                guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      let bytes = try? Data(contentsOf: file), !bytes.isEmpty else { continue }
+                return SavedPortrait(identity: identity, bytes: bytes, modified: modified)
+            }
+            return nil
+        }.value
+    }
+
     private func fetchPortrait(_ jid: String, full: Bool, account: String, file: URL) async -> CGImage? {
         guard let data = try? await read(.profilePreview(jid,full: full), account: account),
               let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
@@ -103,11 +124,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     nonisolated private static func decodePortrait(_ data: Data, full: Bool) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
-        ] as CFDictionary)
+        WhatsAppPortrait.decode(data, full: full)
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {
