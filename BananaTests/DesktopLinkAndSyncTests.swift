@@ -534,6 +534,13 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
     }
 
+    func testAnAbandonedRequestSaysNothingAboutWhetherTheMacCanBeReached() {
+        XCTAssertTrue(ReachabilityJournal.saysNothing(CancellationError()))
+        XCTAssertTrue(ReachabilityJournal.saysNothing(URLError(.cancelled)))
+        XCTAssertFalse(ReachabilityJournal.saysNothing(URLError(.timedOut)))
+        XCTAssertFalse(ReachabilityJournal.saysNothing(nil))
+    }
+
     func testReachabilityJournalSpeaksOnTheFirstFailureAndOnEveryChange() {
         var journal = ReachabilityJournal()
 
