@@ -172,6 +172,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             .store(in: &cancellables)
 
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        DesktopAssistantLink.shared.start()
         NotificationCenter.default.publisher(for: DesktopAssistantLink.didChangeNotification)
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
