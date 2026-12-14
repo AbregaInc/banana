@@ -785,6 +785,16 @@ struct SideBarEdgeClip: ViewModifier {
     }
 }
 
+extension View {
+    @ViewBuilder func sideBarOverflowMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
+        if #available(iOS 27.0, *) {
+            toolbarOverflowMenu(content: items)
+        } else {
+            self
+        }
+    }
+}
+
 struct VerticalBarShellReader: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 27.1, *) {
