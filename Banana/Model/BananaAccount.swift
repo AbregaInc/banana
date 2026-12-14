@@ -896,7 +896,7 @@ final class BananaAccount: ObservableObject {
         return (try? JSONDecoder().decode(Answer.self, from: data))?.key
     }
 
-    private func send(_ call: BananaService.Call) async -> (Data, Int)? {
+    private func send(_ call: BananaService.Call, attempt: Int = 0) async -> (Data, Int)? {
         guard let host = BananaService.host else { return nil }
         let requestSession = session
         let request = BananaService.request(call, host: host, session: requestSession)
@@ -917,6 +917,10 @@ final class BananaAccount: ObservableObject {
             }
             return (data, status)
         } catch {
+            if BananaService.repeats(call, after: error, attempt: attempt) {
+                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") lost its connection, asking again")
+                return await send(call, attempt: attempt + 1)
+            }
             transportFailed = true
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
             PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") failed: \(error.localizedDescription)")
