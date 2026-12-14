@@ -14,7 +14,7 @@ final class SideBarShellUITest: XCTestCase {
                                 "--no-hardware-keyboard"] + extra
         app.withoutSpaceSync()
         app.launch()
-        XCTAssertTrue(app.textFields["shell.field"].waitForExistence(timeout: 30), app.debugDescription)
+        XCTAssertTrue(waitUntil(timeout: 30) { app.textFields["shell.field"].exists || app.buttons["shell.reply"].exists }, app.debugDescription)
         try XCTSkipIf(app.buttons["shell.switcher"].exists, "this display has no system side bar")
         return app
     }
@@ -72,6 +72,23 @@ final class SideBarShellUITest: XCTestCase {
         lanes.buttons.element(boundBy: 1).tap()
         keep("messages-second-lane")
         XCTAssertFalse(app.keyboards.firstMatch.exists, "changing lane must not bring up the keyboard")
+    }
+
+    func testAnOpenEmailsOptionsOpenWithOneTap() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryXXXL"] {
+            let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3",
+                                  "-UIPreferredContentSizeCategoryName", size])
+            XCTAssertTrue(app.buttons[MailID.back].waitForExistence(timeout: 15), app.debugDescription)
+            keep("reader-\(size)")
+            let options = app.buttons.matching(NSPredicate(format: "label == 'More' OR identifier == 'mail.reader.more'")).firstMatch
+            XCTAssertTrue(options.waitForExistence(timeout: 5), "an open email offers its options in the side bar\n" + app.debugDescription)
+            options.tap()
+            sleep(2)
+            keep("reader-options-\(size)")
+            XCTAssertTrue(app.buttons["Mark unread"].exists || app.buttons[MailID.unread].exists,
+                          "one tap on the options button must show the options themselves\n" + app.debugDescription)
+            app.terminate()
+        }
     }
 
     func testPlanOptionsOpenFromTheSideBar() throws {
