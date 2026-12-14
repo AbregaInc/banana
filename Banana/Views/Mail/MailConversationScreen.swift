@@ -443,14 +443,8 @@ private struct MailConversationHeader: View {
                     .accessibilityIdentifier("mail.reader.reply")
             }
             .verticalBarPreferred()
-            ToolbarItem(placement: .topBarTrailing) {
-                Menu { shellMenuItems(state) } label: { Image(systemName: "ellipsis") }
-                    .menuOrder(.fixed)
-                    .accessibilityLabel("More")
-                    .accessibilityIdentifier("mail.reader.more")
-            }
-            .verticalBarPreferred()
         }
+        .sideBarOverflowMenu { shellMenuItems(state) }
     }
     #endif
 
