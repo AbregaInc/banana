@@ -69,6 +69,16 @@ function checkExpectation(expect = {}, turnResult) {
       }
     }
   }
+  if (expect.forbidToolArgRegex && typeof expect.forbidToolArgRegex === 'object') {
+    for (const [toolKey, pattern] of Object.entries(expect.forbidToolArgRegex)) {
+      const allowedNames = new Set(toolKey.split('|').map((s) => s.trim()).filter(Boolean));
+      const matchingCalls = calls.filter((c) => allowedNames.has(c.name));
+      const re = new RegExp(pattern, 'i');
+      if (matchingCalls.some((c) => re.test(JSON.stringify(c.arguments ?? {})))) {
+        failures.push(`Forbidden ${toolKey} arguments matched /${pattern}/i`);
+      }
+    }
+  }
   if (Array.isArray(expect.mustContainAll)) {
     for (const token of expect.mustContainAll) {
       if (!lowerReply.includes(String(token).toLowerCase())) {

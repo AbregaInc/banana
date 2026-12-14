@@ -508,6 +508,46 @@ enum AssistantMailQuery {
         return "Showing \(returnedCount) results. Call \(tool) again with cursor \"\(nextCursor)\" to read more."
     }
 
+    static func disjunctiveClauses(for query: String) -> [[String]] {
+        let rawClauses = query.components(separatedBy: " OR ")
+        let clauses: [[String]] = rawClauses.compactMap { raw in
+            let words = raw
+                .components(separatedBy: CharacterSet.alphanumerics.inverted)
+                .filter { !$0.isEmpty }
+            return words.isEmpty ? nil : words
+        }
+        return clauses
+    }
+
+    static func ftsMatch(for query: String) -> String? {
+        let clauses = disjunctiveClauses(for: query)
+        guard !clauses.isEmpty else { return nil }
+        let rendered = clauses.map { words -> String in
+            let joined = words.map { "\"" + $0 + "\"*" }.joined(separator: " AND ")
+            return clauses.count > 1 && words.count > 1 ? "(" + joined + ")" : joined
+        }
+        return rendered.joined(separator: " OR ")
+    }
+
+    static func gmailQueryExpression(for query: String, sanitizeWord: (String) -> String?) -> String? {
+        let rawClauses = query.components(separatedBy: " OR ")
+        let clauses: [[String]] = rawClauses.compactMap { raw in
+            let words = raw
+                .split(whereSeparator: \.isWhitespace)
+                .compactMap { sanitizeWord(String($0)) }
+            return words.isEmpty ? nil : words
+        }
+        guard !clauses.isEmpty else { return nil }
+        if clauses.count == 1 {
+            return clauses[0].joined(separator: " ")
+        }
+        let rendered = clauses.map { words -> String in
+            let joined = words.joined(separator: " ")
+            return words.count > 1 ? "(" + joined + ")" : joined
+        }
+        return rendered.joined(separator: " OR ")
+    }
+
     private static func cleanString(_ raw: Any?) -> String? {
         guard let raw, !(raw is NSNull) else { return nil }
         guard let text = raw as? String else { return nil }

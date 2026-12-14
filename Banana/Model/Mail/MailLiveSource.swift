@@ -539,15 +539,25 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         accounts: Set<String>
     ) async throws -> (rows: [IndexRow], hasMore: Bool, nextCursor: String?) {
         guard !accounts.isEmpty else { return ([], false, nil) }
-        var liveFilter = LiveFilter(scope: "mail")
-        if let q = request.query { liveFilter.terms.append(.init(field: "text", op: "contains", value: q)) }
-        if let s = request.sender { liveFilter.terms.append(.init(field: "person", op: "contains", value: s)) }
-        if let p = request.period { liveFilter.terms.append(.init(field: "date", op: "in", value: p)) }
-        let searchQuery = MailLocalSearchQuery(text: liveFilter.searchExpression, account: nil, limit: request.limit, allowedAccounts: accounts)
-        if request.query != nil || request.sender != nil {
-            guard searchQuery.match != nil else { return ([], false, nil) }
+        var ftsParts: [String] = []
+        if let q = request.query {
+            guard let bodyMatch = AssistantMailQuery.ftsMatch(for: q) else { return ([], false, nil) }
+            ftsParts.append(bodyMatch.contains(" OR ") ? "(" + bodyMatch + ")" : bodyMatch)
         }
-        let dateInterval = request.period != nil ? liveFilter.interval(now: clock.now, calendar: .current) : nil
+        if let s = request.sender {
+            let senderFilter = LiveFilter(scope: "mail", terms: [.init(field: "person", op: "contains", value: s)])
+            let senderQuery = MailLocalSearchQuery(text: senderFilter.searchExpression, account: nil, limit: request.limit, allowedAccounts: accounts)
+            guard let senderMatch = senderQuery.senderMatch else { return ([], false, nil) }
+            ftsParts.append(senderMatch)
+        }
+        let combinedFTSMatch = ftsParts.isEmpty ? nil : ftsParts.joined(separator: " AND ")
+        let dateInterval: DateInterval?
+        if let p = request.period {
+            let periodFilter = LiveFilter(scope: "mail", terms: [.init(field: "date", op: "in", value: p)])
+            dateInterval = periodFilter.interval(now: clock.now, calendar: .current)
+        } else {
+            dateInterval = nil
+        }
         let targetViewKey = try MailIndexReader.viewKey(Self.viewKey(for: request.mailbox ?? .all))
         return try await stores.index.read { db in
             guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [targetViewKey]) else {
@@ -556,7 +566,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             var predicates = ["v.view_pk = ?", "v.sort_key > 0"]
             var arguments: [(any DatabaseValueConvertible)?] = [viewPK]
             MailIndexReader.constrainAccounts(accounts, predicates: &predicates, arguments: &arguments)
-            if let ftsMatch = searchQuery.match {
+            if let ftsMatch = combinedFTSMatch {
                 predicates.append("""
                     t.thread_pk IN (
                         SELECT DISTINCT m_fts.thread_pk
@@ -652,9 +662,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         hasAttachment: Bool?
     ) -> String? {
         var parts: [String] = []
-        if let query, !query.isEmpty {
-            let words = query.split(whereSeparator: \.isWhitespace).compactMap { MailGmailQuery.word(String($0)) }
-            parts.append(contentsOf: words)
+        if let query, !query.isEmpty,
+           let expr = AssistantMailQuery.gmailQueryExpression(for: query, sanitizeWord: MailGmailQuery.word) {
+            parts.append(expr.contains(" OR ") ? "(" + expr + ")" : expr)
         }
         if let sender, let phrase = MailGmailQuery.phrase(sender) {
             parts.append("from:" + phrase)
