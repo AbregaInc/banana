@@ -4,6 +4,19 @@ import Foundation
 import Network
 import Security
 
+struct DesktopHostRetry: Equatable, Sendable {
+    private(set) var failures = 0
+
+    mutating func failed() -> TimeInterval {
+        failures += 1
+        return min(5 * pow(2, Double(failures - 1)), 300)
+    }
+
+    mutating func started() {
+        failures = 0
+    }
+}
+
 enum DesktopPeerLink {
     static let port = NWEndpoint.Port(rawValue: 47979)!
     static let serviceType = "_banana-link._tcp"

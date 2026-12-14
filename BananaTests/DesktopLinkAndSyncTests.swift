@@ -500,6 +500,14 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         )
     }
 
+    func testHostRetryBacksOffToFiveMinutesAndStartsOverOnceListening() {
+        var retry = DesktopHostRetry()
+
+        XCTAssertEqual((0..<8).map { _ in retry.failed() }, [5, 10, 20, 40, 80, 160, 300, 300])
+        retry.started()
+        XCTAssertEqual(retry.failed(), 5)
+    }
+
     func testHostMemoryKeepsOnlyHostRecordsAndReportsChanges() throws {
         func record(_ id: String, _ role: DesktopPeerRecord.Role) -> DesktopPeerRecord {
             DesktopPeerRecord(deviceId: id, name: id, platform: "test", role: role, publicKey: "key-" + id, updatedAtMS: 1)

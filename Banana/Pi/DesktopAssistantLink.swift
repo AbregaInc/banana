@@ -147,6 +147,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     private var detectedTailscaleAddress: String?
     private var cloudHost: Task<Void, Never>?
     private var listener: NWListener?
+    private var hostRetry = DesktopHostRetry()
+    private var hostRetryTask: Task<Void, Never>?
     private var connections: [UUID: NWConnection] = [:]
     private var activeConnectionsByDevice: [String: Set<UUID>] = [:]
     private var activeCloudJobsByDevice: [String: Set<String>] = [:]
@@ -579,12 +581,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                     guard let self, let next, self.listener === next else { return }
                     switch state {
                     case .ready:
+                        self.hostRetry.started()
                         self.hosting = true
                         self.status = "Ready to connect"
                         self.updateHostActivity()
-                    case .failed:
+                    case .failed(let error), .waiting(let error):
                         self.stopHosting()
                         self.status = "Couldn’t start the link. Check Local Network access and try again."
+                        self.retryHosting(after: error.localizedDescription)
                     default: break
                     }
                 }
@@ -601,6 +605,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             LocalModel.shared.refreshStatus()
         } catch {
             status = "Couldn’t start the desktop link."
+            retryHosting(after: error.localizedDescription)
+        }
+    }
+
+    private func retryHosting(after reason: String) {
+        let delay = hostRetry.failed()
+        PlaybackDiagnostics.shared.log("🖥 link", "host could not listen: \(reason); next try in \(Int(delay))s")
+        hostRetryTask?.cancel()
+        hostRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.hostingEnabled, self.listener == nil else { return }
+            self.startHosting()
         }
     }
 
@@ -725,6 +741,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     private func stopHosting() {
+        hostRetryTask?.cancel()
+        hostRetryTask = nil
         listener?.cancel()
         listener = nil
         for connection in connections.values { connection.cancel() }
