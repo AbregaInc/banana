@@ -312,6 +312,7 @@ private struct ShellFieldRow: View {
     let section: AppSection
     @ObservedObject var search: ShellSearch
     let showsChip: Bool
+    @Environment(\.verticalBarShell) private var verticalBar
 
     var body: some View {
         #if BANANA_UNRELEASED
@@ -361,18 +362,20 @@ private struct ShellFieldRow: View {
         .disabled(!session.allowsComposing)
         .accessibilityLabel("Reply")
         .accessibilityIdentifier("shell.reply")
-        Button { session.act(.done) } label: {
-            Image(systemName: "checkmark")
-                .font(.title3.weight(.semibold))
-                .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
-                .contentShape(Circle())
+        if !verticalBar {
+            Button { session.act(.done) } label: {
+                Image(systemName: "checkmark")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .tint(DS.Palette.accent)
+            .disabled(!session.canPerform(.done))
+            .accessibilityLabel("Archive")
+            .accessibilityIdentifier("shell.archive")
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .tint(DS.Palette.accent)
-        .disabled(!session.canPerform(.done))
-        .accessibilityLabel("Archive")
-        .accessibilityIdentifier("shell.archive")
     }
     #endif
 }
