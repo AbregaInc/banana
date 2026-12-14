@@ -64,6 +64,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var hostingEnabled: Bool
         var source: LinkedDevice.Source
         var updatedAtMS: Int64
+        var whatsAppLinked: Bool? = nil
 
         var publicKeyData: Data? {
             Data(base64Encoded: publicKey)
@@ -148,6 +149,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     private var detectedTailscaleAddress: String?
     private var cloudHost: Task<Void, Never>?
     private var listener: NWListener?
+    private var advertisedWhatsAppLinked: Bool?
+    private var whatsAppCancellable: AnyCancellable?
     private var hostRetry = DesktopHostRetry()
     private var hostRetryTask: Task<Void, Never>?
     private var connections: [UUID: NWConnection] = [:]
@@ -211,8 +214,30 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 self?.reconcileForAccountChange()
             }
 
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let whatsApp = MacWhatsAppAccount.shared
+        advertisedWhatsAppLinked = Self.whatsAppLinked(account: whatsApp.accountID, connection: whatsApp.connection)
+        whatsAppCancellable = whatsApp.$accountID.combineLatest(whatsApp.$connection)
+            .map { Self.whatsAppLinked(account: $0, connection: $1) }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] linked in
+                guard let self, self.advertisedWhatsAppLinked != linked else { return }
+                self.advertisedWhatsAppLinked = linked
+                PlaybackDiagnostics.shared.log("🖥 link", "WhatsApp \(linked ? "linked" : "not linked") on this Mac")
+                self.publishOwnPeerRecordIfNeeded()
+            }
+        #endif
+
         reconcileForAccountChange()
     }
+
+    #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private static func whatsAppLinked(account: String?, connection: MacWhatsAppAccount.Connection) -> Bool {
+        DesktopPeerRecord.whatsAppLinked(available: FeatureAccessStore.shared.whatsAppAvailable, account: account,
+                                         sessionLost: connection == .revoked || connection == .failed)
+    }
+    #endif
 
     func forget() throws {
         #if os(macOS)
@@ -393,7 +418,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             hostingEnabled: hostingEnabled,
             revokedDeviceIDs: Array(macState.revokedDeviceIDs).sorted(),
             revokedPublicKeys: Array(macState.revokedPublicKeys).sorted(),
-            updatedAtMS: nowMS
+            updatedAtMS: nowMS,
+            whatsAppLinked: advertisedWhatsAppLinked
         )
         #else
         return DesktopPeerRecord(
@@ -1599,9 +1625,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     private func hosts(for feature: DesktopHostFeature) -> [DiscoveredHost] {
         let eligible = availableHosts.filter { !clientState.locallyDisconnectedHostIDs.contains($0.id) && $0.target != nil }
+        let stated = feature == .whatsApp ? eligible.filter { $0.whatsAppLinked != nil } : []
         let order = DesktopHostOrder.order(eligible.map(\.id),
                                            answered: clientState.answeringHostIDs?[feature.rawValue],
-                                           chosen: targetHost?.id)
+                                           chosen: targetHost?.id,
+                                           offering: Set(stated.filter { $0.whatsAppLinked == true }.map(\.id)),
+                                           lacking: Set(stated.filter { $0.whatsAppLinked == false }.map(\.id)))
         return order.compactMap { id in eligible.first { $0.id == id } }
     }
 
@@ -1818,7 +1847,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 tailscaleAddress: record.tailscaleAddress,
                 hostingEnabled: record.hostingEnabled ?? true,
                 source: .account,
-                updatedAtMS: record.updatedAtMS
+                updatedAtMS: record.updatedAtMS,
+                whatsAppLinked: record.whatsAppLinked
             )
         }
 

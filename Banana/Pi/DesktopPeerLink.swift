@@ -23,12 +23,14 @@ enum DesktopHostFeature: String, Codable, Sendable {
 }
 
 enum DesktopHostOrder {
-    static func order(_ hosts: [String], answered: String?, chosen: String?) -> [String] {
+    static func order(_ hosts: [String], answered: String?, chosen: String?,
+                      offering: Set<String> = [], lacking: Set<String> = []) -> [String] {
         var ordered: [String] = []
-        for id in [answered, chosen].compactMap({ $0 }) + hosts where hosts.contains(id) && !ordered.contains(id) {
+        let preferred = [answered].compactMap { $0 } + hosts.filter(offering.contains) + [chosen].compactMap { $0 } + hosts
+        for id in preferred where hosts.contains(id) && !ordered.contains(id) {
             ordered.append(id)
         }
-        return ordered
+        return ordered.filter { !lacking.contains($0) } + ordered.filter(lacking.contains)
     }
 }
 

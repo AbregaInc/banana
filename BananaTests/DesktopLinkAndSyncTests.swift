@@ -510,6 +510,30 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(DesktopHostOrder.order([], answered: "study", chosen: nil), [])
     }
 
+    func testHostOrderPutsMacsOfferingWhatsAppAheadAndMacsLackingItLast() {
+        let hosts = ["study", "kitchen", "office"]
+
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: nil, chosen: "study", offering: ["office"], lacking: ["study"]),
+                       ["office", "kitchen", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "study", chosen: nil, offering: [], lacking: ["study"]),
+                       ["kitchen", "office", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "kitchen", chosen: "study", offering: ["office"]),
+                       ["kitchen", "office", "study"])
+    }
+
+    func testPeerRecordSaysWhetherWhatsAppIsLinkedAndReadsRecordsThatDoNot() throws {
+        XCTAssertTrue(DesktopPeerRecord.whatsAppLinked(available: true, account: "one", sessionLost: false))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: true, account: "one", sessionLost: true))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: true, account: nil, sessionLost: false))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: false, account: "one", sessionLost: false))
+
+        var record = DesktopPeerRecord(deviceId: "mac", name: "mac", platform: "macos", role: .host, publicKey: "key", updatedAtMS: 1)
+        let older = try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertNil(older.whatsAppLinked)
+        record.whatsAppLinked = true
+        XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
+    }
+
     func testReachabilityJournalSpeaksOnTheFirstFailureAndOnEveryChange() {
         var journal = ReachabilityJournal()
 

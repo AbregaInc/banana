@@ -19,6 +19,11 @@ struct DesktopPeerRecord: Codable, Equatable, Sendable {
     var revokedDeviceIDs: [String]?
     var revokedPublicKeys: [String]?
     var updatedAtMS: Int64
+    var whatsAppLinked: Bool? = nil
+
+    static func whatsAppLinked(available: Bool, account: String?, sessionLost: Bool) -> Bool {
+        available && !(account ?? "").isEmpty && !sessionLost
+    }
 }
 
 struct DesktopHostMemory: Codable, Equatable, Sendable {
