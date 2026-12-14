@@ -587,6 +587,20 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(BananaService.sessionKeychainAccount(for: "   "), BananaService.legacySessionKeychainAccount)
     }
 
+    func testAReadIsAskedAgainOnceWhenItsConnectionDropsAndAWriteNever() {
+        let lost = URLError(.networkConnectionLost)
+        let read = BananaService.Call.calendarSnapshot(from: 0, to: 1)
+
+        XCTAssertTrue(BananaService.repeats(read, after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(read, after: lost, attempt: 1))
+        XCTAssertFalse(BananaService.repeats(read, after: URLError(.timedOut), attempt: 0))
+        XCTAssertFalse(BananaService.repeats(read, after: CancellationError(), attempt: 0))
+        XCTAssertTrue(BananaService.repeats(.mailFeed(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.calendarOperation(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.mailOperation(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.sync(Data()), after: lost, attempt: 0))
+    }
+
     func testResolveStoredSessionPrefersScopedSyncedFallsBackToLocalAndSurvivesTombstone() {
         let host = "beta-api.bananatheapp.com"
         XCTAssertEqual(

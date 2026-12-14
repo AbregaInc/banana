@@ -213,6 +213,20 @@ enum BananaService {
         case booking
         case claimHandle(handle: String, timeZone: String?)
         case upcomingBookings
+
+        var onlyReads: Bool {
+            switch self {
+            case .account, .linkKey, .calendarSnapshot, .calendarRead, .mailRead, .mailFeed, .mailContent,
+                 .channels, .booking, .upcomingBookings:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    static func repeats(_ call: Call, after error: Error, attempt: Int) -> Bool {
+        attempt == 0 && call.onlyReads && (error as? URLError)?.code == .networkConnectionLost
     }
 
     struct BookingState: Codable, Equatable, Sendable {
