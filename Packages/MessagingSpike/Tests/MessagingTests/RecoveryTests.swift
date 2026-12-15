@@ -239,3 +239,56 @@ import Testing
     #expect(WhatsAppDatabase.readOnlyURI(copied).contains("immutable=1"))
     #expect(WhatsAppHistoryRepair(store: snapshot).participantIDs(in: "1@g.us") == ["2@lid"])
 }
+
+@Test func aBlankRecordIsRepairedWhenASourceKnowsItAndStaysOutOfTheTimelineOtherwise() throws {
+    let store = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: store) }
+    let repair = WhatsAppHistoryRepair(store: store, desktop: store)
+    let owner = "1@s.whatsapp.net"
+    let prefs = store.appending(path: "Library/Preferences")
+    try FileManager.default.createDirectory(at: prefs, withIntermediateDirectories: true)
+    let plist = try PropertyListSerialization.data(fromPropertyList: ["OwnJabberID": owner], format: .binary, options: 0)
+    try plist.write(to: prefs.appending(path: "group.net.whatsapp.WhatsApp.shared.plist"))
+    func execute(_ name: String, _ sql: String) throws {
+        var db: OpaquePointer?
+        defer { sqlite3_close(db) }
+        try #require(sqlite3_open(store.appending(path: name).path, &db) == SQLITE_OK)
+        try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
+    }
+    try execute("ChatStorage.sqlite", """
+      CREATE TABLE ZWACHATSESSION(Z_PK INTEGER PRIMARY KEY,ZCONTACTJID TEXT);
+      CREATE TABLE ZWAMESSAGE(ZCHATSESSION INTEGER,ZSTANZAID TEXT,ZMESSAGETYPE INTEGER,ZTEXT TEXT,ZMEDIAITEM INTEGER);
+      CREATE INDEX stanza ON ZWAMESSAGE(ZSTANZAID);
+      CREATE TABLE ZWAMEDIAITEM(Z_PK INTEGER PRIMARY KEY,ZMEDIALOCALPATH TEXT,ZTITLE TEXT);
+      INSERT INTO ZWACHATSESSION VALUES (1,'1@g.us');
+      INSERT INTO ZWAMESSAGE VALUES (1,'text',0,'Recovered',NULL);
+      """)
+    let warning = Data(#"{"event":"warning","data":{"code":"unhandled_message_payload","chat_jid":"1@g.us","msg_id":"typed","payload":"invoiceMessage"}}"#.utf8)
+    #expect(repair.record(try JSONDecoder().decode(WhatsAppSyncEvent.self, from: warning)))
+    try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','text','desktop','desktopText')")
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"1@s.whatsapp.net"}}"#.utf8))
+    for kind in [nil, "", "empty", "messageContextInfo"] as [String?] {
+        func row(_ id: String) -> [String: Any] {
+            var row: [String: Any] = ["ChatJID": "1@g.us", "MsgID": id, "FromMe": false, "SenderJID": owner, "SenderName": "",
+                                      "Text": "", "DisplayText": "(message)", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+            row["PayloadKind"] = kind
+            return row
+        }
+        let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row("unknown"), row("typed"), row("text")]]])
+        var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: "1@g.us", limit: 75, anchor: nil)
+        let timeline = try #require(try reader.update(data, names: names, repair: repair) { _, _ in true })
+        #expect(timeline.messages.map(\.id) == ["text", "typed"])
+        #expect(timeline.messages.map(\.body) == ["Recovered", "Shared invoice"])
+        #expect(timeline.messages.map(\.FromMe) == [true, false])
+        #expect(try WhatsAppInbox.previews(data, names: names).isEmpty)
+    }
+    var state = WhatsAppRecovery()
+    let waiting = Data(#"{"event":"warning","data":{"code":"undecryptable_message","chat_jid":"1@g.us","msg_id":"unknown","recovery":"requested"}}"#.utf8)
+    state.observe(try JSONDecoder().decode(WhatsAppSyncEvent.self, from: waiting), now: .now)
+    let blank: [String: Any] = ["ChatJID": "1@g.us", "MsgID": "unknown", "FromMe": false, "SenderJID": owner, "SenderName": "",
+                                "Text": "", "DisplayText": "(message)", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    state.reconcile(try JSONDecoder().decode([WhatsAppText].self, from: JSONSerialization.data(withJSONObject: [blank])), names: names)
+    #expect(state.notices.map(\.id) == ["unknown"])
+}

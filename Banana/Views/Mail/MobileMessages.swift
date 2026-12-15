@@ -1149,73 +1149,79 @@ struct MobileWhatsAppReader: View {
                         let message = item.message
                         VStack(spacing: 6) {
                             if item.startsDay, let date = message.Timestamp { Text(date, style: .date).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 5) }
-                            HStack(alignment: .top, spacing: 0) {
-                                if message.FromMe { Spacer(minLength: 32) }
-                                VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 3) {
-                                    if item.startsSenderRun && chat.kind == "group" && !message.FromMe {
-                                        let name = account.names.person(message.SenderJID, suggested: message.SenderName)
-                                        let sender = account.names.key(message.SenderJID)
-                                        let reference = EntityReference.whatsAppParticipant(sender, name: name)
-                                            ?? EntityReference(endpoint: .whatsApp(sender), name: name, context: "WhatsApp", allowsMatching: false)
-                                        EntityNameButton(reference: reference) {
-                                            HStack(spacing: DS.Space.xs) {
-                                                WhatsAppProfilePhoto(jid: sender, thumbnailSize: DS.Mail.faceInline) { Color.clear.frame(width: 0, height: 1) }
-                                                    .clipShape(Circle())
-                                                    .accessibilityHidden(true)
-                                                Text(name)
+                            if let notice = message.BananaNotice {
+                                Text(notice).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                                    .frame(maxWidth: .infinity)
+                                    .accessibilityIdentifier("whatsapp.notice." + message.id)
+                            } else {
+                                HStack(alignment: .top, spacing: 0) {
+                                    if message.FromMe { Spacer(minLength: 32) }
+                                    VStack(alignment: message.FromMe ? .trailing : .leading, spacing: 3) {
+                                        if item.startsSenderRun && chat.kind == "group" && !message.FromMe {
+                                            let name = account.names.person(message.SenderJID, suggested: message.SenderName)
+                                            let sender = account.names.key(message.SenderJID)
+                                            let reference = EntityReference.whatsAppParticipant(sender, name: name)
+                                                ?? EntityReference(endpoint: .whatsApp(sender), name: name, context: "WhatsApp", allowsMatching: false)
+                                            EntityNameButton(reference: reference) {
+                                                HStack(spacing: DS.Space.xs) {
+                                                    WhatsAppProfilePhoto(jid: sender, thumbnailSize: DS.Mail.faceInline) { Color.clear.frame(width: 0, height: 1) }
+                                                        .clipShape(Circle())
+                                                        .accessibilityHidden(true)
+                                                    Text(name)
+                                                }
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 2)
                                             }
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .padding(.horizontal, 4)
-                                            .padding(.vertical, 2)
+                                            .accessibilityIdentifier("whatsapp.sender." + message.id)
                                         }
-                                        .accessibilityIdentifier("whatsapp.sender." + message.id)
-                                    }
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        if let quote = quotes[message.id] {
-                                            VStack(alignment: .leading) {
-                                                if let author = quote.author { Text(author).bold() }
-                                                Text(quote.excerpt).lineLimit(3)
-                                            }.font(.caption).padding(6).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
-                                        }
-                                        if let poll = message.BananaPoll {
-                                            Text(poll.question).bold()
-                                            ForEach(poll.options, id: \.self) { option in
-                                                Button {
-                                                    var votes = poll.selection(names: account.names)
-                                                    if votes.contains(option) { votes.remove(option) }
-                                                    else if poll.limit == 1 { votes = [option] }
-                                                    else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
-                                                    Task { do { try await account.vote(poll.options.filter(votes.contains), on: message) } catch { self.error = error.localizedDescription } }
-                                                } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
+                                        VStack(alignment: .leading, spacing: 3) {
+                                            if let quote = quotes[message.id] {
+                                                VStack(alignment: .leading) {
+                                                    if let author = quote.author { Text(author).bold() }
+                                                    Text(quote.excerpt).lineLimit(3)
+                                                }.font(.caption).padding(6).background(.thinMaterial, in: RoundedRectangle(cornerRadius: 6))
                                             }
-                                        } else if !item.photos.isEmpty {
-                                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
-                                                ForEach(item.photos) { photo in MobileWhatsAppMedia(row: photo, preview: $preview) }
-                                            }.frame(maxWidth: 260)
-                                        } else if message.isPhoto || message.isSticker || message.canOpenAttachment {
-                                            MobileWhatsAppMedia(row: message, preview: $preview)
-                                            if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
-                                        } else { MobileWhatsAppBody(message: message) }
-                                        if let votes = reactions[message.id] {
-                                            let emoji = votes.values.filter { !$0.isEmpty }.sorted().joined(separator: " ")
-                                            if !emoji.isEmpty { Text(emoji).font(.caption) }
+                                            if let poll = message.BananaPoll {
+                                                Text(poll.question).bold()
+                                                ForEach(poll.options, id: \.self) { option in
+                                                    Button {
+                                                        var votes = poll.selection(names: account.names)
+                                                        if votes.contains(option) { votes.remove(option) }
+                                                        else if poll.limit == 1 { votes = [option] }
+                                                        else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
+                                                        Task { do { try await account.vote(poll.options.filter(votes.contains), on: message) } catch { self.error = error.localizedDescription } }
+                                                    } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
+                                                }
+                                            } else if !item.photos.isEmpty {
+                                                LazyVGrid(columns: [GridItem(.adaptive(minimum: 90))]) {
+                                                    ForEach(item.photos) { photo in MobileWhatsAppMedia(row: photo, preview: $preview) }
+                                                }.frame(maxWidth: 260)
+                                            } else if message.isPhoto || message.isSticker || message.canOpenAttachment {
+                                                MobileWhatsAppMedia(row: message, preview: $preview)
+                                                if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
+                                            } else { MobileWhatsAppBody(message: message) }
+                                            if let votes = reactions[message.id] {
+                                                let emoji = votes.values.filter { !$0.isEmpty }.sorted().joined(separator: " ")
+                                                if !emoji.isEmpty { Text(emoji).font(.caption) }
+                                            }
+                                            if let stamp = message.Timestamp { Text(stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
                                         }
-                                        if let stamp = message.Timestamp { Text(stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
-                                    }
-                                    .padding(10)
-                                    .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                                    .contextMenu {
-                                        if message.canInteract {
-                                            Menu("React") {
-                                                ForEach(["👍","❤️","😂","😮","😢","🙏"], id: \.self) { emoji in
-                                                    Button(emoji) { Task { do { try await account.react(emoji, to: message) } catch { self.error = error.localizedDescription } } }
+                                        .padding(10)
+                                        .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
+                                        .contextMenu {
+                                            if message.canInteract {
+                                                Menu("React") {
+                                                    ForEach(["👍","❤️","😂","😮","😢","🙏"], id: \.self) { emoji in
+                                                        Button(emoji) { Task { do { try await account.react(emoji, to: message) } catch { self.error = error.localizedDescription } } }
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    if !message.FromMe { Spacer(minLength: 32) }
                                 }
-                                if !message.FromMe { Spacer(minLength: 32) }
                             }
                         }
                         .id(item.id)

@@ -186,6 +186,10 @@ public struct WhatsAppNames: Equatable, Sendable {
         return key(sender) == key(linkedJID)
     }
 
+    public func isOutgoing(_ row: WhatsAppText) -> Bool {
+        row.hasMissingPayload ? row.FromMe : isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+    }
+
     public static func userIdentity(_ jid: String) -> String {
         guard let colon = jid.firstIndex(of: ":"), let at = jid.lastIndex(of: "@"), colon < at,
               jid.hasSuffix("@s.whatsapp.net") || jid.hasSuffix("@lid") else { return jid }

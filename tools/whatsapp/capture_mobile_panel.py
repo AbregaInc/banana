@@ -10,6 +10,7 @@ import time
 
 BUNDLE = "org.example.banana.messages.panelreview"
 GROUP = "1@g.us"
+OWNER = "1@s.whatsapp.net"
 
 
 def run(*args):
@@ -29,7 +30,7 @@ def seed(device):
     container = pathlib.Path(sim("get_app_container", device, BUNDLE, "data"))
     whatsapp = container / "Library/Application Support/WhatsApp"
     whatsapp.mkdir(parents=True, exist_ok=True)
-    (whatsapp / "linked").write_text("1@s.whatsapp.net")
+    (whatsapp / "linked").write_text(OWNER)
     launch(device, "mail")
     database = whatsapp / "wacli.db"
     deadline = time.monotonic() + 45
@@ -50,7 +51,12 @@ def seed(device):
                        "sender_name,ts,from_me,text,display_text) VALUES (?,?,?,?,?,?,?,?,?)",
                        (GROUP, "Study group", str(index), "" if outgoing else "2@lid",
                         "" if outgoing else "Noor Haddad", now - 60 * (2 - index), outgoing, body, body))
-    (whatsapp / "linked").write_text("1@s.whatsapp.net")
+        records = [("blank", now - 90, None), ("joined", now - 30, "stub:GROUP_PARTICIPANT_ADD")]
+        for name, stamp, kind in records:
+            db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,ts,from_me,"
+                       "display_text,banana_payload_kind) VALUES (?,?,?,?,?,0,?,?)",
+                       (GROUP, "Study group", name, OWNER, stamp, "(message)", kind))
+    (whatsapp / "linked").write_text(OWNER)
 
 
 def capture(device, name, output, accessibility):
