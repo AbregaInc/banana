@@ -333,7 +333,7 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
     var body: some ToolbarContent {
         let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
                                                 chatOpen: navigation.openWhatsApp != nil)
-        if screen == .mailList, !chrome.mailComposing {
+        if screen == .mailList {
             if titleInBar {
                 ToolbarItem(placement: .topBarLeading) {
                     if case .search = scope.place {
@@ -364,10 +364,12 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
                 }
                 #endif
             }
-            ToolbarItem(placement: .topBarTrailing) { compose }
-                .verticalBarPreferred()
-            ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
-                .verticalBarPreferred()
+            if !chrome.mailComposing {
+                ToolbarItem(placement: .topBarTrailing) { compose }
+                    .verticalBarPreferred()
+                ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
+                    .verticalBarPreferred()
+            }
         }
     }
 }
