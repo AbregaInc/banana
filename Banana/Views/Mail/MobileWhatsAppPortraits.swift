@@ -23,10 +23,10 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
                 try await Self.sample($0)
             }
         } else {
-            store = WhatsAppPortraitStore(directory: Self.directory) { try await Self.askMac($0) }
+            store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal) { try await Self.askMac($0) }
         }
         #else
-        store = WhatsAppPortraitStore(directory: Self.directory) { try await Self.askMac($0) }
+        store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal) { try await Self.askMac($0) }
         #endif
         var changes: [AnyPublisher<Void, Never>] = [
             account.objectWillChange.eraseToAnyPublisher(),
@@ -82,6 +82,8 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
         return false
         #endif
     }
+
+    private static let journal: WhatsAppPortraitStore.Report = { PlaybackDiagnostics.shared.log("💬 portraits", $0) }
 
     private static func askMac(_ request: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT

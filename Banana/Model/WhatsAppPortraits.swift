@@ -100,6 +100,7 @@ actor WhatsAppPortraitStore {
     }
 
     typealias Fetch = @Sendable (WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply
+    typealias Report = @Sendable (String) -> Void
 
     private struct Entry: Codable {
         var version: String?
@@ -154,6 +155,7 @@ actor WhatsAppPortraitStore {
     private let policy: Policy
     private let clock: @Sendable () -> Date
     private let fetch: Fetch
+    private let report: Report?
     private let memory = Memory()
     private var index: [String: Entry]?
     private var jobs: [String: Job] = [:]
@@ -164,10 +166,12 @@ actor WhatsAppPortraitStore {
     private var declinedUntil = Date.distantPast
     private var attempted: [String: Date] = [:]
 
-    init(directory: URL, policy: Policy = Policy(), clock: @escaping @Sendable () -> Date = { Date() }, fetch: @escaping Fetch) {
+    init(directory: URL, policy: Policy = Policy(), clock: @escaping @Sendable () -> Date = { Date() },
+         report: Report? = nil, fetch: @escaping Fetch) {
         self.directory = directory
         self.policy = policy
         self.clock = clock
+        self.report = report
         self.fetch = fetch
         memory.thumbnails.countLimit = policy.thumbnails
         memory.fullSize.countLimit = policy.fullSize
@@ -281,15 +285,20 @@ actor WhatsAppPortraitStore {
                 if attempted.count > 4 * policy.thumbnails {
                     attempted = attempted.filter { $0.value.addingTimeInterval(policy.memory) > now }
                 }
+                let asked = ContinuousClock.now
+                var result = "failed"
                 do {
                     let reply = try await fetch(.init(jid: job.identities[0], full: job.full, known: job.saved?.version))
                     transport.accepted()
                     outcome = adopt(reply, for: job, key: key)
+                    result = reply.status.rawValue
                 } catch WhatsAppPortrait.Failure.declined {
                     declinedUntil = clock().addingTimeInterval(policy.declined)
+                    result = "declined"
                 } catch {
                     transport.refused(at: clock())
                 }
+                report?(WhatsAppSyncJournal.portrait(outcome: result, duration: asked.duration(to: .now), saved: savedCount))
             }
         }
         let finished = jobs.removeValue(forKey: key)
@@ -348,6 +357,10 @@ actor WhatsAppPortraitStore {
             memory.hold(job.saved?.image, key, full: job.full, until: retry)
             return job.saved?.image
         }
+    }
+
+    var savedCount: Int {
+        entries().values.reduce(0) { $0 + ($1.absent ? 0 : 1) }
     }
 
     private func file(owner: String, identity: String, full: Bool) -> String {

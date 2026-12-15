@@ -90,10 +90,11 @@ private actor MobileWhatsAppTransport {
                     let saved = WhatsAppArchiveProgress.load(Self.hubArchiveFile)
                     PlaybackDiagnostics.shared.log("💬 archive", "starting, \(saved?.delivered ?? 0) messages so far, \(saved?.caughtUp == true ? "caught up" : "walking")")
                 }
+                let began = ContinuousClock.now
                 let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder) {
                     generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
                 }
-                self.noteHubArchive(walk.pass, pace: walk.pace)
+                self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
                 return walk.pass.more
             } catch {
                 let reason = error is CancellationError ? "" : error.localizedDescription
@@ -110,7 +111,7 @@ private actor MobileWhatsAppTransport {
         return more
     }
 
-    private func noteHubArchive(_ pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
+    private func noteHubArchive(_ pass: WhatsAppArchivePass, pace: WhatsAppArchivePace, duration: Duration) {
         hubArchive = pass.progress
         hubArchiveJournal.pause = ""
         if hubArchivePace != pace {
@@ -118,7 +119,7 @@ private actor MobileWhatsAppTransport {
             PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(pace.pause(more: true)) s between passes")
         }
         if pass.delivered > 0 || pass.removed > 0 || pass.restarted || pass.switched {
-            PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")
+            PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(WhatsAppSyncJournal.pace(delivered: pass.delivered, duration: duration)), \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")
         }
         if pass.progress.caughtUp != hubArchiveJournal.caughtUp {
             hubArchiveJournal.caughtUp = pass.progress.caughtUp

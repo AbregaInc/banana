@@ -92,9 +92,37 @@ final class WhatsAppPortraitTests: XCTestCase {
         }
     }
 
-    private func store(_ mac: Mac, policy: WhatsAppPortraitStore.Policy = .init()) -> WhatsAppPortraitStore {
+    private final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var held: [String] = []
+        var all: [String] { lock.withLock { held } }
+        func add(_ line: String) { lock.withLock { held.append(line) } }
+    }
+
+    private func store(_ mac: Mac, policy: WhatsAppPortraitStore.Policy = .init(), lines: Lines? = nil) -> WhatsAppPortraitStore {
         let clock = clock!
-        return WhatsAppPortraitStore(directory: root, policy: policy, clock: { clock.read() }) { try await mac.fetch($0) }
+        return WhatsAppPortraitStore(directory: root, policy: policy, clock: { clock.read() }, report: lines.map { lines in { lines.add($0) } }) {
+            try await mac.fetch($0)
+        }
+    }
+
+    func testEachRequestIsJournaledWithItsOutcomeAndTheRunningTotal() async throws {
+        let mac = Mac(found(picture(), as: phone))
+        let lines = Lines()
+        let portraits = store(mac, lines: lines)
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        mac.answers { [owner] request in Portrait.Reply(status: .none, ownerJID: owner, full: request.full) }
+        _ = await portraits.image(owner: owner, identities: ["303@lid"], full: false)
+        mac.answers(found(picture(), as: alias))
+        _ = await portraits.image(owner: owner, identities: [alias], full: false)
+        let journal = lines.all
+        XCTAssertEqual(journal.count, 3)
+        XCTAssertTrue(journal[0].hasPrefix("portrait request: image in ") && journal[0].hasSuffix(" ms, 1 saved"), journal[0])
+        XCTAssertTrue(journal[1].hasPrefix("portrait request: none in ") && journal[1].hasSuffix(" ms, 1 saved"), journal[1])
+        XCTAssertTrue(journal[2].hasSuffix(" ms, 2 saved"), journal[2])
+        let total = await portraits.savedCount
+        XCTAssertEqual(total, 2)
+        for line in journal { XCTAssertFalse(line.contains("@"), line) }
     }
 
     func testRequestAndReplyKeepTheirWireShape() throws {
