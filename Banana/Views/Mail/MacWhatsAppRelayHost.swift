@@ -785,7 +785,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         return page.chats.filter { !listed.contains($0.jid) }
     }
 
-    private func buildState(including unread: [WhatsAppChat] = []) async -> MessagingRelayState? {
+    private func buildState(including unread: [WhatsAppChat]? = nil) async -> MessagingRelayState? {
         guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
@@ -794,7 +794,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
         let listed = Set(account.chats.map(\.jid))
-        let chats = account.chats + unread.filter { !listed.contains($0.jid) }
+        let chats = account.chats + (unread ?? []).filter { !listed.contains($0.jid) }
         let shown = chats.map(\.jid)
         await account.resolveNames(Set(shown), account: accountID)
         guard account.accountID == accountID else { return nil }
@@ -811,7 +811,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             names: directory.names,
             groups: directory.groups,
             aliases: directory.aliases
-        ).capped()
+        ).capped(maxUnreadBeyond: unread == nil ? 0 : MessagingRelayState.maxUnreadBeyond)
     }
 
     private func resolvedOwnerJID(accountID: String) async -> String {
