@@ -41,56 +41,6 @@ enum RenderStats {
     }
 }
 
-enum PowerTrace {
-    struct Token {
-        fileprivate let id: UUID
-        fileprivate let name: String
-        fileprivate let started: Date
-    }
-
-    nonisolated(unsafe) private static var active: [UUID: (name: String, started: Date)] = [:]
-    nonisolated(unsafe) private static var completed: [String: (count: Int, seconds: Double)] = [:]
-    private static let lock = NSLock()
-
-    static func begin(_ name: String) -> Token {
-        let token = Token(id: UUID(), name: name, started: Date())
-        lock.lock()
-        active[token.id] = (name, token.started)
-        lock.unlock()
-        return token
-    }
-
-    static func end(_ token: Token) {
-        let elapsed = max(0, Date().timeIntervalSince(token.started))
-        lock.lock()
-        active[token.id] = nil
-        var total = completed[token.name] ?? (0, 0)
-        total.count += 1
-        total.seconds += elapsed
-        completed[token.name] = total
-        lock.unlock()
-    }
-
-    static func drainSummary() -> String {
-        lock.lock()
-        let now = Date()
-        let activeSnapshot = Dictionary(grouping: active.values, by: \.name)
-            .map { name, values in
-                let longest = values.map { now.timeIntervalSince($0.started) }.max() ?? 0
-                return "\(name)×\(values.count)@\(Int(longest))s"
-            }
-            .sorted()
-        let completedSnapshot = completed
-            .map { name, value in "\(name)×\(value.count)/\(Int(value.seconds * 1000))ms" }
-            .sorted()
-        completed.removeAll(keepingCapacity: true)
-        lock.unlock()
-        let running = activeSnapshot.isEmpty ? "none" : activeSnapshot.joined(separator: ",")
-        let done = completedSnapshot.isEmpty ? "none" : completedSnapshot.joined(separator: ",")
-        return "active=[\(running)] done=[\(done)]"
-    }
-}
-
 enum PerfWatchdog {
     private static let alarmingCPU = 25.0
     private static let stormRate = 2.0
@@ -99,6 +49,7 @@ enum PerfWatchdog {
     nonisolated(unsafe) private static var sinks: [AnyCancellable] = []
     nonisolated(unsafe) private static var lateSinksRegistered = false
     nonisolated(unsafe) private static var lastCPU: TimeInterval = 0
+    nonisolated(unsafe) private static var lastMainCPU: TimeInterval?
     nonisolated(unsafe) private static var lastWall: Date = .distantPast
     nonisolated(unsafe) private static var latestCPUPercent = 0.0
     nonisolated(unsafe) private static var latestActivity = "none"
@@ -162,6 +113,7 @@ enum PerfWatchdog {
         })
         sinks = s
         lastCPU = processCPUSeconds()
+        lastMainCPU = MainThreadSampler.cpuSeconds()
         let now = Date()
         lastWall = now
         powerCPUSum = 0
@@ -199,8 +151,12 @@ enum PerfWatchdog {
         let percent = (cpu - lastCPU) / elapsed * 100
         lastCPU = cpu
         lastWall = now
+        let mainCPU = MainThreadSampler.cpuSeconds()
+        let mainPercent = HighCPUReport.percent(from: lastMainCPU, to: mainCPU, over: elapsed)
+        lastMainCPU = mainCPU
 
         let counts = RenderStats.drain()
+        let work = PowerTrace.drainWindow()
         latestCPUPercent = percent
         latestActivity = counts.prefix(4)
             .map { "\($0.view)×\($0.count)" }
@@ -248,21 +204,29 @@ enum PerfWatchdog {
 
         guard percent >= alarmingCPU else { return }
 
-        let worst = counts.prefix(5).map { "\($0.view)×\($0.count)" }.joined(separator: " ")
-        PlaybackDiagnostics.shared.log("🔥 HIGH CPU \(Int(percent))%",
-                                       "over \(Int(elapsed))s — \(worst.isEmpty ? "(none counted)" : worst)")
+        let report = HighCPUReport(windowSeconds: elapsed, mainPercent: mainPercent, work: work,
+                                   counters: counts, stormRate: stormRate)
+        PlaybackDiagnostics.shared.log("🔥 HIGH CPU \(Int(percent))%", report.detail)
+        var attributes = [
+            "cpu_percent": String(format: "%.1f", percent),
+            "window_seconds": String(Int(elapsed)),
+            "work": report.workText,
+            "activity": report.stormText,
+        ]
+        var numbers: [String: ProblemReport.Value] = [
+            "cpu": .number(percent.rounded()), "window": .number(elapsed.rounded()),
+            "work": .text(report.workText), "activity": .text(report.stormText),
+            "foreground": .flag(isForeground),
+        ]
+        if let mainPercent {
+            attributes["main_percent"] = String(format: "%.1f", mainPercent)
+            numbers["mainCpu"] = .number(mainPercent.rounded())
+        }
         DiagnosticJournal.shared.record(
             operation: "process.resourceAnomaly",
             name: "high_cpu",
-            attributes: DiagnosticJournal.resourceAttributes().merging([
-                "cpu_percent": String(format: "%.1f", percent),
-                "window_seconds": String(Int(elapsed)),
-                "activity": worst,
-            ]) { _, new in new })
-        ProblemReporter.shared.spike(.cpu, signature: counts.first?.view ?? "none", numbers: [
-            "cpu": .number(percent.rounded()), "window": .number(elapsed.rounded()), "activity": .text(worst),
-            "foreground": .flag(isForeground),
-        ])
+            attributes: DiagnosticJournal.resourceAttributes().merging(attributes) { _, new in new })
+        ProblemReporter.shared.spike(.cpu, signature: work.first?.name ?? "none", numbers: numbers)
     }
 
     @MainActor private static var isForeground: Bool {

@@ -50,7 +50,15 @@ final class SideBarShellUITest: XCTestCase {
         compose.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Compose must open the composer")
         keep("mail-compose")
-        XCTAssertFalse(app.buttons[MailID.placeMenu].exists, "the mailbox title steps aside while a message is being written")
+        let title = app.buttons[MailID.placeMenu]
+        XCTAssertTrue(title.exists, "the mailbox title keeps the row the composer leaves free\n" + app.debugDescription)
+        XCTAssertFalse(compose.exists, "Compose steps aside while a message is being written")
+        let body = app.descendants(matching: .any)[MailID.composerBody].firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(body.frame.minY, title.frame.maxY, "the composer opens below the title row")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", MailID.row("")))
+        XCTAssertTrue(rows.allElementsBoundByIndex.allSatisfy { !$0.isHittable || $0.frame.minY >= title.frame.maxY - 1 },
+                      "no part of a message row shows above the composer in the title's place")
     }
 
     func testTheComposersControlsStayAboveTheKeyboard() throws {
@@ -121,6 +129,58 @@ final class SideBarShellUITest: XCTestCase {
                           "one tap on the options button must show the options themselves\n" + app.debugDescription)
             app.terminate()
         }
+    }
+
+    func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
+        let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        let plan = try launch(["--tab", "plan"] + large)
+        let period = plan.buttons["plan.mode"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), "Plan keeps its period picker on screen\n" + plan.debugDescription)
+        keep("plan-accessibility")
+        XCTAssertTrue(period.isHittable, "the period picker must be reachable without opening a menu")
+        let more = plan.buttons["mobile.week.more"]
+        XCTAssertTrue(more.exists, plan.debugDescription)
+        XCTAssertLessThanOrEqual(period.frame.maxX, more.frame.minX, "the title row stays beside the side bar")
+        plan.terminate()
+        let mail = try launch(["--tab", "mail", "--mail-fresh"] + large)
+        let menu = mail.buttons[MailID.placeMenu]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15), "Mail keeps its mailbox title on screen\n" + mail.debugDescription)
+        keep("mail-accessibility")
+        XCTAssertTrue(menu.isHittable, "the mailbox menu must be reachable without opening a menu")
+        let compose = mail.buttons[MailID.compose]
+        XCTAssertTrue(compose.exists, mail.debugDescription)
+        XCTAssertLessThanOrEqual(menu.frame.maxX, compose.frame.minX, "the mailbox title stays beside the side bar")
+    }
+
+    func testSearchResultsStartBelowThePlanTitleRow() throws {
+        let app = try launch(["--tab", "plan", "--shell-query", "lunch"])
+        let period = app.buttons["plan.mode"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), app.debugDescription)
+        let results = app.descendants(matching: .any)["shell.results"].firstMatch
+        XCTAssertTrue(results.waitForExistence(timeout: 10), app.debugDescription)
+        keep("plan-search")
+        XCTAssertGreaterThanOrEqual(results.frame.minY, period.frame.maxY, "results open below the title row, never across it")
+    }
+
+    func testThreadStepsShareTheReplyRow() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
+        let older = app.buttons["mail.thread.older"].firstMatch
+        let newer = app.buttons["mail.thread.newer"].firstMatch
+        XCTAssertTrue(older.waitForExistence(timeout: 15), app.debugDescription)
+        let anchor = app.buttons["shell.reply"].firstMatch
+        XCTAssertTrue(anchor.exists, app.debugDescription)
+        XCTAssertEqual(older.frame.midY, anchor.frame.midY, accuracy: 6, "the steps share the reply row")
+        XCTAssertGreaterThanOrEqual(newer.frame.minX, anchor.frame.maxX, "the reply field gives way to the steps")
+        keep("reader-steps")
+        for step in [older, newer] {
+            XCTAssertGreaterThanOrEqual(min(step.frame.width, step.frame.height), 43.5)
+        }
+        let strip = older.frame.union(newer.frame)
+        let senders = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender."))
+        XCTAssertTrue(senders.allElementsBoundByIndex.allSatisfy { !$0.isHittable || !$0.frame.intersects(strip) },
+                      "the steps never sit on a message")
+        older.tap()
+        XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
     }
 
     func testPlanOptionsOpenFromTheSideBar() throws {

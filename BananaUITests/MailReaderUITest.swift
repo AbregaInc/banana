@@ -98,6 +98,28 @@ final class MailReaderUITest: MailUITestCase {
         snap("unknown-sender-fallback")
     }
 
+    func testAMessagesDateIsNeverCutShortAtAnyTextSize() {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            launch(open: "q3", extra: ["-UIPreferredContentSizeCategoryName", size])
+            let any = app.descendants(matching: .any)
+            let date = any.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.message.date.")).firstMatch
+            let sender = any.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender.")).firstMatch
+            XCTAssertTrue(date.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(sender.exists, app.debugDescription)
+            snap("reader-date-\(size)")
+            XCTAssertTrue(date.label.contains("Oct") && date.label.contains(":"), "the spoken date stays the full one: \(date.label)")
+            XCTAssertFalse(date.frame.intersects(sender.frame), "\(size): the date keeps clear of the sender")
+            XCTAssertGreaterThanOrEqual(date.frame.minX, app.frame.minX, size)
+            XCTAssertLessThanOrEqual(date.frame.maxX, app.frame.maxX, size)
+            let shown = date.value as? String ?? date.label
+            XCTAssertFalse(shown.hasSuffix("\u{2026}"), "\(size): \(shown)")
+            if abs(date.frame.midY - sender.frame.midY) > sender.frame.height / 2 {
+                XCTAssertGreaterThanOrEqual(date.frame.minY, sender.frame.minY, "\(size): a date that leaves the sender's line moves below it")
+            }
+            app.terminate()
+        }
+    }
+
     func testOriginalLayoutOpensAndReturnsToReader() {
         verifyOriginalLayout(readOnly: false)
     }

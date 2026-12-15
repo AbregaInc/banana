@@ -810,8 +810,11 @@ struct RootView: View {
         .overlayPreferenceValue(ShellPageHeaderBounds.self) { headers in
             if bottomBarShell {
                 GeometryReader { proxy in
-                    ShellResultsOverlay(section: shell.state.tab.tabBarHome,
-                        headerBottom: headers[shell.state.tab.tabBarHome].map { proxy[$0].maxY })
+                    let headerBottom = headers[shell.state.tab.tabBarHome].map { proxy[$0].maxY }
+                    ShellResultsOverlay(section: shell.state.tab.tabBarHome, headerBottom: headerBottom)
+                        .onChange(of: headerBottom.map { ($0 + proxy.frame(in: .global).minY).rounded() }, initial: true) { _, bottom in
+                            ShellChrome.shared.setTitleRowBottom(bottom)
+                        }
                 }
             }
         }

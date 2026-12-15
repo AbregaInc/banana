@@ -24,9 +24,13 @@ struct ArtCanvas<Content: View>: View {
     @ViewBuilder let content: (ArtSpace) -> Content
     @Environment(\.firstRunBleed) private var bleed
     @Environment(\.firstRunFullBleed) private var fullBleed
+    @Environment(\.firstRunArtFit) private var fit
 
     var body: some View {
-        canvas.padding(.horizontal, fullBleed ? -FirstRun.margin : 0)
+        canvas
+            .frame(width: fit.drawnWidth)
+            .frame(maxWidth: fit.drawnWidth == nil ? nil : .infinity)
+            .padding(.horizontal, fullBleed ? -FirstRun.margin : 0)
     }
 
     private var canvas: some View {
@@ -36,7 +40,7 @@ struct ArtCanvas<Content: View>: View {
                 GeometryReader { proxy in
                     let scale = proxy.size.width / FirstRun.artWidth
                     ZStack(alignment: .topLeading) {
-                        content(ArtSpace(scale: scale, top: top, bleed: scale > 0 ? bleed / scale : 0))
+                        content(ArtSpace(scale: scale, top: top, bleed: scale > 0 ? (bleed + fit.sideRoom) / scale : 0))
                     }
                     .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
                 }
@@ -207,10 +211,11 @@ struct ModulesScene: View {
     let art: ArtSpace
 
     var body: some View {
-        Ellipse()
-            .fill(FirstRun.yellow)
-            .placed(art.rect(880, 420, 1174, 560))
-            .mask(alignment: .topLeading) { Rectangle().frame(width: art.length(1024), height: art.y(600)) }
+        if let ground = FirstRunArt.modules.ground {
+            Ellipse()
+                .fill(FirstRun.yellow)
+                .placed(art.rect(ground))
+        }
         MascotPicture(name: "MascotModules", rect: art.rect(FirstRunArt.modules.mascot))
     }
 }

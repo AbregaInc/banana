@@ -85,7 +85,7 @@ struct EventDetailView: View {
         List {
             Section { header }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: DS.Space.xs, bottom: DS.Space.s, trailing: DS.Space.xs))
+                .listRowInsets(EdgeInsets(top: DS.Space.s, leading: DS.Space.xs, bottom: DS.Space.s, trailing: DS.Space.xs))
             if meeting.joinURL != nil || meeting.hasPhysicalLocation {
                 Section { primaryAction }
                     .listRowBackground(Color.clear)

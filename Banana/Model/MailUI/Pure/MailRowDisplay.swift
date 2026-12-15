@@ -117,11 +117,19 @@ enum MailDateText {
             case ..<1: return time.string(from: date)
             case 1: return yesterday
             case 2...6: return weekday.string(from: date)
-            default:
-                let sameYear = calendar.component(.year, from: date) == currentYear
-                return (sameYear ? dayMonth : dayMonthYear).string(from: date)
+            default: return day(for: date)
             }
         }
+
+        func day(for date: Date) -> String {
+            let sameYear = calendar.component(.year, from: date) == currentYear
+            return (sameYear ? dayMonth : dayMonthYear).string(from: date)
+        }
+    }
+
+    static func day(_ date: Date, now: Date, calendar: Calendar = .current,
+                    locale: Locale = .current) -> String {
+        Rows(now: now, calendar: calendar, locale: locale).day(for: date)
     }
 
     static func full(_ date: Date, calendar: Calendar = .current, locale: Locale = .current) -> String {
