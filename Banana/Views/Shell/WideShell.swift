@@ -23,41 +23,10 @@ struct ShellBadgeMark: View {
     }
 }
 
-@MainActor @Observable
-final class ShellCalendarScope {
-    static let shared = ShellCalendarScope()
-
-    struct Account: Equatable, Identifiable {
-        let id: String
-        let calendarIDs: Set<String>
-    }
-
-    private(set) var accounts: [Account] = []
-    private(set) var selected: String?
-    private(set) var calendarIDs: Set<String>?
-    @ObservationIgnored private var observation: AnyCancellable?
-
-    private init() {
-        observation = GoogleCalendarService.shared.$calendars.sink { [weak self] calendars in
-            guard let self else { return }
-            let groups = Dictionary(grouping: calendars.filter { !$0.isDeleted && !$0.isHidden }) {
-                $0.accountEmail.lowercased()
-            }
-            let next = groups.keys.filter { !$0.isEmpty }.sorted().map { account in
-                Account(id: account, calendarIDs: Set(groups[account, default: []].map {
-                    GoogleCalendarService.calendarInfoID($0.id)
-                }))
-            }
-            if accounts != next { accounts = next }
-            select(selected)
-        }
-    }
-
-    func select(_ id: String?) {
-        let account = accounts.first { $0.id == id }
-        if selected != account?.id { selected = account?.id }
-        if calendarIDs != account?.calendarIDs { calendarIDs = account?.calendarIDs }
-    }
+extension ShellCalendarScope {
+    static let shared = ShellCalendarScope(
+        calendars: GoogleCalendarService.shared.calendars,
+        changes: GoogleCalendarService.shared.$calendars.dropFirst())
 
     static func visible(_ occurrences: [Occurrence], in calendarIDs: Set<String>?) -> [Occurrence] {
         guard let calendarIDs else { return occurrences }
