@@ -165,7 +165,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             account.requestMoreChats(limit: MessagingRelayState.maxChats, unreadOnly: false)
             await account.refresh(account: id, force: true)
         }
-        let state = await buildState()
+        let state = await buildState(including: await unreadBeyondTheList())
         if let state { warmPortraits(state.chats.map(\.jid), account: state.accountID) }
         return state
     }
@@ -775,7 +775,17 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         SpaceSyncLaunch.sync(reason: reason)
     }
 
-    private func buildState() async -> MessagingRelayState? {
+    private func unreadBeyondTheList() async -> [WhatsAppChat] {
+        let account = MacWhatsAppAccount.shared
+        let limit = MessagingRelayState.maxChats + MessagingRelayState.maxUnreadBeyond
+        guard isAccessAllowed, account.hasMoreChats, let accountID = account.accountID, !accountID.isEmpty,
+              let data = try? await account.read(.inboxChats(limit + 1, unreadOnly: true), account: accountID),
+              let page = try? WhatsAppInbox.chatPage(data, limit: limit), account.accountID == accountID else { return [] }
+        let listed = Set(account.chats.map(\.jid))
+        return page.chats.filter { !listed.contains($0.jid) }
+    }
+
+    private func buildState(including unread: [WhatsAppChat] = []) async -> MessagingRelayState? {
         guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
@@ -783,11 +793,13 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             return nil
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
-        let shown = account.chats.map(\.jid)
+        let listed = Set(account.chats.map(\.jid))
+        let chats = account.chats + unread.filter { !listed.contains($0.jid) }
+        let shown = chats.map(\.jid)
         await account.resolveNames(Set(shown), account: accountID)
         guard account.accountID == accountID else { return nil }
         let directory = account.names.relayDirectory(including: shown)
-        let mappedChats = account.chats.map { chat in
+        let mappedChats = chats.map { chat in
             MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")
         }
         return MessagingRelayState(
