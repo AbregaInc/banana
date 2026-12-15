@@ -402,4 +402,15 @@ final class ShellRulesTests: XCTestCase {
             }
         }
     }
+
+    func testAStagedMacUpdateInstallsOnceTheMacHasBeenLeftAlone() {
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: 0, playing: false))
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: MacUpdateMoment.quiet - 1, playing: false))
+        XCTAssertTrue(MacUpdateMoment.installsNow(sinceInput: MacUpdateMoment.quiet, playing: false))
+        XCTAssertTrue(MacUpdateMoment.installsNow(sinceInput: 3600, playing: false))
+    }
+
+    func testAStagedMacUpdateWaitsWhileAudioPlays() {
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: 3600, playing: true))
+    }
 }

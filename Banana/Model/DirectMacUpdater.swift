@@ -3,16 +3,20 @@ import SwiftUI
 import Sparkle
 
 @MainActor
-final class DirectMacUpdater: ObservableObject {
+final class DirectMacUpdater: NSObject, ObservableObject, SPUUpdaterDelegate {
     static let shared = DirectMacUpdater()
     @Published private(set) var canCheckForUpdates = false
     @Published private(set) var automaticallyChecksForUpdates = false
     @Published private(set) var automaticallyDownloadsUpdates = false
-    private let controller = SPUStandardUpdaterController(
-        startingUpdater: false, updaterDelegate: nil, userDriverDelegate: nil)
+    private var controller: SPUStandardUpdaterController!
     private var started = false
+    private var installStaged: (() -> Void)?
+    private var waiting: Timer?
 
-    private init() {
+    private override init() {
+        super.init()
+        controller = SPUStandardUpdaterController(
+            startingUpdater: false, updaterDelegate: self, userDriverDelegate: nil)
         controller.updater.publisher(for: \.canCheckForUpdates)
             .assign(to: &$canCheckForUpdates)
         controller.updater.publisher(for: \.automaticallyChecksForUpdates)
@@ -28,6 +32,39 @@ final class DirectMacUpdater: ObservableObject {
         if controller.updater.automaticallyChecksForUpdates {
             controller.updater.checkForUpdatesInBackground()
         }
+    }
+
+    nonisolated func updater(_ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+                             immediateInstallationBlock immediateInstallHandler: @escaping () -> Void) -> Bool {
+        let version = item.versionString
+        MainActor.assumeIsolated {
+            PlaybackDiagnostics.shared.log("⬆️ update", "\(version) downloaded, installing once the Mac is left alone")
+            installStaged = immediateInstallHandler
+            installWhenLeftAlone()
+        }
+        return true
+    }
+
+    private func installWhenLeftAlone() {
+        waiting?.invalidate()
+        guard let installStaged else { return }
+        let sinceInput = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        if MacUpdateMoment.installsNow(sinceInput: sinceInput, playing: Self.isPlaying) {
+            PlaybackDiagnostics.shared.log("⬆️ update", "installing and reopening")
+            installStaged()
+            return
+        }
+        waiting = Timer.scheduledTimer(withTimeInterval: MacUpdateMoment.recheck, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.installWhenLeftAlone() }
+        }
+    }
+
+    private static var isPlaying: Bool {
+        #if BANANA_MODULE_PODCASTS
+        WakeCoordinator.shared.player.isPlaying
+        #else
+        false
+        #endif
     }
 
     func check() { controller.checkForUpdates(nil) }
