@@ -631,6 +631,7 @@ targets:
       - path: Banana/Model/CalendarNowLine.swift
       - path: Banana/Model/PlanningWindow.swift
       - path: Banana/Model/LocalHostName.swift
+      - path: Banana/Model/ChangedValueAssignment.swift
       - path: Banana/Model/CalendarBlockHeight.swift
       - path: Banana/Model/CalendarDayClockGeometry.swift
       - path: Banana/Model/CalendarMobileFrames.swift

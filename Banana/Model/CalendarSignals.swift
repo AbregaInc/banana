@@ -16,8 +16,7 @@ final class CalendarSignals: ObservableObject {
             .map { workouts, summaries in
                 Self.days(workouts.map(\.start) + summaries.map(\.start))
             }
-            .removeDuplicates()
-            .sink { [weak self] in self?.workoutDays = $0 }
+            .assignChanges(to: \.workoutDays, on: self)
             .store(in: &cancellables)
     }
     #endif
@@ -26,8 +25,7 @@ final class CalendarSignals: ObservableObject {
     func watch(player: PlayerController) {
         player.$isPlaying.combineLatest(player.$activeRoutineID)
             .map { playing, routine in playing ? routine : nil }
-            .removeDuplicates()
-            .sink { [weak self] in self?.playingRoutineID = $0 }
+            .assignChanges(to: \.playingRoutineID, on: self)
             .store(in: &cancellables)
     }
     #endif
