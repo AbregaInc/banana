@@ -109,35 +109,7 @@ final class OccurrenceStore: ObservableObject {
     }()
     private var lastTimelineSnapshot: [Occurrence]?
 
-    private struct PlanningWindowEntry: Codable {
-        let start: Date
-        let end: Date
-        var base: [Occurrence]
-        var localMeetings: [MeetingInfo]
-        var googleMeetings: [MeetingInfo]
-        var localExtras: [Occurrence]
-        var googleExtras: [Occurrence] = []
-        var googleAllDay: [MeetingInfo]?
-        var localUpdatedAt: Date?
-        var googleUpdatedAt: Date?
-        var googleReadSequence: UInt64 = 0
-
-        private enum CodingKeys: String, CodingKey {
-            case start, end, base, localMeetings, googleMeetings, localExtras, googleExtras, googleAllDay
-            case localUpdatedAt, googleUpdatedAt
-        }
-
-        func hasSameContent(as other: Self) -> Bool {
-            start == other.start && end == other.end && base == other.base
-                && localMeetings == other.localMeetings && googleMeetings == other.googleMeetings
-                && localExtras == other.localExtras && googleExtras == other.googleExtras
-                && (googleAllDay ?? []) == (other.googleAllDay ?? [])
-        }
-
-        var mostRecentUpdate: Date {
-            max(localUpdatedAt ?? .distantPast, googleUpdatedAt ?? .distantPast)
-        }
-    }
+    private typealias PlanningWindowEntry = PlanningWindow<Occurrence, MeetingInfo>
 
     private struct PlanningWindowCacheFile: Codable {
         let version: Int
@@ -1365,18 +1337,8 @@ final class OccurrenceStore: ObservableObject {
         #endif
         let existing = planningWindows[key]
             ?? bestOverlappingPlanningWindow(from: startDay, to: end)
-        let initial = PlanningWindowEntry(
-            start: startDay,
-            end: end,
-            base: planningWindowBase(from: startDay, to: end),
-            localMeetings: existing?.localMeetings ?? [],
-            googleMeetings: existing?.googleMeetings ?? [],
-            localExtras: existing?.localExtras ?? [],
-            googleExtras: existing?.googleExtras ?? [],
-            localUpdatedAt: existing?.localUpdatedAt,
-            googleUpdatedAt: existing?.googleUpdatedAt,
-            googleReadSequence: existing?.googleReadSequence ?? 0
-        )
+        let initial = PlanningWindowEntry.opening(
+            from: startDay, to: end, base: planningWindowBase(from: startDay, to: end), keeping: existing)
         publishPlanningWindow(initial, key: key)
 
         #if DEBUG
