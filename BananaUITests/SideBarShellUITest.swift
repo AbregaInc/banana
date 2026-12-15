@@ -154,6 +154,27 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertGreaterThanOrEqual(results.frame.minY, period.frame.maxY, "results open below the title row, never across it")
     }
 
+    func testThreadStepsShareTheReplyRow() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
+        let older = app.buttons["mail.thread.older"].firstMatch
+        let newer = app.buttons["mail.thread.newer"].firstMatch
+        XCTAssertTrue(older.waitForExistence(timeout: 15), app.debugDescription)
+        let anchor = app.buttons["shell.reply"].firstMatch
+        XCTAssertTrue(anchor.exists, app.debugDescription)
+        XCTAssertEqual(older.frame.midY, anchor.frame.midY, accuracy: 6, "the steps share the reply row")
+        XCTAssertGreaterThanOrEqual(newer.frame.minX, anchor.frame.maxX, "the reply field gives way to the steps")
+        keep("reader-steps")
+        for step in [older, newer] {
+            XCTAssertGreaterThanOrEqual(min(step.frame.width, step.frame.height), 43.5)
+        }
+        let strip = older.frame.union(newer.frame)
+        let senders = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender."))
+        XCTAssertTrue(senders.allElementsBoundByIndex.allSatisfy { !$0.isHittable || !$0.frame.intersects(strip) },
+                      "the steps never sit on a message")
+        older.tap()
+        XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]

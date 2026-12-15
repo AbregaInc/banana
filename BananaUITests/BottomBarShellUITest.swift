@@ -17,6 +17,26 @@ final class BottomBarShellUITest: XCTestCase {
         return app
     }
 
+    func testThreadStepsShareTheReadersTopRow() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
+        let older = app.buttons["mail.thread.older"].firstMatch
+        let newer = app.buttons["mail.thread.newer"].firstMatch
+        XCTAssertTrue(older.waitForExistence(timeout: 15), app.debugDescription)
+        let anchor = app.buttons[MailID.back].firstMatch
+        XCTAssertTrue(anchor.exists, app.debugDescription)
+        XCTAssertEqual(older.frame.midY, anchor.frame.midY, accuracy: 6, "the steps share the reader's top row")
+        XCTAssertGreaterThanOrEqual(newer.frame.minX, anchor.frame.maxX, "the steps sit after the way back")
+        for step in [older, newer] {
+            XCTAssertGreaterThanOrEqual(min(step.frame.width, step.frame.height), 43.5)
+        }
+        let strip = older.frame.union(newer.frame)
+        let senders = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender."))
+        XCTAssertTrue(senders.allElementsBoundByIndex.allSatisfy { !$0.isHittable || !$0.frame.intersects(strip) },
+                      "the steps never sit on a message")
+        older.tap()
+        XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
+    }
+
     func testScrollingTheAddOptionsDismissesOnlyTheKeyboard() throws {
         let app = try launch(["--tab", "plan"])
         app.textFields["shell.field"].tap()

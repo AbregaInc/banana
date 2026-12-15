@@ -307,8 +307,28 @@ enum MailReadingOrder {
 }
 
 enum MailThreadSteps {
-    static func shows(messages: Int) -> Bool {
-        messages > 1
+    struct Position: Equatable, Sendable {
+        let current: Int
+        let count: Int
+
+        var newer: Int? { current > 0 ? current - 1 : nil }
+        var older: Int? { current < count - 1 ? current + 1 : nil }
+    }
+
+    enum Place: Equatable, Sendable {
+        case replyRow
+        case topRow
+        case overPage
+    }
+
+    static func position(focused: Int, messages: Int) -> Position? {
+        guard messages > 1 else { return nil }
+        return Position(current: min(max(focused, 0), messages - 1), count: messages)
+    }
+
+    static func place(bottomBar: Bool, bottomRowCarriesPages: Bool) -> Place {
+        guard bottomBar else { return .overPage }
+        return bottomRowCarriesPages ? .topRow : .replyRow
     }
 }
 

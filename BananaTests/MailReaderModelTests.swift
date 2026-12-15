@@ -543,11 +543,25 @@ import Combine
         XCTAssertTrue(MailReadingOrder.newestFirst([]).isEmpty)
     }
 
-    func testThreadStepsTakeTheirStripOnlyWhenThereIsAnotherMessageToStepTo() {
-        XCTAssertFalse(MailThreadSteps.shows(messages: 0))
-        XCTAssertFalse(MailThreadSteps.shows(messages: 1))
-        XCTAssertTrue(MailThreadSteps.shows(messages: 2))
-        XCTAssertTrue(MailThreadSteps.shows(messages: 40))
+    func testThreadStepsShowOnlyWhenThereIsAnotherMessageToStepTo() {
+        XCTAssertNil(MailThreadSteps.position(focused: 0, messages: 0))
+        XCTAssertNil(MailThreadSteps.position(focused: 0, messages: 1))
+        let first = MailThreadSteps.position(focused: 0, messages: 3)
+        XCTAssertEqual(first, .init(current: 0, count: 3))
+        XCTAssertNil(first?.newer)
+        XCTAssertEqual(first?.older, 1)
+        let last = MailThreadSteps.position(focused: 9, messages: 3)
+        XCTAssertEqual(last, .init(current: 2, count: 3))
+        XCTAssertEqual(last?.newer, 1)
+        XCTAssertNil(last?.older)
+        XCTAssertEqual(MailThreadSteps.position(focused: -4, messages: 2)?.current, 0)
+    }
+
+    func testThreadStepsShareARowThatHasRoomAndNeverTakeTheirOwn() {
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: false), .replyRow)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: true), .topRow)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: false, bottomRowCarriesPages: false), .overPage)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: false, bottomRowCarriesPages: true), .overPage)
     }
 
     func testRemoteLoadStateDrivesWaitingContentRetryAndNotFound() async {

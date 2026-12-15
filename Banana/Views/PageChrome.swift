@@ -309,7 +309,6 @@ extension EnvironmentValues {
 
 private struct ShellBottomBarClearance: ViewModifier {
     let extra: CGFloat
-    let reserved: Bool
     #if os(iOS)
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.toastBottomInset) private var shellInset
@@ -317,7 +316,7 @@ private struct ShellBottomBarClearance: ViewModifier {
 
     func body(content: Content) -> some View {
         #if os(iOS)
-        content.contentMargins(.bottom, bottomBarShell && !reserved ? shellInset + extra : 0, for: .scrollContent)
+        content.contentMargins(.bottom, bottomBarShell ? shellInset + extra : 0, for: .scrollContent)
         #else
         content
         #endif
@@ -325,8 +324,8 @@ private struct ShellBottomBarClearance: ViewModifier {
 }
 
 extension View {
-    func shellBottomBarClearance(extra: CGFloat = DS.Space.l, reserved: Bool = false) -> some View {
-        modifier(ShellBottomBarClearance(extra: extra, reserved: reserved))
+    func shellBottomBarClearance(extra: CGFloat = DS.Space.l) -> some View {
+        modifier(ShellBottomBarClearance(extra: extra))
     }
 }
 

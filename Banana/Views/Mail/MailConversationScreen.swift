@@ -139,7 +139,6 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
-    @Environment(\.toastBottomInset) private var shellInset
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -269,8 +268,18 @@ struct MailConversationContent: View {
                 session.dock(.threadDraggedDown)
             }
             #endif
-            .shellBottomBarClearance(reserved: MailThreadSteps.shows(messages: reader.messages.count))
-            .safeAreaInset(edge: .bottom, spacing: 0) { threadStepper(proxy: proxy) }
+            .shellBottomBarClearance()
+            .overlay(alignment: .bottomTrailing) {
+                if !bottomBarShell, let steps {
+                    MailThreadStepControl(position: steps) { stepMessage(to: $0, proxy: proxy) }
+                        .padding([.trailing, .bottom], DS.Space.m)
+                }
+            }
+            .onChange(of: MailThreadStepsShown(owner: reader.id, position: bottomBarShell && isShown ? steps : nil),
+                      initial: true) { _, shown in
+                MailThreadStepsState.shared.show(shown) { stepMessage(to: $0, proxy: proxy) }
+            }
+            .onDisappear { MailThreadStepsState.shared.clear(reader.id) }
         }
         .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
@@ -293,59 +302,8 @@ struct MailConversationContent: View {
         withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
     }
 
-    @ViewBuilder
-    private func threadStepper(proxy: ScrollViewProxy) -> some View {
-        if MailThreadSteps.shows(messages: reader.messages.count) {
-            let count = reader.messages.count
-            let current = min(max(focusedMessageIndex, 0), count - 1)
-            #if os(macOS)
-            let target: CGFloat = 32
-            #else
-            let target = DS.Row.minHeight
-            #endif
-            HStack(spacing: 2) {
-                Text("\(current + 1)/\(count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Space.s)
-                    .accessibilityLabel("Message \(current + 1) of \(count)")
-                    .accessibilityIdentifier("mail.thread.position")
-
-                Button {
-                    stepMessage(to: max(0, current - 1), proxy: proxy)
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: target, height: target)
-                        .contentShape(Rectangle())
-                }
-                .disabled(current <= 0)
-                .accessibilityLabel("Previous message")
-                .accessibilityIdentifier("mail.thread.newer")
-
-                Button {
-                    stepMessage(to: min(count - 1, current + 1), proxy: proxy)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: target, height: target)
-                        .contentShape(Rectangle())
-                }
-                .disabled(current >= count - 1)
-                .accessibilityLabel("Next message")
-                .accessibilityIdentifier("mail.thread.older")
-            }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, DS.Space.xs)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("mail.thread.stepper")
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.horizontal, DS.Space.m)
-            .padding(.vertical, DS.Space.xs)
-            .padding(.bottom, bottomBarShell ? shellInset : 0)
-            .background(.background)
-        }
+    private var steps: MailThreadSteps.Position? {
+        MailThreadSteps.position(focused: focusedMessageIndex, messages: reader.messages.count)
     }
 
     private func stepMessage(to index: Int, proxy: ScrollViewProxy) {
@@ -396,6 +354,107 @@ struct MailReplyMenu: View {
         .accessibilityLabel("Reply")
         .accessibilityIdentifier(MailID.replyMenu)
         .help("Reply (R), reply to all (Return), forward (F)")
+    }
+}
+
+struct MailThreadStepsShown: Equatable {
+    let owner: MailConversationID
+    let position: MailThreadSteps.Position?
+}
+
+@MainActor
+final class MailThreadStepsState: ObservableObject {
+    static let shared = MailThreadStepsState()
+
+    @Published private(set) var position: MailThreadSteps.Position?
+    private var owner: MailConversationID?
+    private var move: ((Int) -> Void)?
+
+    func show(_ shown: MailThreadStepsShown, move: @escaping (Int) -> Void) {
+        if shown.position == nil {
+            clear(shown.owner)
+            return
+        }
+        owner = shown.owner
+        self.move = move
+        if position != shown.position { position = shown.position }
+    }
+
+    func clear(_ owner: MailConversationID) {
+        guard self.owner == owner else { return }
+        self.owner = nil
+        move = nil
+        if position != nil { position = nil }
+    }
+
+    func step(to index: Int) { move?(index) }
+}
+
+struct MailThreadStepSlot: View {
+    var height: CGFloat? = nil
+    @ObservedObject private var state = MailThreadStepsState.shared
+
+    var body: some View {
+        if let position = state.position {
+            ViewThatFits(in: .horizontal) {
+                MailThreadStepControl(position: position, height: height) { state.step(to: $0) }
+                MailThreadStepControl(position: position, height: height, showsCount: false) { state.step(to: $0) }
+            }
+        }
+    }
+}
+
+struct MailThreadStepControl: View {
+    let position: MailThreadSteps.Position
+    var height: CGFloat? = nil
+    var showsCount = true
+    let step: (Int) -> Void
+
+    private var target: CGFloat {
+        #if os(macOS)
+        32
+        #else
+        DS.Row.minHeight
+        #endif
+    }
+
+    var body: some View {
+        let spoken = "Message \(position.current + 1) of \(position.count)"
+        HStack(spacing: 2) {
+            if showsCount {
+                Text("\(position.current + 1)/\(position.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, DS.Space.s)
+                    .accessibilityLabel(spoken)
+                    .accessibilityIdentifier("mail.thread.position")
+            }
+            button("chevron.up", "Previous message", "mail.thread.newer", to: position.newer)
+            button("chevron.down", "Next message", "mail.thread.older", to: position.older)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, DS.Space.xs)
+        .frame(minHeight: height)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mail.thread.stepper")
+        .accessibilityValue(showsCount ? "" : spoken)
+    }
+
+    private func button(_ symbol: String, _ label: String, _ identifier: String, to index: Int?) -> some View {
+        Button {
+            if let index { step(index) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .frame(width: target, height: target)
+                .contentShape(Rectangle())
+        }
+        .disabled(index == nil)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -502,6 +561,9 @@ private struct MailConversationHeader: View {
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: DS.Space.s)
+            if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
+                MailThreadStepSlot().padding(.trailing, DS.Space.s)
+            }
             Menu {
                 shellMenuItems(state)
             } label: {

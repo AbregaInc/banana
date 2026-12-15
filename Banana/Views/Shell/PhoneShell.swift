@@ -372,6 +372,9 @@ private struct ShellFieldRow: View {
         .disabled(!session.allowsComposing)
         .accessibilityLabel("Reply")
         .accessibilityIdentifier("shell.reply")
+        if MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: !verticalBar) == .replyRow {
+            MailThreadStepSlot(height: ShellMetrics.control)
+        }
         if !verticalBar {
             Button { session.act(.done) } label: {
                 Image(systemName: "checkmark")
