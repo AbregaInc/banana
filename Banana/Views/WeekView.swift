@@ -3783,7 +3783,13 @@ struct WeekView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if bottomBarShell && !titleRowInBar { mobileTopRow }
+                if bottomBarShell {
+                    VStack(spacing: 0) {
+                        if !titleRowInBar { mobileTopRow }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
+                }
             }
             .toolbar {
                 if wideShell {

@@ -144,6 +144,16 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertLessThanOrEqual(menu.frame.maxX, compose.frame.minX, "the mailbox title stays beside the side bar")
     }
 
+    func testSearchResultsStartBelowThePlanTitleRow() throws {
+        let app = try launch(["--tab", "plan", "--shell-query", "lunch"])
+        let period = app.buttons["plan.mode"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), app.debugDescription)
+        let results = app.descendants(matching: .any)["shell.results"].firstMatch
+        XCTAssertTrue(results.waitForExistence(timeout: 10), app.debugDescription)
+        keep("plan-search")
+        XCTAssertGreaterThanOrEqual(results.frame.minY, period.frame.maxY, "results open below the title row, never across it")
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]
