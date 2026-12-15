@@ -231,6 +231,12 @@ enum FirstRunArt {
         let bottom: CGFloat
         let mascot: CGRect
         var drawnAbove: [CGRect] = []
+        var ground: CGRect? = nil
+
+        var groundInsideWidth: Bool {
+            guard let ground else { return true }
+            return ground.minX >= 0 && ground.maxX <= 1024
+        }
 
         var coveredArea: CGFloat {
             drawnAbove.reduce(0) { total, frame in
@@ -249,7 +255,7 @@ enum FirstRunArt {
     }
 
     static let welcome = Scene(top: 400, bottom: 990, mascot: rect(597, 490, 991, 950))
-    static let modules = Scene(top: 270, bottom: 530, mascot: rect(800, 285, 1015, 510))
+    static let modules = Scene(top: 270, bottom: 530, mascot: rect(800, 285, 1015, 510), ground: rect(712, 420, 1006, 560))
     static let wake = Scene(top: 790, bottom: 1200, mascot: rect(127, 810, 482, 1185))
     static let windDown = Scene(top: 760, bottom: 1240, mascot: rect(612, 820, 912, 1145))
     static let connect = Scene(top: 440, bottom: 1000, mascot: rect(733, 672, 1008, 985))

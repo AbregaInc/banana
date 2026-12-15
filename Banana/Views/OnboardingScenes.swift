@@ -211,10 +211,11 @@ struct ModulesScene: View {
     let art: ArtSpace
 
     var body: some View {
-        Ellipse()
-            .fill(FirstRun.yellow)
-            .placed(art.rect(880, 420, 1174, 560))
-            .mask(alignment: .topLeading) { Rectangle().frame(width: art.length(1024), height: art.y(600)) }
+        if let ground = FirstRunArt.modules.ground {
+            Ellipse()
+                .fill(FirstRun.yellow)
+                .placed(art.rect(ground))
+        }
         MascotPicture(name: "MascotModules", rect: art.rect(FirstRunArt.modules.mascot))
     }
 }

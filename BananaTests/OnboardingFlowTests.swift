@@ -174,6 +174,7 @@ final class OnboardingFlowTests: XCTestCase {
             XCTAssertEqual(scene.coveredArea, 0, "\(page): something is drawn over Banana")
             XCTAssertTrue(scene.drawnAbove.isEmpty, "\(page): Banana is not drawn last")
             XCTAssertTrue(scene.mascotInsideCanvas, "\(page): Banana leaves the picture")
+            XCTAssertTrue(scene.groundInsideWidth, "\(page): the ground under Banana runs past the picture's side")
         }
     }
 
