@@ -72,6 +72,7 @@ import Combine
                     })
                 try await source.prepareActions(intent: intent)
                 source.reportReadFailure = { PlaybackDiagnostics.shared.log("mail read", $0) }
+                source.reportPushPull = { PlaybackDiagnostics.shared.log("mail read", $0) }
                 accessObservation = BananaAccount.shared.$account.map { $0?.google }.removeDuplicates().dropFirst().map { _ in () }
                     .merge(with: FeatureAccessStore.shared.$publishedMailContext.removeDuplicates().dropFirst().map { _ in () })
                     .sink { [weak self, weak source] _ in
