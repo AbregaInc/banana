@@ -230,6 +230,7 @@ actor MailCloudPull {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            try Task.checkCancellation()
             postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
@@ -268,6 +269,7 @@ actor MailCloudPull {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
+            try Task.checkCancellation()
             postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))

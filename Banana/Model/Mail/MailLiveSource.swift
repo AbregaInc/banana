@@ -43,6 +43,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     let access: any MailAccountAccess
     let api: any GmailAPI
     var reportReadFailure: (String) -> Void = { _ in }
+    var reportPushPull: (String) -> Void = { _ in }
+    private(set) var lastPushPull: PushPull?
     #if DEBUG || MAIL_ENGINE_HARNESS
     var listRefreshScheduled: ((MailScope) -> Void)?
     #endif
@@ -2253,32 +2255,49 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
+    struct PushPull: Equatable, Sendable {
+        enum Stop: String, Sendable { case finished, budget, cancelled, failed }
+        var reached = false
+        var feeds = 0
+        var steps = 0
+        var stored = 0
+        var stop = Stop.finished
+        var journal: String {
+            "push pull \(reached ? "reached" : "not reached"): feeds \(feeds), steps \(steps), stored \(stored), stopped \(stop.rawValue)"
+        }
+    }
+
     func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
                          account targetAccount: String? = nil,
                          thread targetThread: String? = nil,
                          message targetMessage: String? = nil) async -> Bool {
         guard budget > .zero, !Task.isCancelled, let sync = mailboxSync else { return false }
         let deadline = ContinuousClock.now + budget
-        return await withTaskGroup(of: Bool.self) { group in
+        var pull = await withTaskGroup(of: PushPull?.self) { group in
             group.addTask { @MainActor in
                 await self.pullFromPush(sync, until: deadline, includeContent: includeContent,
                                         targetAccount: targetAccount, targetThread: targetThread, targetMessage: targetMessage)
             }
             group.addTask {
                 try? await Task.sleep(until: deadline, clock: .continuous)
-                return false
+                return nil
             }
-            let completed = await group.next() ?? false
+            var pulled = await group.next() ?? nil
             group.cancelAll()
-            return completed
+            for await rest in group { pulled = pulled ?? rest }
+            return pulled ?? PushPull(stop: .budget)
         }
+        if Task.isCancelled, pull.stop != .finished { pull.stop = .cancelled }
+        lastPushPull = pull
+        reportPushPull(pull.journal)
+        return pull.reached
     }
 
     private func pullFromPush(_ sync: GmailMailboxSync, until deadline: ContinuousClock.Instant,
                               includeContent: Bool,
                               targetAccount: String? = nil,
                               targetThread: String? = nil,
-                              targetMessage: String? = nil) async -> Bool {
+                              targetMessage: String? = nil) async -> PushPull {
         let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let fillArchive = includeContent && (normalizedTarget?.isEmpty ?? true)
         pushCatchUp += 1
@@ -2289,7 +2308,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             publishAccounts()
             if fillArchive && !Task.isCancelled { kickCloud() }
         }
-        var ok = false
+        var result = PushPull()
         if includeContent, let account = normalizedTarget, !account.isEmpty,
            let thread = targetThread, !thread.isEmpty {
             let loaded = await loadConversationOnDemand(
@@ -2297,7 +2316,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 hintMessageID: targetMessage,
                 scheduleFollowUp: false
             )
-            if loaded == .loaded { ok = true }
+            if loaded == .loaded { result.reached = true }
         }
         let connected = accounts.filter { $0.state == .connected }
         let split = lastPushAccount.flatMap { last in connected.firstIndex { $0.id == last } }.map { $0 + 1 } ?? 0
@@ -2310,7 +2329,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             ordered = Array(rotated)
         }
         for account in ordered {
-            guard !Task.isCancelled, ContinuousClock.now < deadline else { return ok }
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { result.stop = .budget; return result }
             guard (syncRetryAt[account.id] ?? .distantPast) <= clock.now else { continue }
             lastPushAccount = account.id
             do {
@@ -2324,30 +2343,43 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     failures.remove(account.id)
                     syncHealth[account.id] = progress.hasMore ? .catchingUp : .live
                 }
-                ok = true
+                result.reached = true
+                result.feeds += 1
             } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                ok = true
+                result.reached = true
             } catch {
-                guard !Task.isCancelled else { return ok }
+                guard !Task.isCancelled else { result.stop = .budget; return result }
                 let attempts = min((pushFeedFailures[account.id] ?? 0) + 1, 7)
                 pushFeedFailures[account.id] = attempts
                 recordReadFailure(error, account: account.id, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
             }
         }
-        guard includeContent, let pull = cloudPull else { return ok }
-        while ContinuousClock.now < deadline, !Task.isCancelled {
+        guard includeContent, let pull = cloudPull else { return result }
+        var longestStep = Duration.zero
+        while true {
+            let started = ContinuousClock.now
+            guard !Task.isCancelled, started + longestStep < deadline else { result.stop = .budget; break }
             let step: MailCloudPull.Step
             do { step = try await pull.step(fill: fillArchive) }
-            catch { reportReadFailure("cloud pull " + Self.failureDetail(error)); break }
+            catch {
+                if Task.isCancelled { result.stop = .budget }
+                else { reportReadFailure("cloud pull " + Self.failureDetail(error)); result.stop = .failed }
+                break
+            }
             reportPullProblems(step)
             for item in step.fallback where item.urgent { enqueue(.body(item.id), priority: true) }
-            if step.worked { continue }
+            if step.worked {
+                result.steps += 1
+                result.stored += step.stored.count
+                longestStep = max(longestStep, started.duration(to: .now))
+                continue
+            }
             guard let at = await pull.nextRetry() else { break }
             let wait = Duration.milliseconds(max(0, at - Int64(Date().timeIntervalSince1970 * 1000)))
-            guard ContinuousClock.now + wait < deadline else { break }
+            guard ContinuousClock.now + wait < deadline else { result.stop = .budget; break }
             try? await Task.sleep(for: wait)
         }
-        return ok
+        return result
     }
     func fetchBody(_ id: MailMessageID) { enqueue(.body(id), priority: true) }
     private func enqueue(_ item: Download, priority: Bool) {

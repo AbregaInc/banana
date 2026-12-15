@@ -40,6 +40,10 @@ final class MailCloudPullTests: XCTestCase {
         func hold(_ messages: [GmailMessage]) { for m in messages { held[m.id!] = m } }
         func fail(_ error: Error?, times: Int = Int.max) { failure = error; failuresLeft = times }
         func slow(_ value: Duration) { latency = value }
+        var contentLatency: Duration = .zero
+        var cancelledAs: Error?
+        var contentStarts = 0
+        func slowContents(_ value: Duration, cancelledAs error: Error? = nil) { contentLatency = value; cancelledAs = error }
         func page(account: String, after: String?, limit: Int, fresh: Bool) async throws -> MailCloudFeedPage {
             if latency > .zero { try await Task.sleep(for: latency) }
             pageCalls += 1
@@ -52,7 +56,12 @@ final class MailCloudPullTests: XCTestCase {
         }
         func check(account: String, ids: [String]) async throws {}
         func contents(account: String, ids: [String]) async throws -> [MailCloudContent] {
+            contentStarts += 1
             if latency > .zero { try await Task.sleep(for: latency) }
+            if contentLatency > .zero {
+                do { try await Task.sleep(for: contentLatency) }
+                catch { throw cancelledAs ?? error }
+            }
             attempts += 1
             if let failure, failuresLeft > 0 { failuresLeft -= 1; throw failure }
             asked.append(ids); askedAccounts.append(account)
@@ -524,6 +533,31 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertNil(none, "nothing left waiting")
     }
 
+    func testACancelledRequestIsNotHeldAgainstTheArrivalOrItsAccount() async throws {
+        let cloud = Cloud(), clock = Clock()
+        await cloud.set([entry("n1", date: clock.now - 60_000, labels: ["INBOX", "UNREAD"])])
+        await cloud.hold([Self.full("n1", date: clock.now - 60_000, labels: ["INBOX", "UNREAD"])])
+        let (stores, pull) = try await setup(cloud, clock: clock)
+        await cloud.slowContents(.seconds(30), cancelledAs: GmailError.unknownOutcome)
+        let asking = Task { try await pull.step(fill: true) }
+        let limit = ContinuousClock.now + .seconds(10)
+        while await cloud.contentStarts == 0, ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(10)) }
+        asking.cancel()
+        do {
+            let step = try await asking.value
+            XCTFail("a cancelled request is not a step: \(step.problems)")
+        } catch {
+            XCTAssertTrue(error is CancellationError)
+        }
+        let retry = await pull.nextRetry()
+        XCTAssertNil(retry, "nothing waits because of a request that was stopped")
+        await cloud.slowContents(.zero)
+        let again = try await pull.step(fill: true)
+        XCTAssertEqual(again.stored, [id("n1")], "asked again at once, with no clock advance")
+        let state = try await fetchState(stores, "n1")
+        XCTAssertEqual(state, 2)
+    }
+
     func testAnArrivalTheCloudLacksIsAskedAgainLaterNotInALoop() async throws {
         let cloud = Cloud(), clock = Clock()
         await cloud.set([entry("n1", date: clock.now - 60_000, content: false, labels: ["INBOX", "UNREAD"])])
@@ -705,6 +739,67 @@ final class MailCloudPullTests: XCTestCase {
         while ContinuousClock.now - start < .seconds(15), unread.last != 1 { try await Task.sleep(for: .milliseconds(50)) }
         XCTAssertEqual(unread.first, 0, "not counted while not listed")
         XCTAssertEqual(unread.last, 1, "counted once listed")
+    }
+
+    func testAPushThatFillsUntilItsTimeIsUpKeepsWhatItPulledAndIsNotAFailure() async throws {
+        let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
+        let count = 400
+        let ids = (0..<count).map { "f\($0)" }
+        await cloud.set(ids.enumerated().map { index, id in
+            Entry(id: id, thread: "t-" + id, history: "100", date: Int64(5000 + index), labels: ["INBOX"], deleted: nil, content: true)
+        })
+        await cloud.hold(ids.enumerated().map { index, id in MailCloudPullTests.full(id, date: Int64(5000 + index)) })
+        let (stores, source) = try await source(cloud: cloud, gmail: gmail)
+        var failures: [String] = [], journal: [String] = []
+        source.reportReadFailure = { failures.append($0) }
+        source.reportPushPull = { journal.append($0) }
+        await cloud.slowContents(.milliseconds(300))
+        let first = await source.catchUpFromPush(budget: .seconds(2))
+        let pull = try XCTUnwrap(source.lastPushPull)
+        XCTAssertTrue(first, "the feed was read, so the push reached the mailbox")
+        XCTAssertEqual(pull.stop, .budget)
+        XCTAssertGreaterThan(pull.stored, 0)
+        XCTAssertLessThan(pull.stored, count)
+        XCTAssertEqual(failures, [], "running out of time is not a read failure")
+        XCTAssertEqual(journal, [pull.journal])
+        func held() async throws -> Int {
+            try await stores.index.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM message WHERE fetch_state=2") ?? 0 }
+        }
+        let afterFirst = try await held()
+        XCTAssertEqual(afterFirst, pull.stored, "everything fetched in the window is kept")
+        _ = await source.catchUpFromPush(budget: .seconds(2))
+        let afterSecond = try await held()
+        XCTAssertGreaterThan(afterSecond, afterFirst, "the next push continues")
+        let asked = await cloud.asked.flatMap { $0 }
+        XCTAssertEqual(asked.count, Set(asked).count, "nothing already held is asked for again")
+        XCTAssertEqual(failures, [])
+    }
+
+    func testAPushCutOffInsideARequestIsNotAFailureAndTheMessageComesWithTheNextPush() async throws {
+        let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
+        let date = Int64(Date().timeIntervalSince1970 * 1000) - 60_000
+        await cloud.set([Entry(id: "n1", thread: "t-n1", history: "100", date: date, labels: ["INBOX", "UNREAD"], deleted: nil, content: true)])
+        await cloud.hold([MailCloudPullTests.full("n1", date: date, labels: ["INBOX", "UNREAD"])])
+        let (stores, source) = try await source(cloud: cloud, gmail: gmail)
+        var failures: [String] = []
+        source.reportReadFailure = { failures.append($0) }
+        await cloud.slowContents(.seconds(30), cancelledAs: GmailError.unknownOutcome)
+        let start = ContinuousClock.now
+        let cut = await source.catchUpFromPush(budget: .seconds(1))
+        XCTAssertLessThan(start.duration(to: .now), .seconds(5), "the window ends on time")
+        XCTAssertTrue(cut, "the feed was read before the time ran out")
+        XCTAssertEqual(source.lastPushPull?.stop, .budget)
+        XCTAssertEqual(source.lastPushPull?.stored, 0)
+        XCTAssertEqual(failures, [])
+        let calls = await gmail.calls
+        XCTAssertEqual(calls, [], "a request that was stopped does not fall back to Gmail")
+        await cloud.slowContents(.zero)
+        let next = await source.catchUpFromPush(budget: .seconds(3))
+        XCTAssertTrue(next)
+        XCTAssertEqual(source.lastPushPull?.stop, .finished)
+        let state = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT fetch_state FROM message WHERE gmail_id='n1'") }
+        XCTAssertEqual(state, 2, "pulled at once, with no wait left over from the stopped request")
+        XCTAssertEqual(failures, [])
     }
 
     func testAPushRetriesAPullTheNetworkDroppedInsideItsWindow() async throws {
