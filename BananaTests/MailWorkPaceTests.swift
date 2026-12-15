@@ -121,4 +121,36 @@ final class MailWorkPaceTests: XCTestCase {
         XCTAssertEqual(MailKnobs.pacedShare, 0.2)
         XCTAssertEqual(MailKnobs.pacedPiece, 0.050)
     }
+
+    func testSharedGaugeCoordinatesConcurrentPacedCallersAndChecksMains() throws {
+        final class FakeClock: @unchecked Sendable {
+            var now = ContinuousClock.now
+        }
+        let clock = FakeClock()
+        let gauge = MailPaceGauge(clock: { clock.now })
+        gauge.setVisible(true)
+        gauge.setOnMains { false }
+
+        let p1 = try XCTUnwrap(gauge.pause(afterWorking: 0.05))
+        XCTAssertEqual(p1, 0.20, accuracy: 1e-9)
+
+        let p2 = try XCTUnwrap(gauge.pause(afterWorking: 0.05))
+        XCTAssertEqual(p2, 0.45, accuracy: 1e-9)
+
+        clock.now += .milliseconds(250)
+        let p3 = try XCTUnwrap(gauge.pause(afterWorking: 0.05))
+        XCTAssertEqual(p3, 0.45, accuracy: 1e-9)
+
+        gauge.setOnMains { true }
+        #if os(macOS)
+        XCTAssertEqual(gauge.pace(), .full)
+        XCTAssertEqual(try XCTUnwrap(gauge.pause(afterWorking: 0.5)), 0, accuracy: 1e-9)
+        #else
+        XCTAssertEqual(gauge.pace(), fifth)
+        XCTAssertEqual(try XCTUnwrap(gauge.pause(afterWorking: 0.5)), 2.95, accuracy: 1e-9)
+        gauge.setVisible(false)
+        XCTAssertEqual(gauge.pace(), .stopped)
+        XCTAssertNil(gauge.pause(afterWorking: 0.05))
+        #endif
+    }
 }

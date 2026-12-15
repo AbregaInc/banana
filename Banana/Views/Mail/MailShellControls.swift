@@ -7,6 +7,10 @@ struct MailPlaceTitleMenu: View {
     @ObservedObject var navigation: MailNavigation
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @Environment(\.verticalBarShell) private var verticalBarShell
+    #endif
 
     init(session: MailSession, font: Font? = nil) {
         self.session = session
@@ -44,7 +48,7 @@ struct MailPlaceTitleMenu: View {
     }
 
     private var showsAccounts: Bool {
-        if session.source is MailLiveSource { return true }
+        if session.source.liveMailSource != nil { return true }
         #if DEBUG
         return (session.source as? MailFixtureSource)?.syncFixture != nil
         #else
@@ -69,6 +73,21 @@ struct MailPlaceTitleMenu: View {
             }
             .accessibilityIdentifier("mail.accounts")
         }
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if featureAccess.whatsAppAvailable {
+            Divider()
+            if verticalBarShell {
+                Menu {
+                    MessagesFilterMenuItems(session: session, scope: navigation.scope, showsLanes: false)
+                } label: {
+                    Label("Filter", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .accessibilityIdentifier("messages.inbox.filter.menu")
+            } else {
+                MessagesFilterMenuItems(session: session, scope: navigation.scope)
+            }
+        }
+        #endif
     }
 }
 
@@ -88,22 +107,58 @@ struct MailShellHeaderStatus: View {
 
 struct MailActionsMenu: View {
     let session: MailSession
+    @ObservedObject private var commands: MailCommandState
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @State private var showsNewWhatsApp = false
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #if os(macOS)
+    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+    #elseif os(iOS)
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    #endif
+    #endif
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    private var whatsAppLinked: Bool {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        guard featureAccess.whatsAppAvailable else { return false }
+        #if os(macOS)
+        return macWhatsApp.isLinked
+        #elseif os(iOS)
+        return mobileWhatsApp.isLinked
+        #else
+        return false
+        #endif
+        #else
+        return false
+        #endif
+    }
 
     var body: some View {
+        let state = commands.snapshot
         Menu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                if !state.targetIsWhatsApp {
+                    Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
+                    Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                }
             }
-            .disabled(!session.allowsComposing)
+            .disabled(state.targetIsWhatsApp ? !session.allowsChanges : !session.allowsComposing)
             Section {
-                Button { session.act(.done) } label: { Label("Archive", systemImage: "checkmark") }
-                    .disabled(!session.canPerform(.done))
-                Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                    .disabled(!session.canPerform(.toggleStar))
+                let archive = MailArchiveCommand(archived: state.archiveArchived)
+                Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
+                    .disabled(!state.canArchive)
+                if !state.targetIsWhatsApp {
+                    Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                        .disabled(!state.canToggleStar)
+                }
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                    .disabled(!session.canPerform(.toggleRead))
+                    .disabled(!state.canToggleRead)
                 MailSnoozeMenu(session: session)
             }
             Section { MailSpamItems(session: session) }
@@ -112,6 +167,13 @@ struct MailActionsMenu: View {
                     .accessibilityIdentifier("mail.more.details")
                 Button { session.compose() } label: { Label("New message", systemImage: "square.and.pencil") }
                     .disabled(!session.allowsComposing)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                if whatsAppLinked {
+                    Button { showsNewWhatsApp = true } label: {
+                        Label("New WhatsApp message", systemImage: "bubble.left.and.bubble.right")
+                    }
+                }
+                #endif
                 MailDiscardDraftItem(session: session)
             }
             ReportProblemMenuItem()
@@ -125,10 +187,184 @@ struct MailActionsMenu: View {
         .menuIndicator(.hidden)
         .accessibilityLabel("More")
         .accessibilityIdentifier("mail.more")
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed { showsNewWhatsApp = false }
+        }
+        .sheet(isPresented: $showsNewWhatsApp) {
+            NewWhatsAppMessageSheet(session: session)
+        }
+        #endif
     }
 }
 
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MessagesInboxLanePicker: View {
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+
+    var body: some View {
+        Picker("Inbox", selection: $inboxController.lane) {
+            ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
+                Text(lane.title).tag(lane)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    static func shows(for scope: MailScope) -> Bool {
+        MessagesInboxLane.showsPicker(for: scope, available: FeatureAccessStore.shared.whatsAppAvailable)
+    }
+}
+
+struct MessagesInboxFilterMenuItems: View {
+    let session: MailSession
+    let scope: MailScope
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+
+    private var scopeUnread: Bool { scope.filters.contains(.unread) }
+    private var isActive: Bool {
+        inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread)
+    }
+
+    var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { isActive },
+            set: { enabled in
+                if !enabled, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterEnabled(enabled)
+            }
+        )
+    }
+
+    var unreadMailBinding: Binding<Bool> {
+        Binding(
+            get: { scopeUnread || inboxController.inboxFilter.unreadMail },
+            set: { value in
+                if !value, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterUnreadMail(value)
+            }
+        )
+    }
+
+    var unreadWhatsAppBinding: Binding<Bool> {
+        Binding(
+            get: { scopeUnread || inboxController.inboxFilter.unreadWhatsApp },
+            set: { value in
+                if !value, scopeUnread {
+                    session.switchTo(MailListModel.scope(toggling: .unread, in: scope))
+                }
+                inboxController.setFilterUnreadWhatsApp(value)
+            }
+        )
+    }
+
+    var body: some View {
+        Toggle("Filter enabled", isOn: enabledBinding)
+        Divider()
+        Section("Filter config") {
+            Toggle("Unread email only", isOn: unreadMailBinding)
+            Toggle("Unread WhatsApp only", isOn: unreadWhatsAppBinding)
+        }
+    }
+}
+
+struct MessagesInboxFilterControl: View {
+    let session: MailSession
+    let scope: MailScope
+    @ObservedObject private var inboxController = MessagesInboxController.shared
+
+    private var scopeUnread: Bool { scope.filters.contains(.unread) }
+    private var isActive: Bool {
+        inboxController.inboxFilter.isActive(for: inboxController.accountScope, scopeHasUnread: scopeUnread)
+    }
+
+    var body: some View {
+        let menuItems = MessagesInboxFilterMenuItems(session: session, scope: scope)
+        HStack(spacing: 0) {
+            Button { menuItems.enabledBinding.wrappedValue = !isActive } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: isActive ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Text("Filter")
+                }
+                .padding(.leading, DS.Space.s)
+                .padding(.trailing, DS.Space.xs)
+                .padding(.vertical, DS.Space.xs)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(isActive ? DS.Palette.accent : Color.primary)
+            .accessibilityLabel("Filter")
+            .accessibilityValue(isActive ? "On" : "Off")
+            .accessibilityIdentifier("messages.inbox.filter.toggle")
+            .help(isActive ? "Filter on: \(inboxController.inboxFilter.summary)" : "Filter off (\(inboxController.inboxFilter.summary))")
+
+            Rectangle()
+                .fill(DS.Palette.separator)
+                .frame(width: 1, height: 14)
+
+            Menu {
+                menuItems
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, DS.Space.xs + 2)
+                    .padding(.vertical, DS.Space.xs)
+                    .contentShape(Rectangle())
+            }
+            #if os(macOS)
+            .menuStyle(.borderlessButton)
+            #endif
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .foregroundStyle(isActive ? DS.Palette.accent : Color.secondary)
+            .accessibilityLabel("Filter config")
+            .accessibilityIdentifier("messages.inbox.filter.config")
+            .help("Filter config")
+        }
+        .font(.caption.weight(.medium))
+        .background(isActive ? DS.Palette.accent.opacity(0.14) : Color.primary.opacity(0.06), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(isActive ? DS.Palette.accent.opacity(0.45) : DS.Palette.separator.opacity(0.6))
+        }
+    }
+}
+#endif
+
 #if os(iOS)
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+private struct MessagesWideInboxControls: View {
+    let session: MailSession
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+
+    var body: some View {
+        let _ = featureAccess.whatsAppAvailable
+        if MessagesInboxLanePicker.shows(for: navigation.scope) {
+            MessagesInboxLanePicker()
+            MessagesInboxFilterControl(session: session, scope: navigation.scope)
+        }
+    }
+}
+
+private struct MessagesShellInboxControls: View {
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+
+    var body: some View {
+        let _ = featureAccess.whatsAppAvailable
+        if MessagesInboxLanePicker.shows(for: navigation.scope) {
+            MessagesInboxLanePicker()
+        }
+    }
+}
+#endif
+
 struct MailShellTopRow: View {
     let session: MailSession
     let scope: MailScope
@@ -141,6 +377,9 @@ struct MailShellTopRow: View {
             } else {
                 MailPlaceTitleMenu(session: session)
                 MailHeaderSyncStatus(source: session.source, scope: scope)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                MessagesShellInboxControls(navigation: session.navigation)
+                #endif
             }
             MailActionsMenu(session: session)
                 .font(.title3)
@@ -169,14 +408,11 @@ struct MailWideTopRow: View {
                 .padding(.horizontal, DS.Space.s)
                 .frame(minHeight: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            MessagesWideInboxControls(session: session, navigation: session.navigation)
+            #endif
             MailShellHeaderStatus(session: session)
             ShellToolbarField()
-            if ShellAssistant.isAvailable {
-                ShellAIButton()
-                    .font(.title3)
-                    .frame(width: 44, height: 44)
-                    .glassEffect(.regular.interactive(), in: .circle)
-            }
             MailActionsMenu(session: session)
                 .font(.title3)
                 .frame(width: 44, height: 44)

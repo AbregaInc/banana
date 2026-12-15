@@ -82,7 +82,7 @@ export async function runJob(deps) {
     t, t - RENEW_BEFORE);
   await deps.db.batch(forgetUnwatched());
   await deps.db.run("DELETE FROM devices WHERE push_token IS NULL AND updated_at < ?", t - STALE_DEVICE);
-  await deps.db.run("DELETE FROM diagnostics WHERE received_at < ?", t - KEEP_DIAGNOSTICS);
+  await deps.db.run("DELETE FROM diagnostics WHERE received_at < ? AND kind <> 'performance'", t - KEEP_DIAGNOSTICS);
   await forgetShares(deps);
   await forgetOldOperations(deps);
   try { await forgetOldReports(deps, t); }

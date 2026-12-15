@@ -66,7 +66,8 @@ No tethered Mac is required for this path.
 
 ## Power and privacy constraints
 
-- There is no telemetry timer, network exporter, or backend.
+- This structured journal has no automatic network exporter. Separate usage, MetricKit and anonymous
+  assistant performance uploads are described in [collection and service](design/DIAGNOSTICS.md).
 - Most operations write only start and terminal transitions.
 - A running Watch workout adds one checkpoint per minute; sensor samples are never logged.
 - Watch incident files cross the radio only after recovery or a validated critical failure.

@@ -1,0 +1,652 @@
+@testable import BananaWhatsApp
+import Foundation
+import Testing
+
+@Test func inboxIncludesDirectAndGroupChats() throws {
+    let rows = [("group", false), ("dm", false), ("group", true), ("newsletter", false)].enumerated().map { index, chat in
+        ["jid": String(index), "name": "", "kind": chat.0, "archived": chat.1,
+         "last_message_ts": "2026-12-01T12:00:00Z", "unread": false] as [String: Any]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
+    let chats = try WhatsAppInbox.chats(data)
+    #expect(try WhatsAppInbox.chats(data, includingArchived: true).map(\.jid) == ["0", "1", "2"])
+    #expect(chats.map(\.title) == ["Unnamed group", "Unknown contact"])
+    #expect(try WhatsAppInbox.chats(Data(#"{"success":true,"data":null}"#.utf8)).isEmpty)
+}
+
+@Test func mobileChatPagesReachTheFiftyFirstChatThroughFilteredRows() throws {
+    let rows = (0..<51).map { index in
+        ["jid": String(index), "name": "", "kind": index == 49 ? "newsletter" : "dm", "archived": false,
+         "last_message_ts": "2026-12-01T12:00:00Z", "unread": true] as [String: Any]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
+    let first = try WhatsAppInbox.chatPage(data, limit: 50)
+    #expect(first.chats.count == 49)
+    #expect(first.hasMore)
+    let second = try WhatsAppInbox.chatPage(data, limit: 100)
+    #expect(second.chats.last?.jid == "50")
+    #expect(!second.hasMore)
+}
+
+@Test func unchangedChatPagesKeepTheTailWithoutPollingTheWholeArchive() async throws {
+    var reads: [Int] = []
+    var rows = (0..<2_000).map { index in
+        ["jid": String(index), "name": "", "kind": "dm", "archived": false,
+         "last_message_ts": "2026-12-01T12:00:00Z", "unread": false] as [String: Any]
+    }
+    func fetch(_ count: Int) throws -> Data {
+        reads.append(count)
+        return try JSONSerialization.data(withJSONObject: ["success": true, "data": Array(rows.prefix(count))])
+    }
+    let full = try WhatsAppInbox.chatPage(fetch(2_001), limit: 2_000)
+    func poll(_ limit: Int) async throws -> [WhatsAppChat] {
+        try await WhatsAppInbox.refreshChatPage(requested: 2_000, limit: limit,
+                                               previous: full.chats, hasMore: full.hasMore, fetch: fetch).chats
+    }
+    let unchanged = try await poll(50)
+    #expect(unchanged == full.chats)
+    #expect(reads == [2_001, 51])
+    rows[1_999]["unread"] = true
+    let periodic = try await poll(2_000)
+    #expect(periodic.last?.unread == true)
+    rows[0]["unread"] = true
+    let changed = try await poll(50)
+    #expect(changed.first?.unread == true)
+    #expect(changed.last?.unread == true)
+    #expect(reads == [2_001, 51, 2_001, 51, 2_001])
+    rows.removeLast(1_990)
+    let shortened = try await poll(50)
+    #expect(shortened.count == 10)
+}
+
+@Test func directInboxRechecksContactsAfterOneMinuteOrAChangeToOwnerOrIdentities() {
+    let now = ContinuousClock.now
+    let identities = Set((1...2_000).map { "\($0)@lid" })
+    let checked = WhatsAppInbox.ContactRefresh(owner: "one", identities: identities, checkedAt: now, expandedAt: now)
+    let polls = stride(from: 3, to: 60, by: 3)
+    let lookups = polls.filter { !checked.covers(owner: "one", identities: identities, at: now + .seconds($0)) }
+    #expect(lookups.isEmpty)
+    let limits = polls.map { checked.pollLimit(owner: "one", requested: 2_000, limit: 50, at: now + .seconds($0)) }
+    #expect(limits == Array(repeating: 50, count: 19))
+    #expect(checked.pollLimit(owner: "one", requested: 2_000, limit: 50, at: now + .seconds(60)) == 2_000)
+    #expect(checked.pollLimit(owner: "two", requested: 2_000, limit: 50, at: now + .seconds(3)) == 2_000)
+    #expect(checked.pollLimit(owner: "one", requested: 2_100, limit: 2_100, at: now + .seconds(3)) == 2_100)
+    #expect(!checked.covers(owner: "one", identities: identities, at: now + .seconds(60)))
+    #expect(!checked.covers(owner: "two", identities: identities, at: now + .seconds(3)))
+    #expect(!checked.covers(owner: "one", identities: identities.union(["new@lid"]), at: now + .seconds(3)))
+    #expect(checked.covers(owner: "one", identities: ["1@lid"], at: now + .seconds(3)))
+}
+
+@Test func partialRefreshKeepsOnlyUnchangedOlderPreviewsOutsideTheRecentPage() throws {
+    let previous = ["kept", "edited", "revoked", "deleted", "changed", "removed"].map {
+        WhatsAppChat(jid: $0, name: "", kind: "group", last_message_ts: .distantPast, archived: false, unread: true)
+    }
+    var current = Array(previous.dropLast())
+    current[4].unread = false
+    let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.jid, "Old text") })
+    let messages = ["edited", "revoked", "deleted"].map { chat in
+        ["ChatJID": chat, "MsgID": chat, "SenderName": "Noor", "SenderJID": "sender",
+         "Timestamp": "2026-12-01T12:00:00Z", "FromMe": false, "Text": "New text", "DisplayText": "",
+         "MediaType": "", "DeletedForMe": chat == "deleted", "Revoked": chat == "revoked"] as [String: Any]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": messages]])
+    let recent = try WhatsAppInbox.records(data)
+    let merged = WhatsAppInbox.retainingOlderPreviews(old, from: previous, in: current, recent: recent, names: .init())
+    #expect(merged == ["kept": "Old text", "edited": "Noor: New text", "revoked": "Noor: Message deleted"])
+}
+
+@Test func unchangedReaderPollsSkipRepeatedWorkAndRefreshChangedReceipts() throws {
+    let now = ContinuousClock.now
+    let repair = WhatsAppHistoryRepair(store: URL.temporaryDirectory.appending(path: UUID().uuidString))
+    let owner = "100@s.whatsapp.net", chat = "2@g.us"
+    var reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    var resolutions = 0
+    var directory = WhatsAppNames()
+    try directory.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"100@s.whatsapp.net"}}"#.utf8))
+    func data(_ text: String, receipt: Int = 0, media: String = "") throws -> Data {
+        let row: [String: Any] = ["ChatJID": chat, "MsgID": "one", "SenderName": "Noor", "SenderJID": owner,
+                                  "FromMe": true, "Revoked": false, "DeletedForMe": false, "Text": text,
+                                  "DisplayText": text, "MediaType": media, "ReadBy": receipt]
+        return try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]], options: .sortedKeys)
+    }
+    func poll(_ data: Data, seconds: Int, resolved: Bool = true) throws -> WhatsAppInbox.Timeline? {
+        try reader.update(data, names: directory, repair: repair, at: now + .seconds(seconds)) { _, _ in
+            resolutions += 1
+            return resolved
+        }
+    }
+    let first = try data("Hello")
+    #expect(try poll(first, seconds: 0)?.messages.first?.ReadBy == 0)
+    let repeats = stride(from: 3, to: 60, by: 3)
+    for tick in repeats { #expect(try poll(first, seconds: tick) == nil) }
+    #expect(Array(repeats).count == 19)
+    #expect(resolutions == 1)
+    #expect(try poll(first, seconds: 60) != nil)
+    #expect(try poll(data("Hello", receipt: 1), seconds: 61)?.messages.first?.ReadBy == 1)
+    #expect(try poll(data("Edited"), seconds: 62)?.messages.first?.Text == "Edited")
+    try directory.replaceGroups(Data(#"{"success":true,"data":[{"JID":"2@g.us","Name":"Plan"}]}"#.utf8))
+    #expect(try poll(data("Edited"), seconds: 63) != nil)
+    #expect(try poll(first, seconds: 64, resolved: false) != nil)
+    #expect(try poll(first, seconds: 65) != nil)
+    reader = WhatsAppInbox.HistoryReader(owner: owner, chat: chat, limit: 75, anchor: nil)
+    #expect(try poll(first, seconds: 66) != nil)
+    for changedExternally in try [data("Poll: Check"), data("Poll vote"), data(""), data("Pin", media: "location")] {
+        #expect(try poll(changedExternally, seconds: 67) != nil)
+        #expect(try poll(changedExternally, seconds: 68) != nil)
+    }
+}
+
+@Test func readAcknowledgementFollowsAcceptanceAndRetriesOnlyWhileNeeded() {
+    let now = ContinuousClock.now
+    var boundary = WhatsAppInbox.ReadBoundary()
+    func begin(_ id: String, at instant: ContinuousClock.Instant) -> Bool { boundary.begin(id, at: instant) }
+    #expect(begin("first", at: now))
+    #expect(!begin("first", at: now))
+    boundary.finish("first", accepted: false, at: now)
+    #expect(!begin("first", at: now + .seconds(3)))
+    #expect(begin("first", at: now + .seconds(15)))
+    boundary.finish("first", accepted: true, at: now + .seconds(15))
+    #expect(!begin("first", at: now + .seconds(18)))
+    #expect(begin("second", at: now + .seconds(18)))
+    boundary.finish("second", accepted: false, at: now + .seconds(18))
+    #expect(begin("newest", at: now + .seconds(19)))
+}
+
+@Test func transcriptIsOrderedAndScoped() throws {
+    let rows = ["new", "deleted", "foreign", "old"].map {
+        ["ChatJID": $0 == "foreign" ? "other" : "selected", "MsgID": $0, "SenderName": "",
+         "SenderJID": "sender", "FromMe": false, "Text": $0, "DisplayText": "", "MediaType": "",
+         "DeletedForMe": $0 == "deleted", "Revoked": $0 == "old"] as [String: Any]
+    }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let texts = try WhatsAppInbox.messages(data, in: "selected")
+    #expect(texts.map(\.body) == ["Message deleted", "new"])
+}
+
+@Test func readBoundaryRequiresAReadableIncomingMessage() throws {
+    let kinds = ["inbound", "outgoing", "revoked", "deleted", "reaction", "pending"]
+    let rows = kinds.map { kind in
+        ["ChatJID": "1@g.us", "MsgID": kind, "SenderName": "", "SenderJID": "1@lid",
+         "FromMe": kind == "outgoing", "Text": "", "DisplayText": kind == "pending" ? "(message)" : "Hello",
+         "MediaType": "", "ReactionToID": kind == "reaction" ? "inbound" : "",
+         "DeletedForMe": kind == "deleted", "Revoked": kind == "revoked"] as [String: Any]
+    }
+    let page = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    #expect(try WhatsAppInbox.records(page).filter(\.isInboundReadBoundary).map(\.id) == ["inbound"])
+}
+
+@Test func replyRequiresProviderAcknowledgementForExactThread() throws {
+    for (sent, destination, id, accepted) in [(true, "group", "msg", true), (true, "other", "msg", false),
+                                               (true, "group", "", false), (false, "group", "msg", false)] {
+        let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["sent": sent, "to": destination, "id": id]])
+        #expect(try WhatsAppInbox.accepted(data, in: "group") == accepted)
+    }
+}
+
+@Test func longContainerPathsRetainTheSameStoreWithinUnixSocketLimit() throws {
+    let root = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    let directory = root.appending(path: String(repeating: "a", count: 110))
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let store = try WhatsAppModule.socketStore(directory)
+    #expect(store.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
+    try Data("fixture".utf8).write(to: store.appending(path: "marker"))
+    #expect(try Data(contentsOf: directory.appending(path: "marker")) == Data("fixture".utf8))
+}
+
+@Test func previewsKeepTheNewestVisibleMessagePerChat() throws {
+    let rows = [("first", "removed", true), ("first", "latest", false), ("second", "hello", false), ("first", "older", false)]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": [
+        "messages": rows.map { chat, body, deleted in
+            ["ChatJID": chat, "MsgID": body, "SenderName": "Noor", "SenderJID": "sender", "FromMe": false,
+             "Text": body, "DisplayText": "", "MediaType": "", "DeletedForMe": deleted, "Revoked": false] as [String: Any]
+        }, "page": ["next_cursor": "next"]
+    ]])
+    let records = try WhatsAppInbox.records(data)
+    let previews = WhatsAppInbox.previews(records, names: .init())
+    #expect(previews == ["first": "Noor: latest", "second": "Noor: hello"])
+    #expect(try WhatsAppInbox.previews(data) == previews)
+    #expect(try WhatsAppInbox.cursor(data) == "next")
+}
+
+@MainActor @Test func uncertainSendSurvivesReopenAndNewerDraftSurvivesAcknowledgement() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let reply = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
+    defaults.set("Original", forKey: reply.draftKey)
+    #expect(reply.begin())
+    let restored = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
+    #expect(!restored.begin())
+    #expect(defaults.string(forKey: restored.draftKey) == "Original")
+    #expect(WhatsAppReply(account: "two", jid: "123@g.us", defaults: defaults).begin())
+    defaults.set("Revision", forKey: reply.draftKey)
+    #expect(!restored.accepted(text: "Original"))
+    #expect(defaults.string(forKey: reply.draftKey) == "Revision")
+    #expect(reply.begin())
+    #expect(reply.accepted(text: "Revision"))
+    #expect(defaults.object(forKey: reply.draftKey) == nil)
+}
+
+@Test func accountFilterDistinguishesAllMailFromMixedMessages() {
+    for linked in [true, false] {
+        #expect(MessagesAccountScope.email.showsMailList(whatsAppLinked: linked))
+        #expect(!MessagesAccountScope.whatsApp.showsMailList(whatsAppLinked: linked))
+    }
+    #expect(!MessagesAccountScope.all.showsMailList(whatsAppLinked: true))
+    #expect(MessagesAccountScope.all.showsMailList(whatsAppLinked: false))
+    #expect(MessagesAccountScope.email.title(email: nil) == "All Mail")
+    #expect(MessagesAccountScope.email.title(email: "Work") == "Work")
+    #expect(MessagesAccountScope.all.title(email: "Work") == "All accounts")
+    #expect(MessagesAccountScope.whatsApp.title(email: "Work") == "WhatsApp")
+}
+
+@Test func whatsAppNamesUseVerifiedIdentitiesAndPreserveDestinations() throws {
+    var names = WhatsAppNames()
+    try names.replaceContacts(Data(#"{"success":true,"data":[{"jid":"123@s.whatsapp.net","alias":"Noor","system_name":"","name":"123@lid"}]}"#.utf8))
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    #expect(names.person("456@lid", suggested: "456@lid") == "Noor")
+    #expect(names.person("999@lid", suggested: "999") == "Unknown contact")
+    #expect(names.person("234@s.whatsapp.net", suggested: "") == "+234")
+    #expect(names.person("999@lid", suggested: "Noor Haddad") == "Noor Haddad")
+    #expect(names.key("999@lid") == "999@lid")
+}
+
+@Test func reactionsApplyPerAuthorAcrossPagesAndThreads() throws {
+    func event(_ id: String, _ who: String, _ emoji: String, _ chat: String = "123@g.us") -> [String: Any] {
+        ["ChatJID": chat, "MsgID": id, "SenderName": "Noor", "SenderJID": who, "FromMe": false,
+         "Text": "", "DisplayText": "preview", "MediaType": "", "ReactionToID": "original",
+         "ReactionEmoji": emoji, "DeletedForMe": false, "Revoked": false]
+    }
+    func page(_ rows: [[String: Any]]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    }
+    let recent = try WhatsAppInbox.timeline(page([event("4", "a", ""), event("3", "b", "❤️"),
+                                                  event("2", "a", "👍"), event("other", "c", "😂", "456@g.us")]),
+                                            in: "123@g.us", names: .init())
+    #expect(recent.messages.isEmpty)
+    var original = event("original", "a", "")
+    original["ReactionToID"] = ""
+    let earlier = try WhatsAppInbox.timeline(page([event("1", "b", "😂"), original]),
+        in: "123@g.us", names: .init(), newer: recent.reactions)
+    #expect(earlier.messages.map(\.id) == ["original"])
+    #expect(earlier.reactions["original"] == ["a": "", "b": "❤️"])
+}
+
+@Test func reactionAcknowledgementMatchesThreadTargetAndEmoji() throws {
+    let data = Data(#"{"success":true,"data":{"sent":true,"to":"123@g.us","id":"event","target":"original","reaction":"👍"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "original", emoji: "👍"))
+    #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "another", emoji: "👍"))
+    #expect(try !WhatsAppInbox.acceptedReaction(data, in: "123@g.us", target: "original", emoji: ""))
+}
+
+@Test func repliesSeparateQuotedContextFromAuthoredText() throws {
+    func row(_ id: String, _ text: String, _ display: String, target: String = "") -> [String: Any] {
+        ["ChatJID": "123@g.us", "SenderJID": id == "original" ? "" : "456@lid", "SenderName": "Noor", "FromMe": id == "original",
+         "MsgID": id, "Text": text, "DisplayText": display, "MediaType": "", "quoted_msg_id": target,
+         "Revoked": false, "DeletedForMe": false]
+    }
+    var deleted = row("deleted", "private", "private")
+    deleted["DeletedForMe"] = true
+    var photo = row("photo", "", "> First\nsecond\nSent photo", target: "missing")
+    photo["MediaType"] = "image"
+    photo["MediaCaption"] = "New caption"
+    let rows = [row("reply", "Yes\nTomorrow", "> First\nsecond\nYes\nTomorrow", target: "original"),
+                row("literal", "> Plain\ntext", "> Plain\ntext"), row("original", "First\nsecond", "First\nsecond"),
+                photo, deleted, row("removed", "OK", "> private\nOK", target: "deleted")]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let timeline = try WhatsAppInbox.timeline(data, in: "123@g.us", names: .init())
+    #expect(timeline.quotes["reply"]?.author == "You")
+    #expect(timeline.quotes["reply"]?.excerpt == "First\nsecond")
+    #expect(timeline.messages.first { $0.id == "reply" }?.body == "Yes\nTomorrow")
+    #expect(timeline.quotes["literal"] == nil)
+    #expect(timeline.messages.first { $0.id == "literal" }?.body == "> Plain\ntext")
+    #expect(timeline.messages.first { $0.id == "photo" }?.body == "New caption")
+    #expect(timeline.quotes["photo"]?.excerpt == "First\nsecond")
+    #expect(timeline.quotes["removed"]?.excerpt == "Message deleted")
+    #expect(try WhatsAppInbox.previews(data)["123@g.us"] == "Noor: Yes\nTomorrow")
+}
+
+@Test func connectorPlaceholdersPreserveAvailableContentAndLiteralMessages() throws {
+    func row(_ id: String, text: String = "", fields: [String: Any] = [:]) -> [String: Any] {
+        let base: [String: Any] = ["ChatJID": "123@s.whatsapp.net", "MsgID": id, "SenderName": "", "SenderJID": "",
+                                   "FromMe": false, "Text": text, "DisplayText": "(message)", "MediaType": "",
+                                   "DeletedForMe": false, "Revoked": false]
+        return base.merging(fields) { _, override in override }
+    }
+    let rows = [row("missing"), row("text", text: "Original text"), row("literal", text: "(message)"),
+                row("caption", fields: ["MediaCaption": "Map"]), row("file", fields: ["Filename": "map.pdf"]),
+                row("photo", fields: ["MediaType": "image"]), row("revoked", fields: ["Revoked": true]),
+                row("reply", fields: ["DisplayText": "> (message)\n(message)", "quoted_msg_id": "text"])]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let page = try WhatsAppInbox.timeline(data, in: "123@s.whatsapp.net", names: .init())
+    let byID = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.id, $0) })
+    #expect(byID["missing"]?.content == nil)
+    #expect(byID["missing"]?.body == "Message content missing from Banana’s history")
+    #expect(byID["literal"]?.body == "(message)")
+    #expect(byID["caption"]?.body == "Map")
+    #expect(byID["file"]?.body == "map.pdf")
+    #expect(byID["photo"]?.body == "Image")
+    #expect(byID["revoked"]?.body == "Message deleted")
+    #expect(byID["reply"]?.content == nil)
+    #expect(page.quotes["reply"]?.excerpt == "Original text")
+    #expect(try WhatsAppInbox.previews(data)["123@s.whatsapp.net"] == "Original text")
+}
+
+@Test func photoRecordsKeepTheirOwnCaptionsIDsAndVisibility() throws {
+    func row(_ id: String, _ text: String, media: String = "", caption: String = "", revoked: Bool = false, deleted: Bool = false) -> [String: Any] {
+        ["ChatJID": "1@g.us", "MsgID": id, "SenderJID": "2@lid", "SenderName": "", "FromMe": false,
+         "Text": text, "DisplayText": text, "MediaType": media, "MediaCaption": caption, "Revoked": revoked, "DeletedForMe": deleted]
+    }
+    let rows = [row("second", "Sent image", media: "image", caption: "Second caption"), row("first", "Sent image", media: "image"),
+                row("album", "[Album: 2 images]"), row("removed", "Sent image", media: "image", revoked: true),
+                row("local-delete", "Sent image", media: "image", deleted: true), row("literal", "[Album: text images]")]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
+    let visible = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init()).messages
+    #expect(visible.filter(\.isPhoto).map(\.id) == ["first", "second"])
+    #expect(visible.compactMap(\.albumPhotoCount) == [2])
+    #expect(visible.last?.content == "Second caption")
+    let items = WhatsAppInbox.chatItems(visible, names: .init())
+    #expect(items.map(\.id) == ["literal", "removed", "album"])
+    #expect(items.last?.photos.map(\.id) == ["first", "second"])
+    let album = try #require(visible.first { $0.id == "album" })
+    let photo = try #require(visible.first { $0.id == "first" })
+    let boundary = try #require(visible.first { $0.id == "literal" })
+    #expect(WhatsAppInbox.chatItems([album, photo, boundary, photo], names: .init()).map(\.id) == ["album", "literal", "first"])
+    #expect(WhatsAppInbox.chatItems([album, photo, photo, photo], names: .init()).count == 2)
+}
+
+@Test func explicitGroupParticipantOverridesAContradictoryDirection() throws {
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let chat = "1@g.us"
+    #expect(names.isOutgoing(chat: chat, sender: "456@lid", reported: false))
+    #expect(names.isOutgoing(chat: chat, sender: "456:4@lid", reported: false))
+    #expect(names.isOutgoing(chat: chat, sender: chat, reported: true))
+    #expect(names.isOutgoing(chat: "789@s.whatsapp.net", sender: "789@s.whatsapp.net", reported: true))
+    let row: [String: Any] = ["ChatJID": chat, "MsgID": "foreign", "SenderJID": "789@s.whatsapp.net", "SenderName": "Noor",
+                              "FromMe": true, "Text": "Hello", "DisplayText": "Hello", "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
+    #expect(try WhatsAppInbox.timeline(data, in: chat, names: names).messages.first?.FromMe == false)
+    #expect(try WhatsAppInbox.previews(data, names: names)[chat] == "Noor: Hello")
+}
+
+@Test func mentionsResolveFromTheLinkedDirectoryAcrossConversationSurfaces() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"345@lid","jid":"123@s.whatsapp.net","lid":"345@lid","name":"Noor Haddad","resolved":true}]}"#.utf8))
+    let source = "(@345), @123! @789 a@345.example https://example.org/@345 `@345`"
+    let expected = "(@Noor Haddad), @Noor Haddad! @789 a@345.example https://example.org/@345 `@345`"
+    let row: [String: Any] = ["ChatJID": "1@g.us", "MsgID": "one", "SenderJID": "2@lid", "SenderName": "Sender", "FromMe": false,
+                              "Text": source, "DisplayText": source, "MediaType": "", "Revoked": false, "DeletedForMe": false]
+    let reply = row.merging(["MsgID": "two", "Text": "Reply", "DisplayText": "> @345\nReply", "quoted_msg_id": "one"]) { _, new in new }
+    let photo = row.merging(["MsgID": "three", "MediaType": "image", "MediaCaption": "@345"]) { _, new in new }
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row, reply, photo]]])
+    let ids = WhatsAppInbox.identities(try WhatsAppInbox.records(data))
+    #expect(ids.contains("345@lid") && ids.contains("345@s.whatsapp.net"))
+    let page = try WhatsAppInbox.timeline(data, in: "1@g.us", names: names)
+    #expect(page.messages.last?.body == expected)
+    #expect(page.messages.last?.mentions?.map { (expected as NSString).substring(with: $0.range) } == ["@Noor Haddad", "@Noor Haddad"])
+    #expect(page.quotes["two"]?.mentions.map(\.range) == [NSRange(location: 0, length: 12)])
+    #expect(page.quotes["two"]?.excerpt == "@Noor Haddad")
+    #expect(page.quotes["two"]?.mentions.first?.jid == "123@s.whatsapp.net")
+    #expect(page.messages.first?.mentions?.first?.phone == "+123")
+    #expect(WhatsAppMention(range: NSRange(location: 0,length: 2), jid: "345@lid", name: "Noor").phone == nil)
+    #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
+    #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)
+}
+
+@Test func transcriptContinuityUsesVerifiedAuthorTimeAndUniqueMessageIDsAcrossPages() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    func row(_ id: String, _ sender: String, _ time: String, kind: String = "") throws -> WhatsAppText {
+        let fields: [String: Any] = ["MsgID":id,"ChatJID":"1@g.us","SenderJID":sender,"SenderName":"",
+            "Text":kind.isEmpty ? id : "","DisplayText":"","MediaType":"","PayloadKind":kind,"FromMe":false,
+            "Timestamp":"2026-01-01T" + time + "Z","Revoked":false,"DeletedForMe":false]
+        let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[fields]]])
+        return try #require(WhatsAppInbox.records(data).first)
+    }
+    let first = try row("a","456@lid","12:00:00")
+    let same = try row("b","123@s.whatsapp.net","12:00:30")
+    let later = try row("c","456@lid","12:06:00")
+    let group = try row("d","456@lid","12:06:01",kind:"stub:GROUP_CREATE")
+    let again = try row("e","456@lid","12:06:02")
+    let other = try row("f","789@lid","12:06:03")
+    let newest = [other,again,group]
+    let older = [group,later,same,first]
+    let history = WhatsAppInbox.timeline(records:newest + older,cursor:"older",in:"1@g.us",names:names)
+    let items = WhatsAppInbox.chatItems(history.messages,names:names)
+    #expect(items.map(\.id) == ["a","b","c","d","e","f"])
+    #expect(items.map(\.endsSenderRun) == [false,true,true,true,true,true])
+    #expect(items.map(\.startsDay) == [true,false,false,false,false,false])
+    #expect(items.map(\.startsSenderRun) == [true,false,true,true,true,true])
+    #expect(history.cursor == "older")
+}
+
+@Test func sendReceiptMatchesCanonicalAliasAndSurfacesErrorMessage() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"14155550199@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+
+    let directData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":"msg-1"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(directData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
+
+    let aliasData = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"msg-2"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(aliasData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
+
+    let unmappedData = Data(#"{"success":true,"data":{"sent":true,"to":"789@lid","id":"msg-4"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(unmappedData, in: "789@lid", names: names) == "789@lid")
+
+    let deviceData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199:0@s.whatsapp.net","id":"msg-5"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(deviceData, in: "14155550199@s.whatsapp.net", names: names) == "14155550199@s.whatsapp.net")
+
+    let otherData = Data(#"{"success":true,"data":{"sent":true,"to":"999@s.whatsapp.net","id":"msg-3"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(otherData, in: "14155550199@s.whatsapp.net", names: names) == nil)
+
+    let missingIDData = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":""}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedChat(missingIDData, in: "14155550199@s.whatsapp.net", names: names) == nil)
+
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"Not registered on WhatsApp"}"#.utf8)) == "Not registered on WhatsApp")
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":true,"data":{}}"#.utf8)) == nil)
+    #expect(WhatsAppInbox.errorMessage(from: Data(#"{"success":false,"error":"   "}"#.utf8)) == nil)
+}
+
+@Test func sendAndReactionReceiptsMatchCanonicalAliases() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"14155550199@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+
+    let lidReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"msg-1"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(lidReceipt, in: "14155550199@s.whatsapp.net", names: names))
+    #expect(try !WhatsAppInbox.accepted(lidReceipt, in: "14155550100@s.whatsapp.net", names: names))
+
+    let phoneReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199@s.whatsapp.net","id":"msg-2"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(phoneReceipt, in: "456@lid", names: names))
+
+    let deviceReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"14155550199:2@s.whatsapp.net","id":"msg-3"}}"#.utf8)
+    #expect(try WhatsAppInbox.accepted(deviceReceipt, in: "14155550199@s.whatsapp.net", names: names))
+
+    let unrelatedLid = Data(#"{"success":true,"data":{"sent":true,"to":"789@lid","id":"msg-4"}}"#.utf8)
+    #expect(try !WhatsAppInbox.accepted(unrelatedLid, in: "14155550199@s.whatsapp.net", names: names))
+
+    let reactionLidReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"react-1","target":"orig-1","reaction":"👍"}}"#.utf8)
+    #expect(try WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "orig-1", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "999@s.whatsapp.net", target: "orig-1", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "other", emoji: "👍", names: names))
+    #expect(try !WhatsAppInbox.acceptedReaction(reactionLidReceipt, in: "14155550199@s.whatsapp.net", target: "orig-1", emoji: "❤️", names: names))
+
+    #expect(WhatsAppInbox.receiptDestination(lidReceipt) == "456@lid")
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":true,"data":{"ok":true,"chat":"14155550199@s.whatsapp.net"}}"#.utf8)) == "14155550199@s.whatsapp.net")
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":false,"data":{"to":"456@lid"}}"#.utf8)) == nil)
+    #expect(WhatsAppInbox.receiptDestination(Data(#"{"success":true,"data":{"to":""}}"#.utf8)) == nil)
+
+    let historyData = Data(#"{"success":true,"data":{"messages":[{"ChatJID":"456@lid","MsgID":"m-alias","SenderName":"Noor","SenderJID":"456@lid","FromMe":false,"Text":"Hello","DisplayText":"Hello","MediaType":"","DeletedForMe":false,"Revoked":false}]}}"#.utf8)
+    #expect(try WhatsAppInbox.messages(historyData, in: "14155550199@s.whatsapp.net", names: names).map(\.id) == ["m-alias"])
+}
+
+@Test func whatsAppOutboxTracksOptimisticLifecyclePersistenceFailureRetryAndReconciliation() throws {
+    var names = WhatsAppNames()
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"15550001111@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let now = Date(timeIntervalSince1970: 1_765_000_000)
+
+    let mention = WhatsAppMention(range: NSRange(location: 3, length: 12), jid: "15550002222@s.whatsapp.net", name: "Noor Haddad")
+    let quoted = WhatsAppPendingMessage(
+        id: "p-1",
+        account: "acct-1",
+        chatJID: "15550001111@s.whatsapp.net",
+        text: "Hi @Noor Haddad",
+        wireText: "Hi @15550002222",
+        createdAt: now,
+        quoteID: "orig-1",
+        quoteSender: "456@lid",
+        quoteAuthor: "Noor Haddad",
+        quoteExcerpt: "Earlier line",
+        mentionJIDs: ["15550002222@s.whatsapp.net"],
+        mentions: [mention]
+    )
+    #expect(quoted.isProcessing)
+    #expect(!quoted.canRetry)
+    #expect(quoted.previewText == "Hi @Noor Haddad")
+    #expect(quoted.quote?.author == "Noor Haddad")
+    let projected = quoted.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(projected.FromMe)
+    #expect(projected.quoted_msg_id == "orig-1")
+    #expect(projected.mentions == [mention])
+
+    let attachment = WhatsAppPendingMessage(
+        id: "p-file",
+        account: "acct-1",
+        chatJID: "15550001111@s.whatsapp.net",
+        text: "",
+        createdAt: now.addingTimeInterval(5),
+        attachmentPath: "/tmp/Agenda.pdf",
+        attachmentName: "Agenda.pdf"
+    )
+    #expect(attachment.previewText == "Agenda.pdf")
+    let projectedFile = attachment.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(projectedFile.MediaType == "document")
+    #expect(projectedFile.Filename == "Agenda.pdf")
+    #expect(projectedFile.BananaMediaFile == "/tmp/Agenda.pdf")
+
+    var outbox = WhatsAppOutbox()
+    outbox.enqueue(quoted)
+    let data = try JSONEncoder().encode(outbox)
+    var restored = try JSONDecoder().decode(WhatsAppOutbox.self, from: data)
+    restored.markInterruptedAsUnconfirmed()
+    #expect(restored.items.first?.status == .unconfirmed)
+    #expect(restored.items.first?.canRetry == false)
+
+    restored.markFailed(id: "p-1", message: "Offline")
+    #expect(restored.items.first?.status == .failed)
+    #expect(restored.items.first?.canRetry == true)
+    #expect(restored.items.first?.errorMessage == "Offline")
+    restored.markSending(id: "p-1")
+    #expect(restored.items.first?.status == .sending)
+    #expect(restored.items.first?.errorMessage == nil)
+
+    let lidSendReceipt = Data(#"{"success":true,"data":{"sent":true,"to":"456@lid","id":"srv-1"}}"#.utf8)
+    let ackID = try WhatsAppInbox.acceptedMessageID(lidSendReceipt, in: "15550001111@s.whatsapp.net", names: names)
+    #expect(ackID == "srv-1")
+    #expect(WhatsAppAction.send("15550001111@s.whatsapp.net", "Hi").acknowledgedID(lidSendReceipt, in: "15550001111@s.whatsapp.net", names: names) == "srv-1")
+
+    restored.markSent(id: "p-1", serverID: ackID)
+    let dupA = WhatsAppPendingMessage(id: "p-dup-a", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(10), status: .sent)
+    let dupB = WhatsAppPendingMessage(id: "p-dup-b", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(12), status: .unconfirmed)
+    let failedItem = WhatsAppPendingMessage(id: "p-fail", account: "acct-1", chatJID: "456@lid", text: "Ok", createdAt: now.addingTimeInterval(14), status: .failed, errorMessage: "Rejected")
+    let otherAccount = WhatsAppPendingMessage(id: "p-other", account: "acct-2", chatJID: "15550001111@s.whatsapp.net", text: "Ok", createdAt: now.addingTimeInterval(10), status: .sent, serverID: "srv-1")
+    restored.enqueue(dupA)
+    restored.enqueue(dupB)
+    restored.enqueue(failedItem)
+    restored.enqueue(otherAccount)
+
+    let serverAck = quoted.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    let serverExact = WhatsAppText(
+        ChatJID: "456@lid", MsgID: "srv-1", SenderName: "You", SenderJID: "15550009999@s.whatsapp.net",
+        Timestamp: now.addingTimeInterval(1), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+        MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: true,
+        DisplayText: serverAck.DisplayText, Text: serverAck.Text, MediaType: "", Revoked: false, DeletedForMe: false,
+        BananaLocation: nil, BananaPollTarget: nil, BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil,
+        BananaMediaFile: nil, Buttons: nil, ReadBy: nil, DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil
+    )
+    let serverOk = WhatsAppText(
+        ChatJID: "15550001111@s.whatsapp.net", MsgID: "srv-ok", SenderName: "You", SenderJID: "15550009999@s.whatsapp.net",
+        Timestamp: now.addingTimeInterval(15), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+        MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: true,
+        DisplayText: "Ok", Text: "Ok", MediaType: "", Revoked: false, DeletedForMe: false,
+        BananaLocation: nil, BananaPollTarget: nil, BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil,
+        BananaMediaFile: nil, Buttons: nil, ReadBy: nil, DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil
+    )
+
+    let changed = restored.reconcile(with: [serverExact, serverOk], in: "15550001111@s.whatsapp.net", account: "acct-1", names: names)
+    #expect(changed)
+    #expect(restored.items.map(\.id) == ["p-dup-b", "p-fail", "p-other"])
+
+    var repeated = WhatsAppOutbox(items: [dupA, dupB])
+    repeated.markSent(id: dupA.id, serverID: "srv-ok")
+    repeated.markSent(id: dupB.id, serverID: "srv-next", localCopySaved: false)
+    let firstPass = repeated.reconcile(with: [serverOk], in: serverOk.ChatJID, account: "acct-1", names: names)
+    let secondPass = repeated.reconcile(with: [serverOk], in: serverOk.ChatJID, account: "acct-1", names: names)
+    #expect(firstPass)
+    #expect(!secondPass)
+    #expect(repeated.items.map(\.serverID) == ["srv-next"])
+    #expect(repeated.items.first?.canRetry == false)
+    #expect(repeated.items.first?.errorMessage != nil)
+}
+
+private func archiveRow(_ id: String, at second: TimeInterval, text: String = "Example") -> WhatsAppText {
+    WhatsAppText(ChatJID: "1@g.us", MsgID: id, SenderName: "Noor Haddad", SenderJID: "15550001111@s.whatsapp.net",
+                 Timestamp: Date(timeIntervalSince1970: second), ChatName: nil, quoted_msg_id: nil, quoted_sender_jid: nil,
+                 MediaCaption: nil, Filename: nil, ReactionToID: nil, ReactionEmoji: nil, FromMe: false, DisplayText: text,
+                 Text: text, MediaType: "", Revoked: false, DeletedForMe: false, BananaLocation: nil, BananaPollTarget: nil,
+                 BananaPoll: nil, BananaArchiveNotice: nil, PayloadKind: nil, BananaMediaFile: nil, Buttons: nil, ReadBy: nil,
+                 DeliveredTo: nil, Edited: nil, IsForwarded: nil, mentions: nil)
+}
+
+@Test func archivedHistoryTakesFresherCopiesAndNewMessagesFromTheMac() {
+    let archive = WhatsAppInbox.Timeline(quotes: ["2": .init(author: "You", excerpt: "Old")],
+                                         messages: [archiveRow("1", at: 10), archiveRow("2", at: 20), archiveRow("3", at: 30)],
+                                         reactions: ["1": ["me": "👍"], "2": ["me": "👍"]], cursor: "older")
+    let live = WhatsAppInbox.Timeline(quotes: ["2": .init(author: "You", excerpt: "New")],
+                                      messages: [archiveRow("4", at: 40), archiveRow("3", at: 30, text: "Edited")],
+                                      reactions: ["2": ["me": ""]], cursor: "mac-earlier")
+    let merged = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+    #expect(merged.messages.map(\.id) == ["1", "2", "3", "4"])
+    #expect(merged.messages[2].Text == "Edited")
+    #expect(merged.quotes["2"]?.excerpt == "New")
+    #expect(merged.reactions == ["1": ["me": "👍"], "2": ["me": ""]])
+    #expect(merged.cursor == "older")
+    let again = WhatsAppInbox.merged(archive: merged, live: live, complete: false)
+    #expect(again.messages.map(\.id) == merged.messages.map(\.id))
+}
+
+@Test func archivedHistoryIsServedAloneWhenNoMacAnswers() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: nil)
+    #expect(WhatsAppInbox.merged(archive: archive, live: nil, complete: true).messages.map(\.id) == ["1", "2"])
+    #expect(WhatsAppInbox.merged(archive: archive, live: WhatsAppInbox.Timeline(), complete: true).cursor == nil)
+}
+
+@Test func macHistoryIsChronologicalWhenThePhoneHasNoArchive() {
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("3", at: 30), archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: "mac-earlier")
+    for archive in [nil, WhatsAppInbox.Timeline()] {
+        let merged = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+        #expect(merged.messages.map(\.id) == ["1", "2", "3"])
+        #expect(merged.cursor == "mac-earlier")
+    }
+    #expect(WhatsAppInbox.merged(archive: nil, live: nil, complete: false).messages.isEmpty)
+}
+
+@Test func aGapBetweenTheArchiveAndTheMacShowsOnlyTheMacPage() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("1", at: 10), archiveRow("2", at: 20)], cursor: "older")
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("8", at: 80), archiveRow("9", at: 90)], cursor: "mac-earlier")
+    let gapped = WhatsAppInbox.merged(archive: archive, live: live, complete: false)
+    #expect(gapped.messages.map(\.id) == ["8", "9"])
+    #expect(gapped.cursor == "mac-earlier")
+    var whole = live
+    whole.cursor = nil
+    #expect(WhatsAppInbox.merged(archive: archive, live: whole, complete: false).messages.map(\.id) == ["1", "2", "8", "9"])
+}
+
+@Test func earlierMessagesComeFromTheMacOnlyWhileTheArchiveIsIncomplete() {
+    let archive = WhatsAppInbox.Timeline(messages: [archiveRow("2", at: 20), archiveRow("3", at: 30)], cursor: nil)
+    let live = WhatsAppInbox.Timeline(messages: [archiveRow("3", at: 30), archiveRow("4", at: 40)], cursor: "mac-earlier")
+    #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: false).cursor == "mac-earlier")
+    #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: true).cursor == nil)
+}

@@ -67,7 +67,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     private func formatQuery(_ format: GmailFormat) -> [URLQueryItem] {
         var result = [URLQueryItem(name: "format", value: format.apiValue)]
         if format == .header {
-            for name in ["From", "To", "Cc", "Bcc", "Subject", "Date", "Message-ID", "In-Reply-To",
+            for name in ["From", "To", "Cc", "Bcc", "Subject", "Date", "Received", "Message-ID", "In-Reply-To",
                          "References", "List-ID", "List-Unsubscribe", "List-Unsubscribe-Post", "Authentication-Results", "DKIM-Signature"] {
                 result.append(.init(name: "metadataHeaders", value: name))
             }
@@ -114,7 +114,7 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
         try Task.checkCancellation()
         guard allowed(), let draftTransport else { throw GmailError.networkDisabled }
         let body = try JSONEncoder().encode(request)
-        guard body.count <= 520 * 1024 else { throw GmailError.responseTooLarge }
+        guard body.count <= 520 * 1024 else { throw GmailDraftValidationFailure.requestTooLarge }
         let result = try await draftTransport(token, body)
         try Task.checkCancellation()
         guard allowed() else { throw GmailError.networkDisabled }

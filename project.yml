@@ -15,6 +15,12 @@ options:
     macOS: "26.0"
 
 schemes:
+  BananaLocalBeta:
+    build:
+      targets:
+        BananaLocalBeta: [run]
+    run:
+      config: Debug
   BananaMacReleaseUITests:
     build:
       targets:
@@ -23,6 +29,12 @@ schemes:
       config: Debug
       targets:
         - BananaMacReleaseUITests
+  BananaMacLocalBeta:
+    build:
+      targets:
+        BananaMacLocalBeta: [run]
+    run:
+      config: Debug
   BananaMacBetaDirect:
     build:
       targets:
@@ -186,7 +198,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     SWIFT_STRICT_CONCURRENCY: minimal
-    MARKETING_VERSION: "1.0"
+    MARKETING_VERSION: "1.0.9"
     CURRENT_PROJECT_VERSION: "95"
     CODE_SIGN_STYLE: Automatic
     "ARCHS[sdk=macosx*]": arm64
@@ -330,11 +342,6 @@ targets:
         ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUp AppIconUpRight AppIconLeft AppIconRight AppIconDownLeft AppIconDown AppIconDownRight
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
       configs:
-        TestFlight:
-          BANANA_RELEASE_CHANNEL: testflight
-          BANANA_UNRELEASED: NO
-          BANANA_LOCAL_EMAIL: NO
-          BANANA_LOCAL_AI: YES
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO
@@ -343,6 +350,11 @@ targets:
           INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
         Release:
           BANANA_UNRELEASED: NO
+          BANANA_LOCAL_EMAIL: NO
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
+          BANANA_WATCH_EMBED_PATH: $(BANANA_STABLE_WATCH_EMBED_PATH)
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
+          INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
     dependencies:
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
@@ -366,143 +378,70 @@ targets:
         basedOnDependencyAnalysis: false
 
   BananaBeta:
-    type: application
-    platform: iOS
+    templates: [BetaMobileApplication]
+    dependencies:
+      - target: BananaWatch
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(BANANA_BETA_WATCH_EMBED_PATH)
     sources:
-      - path: Brand/BetaAppIcons.xcassets
-      - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
-      - path: Banana
-        excludes:
-          - Pi/Resources
-          - Info.plist
-      - path: Shared
-        excludes:
-          - SyncMergeFixtures.json
-          - SyncProtocolFixtures.json
-      - path: BananaWidget/AgendaWidgets.swift
-    info:
-      path: Banana/InfoBeta.plist
-      properties:
-        BananaTeamID: $(DEVELOPMENT_TEAM)
-        BananaCloudContainer: $(BANANA_ICLOUD_CONTAINER_BETA)
-        BananaReleaseChannel: $(BANANA_RELEASE_CHANNEL)
-        BananaPrimaryBundleIdentifier: $(BANANA_BUNDLE_ID)
-        BananaSourceCommit: $(BANANA_SOURCE_COMMIT)
-        BananaModules: $(BANANA_MODULES)
-        BananaServiceHost: $(BANANA_SERVICE_HOST_BETA)
-        BananaGoogleServerClient: $(BANANA_GOOGLE_SERVER_CLIENT_BETA)
-        CFBundleDisplayName: $(BANANA_BETA_DISPLAY_NAME)
-        GIDClientID: $(BANANA_GOOGLE_CLIENT_BETA).apps.googleusercontent.com
-        CFBundleURLTypes:
-          - CFBundleTypeRole: Editor
-            CFBundleURLSchemes:
-              - com.googleusercontent.apps.$(BANANA_GOOGLE_CLIENT_BETA)
-              - banananotebeta
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        UILaunchScreen:
-          UIColorName: LaunchBackground
-        UISupportedInterfaceOrientations:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        UISupportedInterfaceOrientations~ipad:
-          - UIInterfaceOrientationPortrait
-          - UIInterfaceOrientationPortraitUpsideDown
-          - UIInterfaceOrientationLandscapeLeft
-          - UIInterfaceOrientationLandscapeRight
-        CADisableMinimumFrameDurationOnPhone: true
-        UIBackgroundModes:
-          - audio
-          - processing
-          - fetch
-          - location
-          - remote-notification
-        BGTaskSchedulerPermittedIdentifiers:
-          - com.boris.banana.transcribe.overnight
-          - com.boris.banana.feeds.overnight
-          - com.boris.banana.transcribe.*
-          - com.boris.banana.calendar.refresh
-          - com.boris.banana.meals.scan
-          - com.boris.banana.meals.estimate.*
-          - com.boris.banana.meals.catchup
-        NSSupportsLiveActivities: true
-        NSPhotoLibraryUsageDescription: "Banana Beta looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
-        BananaPrivateCloudCompute: false
-        NSAlarmKitUsageDescription: "Banana Beta schedules alarms so it can wake you at the times you turn on — ringing through silent mode and Focus, even when the app is closed."
-        NSAppleMusicUsageDescription: "Banana Beta plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm."
-        NSRemindersFullAccessUsageDescription: "Banana Beta reads your reminders on-device so it can schedule tasks onto your day."
-        NSLocationWhenInUseUsageDescription: "Banana Beta uses your location for your local forecast and travel estimates."
-        NSLocationAlwaysAndWhenInUseUsageDescription: "Banana Beta notes where you arrive and leave — only when you turn on Learn from my trips — so travel times match how long your trips really take."
-        NSMotionUsageDescription: "Banana Beta reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips."
-        NSHealthShareUsageDescription: "Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
-        NSHealthUpdateUsageDescription: "Banana Beta saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
-        NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
-        NSMicrophoneUsageDescription: "Banana Beta records quick voice notes."
-        NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
-        NSContactsUsageDescription: "Banana Beta looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
-        NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
-        NSBonjourServices:
-          - _$(BANANA_PEER_SERVICE)._tcp
-          - _banana-link._tcp
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
-        ITSAppUsesNonExemptEncryption: false
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift
+    preBuildScripts:
+      - name: Build mobile WhatsApp
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/mobile/build.sh"'
+        basedOnDependencyAnalysis: false
     settings:
-      base:
-        CODE_SIGN_ENTITLEMENTS: Banana/BananaBeta.entitlements
-        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).beta
-        PRODUCT_NAME: Banana Beta
-        BANANA_BETA_DISPLAY_NAME: Banana Beta
-        PRODUCT_MODULE_NAME: Banana
-        ENABLE_PREVIEWS: YES
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
-        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUp AppIconUpRight AppIconLeft AppIconRight AppIconDownLeft AppIconDown AppIconDownRight
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIconBeta
-        BANANA_RELEASE_CHANNEL: beta
-        BANANA_PEER_SERVICE: banana-beta
-        BANANA_UNRELEASED: YES
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA MAIL_FIXTURES"
       configs:
         Release:
-          BANANA_UNRELEASED: NO
-        DevelopmentCloud:
-          BANANA_RELEASE_CHANNEL: dev
-          BANANA_PEER_SERVICE: banana-dev
-          BANANA_UNRELEASED: NO
           BANANA_LOCAL_EMAIL: YES
-          BANANA_LOCAL_AI: NO
-          PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).dev
-          PRODUCT_NAME: Banana Dev
-          BANANA_BETA_DISPLAY_NAME: Banana Dev
-          BANANA_GOOGLE_CLIENT_BETA: $(BANANA_GOOGLE_CLIENT_DEV)
-          BANANA_GOOGLE_SERVER_CLIENT_BETA: $(BANANA_GOOGLE_SERVER_CLIENT_DEV)
-          BANANA_SERVICE_HOST_BETA: $(BANANA_SERVICE_HOST_DEV)
-          BANANA_ICLOUD_CONTAINER_BETA: ""
-          CODE_SIGN_ENTITLEMENTS: Config/DevelopmentIOS.entitlements
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA BANANA_DEVELOPMENT"
-        PiDevelopment:
-          BANANA_RELEASE_CHANNEL: dev
-          BANANA_PEER_SERVICE: banana-pi
-          PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).pi-development
-          CODE_SIGN_ENTITLEMENTS: Config/PiDevelopment.entitlements
-          PRODUCT_NAME: Banana Pi
-          BANANA_BETA_DISPLAY_NAME: Banana Pi
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG BANANA_BETA PI_DEVELOPMENT"
-    dependencies:
-      - sdk: JavaScriptCore.framework
-      - sdk: FoundationModels.framework
-      - sdk: Security.framework
-      - sdk: libsqlite3.tbd
-      - package: FluidAudio
-      - package: GoogleSignIn
-      - package: GRDB
-      - package: MailTantivy
-      - package: SwiftSoup
-    postBuildScripts:
-      - name: Gate local features and resources
-        script: '"$SRCROOT/tools/local-feature-resources.sh"'
-        basedOnDependencyAnalysis: false
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
+          OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
+        TestFlight:
+          BANANA_RELEASE_CHANNEL: testflight
+          BANANA_LOCAL_EMAIL: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA"
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
+          OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
+
+  BananaLocalBeta:
+    templates: [BetaMobileApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppInbox.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppNames.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppRecovery.swift
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp/WhatsAppSessionContacts.swift
+    preBuildScripts:
+      - name: Build local mobile WhatsApp
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/mobile/build.sh"'
+        inputFiles:
+          - "$(SRCROOT)/tools/whatsapp/mobile/build.sh"
+          - "$(SRCROOT)/tools/whatsapp/mobile/main.go"
+          - "$(SRCROOT)/tools/whatsapp/mobile/main_test.go"
+          - "$(SRCROOT)/tools/whatsapp/history-classification.patch"
+          - "$(SRCROOT)/tools/whatsapp/automatic-history.patch"
+          - "$(SRCROOT)/tools/whatsapp/profile-preview.patch"
+          - "$(SRCROOT)/tools/whatsapp/polls.patch"
+          - "$(SRCROOT)/tools/whatsapp/message-actions.patch"
+          - "$(SRCROOT)/tools/whatsapp/connector/banana_history.go"
+          - "$(SRCROOT)/tools/whatsapp/connector/store/banana_gap.go"
+          - "$(SRCROOT)/tools/whatsapp/connector/store/banana_order.go"
+        outputFiles:
+          - "$(BUILT_PRODUCTS_DIR)/libBananaWhatsApp.a"
+          - "$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/wacli-LICENSE"
+    settings:
+      configs:
+        Debug:
+          PRODUCT_NAME: Banana Local Beta
+          BANANA_BETA_DISPLAY_NAME: Banana Local Beta
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
+          OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
 
   BananaAgentUITests:
     type: bundle.ui-testing
@@ -605,6 +544,8 @@ targets:
       - path: Banana/Pi/AssistantCalendarRecurrence.swift
       - path: Banana/Pi/AssistantContactQuery.swift
       - path: Banana/Pi/AssistantMailQuery.swift
+      - path: Banana/Pi/AssistantDesktopIndicator.swift
+      - path: Banana/Pi/AssistantOfflineRoute.swift
       - path: Banana/Pi/AssistantHealthQuery.swift
       - path: Banana/Pi/AssistantDailyQuery.swift
       - path: Shared/SnapshotPersistence.swift
@@ -674,6 +615,7 @@ targets:
       - path: Shared/Features.swift
       - path: Shared/PlaybackSpeeds.swift
       - path: Shared/WorkoutPauses.swift
+      - path: Shared/WorkoutStartGate.swift
       - path: Shared/WorkoutRestTimer.swift
       - path: Banana/Model/AppSection.swift
       - path: Banana/Model/DeviceRole.swift
@@ -684,10 +626,13 @@ targets:
       - path: Banana/Model/OneOffAlarm.swift
       - path: Banana/Model/PlanningWindowSlice.swift
       - path: Banana/Model/CalendarBlockHeight.swift
+      - path: Banana/Model/CalendarDayClockGeometry.swift
+      - path: Banana/Model/CalendarMobileFrames.swift
       - path: Banana/Model/CalendarWeekEdge.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
       - path: Banana/Model/PeerBrowsePacing.swift
+      - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
       - path: Banana/Model/EpisodeRowText.swift
       - path: Banana/Model/TodayText.swift
@@ -789,6 +734,8 @@ targets:
       - path: Banana/Model/GoogleEventSync.swift
       - path: Banana/Model/TripTimeZone.swift
       - path: Shared/WidgetAgenda.swift
+      - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/BananaDesign.swift
       - path: Banana/Model/CommandMenuDateParser.swift
       - path: Banana/Model/GoogleTokenMinter.swift
@@ -808,6 +755,8 @@ targets:
       - path: BananaTests/GoogleRecurrenceTruncationTests.swift
       - path: Banana/Model/EventRepeat.swift
       - path: Banana/Model/RoutineEditorValues.swift
+      - path: Banana/Model/RedundantDefaults.swift
+      - path: Banana/Model/ReachabilityJournal.swift
       - path: Banana/Model/EventPhrase.swift
       - path: Banana/Model/PlainWords.swift
       - path: Banana/Model/GuestDirectory.swift
@@ -844,6 +793,8 @@ targets:
       - path: Banana/Model/NutritionLabelParser.swift
       - path: Banana/Model/NutritionLabelReader.swift
       - path: Banana/Model/PackagePhoto.swift
+      - path: Banana/Model/PerformanceSummary.swift
+      - path: Banana/Model/PerformanceTelemetry.swift
       - path: Banana/Model/Telemetry.swift
       - path: Banana/Model/FeatureAccessPolicy.swift
       - path: Banana/Model/PermissionUpgrade.swift
@@ -873,6 +824,7 @@ targets:
       - path: BananaTests/FoodCorrectionBookTests.swift
       - path: Brand/BananaAppIconMaster.png
       - path: Banana/Model/Sync/JSONValue.swift
+      - path: Banana/Model/Sync/SyncKeyStore.swift
       - path: Banana/Model/Sync/HLC.swift
       - path: Banana/Model/Sync/RecordMerge.swift
       - path: Banana/Model/Sync/DataCatalog.swift
@@ -908,6 +860,10 @@ targets:
       - path: Banana/Pi/DesktopPeerLink.swift
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
+      - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
+      - path: Banana/Model/WhatsAppPeerArchive.swift
+      - path: Banana/Model/WhatsAppPortraits.swift
+      - path: Banana/Model/Sync/Adapters/DesktopPeerSync.swift
       - path: Banana/Model/NotificationRoute.swift
       - path: Banana/Model/PlanOpenRequests.swift
       - path: Banana/Model/VoiceNote.swift
@@ -928,6 +884,7 @@ targets:
       - path: Banana/Model/Mail
         includes:
           - "**/*.swift"
+      - path: Banana/Model/PowerTrace.swift
       - path: Banana/Model/PersonalContextProfile.swift
       - path: Banana/Model/MailApp/MailOvernightDraftWindow.swift
       - path: Banana/Views/Mail/MailDraftPrompt.swift
@@ -951,7 +908,7 @@ targets:
         BANANA_LOCAL_AI: YES
         BANANA_LOCAL_EMAIL: YES
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES BANANA_WHATSAPP_ARCHIVE_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: BananaTests/Info.plist
@@ -967,6 +924,7 @@ targets:
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WorkoutRecoveryCheckpoint.swift
       - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/FitnessModels.swift
       - path: Shared/DiagnosticsTracing.swift
       - path: Shared/WorkoutMediaRouting.swift
@@ -978,6 +936,7 @@ targets:
       - path: Shared/Features.swift
       - path: Shared/PlaybackSpeeds.swift
       - path: Shared/WorkoutPauses.swift
+      - path: Shared/WorkoutStartGate.swift
       - path: Shared/WorkoutRestTimer.swift
       - path: Shared/RotationVector.swift
       - path: Shared/PodcastSkipPlan.swift
@@ -986,16 +945,17 @@ targets:
       path: BananaWatch/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
         CFBundleDisplayName: Banana
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
-            CFBundleURLName: $(BANANA_BUNDLE_ID).watchkitapp
+            CFBundleURLName: $(BANANA_WATCH_COMPANION_ID).watchkitapp
             CFBundleURLSchemes:
               - bananawatch
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKApplication: true
-        WKCompanionAppBundleIdentifier: $(BANANA_BUNDLE_ID)
+        WKCompanionAppBundleIdentifier: $(BANANA_WATCH_COMPANION_ID)
         WKBackgroundModes:
           - workout-processing
         NSHealthShareUsageDescription: "Banana reads heart rate, energy, and distance during a workout so it can record your session."
@@ -1008,11 +968,11 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
-        keychain-access-groups: [$(AppIdentifierPrefix)com.boris.banana.watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
     settings:
       base:
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).watchkitapp
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_WATCH_COMPANION_ID).watchkitapp
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "4"
         ENABLE_PREVIEWS: YES
@@ -1029,10 +989,12 @@ targets:
       - path: BananaWatchWidget
       - path: Shared/DateComparisonCompatibility.swift
       - path: Shared/WatchCalendarSnapshot.swift
+      - path: Shared/CalendarSnapshotKeychain.swift
     info:
       path: BananaWatchWidget/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
         CFBundleDisplayName: Banana
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -1041,13 +1003,13 @@ targets:
     settings:
       base:
         BANANA_MODULES: $(BANANA_ALL_MODULES)
-        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).watchkitapp.watchface
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_WATCH_COMPANION_ID).watchkitapp.watchface
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         TARGETED_DEVICE_FAMILY: "4"
     entitlements:
       path: BananaWatchWidget/BananaWatchWidget.entitlements
       properties:
-        keychain-access-groups: [$(AppIdentifierPrefix)com.boris.banana.watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
 
   BananaWidgetExtension:
     type: app-extension
@@ -1077,6 +1039,9 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).widget
         ENABLE_PREVIEWS: YES
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+      configs:
+        Release:
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
 
   BananaMac:
     templates: [MacApplication]
@@ -1087,6 +1052,9 @@ targets:
       properties:
         BananaSourceCommit: $(BANANA_SOURCE_COMMIT)
     sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
       - path: BananaMac/container-migration.plist
         buildPhase: resources
     settings:
@@ -1094,6 +1062,12 @@ targets:
         CODE_SIGN_STYLE: Manual
         CODE_SIGN_IDENTITY: $(BANANA_DEVELOPER_ID_IDENTITY)
         PROVISIONING_PROFILE_SPECIFIER: $(BANANA_DEVELOPER_ID_PROFILE)
+      configs:
+        Debug:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+        Release:
+          INFOPLIST_FILE: Config/Generated/BananaMacDirect-Stable-Info.plist
+          CODE_SIGN_ENTITLEMENTS: Config/Generated/BananaMacDirect-Stable.entitlements
 
   BananaMacInstallerTest:
     templates: [DirectMacApplication]
@@ -1123,12 +1097,59 @@ targets:
       configs:
         Debug:
           CODE_SIGN_ENTITLEMENTS: BananaMac/InstallerTest.entitlements
+        Release:
+          INFOPLIST_FILE: BananaMac/InfoInstallerTest.plist
+          CODE_SIGN_ENTITLEMENTS: BananaMac/InstallerTest.entitlements
+          BANANA_MODULES: $(BANANA_ALL_MODULES)
+          EXCLUDED_SOURCE_FILE_NAMES: ""
 
   BananaMacBeta:
     templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed TestFlight WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      configs:
+        TestFlight:
+          BANANA_RELEASE_CHANNEL: testflight
+          BANANA_LOCAL_EMAIL: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA"
+          CODE_SIGN_ENTITLEMENTS: Config/MacTestFlight.entitlements
+
+  BananaMacLocalBeta:
+    templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed local WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
+    settings:
+      base:
+        PRODUCT_NAME: Banana Local Beta
+        BANANA_BETA_DISPLAY_NAME: Banana Local Beta
+      configs:
+        Debug:
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
+    sources:
+      - path: Packages/MessagingSpike/Sources/BananaWhatsApp
+        excludes: [MessagesRouting.swift]
+      - path: Packages/MessagingSpike/Sources/LocalMessageDraft
+    postBuildScripts:
+      - name: Embed direct WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: BananaMac/InfoBetaDirect.plist
       properties:
@@ -1150,10 +1171,150 @@ targets:
         Release:
           BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
     dependencies:
       - package: Sparkle
 
 targetTemplates:
+  BetaMobileApplication:
+    type: application
+    platform: iOS
+    sources:
+      - path: Brand/BetaAppIcons.xcassets
+      - path: tools/calendar-library-benchmark/Shared/Fixtures.swift
+      - path: Banana
+        excludes:
+          - Pi/Resources
+          - Info.plist
+      - path: Shared
+        excludes:
+          - SyncMergeFixtures.json
+          - SyncProtocolFixtures.json
+      - path: BananaWidget/AgendaWidgets.swift
+    info:
+      path: Banana/InfoBeta.plist
+      properties:
+        BananaTeamID: $(DEVELOPMENT_TEAM)
+        BananaCloudContainer: $(BANANA_ICLOUD_CONTAINER_BETA)
+        BananaReleaseChannel: $(BANANA_RELEASE_CHANNEL)
+        BananaPrimaryBundleIdentifier: $(BANANA_BUNDLE_ID)
+        BananaSourceCommit: $(BANANA_SOURCE_COMMIT)
+        BananaModules: $(BANANA_MODULES)
+        BananaServiceHost: $(BANANA_SERVICE_HOST_BETA)
+        BananaGoogleServerClient: $(BANANA_GOOGLE_SERVER_CLIENT_BETA)
+        CFBundleDisplayName: $(BANANA_BETA_DISPLAY_NAME)
+        GIDClientID: $(BANANA_GOOGLE_CLIENT_BETA).apps.googleusercontent.com
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLSchemes:
+              - com.googleusercontent.apps.$(BANANA_GOOGLE_CLIENT_BETA)
+              - banananotebeta
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        CADisableMinimumFrameDurationOnPhone: true
+        UIBackgroundModes:
+          - audio
+          - processing
+          - fetch
+          - location
+          - remote-notification
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.boris.banana.transcribe.overnight
+          - com.boris.banana.feeds.overnight
+          - com.boris.banana.transcribe.*
+          - com.boris.banana.calendar.refresh
+          - com.boris.banana.meals.scan
+          - com.boris.banana.meals.estimate.*
+          - com.boris.banana.meals.catchup
+        NSSupportsLiveActivities: true
+        NSPhotoLibraryUsageDescription: "Banana Beta looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
+        BananaPrivateCloudCompute: false
+        NSAlarmKitUsageDescription: "Banana Beta schedules alarms so it can wake you at the times you turn on — ringing through silent mode and Focus, even when the app is closed."
+        NSAppleMusicUsageDescription: "Banana Beta plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm."
+        NSRemindersFullAccessUsageDescription: "Banana Beta reads your reminders on-device so it can schedule tasks onto your day."
+        NSLocationWhenInUseUsageDescription: "Banana Beta uses your location for your local forecast and travel estimates."
+        NSLocationAlwaysAndWhenInUseUsageDescription: "Banana Beta notes where you arrive and leave — only when you turn on Learn from my trips — so travel times match how long your trips really take."
+        NSMotionUsageDescription: "Banana Beta reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips."
+        NSHealthShareUsageDescription: "Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
+        NSHealthUpdateUsageDescription: "Banana Beta saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
+        NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
+        NSMicrophoneUsageDescription: "Banana Beta records quick voice notes."
+        NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
+        NSContactsUsageDescription: "Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person."
+        NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
+        NSBonjourServices:
+          - _$(BANANA_PEER_SERVICE)._tcp
+          - _banana-link._tcp
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        CODE_SIGN_ENTITLEMENTS: Banana/BananaBeta.entitlements
+        PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).beta
+        PRODUCT_NAME: Banana Beta
+        BANANA_BETA_DISPLAY_NAME: Banana Beta
+        PRODUCT_MODULE_NAME: Banana
+        ENABLE_PREVIEWS: YES
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES: AppIconUpLeft AppIconUp AppIconUpRight AppIconLeft AppIconRight AppIconDownLeft AppIconDown AppIconDownRight
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIconBeta
+        BANANA_RELEASE_CHANNEL: beta
+        BANANA_PEER_SERVICE: banana-beta
+        BANANA_UNRELEASED: YES
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA MAIL_FIXTURES"
+      configs:
+        Release:
+          BANANA_UNRELEASED: NO
+        DevelopmentCloud:
+          BANANA_RELEASE_CHANNEL: dev
+          BANANA_PEER_SERVICE: banana-dev
+          BANANA_UNRELEASED: NO
+          BANANA_LOCAL_EMAIL: YES
+          BANANA_LOCAL_AI: NO
+          PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).dev
+          PRODUCT_NAME: Banana Dev
+          BANANA_BETA_DISPLAY_NAME: Banana Dev
+          BANANA_GOOGLE_CLIENT_BETA: $(BANANA_GOOGLE_CLIENT_DEV)
+          BANANA_GOOGLE_SERVER_CLIENT_BETA: $(BANANA_GOOGLE_SERVER_CLIENT_DEV)
+          BANANA_SERVICE_HOST_BETA: $(BANANA_SERVICE_HOST_DEV)
+          BANANA_ICLOUD_CONTAINER_BETA: ""
+          CODE_SIGN_ENTITLEMENTS: Config/DevelopmentIOS.entitlements
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA BANANA_DEVELOPMENT"
+        PiDevelopment:
+          BANANA_RELEASE_CHANNEL: dev
+          BANANA_PEER_SERVICE: banana-pi
+          PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).pi-development
+          CODE_SIGN_ENTITLEMENTS: Config/PiDevelopment.entitlements
+          PRODUCT_NAME: Banana Pi
+          BANANA_BETA_DISPLAY_NAME: Banana Pi
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG BANANA_BETA PI_DEVELOPMENT"
+    dependencies:
+      - sdk: JavaScriptCore.framework
+      - sdk: FoundationModels.framework
+      - sdk: Security.framework
+      - sdk: libsqlite3.tbd
+      - package: FluidAudio
+      - package: GoogleSignIn
+      - package: GRDB
+      - package: MailTantivy
+      - package: SwiftSoup
+    postBuildScripts:
+      - name: Gate local features and resources
+        script: '"$SRCROOT/tools/local-feature-resources.sh"'
+        basedOnDependencyAnalysis: false
+
   BetaMacApplication:
     type: application
     platform: macOS
@@ -1199,7 +1360,7 @@ targetTemplates:
         BananaPrivateCloudCompute: false
         NSMicrophoneUsageDescription: "Banana Beta records quick voice notes when you ask it to."
         NSCameraUsageDescription: "Banana Beta uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
-        NSContactsUsageDescription: "Banana Beta looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
+        NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSRemindersFullAccessUsageDescription: "Banana reads your reminders on-device so it can schedule tasks onto your day."
         NSLocationWhenInUseUsageDescription: "Banana uses your location for your local forecast."
         NSSpeechRecognitionUsageDescription: "Banana transcribes downloaded episodes on your device."
@@ -1314,7 +1475,7 @@ targetTemplates:
         NSHealthUpdateUsageDescription: "Banana saves workouts to Apple Health and updates them when you trim a workout."
         NSMicrophoneUsageDescription: "Banana records quick voice notes when you ask it to."
         NSCameraUsageDescription: "Banana uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
-        NSContactsUsageDescription: "Banana looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
+        NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSPhotoLibraryUsageDescription: "Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
         NSRemindersFullAccessUsageDescription: "Banana reads your reminders on-device so it can schedule tasks onto your day."
@@ -1337,12 +1498,14 @@ targetTemplates:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP"
       configs:
-        TestFlight:
-          BANANA_RELEASE_CHANNEL: testflight
+        Release:
           BANANA_UNRELEASED: NO
           BANANA_LOCAL_EMAIL: NO
           BANANA_LOCAL_AI: YES
-          CODE_SIGN_ENTITLEMENTS: BananaMac/BananaMacAppStore.entitlements
+          BANANA_MODULES: $(BANANA_APP_STORE_MODULES)
+          EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
+          INFOPLIST_FILE: Config/Generated/BananaMac-AppStore-Info.plist
+          CODE_SIGN_ENTITLEMENTS: Config/Generated/BananaMac-AppStore.entitlements
         AppStore:
           BANANA_RELEASE_CHANNEL: appstore
           BANANA_UNRELEASED: NO
@@ -1374,6 +1537,10 @@ targetTemplates:
 
   DirectMacApplication:
     templates: [MacApplication]
+    postBuildScripts:
+      - name: Embed direct WhatsApp connector
+        script: '/bin/sh "$SRCROOT/tools/whatsapp/embed.sh"'
+        basedOnDependencyAnalysis: false
     info:
       path: BananaMac/InfoDirect.plist
       properties:

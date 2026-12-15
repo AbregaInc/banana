@@ -394,6 +394,17 @@ final class TriageHarness {
 @MainActor
 final class MailListModelTests: XCTestCase {
 
+    func testMixedInboxMarkUnreadUsesTheDisplayedRowsStateAndBoundary() {
+        let h = TriageHarness()
+        var row = h.mailbox[0]
+        row.isUnread = false
+        row.actionBoundary = 41
+        let effects = h.model.handle(.actOnRow(.toggleRead, row))
+        guard case .perform(let request)? = effects.first else { return XCTFail("Missing read action") }
+        XCTAssertEqual(request.change, .read(false))
+        XCTAssertEqual(request.target, .asShown([row]))
+    }
+
     func testActionCarriesTheDisplayedRowsArrivalBoundary() {
         let h = TriageHarness()
         h.mailbox[0].actionBoundary = 41
@@ -899,12 +910,12 @@ final class MailListModelTests: XCTestCase {
 
     func testT14_theTableIsTheDocumentsTable() {
         let kinds = Dictionary(uniqueKeysWithValues: MailActions.table.map { ($0.name, $0.kind) })
-        for name in ["Done", "Trash", "Spam", "Move", "Remove this label", "Send and Done",
+        for name in ["Archive", "Trash", "Spam", "Move", "Remove this label", "Send and Archive",
                      "Back to the inbox", "Not spam", "Restore", "Snooze", "Mute", "Add to plan",
                      "Unsubscribe"] {
             XCTAssertEqual(kinds[name], .disposing, name)
         }
-        for name in ["Read or unread", "Star", "Label", "Not done"] {
+        for name in ["Read or unread", "Star", "Label", "Move to Inbox"] {
             XCTAssertEqual(kinds[name], .marking, name)
         }
         XCTAssertEqual(kinds["Answer an invitation"], .anotherFeatures)
@@ -913,7 +924,7 @@ final class MailListModelTests: XCTestCase {
 
     func testT14_theKeysAre4_2_4s() {
         let keys = Dictionary(uniqueKeysWithValues: MailActions.table.map { ($0.name, $0.key) })
-        XCTAssertEqual(keys["Done"], "E")
+        XCTAssertEqual(keys["Archive"], "E")
         XCTAssertEqual(keys["Trash"], "#")
         XCTAssertEqual(keys["Spam"], "!")
         XCTAssertEqual(keys["Move"], "V")
@@ -924,7 +935,7 @@ final class MailListModelTests: XCTestCase {
         XCTAssertEqual(keys["Read or unread"], "U")
         XCTAssertEqual(keys["Star"], "S")
         XCTAssertEqual(keys["Label"], "L")
-        XCTAssertEqual(keys["Not done"], "⇧E")
+        XCTAssertEqual(keys["Move to Inbox"], "⇧E")
     }
 
     func testT14_shiftEIsNamedForWhereItIsPressedAndIsDisposingOnlyInDoneSpamAndTrash() {
@@ -1051,7 +1062,7 @@ final class MailListModelTests: XCTestCase {
         h.send(.place(h.id("C")))
         h.done()
         XCTAssertEqual(h.stack.count, 1)
-        XCTAssertEqual(h.toasts, [MailToast(text: "Marked \u{201C}Subject C\u{201D} Done", action: .undo)])
+        XCTAssertEqual(h.toasts, [MailToast(text: "Archived \u{201C}Subject C\u{201D}", action: .undo)])
     }
 
     func testT16_anActionThatWouldChangeNothingSendsNothingShowsNothingAndStillAdvancesTheCursor() {
@@ -1557,7 +1568,7 @@ final class MailListModelTests: XCTestCase {
         h.done()
         h.refuse(h.stack.top!.receipt, .labelMissing)
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Couldn't mark \u{201C}Subject C\u{201D} Done: that label no longer exists.",
+            text: "Couldn't archive \u{201C}Subject C\u{201D}: that label no longer exists.",
             action: .retry))
     }
 
@@ -2141,7 +2152,7 @@ extension MailListModelTests {
         let entry = h.completeSend(screenHalf)
         guard case .send(_, _, let doneSubject) = entry.kind else { return XCTFail() }
         XCTAssertEqual(doneSubject, "Subject C")
-        XCTAssertEqual(entry.description, "Sent and marked Done")
+        XCTAssertEqual(entry.description, "Sent and archived")
     }
 
     func testP5_theReadingThatAnswersEnteringAReturnedPlaceIsTakenWhole() {
@@ -2504,7 +2515,7 @@ extension MailListModelTests {
         h.press(.done)
         XCTAssertEqual(h.performed.last?.target, .conversations([h.id("C")]))
         XCTAssertEqual(h.openLetter, "D", "the next opens, worked out from C's place")
-        XCTAssertEqual(h.toasts.last?.text, "Marked \u{201C}Subject C\u{201D} Done", "and it is named")
+        XCTAssertEqual(h.toasts.last?.text, "Archived \u{201C}Subject C\u{201D}", "and it is named")
     }
 
     func testT13_whileItIsOpenAndNoLongerInTheListNoRowHasTheCursorAndItsPlaceIsRemembered() {
@@ -2532,7 +2543,7 @@ extension MailListModelTests {
         h.done()
         h.refuse(h.stack.top!.receipt, .limitReached)
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Couldn't mark \u{201C}Subject C\u{201D} Done: Gmail's limit for today was reached.",
+            text: "Couldn't archive \u{201C}Subject C\u{201D}: Gmail's limit for today was reached.",
             action: nil))
     }
 
@@ -2544,8 +2555,8 @@ extension MailListModelTests {
         h.unseenReply = ["C"]
         h.done()
         XCTAssertEqual(h.toasts.last, MailToast(
-            text: "Marked Done \u{00B7} a new reply keeps \u{201C}Subject C\u{201D} in the inbox", action: .undo))
-        XCTAssertEqual(h.stack.top?.description, "Marked Done")
+            text: "Archived \u{00B7} a new reply keeps \u{201C}Subject C\u{201D} in the inbox", action: .undo))
+        XCTAssertEqual(h.stack.top?.description, "Archived")
     }
 
     func testT2_aListWithRowsHasACursorOnTheNearestRowNotTheFirst() {
@@ -2726,5 +2737,114 @@ extension MailListModelTests {
             return false
         }
         XCTAssertEqual(readEffectsAfter.count, 0)
+    }
+
+    func testTheCursorIsChosenOnlyWhenThePersonPlacesIt() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        XCTAssertEqual(h.model.cursor, h.id("A"))
+        XCTAssertFalse(h.model.cursorWasChosen, "The first row on arrival was not chosen")
+
+        var marks: [MailMarkChange] = []
+        let observation = h.model.markChanges.sink { marks.append($0) }
+        defer { observation.cancel() }
+        h.send(.place(h.id("A")))
+        XCTAssertTrue(h.model.cursorWasChosen)
+        XCTAssertEqual(marks.count, 1, "Choosing the row the cursor is already on is announced")
+
+        h.send(.move(.older))
+        XCTAssertEqual(h.model.cursor, h.id("B"))
+        XCTAssertTrue(h.model.cursorWasChosen)
+
+        h.send(.idle)
+        let left = h.id("B")
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == left }) { rows[index].isUnread = false }
+        }
+        XCTAssertNil(h.row("B"))
+        XCTAssertEqual(h.model.cursor, h.id("C"))
+        XCTAssertFalse(h.model.cursorWasChosen, "A cursor moved because its row left was not chosen")
+
+        h.send(.act(.done, on: nil))
+        XCTAssertEqual(h.model.cursor, h.id("D"))
+        XCTAssertTrue(h.model.cursorWasChosen, "Triage advances to the next conversation by choice")
+
+        h.send(.act(.toggleRead, on: nil))
+        XCTAssertEqual(h.model.cursor, h.id("D"), "Marking one read keeps the cursor on it")
+        XCTAssertTrue(h.model.keptIDs.contains(h.id("D")))
+    }
+
+    func testWhatIsBeingReadStaysWhenItLeavesTheUnreadListBeforeTheReadIsNoted() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        let target = h.id("B")
+        h.send(.place(target))
+        h.send(.reading(target))
+        h.send(.idle)
+        h.arrive("Z")
+        XCTAssertFalse(h.model.keptIDs.contains(target))
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == target }) { rows[index].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(target))
+        XCTAssertEqual(h.row("B")?.isUnread, false)
+        XCTAssertEqual(h.model.cursor, target)
+        XCTAssertTrue(h.model.cursorWasChosen)
+        h.send(.keptRead(target))
+        XCTAssertTrue(h.model.isDimmed(target))
+
+        h.send(.move(.older))
+        XCTAssertNil(h.row("B"))
+        XCTAssertEqual(h.model.cursor, h.id("C"))
+
+        let elsewhere = h.id("D")
+        h.send(.reading(elsewhere))
+        h.send(.idle)
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == elsewhere }) { rows[index].isUnread = false }
+        }
+        XCTAssertNil(h.row("D"), "Only the conversation under the cursor is held")
+    }
+
+    func testKeptReadRemainsDimmedWhileFocusedThenDropsWithoutTouchingCheckingRows() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        let target = h.id("C")
+        h.send(.open(target))
+        h.send(.keptRead(target))
+        XCTAssertTrue(h.model.keptIDs.contains(target))
+        h.outside { rows in
+            if let idx = rows.firstIndex(where: { $0.id == target }) { rows[idx].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(target))
+        XCTAssertNotNil(h.row("C"))
+
+        h.send(.close)
+        XCTAssertTrue(h.model.isDimmed(target))
+        h.send(.dropLeavingKept)
+        XCTAssertFalse(h.model.keptIDs.contains(target))
+        XCTAssertNil(h.row("C"))
+
+        let targetD = h.id("D")
+        h.send(.place(targetD))
+        h.send(.keptRead(targetD))
+        XCTAssertTrue(h.model.keptIDs.contains(targetD))
+        h.outside { rows in
+            if let idx = rows.firstIndex(where: { $0.id == targetD }) { rows[idx].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(targetD))
+        h.send(.move(.older))
+        XCTAssertFalse(h.model.keptIDs.contains(targetD))
+        XCTAssertNil(h.row("D"))
+
+        let checkingHarness = TriageHarness()
+        checkingHarness.send(.place(checkingHarness.id("C")))
+        checkingHarness.model.handle(.act(.toggleStar, on: nil))
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
+        XCTAssertFalse(checkingHarness.model.isDimmed(checkingHarness.id("C")))
+        checkingHarness.model.handle(.dropLeavingKept)
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
+        checkingHarness.model.handle(.move(.older))
+        XCTAssertTrue(checkingHarness.model.keptIDs.contains(checkingHarness.id("C")))
     }
 }

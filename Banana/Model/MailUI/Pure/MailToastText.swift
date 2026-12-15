@@ -7,13 +7,15 @@ struct MailToast: Equatable, Sendable {
         case undoDone
         case undoPrevious(String)
         case retry
+        case editDraft
 
         var title: String {
             switch self {
             case .undo: return "Undo"
-            case .undoDone: return "Undo Done"
+            case .undoDone: return "Undo Archive"
             case .undoPrevious(let what): return "Undo previous: \(what)"
             case .retry: return "Retry"
+            case .editDraft: return "Edit Draft"
             }
         }
     }
@@ -64,7 +66,7 @@ enum MailToastText {
                               time: time)
         else { return nil }
         if keepsInInbox, action == .done, count == 1, let subject = subjects.first {
-            text = "Marked Done \u{00B7} a new reply keeps \(quoted(subject)) in the inbox"
+            text = "Archived \u{00B7} a new reply keeps \(quoted(subject)) in the inbox"
         }
         return MailToast(text: text, action: .undo)
     }
@@ -75,7 +77,7 @@ enum MailToastText {
         let many = number(count)
         switch action {
         case .done:
-            return one.map { "Marked \($0) Done" } ?? "\(many) marked Done"
+            return one.map { "Archived \($0)" } ?? "\(many) archived"
         case .trash:
             return one.map { "Moved \($0) to Trash" } ?? "\(many) moved to Trash"
         case .spam:
@@ -108,7 +110,7 @@ enum MailToastText {
     static func description(for action: MailAction, change: MailChange, count: Int) -> String {
         let base: String
         switch action {
-        case .done: base = "Marked Done"
+        case .done: base = "Archived"
         case .trash: base = "Moved to Trash"
         case .spam: base = "Marked as spam"
         case .move(_, let label): base = "Moved to \(label.name)"
@@ -121,7 +123,7 @@ enum MailToastText {
         case .restore: base = "Restored"
         case .snooze: base = "Snoozed"
         case .mute: base = "Muted"
-        case .sendAndDone: base = "Sent and marked Done"
+        case .sendAndDone: base = "Sent and archived"
         case .toggleRead:
             if case .read(let read) = change { base = read ? "Marked read" : "Marked unread" }
             else { base = "Marked read" }
@@ -155,7 +157,7 @@ enum MailToastText {
         }
         let verb: String
         switch action {
-        case .done, .sendAndDone: verb = "mark \(what) Done"
+        case .done, .sendAndDone: verb = "archive \(what)"
         case .trash: verb = "move \(what) to Trash"
         case .spam: verb = "mark \(what) as spam"
         case .move: verb = "move \(what)"
@@ -207,7 +209,7 @@ enum MailToastText {
     }
 
     static func sending(thenDone: Bool) -> MailToast {
-        MailToast(text: thenDone ? "Sending · marked Done" : "Sending", action: .undo)
+        MailToast(text: thenDone ? "Sending · archived" : "Sending", action: .undo)
     }
 
     static let sent = MailToast(text: "Sent.", action: nil)

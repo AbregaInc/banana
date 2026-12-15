@@ -7,7 +7,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     var title: String {
         switch self {
         case .plan: "Plan"
-        case .mail: "Mail"
+        case .mail:
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            FeatureAccessStore.network.allows("whatsapp") ? "Messages" : "Mail"
+            #else
+            "Mail"
+            #endif
         case .body: "Body"
         case .notes: "Notes"
         case .library: "Library"
@@ -65,6 +70,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         return pages
     }
 
+    static func shortcuts(_ pages: [ShellPage]) -> [ShellPage] {
+        guard pages.contains(.plan) else { return [] }
+        let secondary = pages.contains(.mail) ? Self.mail : pages.first { $0 != .plan && !$0.opensOver }
+        return [secondary, .plan].compactMap { $0 }
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 
@@ -109,6 +120,10 @@ enum PlanAttentionLine {
 
 enum ShellRailVisibility {
     static let key = "shellRailShown"
+
+    static func macShown(preference: Bool?, pages: [ShellPage], hasCalendars: Bool) -> Bool {
+        preference ?? (pages.count > 1 || hasCalendars)
+    }
 }
 
 enum ShellFieldMode: Equatable, Sendable {
@@ -125,16 +140,27 @@ enum ShellFieldMode: Equatable, Sendable {
 }
 
 struct ShellSearchGroups<Item: Identifiable> {
-    enum Group: String, CaseIterable, Sendable { case plan, mail, notes }
+    enum Group: String, CaseIterable, Sendable {
+        case plan, mail, notes
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case whatsApp
+        #endif
+    }
 
     var plan: [Item] = []
     var mail: [Item] = []
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    var whatsApp: [Item] = []
+    #endif
     var notes: [Item] = []
 
     static var shownPerGroup: Int { 5 }
 
     func items(_ group: Group) -> [Item] {
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: whatsApp
+        #endif
         case .plan: plan
         case .mail: mail
         case .notes: notes
@@ -147,7 +173,7 @@ struct ShellSearchGroups<Item: Identifiable> {
     var more: Set<Group> = []
 
     func ordered(from section: AppSection, including offered: Set<Group> = []) -> [Group] {
-        let groups = Group.allCases.filter { offered.contains($0) || !items($0).isEmpty }
+        let groups = Group.allCases.filter { offered.contains($0) || more.contains($0) || !items($0).isEmpty }
         guard let first = Group.of(section), groups.contains(first) else { return groups }
         return [first] + groups.filter { $0 != first }
     }
@@ -214,7 +240,13 @@ enum ShellSearchRules {
                 "what is", "what are", "how many", "where is", "where are"].contains(prefix)
     }
 
-    static let settle: Duration = .milliseconds(120)
+    static func record(_ text: String, in recent: [String]) -> [String] {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, words.count <= 128 else { return recent }
+        return [words] + recent.filter { $0.caseInsensitiveCompare(words) != .orderedSame }.prefix(2)
+    }
+
+    static let settle: Duration = .milliseconds(24)
 
     static func titleMatches(_ title: String, query: String) -> Bool {
         let wanted = words(query)
@@ -389,5 +421,66 @@ enum ShellBadge {
 enum ShellToastInset {
     static func bottom(footerHeight: Double, noticeHeight: Double = 0) -> Double {
         max(0, footerHeight) + (noticeHeight > 0 ? noticeHeight + 8 : 0)
+    }
+}
+
+enum SideBarEdge {
+    static func clip(_ bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height + bounds.height)
+    }
+}
+
+enum ShellComposerRoom {
+    static let topRow: Double = 52
+
+    static func height(window: Double, topInset: Double, titleRowBottom: Double? = nil, keyboard: Double,
+                       bottomInset: Double, gap: Double) -> Double {
+        let covered = keyboard > 0 ? keyboard : max(0, bottomInset)
+        let top = max(max(0, topInset) + topRow, titleRowBottom ?? 0)
+        return max(0, window - top - covered - max(0, gap))
+    }
+}
+
+enum MailKeyFocus {
+    static func takes(inFront: Bool, typing: Bool, hardwareKeyboard: Bool) -> Bool {
+        inFront && !typing && hardwareKeyboard
+    }
+}
+
+enum SideBarControls {
+    enum Control: Equatable, Sendable { case back, compose, archive, reply, options, review }
+    enum Screen: Equatable, Sendable { case plan(reviewAvailable: Bool), mailList, mailReader, chat }
+
+    static func mailScreen(readerOpen: Bool, chatOpen: Bool) -> Screen {
+        chatOpen ? .chat : readerOpen ? .mailReader : .mailList
+    }
+
+    static func controls(on screen: Screen, verticalBar: Bool) -> [Control] {
+        guard verticalBar else { return [] }
+        switch screen {
+        case .plan(let reviewAvailable): return reviewAvailable ? [.options, .review] : [.options]
+        case .mailList: return [.compose, .options]
+        case .mailReader: return [.back, .archive, .reply, .options]
+        case .chat: return [.back, .options]
+        }
+    }
+
+    static func titleRowInBar(verticalBar: Bool, accessibilityText: Bool) -> Bool {
+        verticalBar && !accessibilityText
+    }
+}
+
+enum MacUpdateMoment {
+    static let quiet: TimeInterval = 120
+    static let recheck: TimeInterval = 30
+
+    static func installsNow(sinceInput: TimeInterval, playing: Bool) -> Bool {
+        !playing && sinceInput >= quiet
+    }
+}
+
+enum ShellBarPresence {
+    static func shows(keyboardUp: Bool, fieldInUse: Bool, mailComposing: Bool, chatOpen: Bool) -> Bool {
+        !chatOpen && (!keyboardUp || fieldInUse || mailComposing)
     }
 }

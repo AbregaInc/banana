@@ -33,12 +33,13 @@ actor GmailConversationLoader {
         for offset in stride(from: 0, to: messages.count, by: 20) {
             try Task.checkCancellation()
             let batch = Array(messages[offset..<min(offset + 20, messages.count)])
+            let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
                 var changes = MailStoreChange()
                 for message in batch {
                     changes.formUnion(try MailMessageImporter.apply(
                         FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil),
-                        account: account, myAddresses: [account], in: db))
+                        account: account, myAddresses: [account], nowMS: nowMS, in: db))
                 }
                 return changes
             }
@@ -189,10 +190,11 @@ actor GmailConversationLoader {
               let expectedThread = message.threadId, !expectedThread.isEmpty,
               let floor = message.historyId else { return false }
         try Task.checkCancellation()
+        let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         let resolved = try await writer.transactValue { db -> (row: (rowID: Int64, thread: String, complete: Bool)?, change: MailStoreChange) in
             let headerChange = try MailMessageImporter.apply(
                 FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil),
-                account: account, myAddresses: [account], in: db
+                account: account, myAddresses: [account], nowMS: nowMS, in: db
             )
             guard let row = try Row.fetchOne(db, sql: """
                 SELECT m.msg_pk, t.gmail_id, (m.fetch_state=2 AND m.prep_state=2)
@@ -254,6 +256,7 @@ actor GmailConversationLoader {
                              account: String) async throws -> CloudStored {
         guard !ready.isEmpty || !headed.isEmpty else { return CloudStored() }
         try Task.checkCancellation()
+        let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         return try await writer.transactValue { db in
             var change = MailStoreChange(), result = CloudStored()
             for (full, items) in [(true, ready), (false, headed)] {
@@ -262,7 +265,7 @@ actor GmailConversationLoader {
                     var applied = MailStoreChange()
                     do {
                         try db.inSavepoint {
-                            applied = try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], in: db)
+                            applied = try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                             if full {
                                 try db.execute(sql: "UPDATE message SET fetch_state=2,prep_state=2 WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)", arguments: [item.rowID, id, account])
                             }
@@ -332,10 +335,11 @@ actor GmailConversationLoader {
     private func commit(_ ready: [(fetched: FetchedMessage, rowID: Int64, thread: String)], account: String) async throws {
         guard !ready.isEmpty else { return }
         try Task.checkCancellation()
+        let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         _ = try await writer.transact { db in
             var change = MailStoreChange()
             for item in ready {
-                change.formUnion(try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], in: db))
+                change.formUnion(try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db))
                 try db.execute(sql: "UPDATE message SET fetch_state=2,prep_state=2 WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)", arguments: [item.rowID, item.fetched.wire.id, account])
                 change.conversations.insert(MailConversationID(account: account, thread: item.thread))
             }

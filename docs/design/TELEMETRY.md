@@ -42,6 +42,14 @@ batch with its session, and the service also adds it to that account's own daily
 (`account_usage`). The anonymous totals below are kept as they were. The privacy policy has to say
 so before this is live.
 
+## Anonymous performance extension
+
+Current clients send usage batches without an account session. The account-linked behavior above
+applies to historical data and older clients; the server retains compatibility with those clients.
+Assistant model/tool/turn summaries and Apple MetricKit/StateReporting integration are described in
+[diagnostics](DIAGNOSTICS.md#anonymous-assistant-performance). Assistant performance uploads run automatically and independently of the usage-sharing setting.
+They retain measurement fields without a strict field/value validation rollout and have no automatic expiry.
+
 ## Who sends
 
 Only the official app: the service's host comes from the private config

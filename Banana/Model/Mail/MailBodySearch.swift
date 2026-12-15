@@ -32,12 +32,21 @@ enum MailBodySearchSchema {
 actor MailSearchIndexer {
     private let stores: MailStores
     private let markIndexed: @Sendable ([Int64]) async throws -> Void
+    private let pause: @Sendable (TimeInterval) -> TimeInterval?
+    private let sleep: @Sendable (TimeInterval) async throws -> Void
     private var task: Task<Void, Never>?
     private var again = false
-    var pause: Duration { ProcessInfo.processInfo.isLowPowerModeEnabled ? .milliseconds(250) : .milliseconds(25) }
+    var basePause: TimeInterval { ProcessInfo.processInfo.isLowPowerModeEnabled ? 0.25 : 0.025 }
 
-    init(stores: MailStores, markIndexed: @escaping @Sendable ([Int64]) async throws -> Void) {
-        self.stores = stores; self.markIndexed = markIndexed
+    init(stores: MailStores,
+         pace: @escaping @Sendable () -> MailWorkPace = { .full },
+         pause: (@Sendable (TimeInterval) -> TimeInterval?)? = nil,
+         sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
+         markIndexed: @escaping @Sendable ([Int64]) async throws -> Void) {
+        self.stores = stores
+        self.markIndexed = markIndexed
+        self.pause = pause ?? { work in pace().pause(afterWorking: work) }
+        self.sleep = sleep
     }
 
     nonisolated func kick() { Task { await self.start() } }
@@ -54,7 +63,15 @@ actor MailSearchIndexer {
         while again, !Task.isCancelled {
             again = false
             do {
-                while !Task.isCancelled, try await indexBatch() > 0 { try await Task.sleep(for: pause) }
+                while !Task.isCancelled {
+                    guard pause(0) != nil else { break }
+                    let start = ContinuousClock.now
+                    guard try await indexBatch() > 0 else { break }
+                    let elapsed = start.duration(to: .now).components
+                    let seconds = max(0, Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18)
+                    guard let wait = pause(seconds) else { break }
+                    try await sleep(max(wait, basePause))
+                }
             } catch { break }
         }
         task = nil

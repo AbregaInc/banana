@@ -99,7 +99,7 @@ def _embed_fields(content: str, kind: str, required: tuple[str, ...], slug: str)
     missing = [k for k in required if not fields.get(k)]
     if missing:
         raise ValueError(f"{slug}: {kind} embed needs {', '.join(missing)}")
-    for key in ("src", "poster"):
+    for key in ("src", "poster", "captions"):
         if key in fields:
             if not fields[key].startswith("/assets/"):
                 raise ValueError(f"{slug}: {kind} {key} must be a site path under /assets/")
@@ -110,10 +110,12 @@ def _embed_fields(content: str, kind: str, required: tuple[str, ...], slug: str)
 
 def _render_video(fields: dict) -> str:
     alt = escape(fields.get("alt") or fields["caption"])
+    attrs = "playsinline controls preload=\"metadata\"" if fields.get("audio") == "true" else "data-autoplay loop muted playsinline controls preload=\"metadata\""
+    track = f'<track kind="captions" src="{escape(fields["captions"])}" srclang="en" label="English" default>' if fields.get("captions") else ""
     return (
-        f'<figure class="media-figure media-video"><video data-autoplay loop muted playsinline controls preload="metadata" '
+        f'<figure class="media-figure media-video"><video {attrs} '
         f'poster="{escape(fields["poster"])}" width="{int(fields["width"])}" height="{int(fields["height"])}" aria-label="{alt}">'
-        f'<source src="{escape(fields["src"])}" type="video/mp4"><a href="{escape(fields["src"])}">Watch the video</a></video>'
+        f'<source src="{escape(fields["src"])}" type="video/mp4">{track}<a href="{escape(fields["src"])}">Watch the video</a></video>'
         f'<figcaption>{escape(fields["caption"])}</figcaption></figure>\n'
     )
 
@@ -194,6 +196,19 @@ def read_post(path: Path, today: date, include_unpublished: bool = False, sectio
             raise ValueError(f"{path}: image must be a site path under /assets/ that exists")
         if not isinstance(data.get("image_alt"), str) or not data["image_alt"].strip():
             raise ValueError(f"{path}: image needs image_alt")
+    if "interactive_app" in data:
+        bundle_ref = data["interactive_app"]
+        if not isinstance(bundle_ref, str) or not bundle_ref.startswith("/assets/"):
+            raise ValueError(f"{path}: interactive_app must be a site path under /assets/")
+        bundle_file = HERE / "site" / bundle_ref.lstrip("/")
+        if not bundle_file.is_file():
+            raise ValueError(f"{path}: interactive_app not found in site/: {bundle_ref}")
+        bundle = json.loads(bundle_file.read_text())
+        for key in ("styles", "scripts"):
+            entries = bundle.get(key)
+            if not isinstance(entries, list) or not all(isinstance(item, str) and item.startswith("/assets/") and (HERE / "site" / item.lstrip("/")).is_file() for item in entries):
+                raise ValueError(f"{path}: interactive_app {key} must list existing /assets/ files")
+        data["interactive_bundle"] = bundle
     if not include_unpublished and (data["draft"] or data["published"] > today):
         return None
     if not include_unpublished and data["updated"] > today:
@@ -224,19 +239,25 @@ CALENDAR_PROOF = """<section class="versus-proof"><div><h2>A day in Banana</h2>
 <a href="/assets/img/ipad-plan.webp"><img src="/assets/img/ipad-plan.webp" width="1500" height="1125" loading="lazy" alt="Banana’s iPad week view with appointments, travel time, reminders, and routines."></a></section>"""
 LOCAL_AI_PROOF = """<section class="prose"><h2>Local AI in Banana</h2><p>Banana runs models on a supported device or paired Mac. Ask about your schedule or prepare a reminder. On Mac, the local model can also prepare email replies for review.</p><p><a href="/local-ai/">How local AI works in Banana</a></p></section>"""
 
-
-def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False) -> str:
+def render(title: str, description: str, path: str, body: str, schema: dict, *, article: bool = False, extra_head: str = "", image: tuple[str, str] = DEFAULT_IMAGE, email_download: bool = False, interactive_bundle: dict | None = None) -> str:
     header_action = '<a class="button" href="/download/mac">Download for Mac</a>'
     if path.startswith("/compare/") and not email_download:
         header_action = '<a class="button" href="https://app.bananatheapp.com/">Open web app</a>'
-    return Template((HERE / "templates/editorial.html").read_text()).substitute(
+    template_name = "templates/interactive.html" if interactive_bundle else "templates/editorial.html"
+    app_head = ""
+    if interactive_bundle:
+        tags = [f'<link rel="stylesheet" href="{escape(href)}">' for href in interactive_bundle["styles"]]
+        tags += [f'<script type="module" src="{escape(src)}"></script>' for src in interactive_bundle["scripts"]]
+        app_head = "\n".join(tags)
+    return Template((HERE / template_name).read_text()).substitute(
         style_version=hashlib.sha256((HERE / "site/editorial.css").read_bytes()).hexdigest()[:12],
         title=escape(title), description=escape(description), url=ORIGIN + path,
         og_image=ORIGIN + image[0], og_image_alt=escape(image[1]),
         body=body, schema=schema_text(schema), og_type="article" if article else "website",
         header_action=header_action,
         blog_current='aria-current="page"' if path == "/blog/" else "",
-        about_current='aria-current="page"' if path == "/about" else "", extra_head=extra_head)
+        about_current='aria-current="page"' if path == "/about" else "",
+        app_head=app_head, extra_head=extra_head)
 
 
 def build(out: Path, content: Path, today: date, preview: bool = False, store: str | None = None) -> None:
@@ -315,7 +336,7 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
             image = (post["image"], post["image_alt"])
         graph = {"@context": "https://schema.org", "@graph": [PUBLISHER, byline, {"@type": "BlogPosting" if section == "blog" else "Article", "@id": post["url"] + "#article", "headline": post["title"], "description": post["description"], "url": post["url"], "mainEntityOfPage": post["url"], "datePublished": pub, "dateModified": updated, "author": {"@id": byline["@id"]}, "publisher": {"@id": PUBLISHER["@id"]}, "image": ORIGIN + image[0], "inLanguage": "en", "isPartOf": {"@id": ORIGIN + f"/{section}/#{section}"}}, {"@type": "BreadcrumbList", "itemListElement": [{"@type": "ListItem", "position": i, "name": name, "item": ORIGIN + link} for i, (name, link) in enumerate([("Home", "/"), (section_label, f"/{section}/"), (post["title"], path)], 1)]}]}
         extra = f'<meta property="article:published_time" content="{pub}">\n<meta property="article:modified_time" content="{updated}">'
-        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image, email_download=is_email))
+        write(f'{section}/{post["slug"]}/index.html', render(post["title"] + " · Banana", post["description"], path, body, graph, article=True, extra_head=extra, image=image, email_download=is_email, interactive_bundle=post.get("interactive_bundle")))
     body = '<header class="intro"><p class="eyebrow">The Banana blog</p><h1 class="index-title">Building Banana.</h1><p>Engineering notes on the calendar, the app, and the tests behind them. What we built, what we measured, and what still needs work.</p><a href="/blog/feed.xml">Follow along with RSS →</a></header><section class="posts" aria-label="Latest posts">' + ("".join(rows) or '<p>No posts yet. Check back soon.</p>') + '</section>'
     write("blog/index.html", render("Banana blog · Engineering and product development", "Engineering notes from the Banana team on calendar rendering, performance testing, and building a native daily planning app.", "/blog/", body, {"@context": "https://schema.org", "@type": "Blog", "@id": ORIGIN + "/blog/#blog", "url": ORIGIN + "/blog/", "name": "Banana blog", "publisher": PUBLISHER, "blogPost": [{"@type": "BlogPosting", "url": p["url"], "headline": p["title"]} for p in posts]}))
     guide_index = '<header class="intro"><h1>Calendar guides</h1></header>' + "".join(guide_rows)

@@ -94,8 +94,10 @@ final class Telemetry {
         defaults.object(forKey: shareUsageKey) as? Bool ?? sharesUsageByDefault
     }
 
-    var enabled: Bool {
-        guard host != nil, Self.hasUsageConsent(in: defaults) else { return false }
+    var enabled: Bool { performanceEnabled && Self.hasUsageConsent(in: defaults) }
+
+    var performanceEnabled: Bool {
+        guard host != nil else { return false }
         #if targetEnvironment(simulator)
         return false
         #else
@@ -112,6 +114,7 @@ final class Telemetry {
     }
 
     func cameForward(now: Date = Date()) {
+        PerformanceTelemetry.shared.send()
         guard enabled else { return }
         if defaults.object(forKey: "telemetryFirstOpened") == nil { defaults.set(now, forKey: "telemetryFirstOpened") }
         let today = TelemetryBatch.dayKey(now)
@@ -125,6 +128,7 @@ final class Telemetry {
     }
 
     func send(now: Date = Date()) {
+        PerformanceTelemetry.shared.send()
         guard enabled, !sending, let host,
               let pending = defaults.dictionary(forKey: "telemetryPending") as? [String: Int], !pending.isEmpty
         else { return }
@@ -133,7 +137,7 @@ final class Telemetry {
                                    firstOpened: firstOpened, now: now, calendar: calendarConnected(),
                                    pending: pending)
         guard let body = try? JSONEncoder().encode(batch) else { return }
-        let request = BananaService.request(.usage(body), host: host, session: session())
+        let request = BananaService.request(.usage(body), host: host, session: nil)
         sending = true
         Task {
             let sent = (try? await URLSession.shared.data(for: request)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 204 } ?? false

@@ -24,6 +24,9 @@ final class MailFaceTests: XCTestCase {
 
     func testARowShowsTheFirstPersonWhoIsNotHim() {
         let me = person("Noor", "noor@plan.example", me: true), ann = person("Ann", "ann@example.com")
+        XCTAssertEqual(MailFace.participant(in: [me, ann]), ann)
+        XCTAssertEqual(MailFace.participant(in: [me]), me)
+        XCTAssertNil(MailFace.participant(in: []))
         XCTAssertEqual(MailFace.of([me, ann]), MailFace(ann))
         XCTAssertEqual(MailFace.of([me]), MailFace(me))
         XCTAssertNil(MailFace.of([]))

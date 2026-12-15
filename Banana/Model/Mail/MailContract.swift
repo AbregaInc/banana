@@ -24,6 +24,25 @@ extension MailConversationID {
         guard !account.isEmpty, !thread.isEmpty else { return nil }
         self.init(account: account, thread: thread)
     }
+
+    static let whatsAppAccountPrefix = "whatsapp:"
+
+    static func whatsApp(account: String, chat: String) -> MailConversationID {
+        MailConversationID(account: whatsAppAccountPrefix + account, thread: chat)
+    }
+
+    var isWhatsApp: Bool {
+        account.hasPrefix(Self.whatsAppAccountPrefix)
+    }
+
+    var whatsAppOwner: String? {
+        guard isWhatsApp else { return nil }
+        return String(account.dropFirst(Self.whatsAppAccountPrefix.count))
+    }
+
+    var whatsAppChatJID: String? {
+        isWhatsApp ? thread : nil
+    }
 }
 
 struct MailMessageID: Hashable, Codable, Sendable {
@@ -212,6 +231,9 @@ struct MailListSnapshot: Equatable, Codable, Sendable {
     var coverage: MailCoverage?
     var appliedThrough: UInt64
     var heldSince: Date? = nil
+    var viewKey: String? = nil
+    var forcesStructureMerge: Bool? = nil
+    var selectLoadedRowsOnly: Bool? = nil
 }
 
 enum MailRemoteSearch: Equatable, Codable, Sendable {
@@ -335,6 +357,9 @@ struct MailInvite: Equatable, Sendable {
     var uid: String
     var proposedStart: Date? = nil
     var proposedEnd: Date? = nil
+    var start: Date? = nil
+    var end: Date? = nil
+    var isAllDay: Bool = false
     var summary: String? = nil
     var comment: String? = nil
 }
@@ -404,6 +429,7 @@ struct MailDraft: Identifiable, Equatable, Sendable {
     enum SyncState: Equatable, Sendable { case local, gmail }
     var syncState: SyncState? = nil
     var editToken: String = "local"
+    var draftContext: String?
     var attachmentMessageID: String?
     enum Format: String, Codable, Sendable {
         case banana, foreign
@@ -686,6 +712,7 @@ extension MailTarget {
 struct MailReceipt: Hashable, Sendable {
     let sequence: UInt64
     let count: Int?
+    var restoresMailOnly = false
 
     static func == (a: MailReceipt, b: MailReceipt) -> Bool {
         a.sequence == b.sequence
@@ -733,8 +760,10 @@ enum MailChoice: String, Codable, Sendable {
 
 enum MailEvent: Equatable, Sendable {
     case applied(MailReceipt, count: Int)
+    case batchFailure(MailReceipt, failedMail: Bool, remaining: Int)
     case notSaved(MailReceipt, MailStoreProblem)
     case draftNotSaved(MailDraftID, MailStoreProblem)
+    case draftRejected(MailDraftID)
     case draftSaved(MailDraftID, Date, MailDraft.SyncState)
     case draftRefreshed(MailDraft)
     case refused(MailReceipt, MailFailure)
@@ -779,6 +808,7 @@ enum MailLinkRules {}
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
 @MainActor protocol MailSource: AnyObject {
+    var liveMailSource: MailLiveSource? { get }
 
     func activate()
     func setVisible(_ visible: Bool)
@@ -864,6 +894,10 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func reconsiderKeptMail(account: String)
 
     func observeEvents(_ onEvent: @escaping @MainActor (MailEvent) -> Void) -> MailObservation
+}
+
+extension MailSource {
+    var liveMailSource: MailLiveSource? { self as? MailLiveSource }
 }
 
 enum MailTuning {

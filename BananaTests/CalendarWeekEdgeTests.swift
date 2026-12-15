@@ -64,4 +64,31 @@ final class CalendarWeekEdgeTests: XCTestCase {
         XCTAssertEqual(second[d1], "A")
         XCTAssertEqual(second[d2], "B,C")
     }
+
+    @MainActor
+    func testCalendarMountSnapshotCachesInitialValueUntilCleared() {
+        let snapshot = CalendarMountSnapshot<[String: Int]>()
+        var builds = 0
+        let first = snapshot.resolve {
+            builds += 1
+            return ["day": 1]
+        }
+        let second = snapshot.resolve {
+            builds += 1
+            return ["day": 2]
+        }
+        XCTAssertEqual(builds, 1)
+        XCTAssertEqual(first, ["day": 1])
+        XCTAssertEqual(second, ["day": 1])
+        XCTAssertEqual(snapshot.current, ["day": 1])
+
+        snapshot.clear()
+        XCTAssertNil(snapshot.current)
+        let third = snapshot.resolve {
+            builds += 1
+            return ["day": 3]
+        }
+        XCTAssertEqual(builds, 2)
+        XCTAssertEqual(third, ["day": 3])
+    }
 }

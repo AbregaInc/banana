@@ -126,3 +126,17 @@ test("a day's reports stop at a number, and reports go with their objects after 
   assert.equal(await s.count("problem_reports"), 0);
   assert.equal(await s.deps.blobs.head(blobKey("spike-0001", "log", object_generation)), null);
 });
+
+test("automatic spikes exhausting one address's share do not starve manual problem reports", async () => {
+  const s = setup();
+  const ip = "198.51.100.9";
+  s.deps.clientIp = () => ip;
+  const send = (body) => s.call("POST", "/v1/reports", { body, headers: { "cf-connecting-ip": ip } });
+  for (let i = 0; i < 20; i++) assert.equal((await send(spike(`storm-${String(i).padStart(4, "0")}`))).status, 204);
+  assert.equal((await send(spike("storm-0020"))).status, 429);
+  for (let i = 0; i < 20; i++) assert.equal((await send(mailReport(`manual-${String(i).padStart(4, "0")}`))).status, 204);
+  assert.equal((await send(mailReport("manual-0020"))).status, 429);
+  s.advance(DAY);
+  await runJob(s.deps);
+  assert.equal(await s.count("anonymous_shares"), 0);
+});

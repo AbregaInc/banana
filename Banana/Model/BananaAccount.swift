@@ -119,15 +119,19 @@ final class BananaAccount: ObservableObject {
         FeatureAccessStore.shared.bind(session: session, host: BananaService.host)
         if !started {
             started = true
-            watching = GoogleCalendarService.shared.$calendars.map { _ in () }
-                .merge(with: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs).removeDuplicates().map { _ in () })
+            let google = GoogleCalendarService.shared
+            watching = BananaService.calendarWatchChanges(
+                calendars: google.$calendars, accounts: google.$accounts,
+                unreadable: google.$accountsWithUnreadableCalendars,
+                excluded: SmartScheduleStore.shared.$settings.map(\.excludedCalendarIDs))
                 .debounce(for: .seconds(3), scheduler: RunLoop.main)
                 .sink { [weak self] in self?.runPass(reason: "calendars changed") }
             capabilityWatch = ModuleStore.shared.$choice.map { _ in () }
+                .merge(with: FeatureAccessStore.shared.$emailOffered.map { _ in () })
                 .merge(with: NotificationCenter.default.publisher(for: AppSettings.mailNotificationsDidChange).map { _ in () })
                 .map { _ in
                     BananaService.deviceCapabilities(
-                        modules: ModuleStore.shared.choice,
+                        modules: ModuleStore.shared.effectiveChoice,
                         mailAlerts: AppSettings.currentMailNotificationsEnabled
                     )
                 }
@@ -420,7 +424,7 @@ final class BananaAccount: ObservableObject {
                              pushEnv: pushEnvironment,
                              bundle: Bundle.main.bundleIdentifier ?? "com.boris.banana", providerProtocol: 1,
                              capabilities: BananaService.deviceCapabilities(
-                                modules: ModuleStore.shared.choice,
+                                modules: ModuleStore.shared.effectiveChoice,
                                 mailAlerts: AppSettings.currentMailNotificationsEnabled
                              ),
                              secret: deviceSecret)
@@ -886,7 +890,13 @@ final class BananaAccount: ObservableObject {
     }
     #endif
 
-    private func send(_ call: BananaService.Call) async -> (Data, Int)? {
+    func linkKey() async -> String? {
+        struct Answer: Decodable { var key: String }
+        guard isSignedIn, case let (data, 200)? = await send(.linkKey) else { return nil }
+        return (try? JSONDecoder().decode(Answer.self, from: data))?.key
+    }
+
+    private func send(_ call: BananaService.Call, attempt: Int = 0) async -> (Data, Int)? {
         guard let host = BananaService.host else { return nil }
         let requestSession = session
         let request = BananaService.request(call, host: host, session: requestSession)
@@ -907,6 +917,10 @@ final class BananaAccount: ObservableObject {
             }
             return (data, status)
         } catch {
+            if BananaService.repeats(call, after: error, attempt: attempt) {
+                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") lost its connection, asking again")
+                return await send(call, attempt: attempt + 1)
+            }
             transportFailed = true
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
             PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") failed: \(error.localizedDescription)")

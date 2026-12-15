@@ -616,14 +616,14 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         }
         #endif
         if let openingRulerOffset, layer.presentation() == nil, !isTracking, !isDragging {
-            let target = min(max(0, openingRulerOffset), max(0, contentSize.height - bounds.height))
+            let target = min(max(0, openingRulerOffset), max(0, contentSize.height - calendarViewportHeight))
             if contentOffset.y != target { contentOffset.y = target }
         } else if let previous = rulerPosition, rulerWindow === window,
            previous.windowSize == windowSize, previous.viewport.width == viewport.width,
            previous.contentHeight == contentSize.height, !isTracking, !isDragging, !isDecelerating,
            previous.offset >= 0 {
             openingRulerOffset = nil
-            let maximum = max(0, contentSize.height - bounds.height)
+            let maximum = max(0, contentSize.height - calendarViewportHeight)
             let target = previous.offset == 0 ? 0 : min(maximum, max(0, previous.offset + top - previous.topInWindow))
             if abs(target - contentOffset.y) > 0.1 {
                 contentOffset.y = target

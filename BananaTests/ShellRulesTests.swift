@@ -1,6 +1,41 @@
 import XCTest
 
 final class ShellRulesTests: XCTestCase {
+    func testMacSidebarStartsHiddenOnlyWhenPlanHasNoOtherDestinations() {
+        for pages: [ShellPage] in [[.plan], [.plan, .mail], [.plan, .body]] {
+            for calendars in [false, true] {
+                XCTAssertEqual(ShellRailVisibility.macShown(preference: nil, pages: pages, hasCalendars: calendars),
+                               pages != [.plan] || calendars)
+                for choice in [true, false] {
+                    XCTAssertEqual(ShellRailVisibility.macShown(preference: choice, pages: pages, hasCalendars: calendars), choice)
+                }
+            }
+        }
+    }
+
+    func testShortcutsOnlyIncludeEnabledDestinationsInEveryModuleCombination() {
+        for mask in 0..<64 {
+            let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
+                                               food: mask & 4 != 0, notes: mask & 8 != 0,
+                                               library: mask & 16 != 0, review: mask & 32 != 0))
+            let direct = ShellPage.shortcuts(pages)
+            XCTAssertEqual(direct.last, .plan)
+            XCTAssertEqual(direct.count, min(2, pages.filter { !$0.opensOver }.count))
+            XCTAssertEqual(Set(direct).count, direct.count)
+            XCTAssertTrue(direct.allSatisfy { pages.contains($0) && !$0.opensOver })
+            if pages.contains(.mail) { XCTAssertEqual(direct, [.mail, .plan]) }
+        }
+        XCTAssertEqual(ShellPage.shortcuts([.plan, .notes, .library, .settings]), [.notes, .plan])
+    }
+
+    func testRecentSearchesTrimDeduplicateAndBoundExplicitSelections() {
+        let previous = ["Lunch", "Tomorrow", "Run"]
+        XCTAssertEqual(ShellSearchRules.record("  lunch \n", in: previous), ["lunch", "Tomorrow", "Run"])
+        XCTAssertEqual(ShellSearchRules.record("New", in: previous), ["New", "Lunch", "Tomorrow"])
+        XCTAssertEqual(ShellSearchRules.record(" ", in: previous), previous)
+        XCTAssertEqual(ShellSearchRules.record(String(repeating: "x", count: 129), in: previous), previous)
+    }
+
     func testEventSelectionKeepsChatUntilDetailsAreRequested() {
         XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat), .chat)
         XCTAssertEqual(WorkspacePanel.afterSelectingEvent(current: .chat, explicitlyInspecting: true), .details)
@@ -215,6 +250,42 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellToastInset.bottom(footerHeight: 0), 0, "no footer")
     }
 
+    func testTheFullComposerNeverClaimsMoreHeightThanTheDisplayLeavesAboveTheKeyboard() {
+        for window in [320.0, 568, 678, 874, 1366] {
+            for keyboard in [0.0, 216, 291, 336, 420] {
+                let height = ShellComposerRoom.height(window: window, topInset: 59, keyboard: keyboard, bottomInset: 34, gap: 8)
+                let covered = keyboard > 0 ? keyboard : 34
+                XCTAssertGreaterThanOrEqual(height, 0)
+                if height > 0 {
+                    XCTAssertLessThanOrEqual(59 + ShellComposerRoom.topRow + height + 8 + covered, window,
+                                             "window \(window), keyboard \(keyboard)")
+                }
+            }
+        }
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, keyboard: 336, bottomInset: 34, gap: 8), 416)
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, keyboard: 0, bottomInset: 34, gap: 8), 718)
+        XCTAssertEqual(ShellComposerRoom.height(window: 678, topInset: 59, keyboard: 336, bottomInset: 0, gap: 8), 223,
+                       "a short display gets the room it has, not a fixed minimum")
+        XCTAssertEqual(ShellComposerRoom.height(window: 320, topInset: 59, keyboard: 291, bottomInset: 0, gap: 8), 0)
+    }
+
+    func testTheFullComposerStartsBelowTheTitleRowWhereverThatRowEnds() {
+        XCTAssertEqual(ShellComposerRoom.height(window: 678, topInset: 5, titleRowBottom: 72, keyboard: 336, bottomInset: 0, gap: 8), 262,
+                       "a title row that ends lower than the reserved row is cleared in full")
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: 100, keyboard: 336, bottomInset: 34, gap: 8), 416,
+                       "a title row inside the reserved row changes nothing")
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: nil, keyboard: 336, bottomInset: 34, gap: 8), 416)
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: 160, keyboard: 336, bottomInset: 34, gap: 8), 370,
+                       "a taller title row at large text sizes is cleared too")
+        for window in [320.0, 568, 678, 874, 1366] {
+            for title in [0.0, 44, 72, 111, 160, 400] {
+                let height = ShellComposerRoom.height(window: window, topInset: 59, titleRowBottom: title, keyboard: 291, bottomInset: 34, gap: 8)
+                XCTAssertGreaterThanOrEqual(height, 0)
+                if height > 0 { XCTAssertLessThanOrEqual(title + height + 8 + 291, window, "window \(window), title \(title)") }
+            }
+        }
+    }
+
     func testGeneralToastClearsTheWholeSkipNoticeForEveryMeasuredHeight() {
         for footer in [0.0, 52, 120, 180] {
             for notice in [36.0, 60, 100] {
@@ -312,5 +383,79 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellSearchRules.mailDetail(subject: "Lunch", snippet: "See you at noon",
                                                    people: "Mei Chen", date: "Yesterday", searched: "invoice"),
                        "Mei Chen · Yesterday", "a preview that doesn't explain it either keeps the date")
+    }
+
+    func testSideBarHoldsEachScreensControlsOnlyWhereThereIsASideBar() {
+        let screens: [SideBarControls.Screen] = [.plan(reviewAvailable: true), .plan(reviewAvailable: false),
+                                                 .mailList, .mailReader, .chat]
+        for screen in screens {
+            XCTAssertEqual(SideBarControls.controls(on: screen, verticalBar: false), [])
+        }
+        XCTAssertEqual(SideBarControls.controls(on: .plan(reviewAvailable: true), verticalBar: true), [.options, .review])
+        XCTAssertEqual(SideBarControls.controls(on: .plan(reviewAvailable: false), verticalBar: true), [.options])
+        XCTAssertEqual(SideBarControls.controls(on: .mailList, verticalBar: true), [.compose, .options])
+        XCTAssertEqual(SideBarControls.controls(on: .mailReader, verticalBar: true), [.back, .archive, .reply, .options])
+        XCTAssertEqual(SideBarControls.controls(on: .chat, verticalBar: true), [.back, .options])
+    }
+
+    func testTheTitleRowLeavesTheBarForThePageAtAccessibilityTextSizes() {
+        XCTAssertTrue(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: true))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: true))
+    }
+
+    func testMailTakesKeyFocusOnlyWithAHardwareKeyboard() {
+        XCTAssertTrue(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: true))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: false))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: true, typing: true, hardwareKeyboard: true))
+        XCTAssertFalse(MailKeyFocus.takes(inFront: false, typing: false, hardwareKeyboard: true))
+    }
+
+    func testAnOpenConversationTakesTheSideBarFromTheMailList() {
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: false, chatOpen: false), .mailList)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: true, chatOpen: false), .mailReader)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: false, chatOpen: true), .chat)
+        XCTAssertEqual(SideBarControls.mailScreen(readerOpen: true, chatOpen: true), .chat)
+        for reader in [false, true] {
+            for chat in [false, true] where reader || chat {
+                let open = SideBarControls.controls(on: SideBarControls.mailScreen(readerOpen: reader, chatOpen: chat),
+                                                    verticalBar: true)
+                XCTAssertEqual(open.first, .back)
+                XCTAssertFalse(open.contains(.compose))
+            }
+        }
+    }
+
+    func testAStagedMacUpdateInstallsOnceTheMacHasBeenLeftAlone() {
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: 0, playing: false))
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: MacUpdateMoment.quiet - 1, playing: false))
+        XCTAssertTrue(MacUpdateMoment.installsNow(sinceInput: MacUpdateMoment.quiet, playing: false))
+        XCTAssertTrue(MacUpdateMoment.installsNow(sinceInput: 3600, playing: false))
+    }
+
+    func testAStagedMacUpdateWaitsWhileAudioPlays() {
+        XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: 3600, playing: true))
+    }
+
+    func testAnOpenChatOwnsTheBottomOfTheScreen() {
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: false, fieldInUse: false, mailComposing: false, chatOpen: false))
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: false, fieldInUse: false, mailComposing: false, chatOpen: true))
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: true, fieldInUse: true, mailComposing: false, chatOpen: true))
+    }
+
+    func testTheBarLeavesForTheKeyboardUnlessItsFieldOrTheMailComposerIsInUse() {
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: true, fieldInUse: false, mailComposing: false, chatOpen: false))
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: true, mailComposing: false, chatOpen: false))
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: false, mailComposing: true, chatOpen: false))
+    }
+
+    func testTheSideBarsClipTrimsTheSidesAndTheTopAndLeavesTheBottomOpen() {
+        let bounds = CGRect(x: 12, y: 40, width: 300, height: 500)
+        let clip = SideBarEdge.clip(bounds)
+        XCTAssertEqual(clip.minX, bounds.minX)
+        XCTAssertEqual(clip.maxX, bounds.maxX)
+        XCTAssertEqual(clip.minY, bounds.minY)
+        XCTAssertGreaterThan(clip.maxY, bounds.maxY)
     }
 }

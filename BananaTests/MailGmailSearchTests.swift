@@ -364,4 +364,53 @@ import GRDB
         found = try await MailLocalSearch.rows(query, stores: stores)
         XCTAssertTrue(found.rows.isEmpty)
     }
+
+    func testBodySearchIndexerRespectsPaceAndStopsWhenPaused() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mail-search-pace-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let stores = try await Task.detached { try MailStores.open(MailDirectories(root: root), migrations: MailSlices.migrations()) }.value
+        let writer = MailWriter(stores: stores, sink: nil)
+        _ = try await writer.transact { db in
+            let wire = GmailMessage(id: "m0", threadId: "t0", labelIds: ["INBOX"], historyId: 1,
+                internalDate: 1000, payload: GmailPart(headers: [GmailHeader(name: "Subject", value: "Pace")]))
+            _ = try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: 1, headers: MessageHeaders(payload: wire.payload),
+                structure: nil), account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+            try db.execute(sql: "UPDATE message SET fetch_state=2,prep_state=2")
+            return MailStoreChange()
+        }
+        try await stores.blobs.write { db in
+            try db.execute(sql: "INSERT INTO prepared(account,gmail_id,prep_version,body,text,bytes,made_at) VALUES (?,?,1,?,?,0,0)",
+                arguments: ["a@example.com", "m0", try MailBlobCodec.encode(Data("{}".utf8)), try MailBlobCodec.encode(Data("airship".utf8))])
+        }
+
+        final class Flag: @unchecked Sendable {
+            let lock = NSLock()
+            var mode: MailWorkPace = .stopped
+            var sleeps: [TimeInterval] = []
+        }
+        let state = Flag()
+        let stoppedIndexer = MailSearchIndexer(
+            stores: stores,
+            pace: { state.lock.withLock { state.mode } },
+            sleep: { delay in state.lock.withLock { state.sleeps.append(delay) } }
+        ) { messages in
+            _ = try await writer.transact { try MailSearchIndexer.mark(messages, in: $0) }
+        }
+        stoppedIndexer.kick()
+        try await Task.sleep(for: .milliseconds(50))
+        let unindexed = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE fts_state<2") }
+        XCTAssertEqual(unindexed, 1)
+        XCTAssertTrue(state.lock.withLock { state.sleeps.isEmpty })
+
+        state.lock.withLock { state.mode = .paced(share: 0.2) }
+        stoppedIndexer.kick()
+        for _ in 0..<40 {
+            let left = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE fts_state<2") }
+            if left == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let leftAfter = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM message WHERE fts_state<2") }
+        XCTAssertEqual(leftAfter, 0)
+        XCTAssertFalse(state.lock.withLock { state.sleeps.isEmpty })
+    }
 }

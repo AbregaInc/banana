@@ -609,17 +609,24 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         var uid: String?
         var proposedStart: Date? = nil
         var proposedEnd: Date? = nil
+        var start: Date? = nil
+        var end: Date? = nil
+        var isAllDay: Bool? = nil
         var summary: String? = nil
         var comment: String? = nil
 
         init(partID: String, method: String? = nil, uid: String? = nil,
              proposedStart: Date? = nil, proposedEnd: Date? = nil,
+             start: Date? = nil, end: Date? = nil, isAllDay: Bool? = nil,
              summary: String? = nil, comment: String? = nil) {
             self.partID = partID
             self.method = method
             self.uid = uid
             self.proposedStart = proposedStart
             self.proposedEnd = proposedEnd
+            self.start = start
+            self.end = end
+            self.isAllDay = isAllDay
             self.summary = summary
             self.comment = comment
         }

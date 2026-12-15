@@ -50,12 +50,14 @@ final class MailBodyRulesTests: XCTestCase {
                 XCTAssertFalse(body.contains(call), "\(name) uses \(call)")
             }
             if body.contains("openURL") {
-                XCTAssertTrue(body.contains("MailBodyHTML.safeLink("), "\(name) opens a URL that safeLink has not passed")
+                XCTAssertTrue(body.contains("MailBodyHTML.safeLink(") || body.contains("LinkPolicy.allowed("),
+                              "\(name) opens a URL that safeLink has not passed")
             }
         }
         for url in ["file:///private/var/mobile/Mail/a.pdf", "FILE:///tmp/a", "data:text/html,a", "javascript:alert(1)",
                     "x-apple-reminderkit://a", "shortcuts://run-shortcut?name=a"] {
             XCTAssertNil(MailBodyHTML.safeLink(URL(string: url)), url)
+            XCTAssertNil(LinkPolicy.allowed(URL(string: url)), url)
         }
     }
 

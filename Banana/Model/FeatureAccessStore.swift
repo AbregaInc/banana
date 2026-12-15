@@ -7,7 +7,10 @@ final class FeatureAccessStore: ObservableObject {
     static let shared = FeatureAccessStore()
     nonisolated static let network = FeatureAccessGate()
     @Published private(set) var emailAvailable = false
+    @Published private(set) var publishedMailContext: String?
     @Published private(set) var emailOffered = false
+    @Published private(set) var whatsAppAvailable = FeatureAccessStore.picturesMessages
+    @Published private(set) var whatsAppOffered = false
     @Published private(set) var policyLoaded = false
     private let key = "featureAccess.sessionPolicy.v1"
     private let defaults: UserDefaults
@@ -47,6 +50,13 @@ final class FeatureAccessStore: ObservableObject {
         publish()
     }
 
+    #if DEBUG
+    private static let picturesMessages = ["--ui-preview", "--mail-fixtures"].allSatisfy(ProcessInfo.processInfo.arguments.contains)
+        && !Set(["--messages-open-chat", "--messages-lanes"]).isDisjoint(with: ProcessInfo.processInfo.arguments)
+    #else
+    private static let picturesMessages = false
+    #endif
+
     func allows(_ feature: String) -> Bool {
         cached?.allows(feature, context: context, now: now()) == true
     }
@@ -71,20 +81,32 @@ final class FeatureAccessStore: ObservableObject {
         if emailOffered != offered { emailOffered = offered }
         let available = allows("email")
         if emailAvailable != available { emailAvailable = available }
+        if publishedMailContext != mailContext { publishedMailContext = mailContext }
+        let nextWhatsAppOffered = cached?.offers("whatsapp", context: context, now: time) == true
+        if whatsAppOffered != nextWhatsAppOffered { whatsAppOffered = nextWhatsAppOffered }
+        let nextWhatsAppAvailable = allows("whatsapp") || Self.picturesMessages
+        if whatsAppAvailable != nextWhatsAppAvailable { whatsAppAvailable = nextWhatsAppAvailable }
         let loaded = cached != nil
         if policyLoaded != loaded { policyLoaded = loaded }
         let reason = cached == nil ? "no-policy" : cached?.policy.lifetime == 0 ? "invalid-policy"
             : cached?.policy.enabled.contains("email") == false ? "not-enabled"
             : cached?.policy.hasPersistentMail == true ? "persistent" : available ? "fresh" : "expired"
-        let transition = "email live=\(available) visible=\(offered) grace=\(offered && !available) reason=\(reason)"
+        let transition = "email live=\(available) visible=\(offered) grace=\(offered && !available) reason=\(reason) whatsapp=\(nextWhatsAppAvailable)"
         if transition != lastTransition {
             lastTransition = transition
             reportTransition?(transition)
         }
         guard let cached else { return }
-        let authorizationEnd = cached.policy.hasPersistentMail
-            ? nil : cached.receivedAt.addingTimeInterval(cached.policy.lifetime)
-        let deadlines = [authorizationEnd, cached.visibilityDeadline("email", context: context)].compactMap { $0 }
+        let needsTimedAuthDeadline = cached.policy.enabled.contains {
+            ($0 == "email" && !cached.policy.hasPersistentMail) ||
+            ($0 == "whatsapp" && !cached.policy.hasPersistentWhatsApp)
+        }
+        let authorizationEnd = needsTimedAuthDeadline ? cached.receivedAt.addingTimeInterval(cached.policy.lifetime) : nil
+        let deadlines = [
+            authorizationEnd,
+            cached.visibilityDeadline("email", context: context),
+            cached.visibilityDeadline("whatsapp", context: context)
+        ].compactMap { $0 }
         guard let remaining = deadlines.map({ $0.timeIntervalSince(time) }).filter({ $0 > 0 }).min(),
               remaining.isFinite else { return }
         expiry = Task { [weak self] in

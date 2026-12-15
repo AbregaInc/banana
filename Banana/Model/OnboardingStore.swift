@@ -116,15 +116,9 @@ final class OnboardingStore: NSObject, ObservableObject {
 
     private func applyEmail(_ outcome: EmailSetup.Outcome, accounts: [String]) {
         if emailOutcome != outcome { emailOutcome = outcome }
-        switch EmailSetup.activation(for: outcome) {
-        case .enable:
-            let choice = ModuleStore.shared.choice.setting(.email, on: true)
-            if modules != choice { modules = choice }
-            ModuleStore.shared.set(choice)
-            UserDefaults.standard.removeObject(forKey: pendingEmailKey)
-        case .wait:
+        if outcome == .off(.eligibilityUnknown) {
             UserDefaults.standard.set(accounts, forKey: pendingEmailKey)
-        case .none:
+        } else {
             UserDefaults.standard.removeObject(forKey: pendingEmailKey)
         }
     }

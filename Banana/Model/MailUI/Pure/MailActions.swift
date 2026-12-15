@@ -1,6 +1,22 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+struct MailArchiveCommand: Equatable {
+    let archived: Bool
+
+    init(_ row: MailRow?) {
+        archived = row?.id.isWhatsApp == true && row?.inInbox == false
+    }
+
+    init(archived: Bool) {
+        self.archived = archived
+    }
+
+    var action: MailAction { archived ? .notDone : .done }
+    var title: String { archived ? "Unarchive" : "Archive" }
+    var icon: String { archived ? "tray.and.arrow.down" : "archivebox" }
+}
+
 enum MailActionKind: Equatable, Sendable {
     case disposing
     case marking
@@ -33,9 +49,17 @@ enum MailAction: Equatable, Sendable {
 
     var isIntegratedGmailAction: Bool {
         switch self {
-        case .done, .trash, .spam, .move, .removeLabel, .backToInbox, .notSpam,
+        case .done, .trash, .spam, .move, .removeLabel, .sendAndDone, .backToInbox, .notSpam,
              .restore, .toggleRead, .toggleStar, .label, .notDone, .snooze, .unsnooze: return true
-        case .sendAndDone, .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
+        case .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
+        }
+    }
+
+    var supportsWhatsApp: Bool {
+        switch self {
+        case .done, .notDone, .toggleRead, .snooze, .unsnooze: return true
+        case .trash, .spam, .move, .removeLabel, .sendAndDone, .backToInbox, .notSpam,
+             .restore, .toggleStar, .label, .mute, .addToPlan, .unsubscribe, .answerInvitation: return false
         }
     }
 
@@ -169,12 +193,12 @@ enum MailActions {
     private static let invoices = MailLabelRef(id: "", name: "", colorHex: nil)
 
     static let table: [Entry] = [
-        entry("Done", .done),
+        entry("Archive", .done),
         entry("Trash", .trash),
         entry("Spam", .spam),
         entry("Move", .move(account: "", to: invoices)),
         entry("Remove this label", .removeLabel(account: "", label: invoices)),
-        entry("Send and Done", .sendAndDone),
+        entry("Send and Archive", .sendAndDone),
         entry("Back to the inbox", .backToInbox),
         entry("Not spam", .notSpam),
         entry("Restore", .restore),
@@ -185,7 +209,7 @@ enum MailActions {
         entry("Read or unread", .toggleRead),
         entry("Star", .toggleStar),
         entry("Label", .label(account: "", add: [], remove: [])),
-        entry("Not done", .notDone),
+        entry("Move to Inbox", .notDone),
         entry("Answer an invitation", .answerInvitation, later: true),
     ]
 

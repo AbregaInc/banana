@@ -10,11 +10,7 @@ import UserNotifications
 enum MealPhotoNotifications {
     nonisolated static let category = NotificationRoute.mealPhotoCategory
 
-    enum Action {
-        static let answer = "MEAL_PHOTO_ANSWER"
-        static let photoOnly = "MEAL_PHOTO_PHOTO_ONLY"
-        static let notAMeal = "MEAL_PHOTO_NOT_A_MEAL"
-    }
+    typealias Action = NotificationRoute.MealAction
 
     nonisolated static let itemKey = "mealInboxItemID"
 
@@ -25,12 +21,6 @@ enum MealPhotoNotifications {
     private static var seenWatch: NSObjectProtocol?
 
     static func register() {
-        UNUserNotificationCenter.current().delegate = MealPhotoNotificationDelegate.shared
-        UNUserNotificationCenter.current().getNotificationCategories { existing in
-            var categories = existing.filter { $0.identifier != category }
-            categories.insert(makeCategory())
-            UNUserNotificationCenter.current().setNotificationCategories(categories)
-        }
         guard DeviceRole.current.isHub else { return }
         Task { @MainActor in watchBacklog() }
         seenWatch = NotificationCenter.default.addObserver(
@@ -39,19 +29,6 @@ enum MealPhotoNotifications {
                 markAsked(MealInboxStore.shared.items.filter { $0.state == .awaitingNote }.map(\.id))
             }
         }
-    }
-
-    private nonisolated static func makeCategory() -> UNNotificationCategory {
-        UNNotificationCategory(
-            identifier: category,
-            actions: [
-                UNTextInputNotificationAction(
-                    identifier: Action.answer, title: "What was it?", options: [],
-                    textInputButtonTitle: "Add", textInputPlaceholder: "Chicken caesar and a beer"),
-                UNNotificationAction(identifier: Action.photoOnly, title: "Use photo only", options: []),
-                UNNotificationAction(identifier: Action.notAMeal, title: "Not a meal", options: [.destructive]),
-            ],
-            intentIdentifiers: [], options: [])
     }
 
     private static let askedKey = "mealPhotos.asked"
@@ -175,74 +152,6 @@ enum MealPhotoNotifications {
     }
 }
 
-final class MealPhotoNotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = MealPhotoNotificationDelegate()
-
-    private static func route(_ notification: UNNotification) -> NotificationRoute {
-        let request = notification.request
-        return NotificationRoute.of(identifier: request.identifier, category: request.content.categoryIdentifier,
-                                    userInfo: request.content.userInfo)
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
-                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        let route = Self.route(notification)
-        #if !BANANA_PUBLIC
-        if route == .mail {
-            Task { @MainActor in
-                completionHandler(MailPushes.shouldPresentInFront(notification) ? [.banner, .list, .sound] : [])
-            }
-            return
-        }
-        #endif
-        completionHandler(route.showsInFront ? [.banner, .list, .sound] : [])
-    }
-
-    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
-                                withCompletionHandler completionHandler: @escaping () -> Void) {
-        switch Self.route(response.notification).action(response.actionIdentifier) {
-        case .eventAlert:
-            Task { @MainActor in
-                await EventAlerts.handle(response)
-                completionHandler()
-            }
-            return
-        case .openBooking:
-            Task { @MainActor in
-                BookingPushes.opened(response.notification)
-                completionHandler()
-            }
-            return
-        case .markDoseTaken, .openTakenList:
-            Task { @MainActor in
-                await DoseReminders.handle(response)
-                completionHandler()
-            }
-            return
-        case .openMail, .markMailDone, .markMailRead, .dismissMail:
-            #if !BANANA_PUBLIC
-            Task { @MainActor in
-                await MailPushes.handle(response)
-                completionHandler()
-            }
-            return
-            #else
-            completionHandler()
-            return
-            #endif
-        case .mealPhoto, .nothing:
-            break
-        }
-        guard response.notification.request.content.categoryIdentifier == MealPhotoNotifications.category else {
-            completionHandler()
-            return
-        }
-        Task { @MainActor in
-            MealPhotoNotifications.handle(response)
-            completionHandler()
-        }
-    }
-}
 #else
 @MainActor
 enum MealPhotoNotifications {

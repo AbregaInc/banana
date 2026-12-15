@@ -117,7 +117,8 @@ extension MailSession {
             } else {
                 self.send(self.pane.isActive ? .place(draft.conversation) : .open(draft.conversation))
             }
-            self.begin(.continuing(id))
+            let host: MailConversationID? = draft.isReply || draft.isForward ? draft.conversation : nil
+            self.begin(.continuing(id), host: host, replyStyle: MailComposerModel.replyStyle(for: draft))
         }
     }
 }

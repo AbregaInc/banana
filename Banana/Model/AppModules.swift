@@ -59,6 +59,7 @@ enum AppModule: String, CaseIterable, Identifiable, Sendable {
     }
 
     var isAvailable: Bool { Self.carried.contains(self) }
+    var isAlwaysOn: Bool { self == .email }
 
     enum Dependent: CaseIterable {
         case watchSettings
@@ -71,7 +72,7 @@ enum AppModule: String, CaseIterable, Identifiable, Sendable {
         case .workoutStartTrigger: .workouts
         }
     }
-    static var selectable: [AppModule] { allCases.filter(\.isAvailable) }
+    static var selectable: [AppModule] { allCases.filter { $0.isAvailable && !$0.isAlwaysOn } }
 
     static let healthConsentModules: Set<AppModule> = [.workouts, .food]
     static func healthConsentApplies(_ modules: Set<AppModule> = carried) -> Bool {
@@ -99,19 +100,36 @@ enum ModuleChoice: Equatable, Sendable {
     var isEverything: Bool { self == .everything }
 
     static func choosing(_ modules: Set<AppModule>) -> ModuleChoice {
-        Set(AppModule.allCases.filter(\.isAvailable)).isSubset(of: modules) ? .everything : .only(Set(modules.map(\.rawValue)))
+        Set(AppModule.selectable).isSubset(of: modules) ? .everything : .only(Set(modules.map(\.rawValue)))
     }
 
     func setting(_ module: AppModule, on: Bool) -> ModuleChoice {
-        guard module.isAvailable else { return self }
+        guard module.isAvailable, !module.isAlwaysOn else { return self }
         var names: Set<String>
         switch self {
         case .everything: names = Set(AppModule.allCases.map(\.rawValue))
         case .only(let chosen): names = chosen
         }
         if on { names.insert(module.rawValue) } else { names.remove(module.rawValue) }
-        let known = Set(AppModule.allCases.filter(\.isAvailable).map(\.rawValue))
+        let known = Set(AppModule.selectable.map(\.rawValue))
         return known.isSubset(of: names) ? .everything : .only(names)
+    }
+
+    func resolved(emailAvailable: Bool = AppModule.email.isAvailable, emailVisible: Bool) -> ModuleChoice {
+        guard emailAvailable else { return self }
+        if emailVisible {
+            switch self {
+            case .everything: return .everything
+            case .only(let names):
+                let combined = names.union([AppModule.email.rawValue])
+                let allAvailable = Set(AppModule.allCases.filter { $0 == .email ? emailAvailable : $0.isAvailable }.map(\.rawValue))
+                return allAvailable.isSubset(of: combined) ? .everything : .only(combined)
+            }
+        }
+        switch self {
+        case .everything: return .only(Set(AppModule.allCases.filter { $0 != .email }.map(\.rawValue)))
+        case .only(let names): return .only(names.subtracting([AppModule.email.rawValue]))
+        }
     }
 
     static let planOnly = ModuleChoice.only([])

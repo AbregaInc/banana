@@ -29,8 +29,12 @@ struct MailBlobStore: Sendable {
 
     func put(_ message: GmailMessage, account: String, extraction: MIMEExtraction,
              ftsRowID: Int64, at: Int64) async throws {
+        let effectiveDate = MessageHeaders.effectiveInternalDateMS(
+            wireDate: message.internalDate,
+            headers: MessageHeaders(payload: message.payload),
+            nowMS: at)
         guard let id = message.id, !id.isEmpty, let thread = message.threadId, !thread.isEmpty,
-              let date = message.internalDate, MailAddressRules.isValid(account), ftsRowID > 0 else { throw Failure.invalidIdentity }
+              let date = effectiveDate, MailAddressRules.isValid(account), ftsRowID > 0 else { throw Failure.invalidIdentity }
         guard let headers = message.payload?.headers, extraction.structure.cut == nil,
               !extraction.bodyTooLarge, !extraction.malformedBody, extraction.missingBodyPartIDs.isEmpty else { throw Failure.incomplete }
         let account = account.lowercased()

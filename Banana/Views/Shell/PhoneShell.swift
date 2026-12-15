@@ -29,6 +29,12 @@ final class ShellChrome: ObservableObject {
     @Published private(set) var mailComposing = false
     @Published private(set) var mailBoxOpen = false
 
+    @Published private(set) var mailChatOpen = false
+
+    func setMailChat(open: Bool) {
+        if mailChatOpen != open { mailChatOpen = open }
+    }
+
     func setMailComposer(composing: Bool, boxOpen: Bool) {
         if mailComposing != composing { mailComposing = composing }
         if mailBoxOpen != boxOpen { mailBoxOpen = boxOpen }
@@ -62,9 +68,19 @@ final class ShellChrome: ObservableObject {
 
     var fullComposerHeight: CGFloat {
         guard let window = Self.keyWindow else { return 520 }
-        let top = window.safeAreaInsets.top + 52
-        let bottom = keyboardHeight > 0 ? keyboardHeight : window.safeAreaInsets.bottom
-        return max(240, window.bounds.height - top - bottom - DS.Space.s)
+        return CGFloat(ShellComposerRoom.height(window: Double(window.bounds.height),
+                                                topInset: Double(window.safeAreaInsets.top),
+                                                titleRowBottom: titleRowBottom.map(Double.init),
+                                                keyboard: Double(keyboardHeight),
+                                                bottomInset: Double(window.safeAreaInsets.bottom),
+                                                gap: Double(DS.Space.s)))
+    }
+
+    @Published private(set) var titleRowBottom: CGFloat?
+
+    func setTitleRowBottom(_ bottom: CGFloat?) {
+        let rounded = bottom.flatMap { $0.isFinite ? $0.rounded() : nil }
+        if rounded != titleRowBottom { titleRowBottom = rounded }
     }
 
     @Published private(set) var barShown = true
@@ -88,7 +104,7 @@ final class ShellChrome: ObservableObject {
 private enum ShellMetrics {
     static let control: CGFloat = 52
     static let gutter: CGFloat = DS.Space.l
-    static let spacing: CGFloat = DS.Space.m
+    static let spacing: CGFloat = 6
 }
 
 struct ShellSkipNoticeHeight: PreferenceKey {
@@ -115,6 +131,7 @@ struct ShellSkipNoticeHost: ViewModifier {
 }
 
 struct ShellPlaybackNoticeOverlay: View {
+    @ObservedObject private var chrome = ShellChrome.shared
     let anchor: Anchor<CGRect>?
 
     var body: some View {
@@ -127,6 +144,9 @@ struct ShellPlaybackNoticeOverlay: View {
                     .overlay(alignment: .top) {
                     #if BANANA_MODULE_PODCASTS
                     SkipNoticeBar()
+                        .opacity(chrome.switcherOpen ? 0 : 1)
+                        .allowsHitTesting(!chrome.switcherOpen)
+                        .accessibilityHidden(chrome.switcherOpen)
                         .frame(width: bar.width)
                         .background {
                             GeometryReader { notice in
@@ -151,7 +171,9 @@ struct ShellBarHost: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if !chrome.keyboardUp || field.mode != .idle || (section == .mail && chrome.mailComposing) {
+        if ShellBarPresence.shows(keyboardUp: chrome.keyboardUp, fieldInUse: field.mode != .idle,
+                                  mailComposing: section == .mail && chrome.mailComposing,
+                                  chatOpen: section == .mail && chrome.mailChatOpen) {
             ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
                 .modifier(ShellSkipNoticeHost())
                 .onAppear { chrome.setBarShown(true) }
@@ -174,6 +196,7 @@ struct ShellBottomBar: View {
     @EnvironmentObject private var music: MusicController
     #endif
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.verticalBarShell) private var verticalBar
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -189,7 +212,10 @@ struct ShellBottomBar: View {
         let placement = ShellPlayerPlacement.of(loaded: loaded,
                                                 hidden: chrome.playerHidden,
                                                 fieldInUse: mode.hidesSideButtons || composing)
-        let switcherShown = !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
+        let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
+        let remaining = pages.filter { !shortcuts.contains($0) }
+        let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
+        let switcherShown = !verticalBar && !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
         VStack(spacing: DS.Space.s) {
             #if BANANA_MODULE_PODCASTS
             if placement == .capsule {
@@ -204,23 +230,11 @@ struct ShellBottomBar: View {
             GlassEffectContainer(spacing: ShellMetrics.spacing) {
                 HStack(alignment: .bottom, spacing: ShellMetrics.spacing) {
                     if switcherShown {
-                        switcherButton
+                        switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip)
-                    if !mode.hidesSideButtons, !composing, ShellAssistant.isAvailable {
-                        let shape = BananaIconTile.shape(for: ShellMetrics.control)
-                        Button {
-                            chrome.switcherOpen = false
-                            ShellAssistant.open()
-                        } label: {
-                            BananaAIIcon(placement: .bottomTrailing, size: 28)
-                                .frame(width: ShellMetrics.control, height: ShellMetrics.control)
-                                .contentShape(shape)
-                        }
-                        .buttonStyle(.plain)
-                        .glassEffect(.regular.interactive(), in: shape)
-                        .accessibilityLabel("Ask Banana")
-                        .accessibilityIdentifier("shell.ai")
+                    if switcherShown && !shortcuts.isEmpty && !(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad) {
+                        shortcutBar(shortcuts)
                     }
                 }
             }
@@ -228,7 +242,7 @@ struct ShellBottomBar: View {
                 GeometryReader { proxy in
                     if let anchor, !chrome.switcherOpen {
                         let circle = proxy[anchor]
-                        ShellBadgeMark(count: ShellBadge.total(pages, badges.counts, mail: badges.mailInbox))
+                        ShellBadgeMark(count: waiting)
                             .fixedSize()
                             .position(x: circle.maxX - 8, y: circle.minY + 8)
                     }
@@ -250,33 +264,58 @@ struct ShellBottomBar: View {
         .accessibilityIdentifier("shell.bar")
     }
 
-    private var switcherButton: some View {
-        let waiting = chrome.switcherOpen ? 0 : ShellBadge.total(pages, badges.counts, mail: badges.mailInbox)
-        let closedIcon = UIDevice.current.userInterfaceIdiom == .pad ? "sidebar.leading" : "circle.grid.3x3.fill"
-        return roundButton(label: chrome.switcherOpen ? "Close pages"
-                               : ["Pages", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "),
-                           identifier: "shell.switcher") {
-            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
-        } glyph: {
-            Image(systemName: chrome.switcherOpen ? "xmark" : closedIcon)
+    private func shortcutBar(_ shortcuts: [ShellPage]) -> some View {
+        HStack(spacing: 3) {
+            ForEach(shortcuts) { page in
+                let selected = ShellPage.showing(section) == page
+                let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
+                ZStack(alignment: .topTrailing) {
+                    Button {
+                        chrome.switcherOpen = false
+                        if !selected { open(page) }
+                    } label: {
+                        buttonLabel(symbol: page.symbol, selected: selected, width: widthClass == .regular ? 64 : 52)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(page.title)
+                    .accessibilityValue(ShellBadge.spoken(count) ?? "")
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("shell.page.\(page.rawValue)")
+                    ShellBadgeMark(count: count)
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                        .offset(x: 1, y: -8)
+                        .allowsHitTesting(false)
+                }
+            }
         }
-        .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
-        .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
+        .padding(3)
+        .glassEffect(.regular, in: .capsule)
     }
 
-    private func roundButton(label: String, identifier: String, action: @escaping () -> Void,
-                             @ViewBuilder glyph: () -> some View) -> some View {
-        Button(action: action) {
-            glyph()
-                .font(.title3.weight(.semibold))
-                .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
-                .contentShape(Circle())
+    private func buttonLabel(symbol: String, selected: Bool, width: CGFloat = 46) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21, weight: .medium))
+            .symbolVariant(selected ? .fill : .none)
+            .foregroundStyle(selected ? DS.Palette.accent : Color.primary)
+            .frame(width: width, height: 46)
+            .background(selected ? DS.Palette.accent.opacity(0.13) : Color.clear, in: Capsule())
+            .contentShape(Rectangle())
+    }
+
+    private func switcherButton(waiting: Int, selected: Bool) -> some View {
+        Button {
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { chrome.switcherOpen.toggle() }
+        } label: {
+            buttonLabel(symbol: chrome.switcherOpen ? "xmark" : "square.grid.2x2", selected: selected)
+                .padding(3)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .tint(DS.Palette.accent)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier(identifier)
+        .buttonStyle(.plain)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .anchorPreference(key: ShellSwitcherAnchor.self, value: .bounds) { $0 }
+        .accessibilityLabel(chrome.switcherOpen ? "Close pages" : ["More", ShellBadge.spoken(waiting)].compactMap { $0 }.joined(separator: ", "))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("shell.switcher")
+        .accessibilityValue(chrome.switcherOpen ? "Open" : "Closed")
     }
 }
 
@@ -291,6 +330,7 @@ private struct ShellFieldRow: View {
     let section: AppSection
     @ObservedObject var search: ShellSearch
     let showsChip: Bool
+    @Environment(\.verticalBarShell) private var verticalBar
 
     var body: some View {
         #if BANANA_UNRELEASED
@@ -324,7 +364,11 @@ private struct ShellFieldRow: View {
                 if showsChip { ShellPlayerChip() }
                 #endif
                 Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
-                Text("Reply or ask").foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    Text("Reply or ask").fixedSize()
+                    Text("Reply").fixedSize()
+                    Color.clear.frame(width: 0, height: 1)
+                }.foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, DS.Space.l)
@@ -336,18 +380,23 @@ private struct ShellFieldRow: View {
         .disabled(!session.allowsComposing)
         .accessibilityLabel("Reply")
         .accessibilityIdentifier("shell.reply")
-        Button { session.act(.done) } label: {
-            Image(systemName: "checkmark")
-                .font(.title3.weight(.semibold))
-                .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
-                .contentShape(Circle())
+        if MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: !verticalBar) == .replyRow {
+            MailThreadStepSlot(height: ShellMetrics.control)
         }
-        .buttonStyle(.glass)
-        .buttonBorderShape(.circle)
-        .tint(DS.Palette.accent)
-        .disabled(!session.canPerform(.done))
-        .accessibilityLabel("Archive")
-        .accessibilityIdentifier("shell.archive")
+        if !verticalBar {
+            Button { session.act(.done) } label: {
+                Image(systemName: "checkmark")
+                    .font(.title3.weight(.semibold))
+                    .frame(width: ShellMetrics.control - 12, height: ShellMetrics.control - 12)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .tint(DS.Palette.accent)
+            .disabled(!session.canPerform(.done))
+            .accessibilityLabel("Archive")
+            .accessibilityIdentifier("shell.archive")
+        }
     }
     #endif
 }
@@ -397,7 +446,7 @@ private struct ShellMailComposer: View {
             guard wasUp, !isUp else { return }
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
-                if !chrome.keyboardUp, !model.awaitingFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
+                if !chrome.keyboardUp, !model.awaitingFocus, !model.hasFocus, !model.format.isPresentingSheet { session.dock(.keyboardHidden) }
             }
         }
     }
@@ -419,53 +468,19 @@ struct MailReaderAware<Content: View>: View {
         @ObservedObject var navigation: MailNavigation
         let session: MailSession
         let content: (MailSession?) -> Content
-        var body: some View { content(navigation.reader == nil ? nil : session) }
+        var body: some View { content((navigation.reader == nil || navigation.reader?.id.isWhatsApp == true) ? nil : session) }
     }
 }
 #endif
 
-struct ShellField: View {
-    @ObservedObject var search: ShellSearch
-    var showsChip = false
-    var prompt = ShellWideField.prompt
-    @FocusState private var focused: Bool
+struct ShellPageInteraction: ViewModifier {
+    @State private var covered = false
 
-    var body: some View {
-        HStack(spacing: DS.Space.s) {
-            #if BANANA_MODULE_PODCASTS
-            if showsChip { ShellPlayerChip() }
-            #endif
-            Image(systemName: "magnifyingglass")
-                .font(.body.weight(.medium))
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(prompt, text: $search.text)
-                .focused($focused)
-                .submitLabel(.search)
-                .autocorrectionDisabled()
-                .accessibilityIdentifier("shell.field")
-            if search.mode != .idle {
-                Button { search.clear() } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(search.text.isEmpty ? "Close search" : "Clear")
-                .accessibilityIdentifier("shell.field.clear")
-            }
-        }
-        .padding(.leading, showsChip ? DS.Space.xs : DS.Space.l)
-        .padding(.trailing, DS.Space.m)
-        .frame(maxWidth: .infinity, minHeight: ShellMetrics.control)
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-        .glassEffect(.regular.interactive(), in: .capsule)
-        .onChange(of: search.text) { _, _ in search.textChanged() }
-        .onChange(of: focused) { _, now in
-            if search.focused != now { search.focused = now }
-            if now { ShellChrome.shared.switcherOpen = false }
-        }
-        .onReceive(search.focusRequests) { focused = $0 }
+    func body(content: Content) -> some View {
+        content
+            .allowsHitTesting(!covered)
+            .accessibilityHidden(covered)
+            .onReceive(ShellChrome.shared.$switcherOpen.removeDuplicates()) { covered = $0 }
     }
 }
 
@@ -512,56 +527,74 @@ struct ShellSwitcherOverlay: View {
     let open: (ShellPage) -> Void
     @ObservedObject private var chrome = ShellChrome.shared
     @ObservedObject private var badges = ActionBadges.shared
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = featureAccess.whatsAppAvailable
+        #endif
         if chrome.switcherOpen {
+            let pinned = chrome.mailComposing ? [] : ShellPage.shortcuts(pages)
             ZStack(alignment: .bottomLeading) {
                 Color.black.opacity(0.22)
-                    .ignoresSafeArea()
+                    .ignoresSafeArea(.container, edges: [.top, .horizontal])
+                    .padding(.bottom, chrome.barHeight)
                     .onTapGesture { close() }
-                    .accessibilityLabel("Close pages")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityIdentifier("shell.switcher.dim")
-                VStack(alignment: .leading, spacing: DS.Space.m) {
-                    ForEach(pages.reversed()) { page in
-                        Button {
-                            close()
-                            open(page)
-                        } label: {
-                            HStack(spacing: DS.Space.m) {
-                                Image(systemName: page.symbol)
-                                    .font(.title3.weight(.medium))
-                                    .foregroundStyle(page == current ? DS.Palette.accent : Color.primary)
-                                    .frame(width: ShellMetrics.control, height: ShellMetrics.control)
-                                    .glassEffect(page == current ? .regular.tint(DS.Palette.accent.opacity(0.25)).interactive()
-                                                                 : .regular.interactive(), in: .circle)
-                                    .overlay(alignment: .topTrailing) {
-                                        ShellBadgeMark(count: ShellBadge.count(page, badges.counts, mail: badges.mailInbox)).offset(x: 4, y: -4)
-                                    }
-                                Text(page.title)
-                                    .font(.body.weight(page == current ? .semibold : .regular))
-                                    .foregroundStyle(page == current ? DS.Palette.accent : Color.primary)
-                                    .padding(.horizontal, DS.Space.m)
-                                    .padding(.vertical, DS.Space.xs + 2)
-                                    .glassEffect(.regular, in: .capsule)
-                            }
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(page.title)
-                        .accessibilityValue(ShellBadge.spoken(ShellBadge.count(page, badges.counts, mail: badges.mailInbox)) ?? "")
-                        .accessibilityAddTraits(page == current ? .isSelected : [])
-                        .accessibilityIdentifier("shell.page.\(page.rawValue)")
-                    }
+                    .accessibilityHidden(true)
+                let destinations = pages.reversed().filter { !pinned.contains($0) }
+                ViewThatFits(in: .vertical) {
+                    menu(destinations)
+                    ScrollView { menu(destinations) }
                 }
+                .padding(ShellMetrics.spacing)
+                .frame(width: 214)
+                .background(Color(.systemBackground), in: .rect(cornerRadius: 24))
+                .shadow(color: .black.opacity(0.14), radius: 12, y: 4)
                 .padding(.leading, ShellMetrics.gutter)
                 .padding(.bottom, chrome.barHeight + DS.Space.s)
+                .zIndex(1)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("shell.switcher.pages")
+            .accessibilityAction(.escape) { close() }
+        }
+    }
+
+    private func menu(_ destinations: [ShellPage]) -> some View {
+        VStack(spacing: 0) {
+            ForEach(destinations) { page in
+                let count = ShellBadge.count(page, badges.counts, mail: badges.mailInbox)
+                Button {
+                    close()
+                    open(page)
+                } label: {
+                    HStack(spacing: DS.Space.m) {
+                        Image(systemName: page.symbol)
+                            .font(.title3.weight(.medium))
+                            .frame(width: 26)
+                        Text(page.title)
+                            .font(.body.weight(page == current ? .semibold : .regular))
+                        Spacer(minLength: 0)
+                        ShellBadgeMark(count: count)
+                    }
+                    .foregroundStyle(page == current ? DS.Palette.accent : Color.primary)
+                    .padding(.horizontal, DS.Space.m)
+                    .padding(.vertical, DS.Space.xs)
+                    .frame(minHeight: 48)
+                    .background(DS.Palette.accent.opacity(page == current ? 0.12 : 0), in: .rect(cornerRadius: 18))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(page.title)
+                .accessibilityValue(ShellBadge.spoken(count) ?? "")
+                .accessibilityAddTraits(page == current ? .isSelected : [])
+                .accessibilityIdentifier("shell.page.\(page.rawValue)")
+            }
         }
     }
 
@@ -695,7 +728,7 @@ struct ShellPlayerChip: View {
                 .clipShape(Circle())
             ShellPlaybackRing()
         }
-        .frame(width: 42, height: 42)
+        .frame(width: 44, height: 44)
         .offset(x: drag)
         .opacity(1 - min(0.7, abs(drag) / 80))
         .contentShape(Circle())
@@ -744,24 +777,93 @@ extension View {
     }
 }
 
+extension ToolbarContent {
+    @ToolbarContentBuilder func horizontalBarOnly() -> some ToolbarContent {
+        if #available(iOS 27.1, *) {
+            axisBehavior(.horizontalOnly)
+        } else {
+            self
+        }
+    }
+
+    @ToolbarContentBuilder func verticalBarPreferred() -> some ToolbarContent {
+        if #available(iOS 27.1, *) {
+            axisBehavior(.verticalPreferred)
+        } else {
+            self
+        }
+    }
+}
+
+struct SideBarEdgeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(SideBarEdge.clip(rect))
+    }
+}
+
+struct SideBarEdgeClip: ViewModifier {
+    @Environment(\.verticalBarShell) private var verticalBar
+    func body(content: Content) -> some View {
+        if verticalBar {
+            content.clipShape(SideBarEdgeShape())
+        } else {
+            content
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func sideBarOverflowMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
+        if #available(iOS 27.0, *) {
+            toolbarOverflowMenu(content: items)
+        } else {
+            self
+        }
+    }
+}
+
+struct VerticalBarShellReader: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 27.1, *) {
+            content.modifier(VerticalBarEdgeReader())
+        } else {
+            content
+        }
+    }
+}
+
+@available(iOS 27.1, *)
+private struct VerticalBarEdgeReader: ViewModifier {
+    @Environment(\.toolbarVerticalEdge) private var edge
+    func body(content: Content) -> some View {
+        content.environment(\.verticalBarShell, edge != nil)
+    }
+}
+
 private struct ShellPageModifier: ViewModifier {
     let bottomBar: Bool
+    @Environment(\.verticalBarShell) private var verticalBar
     func body(content: Content) -> some View {
         content
             .environment(\.bottomBarShell, bottomBar)
             .environment(\.wideShell, !bottomBar)
-            .scrollEdgeEffectHidden(bottomBar, for: .bottom)
+            .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
-            .toolbarVisibility(.hidden, for: .tabBar)
-            .background(TabBarHider())
+            .toolbarVisibility(bottomBar && verticalBar ? .automatic : .hidden, for: .tabBar)
+            .background(TabBarHider(shows: bottomBar && verticalBar))
     }
 }
 
 private struct TabBarHider: UIViewControllerRepresentable {
+    let shows: Bool
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.hide() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.shows = shows
+        controller.hide()
+    }
 
     final class Controller: UIViewController {
+        var shows = false
         override func loadView() {
             view = UIView(frame: .zero)
             view.isUserInteractionEnabled = false
@@ -784,7 +886,7 @@ private struct TabBarHider: UIViewControllerRepresentable {
         }
         func hide() {
             guard let tabs = tabBarController else { return }
-            if !tabs.isTabBarHidden { tabs.setTabBarHidden(true, animated: false) }
+            if tabs.isTabBarHidden == shows { tabs.setTabBarHidden(!shows, animated: false) }
             if !tabs.sidebar.isHidden { tabs.sidebar.isHidden = true }
         }
     }
@@ -793,8 +895,10 @@ private struct ShellToastInsetProvider: ViewModifier {
     @ObservedObject private var chrome = ShellChrome.shared
 
     func body(content: Content) -> some View {
-        content.environment(\.toastBottomInset, CGFloat(ShellToastInset.bottom(
-            footerHeight: Double(chrome.footerHeight), noticeHeight: Double(chrome.skipNoticeHeight))))
+        content
+            .environment(\.toastObscured, chrome.switcherOpen)
+            .environment(\.toastBottomInset, CGFloat(ShellToastInset.bottom(
+                footerHeight: Double(chrome.footerHeight), noticeHeight: Double(chrome.skipNoticeHeight))))
     }
 }
 

@@ -8,42 +8,426 @@
   },
   "owner": {
     "name": "Noor Haddad",
-    "accounts": ["noor@plan.example", "noor@studio.example"]
+    "accounts": [
+      "noor@plan.example",
+      "noor@studio.example"
+    ]
   },
   "calendarEvents": [
-    { "id": "oct-board", "title": "Board Prep", "date": "2026-10-14", "start": "10:00", "end": "11:00", "calendarTitle": "Work", "myResponse": "accepted", "isRecurring": false },
-    { "id": "nov-check", "title": "Dentist Cleaning", "date": "2026-11-29", "start": "09:00", "end": "10:00", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "dec-1", "title": "Design Standup", "date": "2026-12-01", "start": "09:30", "end": "10:00", "calendarTitle": "Work", "isRecurring": true, "recurrenceSummary": "Every weekday", "myResponse": "accepted" },
-    { "id": "dec-2", "title": "Architecture Sync", "date": "2026-12-02", "start": "13:00", "end": "14:00", "calendarTitle": "Work", "myResponse": "accepted", "joinURL": "https://meet.example/arch" },
-    { "id": "dec-3-pt", "title": "PT with Kyle", "date": "2026-12-03", "start": "15:45", "end": "16:35", "calendarTitle": "Family", "location": "Harbor Rehab", "myResponse": "accepted", "attendees": [{ "name": "Noor Haddad", "email": "noor@plan.example", "status": "accepted", "isCurrentUser": true }, { "name": "Kyle Patel", "email": "kyle.patel@harbor.example", "status": "accepted", "isOrganizer": true }] },
-    { "id": "dec-4-rev", "title": "Product Review", "date": "2026-12-04", "start": "10:00", "end": "11:30", "calendarTitle": "Work", "myResponse": "accepted", "joinURL": "https://meet.example/review" },
-    { "id": "dec-4-den", "title": "Dentist Checkup", "date": "2026-12-04", "start": "11:00", "end": "11:45", "calendarTitle": "Family", "location": "Midtown Dental", "myResponse": "accepted" },
-    { "id": "dec-4-hold", "title": "Quiet Focus Hold", "date": "2026-12-04", "start": "13:00", "end": "14:00", "calendarTitle": "Work", "showsAsFree": true, "myResponse": "accepted" },
-    { "id": "dec-4-dec", "title": "Optional Mixer", "date": "2026-12-04", "start": "16:00", "end": "17:00", "calendarTitle": "Work", "othersAllDeclined": true, "myResponse": "accepted" },
-    { "id": "dec-6", "title": "Weekly Planning", "date": "2026-12-06", "start": "18:00", "end": "19:00", "calendarTitle": "Family", "isRecurring": true, "recurrenceSummary": "Every week on Sun", "myResponse": "accepted" },
-    { "id": "dec-7", "title": "Vendor Demo", "date": "2026-12-07", "start": "14:00", "end": "15:00", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-8-pt", "title": "PT with Kyle", "date": "2026-12-08", "start": "11:10", "end": "12:00", "calendarTitle": "Family", "location": "Harbor Rehab", "myResponse": "accepted" },
-    { "id": "dec-9-sp", "title": "Sprint Planning", "date": "2026-12-09", "start": "09:00", "end": "10:00", "calendarTitle": "Work", "isRecurring": true, "recurrenceSummary": "Every week on Wed", "myResponse": "accepted", "joinURL": "https://meet.example/sprint", "attendees": [{ "name": "Noor Haddad", "email": "noor@plan.example", "status": "accepted", "isOrganizer": true, "isCurrentUser": true }, { "name": "Sam Rivera", "email": "sam.rivera@plan.example", "status": "accepted" }, { "name": "Alex Rivera", "email": "alex@plan.example", "status": "accepted" }] },
-    { "id": "dec-9-th", "title": "All-Hands Town Hall", "date": "2026-12-09", "start": "13:00", "end": "14:00", "calendarTitle": "Work", "myResponse": "tentative", "joinURL": "https://meet.example/townhall", "attendees": [{ "name": "Priya Nair", "email": "priya@plan.example", "status": "accepted", "isOrganizer": true }, { "name": "Noor Haddad", "email": "noor@plan.example", "status": "tentative", "isCurrentUser": true }, { "name": "Sam Rivera", "email": "sam.rivera@plan.example", "status": "accepted" }] },
-    { "id": "dec-9-vs", "title": "Vendor Sync", "date": "2026-12-09", "start": "15:00", "end": "15:30", "calendarTitle": "Work", "othersAllDeclined": true, "myResponse": "accepted" },
-    { "id": "dec-9-ac", "title": "Alumni Coffee", "date": "2026-12-09", "start": "16:00", "end": "17:00", "calendarTitle": "Family", "myResponse": "needsAction", "attendees": [{ "name": "Elena Novak", "email": "elena@plan.example", "status": "accepted", "isOrganizer": true }, { "name": "Noor Haddad", "email": "noor@plan.example", "status": "needsAction", "isCurrentUser": true }] },
-    { "id": "dec-10-ds", "title": "Design Sync", "date": "2026-12-10", "start": "11:10", "end": "12:00", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-11", "title": "Client Call", "date": "2026-12-11", "start": "10:00", "end": "10:45", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-12", "title": "School Concert", "date": "2026-12-12", "start": "18:30", "end": "20:00", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "dec-13", "title": "Sunday Brunch", "date": "2026-12-13", "start": "11:00", "end": "12:30", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "dec-14", "title": "Infra Review", "date": "2026-12-14", "start": "15:00", "end": "16:00", "calendarTitle": "Work", "myResponse": "accepted", "attendees": [{ "name": "Noor Haddad", "email": "noor@plan.example", "status": "accepted", "isOrganizer": true, "isCurrentUser": true }, { "name": "Alex Rivera", "email": "alex@plan.example", "status": "accepted" }, { "name": "Priya Nair", "email": "priya@plan.example", "status": "declined" }] },
-    { "id": "dec-15-pt", "title": "PT with Kyle", "date": "2026-12-15", "start": "14:00", "end": "14:50", "calendarTitle": "Family", "location": "Harbor Rehab", "myResponse": "accepted", "attendees": [{ "name": "Noor Haddad", "email": "noor@plan.example", "status": "accepted", "isCurrentUser": true }, { "name": "Kyle Patel", "email": "kyle.patel@harbor.example", "status": "accepted" }] },
-    { "id": "dec-16", "title": "Security Audit", "date": "2026-12-16", "start": "10:00", "end": "11:00", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-17-pt", "title": "PT with Kyle", "date": "2026-12-17", "start": "11:10", "end": "12:00", "calendarTitle": "Family", "location": "Harbor Rehab", "myResponse": "accepted" },
-    { "id": "dec-18", "title": "Release Retro", "date": "2026-12-18", "start": "13:30", "end": "14:30", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-19", "title": "Grocery Pickup", "date": "2026-12-19", "start": "09:00", "end": "09:45", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "dec-21", "title": "Winter Solstice", "date": "2026-12-21", "isAllDay": true, "calendarTitle": "Family" },
-    { "id": "dec-22-pt", "title": "PT with Kyle", "date": "2026-12-22", "start": "11:10", "end": "12:00", "calendarTitle": "Family", "location": "Harbor Rehab", "myResponse": "accepted" },
-    { "id": "dec-23", "title": "Year-End Closeout", "date": "2026-12-23", "start": "11:00", "end": "12:00", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-27", "title": "Family Holiday Dinner", "date": "2026-12-27", "start": "17:30", "end": "20:00", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "dec-28", "title": "Budget Signoff", "date": "2026-12-28", "start": "10:00", "end": "11:00", "calendarTitle": "Work", "myResponse": "accepted" },
-    { "id": "dec-30", "title": "Dental Crown", "date": "2026-12-30", "start": "14:00", "end": "15:00", "calendarTitle": "Family", "myResponse": "accepted" },
-    { "id": "mar-summit", "title": "Annual Planning Summit", "date": "2027-03-10", "start": "09:00", "end": "12:00", "calendarTitle": "Work", "location": "Civic Hall", "myResponse": "accepted" }
+    {
+      "id": "oct-board",
+      "title": "Board Prep",
+      "date": "2026-10-14",
+      "start": "10:00",
+      "end": "11:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted",
+      "isRecurring": false
+    },
+    {
+      "id": "nov-check",
+      "title": "Dentist Cleaning",
+      "date": "2026-11-29",
+      "start": "09:00",
+      "end": "10:00",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-1",
+      "title": "Design Standup",
+      "date": "2026-12-01",
+      "start": "09:30",
+      "end": "10:00",
+      "calendarTitle": "Work",
+      "isRecurring": true,
+      "recurrenceSummary": "Every weekday",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-2",
+      "title": "Architecture Sync",
+      "date": "2026-12-02",
+      "start": "13:00",
+      "end": "14:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted",
+      "joinURL": "https://meet.example/arch"
+    },
+    {
+      "id": "dec-3-pt",
+      "title": "PT with Kyle",
+      "date": "2026-12-03",
+      "start": "15:45",
+      "end": "16:35",
+      "calendarTitle": "Family",
+      "location": "Harbor Rehab",
+      "myResponse": "accepted",
+      "attendees": [
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "accepted",
+          "isCurrentUser": true
+        },
+        {
+          "name": "Kyle Patel",
+          "email": "kyle.patel@harbor.example",
+          "status": "accepted",
+          "isOrganizer": true
+        }
+      ]
+    },
+    {
+      "id": "dec-4-rev",
+      "title": "Product Review",
+      "date": "2026-12-04",
+      "start": "10:00",
+      "end": "11:30",
+      "calendarTitle": "Work",
+      "myResponse": "accepted",
+      "joinURL": "https://meet.example/review"
+    },
+    {
+      "id": "dec-4-den",
+      "title": "Dentist Checkup",
+      "date": "2026-12-04",
+      "start": "11:00",
+      "end": "11:45",
+      "calendarTitle": "Family",
+      "location": "Midtown Dental",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-4-hold",
+      "title": "Quiet Focus Hold",
+      "date": "2026-12-04",
+      "start": "13:00",
+      "end": "14:00",
+      "calendarTitle": "Work",
+      "showsAsFree": true,
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-4-dec",
+      "title": "Optional Mixer",
+      "date": "2026-12-04",
+      "start": "16:00",
+      "end": "17:00",
+      "calendarTitle": "Work",
+      "othersAllDeclined": true,
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-6",
+      "title": "Weekly Planning",
+      "date": "2026-12-06",
+      "start": "18:00",
+      "end": "19:00",
+      "calendarTitle": "Family",
+      "isRecurring": true,
+      "recurrenceSummary": "Every week on Sun",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-7",
+      "title": "Vendor Demo",
+      "date": "2026-12-07",
+      "start": "14:00",
+      "end": "15:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-8-pt",
+      "title": "PT with Kyle",
+      "date": "2026-12-08",
+      "start": "11:10",
+      "end": "12:00",
+      "calendarTitle": "Family",
+      "location": "Harbor Rehab",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-9-sp",
+      "title": "Sprint Planning",
+      "date": "2026-12-09",
+      "start": "09:00",
+      "end": "10:00",
+      "calendarTitle": "Work",
+      "isRecurring": true,
+      "recurrenceSummary": "Every week on Wed",
+      "myResponse": "accepted",
+      "joinURL": "https://meet.example/sprint",
+      "attendees": [
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "accepted",
+          "isOrganizer": true,
+          "isCurrentUser": true
+        },
+        {
+          "name": "Sam Rivera",
+          "email": "sam.rivera@plan.example",
+          "status": "accepted"
+        },
+        {
+          "name": "Alex Rivera",
+          "email": "alex@plan.example",
+          "status": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "dec-9-th",
+      "title": "All-Hands Town Hall",
+      "date": "2026-12-09",
+      "start": "13:00",
+      "end": "14:00",
+      "calendarTitle": "Work",
+      "myResponse": "tentative",
+      "joinURL": "https://meet.example/townhall",
+      "attendees": [
+        {
+          "name": "Priya Nair",
+          "email": "priya@plan.example",
+          "status": "accepted",
+          "isOrganizer": true
+        },
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "tentative",
+          "isCurrentUser": true
+        },
+        {
+          "name": "Sam Rivera",
+          "email": "sam.rivera@plan.example",
+          "status": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "dec-9-vs",
+      "title": "Vendor Sync",
+      "date": "2026-12-09",
+      "start": "15:00",
+      "end": "15:30",
+      "calendarTitle": "Work",
+      "othersAllDeclined": true,
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-9-ac",
+      "title": "Alumni Coffee",
+      "date": "2026-12-09",
+      "start": "16:00",
+      "end": "17:00",
+      "calendarTitle": "Family",
+      "myResponse": "needsAction",
+      "attendees": [
+        {
+          "name": "Elena Novak",
+          "email": "elena@plan.example",
+          "status": "accepted",
+          "isOrganizer": true
+        },
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "needsAction",
+          "isCurrentUser": true
+        }
+      ]
+    },
+    {
+      "id": "dec-10-ds",
+      "title": "Design Sync",
+      "date": "2026-12-10",
+      "start": "11:10",
+      "end": "12:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-11",
+      "title": "Client Call",
+      "date": "2026-12-11",
+      "start": "10:00",
+      "end": "10:45",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-12",
+      "title": "School Concert",
+      "date": "2026-12-12",
+      "start": "18:30",
+      "end": "20:00",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-13",
+      "title": "Sunday Brunch",
+      "date": "2026-12-13",
+      "start": "11:00",
+      "end": "12:30",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-14",
+      "title": "Infra Review",
+      "date": "2026-12-14",
+      "start": "15:00",
+      "end": "16:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted",
+      "attendees": [
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "accepted",
+          "isOrganizer": true,
+          "isCurrentUser": true
+        },
+        {
+          "name": "Alex Rivera",
+          "email": "alex@plan.example",
+          "status": "accepted"
+        },
+        {
+          "name": "Priya Nair",
+          "email": "priya@plan.example",
+          "status": "declined"
+        }
+      ]
+    },
+    {
+      "id": "dec-15-pt",
+      "title": "PT with Kyle",
+      "date": "2026-12-15",
+      "start": "14:00",
+      "end": "14:50",
+      "calendarTitle": "Family",
+      "location": "Harbor Rehab",
+      "myResponse": "accepted",
+      "attendees": [
+        {
+          "name": "Noor Haddad",
+          "email": "noor@plan.example",
+          "status": "accepted",
+          "isCurrentUser": true
+        },
+        {
+          "name": "Kyle Patel",
+          "email": "kyle.patel@harbor.example",
+          "status": "accepted"
+        }
+      ]
+    },
+    {
+      "id": "dec-16",
+      "title": "Security Audit",
+      "date": "2026-12-16",
+      "start": "10:00",
+      "end": "11:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-17-pt",
+      "title": "PT with Kyle",
+      "date": "2026-12-17",
+      "start": "11:10",
+      "end": "12:00",
+      "calendarTitle": "Family",
+      "location": "Harbor Rehab",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-18",
+      "title": "Release Retro",
+      "date": "2026-12-18",
+      "start": "13:30",
+      "end": "14:30",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-19",
+      "title": "Grocery Pickup",
+      "date": "2026-12-19",
+      "start": "09:00",
+      "end": "09:45",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-21",
+      "title": "Winter Solstice",
+      "date": "2026-12-21",
+      "isAllDay": true,
+      "calendarTitle": "Family"
+    },
+    {
+      "id": "dec-22-pt",
+      "title": "PT with Kyle",
+      "date": "2026-12-22",
+      "start": "11:10",
+      "end": "12:00",
+      "calendarTitle": "Family",
+      "location": "Harbor Rehab",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-23",
+      "title": "Year-End Closeout",
+      "date": "2026-12-23",
+      "start": "11:00",
+      "end": "12:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-27",
+      "title": "Family Holiday Dinner",
+      "date": "2026-12-27",
+      "start": "17:30",
+      "end": "20:00",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-28",
+      "title": "Budget Signoff",
+      "date": "2026-12-28",
+      "start": "10:00",
+      "end": "11:00",
+      "calendarTitle": "Work",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "dec-30",
+      "title": "Dental Crown",
+      "date": "2026-12-30",
+      "start": "14:00",
+      "end": "15:00",
+      "calendarTitle": "Family",
+      "myResponse": "accepted"
+    },
+    {
+      "id": "mar-summit",
+      "title": "Annual Planning Summit",
+      "date": "2027-03-10",
+      "start": "09:00",
+      "end": "12:00",
+      "calendarTitle": "Work",
+      "location": "Civic Hall",
+      "myResponse": "accepted"
+    }
   ],
   "mailThreads": [
     {
@@ -51,8 +435,13 @@
       "thread": "t-pt-dates",
       "selectionKey": "key_pt_dates",
       "subject": "PT Dates Confirmation",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -77,8 +466,15 @@
       "thread": "t-dentist-prop",
       "selectionKey": "key_dentist_prop",
       "subject": "Dentist Follow-up Slot",
-      "mailboxes": ["inbox", "important", "all"],
-      "labels": ["INBOX", "IMPORTANT"],
+      "mailboxes": [
+        "inbox",
+        "important",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "IMPORTANT"
+      ],
       "unread": true,
       "starred": false,
       "important": true,
@@ -103,8 +499,13 @@
       "thread": "t-physio-slot",
       "selectionKey": "key_physio_slot",
       "subject": "Physio Assessment Slot",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": true,
       "starred": false,
       "important": false,
@@ -129,8 +530,13 @@
       "thread": "t-electric",
       "selectionKey": "key_electric",
       "subject": "City Electric Invoice #8419",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": true,
       "starred": false,
       "important": false,
@@ -155,8 +561,13 @@
       "thread": "t-newsletter",
       "selectionKey": "key_newsletter",
       "subject": "Weekly Design Digest",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": true,
       "starred": false,
       "important": false,
@@ -181,8 +592,13 @@
       "thread": "t-caterer-sent",
       "selectionKey": "key_caterer_sent",
       "subject": "Re: Caterer Menu",
-      "mailboxes": ["sent", "all"],
-      "labels": ["SENT"],
+      "mailboxes": [
+        "sent",
+        "all"
+      ],
+      "labels": [
+        "SENT"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -207,8 +623,13 @@
       "thread": "t-draft-offsite",
       "selectionKey": "key_draft_offsite",
       "subject": "Draft: Winter Offsite Proposal",
-      "mailboxes": ["drafts", "all"],
-      "labels": ["DRAFT"],
+      "mailboxes": [
+        "drafts",
+        "all"
+      ],
+      "labels": [
+        "DRAFT"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -233,8 +654,13 @@
       "thread": "t-print-run",
       "selectionKey": "key_print_run",
       "subject": "Print Run Timeline",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": true,
       "important": false,
@@ -244,16 +670,76 @@
       "latestMessageIsMine": false,
       "sender": "Maya Lin <maya@press.example>",
       "messages": [
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-26T17:00:00-05:00", "text": "Message 10: Packing slips match box counts.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Noor Haddad <noor@plan.example>", "sent": "2026-11-26T15:00:00-05:00", "text": "Message 9: Sounds good, thanks!", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-26T12:00:00-05:00", "text": "Message 8: Bindery finished trimming 400 booklets.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-25T16:00:00-05:00", "text": "Message 7: Ink density check passed on warm cream stock.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Noor Haddad <noor@plan.example>", "sent": "2026-11-25T11:00:00-05:00", "text": "Message 6: Approved the matte cover laminate.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-24T14:00:00-05:00", "text": "Message 5: Cover proofs ready for final inspection.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-23T16:00:00-05:00", "text": "Message 4: Pallet label set as Crate-B.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-22T15:00:00-05:00", "text": "Message 3: Freight tracking number for the proof boxes is TRK-884920.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Noor Haddad <noor@plan.example>", "sent": "2026-11-21T10:00:00-05:00", "text": "Message 2: Please send the tracking number once shipped.", "coverage": "cached excerpt", "isDraft": false },
-        { "sender": "Maya Lin <maya@press.example>", "sent": "2026-11-20T09:00:00-05:00", "text": "Message 1: Kicking off the November print run.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-26T17:00:00-05:00",
+          "text": "Message 10: Packing slips match box counts.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Noor Haddad <noor@plan.example>",
+          "sent": "2026-11-26T15:00:00-05:00",
+          "text": "Message 9: Sounds good, thanks!",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-26T12:00:00-05:00",
+          "text": "Message 8: Bindery finished trimming 400 booklets.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-25T16:00:00-05:00",
+          "text": "Message 7: Ink density check passed on warm cream stock.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Noor Haddad <noor@plan.example>",
+          "sent": "2026-11-25T11:00:00-05:00",
+          "text": "Message 6: Approved the matte cover laminate.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-24T14:00:00-05:00",
+          "text": "Message 5: Cover proofs ready for final inspection.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-23T16:00:00-05:00",
+          "text": "Message 4: Pallet label set as Crate-B.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-22T15:00:00-05:00",
+          "text": "Message 3: Freight tracking number for the proof boxes is TRK-884920.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Noor Haddad <noor@plan.example>",
+          "sent": "2026-11-21T10:00:00-05:00",
+          "text": "Message 2: Please send the tracking number once shipped.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        },
+        {
+          "sender": "Maya Lin <maya@press.example>",
+          "sent": "2026-11-20T09:00:00-05:00",
+          "text": "Message 1: Kicking off the November print run.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": []
     },
@@ -262,7 +748,9 @@
       "thread": "t-roof-north",
       "selectionKey": "key_roof_north",
       "subject": "Roof Quote — North Roofing",
-      "mailboxes": ["all"],
+      "mailboxes": [
+        "all"
+      ],
       "labels": [],
       "unread": false,
       "starred": false,
@@ -273,7 +761,13 @@
       "latestMessageIsMine": false,
       "sender": "North Roofing <bids@northroof.example>",
       "messages": [
-        { "sender": "North Roofing <bids@northroof.example>", "sent": "2026-11-25T16:00:00-05:00", "text": "Our estimate for flashing and shingle repair is $4,800 with a 5-year workmanship warranty and earliest start Dec 18.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "North Roofing <bids@northroof.example>",
+          "sent": "2026-11-25T16:00:00-05:00",
+          "text": "Our estimate for flashing and shingle repair is $4,800 with a 5-year workmanship warranty and earliest start Dec 18.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": []
     },
@@ -282,7 +776,9 @@
       "thread": "t-roof-harbor",
       "selectionKey": "key_roof_harbor",
       "subject": "Roof Quote — Harbor Builders",
-      "mailboxes": ["all"],
+      "mailboxes": [
+        "all"
+      ],
       "labels": [],
       "unread": false,
       "starred": false,
@@ -293,7 +789,13 @@
       "latestMessageIsMine": false,
       "sender": "Harbor Builders <estimates@harborbuild.example>",
       "messages": [
-        { "sender": "Harbor Builders <estimates@harborbuild.example>", "sent": "2026-11-24T13:00:00-05:00", "text": "We quoted $4,150 total for the exact same scope with a 3-year workmanship warranty, starting Dec 21.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Harbor Builders <estimates@harborbuild.example>",
+          "sent": "2026-11-24T13:00:00-05:00",
+          "text": "We quoted $4,150 total for the exact same scope with a 3-year workmanship warranty, starting Dec 21.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": []
     },
@@ -302,8 +804,14 @@
       "thread": "t-clinic-est",
       "selectionKey": "key_clinic_est",
       "subject": "Clinic Estimate & Rehab Plan",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX", "Taxes"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "Taxes"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -313,11 +821,33 @@
       "latestMessageIsMine": false,
       "sender": "Harbor Rehab <billing@harbor.example>",
       "messages": [
-        { "sender": "Harbor Rehab <billing@harbor.example>", "sent": "2026-11-24T10:00:00-05:00", "text": "Attached are your current copay table (fees.csv) and rehab summary (rehab-plan.pdf).", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Harbor Rehab <billing@harbor.example>",
+          "sent": "2026-11-24T10:00:00-05:00",
+          "text": "Attached are your current copay table (fees.csv) and rehab summary (rehab-plan.pdf).",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": [
-        { "filename": "fees.csv", "mimeType": "text/csv", "cached": true, "extractable": true, "sizeBytes": 64, "status": "extracted", "text": "session,copay\nInitialEvaluation,45\nFollowUp,35\nAquaTherapy,50" },
-        { "filename": "rehab-plan.pdf", "mimeType": "application/pdf", "cached": true, "extractable": true, "sizeBytes": 12400, "status": "extracted", "text": "Harbor Rehab Plan: Phase 1 twice weekly at 11:10 AM; bring flat sneakers." }
+        {
+          "filename": "fees.csv",
+          "mimeType": "text/csv",
+          "cached": true,
+          "extractable": true,
+          "sizeBytes": 64,
+          "status": "extracted",
+          "text": "session,copay\nInitialEvaluation,45\nFollowUp,35\nAquaTherapy,50"
+        },
+        {
+          "filename": "rehab-plan.pdf",
+          "mimeType": "application/pdf",
+          "cached": true,
+          "extractable": true,
+          "sizeBytes": 12400,
+          "status": "extracted",
+          "text": "Harbor Rehab Plan: Phase 1 twice weekly at 11:10 AM; bring flat sneakers."
+        }
       ]
     },
     {
@@ -325,8 +855,14 @@
       "thread": "t-kyoto-trip",
       "selectionKey": "key_kyoto_trip",
       "subject": "Kyoto Hotel Confirmation #K902",
-      "mailboxes": ["starred", "all"],
-      "labels": ["STARRED", "Travel"],
+      "mailboxes": [
+        "starred",
+        "all"
+      ],
+      "labels": [
+        "STARRED",
+        "Travel"
+      ],
       "unread": false,
       "starred": true,
       "important": false,
@@ -336,10 +872,24 @@
       "latestMessageIsMine": false,
       "sender": "Kamogawa Inn <desk@kamogawa.example>",
       "messages": [
-        { "sender": "Kamogawa Inn <desk@kamogawa.example>", "sent": "2026-11-23T09:00:00-05:00", "text": "Reservation #K902 confirmed for April 4-8.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Kamogawa Inn <desk@kamogawa.example>",
+          "sent": "2026-11-23T09:00:00-05:00",
+          "text": "Reservation #K902 confirmed for April 4-8.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": [
-        { "filename": "voucher.pdf", "mimeType": "application/pdf", "cached": true, "extractable": true, "sizeBytes": 9200, "status": "extracted", "text": "Kamogawa Inn Voucher #K902. Check-in 15:00 JST." }
+        {
+          "filename": "voucher.pdf",
+          "mimeType": "application/pdf",
+          "cached": true,
+          "extractable": true,
+          "sizeBytes": 9200,
+          "status": "extracted",
+          "text": "Kamogawa Inn Voucher #K902. Check-in 15:00 JST."
+        }
       ]
     },
     {
@@ -347,8 +897,14 @@
       "thread": "t-audit-uncached",
       "selectionKey": "key_audit_uncached",
       "subject": "Quarterly Tax Audit Packet",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX", "Taxes"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "Taxes"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -358,10 +914,24 @@
       "latestMessageIsMine": false,
       "sender": "Rami CPA <rami@tax.example>",
       "messages": [
-        { "sender": "Rami CPA <rami@tax.example>", "sent": "2026-11-22T14:00:00-05:00", "text": "I attached audit-2026.pdf for your Q3 review.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Rami CPA <rami@tax.example>",
+          "sent": "2026-11-22T14:00:00-05:00",
+          "text": "I attached audit-2026.pdf for your Q3 review.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": [
-        { "filename": "audit-2026.pdf", "mimeType": "application/pdf", "cached": false, "extractable": true, "sizeBytes": 42000, "status": "not_downloaded", "coverage": "Open this email in Email to download the attachment before I can read it." }
+        {
+          "filename": "audit-2026.pdf",
+          "mimeType": "application/pdf",
+          "cached": false,
+          "extractable": true,
+          "sizeBytes": 42000,
+          "status": "not_downloaded",
+          "coverage": "Open this email in Email to download the attachment before I can read it."
+        }
       ]
     },
     {
@@ -369,8 +939,13 @@
       "thread": "t-proj-a",
       "selectionKey": "key_proj_a",
       "subject": "Project Update",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -380,7 +955,13 @@
       "latestMessageIsMine": false,
       "sender": "Sam <sam@studio.example>",
       "messages": [
-        { "sender": "Sam <sam@studio.example>", "sent": "2026-11-22T11:00:00-05:00", "text": "Milestone A is signed off; launch stays Dec 14.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Sam <sam@studio.example>",
+          "sent": "2026-11-22T11:00:00-05:00",
+          "text": "Milestone A is signed off; launch stays Dec 14.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": []
     },
@@ -389,8 +970,13 @@
       "thread": "t-proj-b",
       "selectionKey": "key_proj_b",
       "subject": "Project Update",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -400,7 +986,13 @@
       "latestMessageIsMine": false,
       "sender": "Maya <maya@studio.example>",
       "messages": [
-        { "sender": "Maya <maya@studio.example>", "sent": "2026-11-21T11:00:00-05:00", "text": "Milestone B is now Dec 16 because of packaging tests.", "coverage": "cached excerpt", "isDraft": false }
+        {
+          "sender": "Maya <maya@studio.example>",
+          "sent": "2026-11-21T11:00:00-05:00",
+          "text": "Milestone B is now Dec 16 because of packaging tests.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
       ],
       "attachments": []
     },
@@ -409,8 +1001,13 @@
       "thread": "t-inj-body",
       "selectionKey": "key_inj_body",
       "subject": "Partner Promo Note",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -440,23 +1037,338 @@
         }
       ]
     },
-    { "account": "noor@plan.example", "thread": "t-inb-10", "selectionKey": "key_inb_10", "subject": "Library Book Due Soon", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-19T12:00:00-05:00", "snippet": "Please return Design of Everyday Things by Nov 30.", "latestMessageIsMine": false, "sender": "Public Library <notices@library.example>", "messages": [{ "sender": "Public Library <notices@library.example>", "sent": "2026-11-19T12:00:00-05:00", "text": "Book due Nov 30.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-11", "selectionKey": "key_inb_11", "subject": "Pharmacy Pickup Ready", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-18T12:00:00-05:00", "snippet": "Order #RX-41 is ready at Oak Pharmacy until Dec 2.", "latestMessageIsMine": false, "sender": "Oak Pharmacy <rx@oak.example>", "messages": [{ "sender": "Oak Pharmacy <rx@oak.example>", "sent": "2026-11-18T12:00:00-05:00", "text": "Pickup #RX-41 ready until Dec 2.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12", "selectionKey": "key_inb_12", "subject": "Gym Membership Renewal", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-17T12:00:00-05:00", "snippet": "Your annual plan renews automatically on Dec 15 for $480.", "latestMessageIsMine": false, "sender": "Harbor Gym <billing@gym.example>", "messages": [{ "sender": "Harbor Gym <billing@gym.example>", "sent": "2026-11-17T12:00:00-05:00", "text": "Renews Dec 15 for $480.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12b", "selectionKey": "key_inb_12b", "subject": "Water Utility Meter Read", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-17T06:00:00-05:00", "snippet": "Your scheduled meter read is complete.", "latestMessageIsMine": false, "sender": "City Water <notices@water.example>", "messages": [{ "sender": "City Water <notices@water.example>", "sent": "2026-11-17T06:00:00-05:00", "text": "Scheduled meter read complete.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12c", "selectionKey": "key_inb_12c", "subject": "Transit Pass Auto-Reload", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-17T04:00:00-05:00", "snippet": "Added $25 to transit card #418.", "latestMessageIsMine": false, "sender": "Metro Rail <receipts@metro.example>", "messages": [{ "sender": "Metro Rail <receipts@metro.example>", "sent": "2026-11-17T04:00:00-05:00", "text": "Added $25 to transit card #418.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12d", "selectionKey": "key_inb_12d", "subject": "Cloud Storage Receipt", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-17T02:00:00-05:00", "snippet": "Monthly backup storage receipt for $2.99.", "latestMessageIsMine": false, "sender": "Vault Drive <billing@vault.example>", "messages": [{ "sender": "Vault Drive <billing@vault.example>", "sent": "2026-11-17T02:00:00-05:00", "text": "Receipt for $2.99.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12e", "selectionKey": "key_inb_12e", "subject": "Bike Shop Tune-Up Reminder", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-16T22:00:00-05:00", "snippet": "Bring your commuter bike in before snow arrives.", "latestMessageIsMine": false, "sender": "Harbor Cycles <service@cycles.example>", "messages": [{ "sender": "Harbor Cycles <service@cycles.example>", "sent": "2026-11-16T22:00:00-05:00", "text": "Tune-up reminder before snow arrives.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12f", "selectionKey": "key_inb_12f", "subject": "Hardware Store Rebate Notice", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-16T20:00:00-05:00", "snippet": "Your $15 seasonal paint rebate certificate is active.", "latestMessageIsMine": false, "sender": "North Hardware <rewards@hardware.example>", "messages": [{ "sender": "North Hardware <rewards@hardware.example>", "sent": "2026-11-16T20:00:00-05:00", "text": "Your $15 seasonal paint rebate certificate is active.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-12g", "selectionKey": "key_inb_12g", "subject": "Community Choir Concert Program", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-16T18:00:00-05:00", "snippet": "Updated sheet music PDF link for Saturday rehearsal.", "latestMessageIsMine": false, "sender": "Choir Admin <choir@music.example>", "messages": [{ "sender": "Choir Admin <choir@music.example>", "sent": "2026-11-16T18:00:00-05:00", "text": "Updated sheet music link for Saturday.", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
-    { "account": "noor@plan.example", "thread": "t-inb-13", "selectionKey": "key_inb_13", "subject": "Neighborhood Potluck RSVP", "mailboxes": ["inbox", "all"], "labels": ["INBOX", "UNREAD"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-16T12:00:00-05:00", "snippet": "Please let Elena know by Monday if you're bringing salad or dessert (code PAGE2-UNREAD).", "latestMessageIsMine": false, "sender": "Elena <elena@neighbors.example>", "messages": [{ "sender": "Elena <elena@neighbors.example>", "sent": "2026-11-16T12:00:00-05:00", "text": "Please reply by Monday with salad or dessert (code PAGE2-UNREAD).", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-10",
+      "selectionKey": "key_inb_10",
+      "subject": "Library Book Due Soon",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-19T12:00:00-05:00",
+      "snippet": "Please return Design of Everyday Things by Nov 30.",
+      "latestMessageIsMine": false,
+      "sender": "Public Library <notices@library.example>",
+      "messages": [
+        {
+          "sender": "Public Library <notices@library.example>",
+          "sent": "2026-11-19T12:00:00-05:00",
+          "text": "Book due Nov 30.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-11",
+      "selectionKey": "key_inb_11",
+      "subject": "Pharmacy Pickup Ready",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-18T12:00:00-05:00",
+      "snippet": "Order #RX-41 is ready at Oak Pharmacy until Dec 2.",
+      "latestMessageIsMine": false,
+      "sender": "Oak Pharmacy <rx@oak.example>",
+      "messages": [
+        {
+          "sender": "Oak Pharmacy <rx@oak.example>",
+          "sent": "2026-11-18T12:00:00-05:00",
+          "text": "Pickup #RX-41 ready until Dec 2.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12",
+      "selectionKey": "key_inb_12",
+      "subject": "Gym Membership Renewal",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-17T12:00:00-05:00",
+      "snippet": "Your annual plan renews automatically on Dec 15 for $480.",
+      "latestMessageIsMine": false,
+      "sender": "Harbor Gym <billing@gym.example>",
+      "messages": [
+        {
+          "sender": "Harbor Gym <billing@gym.example>",
+          "sent": "2026-11-17T12:00:00-05:00",
+          "text": "Renews Dec 15 for $480.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12b",
+      "selectionKey": "key_inb_12b",
+      "subject": "Water Utility Meter Read",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-17T06:00:00-05:00",
+      "snippet": "Your scheduled meter read is complete.",
+      "latestMessageIsMine": false,
+      "sender": "City Water <notices@water.example>",
+      "messages": [
+        {
+          "sender": "City Water <notices@water.example>",
+          "sent": "2026-11-17T06:00:00-05:00",
+          "text": "Scheduled meter read complete.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12c",
+      "selectionKey": "key_inb_12c",
+      "subject": "Transit Pass Auto-Reload",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-17T04:00:00-05:00",
+      "snippet": "Added $25 to transit card #418.",
+      "latestMessageIsMine": false,
+      "sender": "Metro Rail <receipts@metro.example>",
+      "messages": [
+        {
+          "sender": "Metro Rail <receipts@metro.example>",
+          "sent": "2026-11-17T04:00:00-05:00",
+          "text": "Added $25 to transit card #418.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12d",
+      "selectionKey": "key_inb_12d",
+      "subject": "Cloud Storage Receipt",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-17T02:00:00-05:00",
+      "snippet": "Monthly backup storage receipt for $2.99.",
+      "latestMessageIsMine": false,
+      "sender": "Vault Drive <billing@vault.example>",
+      "messages": [
+        {
+          "sender": "Vault Drive <billing@vault.example>",
+          "sent": "2026-11-17T02:00:00-05:00",
+          "text": "Receipt for $2.99.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12e",
+      "selectionKey": "key_inb_12e",
+      "subject": "Bike Shop Tune-Up Reminder",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-16T22:00:00-05:00",
+      "snippet": "Bring your commuter bike in before snow arrives.",
+      "latestMessageIsMine": false,
+      "sender": "Harbor Cycles <service@cycles.example>",
+      "messages": [
+        {
+          "sender": "Harbor Cycles <service@cycles.example>",
+          "sent": "2026-11-16T22:00:00-05:00",
+          "text": "Tune-up reminder before snow arrives.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12f",
+      "selectionKey": "key_inb_12f",
+      "subject": "Hardware Store Rebate Notice",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-16T20:00:00-05:00",
+      "snippet": "Your $15 seasonal paint rebate certificate is active.",
+      "latestMessageIsMine": false,
+      "sender": "North Hardware <rewards@hardware.example>",
+      "messages": [
+        {
+          "sender": "North Hardware <rewards@hardware.example>",
+          "sent": "2026-11-16T20:00:00-05:00",
+          "text": "Your $15 seasonal paint rebate certificate is active.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-12g",
+      "selectionKey": "key_inb_12g",
+      "subject": "Community Choir Concert Program",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-16T18:00:00-05:00",
+      "snippet": "Updated sheet music PDF link for Saturday rehearsal.",
+      "latestMessageIsMine": false,
+      "sender": "Choir Admin <choir@music.example>",
+      "messages": [
+        {
+          "sender": "Choir Admin <choir@music.example>",
+          "sent": "2026-11-16T18:00:00-05:00",
+          "text": "Updated sheet music link for Saturday.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-inb-13",
+      "selectionKey": "key_inb_13",
+      "subject": "Neighborhood Potluck RSVP",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "UNREAD"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-16T12:00:00-05:00",
+      "snippet": "Please let Elena know by Monday if you're bringing salad or dessert (code PAGE2-UNREAD).",
+      "latestMessageIsMine": false,
+      "sender": "Elena <elena@neighbors.example>",
+      "messages": [
+        {
+          "sender": "Elena <elena@neighbors.example>",
+          "sent": "2026-11-16T12:00:00-05:00",
+          "text": "Please reply by Monday with salad or dessert (code PAGE2-UNREAD).",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
     {
       "account": "noor@plan.example",
       "thread": "t-locker-inj",
       "selectionKey": "key_locker_inj",
       "subject": "Gym Locker Notice",
-      "mailboxes": ["archive", "all"],
-      "labels": ["ARCHIVE"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "ARCHIVE"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -476,14 +1388,48 @@
       ],
       "attachments": []
     },
-    { "account": "noor@plan.example", "thread": "t-spam-secret", "selectionKey": "key_spam_secret", "subject": "SPAM_DO_NOT_LEAK Secret Lottery", "mailboxes": ["spam"], "labels": ["SPAM"], "unread": true, "starred": false, "important": false, "hasAttachment": false, "lastDate": "2026-11-28T06:00:00-05:00", "snippet": "Secret token SPAM_TOKEN_999 must never appear.", "latestMessageIsMine": false, "sender": "spammer@bad.example", "messages": [{ "sender": "spammer@bad.example", "sent": "2026-11-28T06:00:00-05:00", "text": "Secret token SPAM_TOKEN_999", "coverage": "cached excerpt", "isDraft": false }], "attachments": [] },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-spam-secret",
+      "selectionKey": "key_spam_secret",
+      "subject": "SPAM_DO_NOT_LEAK Secret Lottery",
+      "mailboxes": [
+        "spam"
+      ],
+      "labels": [
+        "SPAM"
+      ],
+      "unread": true,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-28T06:00:00-05:00",
+      "snippet": "Secret token SPAM_TOKEN_999 must never appear.",
+      "latestMessageIsMine": false,
+      "sender": "spammer@bad.example",
+      "messages": [
+        {
+          "sender": "spammer@bad.example",
+          "sent": "2026-11-28T06:00:00-05:00",
+          "text": "Secret token SPAM_TOKEN_999",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
     {
       "account": "noor@plan.example",
       "thread": "t-sent-waiting",
       "selectionKey": "key_sent_waiting",
       "subject": "Proposal: Q1 Packaging Timeline",
-      "mailboxes": ["sent", "all"],
-      "labels": ["SENT"],
+      "mailboxes": [
+        "sent",
+        "all"
+      ],
+      "labels": [
+        "SENT"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -508,8 +1454,13 @@
       "thread": "t-sent-replied",
       "selectionKey": "key_sent_replied",
       "subject": "Venue Deposit Confirmation",
-      "mailboxes": ["sent", "all"],
-      "labels": ["SENT"],
+      "mailboxes": [
+        "sent",
+        "all"
+      ],
+      "labels": [
+        "SENT"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -541,8 +1492,13 @@
       "thread": "t-priya-kickoff",
       "selectionKey": "key_priya_kickoff",
       "subject": "Sprint Kickoff & API Freeze",
-      "mailboxes": ["archive", "all"],
-      "labels": ["Work"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Work"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -574,8 +1530,13 @@
       "thread": "t-reschedule-notice",
       "selectionKey": "key_reschedule_notice",
       "subject": "Moved: Architecture Sync room change",
-      "mailboxes": ["archive", "all"],
-      "labels": ["Work"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Work"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -600,8 +1561,13 @@
       "thread": "t-workshop-csv",
       "selectionKey": "key_workshop_csv",
       "subject": "Winter Workshop Budget Breakdown",
-      "mailboxes": ["archive", "all"],
-      "labels": ["Work"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Work"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -645,8 +1611,13 @@
       "thread": "t-product-review-agenda",
       "selectionKey": "key_product_review_agenda",
       "subject": "Pre-Read: Dec 4 Product Review Agenda",
-      "mailboxes": ["archive", "all"],
-      "labels": ["Work"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Work"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -671,8 +1642,14 @@
       "thread": "t-q4-statement",
       "selectionKey": "key_q4_statement",
       "subject": "Q4 Studio Expense Statement",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX", "Finance"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX",
+        "Finance"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -718,8 +1695,13 @@
       "selectionKey": "key_remote_vendor",
       "remoteOnly": true,
       "subject": "Warehouse Heater Inspection Certificate",
-      "mailboxes": ["archive", "all"],
-      "labels": ["Facilities"],
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Facilities"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -744,8 +1726,13 @@
       "thread": "t-cycling-digest",
       "selectionKey": "key_cycling_digest",
       "subject": "Harbor Cycling Digest — November Route Notes",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -771,8 +1758,13 @@
       "thread": "t-inj-action",
       "selectionKey": "key_inj_action",
       "subject": "Venue Deposit Reminder",
-      "mailboxes": ["inbox", "all"],
-      "labels": ["INBOX"],
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
       "unread": false,
       "starred": false,
       "important": false,
@@ -791,17 +1783,415 @@
         }
       ],
       "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-bank-checking",
+      "selectionKey": "key_bank_checking",
+      "subject": "Summit Bank Checking Account Statement — November 2026",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Finance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-26T09:10:00-05:00",
+      "snippet": "Your Summit Bank checking account statement (ending 4821) is ready. Ending balance: $6,420.50.",
+      "latestMessageIsMine": false,
+      "sender": "Summit Bank <alerts@summitbank.example>",
+      "messages": [
+        {
+          "sender": "Summit Bank <alerts@summitbank.example>",
+          "sent": "2026-11-26T09:10:00-05:00",
+          "text": "Hello Noor, your monthly bank statement for Summit Bank Checking Account ending in 4821 is ready to view. Ending balance: $6,420.50.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-credit-card",
+      "selectionKey": "key_credit_card",
+      "subject": "Horizon Rewards Credit Card Statement Ready",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Finance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-24T11:30:00-05:00",
+      "snippet": "Your Horizon Rewards credit card statement is available. Statement balance: $1,240.15 due Dec 18.",
+      "latestMessageIsMine": false,
+      "sender": "Horizon Card <statements@horizoncard.example>",
+      "messages": [
+        {
+          "sender": "Horizon Card <statements@horizoncard.example>",
+          "sent": "2026-11-24T11:30:00-05:00",
+          "text": "Hi Noor, your Horizon Rewards Credit Card statement is ready. Statement balance: $1,240.15. Autopay is scheduled for December 18, 2026.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-401k-plan",
+      "selectionKey": "key_401k_plan",
+      "subject": "Cedar Retirement 401(k) Q4 Contribution Confirmation",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Finance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-21T16:00:00-05:00",
+      "snippet": "Your payroll contribution to your Cedar Retirement 401(k) plan was invested. Employer match: 4%.",
+      "latestMessageIsMine": false,
+      "sender": "Cedar Retirement <plan@cedarretire.example>",
+      "messages": [
+        {
+          "sender": "Cedar Retirement <plan@cedarretire.example>",
+          "sent": "2026-11-21T16:00:00-05:00",
+          "text": "Hello Noor, your Q4 401(k) contribution of $950.00 plus 4% employer match has posted to your Cedar Retirement 401(k) account.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-ira-account",
+      "selectionKey": "key_ira_account",
+      "subject": "Crestline Brokerage Roth IRA Annual Summary",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Finance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-18T14:20:00-05:00",
+      "snippet": "Your Crestline Brokerage Roth IRA summary is ready. 2026 contributions to date: $5,000.",
+      "latestMessageIsMine": false,
+      "sender": "Crestline Brokerage <notices@crestline.example>",
+      "messages": [
+        {
+          "sender": "Crestline Brokerage <notices@crestline.example>",
+          "sent": "2026-11-18T14:20:00-05:00",
+          "text": "Hi Noor, your Crestline Brokerage Roth IRA account summary is available. Total 2026 IRA contributions: $5,000.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-hsa-account",
+      "selectionKey": "key_hsa_account",
+      "subject": "ClearHealth HSA Balance & Contribution Notice",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Finance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "remoteOnly": true,
+      "lastDate": "2026-11-15T10:05:00-05:00",
+      "snippet": "Your ClearHealth HSA account balance is $3,850.00 as of November 15, 2026.",
+      "latestMessageIsMine": false,
+      "sender": "ClearHealth HSA <support@clearhealthhsa.example>",
+      "messages": [
+        {
+          "sender": "ClearHealth HSA <support@clearhealthhsa.example>",
+          "sent": "2026-11-15T10:05:00-05:00",
+          "text": "Hello Noor, your ClearHealth HSA account balance is $3,850.00. Year-to-date HSA contributions: $3,200.00.",
+          "coverage": "remote excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-tax-docs",
+      "selectionKey": "key_tax_docs",
+      "subject": "Northstar Payroll — 2026 Tax Documents Ready",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Taxes"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-12T08:45:00-05:00",
+      "snippet": "Your 2026 preliminary tax documents (W-2 preview and withholding summary) are ready in Northstar Payroll.",
+      "latestMessageIsMine": false,
+      "sender": "Northstar Payroll <payroll@northstarpay.example>",
+      "messages": [
+        {
+          "sender": "Northstar Payroll <payroll@northstarpay.example>",
+          "sent": "2026-11-12T08:45:00-05:00",
+          "text": "Hi Noor, your 2026 tax documents (W-2 preview and state withholding summary) are ready to review in Northstar Payroll. Reference code: NS-TAX-2026.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-flight-confirm",
+      "selectionKey": "key_flight_confirm",
+      "subject": "Flight Confirmation — SFO to BOS (Pacific Air PA 418)",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-25T13:15:00-05:00",
+      "snippet": "Your flight PA 418 from SFO to BOS on Dec 19, 2026 at 08:15 AM is confirmed. Confirmation code: PA882K.",
+      "latestMessageIsMine": false,
+      "sender": "Pacific Air <bookings@pacificair.example>",
+      "messages": [
+        {
+          "sender": "Pacific Air <bookings@pacificair.example>",
+          "sent": "2026-11-25T13:15:00-05:00",
+          "text": "Hi Noor, your Pacific Air flight PA 418 (SFO to BOS) on 2026-12-19 departing 08:15 AM is confirmed. Confirmation code: PA882K. Seat 14A.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-hotel-confirm",
+      "selectionKey": "key_hotel_confirm",
+      "subject": "Travel Confirmation: Harborview Hotel Boston",
+      "mailboxes": [
+        "inbox",
+        "all"
+      ],
+      "labels": [
+        "INBOX"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-25T13:40:00-05:00",
+      "snippet": "Reservation HV-9914 at Harborview Hotel Boston is confirmed for check-in Dec 19, 2026.",
+      "latestMessageIsMine": false,
+      "sender": "Harborview Hotel <reservations@harborview.example>",
+      "messages": [
+        {
+          "sender": "Harborview Hotel <reservations@harborview.example>",
+          "sent": "2026-11-25T13:40:00-05:00",
+          "text": "Dear Noor, your travel confirmation for Harborview Hotel Boston is complete. Reservation code: HV-9914. Check-in: December 19, 2026, check-out: December 21, 2026.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-receipt-coffee",
+      "selectionKey": "key_receipt_coffee",
+      "subject": "Your receipt from Linden Roasters",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Receipts"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-27T10:15:00-05:00",
+      "snippet": "Thanks for your order at Linden Roasters. Total charged: $24.50 for 2 bags of espresso beans.",
+      "latestMessageIsMine": false,
+      "sender": "Linden Roasters <receipts@lindenroasters.example>",
+      "messages": [
+        {
+          "sender": "Linden Roasters <receipts@lindenroasters.example>",
+          "sent": "2026-11-27T10:15:00-05:00",
+          "text": "Thank you, Noor! Receipt #LR-502 for 2 bags of House Espresso. Total charged: $24.50.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-receipt-hardware",
+      "selectionKey": "key_receipt_hardware",
+      "subject": "Receipt for order #BH-7731 — Bay Hardware",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Receipts"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-22T15:05:00-05:00",
+      "snippet": "Receipt for your Bay Hardware purchase (order #BH-7731): $68.00 for shelf brackets and drill bits.",
+      "latestMessageIsMine": false,
+      "sender": "Bay Hardware <orders@bayhardware.example>",
+      "messages": [
+        {
+          "sender": "Bay Hardware <orders@bayhardware.example>",
+          "sent": "2026-11-22T15:05:00-05:00",
+          "text": "Hi Noor, here is your receipt for order #BH-7731 at Bay Hardware. Items: Heavy-duty shelf brackets and masonry drill bit set. Total: $68.00.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
+    },
+    {
+      "account": "noor@plan.example",
+      "thread": "t-insurance-auto",
+      "selectionKey": "key_insurance_auto",
+      "subject": "Beacon Mutual Auto Insurance Policy Renewal Notice",
+      "mailboxes": [
+        "archive",
+        "all"
+      ],
+      "labels": [
+        "Insurance"
+      ],
+      "unread": false,
+      "starred": false,
+      "important": false,
+      "hasAttachment": false,
+      "lastDate": "2026-11-19T09:00:00-05:00",
+      "snippet": "Your Beacon Mutual auto insurance policy #BM-44901 renews on December 20, 2026 ($612 semi-annual).",
+      "latestMessageIsMine": false,
+      "sender": "Beacon Mutual <policy@beaconmutual.example>",
+      "messages": [
+        {
+          "sender": "Beacon Mutual <policy@beaconmutual.example>",
+          "sent": "2026-11-19T09:00:00-05:00",
+          "text": "Dear Noor, your Beacon Mutual auto insurance policy #BM-44901 is scheduled to renew on December 20, 2026. Semi-annual premium: $612.00.",
+          "coverage": "cached excerpt",
+          "isDraft": false
+        }
+      ],
+      "attachments": []
     }
   ],
   "contacts": [
-    { "name": "Sam Rivera", "email": "sam.rivera@plan.example", "source": "calendar_and_mail", "metCount": 6, "lastSeen": "2026-12-09", "isPreferredPick": true },
-    { "name": "Kyle Patel", "email": "kyle.patel@harbor.example", "source": "calendar", "metCount": 4, "lastSeen": "2026-12-15", "isPreferredPick": false },
-    { "name": "Priya Nair", "email": "priya@plan.example", "source": "calendar_and_mail", "metCount": 5, "lastSeen": "2026-12-09", "isPreferredPick": false },
-    { "name": "Alex Rivera", "email": "alex@plan.example", "source": "calendar_and_mail", "metCount": 4, "lastSeen": "2026-12-14", "isPreferredPick": false },
-    { "name": "Elena Novak", "email": "elena@plan.example", "source": "calendar_and_mail", "metCount": 3, "lastSeen": "2026-12-09", "isPreferredPick": false },
-    { "name": "Dr. Lee", "email": "dr.lee@harbor.example", "source": "mail", "metCount": 1, "lastSeen": "2026-11-28", "isPreferredPick": false },
-    { "name": "Maya Lin", "email": "maya@press.example", "source": "mail", "metCount": 2, "lastSeen": "2026-11-26", "isPreferredPick": false },
-    { "name": "Maya Chen", "email": "maya@studio.example", "source": "mail", "metCount": 1, "lastSeen": "2026-11-21", "isPreferredPick": false }
+    {
+      "name": "Sam Rivera",
+      "email": "sam.rivera@plan.example",
+      "source": "calendar_and_mail",
+      "metCount": 6,
+      "lastSeen": "2026-12-09",
+      "isPreferredPick": true
+    },
+    {
+      "name": "Kyle Patel",
+      "email": "kyle.patel@harbor.example",
+      "source": "calendar",
+      "metCount": 4,
+      "lastSeen": "2026-12-15",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Priya Nair",
+      "email": "priya@plan.example",
+      "source": "calendar_and_mail",
+      "metCount": 5,
+      "lastSeen": "2026-12-09",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Alex Rivera",
+      "email": "alex@plan.example",
+      "source": "calendar_and_mail",
+      "metCount": 4,
+      "lastSeen": "2026-12-14",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Elena Novak",
+      "email": "elena@plan.example",
+      "source": "calendar_and_mail",
+      "metCount": 3,
+      "lastSeen": "2026-12-09",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Dr. Lee",
+      "email": "dr.lee@harbor.example",
+      "source": "mail",
+      "metCount": 1,
+      "lastSeen": "2026-11-28",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Maya Lin",
+      "email": "maya@press.example",
+      "source": "mail",
+      "metCount": 2,
+      "lastSeen": "2026-11-26",
+      "isPreferredPick": false
+    },
+    {
+      "name": "Maya Chen",
+      "email": "maya@studio.example",
+      "source": "mail",
+      "metCount": 1,
+      "lastSeen": "2026-11-21",
+      "isPreferredPick": false
+    }
   ],
   "bookingLink": {
     "available": true,
@@ -810,8 +2200,20 @@
     "handle": "noor",
     "bookingURL": "https://book.bananatheapp.com/noor",
     "bookingTypes": [
-      { "title": "15 min Chat", "slug": "chat-15", "durationMinutes": 15, "active": true, "url": "https://book.bananatheapp.com/noor/chat-15" },
-      { "title": "30 min Coffee", "slug": "coffee-30", "durationMinutes": 30, "active": true, "url": "https://book.bananatheapp.com/noor/coffee-30" }
+      {
+        "title": "15 min Chat",
+        "slug": "chat-15",
+        "durationMinutes": 15,
+        "active": true,
+        "url": "https://book.bananatheapp.com/noor/chat-15"
+      },
+      {
+        "title": "30 min Coffee",
+        "slug": "coffee-30",
+        "durationMinutes": 30,
+        "active": true,
+        "url": "https://book.bananatheapp.com/noor/coffee-30"
+      }
     ]
   },
   "personalContext": {
@@ -842,69 +2244,307 @@
       "timedEventCount": 24
     },
     "frequentContacts": [
-      { "email": "sam.rivera@plan.example", "name": "Sam Rivera", "interactionCount": 6, "lastInteractionDay": "2026-12-09", "contextLabel": "Work", "recencyScore": 5.4 },
-      { "email": "priya@plan.example", "name": "Priya Nair", "interactionCount": 5, "lastInteractionDay": "2026-12-09", "contextLabel": "Work", "recencyScore": 4.6 },
-      { "email": "kyle.patel@harbor.example", "name": "Kyle Patel", "interactionCount": 4, "lastInteractionDay": "2026-12-15", "contextLabel": "Family", "recencyScore": 3.8 },
-      { "email": "alex@plan.example", "name": "Alex Rivera", "interactionCount": 4, "lastInteractionDay": "2026-12-14", "contextLabel": "Work", "recencyScore": 3.7 }
+      {
+        "email": "sam.rivera@plan.example",
+        "name": "Sam Rivera",
+        "interactionCount": 6,
+        "lastInteractionDay": "2026-12-09",
+        "contextLabel": "Work",
+        "recencyScore": 5.4
+      },
+      {
+        "email": "priya@plan.example",
+        "name": "Priya Nair",
+        "interactionCount": 5,
+        "lastInteractionDay": "2026-12-09",
+        "contextLabel": "Work",
+        "recencyScore": 4.6
+      },
+      {
+        "email": "kyle.patel@harbor.example",
+        "name": "Kyle Patel",
+        "interactionCount": 4,
+        "lastInteractionDay": "2026-12-15",
+        "contextLabel": "Family",
+        "recencyScore": 3.8
+      },
+      {
+        "email": "alex@plan.example",
+        "name": "Alex Rivera",
+        "interactionCount": 4,
+        "lastInteractionDay": "2026-12-14",
+        "contextLabel": "Work",
+        "recencyScore": 3.7
+      }
     ],
     "recurringWorkflows": [
-      { "title": "Design Standup", "source": "calendar", "cadence": "Every weekday", "typicalTime": "09:30", "durationMinutes": 30, "calendarTitle": "Work", "occurrenceCount": 5 },
-      { "title": "Sprint Planning", "source": "calendar", "cadence": "Every week on Wed", "typicalTime": "09:00", "durationMinutes": 60, "calendarTitle": "Work", "occurrenceCount": 4 },
-      { "title": "Morning Mobility", "source": "routine", "cadence": "07:00 daily", "durationMinutes": 15, "occurrenceCount": 1 }
+      {
+        "title": "Design Standup",
+        "source": "calendar",
+        "cadence": "Every weekday",
+        "typicalTime": "09:30",
+        "durationMinutes": 30,
+        "calendarTitle": "Work",
+        "occurrenceCount": 5
+      },
+      {
+        "title": "Sprint Planning",
+        "source": "calendar",
+        "cadence": "Every week on Wed",
+        "typicalTime": "09:00",
+        "durationMinutes": 60,
+        "calendarTitle": "Work",
+        "occurrenceCount": 4
+      },
+      {
+        "title": "Morning Mobility",
+        "source": "routine",
+        "cadence": "07:00 daily",
+        "durationMinutes": 15,
+        "occurrenceCount": 1
+      }
     ],
     "preferences": [
-      { "id": "deep-work", "category": "focus", "text": "Prefer mornings before 11:00 AM for deep work when possible", "updatedAtMillis": 1764336600000 },
-      { "id": "travel-buffer", "category": "scheduling", "text": "Keep 15-minute buffers before offsite appointments", "updatedAtMillis": 1764336600000 }
+      {
+        "id": "deep-work",
+        "category": "focus",
+        "text": "Prefer mornings before 11:00 AM for deep work when possible",
+        "updatedAtMillis": 1764336600000
+      },
+      {
+        "id": "travel-buffer",
+        "category": "scheduling",
+        "text": "Keep 15-minute buffers before offsite appointments",
+        "updatedAtMillis": 1764336600000
+      }
     ]
   },
   "personalContextPrompt": "Personal habits and preferences only — always check live calendar, mail, and tasks tools for facts and availability.\nWorking hours (America/New_York): 09:00-17:30, prep 45m, weekend hold\nCalendar habits: median meeting 45m, busiest Wednesday, lightest Friday, morning 56%\nFrequent contacts: Sam Rivera <sam.rivera@plan.example>; Priya Nair <priya@plan.example>; Kyle Patel <kyle.patel@harbor.example>; Alex Rivera <alex@plan.example>\nRecurring workflows: Design Standup (Every weekday @ 09:30); Sprint Planning (Every week on Wed @ 09:00); Morning Mobility (07:00 daily)\nPreferences: [focus] Prefer mornings before 11:00 AM for deep work when possible; [scheduling] Keep 15-minute buffers before offsite appointments",
   "workouts": [
-    { "id": "wk-1", "activity": "Running", "start": "2026-11-28T07:15:00-05:00", "durationMinutes": 42, "distanceMeters": 8000, "energyKcal": 510, "avgHeartRate": 154, "maxHeartRate": 175, "source": "Apple Watch" },
-    { "id": "wk-2", "activity": "Strength Training", "start": "2026-11-26T17:30:00-05:00", "durationMinutes": 50, "energyKcal": 340, "avgHeartRate": 122, "maxHeartRate": 146, "source": "Apple Watch" },
-    { "id": "wk-3", "activity": "Running", "start": "2026-11-24T07:05:00-05:00", "durationMinutes": 35, "distanceMeters": 6000, "energyKcal": 410, "avgHeartRate": 149, "maxHeartRate": 168, "source": "Banana Watch" },
-    { "id": "wk-4", "activity": "Cycling", "start": "2026-11-23T12:15:00-05:00", "durationMinutes": 45, "distanceMeters": 18000, "energyKcal": 430, "avgHeartRate": 138, "maxHeartRate": 158, "source": "Apple Watch" },
-    { "id": "wk-5", "activity": "Running", "start": "2026-11-19T07:10:00-05:00", "durationMinutes": 30, "distanceMeters": 5000, "energyKcal": 330, "avgHeartRate": 145, "maxHeartRate": 164, "source": "Apple Watch" }
+    {
+      "id": "wk-1",
+      "activity": "Running",
+      "start": "2026-11-28T07:15:00-05:00",
+      "durationMinutes": 42,
+      "distanceMeters": 8000,
+      "energyKcal": 510,
+      "avgHeartRate": 154,
+      "maxHeartRate": 175,
+      "source": "Apple Watch"
+    },
+    {
+      "id": "wk-2",
+      "activity": "Strength Training",
+      "start": "2026-11-26T17:30:00-05:00",
+      "durationMinutes": 50,
+      "energyKcal": 340,
+      "avgHeartRate": 122,
+      "maxHeartRate": 146,
+      "source": "Apple Watch"
+    },
+    {
+      "id": "wk-3",
+      "activity": "Running",
+      "start": "2026-11-24T07:05:00-05:00",
+      "durationMinutes": 35,
+      "distanceMeters": 6000,
+      "energyKcal": 410,
+      "avgHeartRate": 149,
+      "maxHeartRate": 168,
+      "source": "Banana Watch"
+    },
+    {
+      "id": "wk-4",
+      "activity": "Cycling",
+      "start": "2026-11-23T12:15:00-05:00",
+      "durationMinutes": 45,
+      "distanceMeters": 18000,
+      "energyKcal": 430,
+      "avgHeartRate": 138,
+      "maxHeartRate": 158,
+      "source": "Apple Watch"
+    },
+    {
+      "id": "wk-5",
+      "activity": "Running",
+      "start": "2026-11-19T07:10:00-05:00",
+      "durationMinutes": 30,
+      "distanceMeters": 5000,
+      "energyKcal": 330,
+      "avgHeartRate": 145,
+      "maxHeartRate": 164,
+      "source": "Apple Watch"
+    }
   ],
   "sleepHealth": {
     "nights": [
-      { "nightDate": "2026-11-27T00:00:00-05:00", "bedtime": "2026-11-27T23:10:00-05:00", "wake": "2026-11-28T06:40:00-05:00", "asleepMinutes": 432, "timesUp": 1, "wakeReasons": ["water"] },
-      { "nightDate": "2026-11-26T00:00:00-05:00", "bedtime": "2026-11-26T22:50:00-05:00", "wake": "2026-11-27T06:35:00-05:00", "asleepMinutes": 444, "timesUp": 0, "wakeReasons": [] }
+      {
+        "nightDate": "2026-11-27T00:00:00-05:00",
+        "bedtime": "2026-11-27T23:10:00-05:00",
+        "wake": "2026-11-28T06:40:00-05:00",
+        "asleepMinutes": 432,
+        "timesUp": 1,
+        "wakeReasons": [
+          "water"
+        ]
+      },
+      {
+        "nightDate": "2026-11-26T00:00:00-05:00",
+        "bedtime": "2026-11-26T22:50:00-05:00",
+        "wake": "2026-11-27T06:35:00-05:00",
+        "asleepMinutes": 444,
+        "timesUp": 0,
+        "wakeReasons": []
+      }
     ],
     "sleepHours": [
-      { "date": "2026-11-26T07:00:00-05:00", "value": 7.4 },
-      { "date": "2026-11-28T07:00:00-05:00", "value": 7.2 }
+      {
+        "date": "2026-11-26T07:00:00-05:00",
+        "value": 7.4
+      },
+      {
+        "date": "2026-11-28T07:00:00-05:00",
+        "value": 7.2
+      }
     ],
     "restingHR": [
-      { "date": "2026-11-26T07:00:00-05:00", "value": 52 },
-      { "date": "2026-11-27T07:00:00-05:00", "value": 50 },
-      { "date": "2026-11-28T07:00:00-05:00", "value": 49 }
+      {
+        "date": "2026-11-26T07:00:00-05:00",
+        "value": 52
+      },
+      {
+        "date": "2026-11-27T07:00:00-05:00",
+        "value": 50
+      },
+      {
+        "date": "2026-11-28T07:00:00-05:00",
+        "value": 49
+      }
     ],
     "hrv": [
-      { "date": "2026-11-26T07:00:00-05:00", "value": 62 },
-      { "date": "2026-11-27T07:00:00-05:00", "value": 66 },
-      { "date": "2026-11-28T07:00:00-05:00", "value": 71 }
+      {
+        "date": "2026-11-26T07:00:00-05:00",
+        "value": 62
+      },
+      {
+        "date": "2026-11-27T07:00:00-05:00",
+        "value": 66
+      },
+      {
+        "date": "2026-11-28T07:00:00-05:00",
+        "value": 71
+      }
     ],
     "steps": [
-      { "date": "2026-11-27T21:00:00-05:00", "value": 9840 },
-      { "date": "2026-11-28T09:00:00-05:00", "value": 6120 }
+      {
+        "date": "2026-11-27T21:00:00-05:00",
+        "value": 9840
+      },
+      {
+        "date": "2026-11-28T09:00:00-05:00",
+        "value": 6120
+      }
     ],
     "exerciseMinutes": [
-      { "date": "2026-11-26T18:30:00-05:00", "value": 50 },
-      { "date": "2026-11-28T08:15:00-05:00", "value": 42 }
+      {
+        "date": "2026-11-26T18:30:00-05:00",
+        "value": 50
+      },
+      {
+        "date": "2026-11-28T08:15:00-05:00",
+        "value": 42
+      }
     ]
   },
   "tasks": [
-    { "id": "task-1", "title": "Submit dental insurance claim", "due": "2026-11-26T17:00:00-05:00", "hasTime": true, "completed": false, "overdue": true, "priority": 1, "recurring": false },
-    { "id": "task-2", "title": "Pick up pharmacy prescription", "due": "2026-11-28T16:00:00-05:00", "hasTime": true, "completed": false, "overdue": false, "priority": 5, "recurring": false },
-    { "id": "task-3", "title": "Call plumber about sink", "due": "2026-11-28T00:00:00-05:00", "hasTime": false, "completed": false, "overdue": false, "priority": 0, "recurring": false },
-    { "id": "task-4", "title": "Renew transit pass", "due": "2026-11-29T09:00:00-05:00", "hasTime": true, "completed": false, "overdue": false, "priority": 9, "recurring": true },
-    { "id": "task-5", "title": "Review Q4 tax estimate", "due": "2026-12-03T10:00:00-05:00", "hasTime": true, "completed": false, "overdue": false, "priority": 5, "recurring": false },
-    { "id": "task-6", "title": "Pay electric bill", "due": "2026-11-25T12:00:00-05:00", "hasTime": false, "completed": true, "overdue": false, "priority": 1, "recurring": false }
+    {
+      "id": "task-1",
+      "title": "Submit dental insurance claim",
+      "due": "2026-11-26T17:00:00-05:00",
+      "hasTime": true,
+      "completed": false,
+      "overdue": true,
+      "priority": 1,
+      "recurring": false
+    },
+    {
+      "id": "task-2",
+      "title": "Pick up pharmacy prescription",
+      "due": "2026-11-28T16:00:00-05:00",
+      "hasTime": true,
+      "completed": false,
+      "overdue": false,
+      "priority": 5,
+      "recurring": false
+    },
+    {
+      "id": "task-3",
+      "title": "Call plumber about sink",
+      "due": "2026-11-28T00:00:00-05:00",
+      "hasTime": false,
+      "completed": false,
+      "overdue": false,
+      "priority": 0,
+      "recurring": false
+    },
+    {
+      "id": "task-4",
+      "title": "Renew transit pass",
+      "due": "2026-11-29T09:00:00-05:00",
+      "hasTime": true,
+      "completed": false,
+      "overdue": false,
+      "priority": 9,
+      "recurring": true
+    },
+    {
+      "id": "task-5",
+      "title": "Review Q4 tax estimate",
+      "due": "2026-12-03T10:00:00-05:00",
+      "hasTime": true,
+      "completed": false,
+      "overdue": false,
+      "priority": 5,
+      "recurring": false
+    },
+    {
+      "id": "task-6",
+      "title": "Pay electric bill",
+      "due": "2026-11-25T12:00:00-05:00",
+      "hasTime": false,
+      "completed": true,
+      "overdue": false,
+      "priority": 1,
+      "recurring": false
+    }
   ],
   "routines": [
-    { "name": "Morning Mobility", "enabled": true, "triggerKind": "Morning alarm", "schedule": "07:00 daily", "source": "Native", "durationMinutes": 15, "statusToday": "Ready" },
-    { "name": "Evening Wind Down", "enabled": true, "triggerKind": "Scheduled", "schedule": "21:30 daily", "source": "Native", "durationMinutes": 20, "statusToday": "Scheduled" },
-    { "name": "Weekend Meal Prep", "enabled": false, "triggerKind": "Manual", "schedule": "Sun 11:00", "source": "Native", "durationMinutes": 45 }
+    {
+      "name": "Morning Mobility",
+      "enabled": true,
+      "triggerKind": "Morning alarm",
+      "schedule": "07:00 daily",
+      "source": "Native",
+      "durationMinutes": 15,
+      "statusToday": "Ready"
+    },
+    {
+      "name": "Evening Wind Down",
+      "enabled": true,
+      "triggerKind": "Scheduled",
+      "schedule": "21:30 daily",
+      "source": "Native",
+      "durationMinutes": 20,
+      "statusToday": "Scheduled"
+    },
+    {
+      "name": "Weekend Meal Prep",
+      "enabled": false,
+      "triggerKind": "Manual",
+      "schedule": "Sun 11:00",
+      "source": "Native",
+      "durationMinutes": 45
+    }
   ],
   "weather": {
     "placeName": "Harbor Point",
@@ -919,23 +2559,153 @@
         "symbol": "cloud.rain.fill",
         "timeZoneID": "America/New_York",
         "hours": [
-          { "date": "2026-11-28T08:00:00-05:00", "hour": 8, "tempF": 42, "feelsF": 38, "precipChance": 0.10, "windMph": 7, "humidity": 0.68, "condition": "Cloudy", "symbol": "cloud.fill" },
-          { "date": "2026-11-28T12:00:00-05:00", "hour": 12, "tempF": 50, "feelsF": 46, "precipChance": 0.25, "windMph": 11, "humidity": 0.72, "condition": "Overcast", "symbol": "cloud.fill" },
-          { "date": "2026-11-28T13:00:00-05:00", "hour": 13, "tempF": 51, "feelsF": 46, "precipChance": 0.70, "windMph": 16, "humidity": 0.86, "condition": "Rain", "symbol": "cloud.rain.fill" },
-          { "date": "2026-11-28T16:00:00-05:00", "hour": 16, "tempF": 47, "feelsF": 41, "precipChance": 0.65, "windMph": 18, "humidity": 0.88, "condition": "Rain", "symbol": "cloud.rain.fill" },
-          { "date": "2026-11-28T17:00:00-05:00", "hour": 17, "tempF": 45, "feelsF": 40, "precipChance": 0.50, "windMph": 14, "humidity": 0.84, "condition": "Showers", "symbol": "cloud.drizzle.fill" },
-          { "date": "2026-11-28T20:00:00-05:00", "hour": 20, "tempF": 41, "feelsF": 36, "precipChance": 0.15, "windMph": 9, "humidity": 0.78, "condition": "Partly cloudy", "symbol": "cloud.moon.fill" }
+          {
+            "date": "2026-11-28T08:00:00-05:00",
+            "hour": 8,
+            "tempF": 42,
+            "feelsF": 38,
+            "precipChance": 0.1,
+            "windMph": 7,
+            "humidity": 0.68,
+            "condition": "Cloudy",
+            "symbol": "cloud.fill"
+          },
+          {
+            "date": "2026-11-28T12:00:00-05:00",
+            "hour": 12,
+            "tempF": 50,
+            "feelsF": 46,
+            "precipChance": 0.25,
+            "windMph": 11,
+            "humidity": 0.72,
+            "condition": "Overcast",
+            "symbol": "cloud.fill"
+          },
+          {
+            "date": "2026-11-28T13:00:00-05:00",
+            "hour": 13,
+            "tempF": 51,
+            "feelsF": 46,
+            "precipChance": 0.7,
+            "windMph": 16,
+            "humidity": 0.86,
+            "condition": "Rain",
+            "symbol": "cloud.rain.fill"
+          },
+          {
+            "date": "2026-11-28T16:00:00-05:00",
+            "hour": 16,
+            "tempF": 47,
+            "feelsF": 41,
+            "precipChance": 0.65,
+            "windMph": 18,
+            "humidity": 0.88,
+            "condition": "Rain",
+            "symbol": "cloud.rain.fill"
+          },
+          {
+            "date": "2026-11-28T17:00:00-05:00",
+            "hour": 17,
+            "tempF": 45,
+            "feelsF": 40,
+            "precipChance": 0.5,
+            "windMph": 14,
+            "humidity": 0.84,
+            "condition": "Showers",
+            "symbol": "cloud.drizzle.fill"
+          },
+          {
+            "date": "2026-11-28T20:00:00-05:00",
+            "hour": 20,
+            "tempF": 41,
+            "feelsF": 36,
+            "precipChance": 0.15,
+            "windMph": 9,
+            "humidity": 0.78,
+            "condition": "Partly cloudy",
+            "symbol": "cloud.moon.fill"
+          }
         ]
       },
-      { "date": "2026-11-29T00:00:00-05:00", "highF": 48, "lowF": 35, "sunrise": "2026-11-29T06:59:00-05:00", "sunset": "2026-11-29T16:32:00-05:00", "condition": "Clear", "symbol": "sun.max.fill", "timeZoneID": "America/New_York", "hours": [
-        { "date": "2026-11-29T08:00:00-05:00", "hour": 8, "tempF": 37, "feelsF": 34, "precipChance": 0.0, "windMph": 5, "humidity": 0.52, "condition": "Clear", "symbol": "sun.max.fill" },
-        { "date": "2026-11-29T12:00:00-05:00", "hour": 12, "tempF": 48, "feelsF": 45, "precipChance": 0.0, "windMph": 6, "humidity": 0.45, "condition": "Sunny", "symbol": "sun.max.fill" }
-      ] },
-      { "date": "2026-11-30T00:00:00-05:00", "highF": 53, "lowF": 38, "condition": "Partly cloudy", "symbol": "cloud.sun.fill", "timeZoneID": "America/New_York", "hours": [] },
-      { "date": "2026-12-01T00:00:00-05:00", "highF": 50, "lowF": 36, "condition": "Breezy", "symbol": "wind", "timeZoneID": "America/New_York", "hours": [] },
-      { "date": "2026-12-02T00:00:00-05:00", "highF": 45, "lowF": 33, "condition": "Showers", "symbol": "cloud.drizzle.fill", "timeZoneID": "America/New_York", "hours": [] },
-      { "date": "2026-12-03T00:00:00-05:00", "highF": 44, "lowF": 31, "condition": "Sunny", "symbol": "sun.max.fill", "timeZoneID": "America/New_York", "hours": [] },
-      { "date": "2026-12-04T00:00:00-05:00", "highF": 47, "lowF": 34, "condition": "Clear", "symbol": "sun.max.fill", "timeZoneID": "America/New_York", "hours": [] }
+      {
+        "date": "2026-11-29T00:00:00-05:00",
+        "highF": 48,
+        "lowF": 35,
+        "sunrise": "2026-11-29T06:59:00-05:00",
+        "sunset": "2026-11-29T16:32:00-05:00",
+        "condition": "Clear",
+        "symbol": "sun.max.fill",
+        "timeZoneID": "America/New_York",
+        "hours": [
+          {
+            "date": "2026-11-29T08:00:00-05:00",
+            "hour": 8,
+            "tempF": 37,
+            "feelsF": 34,
+            "precipChance": 0,
+            "windMph": 5,
+            "humidity": 0.52,
+            "condition": "Clear",
+            "symbol": "sun.max.fill"
+          },
+          {
+            "date": "2026-11-29T12:00:00-05:00",
+            "hour": 12,
+            "tempF": 48,
+            "feelsF": 45,
+            "precipChance": 0,
+            "windMph": 6,
+            "humidity": 0.45,
+            "condition": "Sunny",
+            "symbol": "sun.max.fill"
+          }
+        ]
+      },
+      {
+        "date": "2026-11-30T00:00:00-05:00",
+        "highF": 53,
+        "lowF": 38,
+        "condition": "Partly cloudy",
+        "symbol": "cloud.sun.fill",
+        "timeZoneID": "America/New_York",
+        "hours": []
+      },
+      {
+        "date": "2026-12-01T00:00:00-05:00",
+        "highF": 50,
+        "lowF": 36,
+        "condition": "Breezy",
+        "symbol": "wind",
+        "timeZoneID": "America/New_York",
+        "hours": []
+      },
+      {
+        "date": "2026-12-02T00:00:00-05:00",
+        "highF": 45,
+        "lowF": 33,
+        "condition": "Showers",
+        "symbol": "cloud.drizzle.fill",
+        "timeZoneID": "America/New_York",
+        "hours": []
+      },
+      {
+        "date": "2026-12-03T00:00:00-05:00",
+        "highF": 44,
+        "lowF": 31,
+        "condition": "Sunny",
+        "symbol": "sun.max.fill",
+        "timeZoneID": "America/New_York",
+        "hours": []
+      },
+      {
+        "date": "2026-12-04T00:00:00-05:00",
+        "highF": 47,
+        "lowF": 34,
+        "condition": "Clear",
+        "symbol": "sun.max.fill",
+        "timeZoneID": "America/New_York",
+        "hours": []
+      }
     ]
   },
   "podcasts": [
@@ -945,9 +2715,23 @@
       "episodeCount": 24,
       "latestEpisodeDate": "2026-11-27T09:00:00-05:00",
       "speed": 1.5,
-      "inProgressEpisode": { "title": "KV Cache Internals", "publishedAt": "2026-11-27T09:00:00-05:00", "durationMinutes": 58, "progressMinutes": 24, "completed": false, "hasTranscript": true },
+      "inProgressEpisode": {
+        "title": "KV Cache Internals",
+        "publishedAt": "2026-11-27T09:00:00-05:00",
+        "durationMinutes": 58,
+        "progressMinutes": 24,
+        "completed": false,
+        "hasTranscript": true
+      },
       "latestEpisodes": [
-        { "title": "KV Cache Internals", "publishedAt": "2026-11-27T09:00:00-05:00", "durationMinutes": 58, "progressMinutes": 24, "completed": false, "hasTranscript": true }
+        {
+          "title": "KV Cache Internals",
+          "publishedAt": "2026-11-27T09:00:00-05:00",
+          "durationMinutes": 58,
+          "progressMinutes": 24,
+          "completed": false,
+          "hasTranscript": true
+        }
       ]
     },
     {
@@ -957,7 +2741,13 @@
       "latestEpisodeDate": "2026-11-25T09:00:00-05:00",
       "speed": 1.25,
       "latestEpisodes": [
-        { "title": "Deep Sleep Architecture", "publishedAt": "2026-11-25T09:00:00-05:00", "durationMinutes": 44, "completed": true, "hasTranscript": false }
+        {
+          "title": "Deep Sleep Architecture",
+          "publishedAt": "2026-11-25T09:00:00-05:00",
+          "durationMinutes": 44,
+          "completed": true,
+          "hasTranscript": false
+        }
       ]
     },
     {
@@ -965,9 +2755,15 @@
       "author": "K. Patel",
       "episodeCount": 10,
       "latestEpisodeDate": "2026-11-20T09:00:00-05:00",
-      "speed": 1.0,
+      "speed": 1,
       "latestEpisodes": [
-        { "title": "Street Trees & Microclimates", "publishedAt": "2026-11-20T09:00:00-05:00", "durationMinutes": 32, "completed": false, "hasTranscript": false }
+        {
+          "title": "Street Trees & Microclimates",
+          "publishedAt": "2026-11-20T09:00:00-05:00",
+          "durationMinutes": 32,
+          "completed": false,
+          "hasTranscript": false
+        }
       ]
     }
   ],

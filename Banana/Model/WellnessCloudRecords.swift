@@ -130,8 +130,35 @@ struct WellnessCloudChanges: Equatable {
     }
 }
 
-enum WellnessCloudMerge {
+struct SupplementLogIndex {
+    let calendar: Calendar
+    private let statuses: [WellnessCloudChanges.DoseKey: SupplementLog.Status]
+
+    init(_ logs: [SupplementLog], calendar: Calendar) {
+        self.calendar = calendar
+        statuses = Dictionary(logs.lazy.map { (WellnessCloudRecord.doseKey($0, calendar: calendar), $0.status) },
+                              uniquingKeysWith: { first, _ in first })
+    }
+
+    func status(_ id: UUID, on date: Date) -> SupplementLog.Status? {
+        statuses[.init(supplementID: id, day: WellnessCloudRecord.dayKey(date, calendar: calendar))]
+    }
+}
+
+struct WellnessCloudMerge {
     static let logCap = 2_000
+    let meals: [MealEntry]?
+    let supplements: [SupplementSchedule]?
+    let logs: [SupplementLog]?
+
+    init(_ changes: WellnessCloudChanges, meals: [MealEntry], supplements: [SupplementSchedule], logs: [SupplementLog],
+         calendar: Calendar = .current) {
+        var updatedMeals = meals, updatedSupplements = supplements, updatedLogs = logs
+        Self.apply(changes, meals: &updatedMeals, supplements: &updatedSupplements, logs: &updatedLogs, calendar: calendar)
+        self.meals = updatedMeals == meals ? nil : updatedMeals
+        self.supplements = updatedSupplements == supplements ? nil : updatedSupplements
+        self.logs = updatedLogs == logs ? nil : updatedLogs
+    }
 
     static func apply(_ changes: WellnessCloudChanges,
                       meals: inout [MealEntry],

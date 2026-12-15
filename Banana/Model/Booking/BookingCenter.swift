@@ -13,6 +13,9 @@ final class BookingCenter: ObservableObject {
     @Published private(set) var state: BananaService.BookingState
     @Published private(set) var pendingHandle: String?
     @Published private(set) var refusal: (handle: String, problem: BookingHandle.Problem)?
+    @Published private(set) var upcoming: [BananaService.UpcomingBookings.Booking] = []
+    private var lastUpcomingRefresh: Date?
+    private var refreshingUpcoming: Task<Void, Never>?
 
     let isPreview: Bool
     private let defaults: UserDefaults
@@ -75,6 +78,25 @@ final class BookingCenter: ObservableObject {
         guard let answer = await BananaAccount.shared.bookingCall(.booking), answer.status == 200,
               let fresh = try? JSONDecoder().decode(BananaService.BookingState.self, from: answer.data) else { return }
         keep(fresh)
+    }
+
+    func refreshUpcoming(force: Bool = false) async {
+        guard !isPreview, isAvailable else { return }
+        if let refreshingUpcoming {
+            await refreshingUpcoming.value
+            if !force { return }
+        }
+        if !force, let lastUpcomingRefresh, Date().timeIntervalSince(lastUpcomingRefresh) < 30 { return }
+        let task = Task { @MainActor in
+            defer { self.refreshingUpcoming = nil }
+            guard let answer = await BananaAccount.shared.bookingCall(.upcomingBookings),
+                  answer.status == 200,
+                  let decoded = try? BananaService.UpcomingBookings.decode(answer.data) else { return }
+            self.upcoming = decoded.bookings
+            self.lastUpcomingRefresh = Date()
+        }
+        refreshingUpcoming = task
+        await task.value
     }
 
     func refreshIfUnknown() async {
@@ -177,6 +199,8 @@ final class BookingCenter: ObservableObject {
     private func forget() {
         state = .init()
         refusal = nil
+        upcoming = []
+        lastUpcomingRefresh = nil
         setPending(nil)
         defaults.removeObject(forKey: Self.stateKey)
     }

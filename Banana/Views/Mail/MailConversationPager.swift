@@ -10,7 +10,7 @@ struct MailConversationPager: View {
     let inlineComposer: Bool
 
     @State private var pages: [MailReaderModel]
-    @State private var scroll = ScrollPosition(idType: MailConversationID.self)
+    @State private var scroll: ScrollPosition
     @State private var phase: ScrollPhase = .idle
     @State private var swiped = false
     @State private var stale = false
@@ -21,6 +21,7 @@ struct MailConversationPager: View {
         self.feed = feed
         self.inlineComposer = inlineComposer
         _pages = State(initialValue: Self.pages(around: reader, in: session))
+        _scroll = State(initialValue: ScrollPosition(id: reader.id))
     }
 
     var body: some View {
@@ -45,13 +46,15 @@ struct MailConversationPager: View {
             if new == .interacting { swiped = true }
             if new == .idle { cameToRest() }
         }
-        .onChange(of: reader.id) { _, _ in refresh() }
+        .onChange(of: reader.id) { _, _ in refresh(fromFeed: false) }
         .onReceive(feed.$shown.dropFirst()) { _ in
-            if phase == .idle { refresh() } else { stale = true }
+            guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
+            if phase == .idle { refresh(fromFeed: true) } else { stale = true }
         }
     }
 
     private func cameToRest() {
+        guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
         let landed = scroll.viewID(type: MailConversationID.self)
         let byHand = swiped
         swiped = false
@@ -61,12 +64,20 @@ struct MailConversationPager: View {
         }
         if stale {
             stale = false
-            refresh()
+            refresh(fromFeed: true)
         }
     }
 
-    private func refresh() {
+    private func refresh(fromFeed: Bool = false) {
+        guard reader.id == session.navigation.open, reader.id == session.model.open?.id else { return }
         let next = Self.pages(around: reader, in: session)
+        let oldIndex = pages.firstIndex { $0.id == reader.id }
+        let newIndex = next.firstIndex { $0.id == reader.id }
+        if fromFeed, oldIndex != newIndex {
+            session.reanchorPager()
+            session.keepPreparedNeighbours()
+            return
+        }
         var transaction = Transaction()
         transaction.disablesAnimations = true
         withTransaction(transaction) {
@@ -85,8 +96,12 @@ struct MailConversationPager: View {
     private static func pages(around reader: MailReaderModel, in session: MailSession) -> [MailReaderModel] {
         var pages = [reader]
         let model = session.model
-        if let newer = model.neighbourID(of: reader.id, .newer) { pages.insert(session.reader(for: newer), at: 0) }
-        if let older = model.neighbourID(of: reader.id, .older) { pages.append(session.reader(for: older)) }
+        if let newer = model.neighbourID(of: reader.id, .newer), !newer.isWhatsApp {
+            pages.insert(session.reader(for: newer), at: 0)
+        }
+        if let older = model.neighbourID(of: reader.id, .older), !older.isWhatsApp {
+            pages.append(session.reader(for: older))
+        }
         return pages
     }
 }

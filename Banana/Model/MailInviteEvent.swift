@@ -39,4 +39,15 @@ struct MailInviteEvent: Equatable, Sendable {
         let found = events.filter { $0.recurringEventId == nil } + events.filter { $0.recurringEventId != nil }
         return found.lazy.compactMap { MailInviteEvent($0, calendarID: calendarID) }.first
     }
+
+    static func lookupQueryItems(iCalUID: String, pageToken: String? = nil) -> [URLQueryItem] {
+        var items = [
+            URLQueryItem(name: "iCalUID", value: iCalUID),
+            URLQueryItem(name: "showHiddenInvitations", value: "true"),
+        ]
+        if let pageToken {
+            items.append(URLQueryItem(name: "pageToken", value: pageToken))
+        }
+        return items
+    }
 }

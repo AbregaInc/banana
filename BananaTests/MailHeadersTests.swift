@@ -301,4 +301,36 @@ final class MailHeadersTests: XCTestCase {
         XCTAssertNil(twoFroms.sender)
         XCTAssertFalse(twoFroms.isSenderAuthenticated)
     }
+
+    func testReceivedDateParsesRFC5322AndComputesEffectiveInternalDate() throws {
+        var utc = Calendar(identifier: .gregorian)
+        utc.timeZone = try XCTUnwrap(TimeZone(identifier: "UTC"))
+        func ms(_ y: Int, _ m: Int, _ d: Int, _ h: Int, _ min: Int, _ s: Int) -> Int64 {
+            Int64(utc.date(from: DateComponents(year: y, month: m, day: d, hour: h, minute: min, second: s))!.timeIntervalSince1970 * 1_000)
+        }
+
+        let mon = ms(2026, 12, 7, 11, 17, 5)
+        let wed = ms(2026, 12, 9, 18, 32, 56)
+        XCTAssertEqual(MessageHeaders.parseRFC5322DateMS("Wed, 9 Dec 2026 10:32:56 -0800 (PST)"), wed)
+        XCTAssertEqual(MessageHeaders.parseRFC5322DateMS("Mon, 7 Dec 2026 11:17:05 -0000"), mon)
+        XCTAssertEqual(MessageHeaders.parseRFC5322DateMS("9 Dec 26 18:32 GMT"), ms(2026, 12, 9, 18, 32, 0))
+        XCTAssertEqual(MessageHeaders.parseRFC5322DateMS("Thu, 09 Jan 2026 09:05:03 -05:00 (EST)"), ms(2026, 1, 9, 14, 5, 3))
+        XCTAssertNil(MessageHeaders.parseRFC5322DateMS("Mon, 30 Feb 2026 12:00:00 +0000"))
+        XCTAssertNil(MessageHeaders.parseRFC5322DateMS("not a date"))
+
+        let delayed = headers([
+            ("Received", "by 2002:a05:7022:1 with SMTP id x; Wed, 9 Dec 2026 10:32:56 -0800 (PST)"),
+            ("Received", "from relay.example.net; Mon, 7 Dec 2026 03:17:13 -0800 (PST)"),
+            ("Date", "Mon, 7 Dec 2026 11:17:05 -0000"),
+        ])
+        XCTAssertEqual(delayed.receivedDateMS, wed)
+        XCTAssertEqual(MessageHeaders.effectiveInternalDateMS(wireDate: mon, headers: delayed, nowMS: wed + 60_000), wed)
+        XCTAssertEqual(MessageHeaders.effectiveInternalDateMS(wireDate: nil, headers: delayed, nowMS: wed + 60_000), wed)
+        XCTAssertEqual(MessageHeaders.effectiveInternalDateMS(wireDate: mon, headers: delayed, nowMS: mon), mon)
+
+        let olderHop = headers([
+            ("Received", "by mx.plan.example; Sun, 6 Dec 2026 12:00:00 +0000"),
+        ])
+        XCTAssertEqual(MessageHeaders.effectiveInternalDateMS(wireDate: mon, headers: olderHop, nowMS: wed), mon)
+    }
 }

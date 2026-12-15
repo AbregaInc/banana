@@ -1,6 +1,19 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+enum MailOverflowFade {
+    struct Edges: Equatable, Sendable {
+        var leading: Bool
+        var trailing: Bool
+    }
+
+    static func edges(offset: Double, content: Double, viewport: Double, rightToLeft: Bool = false) -> Edges {
+        let before = offset > 1
+        let after = content - viewport - offset > 1
+        return rightToLeft ? Edges(leading: after, trailing: before) : Edges(leading: before, trailing: after)
+    }
+}
+
 struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var id: MailMessageID
     var sender: String
@@ -24,8 +37,10 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var senderIsMe: Bool
     var isSenderUnverified: Bool
     var face: MailFace
+    var to, cc: [MailPerson]
     var recipients: String
     var date: String
+    var shortDate: String
     var firstLine: String
     var attachments: [String]
     var files: [MailAttachmentDisplay]
@@ -43,7 +58,7 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     nonisolated static let sampleMark = "~sample-"
 
     init(_ message: MailMessage, now: Date = Date(), calendar: Calendar = .current,
-         locale: Locale = .current, formattedDate: String? = nil) {
+         locale: Locale = .current, formattedDate: String? = nil, formattedDay: String? = nil) {
         id = message.id
         canReply = message.canReply
         delivery = message.delivery
@@ -55,12 +70,15 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
         var resolvedFace = MailFace(message.from)
         if message.isSenderUnverified { resolvedFace.address = "" }
         face = resolvedFace
+        to = message.to
+        cc = message.cc
         let names = message.to.map { person -> String in
             if person.isMe { return "me" }
             return person.name?.split(separator: " ").first.map(String.init) ?? person.address
         }
         recipients = "to " + names.joined(separator: ", ")
         date = formattedDate ?? MailDateText.full(message.date, calendar: calendar, locale: locale)
+        shortDate = formattedDay ?? MailDateText.day(message.date, now: now, calendar: calendar, locale: locale)
         firstLine = message.firstLine
         var standalone: [MailAttachment] = []
         var inline: [MailAttachmentDisplay] = []

@@ -27,10 +27,12 @@ final class AppVariantTests: XCTestCase {
         }
     }
 
-    func testBetaChangesRemindersOnlyInItsOwnList() {
+    func testBetaAndStableMayChangeAllReminderLists() {
+        XCTAssertNil(AppVariant.beta.fencedRemindersList)
+        XCTAssertNil(AppVariant.production.fencedRemindersList)
         XCTAssertTrue(AppVariant.beta.mayChangeReminder(inListTitled: "Banana Beta"))
-        XCTAssertFalse(AppVariant.beta.mayChangeReminder(inListTitled: "Reminders"))
-        XCTAssertFalse(AppVariant.beta.mayChangeReminder(inListTitled: nil))
+        XCTAssertTrue(AppVariant.beta.mayChangeReminder(inListTitled: "Reminders"))
+        XCTAssertTrue(AppVariant.beta.mayChangeReminder(inListTitled: nil))
         XCTAssertTrue(AppVariant.production.mayChangeReminder(inListTitled: "Reminders"))
         XCTAssertTrue(AppVariant.production.mayChangeReminder(inListTitled: nil))
     }

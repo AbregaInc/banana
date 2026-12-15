@@ -31,6 +31,15 @@ final class MailCloudFeedTests: XCTestCase {
             return MailCloudFeedPage(epoch: epoch, cursor: String(start + slice.count), more: start + slice.count < entries.count,
                                      complete: complete, entries: slice)
         }
+        var headEntries: [Entry]?
+        var headAsks = 0
+        func setHead(_ entries: [Entry]?) { headEntries = entries }
+        func head(account: String, limit: Int) async throws -> MailCloudFeedPage {
+            headAsks += 1
+            guard let headEntries else { throw MailCloudFeedError.unavailable }
+            return MailCloudFeedPage(epoch: epoch, cursor: "0", more: false, complete: complete,
+                                     entries: Array(headEntries.prefix(limit)), head: true)
+        }
         func check(account: String, ids: [String]) async throws { checks.append(ids) }
     }
 
@@ -55,16 +64,28 @@ final class MailCloudFeedTests: XCTestCase {
         func untrash(token: String, id: String) async throws { XCTFail("Sync may not mutate Gmail") }
     }
 
-    private func setup(_ feed: Feed, gmail: Gmail = Gmail()) async throws -> (MailStores, GmailMailboxSync) {
+    private final class Writes: MailChangeSink {
+        private(set) var count = 0
+        func committed(_ change: MailStoreChange) { count += 1 }
+    }
+
+    private func setup(_ feed: Feed, gmail: Gmail = Gmail(), sink: MailChangeSink? = nil) async throws -> (MailStores, GmailMailboxSync) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-feed-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (stores, intents) = try await Task.detached {
             let directories = try MailDirectories(root: root)
             return (try MailStores.open(directories, migrations: MailSlices.migrations()), try MailIntentStore(directories: directories))
         }.value
-        let sync = GmailMailboxSync(stores: stores, writer: MailWriter(stores: stores, sink: nil), api: gmail,
+        let sync = GmailMailboxSync(stores: stores, writer: MailWriter(stores: stores, sink: sink), api: gmail,
             token: { _ in "fixture" }, recovery: MailRemovalRecovery(stores: stores, intents: intents), feed: feed)
         return (stores, sync)
+    }
+    private func reopen(_ stores: MailStores, _ feed: Feed) async throws -> (MailStores, GmailMailboxSync) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("cloud-feed-intents-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let intents = try await Task.detached { try MailIntentStore(directories: try MailDirectories(root: root)) }.value
+        return (stores, GmailMailboxSync(stores: stores, writer: MailWriter(stores: stores, sink: nil), api: Gmail(),
+            token: { _ in "fixture" }, recovery: MailRemovalRecovery(stores: stores, intents: intents), feed: feed))
     }
     private func entry(_ id: String, _ labels: [String], history: UInt64 = 100, thread: String? = nil) -> Entry {
         Entry(id: id, thread: thread ?? "t-" + id, history: String(history), date: 1_700_000_000_000 + Int64(history), labels: labels, deleted: nil)
@@ -91,6 +112,65 @@ final class MailCloudFeedTests: XCTestCase {
     }
     private func pass(_ sync: GmailMailboxSync, at time: Int64 = 1) async throws -> GmailMailboxSync.Progress {
         try await sync.pass(account: Self.account, nowMS: time)
+    }
+
+    func testANewDeviceTakesTheCurrentInboxBeforeItWalksTheFeedAndAsksOnlyUntilItHasWalked() async throws {
+        let feed = Feed(), (stores, sync) = try await setup(feed)
+        await feed.set((1...620).map { entry("old\($0)", ["Label_1"], history: UInt64($0)) } + [entry("today", ["INBOX", "UNREAD"], history: 900)])
+        await feed.setHead([entry("today", ["INBOX", "UNREAD"], history: 900)])
+
+        let first = try await pass(sync)
+        XCTAssertTrue(first.hasMore)
+        let afterHead = try await labels(stores, "today")
+        XCTAssertEqual(afterHead, ["INBOX", "UNREAD"])
+        let untouched = try await stores.index.read { try MailCloudFeedIndex.state(account: Self.account, in: $0) }
+        XCTAssertNil(untouched?.cursor)
+        let walkedPages = await feed.asked
+        XCTAssertTrue(walkedPages.isEmpty)
+        let none = try await labels(stores, "old1")
+        XCTAssertNil(none)
+
+        var progress = first
+        while progress.hasMore { progress = try await pass(sync) }
+        let walked = try await stores.index.read { try MailCloudFeedIndex.state(account: Self.account, in: $0) }
+        XCTAssertEqual(walked?.walked, true)
+        XCTAssertEqual(walked?.cursor, "621")
+        let old = try await labels(stores, "old1")
+        XCTAssertEqual(old, ["Label_1"])
+        let kept = try await labels(stores, "today")
+        XCTAssertEqual(kept, ["INBOX", "UNREAD"])
+
+        let (_, relaunched) = try await reopen(stores, feed)
+        _ = try await pass(relaunched)
+        let asks = await feed.headAsks
+        XCTAssertEqual(asks, 1)
+    }
+
+    func testUnchangedPollsAvoidWritesWithoutLosingProgressOrHourlyCheckpoint() async throws {
+        let feed = Feed(), writes = Writes()
+        let (stores, sync) = try await setup(feed, sink: writes)
+        await feed.set([], complete: false)
+        let first = try await pass(sync)
+        XCTAssertEqual(first.enumerationComplete, false)
+        let initial = writes.count
+        let cursor = try await stores.index.read { try MailCloudFeedIndex.state(account: Self.account, in: $0)?.cursor }
+        XCTAssertEqual(cursor, "0")
+        await feed.configure(complete: true)
+        for tick in 1...6 {
+            let progress = try await pass(sync, at: Int64(tick * 10_000))
+            XCTAssertEqual(progress.enumerationComplete, true)
+        }
+        XCTAssertEqual(writes.count, initial)
+        _ = try await pass(sync, at: 3_600_001)
+        XCTAssertEqual(writes.count, initial + 1)
+        let synced = try await stores.index.read { try MailSyncCheckpoint.position(account: Self.account, in: $0).synced }
+        XCTAssertEqual(synced, 3_600_001)
+        _ = try await pass(sync, at: 2)
+        XCTAssertEqual(writes.count, initial + 2)
+        await feed.append([entry("arrival", ["INBOX"])])
+        _ = try await pass(sync, at: 3)
+        let saved = try await labels(stores, "arrival")
+        XCTAssertEqual(saved, ["INBOX"])
     }
 
     func testCatchUpFromZeroThenFromTheCursorWithoutAnyGoogleRequest() async throws {

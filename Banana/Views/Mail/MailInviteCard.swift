@@ -3,8 +3,8 @@ import SwiftUI
 
 struct MailInviteCalendar {
     var find: @MainActor (_ account: String, _ uid: String) async throws -> MailInviteEvent?
-    var answer: @MainActor (_ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
-    var decline: @MainActor (_ event: MailInviteEvent) async -> Void
+    var answer: @MainActor (_ account: String, _ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
+    var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async -> Void
     var acceptProposal: @MainActor (_ event: MailInviteEvent, _ start: Date, _ end: Date?) async throws -> Void
 
     static let live = MailInviteCalendar(
@@ -13,16 +13,20 @@ struct MailInviteCalendar {
             await service.restoreIfNeeded()
             try Task.checkCancellation()
             let ids = MailInviteLookup.calendarIDs(account: account, calendars: service.calendars)
-            return try await MailInviteLookup.find(uid: uid, calendars: ids, cachedAfterFailure: { calendar, error in
+            let found = try await MailInviteLookup.find(uid: uid, calendars: ids, cachedAfterFailure: { calendar, error in
                 PlaybackDiagnostics.shared.log("mail invitation",
                     "lookup failed: " + GoogleCalendarService.invitationLookupFailureReason(error))
                 return service.cachedInvitationEvents(calendarID: calendar, accountEmail: account, after: error)
             }) { calendar in
                 try await service.events(calendarID: calendar, iCalUID: uid, accountEmail: account)
             }
+            if found == nil {
+                PlaybackDiagnostics.shared.log("mail invitation", "not found across \(ids.count) calendar(s)")
+            }
+            return found
         },
-        answer: { event, response in try await InvitationReply.send(response, to: meeting(event)) },
-        decline: { event in await InvitationReply.decline(meeting(event)) },
+        answer: { account, event, response in try await InvitationReply.send(response, to: meeting(event), accountEmail: account) },
+        decline: { account, event in await InvitationReply.decline(meeting(event), accountEmail: account) },
         acceptProposal: { event, start, end in
             let service = GoogleCalendarService.shared
             var calendarEvent = try await service.event(infoID: event.infoID)
@@ -43,8 +47,8 @@ struct MailInviteCalendar {
             return MailInviteEvent(calendarID: "sample", eventID: "sample", title: "Design review",
                                    start: start, end: start.addingTimeInterval(45 * 60), isAllDay: false, response: nil)
         },
-        answer: { _, _ in },
-        decline: { _ in },
+        answer: { _, _, _ in },
+        decline: { _, _ in },
         acceptProposal: { _, _, _ in })
 
     @MainActor private static func meeting(_ event: MailInviteEvent) -> MeetingInfo {
@@ -83,15 +87,7 @@ struct MailInviteCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.m)
             case .missing, .failed:
-                HStack {
-                    Label(lookup.phase == .missing ? "Invitation not found" : "Couldn’t load invitation", systemImage: "calendar.badge.exclamationmark")
-                    Spacer(minLength: DS.Space.s)
-                    Button("Retry") { retry += 1 }
-                        .accessibilityIdentifier("mail.invite.retry")
-                }
-                .padding(DS.Space.m)
-                .accessibilityElement(children: .contain)
-                .accessibilityIdentifier("mail.invite.unavailable")
+                unavailableCard
             }
         }
         }
@@ -104,6 +100,50 @@ struct MailInviteCard: View {
             completedKey = requestKey
             if case .ready(let event) = lookup.phase { chosen = event.response }
         }
+    }
+
+    @ViewBuilder
+    private var unavailableCard: some View {
+        let missing = lookup.phase == .missing
+        let title = missing ? (invite.summary?.isEmpty == false ? invite.summary : nil) : nil
+        let whenText = missing ? invite.start.map { when(start: $0, end: invite.end, isAllDay: invite.isAllDay) } : nil
+        HStack(alignment: (title != nil || whenText != nil) ? .top : .center, spacing: DS.Space.s) {
+            Image(systemName: "calendar.badge.exclamationmark")
+                .foregroundStyle(.secondary)
+                .frame(width: (title != nil || whenText != nil) ? DS.Mail.face : nil)
+            if title != nil || whenText != nil {
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    if let title {
+                        Text(title)
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(2)
+                    }
+                    if let whenText {
+                        Text(whenText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Not in your calendar yet")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Text(missing ? "Not in your calendar yet" : "Couldn’t load invitation")
+            }
+            Spacer(minLength: DS.Space.s)
+            Button("Retry") { retry += 1 }
+                .accessibilityIdentifier("mail.invite.retry")
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if title != nil || whenText != nil {
+                RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+                    .fill(Color.primary.opacity(DS.Tint.wash))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mail.invite.unavailable")
     }
 
     @ViewBuilder
@@ -206,9 +246,11 @@ struct MailInviteCard: View {
         when(start: event.start, end: event.end, isAllDay: event.isAllDay)
     }
 
-    private func when(start: Date, end: Date, isAllDay: Bool) -> String {
+    private func when(start: Date, end: Date?, isAllDay: Bool) -> String {
         let day = start.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-        return isAllDay ? day : "\(day) \u{00B7} \(TimeRangeText.compact(start, end))"
+        if isAllDay { return day }
+        if let end { return "\(day) \u{00B7} \(TimeRangeText.compact(start, end))" }
+        return "\(day) \u{00B7} \(start.formatted(date: .omitted, time: .shortened))"
     }
 
     @ViewBuilder
@@ -229,11 +271,11 @@ struct MailInviteCard: View {
         chosen = response
         Task {
             if response == .declined {
-                await calendar.decline(event)
+                await calendar.decline(account, event)
                 return
             }
             do {
-                try await calendar.answer(event, response)
+                try await calendar.answer(account, event, response)
                 ToastCenter.shared.notify(response.confirmation(title: event.title))
             } catch {
                 if completedKey == key { chosen = before }

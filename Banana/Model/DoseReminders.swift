@@ -7,21 +7,6 @@ enum DoseReminders {
     static let category = NotificationRoute.doseCategory
     static let takenAction = NotificationRoute.doseTakenAction
 
-    static func register() {
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationCategories { existing in
-            var categories = existing.filter { $0.identifier != category }
-            categories.insert(UNNotificationCategory(
-                identifier: category,
-                actions: [UNNotificationAction(identifier: takenAction, title: "Taken", options: [])],
-                intentIdentifiers: [], options: []))
-            center.setNotificationCategories(categories)
-        }
-        #if os(macOS)
-        center.delegate = MacNotificationDelegate.shared
-        #endif
-    }
-
     static func isDose(_ response: UNNotificationResponse) -> Bool {
         SupplementSchedule.isReminder(notificationID: response.notification.request.identifier)
     }

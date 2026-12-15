@@ -1,4 +1,10 @@
-# TestFlight materials — build 82
+# TestFlight materials
+
+Use `description.txt` and `review-notes.txt` for the separate Banana Beta app. Verify instructions against
+the candidate and provide current What to Test notes for the build. The primary app uses the App Store
+release process. A TestFlight upload and sharing with external testers require separate approvals.
+
+## Historical rollout for build 82
 
 These materials describe the main Banana app distributed through TestFlight, not the
 separate development-installed Banana Beta app. Both iOS and Mac build 82 are VALID,

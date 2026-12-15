@@ -255,6 +255,21 @@ final class PodcastCatalog: @unchecked Sendable {
         try database.read { try Set(String.fetchAll($0, sql: "SELECT id FROM episodes WHERE snapshot = ?", arguments: [snapshot])) }
     }
 
+    private static let matchingRows = """
+        FROM json_each(?) wanted
+        CROSS JOIN episodes e INDEXED BY episodeIdentity ON e.snapshot = ? AND e.id = wanted.value
+        ORDER BY e.ordinal
+        """
+    static let matchingIDs = "SELECT e.id " + matchingRows
+    static let matchingPayloads = "SELECT e.payload " + matchingRows
+
+    fileprivate func matching<Value: DatabaseValueConvertible>(_ sql: String, snapshot: String, ids: Set<String>) throws -> [Value] {
+        let wanted = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
+        return try database.read { db in
+            try Value.fetchAll(db, sql: sql, arguments: [wanted, snapshot])
+        }
+    }
+
     fileprivate func browseCount(_ snapshot: String, excludingJSON: String) throws -> Int {
         try database.read {
             try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM episodes WHERE snapshot = ? AND id NOT IN (SELECT value FROM json_each(?))",
@@ -296,6 +311,14 @@ final class EpisodeSnapshot: @unchecked Sendable, Hashable {
     }
     func episode(_ episodeID: String) throws -> Episode? { try store.episode(episodeID, in: id) }
     func ids() throws -> Set<String> { try store.ids(id) }
+    func ids(matching ids: Set<String>) throws -> [String] {
+        try store.matching(PodcastCatalog.matchingIDs, snapshot: id, ids: ids)
+    }
+    func episodes(matching ids: Set<String>) throws -> [Episode] {
+        let payloads: [Data] = try store.matching(PodcastCatalog.matchingPayloads, snapshot: id, ids: ids)
+        let decoder = JSONDecoder()
+        return try payloads.map { try decoder.decode(Episode.self, from: $0) }
+    }
     func orderedIDs(newest: Bool) throws -> [String] { try store.orderedIDs(id, newest: newest) }
     func browseCount(excludingJSON: String) throws -> Int { try store.browseCount(id, excludingJSON: excludingJSON) }
     func browsePage(newest: Bool, excludingJSON: String, offset: Int, limit: Int) throws -> [Episode] {

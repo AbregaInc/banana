@@ -1,54 +1,42 @@
 #!/bin/bash
-# Ship Beta build N: iOS Beta on the owner's iPhone and iPad, the Mac Beta direct download, and its
-# feed on the website. Replaces the per-build scripts that were copied with sed.
-#
-#   tools/release/ship-beta.sh 116 --notes-file notes.md            # the whole rollout
-#   tools/release/ship-beta.sh 116 --notes-file notes.md --dry-run  # every step, nothing changed
-#   tools/release/ship-beta.sh 116 --notes-file notes.md --install-mac   # and install it on this Mac
-#
-# Options:
-#   --notes-file FILE   GitHub release notes (Markdown). Required.
-#   --feed-notes TEXT   the one line in the update feed; default: the notes' first line of text
-#   --version V         user version; default: the latest release's
-#   --install-mac       after publishing: verify the DMG, quit Banana Beta, back it up, install, relaunch
-#   --unit "A B"        unit test classes for the preflight instead of the whole BananaTests target
-#   --skip-preflight    when tools/preflight.sh already passed on this commit
-#   --skip-ios          the Mac release only
-#   --dry-run           print every step; runs only read-only parts (the plan into a temp file,
-#                       device discovery)
-#
-# Steps: preflight; plan (checks the planned build is N); iOS Beta build, install and launch on
-# the phone and iPad (found by kind through devicectl; a locked or unreachable device is waited
-# for and retried, and a failure is reported without stopping the Mac release); Mac build, tag,
-# GitHub draft, package and notarize, upload, publish; stage the site feed, deploy it, commit and
-# push the three site files; optionally install on this Mac. Output: private/releases/beta-N/.
-# Never deploys the service: that is tools/release/deploy-service.sh.
 set -uo pipefail
 SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; ARGS=("$@")
 cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 
 build=${1:-}; shift || true
-[[ "$build" =~ ^[1-9][0-9]*$ ]] || { sed -n '2,26p' "$0"; exit 2; }
-notes="" feed_notes="" version="" install_mac=0 preflight=1 ios=1 unit=()
+[[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo 'Usage: tools/release/ship-beta.sh N --notes-file F [--version V] [--feed-notes TEXT] [--testflight | --public-beta --what-to-test F --review-notes F] [--install-devices] [--install-mac] [--unit CLASSES] [--skip-preflight] [--dry-run]'; exit 2; }
+notes="" feed_notes="" version="" install_mac=0 preflight=1 ios=0 unit=()
+testflight=0 public=0 what="" review=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes-file) notes=$2; shift 2 ;;
     --feed-notes) feed_notes=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
+    --testflight) testflight=1; shift ;;
+    --public-beta) testflight=1; public=1; shift ;;
+    --what-to-test) what=$2; shift 2 ;;
+    --review-notes) review=$2; shift 2 ;;
     --install-mac) install_mac=1; shift ;;
     --skip-preflight) preflight=0; shift ;;
     --unit) unit=($2); shift 2 ;;
+    --install-devices) ios=1; shift ;;
     --skip-ios) ios=0; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     *) die "unknown option $1" ;;
   esac
 done
 [ -f "$notes" ] || die "--notes-file FILE is required"
+if [ "$public" = 1 ]; then
+  [ -f "$what" ] && [ -f "$review" ] || die "--public-beta requires --what-to-test and --review-notes files"
+elif [ -n "$what" ] || [ -n "$review" ]; then
+  die "--what-to-test and --review-notes require --public-beta"
+fi
 release_from_main "$SELF" "${ARGS[@]}"
 version=${version:-$(last_release_version)}
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "no user version (pass --version)"
 [ -n "$feed_notes" ] || feed_notes=$(grep -v -e '^#' -e '^Source:' -e '^Released:' -e '^[[:space:]]*$' "$notes" | head -1 | sed -E 's/^[-*] +//')
+export BANANA_TESTFLIGHT_VERSION="$version"
 export DRY_RUN
 
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/ship-beta-$build.XXXXXX"); else OUT=private/releases/beta-$build; fi
@@ -70,14 +58,10 @@ else
 fi
 
 if [ "$preflight" = 1 ]; then
-  step preflight
-  if [ "$DRY_RUN" = 1 ]; then
-    tools/preflight.sh --dry-run --build "$build" --version "$version" | sed 's/^/  | /'
-  else
-    tools/preflight.sh --build "$build" --version "$version" ${unit[@]+"${unit[@]}"} 2>&1 | tee "$STEP_LOG" | sed 's/^/  | /'
-    [ "${PIPESTATUS[0]}" = 0 ] || die "preflight failed; nothing was shipped"
-  fi
-  step_done
+  if [ "$testflight" = 1 ]; then unit=(--testflight ${unit[@]+"${unit[@]}"}); fi
+  if [ "$ios" = 1 ]; then unit=(--ios ${unit[@]+"${unit[@]}"}); fi
+  unit=(--reuse ${unit[@]+"${unit[@]}"})
+  release_preflight beta "$build" "$version" ${unit[@]+"${unit[@]}"}
 else
   [ "$DRY_RUN" = 1 ] || require_clean_tree || die "commit or remove these first"
 fi
@@ -87,6 +71,31 @@ plan=$OUT/plan.json
 [ "$DRY_RUN" = 1 ] && rm -f "$plan"   # a dry run plans into its temp folder every time
 mac_plan beta "$version" "$build" "$plan"
 step_done
+
+if [ "$testflight" = 1 ]; then
+  if [ "$public" = 1 ]; then
+    run python3 tools/release/approval.py require beta "$build" --bind-revision || die "public beta approval required"
+  fi
+  apple_uploads beta "$build"
+fi
+
+if [ "$public" = 1 ]; then
+  step "public beta group and What to Test"
+  if [ "$DRY_RUN" = 1 ]; then
+    say "  would wait until App Store Connect has processed $build on both platforms"
+  else
+    deadline=$(( $(date +%s) + ${BANANA_ASC_WAIT:-3600} ))
+    until attempt=$(python3 tools/asc-public-beta.py "$build" --what-to-test "$what" --review-notes "$review" 2>&1); do
+      printf '%s\n' "$attempt" >> "$STEP_LOG"
+      grep -q 'wait until Apple' <<< "$attempt" || die "asc-public-beta.py failed; see $STEP_LOG"
+      [ "$(date +%s)" -lt "$deadline" ] || die "build $build is still processing after an hour; run tools/asc-public-beta.py later"
+      sleep 60
+    done
+  fi
+  run python3 tools/asc-public-beta.py "$build" --what-to-test "$what" --review-notes "$review" --apply ||
+    die "adding $build to the public beta failed"
+  step_done
+fi
 
 ios_status=skipped
 if [ "$ios" = 1 ]; then

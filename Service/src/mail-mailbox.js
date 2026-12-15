@@ -1,4 +1,5 @@
 import { snoozeState, SNOOZED_PREFIX, RETURNED } from "./mail-snooze.js";
+import { effectiveMessageDate } from "./mail-date.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const RETAIN_GONE = 30 * DAY;
@@ -16,6 +17,7 @@ const SCHEMA = [
      gone INTEGER NOT NULL DEFAULT 0, gone_at INTEGER, cached INTEGER NOT NULL DEFAULT 0, used_at INTEGER,
      first_gen INTEGER NOT NULL DEFAULT 0)`,
   "CREATE INDEX IF NOT EXISTS msg_seq ON msg (seq) WHERE seq > 0",
+  `CREATE INDEX IF NOT EXISTS msg_inbox ON msg (date DESC) WHERE seq > 0 AND gone = 0 AND instr(labels, '"INBOX"') > 0`,
   "CREATE INDEX IF NOT EXISTS msg_gone ON msg (gone_at) WHERE gone = 1",
   "CREATE INDEX IF NOT EXISTS msg_cached ON msg (used_at) WHERE cached > 0",
   "CREATE INDEX IF NOT EXISTS msg_fill ON msg (length(id), id) WHERE cached = 0 AND gone = 0",
@@ -168,6 +170,7 @@ export function applyHistory(port, page, { start, now }) {
     if (checkpoint(port) !== start) throw new Error("checkpoint moved");
     const gen = generation(port);
     const dropContent = [];
+    let changed = 0;
     for (const record of records) {
       const h = num(record.id);
       for (const added of record.messagesAdded ?? []) {
@@ -194,6 +197,7 @@ export function applyHistory(port, page, { start, now }) {
           port.exec("DELETE FROM fetch WHERE id = ?", m.id);
           if (r.cached) dropContent.push(m.id);
           publish(port, m.id);
+          changed++;
         }
       }
       for (const [list, add] of [[record.labelsAdded, true], [record.labelsRemoved, false]]) {
@@ -214,14 +218,14 @@ export function applyHistory(port, page, { start, now }) {
           for (const l of ids) if (validID(l)) add ? labels.add(l) : labels.delete(l);
           port.exec("UPDATE msg SET labels = ?, hist = ? WHERE id = ?", json(labels), h, m.id);
           labelsWritten(port, r.thread, ids, labelsOf(r));
-          if (r.known) publish(port, m.id);
+          if (r.known) { publish(port, m.id); changed++; }
         }
       }
     }
     const next = page.nextPageToken ? num(records.at(-1).id) : end;
     setMeta(port, "checkpoint", next);
     setMeta(port, "polled_at", now);
-    return { checkpoint: next, dropContent };
+    return { checkpoint: next, dropContent, changed };
   });
 }
 
@@ -287,7 +291,7 @@ export function applyRead(port, message, { floor, now }) {
   const h = Math.max(num(message?.historyId) ?? 0, floor ?? 0);
   if (!validID(message?.id) || !validID(message.threadId)) throw new Error("message invalid");
   const labels = Array.isArray(message.labelIds) ? message.labelIds.filter(validID) : [];
-  const date = num(message.internalDate);
+  const date = effectiveMessageDate(message, { now });
   return port.transaction(() => {
     const r = row(port, message.id);
     if (r?.gone) return { stale: true, gone: true };
@@ -300,15 +304,16 @@ export function applyRead(port, message, { floor, now }) {
       return { stale: false };
     }
     if (h < r.hist) {
-      if (r.date === null && date !== null) {
+      if (date !== null && (r.date === null || date > r.date)) {
         port.exec("UPDATE msg SET date = ? WHERE id = ?", date, message.id);
         if (r.known) publish(port, message.id);
       }
       return { stale: true };
     }
     const next = json(labels);
-    const changed = !r.known || r.labels !== next || (date !== null && r.date !== date);
-    port.exec("UPDATE msg SET labels = ?, known = 1, hist = ?, date = COALESCE(?, date) WHERE id = ?", next, h, date, message.id);
+    const effective = date === null ? r.date : (r.date === null ? date : Math.max(r.date, date));
+    const changed = !r.known || r.labels !== next || r.date !== effective;
+    port.exec("UPDATE msg SET labels = ?, known = 1, hist = ?, date = ? WHERE id = ?", next, h, effective, message.id);
     if (changed) { publish(port, message.id); labelsWritten(port, r.thread, labels, labelsOf(r)); }
     return { stale: false };
   });
@@ -347,6 +352,19 @@ export function check(port, ids, now) {
   });
 }
 
+const entryOf = (r) => r.gone
+  ? { id: r.id, history: String(r.hist), deleted: true }
+  : { id: r.id, thread: r.thread, history: String(r.hist), date: r.date, labels: labelsOf(r), ...(r.cached > 0 ? { content: true } : {}), ...(r.cached > 0 && r.text === 1 ? { text: true } : {}) };
+
+export const INBOX_HEAD = `SELECT id, thread, hist, labels, date, gone, seq, cached,
+    (SELECT state FROM text WHERE text.id = msg.id) AS text FROM msg INDEXED BY msg_inbox
+    WHERE seq > 0 AND gone = 0 AND instr(labels, '"INBOX"') > 0 ORDER BY date DESC LIMIT ?`;
+
+export function head(port, { limit }) {
+  return { epoch: getMeta(port, "epoch"), cursor: "0", more: false, complete: complete(port), head: true,
+    entries: port.exec(INBOX_HEAD, limit).map(entryOf) };
+}
+
 export function feed(port, { after, era = 0, limit }) {
   const horizon = Number(getMeta(port, "horizon") ?? 0), current = Number(getMeta(port, "era") ?? 0);
   if (after !== null && era < current && after < horizon) return { expired: true };
@@ -358,9 +376,7 @@ export function feed(port, { after, era = 0, limit }) {
     cursor: current ? `${seq}-${current}` : String(seq),
     more: rows.length === limit,
     complete: complete(port),
-    entries: rows.map((r) => r.gone
-      ? { id: r.id, history: String(r.hist), deleted: true }
-      : { id: r.id, thread: r.thread, history: String(r.hist), date: r.date, labels: labelsOf(r), ...(r.cached > 0 ? { content: true } : {}), ...(r.cached > 0 && r.text === 1 ? { text: true } : {}) }),
+    entries: rows.map(entryOf),
   };
 }
 

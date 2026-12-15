@@ -42,4 +42,39 @@ final class MailOvernightDraftWindowTests: XCTestCase {
         XCTAssertTrue(newNight.processed.isEmpty)
         XCTAssertNil(newNight.before)
     }
+
+    func testOvernightDraftPreferencesAreEnabledByDefaultAndPersistPerAccount() throws {
+        let suite = "overnight-prefs-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        var prefs = MailOvernightDraftPreferences.read(from: defaults)
+        XCTAssertTrue(prefs.enabled)
+        XCTAssertTrue(prefs.isEnabled(for: "noor@plan.example"))
+        XCTAssertEqual(prefs.enabledAccounts(from: ["b@plan.example", "A@plan.example", "b@plan.example"]),
+                       ["a@plan.example", "b@plan.example"])
+
+        prefs.setEnabled(false)
+        prefs.save(to: defaults)
+        XCTAssertFalse(MailOvernightDraftPreferences.read(from: defaults).enabled)
+        XCTAssertEqual(MailOvernightDraftPreferences.read(from: defaults).enabledAccounts(from: ["a@plan.example", "b@plan.example"]), [])
+
+        prefs = MailOvernightDraftPreferences.read(from: defaults)
+        prefs.setEnabled(true)
+        prefs.setEnabled(false, account: "A@plan.example")
+        prefs.save(to: defaults)
+        let persisted = MailOvernightDraftPreferences.read(from: defaults)
+        XCTAssertTrue(persisted.enabled)
+        XCTAssertFalse(persisted.isEnabled(for: "a@plan.example"))
+        XCTAssertTrue(persisted.isEnabled(for: "b@plan.example"))
+        XCTAssertEqual(persisted.enabledAccounts(from: ["a@plan.example", "b@plan.example"]), ["b@plan.example"])
+
+        var reenabled = persisted
+        reenabled.setEnabled(false)
+        reenabled.setEnabled(true, account: "a@plan.example")
+        XCTAssertTrue(reenabled.enabled)
+        XCTAssertTrue(reenabled.isEnabled(for: "a@plan.example"))
+        XCTAssertEqual(reenabled.enabledAccounts(from: ["a@plan.example", "b@plan.example"]),
+                       ["a@plan.example", "b@plan.example"])
+    }
 }

@@ -206,20 +206,6 @@ enum EmailSetup {
         case nil: return .off(.eligibilityUnknown)
         }
     }
-
-    static func activation(for outcome: Outcome) -> Activation {
-        switch outcome {
-        case .on: .enable
-        case .off(.eligibilityUnknown): .wait
-        case .off: .none
-        }
-    }
-
-    enum Activation: Equatable {
-        case enable
-        case wait
-        case none
-    }
 }
 
 enum ConnectAttempt: Equatable {
@@ -233,12 +219,30 @@ enum ConnectAttempt: Equatable {
     }
 }
 
+enum FirstRunFit {
+    struct Art: Equatable {
+        let scale: CGFloat
+        let width: CGFloat
+
+        var drawnWidth: CGFloat? { scale < 1 && width > 0 ? width * scale : nil }
+        var sideRoom: CGFloat { drawnWidth.map { (width - $0) / 2 } ?? 0 }
+    }
+
+    static let artScales: [CGFloat] = [1, 0.85, 0.7]
+}
+
 enum FirstRunArt {
     struct Scene: Equatable {
         let top: CGFloat
         let bottom: CGFloat
         let mascot: CGRect
         var drawnAbove: [CGRect] = []
+        var ground: CGRect? = nil
+
+        var groundInsideWidth: Bool {
+            guard let ground else { return true }
+            return ground.minX >= 0 && ground.maxX <= 1024
+        }
 
         var coveredArea: CGFloat {
             drawnAbove.reduce(0) { total, frame in
@@ -257,7 +261,7 @@ enum FirstRunArt {
     }
 
     static let welcome = Scene(top: 400, bottom: 990, mascot: rect(597, 490, 991, 950))
-    static let modules = Scene(top: 270, bottom: 530, mascot: rect(800, 285, 1015, 510))
+    static let modules = Scene(top: 270, bottom: 530, mascot: rect(800, 285, 1015, 510), ground: rect(712, 420, 1006, 560))
     static let wake = Scene(top: 790, bottom: 1200, mascot: rect(127, 810, 482, 1185))
     static let windDown = Scene(top: 760, bottom: 1240, mascot: rect(612, 820, 912, 1145))
     static let connect = Scene(top: 440, bottom: 1000, mascot: rect(733, 672, 1008, 985))

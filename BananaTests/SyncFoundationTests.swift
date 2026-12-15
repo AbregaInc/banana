@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 
 final class SyncFoundationTests: XCTestCase {
@@ -317,6 +318,35 @@ final class SyncFoundationTests: XCTestCase {
         XCTAssertNotEqual(local.url?.scheme, "http")
         #endif
         XCTAssertEqual(local.value(forHTTPHeaderField: "Authorization"), "Bearer s")
+    }
+
+    func testReplayLookupsUseTheWaitingIndexAndPreserveOrderingAndState() throws {
+        let mirror = try RecordMirror()
+        let type = "plan.extra"
+        try mirror.write { tx in
+            let records: [(String, RecordMirror.Waiting)] = [
+                ("later", .redeliver), ("done", .no), ("held", .refused), ("again", .redeliver)
+            ]
+            for kind in [type, "plan.override"] {
+                for (id, state) in records {
+                    try tx.save(.init(key: RecordKey(type: kind, id: id), state: RecordState(), waiting: state))
+                }
+            }
+        }
+        try mirror.read { tx in
+            XCTAssertEqual(try tx.waitingIDs(type: type), ["again", "held", "later"])
+            XCTAssertEqual(try tx.waitingIDs(type: type, .no), ["done"])
+            XCTAssertEqual(try tx.waitingIDs(type: type, .refused), ["held"])
+            XCTAssertEqual(try tx.waitingIDs(type: type, .redeliver), ["again", "later"])
+            XCTAssertTrue(try tx.waitingIDs(type: "absent", .redeliver).isEmpty)
+            for state in [RecordMirror.Waiting.redeliver, .refused] {
+                let plan = try Row.fetchAll(tx.db, sql: "EXPLAIN QUERY PLAN " + MirrorTransaction.waitingReplaySQL,
+                                            arguments: [type, state.rawValue])
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+                XCTAssertTrue(plan.contains("SEARCH record USING COVERING INDEX record_waiting"), plan)
+                XCTAssertFalse(plan.contains("TEMP B-TREE"), plan)
+            }
+        }
     }
 
     func testAFieldIsDoneOnlyWhenTheAnswerHoldsItsClockOrALaterOne() throws {

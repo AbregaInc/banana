@@ -15,7 +15,7 @@ WRANGLER = ['npx', '--yes', 'wrangler@4.158.0']
 def statement(account, feature, enabled, expires_at, now):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', account):
         raise ValueError('Invalid account identifier')
-    if feature not in ('email', 'calendarCloud'):
+    if feature not in ('email', 'calendarCloud', 'whatsapp'):
         raise ValueError('Unknown feature')
     ready = " AND NOT EXISTS (SELECT 1 FROM devices WHERE account_id=accounts.id AND provider_protocol<1)" if enabled else ""
     expiry = 'NULL' if expires_at is None else str(int(expires_at))
@@ -53,7 +53,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--environment', required=True, choices=['stable', 'beta'])
     parser.add_argument('--account', required=True, help='Existing Banana account ID in this environment, not a Google email')
-    parser.add_argument('--feature', required=True, choices=['email', 'calendarCloud'])
+    parser.add_argument('--feature', required=True, choices=['email', 'calendarCloud', 'whatsapp'])
     parser.add_argument('--access', required=True, choices=['grant', 'revoke'])
     parser.add_argument('--expires', help='Grant expiry as an ISO 8601 timestamp with timezone')
     parser.add_argument('--apply', action='store_true', help='Execute remotely; otherwise validate only')

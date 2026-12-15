@@ -8,44 +8,64 @@ struct MailReadingPane: View {
     let arrangement: MailArrangement
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
             if !bottomBarShell {
-                MailPaneHeader(session: session, arrangement: arrangement, hasConversation: pane.reader != nil)
+                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                let whatsAppAvailable = featureAccess.whatsAppAvailable
+                #else
+                let whatsAppAvailable = false
+                #endif
+                MailPaneHeader(session: session, commands: session.commands,
+                               arrangement: arrangement, whatsAppAvailable: whatsAppAvailable)
                 if !wideShell { MailDivider(axis: .horizontal) }
             }
-            if let composer = navigation.composer, composer.host == nil, !bottomBarShell, !wideShell {
-                ScrollView {
-                    MailComposerView(session: session, model: composer, frame: .card)
-                        .id(ObjectIdentifier(composer))
-                        .frame(maxWidth: DS.Mail.readingMeasure, alignment: .leading)
-                        .padding(DS.Space.l)
-                        .frame(maxWidth: .infinity)
-                }
-            } else if let composer = boxComposer, navigation.dock?.mode == .full {
-                box(composer)
+            if let composer = navigation.composer {
+                MailReadingPaneWithComposer(session: session, pane: pane, navigation: navigation, composer: composer)
             } else {
-                if let reader = pane.reader {
-                    MailConversationContent(session: session, reader: reader, inlineComposer: navigation.reader == nil,
-                                            titleMenu: bottomBarShell)
-                        .id(reader.id)
-                } else {
-                    MailPaneEmpty()
-                }
-                if let composer = boxComposer { box(composer) }
+                MailReadingPaneReaderContent(session: session, pane: pane, navigation: navigation)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.pane)
     }
+}
 
-    private var boxComposer: MailComposerModel? {
-        guard wideShell, navigation.reader == nil, let composer = navigation.composer else { return nil }
-        return composer.host == nil || composer.host == pane.reader?.id ? composer : nil
+private struct MailReadingPaneWithComposer: View {
+    let session: MailSession
+    @ObservedObject var pane: MailPaneModel
+    @ObservedObject var navigation: MailNavigation
+    @ObservedObject var composer: MailComposerModel
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.wideShell) private var wideShell
+
+    var body: some View {
+        if composer.host == nil, !bottomBarShell, !wideShell {
+            ScrollView {
+                MailComposerView(session: session, model: composer, frame: .card)
+                    .id(ObjectIdentifier(composer))
+                    .frame(maxWidth: DS.Mail.readingMeasure, alignment: .leading)
+                    .padding(DS.Space.l)
+                    .frame(maxWidth: .infinity)
+            }
+        } else if isBoxShown, navigation.dock?.mode == .full {
+            box
+        } else {
+            MailReadingPaneReaderContent(session: session, pane: pane, navigation: navigation)
+            if isBoxShown { box }
+        }
     }
 
-    @ViewBuilder private func box(_ composer: MailComposerModel) -> some View {
+    private var isBoxShown: Bool {
+        guard wideShell, navigation.reader == nil else { return false }
+        return composer.host == nil || composer.host == pane.reader?.id
+    }
+
+    @ViewBuilder private var box: some View {
         Group {
             if navigation.dock?.isFolded == true {
                 MailComposerFoldedField(session: session, model: composer)
@@ -60,23 +80,73 @@ struct MailReadingPane: View {
     }
 }
 
-private struct MailPaneHeader: View {
+private struct MailReadingPaneReaderContent: View {
     let session: MailSession
-    let arrangement: MailArrangement
-    let hasConversation: Bool
-    @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
+    @ObservedObject var pane: MailPaneModel
+    @ObservedObject var navigation: MailNavigation
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if featureAccess.whatsAppAvailable, let whatsAppID = pane.whatsAppID {
+            MailWhatsAppPaneReader(session: session, id: whatsAppID, marksRead: pane.readsWhatsApp)
+                .id(whatsAppID)
+        } else if let reader = pane.reader {
+            MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
+                                    titleMenu: bottomBarShell)
+                .id(reader.id)
+        } else {
+            MailPaneEmpty()
+        }
+        #else
+        if let reader = pane.reader {
+            MailConversationContent(session: session, reader: reader, inlineComposer: navigation.open == nil,
+                                    titleMenu: bottomBarShell)
+                .id(reader.id)
+        } else {
+            MailPaneEmpty()
+        }
+        #endif
+    }
+}
+
+private struct MailPaneHeader: View {
+    let session: MailSession
+    @ObservedObject var commands: MailCommandState
+    let arrangement: MailArrangement
+    let whatsAppAvailable: Bool
+    @Environment(\.showsWorkspaceChat) private var showsWorkspaceChat
+
+    private var hasConversation: Bool {
+        let state = commands.snapshot
+        return state.paneHasReader || (whatsAppAvailable && state.paneWhatsAppID != nil)
+    }
+
+    var body: some View {
+        let state = commands.snapshot
+        let hasWhatsApp = whatsAppAvailable && state.paneWhatsAppID != nil
         HStack(spacing: DS.Space.hair) {
             Spacer(minLength: 0)
-            MailReplyMenu(session: session)
-                .disabled(!hasConversation)
-            button("checkmark", "Done (E)", MailID.done) { session.act(.done) }
-                .disabled(!session.canPerform(.done))
-            button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
-                .disabled(!session.canPerform(.toggleStar))
+            if hasWhatsApp, let id = state.paneWhatsAppID {
+                button("arrowshape.turn.up.left", "Reply (R)", "mail.whatsapp.reply") { session.reply(.reply) }
+                let archive = MailArchiveCommand(archived: state.paneArchiveArchived)
+                button(archive.icon, archive.archived ? "Unarchive (⇧E)" : "Archive (E)", MailID.done) {
+                    session.act(archive.action, on: id)
+                }
+                .disabled(!state.canPaneArchive)
+            } else {
+                MailReplyMenu(session: session)
+                    .disabled(!hasConversation)
+                button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
+                    .disabled(!state.canArchive)
+                button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
+                    .disabled(!state.canToggleStar)
+            }
             button("envelope.badge", "Mark unread (U)", MailID.unread) { session.act(.toggleRead) }
-                .disabled(!session.canPerform(.toggleRead))
+                .disabled(!state.canToggleRead)
             button("arrow.up.left.and.arrow.down.right", "Open full width (Return)", MailID.expand) {
                 if let id = session.model.cursor { session.open(id) }
             }
@@ -112,16 +182,49 @@ private struct MailPaneHeader: View {
     }
 }
 
-struct MailPaneMoreMenu: View {
+struct MailPaneTitleActions: View {
     let session: MailSession
-    @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var commands: MailCommandState
 
     init(session: MailSession) {
         self.session = session
-        _navigation = ObservedObject(wrappedValue: session.navigation)
+        _commands = ObservedObject(wrappedValue: session.commands)
     }
 
     var body: some View {
+        let state = commands.snapshot
+        HStack(spacing: 0) {
+            button("arrowshape.turn.up.left", "Reply", "mail.pane.reply") { session.reply(.replyAll) }
+                .disabled(!session.allowsComposing)
+            button("archivebox", "Archive", MailID.done) { session.act(.done) }
+                .disabled(!state.canArchive)
+        }
+    }
+
+    private func button(_ symbol: String, _ label: String, _ identifier: String,
+                        action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct MailPaneMoreMenu: View {
+    let session: MailSession
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    var body: some View {
+        let state = commands.snapshot
         Menu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
@@ -131,14 +234,14 @@ struct MailPaneMoreMenu: View {
             .disabled(!session.allowsComposing)
             Section { MailSpamItems(session: session) }
             Section {
-                Button { session.act(.done) } label: { Label("Archive", systemImage: "checkmark") }
-                    .disabled(!session.canPerform(.done))
+                Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
+                    .disabled(!state.canArchive)
                     .accessibilityIdentifier(MailID.done)
                 Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                    .disabled(!session.canPerform(.toggleStar))
+                    .disabled(!state.canToggleStar)
                     .accessibilityIdentifier(MailID.star)
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                    .disabled(!session.canPerform(.toggleRead))
+                    .disabled(!state.canToggleRead)
                     .accessibilityIdentifier(MailID.unread)
                 MailSnoozeMenu(session: session)
             }
@@ -169,22 +272,30 @@ struct MailPaneMoreMenu: View {
 
 struct MailSpamItems: View {
     let session: MailSession
-    private var inSpam: Bool { session.scope.place == .mailbox(.spam) }
-    private var inTrash: Bool { session.scope.place == .mailbox(.trash) }
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    private var inSpam: Bool { commands.snapshot.scope.place == .mailbox(.spam) }
+    private var inTrash: Bool { commands.snapshot.scope.place == .mailbox(.trash) }
     var body: some View {
+        let state = commands.snapshot
         Button {
             session.act(inSpam ? .notSpam : .spam)
         } label: {
             Label(inSpam ? "Not spam" : "Mark as spam", systemImage: inSpam ? "tray" : "exclamationmark.shield")
         }
-        .disabled(!session.canPerform(inSpam ? .notSpam : .spam))
+        .disabled(!state.canSpam)
         .accessibilityIdentifier(inSpam ? "mail.action.notSpam" : "mail.action.spam")
         Button {
             session.act(inTrash ? .restore : .trash)
         } label: {
             Label(inTrash ? "Restore" : "Move to Trash", systemImage: inTrash ? "arrow.uturn.backward" : "trash")
         }
-        .disabled(!session.canPerform(inTrash ? .restore : .trash))
+        .disabled(!state.canTrash)
         .accessibilityIdentifier(inTrash ? "mail.action.restore" : "mail.action.trash")
         MailCurrentSenderBlockItem(session: session)
     }
@@ -289,5 +400,35 @@ private struct MailPaneEmpty: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
+
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+private struct MailWhatsAppPaneReader: View {
+    let session: MailSession
+    let id: MailConversationID
+    let marksRead: Bool
+
+    #if os(iOS)
+    @ObservedObject private var account = MobileWhatsApp.shared
+    @State private var anchor: String?
+    #elseif os(macOS)
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    #endif
+
+    private var chat: WhatsAppChat { session.whatsAppChat(for: id) }
+
+    var body: some View {
+        #if os(iOS)
+        MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+            .id(id)
+        #elseif os(macOS)
+        WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id, inPane: true), marksRead: marksRead, onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+            .id(id)
+            .onAppear { account.selected = chat }
+            .onChange(of: id) { _, _ in account.selected = chat }
+            .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
+        #endif
+    }
+}
+#endif
 
 #endif

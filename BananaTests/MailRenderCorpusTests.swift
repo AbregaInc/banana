@@ -42,6 +42,14 @@ final class MailRenderCorpusTests: XCTestCase {
         let prepared: MailPreparedBody
         do { prepared = try MailHTMLPreparer.prepare(plain: plain, html: html) }
         catch { return XCTFail("\(name): couldn't prepare (\(error))") }
+        let baseline = folder.appendingPathComponent("baseline-native.json")
+        if FileManager.default.fileExists(atPath: baseline.path) {
+            let expected = try JSONDecoder().decode(MailPreparedBody.self, from: Data(contentsOf: baseline))
+            XCTAssertTrue(prepared.text == expected.text, "\(name): native content, styles or links changed")
+            XCTAssertEqual(prepared.quoteStartsAt, expected.quoteStartsAt, name)
+            XCTAssertEqual(prepared.shownAsText, expected.shownAsText, name)
+            XCTAssertEqual(prepared.prefersOriginal, expected.prefersOriginal, name)
+        }
         let blocks = prepared.text.blocks.map { $0.runs.map(\.text).joined() }
         let shown = blocks.joined(separator: "\n")
         let out = Self.root.appendingPathComponent(".build/mail-render-out")
@@ -58,6 +66,8 @@ final class MailRenderCorpusTests: XCTestCase {
             }
             let page = MailOriginalDocument.page(fragment, embedded: true)
             XCTAssertTrue(page.contains("img-src banana-mail-image:;"), "\(name): remote images require consent")
+        } else if let prefersOriginal = expect.prefersOriginal {
+            XCTAssertEqual(prepared.prefersOriginal, prefersOriginal, "\(name): selects the expected reader")
         }
         if let start = expect.quoteStartsAt { XCTAssertEqual(prepared.quoteStartsAt, start, "\(name): folds quoted history") }
         for text in expect.contains ?? [] { XCTAssertTrue(shown.contains(text), "\(name): shows \(text.debugDescription)") }

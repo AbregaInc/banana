@@ -1,0 +1,73 @@
+--- a/cmd/wacli/poll_cmd.go
++++ b/cmd/wacli/poll_cmd.go
+@@ -65,4 +65,5 @@
+ 	var msgID string
+ 	var voteOptions []string
++	var retract bool
+ 	var senderOverride string
+ 	postSendWait := postSendRetryReceiptWait
+@@ -75,5 +76,5 @@
+ 				return fmt.Errorf("--to and --id are required")
+ 			}
+-			cleaned, err := cleanVoteOptions(voteOptions)
++			cleaned, err := pollSelection(voteOptions, retract)
+ 			if err != nil {
+ 				return err
+@@ -95,4 +96,5 @@
+ 					Sender:         senderOverride,
+ 					Options:        cleaned,
++					RetractVote:    retract,
+ 					PostSendWaitMS: durationMillis(postSendWait),
+ 				})
+@@ -164,8 +166,19 @@
+ 	cmd.Flags().IntVar(&pick, "pick", 0, "when --to is ambiguous, pick the Nth match (1-indexed)")
+ 	cmd.Flags().StringVar(&msgID, "id", "", "poll message ID (the original PollCreationMessage)")
++	cmd.Flags().BoolVar(&retract, "retract", false, "Remove your current selections")
+ 	cmd.Flags().StringArrayVar(&voteOptions, "option", nil, "option to vote for (repeat for multi-select)")
+ 	cmd.Flags().StringVar(&senderOverride, "sender", "", "JID of the poll author (required for groups when the poll is not in the local store)")
+ 	cmd.Flags().DurationVar(&postSendWait, "post-send-wait", postSendRetryReceiptWait, "keep the connection alive after send so retry receipts can be handled (0 disables)")
+ 	return cmd
++}
++
++func pollSelection(options []string, retract bool) ([]string, error) {
++	if retract && len(options) == 0 {
++		return []string{}, nil
++	}
++	if retract {
++		return nil, fmt.Errorf("retract does not take options")
++	}
++	return cleanVoteOptions(options)
+ }
+ 
+@@ -366,4 +379,5 @@
+ 		FromMe:          true,
+ 		Text:            "Voted: " + strings.Join(options, ", "),
++		PayloadKind:     "pollVote:" + pollMsgID,
+ 		SkipOwnReadMark: true,
+ 	}); err != nil {
+@@ -391,5 +405,5 @@
+ 		return sendDelegateResponse{}, fmt.Errorf("poll vote requires --to and --id")
+ 	}
+-	cleaned, err := cleanVoteOptions(req.Options)
++	cleaned, err := pollSelection(req.Options, req.RetractVote)
+ 	if err != nil {
+ 		return sendDelegateResponse{}, err
+--- a/cmd/wacli/send_ipc.go
++++ b/cmd/wacli/send_ipc.go
+@@ -32,4 +32,5 @@
+ 
+ type sendDelegateRequest struct {
++	RetractVote bool `json:"retract_vote,omitempty"`
+ 	Version              int      `json:"version"`
+ 	Kind                 string   `json:"kind"`
+--- a/internal/store/db.go
++++ b/internal/store/db.go
+@@ -126,4 +126,8 @@
+ 	}
+ 
++	if _, err := d.sql.Exec("CREATE INDEX IF NOT EXISTS idx_banana_vote_message ON poll_votes(chat_jid,vote_msg_id)"); err != nil {
++		return err
++	}
++
+ 	if err := d.cleanupChanges(); err != nil {
+ 		return err

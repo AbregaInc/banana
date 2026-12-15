@@ -10,6 +10,7 @@ extension MailID {
     static let composerSuggestions = "mail.composer.suggestions"
     static let send = "mail.composer.send"
     static let sendAndDone = "mail.composer.sendAndDone"
+    static let archiveOnSend = "mail.composer.archiveOnSend"
     static let discard = "mail.composer.discard"
     static let composerSampleNote = "mail.composer.sampleNote"
     static let compose = "mail.list.compose"

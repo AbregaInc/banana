@@ -234,7 +234,7 @@ private struct MailRichEditor: View {
         case nil:
             editor.frame(minHeight: height, maxHeight: DS.Mail.composerBodyMax)
         case .full?:
-            editor.frame(minHeight: lineHeight * 3, maxHeight: .infinity)
+            editor.frame(minHeight: lineHeight + MailComposerBoxStyle.editorInset, maxHeight: .infinity)
         case .docked?:
             editor
                 .frame(height: max(lineHeight + MailComposerBoxStyle.editorInset, written))

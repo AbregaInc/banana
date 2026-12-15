@@ -789,7 +789,7 @@ enum AssistantWorkspace {
 
     private static func readyMail(_ scope: String) async throws -> MailLiveSource {
         guard let session = await MailApplication.shared.readySession(),
-              let source = session.source as? MailLiveSource,
+              let source = session.source.liveMailSource,
               ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email isn’t ready. Open Email and try again.")
         }
@@ -830,10 +830,7 @@ enum AssistantWorkspace {
 
     static func saveMailDraft(
         _ action: AssistantAction,
-        to: [String],
-        cc: [String],
-        subject: String,
-        body: String,
+        reviewed: MailReviewedDraft,
         openInComposer: Bool
     ) async throws -> MailDraftID {
         guard action.kind == .mailDraft else {
@@ -857,28 +854,20 @@ enum AssistantWorkspace {
         } else {
             kind = .new(account: action.mailAccount)
         }
-        let cleanSubject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanBody = body.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !to.isEmpty, to.allSatisfy({ AssistantContactQuery.isPlausibleEmail($0) }) else {
+        let recipients = reviewed.to + reviewed.cc + reviewed.bcc
+        guard !reviewed.to.isEmpty, recipients.allSatisfy({ AssistantContactQuery.isPlausibleEmail($0) }) else {
             throw AssistantFailure(message: "Enter at least one valid recipient email address.")
         }
-        guard !cleanSubject.isEmpty else {
+        guard !reviewed.subject.isEmpty else {
             throw AssistantFailure(message: "Enter a subject for this email draft.")
         }
-        guard !cleanBody.isEmpty else {
+        guard !reviewed.body.isEmpty else {
             throw AssistantFailure(message: "Enter a message body for this email draft.")
         }
         guard ModuleStore.shared.includes(.email), FeatureAccessStore.shared.mailContext == scope else {
             throw AssistantFailure(message: "Email access changed. Try again.")
         }
-        let draft = try await source.assistantCreateAndSaveDraft(
-            kind: kind,
-            to: to,
-            cc: cc,
-            bcc: action.mailBcc ?? [],
-            subject: cleanSubject,
-            body: cleanBody
-        )
+        let draft = try await source.assistantCreateAndSaveDraft(kind: kind, reviewed: reviewed, scope: scope)
         if openInComposer {
             open(.mail)
             MailApplication.shared.start()
@@ -961,7 +950,7 @@ enum AssistantWorkspace {
 
     static func undoMailTriage(_ receipt: MailReceipt) async {
         guard let session = await MailApplication.shared.readySession(),
-              let source = session.source as? MailLiveSource else { return }
+              let source = session.source.liveMailSource else { return }
         _ = source.undo(receipt)
     }
 

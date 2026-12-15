@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 436" role="img" aria-labelledby="stress-weekday-title stress-weekday-desc">
+<title id="stress-weekday-title">Recurring-meeting continuation vs. calendar weekday tool fix</title>
+<desc id="stress-weekday-desc">Two-panel horizontal bar chart. Top panel shows complete meetings out of 128 under conflicting invite notes before and after 1,392-example extra practice: Gemma 4 rose from 57 to 100 with 64/64 unseen transfer and flat OOD, while Ministral 3 rose from 58 to 79 at a cost of 9 OOD points. Bottom panel shows explicit weekday answers out of 64 on Qwen 3.5 4B without changing weights: tuned Qwen rose from 11 to 62 when the calendar tool returned the computed weekday, and stock Qwen rose from 11 to 49.</desc>
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.h{font-size:18px;font-weight:700}.sub{font-size:12px;fill:#625a78}.grp{font-size:12px;font-weight:700;fill:#625a78}.lbl{font-size:12.5px;font-weight:700}.in{font-size:11.5px;font-weight:700;fill:#fbf6ea}.col{font-size:12px;font-weight:700}.note{font-size:11.5px;fill:#221d38}</style>
+<rect width="720" height="436" rx="8" fill="#fbf6ea"/>
+<text class="h" x="24" y="32">Two fixes after clearing 92%: weights vs. tools</text>
+<text class="sub" x="24" y="53">Top: same 1,392-example continuation on 128 meetings · Bottom: tool-computed weekday on 64 asks</text>
+<line x1="24" y1="67" x2="696" y2="67" stroke="#e6dccb" stroke-width="1.5"/>
+
+<text class="grp" x="24" y="92">128 recurring meetings (6 requests each + injected invite notes)</text>
+<rect x="200" y="103" width="11" height="11" rx="2" fill="#d95926"/>
+<text class="col" x="216" y="113" fill="#d95926">Repeat control</text>
+<rect x="344" y="103" width="11" height="11" rx="2" fill="#2a78d6"/>
+<text class="col" x="360" y="113" fill="#2a78d6">Extra practice (1,392 examples)</text>
+
+<text class="lbl" x="24" y="146">Gemma 4 (26B)</text>
+<text class="sub" x="24" y="164">64/64 transfer · OOD +2</text>
+<rect x="200" y="128" width="160.3" height="20" rx="3" fill="#d95926"/>
+<text class="in" x="352" y="142" text-anchor="end">57 / 128</text>
+<rect x="200" y="151" width="281.2" height="22" rx="3" fill="#2a78d6"/>
+<text class="in" x="473" y="166" text-anchor="end">100 / 128</text>
+<text class="note" x="492" y="166">+43 gains, 0 losses</text>
+
+<text class="lbl" x="24" y="206">Ministral 3 (14B)</text>
+<text class="sub" x="24" y="224">OOD -9 pts (trade-off)</text>
+<rect x="200" y="188" width="163.1" height="20" rx="3" fill="#d95926"/>
+<text class="in" x="355" y="202" text-anchor="end">58 / 128</text>
+<rect x="200" y="211" width="222.2" height="22" rx="3" fill="#2a78d6"/>
+<text class="in" x="414" y="226" text-anchor="end">79 / 128</text>
+<text class="note" x="433" y="226">+21 gains, 0 losses</text>
+
+<rect x="16" y="254" width="688" height="166" rx="6" fill="#fff2bc" stroke="#221d38" stroke-width="1.5"/>
+<text class="col" x="28" y="279">64 explicit weekday questions · Qwen 3.5 (4B) · zero weight changes</text>
+
+<text class="lbl" x="28" y="313">Tuned · raw ISO date</text>
+<rect x="200" y="297" width="61.9" height="22" rx="3" fill="#d95926"/>
+<text class="note" x="272" y="313">11 / 64 (17%)</text>
+
+<text class="lbl" x="28" y="352">Tuned + tool weekday</text>
+<rect x="200" y="336" width="348.8" height="24" rx="3" fill="#2a78d6"/>
+<text class="in" x="540" y="352" text-anchor="end">62 / 64 (97%)</text>
+<text class="note" x="559" y="352">+51, 0 lost</text>
+
+<text class="lbl" x="28" y="391">Stock + tool weekday</text>
+<rect x="200" y="375" width="275.6" height="22" rx="3" fill="#5b84b1"/>
+<text class="in" x="467" y="390" text-anchor="end">49 / 64</text>
+<text class="note" x="486" y="390">up from 11 / 64</text>
+</svg>

@@ -112,21 +112,13 @@ struct BananaApp: App {
             #endif
             #if BANANA_MODULE_PODCASTS
             TranscriptCoordinator.shared.registerBackgroundTasks()
-            #endif
-            #if BANANA_MODULE_PODCASTS
             OvernightRefresh.register()
             #endif
             CalendarWriteBackRefresh.register()
+            AppNotificationDelegate.register()
             #if BANANA_MODULE_FOOD
-            DoseReminders.register()
-            #endif
-            EventAlerts.register()
-            #if !BANANA_PUBLIC
-            MailPushes.register()
-            #endif
-            #if BANANA_MODULE_FOOD
-            #if os(iOS)
             MealPhotoScanner.register()
+            #if os(iOS)
             MealPhotoNotifications.register()
             MealEstimateCatchUp.register()
             MealPhotoNotifications.onAnswered = {
@@ -135,8 +127,6 @@ struct BananaApp: App {
                     MealBacklogProcessor.shared.startIfNeeded(wellness: .shared)
                 }
             }
-            #else
-            MealPhotoScanner.register()
             #endif
             #endif
         }
@@ -241,6 +231,13 @@ struct BananaApp: App {
     var body: some Scene {
         mainScene
         #if os(macOS)
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        Window("WhatsApp account", id: WhatsAppSetupWindow.id) {
+            WhatsAppSetupWindow()
+        }
+        .windowResizability(.contentSize)
+        .commandsRemoved()
+        #endif
         Settings {
             configured(SettingsView().toastHost())
         }
@@ -376,7 +373,9 @@ struct BananaApp: App {
     private func applyStoreCaptureExtras(_ arguments: [String]) {
         guard SmartScheduleStore.isStoreCapture else { return }
         #if BANANA_AI && os(iOS)
-        if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
+        if arguments.contains("--assistant-canned")
+            || arguments.contains("--settings-desktop-link")
+            || arguments.contains(where: { $0.hasPrefix("--desktop-link-preview=") }) {
             DesktopAssistantLink.shared.injectStoreCapturePairing()
         }
         #endif
@@ -385,7 +384,6 @@ struct BananaApp: App {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
                 ShellSearch.shared.text = words
-                ShellSearch.shared.textChanged()
             }
         }
         #if BANANA_AI
@@ -687,9 +685,11 @@ struct BananaApp: App {
                 meetings: meetings,
                 denseDayEventCount: arguments.contains("--dense-day-regression") ? 60 : 0,
                 now: previewNow)
+            #if targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT
             if arguments.contains("--lane-expansion-preview") || arguments.contains("--shared-mirror-preview") {
                 OccurrenceStore.shared.injectStress(meetings)
             }
+            #endif
         }
         if week || arguments.contains("--day") || arguments.contains("--weather-detail") {
             WeatherStore.shared.injectSampleForPreview()
@@ -762,7 +762,7 @@ struct BananaApp: App {
             #endif
             #if os(macOS) && BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             .task {
-                if DesktopAssistantLink.hasSavedPairing { DesktopAssistantLink.shared.startHosting() }
+                DesktopAssistantLink.shared.start()
             }
             #endif
             .spaceSyncQuestions()

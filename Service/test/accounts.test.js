@@ -17,6 +17,22 @@ test("health, unknown routes, signed-out calls", async () => {
   assert.equal((await s.call("GET", "/v1/account", { session: "unknown-session-token-0000000000" })).status, 401);
 });
 
+test("the link key is one stable 32-byte key per account, for signed-in callers only", async () => {
+  const s = setup();
+  assert.deepEqual((await s.call("GET", "/v1/account/link-key")).json, { error: "signed_out" });
+  s.google.person("c1", "sub-1", "ann@example.com");
+  s.google.person("c2", "sub-2", "noor@plan.example");
+  const ann = await s.signIn("c1", device("phone-0001"));
+  const noor = await s.signIn("c2", device("phone-0002"));
+  const first = await s.call("GET", "/v1/account/link-key", { session: ann.json.session });
+  const again = await s.call("GET", "/v1/account/link-key", { session: ann.json.session });
+  const other = await s.call("GET", "/v1/account/link-key", { session: noor.json.session });
+  assert.equal(first.status, 200);
+  assert.equal(Buffer.from(first.json.key, "base64").length, 32);
+  assert.equal(again.json.key, first.json.key);
+  assert.notEqual(other.json.key, first.json.key);
+});
+
 test("sign-in makes an account and a session", async () => {
   const s = setup();
   s.google.person("c1", "sub-1", "Ann@Example.com");

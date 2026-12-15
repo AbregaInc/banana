@@ -136,6 +136,10 @@ def main():
             run('codesign', '--force', '--sign', '-', '--options', 'runtime',
                 '--entitlements', ROOT / 'BananaMac/InstallerTest.entitlements', app)
         if args.notarize_test:
+            wacli = app / 'Contents/Helpers/wacli'
+            if wacli.exists():
+                run('codesign', '--force', '--sign', args.identity, '--options', 'runtime',
+                    '--timestamp', '--preserve-metadata=entitlements', wacli)
             framework = app / 'Contents/Frameworks/Sparkle.framework'
             binary_root = framework / 'Versions/B'
             for component in ['XPCServices/Installer.xpc', 'XPCServices/Downloader.xpc',
@@ -151,13 +155,6 @@ def main():
             run('codesign', '--force', '--sign', args.identity, '--options', 'runtime',
                 '--timestamp', '--entitlements', entitlements_file, app)
             run('codesign', '--verify', '--deep', '--strict', app)
-        if notarize:
-            archive = Path(tmp) / 'Banana.zip'
-            run('ditto', '-c', '-k', '--keepParent', app, archive)
-            run('xcrun', 'notarytool', 'submit', archive, *notary_auth, '--wait')
-            run('xcrun', 'stapler', 'staple', app)
-            run('xcrun', 'stapler', 'validate', app)
-            run('spctl', '--assess', '--type', 'execute', '--verbose', app)
         (stage / 'Applications').symlink_to('/Applications')
         (stage / 'Read Me.txt').write_text(
             'Drag the app to Applications, then open it.\n' +

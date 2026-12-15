@@ -8,7 +8,7 @@ enum MailMessageImporter {
 
     @discardableResult
     static func apply(_ fetched: FetchedMessage, account: String, myAddresses: Set<String>,
-                      in db: Database) throws -> MailStoreChange {
+                      nowMS: Int64? = nil, in db: Database) throws -> MailStoreChange {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         let account = account.lowercased(), wire = fetched.wire
         guard MailAddressRules.isValid(account), let id = wire.id, !id.isEmpty,
@@ -47,6 +47,7 @@ enum MailMessageImporter {
             flags.insert(.labelsKnown)
             try db.execute(sql: "UPDATE message SET history_id=? WHERE msg_pk=?", arguments: [String(incomingHistory), msgPK])
         }
+        let effectiveDate = MessageHeaders.effectiveInternalDateMS(wireDate: wire.internalDate, headers: fetched.headers, nowMS: nowMS)
         if wire.payload?.headers != nil && fetched.headers.isComplete {
             let headers = fetched.headers
             let parsed = headers.parsedSender
@@ -70,7 +71,7 @@ enum MailMessageImporter {
                 }
                 try MailCorrespondents.record(sender: verifiedSender.map(person),
                     recipients: (headers.to.mailboxes + headers.cc.mailboxes).map(person),
-                    fromMe: flags.contains(.fromMe), date: wire.internalDate ?? 0,
+                    fromMe: flags.contains(.fromMe), date: effectiveDate ?? 0,
                     mine: myAddresses.union([account]), in: db)
             }
             try db.execute(sql: """
@@ -80,9 +81,9 @@ enum MailMessageImporter {
                     headers.subject, json, headers.value("Message-ID"), headers.value("List-ID"), msgPK])
         }
         try db.execute(sql: """
-            UPDATE message SET flags=?,internal_date=coalesce(?,internal_date),
+            UPDATE message SET flags=?,internal_date=max(internal_date,coalesce(?,internal_date)),
               snippet=coalesce(?,snippet),size_estimate=coalesce(?,size_estimate) WHERE msg_pk=?
-            """, arguments: [flags.rawValue, wire.internalDate, wire.snippet.map(MailHeaderText.display), wire.sizeEstimate, msgPK])
+            """, arguments: [flags.rawValue, effectiveDate, wire.snippet.map(MailHeaderText.display), wire.sizeEstimate, msgPK])
         let facts = try facts(threadPK: threadPK, in: db)
         if let imported = facts.first(where: { $0.rowID == msgPK }) {
             try db.execute(sql: "UPDATE message SET vis=? WHERE msg_pk=?", arguments: [imported.vis, msgPK])
@@ -155,6 +156,78 @@ enum MailMessageImporter {
         var hash: UInt64 = 14695981039346656037
         for byte in (account + "\u{0}" + thread).utf8 { hash = (hash ^ UInt64(byte)) &* 1099511628211 }
         return Int64(bitPattern: hash)
+    }
+}
+
+enum MailReceivedDateRepair {
+    static let metaKey = "received-date-repair-v1"
+    static let scanLimit = 1_000
+
+    static func runIfNeeded(stores: MailStores, writer: MailWriter, nowMS: Int64) async throws -> Int {
+        let alreadyDone = try await stores.index.read { db in
+            try String.fetchOne(db, sql: "SELECT value FROM meta WHERE key=?", arguments: [metaKey]) != nil
+        }
+        guard !alreadyDone else { return 0 }
+        let candidates = try await stores.index.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT m.msg_pk, m.thread_pk, a.email, m.gmail_id, m.internal_date
+                FROM message m JOIN account a ON a.account_pk=m.account_pk
+                WHERE m.fetch_state=2 AND m.vis!=4
+                ORDER BY m.msg_pk DESC LIMIT ?
+                """, arguments: [scanLimit]).map { row -> (msgPK: Int64, threadPK: Int64, account: String, gmailID: String, storedDate: Int64) in
+                (row[0], row[1], row[2], row[3], row[4])
+            }
+        }
+        guard !candidates.isEmpty else {
+            _ = try await writer.transact { db in
+                try db.execute(sql: "INSERT OR IGNORE INTO meta(key,value) VALUES(?,'1')", arguments: [metaKey])
+                return MailStoreChange()
+            }
+            return 0
+        }
+        let updates: [(msgPK: Int64, threadPK: Int64, account: String, gmailID: String, effectiveDate: Int64)] = try await stores.blobs.read { db in
+            let statement = try db.cachedStatement(sql: "SELECT headers FROM content WHERE account=? AND gmail_id=?")
+            var out: [(Int64, Int64, String, String, Int64)] = []
+            for item in candidates {
+                guard let blob = try Data.fetchOne(statement, arguments: [item.account, item.gmailID]),
+                      let raw = try? MailBlobCodec.decode(blob),
+                      let headerList = try? JSONDecoder().decode([GmailHeader].self, from: raw) else { continue }
+                let headers = MessageHeaders(payload: GmailPart(headers: headerList))
+                if let effective = MessageHeaders.effectiveInternalDateMS(wireDate: item.storedDate, headers: headers, nowMS: nowMS),
+                   effective > item.storedDate {
+                    out.append((item.msgPK, item.threadPK, item.account, item.gmailID, effective))
+                }
+            }
+            return out
+        }
+        try Task.checkCancellation()
+        if !updates.isEmpty {
+            try await stores.blobs.write { db in
+                let statement = try db.cachedStatement(sql: "UPDATE content SET internal_date=max(internal_date,?) WHERE account=? AND gmail_id=?")
+                for item in updates {
+                    try statement.execute(arguments: [item.effectiveDate, item.account, item.gmailID])
+                }
+            }
+        }
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            var threads: [(pk: Int64, account: String)] = []
+            var seenThreads = Set<Int64>()
+            let statement = try db.cachedStatement(sql: "UPDATE message SET internal_date=max(internal_date,?) WHERE msg_pk=?")
+            for item in updates {
+                try statement.execute(arguments: [item.effectiveDate, item.msgPK])
+                if seenThreads.insert(item.threadPK).inserted {
+                    threads.append((item.threadPK, item.account))
+                }
+            }
+            for thread in threads {
+                let facts = try MailMessageImporter.facts(threadPK: thread.pk, in: db)
+                change.formUnion(try MailIndexWriter.rebuildThread(thread.pk, facts: facts, myAddresses: [thread.account], in: db))
+            }
+            try db.execute(sql: "INSERT OR IGNORE INTO meta(key,value) VALUES(?,'1')", arguments: [metaKey])
+            return change
+        }
+        return updates.count
     }
 }
 

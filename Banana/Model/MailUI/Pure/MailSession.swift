@@ -13,13 +13,17 @@ struct MailSenderBlockAsk {
 final class MailNavigation: ObservableObject {
     static let paneKey = "mailShowsPane"
     static let detailsKey = "mailShowsDetails"
+    static let archiveOnSendKey = "mailArchiveOnSend"
 
     @Published fileprivate(set) var reader: MailReaderModel?
+    @Published fileprivate(set) var pagerEpoch: UInt64 = 0
+    @Published fileprivate(set) var openWhatsApp: MailConversationID?
     @Published fileprivate(set) var scope: MailScope
     @Published fileprivate(set) var detailsAsks = 0
     fileprivate(set) var detailsAskToggles = false
     @Published fileprivate(set) var showsPane: Bool
     @Published fileprivate(set) var showsDetails: Bool
+    @Published fileprivate(set) var archiveOnSend: Bool
     @Published private(set) var composer: MailComposerModel?
     @Published fileprivate(set) var dock: MailComposerDock?
     @Published fileprivate(set) var snoozeAsk: MailSnoozeAsk?
@@ -33,9 +37,10 @@ final class MailNavigation: ObservableObject {
         self.defaults = defaults
         showsPane = defaults?.object(forKey: Self.paneKey) as? Bool ?? true
         showsDetails = defaults?.object(forKey: Self.detailsKey) as? Bool ?? false
+        archiveOnSend = defaults?.object(forKey: Self.archiveOnSendKey) as? Bool ?? true
     }
 
-    var open: MailConversationID? { reader?.id }
+    var open: MailConversationID? { reader?.id ?? openWhatsApp }
 
     func setComposer(_ model: MailComposerModel?, full: Bool = false) {
         composer = model
@@ -53,6 +58,12 @@ final class MailNavigation: ObservableObject {
         showsDetails = on
         if persist { defaults?.set(on, forKey: Self.detailsKey) }
     }
+
+    func setArchiveOnSend(_ on: Bool, persist: Bool = true) {
+        guard archiveOnSend != on else { return }
+        archiveOnSend = on
+        if persist { defaults?.set(on, forKey: Self.archiveOnSendKey) }
+    }
 }
 
 struct MailSnoozeAsk: Identifiable, Equatable {
@@ -60,6 +71,175 @@ struct MailSnoozeAsk: Identifiable, Equatable {
     var target: MailConversationID?
     var custom: Bool
     var isSnoozed: Bool
+}
+
+@MainActor
+final class MailCommandState: ObservableObject {
+    struct Snapshot: Equatable {
+        var scope: MailScope
+        var targetIsWhatsApp: Bool
+        var archiveArchived: Bool
+        var paneWhatsAppID: MailConversationID?
+        var paneHasReader: Bool
+        var paneArchiveArchived: Bool
+        var draft: MailDraftID?
+        var hasComposer: Bool
+        var canArchive: Bool
+        var canPaneArchive: Bool
+        var canToggleStar: Bool
+        var canToggleRead: Bool
+        var canSnooze: Bool
+        var canSpam: Bool
+        var canTrash: Bool
+        var canStepNewer: Bool
+        var canStepOlder: Bool
+    }
+
+    @Published private(set) var snapshot: Snapshot
+
+    private weak var session: MailSession?
+    private var currentScope: MailScope
+    private var currentOpenReader: MailReaderModel?
+    private var currentOpenWhatsApp: MailConversationID?
+    private var currentComposer: MailComposerModel?
+    private var currentPaneReader: MailReaderModel?
+    private var currentPaneWhatsAppID: MailConversationID?
+    private var currentDraft: MailDraftID?
+    private var observedReaderID: ObjectIdentifier?
+    private var subs: [AnyCancellable] = []
+    private var modelSubs: [AnyCancellable] = []
+    private var readerDraftSub: AnyCancellable?
+
+    init(scope: MailScope) {
+        currentScope = scope
+        snapshot = Snapshot(
+            scope: scope,
+            targetIsWhatsApp: false,
+            archiveArchived: false,
+            paneWhatsAppID: nil,
+            paneHasReader: false,
+            paneArchiveArchived: false,
+            draft: nil,
+            hasComposer: false,
+            canArchive: false,
+            canPaneArchive: false,
+            canToggleStar: false,
+            canToggleRead: false,
+            canSnooze: false,
+            canSpam: false,
+            canTrash: false,
+            canStepNewer: false,
+            canStepOlder: false
+        )
+    }
+
+    func attach(to session: MailSession) {
+        self.session = session
+        let navigation = session.navigation
+        let pane = session.pane
+        currentScope = navigation.scope
+        currentOpenReader = navigation.reader
+        currentOpenWhatsApp = navigation.openWhatsApp
+        currentComposer = navigation.composer
+        currentPaneReader = pane.reader
+        currentPaneWhatsAppID = pane.whatsAppID
+
+        subs = [
+            navigation.$scope.dropFirst().sink { [weak self] scope in
+                self?.currentScope = scope
+                self?.refresh()
+            },
+            navigation.$reader.dropFirst().sink { [weak self] reader in
+                self?.currentOpenReader = reader
+                self?.observeActiveReader()
+                self?.refresh()
+            },
+            navigation.$openWhatsApp.dropFirst().sink { [weak self] id in
+                self?.currentOpenWhatsApp = id
+                self?.refresh()
+            },
+            navigation.$composer.dropFirst().sink { [weak self] composer in
+                self?.currentComposer = composer
+                self?.refresh()
+            },
+            pane.$reader.dropFirst().sink { [weak self] reader in
+                self?.currentPaneReader = reader
+                self?.observeActiveReader()
+                self?.refresh()
+            },
+            pane.$whatsAppID.dropFirst().sink { [weak self] id in
+                self?.currentPaneWhatsAppID = id
+                self?.refresh()
+            }
+        ]
+        observeActiveReader(refreshing: false)
+        follow(session.model)
+    }
+
+    func follow(_ model: MailListModel) {
+        modelSubs = [
+            model.markChanges.sink { [weak self] _ in
+                self?.refresh()
+            },
+            model.list.$shown.dropFirst().sink { [weak self] _ in
+                self?.refresh()
+            }
+        ]
+        refresh()
+    }
+
+    private func observeActiveReader(refreshing: Bool = true) {
+        let active = currentOpenReader ?? currentPaneReader
+        let nextID = active.map(ObjectIdentifier.init)
+        guard nextID != observedReaderID else { return }
+        observedReaderID = nextID
+        currentDraft = active?.conversation?.draft
+        readerDraftSub = active?.$conversation.dropFirst().sink { [weak self] conversation in
+            guard let self else { return }
+            let draft = conversation?.draft
+            if self.currentDraft != draft {
+                self.currentDraft = draft
+                self.refresh()
+            }
+        }
+        if refreshing { refresh() }
+    }
+
+    func refresh() {
+        guard let session else { return }
+        let model = session.model
+        let open = currentOpenReader?.id ?? currentOpenWhatsApp
+        let target = open ?? model.cursor
+        let archive = MailArchiveCommand(target.flatMap { id in model.rows.first { $0.id == id } })
+        let paneArchive = currentPaneWhatsAppID.map { id in
+            MailArchiveCommand(model.rows.first { $0.id == id })
+        }
+        let spamAction: MailAction = currentScope.place == .mailbox(.spam) ? .notSpam : .spam
+        let trashAction: MailAction = currentScope.place == .mailbox(.trash) ? .restore : .trash
+        let snoozeProbe = MailAction.snooze(until: .distantFuture, ifNoReply: false)
+        let next = Snapshot(
+            scope: currentScope,
+            targetIsWhatsApp: target?.isWhatsApp == true,
+            archiveArchived: archive.archived,
+            paneWhatsAppID: currentPaneWhatsAppID,
+            paneHasReader: currentPaneReader != nil,
+            paneArchiveArchived: paneArchive?.archived ?? false,
+            draft: currentDraft,
+            hasComposer: currentComposer != nil,
+            canArchive: session.canPerform(archive.action),
+            canPaneArchive: currentPaneWhatsAppID.flatMap { id in
+                paneArchive.map { session.canPerform($0.action, on: id) }
+            } ?? false,
+            canToggleStar: session.canPerform(.toggleStar),
+            canToggleRead: session.canPerform(.toggleRead),
+            canSnooze: session.canPerform(snoozeProbe),
+            canSpam: session.canPerform(spamAction),
+            canTrash: session.canPerform(trashAction),
+            canStepNewer: model.canStep(.newer),
+            canStepOlder: model.canStep(.older)
+        )
+        if next != snapshot { snapshot = next }
+    }
 }
 
 enum MailHostCommand: Equatable, Sendable {
@@ -105,11 +285,24 @@ final class MailSession {
     let source: MailSource
     let now: Date
     let navigation: MailNavigation
+    let whatsAppReplyTarget = CurrentValueSubject<MailConversationID?, Never>(nil)
+
+    func whatsAppReplyRequests(for id: MailConversationID, inPane: Bool = false) -> AnyPublisher<Void, Never> {
+        whatsAppReplyTarget.compactMap { [weak self] target -> Void? in
+            guard let self, target == id, whatsAppReplyTarget.value == id,
+                  inPane ? navigation.open == nil : navigation.openWhatsApp == id else { return nil }
+            whatsAppReplyTarget.send(nil)
+            return ()
+        }.eraseToAnyPublisher()
+    }
+
     let places: MailPlacesModel
     let pane: MailPaneModel
+    let commands: MailCommandState
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
     var onVoiceFeedback: ((MailVoiceDraftEvent) -> Void)?
+    let sentAndDone = PassthroughSubject<MailConversationID, Never>()
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
 
     func recordVoiceFeedback(_ event: MailVoiceDraftEvent) {
@@ -122,6 +315,7 @@ final class MailSession {
     let present: @MainActor (MailToast, @escaping @MainActor () -> Void) -> Void
     let timers: MailTimers
     let clock: () -> Date
+    var displayNow: Date { isSample ? now : clock() }
     let deviceName: String
     var pendingSend: PendingSend?
     var keptNewDraft: MailDraftID?
@@ -148,6 +342,7 @@ final class MailSession {
     private var queue: [MailListEffect] = []
     private var isDraining = false
     private var preparedReaders: [MailConversationID: MailReaderModel] = [:]
+    private var settlingBySwipe = false
 
     init(source: MailSource, now: Date, deviceName: String, defaults: UserDefaults? = nil,
          timers: MailTimers = .live, clock: @escaping () -> Date = Date.init, isSample: Bool = false, allowsChanges: Bool = true,
@@ -179,10 +374,15 @@ final class MailSession {
             guard allowsChanges, allowsTarget(target) else { return }
             _ = source?.apply(.read(true), to: target)
         }
+        commands = MailCommandState(scope: Self.inbox)
         eventObservation = source.observeEvents { [weak self] event in self?.received(event) }
         pane.follow(model)
-        paneSubscription = pane.$reader.dropFirst().sink { [weak self] reader in
-            self?.paneShows(reader?.id)
+        commands.attach(to: self)
+        paneSubscription = pane.$reader.combineLatest(pane.$whatsAppID).dropFirst().sink { [weak self] reader, whatsAppID in
+            self?.paneShows(reader?.id ?? whatsAppID)
+        }
+        pane.onMarkedRead = { [weak self] id in
+            self?.noteConversationRead(id)
         }
     }
 
@@ -200,14 +400,16 @@ final class MailSession {
         return made
     }
 
-    func enter(screen: UUID? = nil) {
-        guard visibleScreens.insert(screen ?? defaultScreen).inserted, visibleScreens.count == 1 else { return }
+    @discardableResult
+    func enter(screen: UUID? = nil) -> Bool {
+        guard visibleScreens.insert(screen ?? defaultScreen).inserted, visibleScreens.count == 1 else { return false }
         if !hasActivated {
             hasActivated = true
             source.activate()
         }
         source.setVisible(true)
         begin()
+        return true
     }
 
     func leave(screen: UUID? = nil) {
@@ -280,6 +482,25 @@ final class MailSession {
                 activeToastReceipt = nil
                 dismissToast()
             }
+        case .batchFailure(let receipt, let failedMail, let remaining):
+            if var original = pendingUndos.removeValue(forKey: receipt) {
+                original.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
+                undoStack.restoreFailedUndo(original)
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                return
+            }
+            guard var failed = undoStack.remove(receipt: receipt) else {
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                return
+            }
+            if remaining > 0 {
+                var kept = failed
+                kept.rowsBefore.removeAll { $0.id.isWhatsApp != failedMail }
+                undoStack.restoreFailedUndo(kept)
+                undoStack.setCount(remaining, for: receipt)
+            }
+            failed.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
+            revert(failed, because: .notSaved(.unavailable))
         case .notSaved(let receipt, let problem):
             let failedDrafts = pendingDeliveryReceipts.filter { $0.value == receipt }.map(\.key)
             for draft in failedDrafts { pendingDeliveryRetries.removeValue(forKey: draft) }
@@ -301,6 +522,22 @@ final class MailSession {
             revert(entry, because: .refused(failure))
         case .draftNotSaved(_, let problem):
             showToast(MailToastText.notSaved(on: deviceName, problem: problem))
+        case .draftRejected(let draft):
+            let receipt = pendingDeliveryReceipts.removeValue(forKey: draft)
+            if let receipt { undoStack.remove(receipt: receipt) }
+            pendingDeliveryRetries.removeValue(forKey: draft)
+            activeToastReceipt = nil
+            let context = source.liveMailSource?.draftContext
+            let text = receipt == nil ? "Gmail couldn’t save the draft" : "Couldn’t send. Draft kept"
+            present(MailToast(text: text, action: .editDraft)) { [weak self] in
+                guard let self, self.source.liveMailSource?.draftContext == context else { return }
+                if let composer = self.composer, composer.draftID == draft {
+                    composer.askForFocus()
+                    return
+                }
+                self.closeComposer()
+                self.begin(.continuing(draft))
+            }
         case .draftSaved(let id, let editedAt, let state):
             composer?.updateSyncState(state, for: id, editedAt: editedAt)
         case .draftRefreshed(let draft):
@@ -312,7 +549,7 @@ final class MailSession {
             }
             let canUndoDone = undoStack.confirmedSend(receipt, at: clock())
             if activeToastReceipt == receipt {
-                showToast(MailToast(text: canUndoDone ? "Sent and Done" : "Sent", action: canUndoDone ? .undoDone : nil))
+                showToast(MailToast(text: canUndoDone ? "Sent and archived" : "Sent", action: canUndoDone ? .undoDone : nil))
             }
         case .sendFailed(let draft, let failure):
             guard let receipt = pendingDeliveryReceipts.removeValue(forKey: draft) else {
@@ -365,6 +602,7 @@ final class MailSession {
         scope = target
         navigation.scope = target
         pane.follow(model)
+        commands.follow(model)
         if isEntered { begin() }
     }
 
@@ -445,11 +683,36 @@ final class MailSession {
 
     func setPaneVisible(_ visible: Bool) { pane.setActive(visible) }
 
+    func noteConversationRead(_ id: MailConversationID) {
+        send(.keptRead(id))
+    }
+
+    func noteConversationBeingRead(_ id: MailConversationID) {
+        send(.reading(id))
+    }
+
     func send(_ input: MailListInput) {
+        if whatsAppReplyTarget.value != nil {
+            switch input {
+            case .move, .close, .place, .open, .back: whatsAppReplyTarget.send(nil)
+            default: break
+            }
+        }
         switch input {
         case .act(let action, let explicit):
             guard allowsChanges, supportsAction(action) else { explainChangesUnavailable(); return }
-            if let target = model.actionTarget(for: action, explicit: explicit), !allowsTarget(target) {
+            if let target = model.actionTarget(for: action, explicit: explicit) {
+                if target.containsWhatsApp && !action.supportsWhatsApp { return }
+                if !allowsTarget(target) {
+                    present(MailToast(text: targetRestriction, action: nil, lasts: nil), {})
+                    return
+                }
+            }
+        case .actOnRow(let action, let row):
+            guard !scope.isWriting, allowsChanges, supportsAction(action) else { explainChangesUnavailable(); return }
+            let target = MailTarget.asShown([row])
+            if target.containsWhatsApp && !action.supportsWhatsApp { return }
+            guard allowsTarget(target) else {
                 present(MailToast(text: targetRestriction, action: nil, lasts: nil), {})
                 return
             }
@@ -475,6 +738,7 @@ final class MailSession {
     func canPerform(_ action: MailAction, on id: MailConversationID? = nil) -> Bool {
         guard allowsChanges, supportsAction(action) else { return false }
         guard let target = model.actionTarget(for: action, explicit: id) else { return true }
+        if target.containsWhatsApp, !action.supportsWhatsApp { return false }
         return allowsTarget(target)
     }
 
@@ -496,7 +760,14 @@ final class MailSession {
         if scope.isDrafts { openDraft(id); return }
         send(.place(id))
     }
-    func close() { send(.close) }
+    func close() {
+        send(.close)
+        if !pane.isActive { send(.dropLeavingKept) }
+    }
+    func reanchorPager() {
+        guard navigation.open != nil else { return }
+        navigation.pagerEpoch &+= 1
+    }
     func step(_ direction: MailDirection) { send(.step(direction)) }
 
     func reader(for id: MailConversationID) -> MailReaderModel {
@@ -511,6 +782,8 @@ final class MailSession {
     func settle(on id: MailConversationID) -> Bool {
         guard navigation.composer == nil, let open = navigation.open, open != id else { return false }
         for direction in [MailDirection.older, .newer] where model.neighbourID(of: open, direction) == id {
+            settlingBySwipe = true
+            defer { settlingBySwipe = false }
             step(direction)
             return navigation.open == id
         }
@@ -519,7 +792,9 @@ final class MailSession {
 
     func keepPreparedNeighbours() {
         guard let open = navigation.open else { preparedReaders.removeAll(); return }
-        let wanted = Set([MailDirection.older, .newer].compactMap { model.neighbourID(of: open, $0) })
+        let wanted = Set([MailDirection.older, .newer]
+            .compactMap { model.neighbourID(of: open, $0) }
+            .filter { !$0.isWhatsApp })
         preparedReaders = preparedReaders.filter { wanted.contains($0.key) }
     }
 
@@ -561,7 +836,7 @@ final class MailSession {
         switch undoStack.beginUndo(now: clock()) {
         case .nothingToUndo:
             break
-        case .reverse(let entry):
+        case .reverse(var entry):
             if case .schedule(let draft, let at) = entry.kind {
                 restoreSchedule(draft, at: at)
                 return
@@ -569,6 +844,7 @@ final class MailSession {
             switchTo(entry.scope)
             registeringUndo = true
             let answer = source.undo(entry.receipt)
+            if answer.restoresMailOnly { entry.rowsBefore.removeAll { $0.id.isWhatsApp } }
             if answer.sequence != 0, answer.count != 0 {
                 pendingUndos[answer] = entry
                 if pendingUndos.count > MailUndoStack.depth,
@@ -635,29 +911,43 @@ final class MailSession {
         case .toast(let toast):
             showToast(toast)
         case .open(let id, let start, _):
-            if navigation.open != id {
+            if id.isWhatsApp {
                 #if os(iOS)
-                if let leaving = navigation.reader {
-                    leaving.stopObserving()
-                    preparedReaders[leaving.id] = leaving
-                }
-                let reader = preparedReaders.removeValue(forKey: id) ?? MailReaderModel(id: id, source: source)
-                reader.startObserving()
-                navigation.reader = reader
-                keepPreparedNeighbours()
-                #else
-                navigation.reader = MailReaderModel(id: id, source: source)
+                navigation.reader?.stopObserving()
                 #endif
+                navigation.reader = nil
+                preparedReaders.removeAll()
+                navigation.openWhatsApp = id
+            } else {
+                navigation.openWhatsApp = nil
+                if navigation.open != id {
+                    #if os(iOS)
+                    if let leaving = navigation.reader {
+                        leaving.stopObserving()
+                        preparedReaders[leaving.id] = leaving
+                    }
+                    let reader = preparedReaders.removeValue(forKey: id) ?? MailReaderModel(id: id, source: source)
+                    reader.startObserving()
+                    if !settlingBySwipe { navigation.pagerEpoch &+= 1 }
+                    navigation.reader = reader
+                    keepPreparedNeighbours()
+                    #else
+                    navigation.reader = MailReaderModel(id: id, source: source)
+                    #endif
+                }
             }
             onConversationNotificationClear?(id.account, id.thread, nil)
             if let host = navigation.composer?.host, host != id { closeComposer() }
-            switch start {
-            case .reply?: if navigation.composer == nil { begin(.reply(id)) }
-            case .forward?: if navigation.composer == nil { begin(.forward(id)) }
-            case nil: break
+            if !id.isWhatsApp {
+                switch start {
+                case .reply?: if navigation.composer == nil { begin(.reply(id)) }
+                case .forward?: if navigation.composer == nil { begin(.forward(id)) }
+                case nil: break
+                }
             }
         case .close:
             navigation.reader = nil
+            navigation.openWhatsApp = nil
             preparedReaders.removeAll()
             closeComposer()
         case .reveal(let id, let beyond):
@@ -665,7 +955,7 @@ final class MailSession {
         case .scrollToTop:
             hostCommands.send(.scrollToTop)
         case .markReadAfter(let id, let delay):
-            guard allowsChanges, allowsTarget(.conversations([id])) else { return }
+            guard !id.isWhatsApp, allowsChanges, allowsTarget(.conversations([id])) else { return }
             _ = timers.schedule(delay) { [weak self] in
                 guard let self else { return }
                 self.send(.readDelayElapsed(id))

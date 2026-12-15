@@ -25,7 +25,7 @@ import UIKit
             group.addTask { @MainActor in
                 for await (session, failed, account) in app.$session.combineLatest(app.$failed, BananaAccount.shared.$account).values {
                     if failed || Task.isCancelled { return nil }
-                    if let session, account != nil { return session.source as? MailLiveSource }
+                    if let session, account != nil { return session.source.liveMailSource }
                 }
                 return nil
             }
@@ -37,7 +37,10 @@ import UIKit
             group.cancelAll()
             return result
         }
-        guard let source, !Task.isCancelled else { return false }
+        guard let source, !Task.isCancelled else {
+            PlaybackDiagnostics.shared.log("☁️ push", "mail not pulled: \(source == nil ? "mail not ready" : "window closed before the pull")")
+            return false
+        }
         let ok = await source.catchUpFromPush(
             budget: ContinuousClock.now.duration(to: deadline),
             account: target?.account,
@@ -69,6 +72,7 @@ import UIKit
 
         func start() {
             assertion = AppBackgroundTask(named: "mail-push") { [weak self] in
+                PlaybackDiagnostics.shared.log("☁️ push", "mail window expired by the system")
                 self?.finish(.failed)
                 self?.release()
             }
@@ -79,6 +83,7 @@ import UIKit
             }
             timeout = Task {
                 do { try await Task.sleep(for: .seconds(25)) } catch { return }
+                PlaybackDiagnostics.shared.log("☁️ push", "mail window timed out")
                 finish(.failed)
             }
         }

@@ -6,6 +6,8 @@ updated = 2026-12-09
 author = "Banana team"
 category = "Engineering"
 draft = false
+image = "/assets/img/blog/fourteen-seconds-to-open-mail-og.png"
+image_alt = "Fourteen seconds to open Mail: disk reads dropped to 10 ms on iPhone 14 Pro, leaving SwiftUI and AttributeGraph on the main thread."
 +++
 
 Opening Mail on an iPhone was taking 5.5 to 14 seconds before the screen drew. One 4 KB search database sat behind a 1.48 GB log file, and SQLite read all of it on every cold launch.

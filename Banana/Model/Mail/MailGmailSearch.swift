@@ -114,9 +114,9 @@ import GRDB
         maintenance = Task(priority: .utility) { [weak self] in
             let finished: Bool
             do {
-                try await ranked.synchronize()
+                let completed = try await ranked.synchronize()
                 try Task.checkCancellation()
-                finished = true
+                finished = completed
             } catch { finished = false }
             guard let self else { return }
             self.maintenance = nil

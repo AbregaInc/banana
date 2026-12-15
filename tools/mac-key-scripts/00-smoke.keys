@@ -10,6 +10,6 @@ key j
 key k
 expect mail.cursor is invite
 key e
-expect toast contains Done
+expect toast contains Archived
 key z
 expect mail.cursor is invite

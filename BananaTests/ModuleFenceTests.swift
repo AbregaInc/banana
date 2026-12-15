@@ -28,8 +28,20 @@ final class ModuleFenceTests: XCTestCase {
     }
 
     private func appSources() throws -> [(path: String, text: String)] {
+        try swiftSources(in: ["Banana", "Shared", "BananaMac", "BananaWidget"])
+    }
+
+    private func packageModuleSources() throws -> [(path: String, text: String)] {
+        try swiftSources(in: [
+            "Packages/MessagingSpike/Sources/BananaWhatsApp",
+            "Packages/MessagingSpike/Sources/BananaIMessage",
+            "Packages/MessagingSpike/Sources/LocalMessageDraft"
+        ])
+    }
+
+    private func swiftSources(in folders: [String]) throws -> [(path: String, text: String)] {
         var files: [(String, String)] = []
-        for folder in ["Banana", "Shared", "BananaMac", "BananaWidget"] {
+        for folder in folders {
             let root = SourceTree.root.appendingPathComponent(folder)
             guard let walk = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil) else { continue }
             for case let url as URL in walk where url.pathExtension == "swift" {
@@ -86,7 +98,7 @@ final class ModuleFenceTests: XCTestCase {
 
     private func compiles(_ text: String, without owners: Set<String>, conditions: [String: String]) -> Bool {
         var lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-        var off = Set<String>()
+        var off: Set<String> = ["SWIFT_PACKAGE"]
         for owner in owners { if let condition = conditions[owner] { off.insert(condition) } }
         while let first = lines.first, first.hasPrefix("#if "), Self.wrapperProblem(lines.joined(separator: "\n")) == nil {
             let condition = String(first.dropFirst(4)).replacingOccurrences(of: "!BANANA_PUBLIC", with: "BANANA_MODULE_EMAIL")
@@ -146,16 +158,27 @@ final class ModuleFenceTests: XCTestCase {
     func testTheReleaseCheckMarkersAreTheModulesOwn() throws {
         let all = try modules()
         let conditions = Dictionary(uniqueKeysWithValues: all.map { ($0.name, $0.condition) })
-        let sources = try appSources()
+        let sources = try appSources() + packageModuleSources()
         var problems: [String] = []
         for module in all {
             for marker in module.markers where marker.allSatisfy({ $0.isLetter || $0.isNumber }) {
                 let declarations = sources.filter { _, text in
                     ["class", "struct", "enum", "actor"].contains { text.contains("\($0) \(marker) ") || text.contains("\($0) \(marker):") || text.contains("\($0) \(marker){") }
                 }
-                if declarations.isEmpty { problems.append("\(marker) (\(module.name)) is declared nowhere") }
-                for (path, text) in declarations where compiles(text, without: [module.name], conditions: conditions) {
-                    problems.append("\(marker) is declared in \(path), outside \(module.name)")
+                if !declarations.isEmpty {
+                    for (path, text) in declarations where compiles(text, without: [module.name], conditions: conditions) {
+                        problems.append("\(marker) is declared in \(path), outside \(module.name)")
+                    }
+                } else {
+                    let references = sources.filter { _, text in
+                        text.contains("\(marker).") || text.contains("\(marker)(")
+                    }
+                    if references.isEmpty {
+                        problems.append("\(marker) (\(module.name)) is declared nowhere")
+                    }
+                    for (path, text) in references where compiles(text, without: [module.name], conditions: conditions) {
+                        problems.append("\(marker) is used in \(path), outside \(module.name)")
+                    }
                 }
             }
         }

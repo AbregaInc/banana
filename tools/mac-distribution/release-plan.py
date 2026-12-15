@@ -65,8 +65,7 @@ def asc_uploaded_builds():
     spec = importlib.util.spec_from_file_location('asc_builds', ROOT / 'tools' / 'asc-builds.py')
     asc = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(asc)
-    data = asc.get('/v1/builds?sort=-uploadedDate&limit=50&fields[builds]=version')
-    return [b['attributes']['version'] for b in data.get('data', []) if b['attributes']['version'].isdigit()]
+    return asc.uploaded_build_numbers()
 
 
 def main():

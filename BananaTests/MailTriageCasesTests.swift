@@ -10,7 +10,7 @@ final class MailTriageCasesTests: XCTestCase {
     private let quote = ("\u{201C}", "\u{201D}")
 
     private func marked(_ letter: String) -> String {
-        "Marked \(quote.0)Subject \(letter)\(quote.1) Done"
+        "Archived \(quote.0)Subject \(letter)\(quote.1)"
     }
 
     func testCase01_cursorOnCInASplit_E_nineRowsCursorOnDWhereCWasOnScreen() {
@@ -109,7 +109,7 @@ final class MailTriageCasesTests: XCTestCase {
         XCTAssertEqual(h.shown, "ABFGHIJ")
         XCTAssertEqual(h.cursor, "F")
         XCTAssertEqual(h.model.selection, MailSelection.none)
-        XCTAssertEqual(h.toasts.last, toast("3 marked Done"))
+        XCTAssertEqual(h.toasts.last, toast("3 archived"))
     }
 
     func testCase11_bcSelectedCursorOnH_E_eightRowsCursorStillOnH() {

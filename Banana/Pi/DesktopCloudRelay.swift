@@ -165,5 +165,170 @@ enum DesktopCloudRelay {
             socket.close()
         }
     }
+
+    static func sealRequestV2(
+        _ request: DesktopPeerLink.Request,
+        id: String,
+        challenge: String,
+        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        hostPublicKey: Curve25519.KeyAgreement.PublicKey
+    ) throws -> (frame: Data, session: DesktopPeerCrypto.Session) {
+        guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let (payload, session) = try DesktopPeerCrypto.sealRequest(
+            request,
+            requestID: id,
+            challenge: challenge,
+            clientPrivateKey: clientPrivateKey,
+            hostPublicKey: hostPublicKey
+        )
+        let frame = Data(id.utf8) + payload
+        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
+        return (frame, session)
+    }
+
+    static func openRequestV2(
+        frame: Data,
+        id: String,
+        challenge: String,
+        hostPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization
+    ) throws -> DesktopPeerCrypto.OpenedRequest<DesktopPeerLink.Request> {
+        guard try identifier(of: frame) == id, valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
+        return try DesktopPeerCrypto.openRequest(
+            DesktopPeerLink.Request.self,
+            payload: Data(frame.dropFirst(32)),
+            requestID: id,
+            challenge: challenge,
+            hostPrivateKey: hostPrivateKey,
+            authorize: authorize
+        )
+    }
+
+    static func sealResponseV2(
+        _ response: DesktopPeerLink.Response,
+        id: String,
+        session: DesktopPeerCrypto.Session
+    ) throws -> Data {
+        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try DesktopPeerCrypto.sealResponse(response, session: session)
+        let frame = Data(id.utf8) + payload
+        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
+        return frame
+    }
+
+    static func openResponseV2(
+        frame: Data,
+        id: String,
+        session: DesktopPeerCrypto.Session
+    ) throws -> DesktopPeerLink.Response {
+        guard try identifier(of: frame) == id else { throw DesktopPeerLink.Failure.invalidMessage }
+        return try DesktopPeerCrypto.openResponse(
+            DesktopPeerLink.Response.self,
+            payload: Data(frame.dropFirst(32)),
+            session: session
+        )
+    }
+
+    static func sealChunkV2(
+        _ chunk: DesktopPeerLink.Response,
+        id: String,
+        sequence: UInt32,
+        session: DesktopPeerCrypto.Session
+    ) throws -> Data {
+        guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try DesktopPeerCrypto.sealChunk(chunk, sequence: sequence, session: session)
+        var frame = Data([DesktopPeerCrypto.chunkPrefixByte])
+        frame.append(contentsOf: id.utf8)
+        frame.append(payload)
+        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
+        return frame
+    }
+
+    static func openChunkV2(
+        frame: Data,
+        id: String,
+        expectedSequence: UInt32,
+        session: DesktopPeerCrypto.Session
+    ) throws -> DesktopPeerLink.Response {
+        guard (61...maximumFrame).contains(frame.count),
+              frame.first == DesktopPeerCrypto.chunkPrefixByte,
+              let frameID = String(data: frame.subdata(in: 1..<33), encoding: .ascii),
+              frameID == id else {
+            throw DesktopPeerLink.Failure.invalidMessage
+        }
+        return try DesktopPeerCrypto.openChunk(
+            DesktopPeerLink.Response.self,
+            payload: Data(frame.dropFirst(33)),
+            expectedSequence: expectedSequence,
+            session: session
+        )
+    }
+
+    static func exchangeStreamV2(
+        _ request: DesktopPeerLink.Request,
+        over url: URLRequest,
+        clientPrivateKey: Curve25519.KeyAgreement.PrivateKey,
+        hostPublicKey: Curve25519.KeyAgreement.PublicKey,
+        timeout: Duration,
+        onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void
+    ) async throws -> DesktopPeerLink.Response {
+        let socket = Socket(url)
+        defer { socket.close() }
+        let clock = ActivityClock()
+        return try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: DesktopPeerLink.Response.self) { group in
+                group.addTask {
+                    guard case .string(let challenge) = try await socket.task.receive(), valid(challenge) else {
+                        throw DesktopPeerLink.Failure.invalidMessage
+                    }
+                    clock.touch()
+                    let id = nonce()
+                    let (requestFrame, session) = try sealRequestV2(
+                        request,
+                        id: id,
+                        challenge: challenge,
+                        clientPrivateKey: clientPrivateKey,
+                        hostPublicKey: hostPublicKey
+                    )
+                    try await socket.task.send(.data(requestFrame))
+                    var expectedSequence: UInt32 = 0
+                    while true {
+                        guard case .data(let frame) = try await socket.task.receive() else {
+                            throw DesktopPeerLink.Failure.invalidMessage
+                        }
+                        clock.touch()
+                        if frame.first == DesktopPeerCrypto.chunkPrefixByte {
+                            let chunk = try openChunkV2(
+                                frame: frame,
+                                id: id,
+                                expectedSequence: expectedSequence,
+                                session: session
+                            )
+                            expectedSequence &+= 1
+                            await onChunk(chunk)
+                            continue
+                        }
+                        return try openResponseV2(frame: frame, id: id, session: session)
+                    }
+                }
+                group.addTask {
+                    while true {
+                        let deadline = clock.deadline(after: timeout)
+                        let now = ContinuousClock.now
+                        if now >= deadline { break }
+                        let step = min(now.duration(to: deadline), .seconds(5))
+                        try await Task.sleep(for: max(step, .milliseconds(50)))
+                    }
+                    socket.close()
+                    throw DesktopPeerLink.Failure.timeout
+                }
+                defer { group.cancelAll(); socket.close() }
+                guard let result = try await group.next() else { throw DesktopPeerLink.Failure.unavailable }
+                return result
+            }
+        } onCancel: {
+            socket.close()
+        }
+    }
 }
 #endif

@@ -17,6 +17,10 @@ class FeatureArchiveTests(unittest.TestCase):
         source.write_text('const char *scope = "gmail.googleapis.com"; int main(void) { return scope[0]; }')
         cls.binary = cls.root / 'fixture'
         subprocess.run(['xcrun', 'clang', '-arch', 'arm64', str(source), '-o', str(cls.binary)], check=True, capture_output=True)
+        wa_source = cls.root / 'wa_fixture.c'
+        wa_source.write_text('const char *scope = "MacWhatsAppAccount"; int main(void) { return scope[0]; }')
+        cls.wa_binary = cls.root / 'wa_fixture'
+        subprocess.run(['xcrun', 'clang', '-arch', 'arm64', str(wa_source), '-o', str(cls.wa_binary)], check=True, capture_output=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -91,3 +95,23 @@ class FeatureArchiveTests(unittest.TestCase):
             self.app(root / 'one', 'testflight', 'org.example.banana')
             self.app(root / 'two')
             self.check(root, False)
+
+    def test_whatsapp_requires_beta_direct_identity_and_feed(self):
+        for channel, bundle, feed, allowed in [
+            ('beta', 'org.example.banana.beta', 'mac-beta', True),
+            ('beta', 'org.example.banana.beta', 'mac', False),
+            ('stable', 'org.example.banana', 'mac-beta', False),
+            ('testflight', 'org.example.banana', 'mac-beta', False),
+            ('appstore', 'org.example.banana', 'mac-beta', False),
+            ('beta', 'org.example.other', 'mac-beta', False),
+        ]:
+            with self.subTest(channel=channel, bundle=bundle, feed=feed), tempfile.TemporaryDirectory() as path:
+                app = self.app(pathlib.Path(path), channel, bundle, 'EMAIL\nWHATSAPP\n')
+                (app / 'Banana').write_bytes(self.wa_binary.read_bytes())
+                (app / 'wacli').write_bytes(b'helper')
+                info = app / 'Info.plist'
+                values = plistlib.loads(info.read_bytes())
+                values['BananaModules'] = 'BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP'
+                values['SUFeedURL'] = f'https://bananatheapp.com/updates/{feed}/appcast.xml'
+                info.write_bytes(plistlib.dumps(values))
+                self.check(app, allowed)

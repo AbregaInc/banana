@@ -30,3 +30,17 @@ enum MacWeekTimedLayoutCache {
         })
     }
 }
+
+@MainActor
+final class CalendarMountSnapshot<Value> {
+    private(set) var current: Value?
+
+    func resolve(_ prepare: () -> Value) -> Value {
+        if let current { return current }
+        let prepared = prepare()
+        current = prepared
+        return prepared
+    }
+
+    func clear() { current = nil }
+}

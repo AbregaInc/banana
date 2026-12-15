@@ -10,7 +10,7 @@ final class MailSmokeUITest: MailUITestCase {
             snap("inbox")
             element(MailID.list).swipeUp()
             snap("inbox-scrolled")
-            for place in ["Starred", "Done", "Drafts", "Scheduled"] {
+            for place in ["Starred", "Archive", "Drafts", "Scheduled"] {
                 show(place: place)
                 Thread.sleep(forTimeInterval: 0.6)
                 snap("place-\(place.lowercased())")

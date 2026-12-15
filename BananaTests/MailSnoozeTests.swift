@@ -114,6 +114,19 @@ final class MailSnoozeTests: XCTestCase {
                                       to: [MailActionCoordinator.Target(id: h.conversation, asOf: 2000)], sequence: sequence, at: 1)
     }
 
+    func testIdleRuleLookupUsesLabelMembershipBeforeReadingMessages() async throws {
+        let h = try await harness()
+        let plan = try await h.stores.index.read { db in
+            try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + MailActionCoordinator.ruleThreadsSQL,
+                             arguments: [Self.account, BananaLabelRules.returned, 0]).map { $0["detail"] as String }
+        }
+        let labels = try XCTUnwrap(plan.firstIndex { $0.contains("message_label_by_label") }, plan.description)
+        let messages = try XCTUnwrap(plan.firstIndex { $0.contains("SEARCH m USING INTEGER PRIMARY KEY") }, plan.description)
+        XCTAssertLessThan(labels, messages)
+        let idle = try await h.coordinator.deriveRules(account: Self.account, now: 0, sequence: 1, at: 1)
+        XCTAssertEqual(idle, 0)
+    }
+
     func testASnoozeShowsAtOnceThenReachesGmailAsOneHiddenLabel() async throws {
         let h = try await harness()
         let applied = try await snooze(h)

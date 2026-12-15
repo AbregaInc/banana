@@ -4,6 +4,8 @@
 <dict>
 	<key>BananaTeamID</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
+	<key>BananaWatchCalendarGroup</key>
+	<string>$(BANANA_WATCH_COMPANION_ID).watch.calendar</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
@@ -26,7 +28,7 @@
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>CFBundleURLName</key>
-			<string>$(BANANA_BUNDLE_ID).watchkitapp</string>
+			<string>$(BANANA_WATCH_COMPANION_ID).watchkitapp</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>bananawatch</string>
@@ -52,6 +54,6 @@
 		<string>workout-processing</string>
 	</array>
 	<key>WKCompanionAppBundleIdentifier</key>
-	<string>$(BANANA_BUNDLE_ID)</string>
+	<string>$(BANANA_WATCH_COMPANION_ID)</string>
 </dict>
 </plist>

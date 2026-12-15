@@ -21,7 +21,7 @@ final class MailComposerTests: XCTestCase {
         var timers: [(delay: TimeInterval, work: @MainActor () -> Void, cancelled: Bool)] = []
         var session: MailSession!
 
-        init() {
+        init(allowsTarget: @escaping @MainActor (MailTarget) -> Bool = { _ in true }) {
             source = MailFixtureSource(clock: { [unowned self] in self.now })
             session = MailSession(
                 source: source, now: source.now, deviceName: "Mac",
@@ -31,6 +31,7 @@ final class MailComposerTests: XCTestCase {
                     return { self.timers[index].cancelled = true }
                 },
                 clock: { [unowned self] in self.now },
+                allowsTarget: allowsTarget,
                 present: { [unowned self] toast, undo in
                     self.toasts.append(toast)
                     self.toastUndo = undo
@@ -1021,6 +1022,7 @@ final class MailComposerTests: XCTestCase {
 
     func testConfirmedSendShowsSentOnlyForItsOwnDraftAndStopsOfferingUndo() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "A reply"
         let draft = try XCTUnwrap(composer.draftID)
@@ -1035,6 +1037,7 @@ final class MailComposerTests: XCTestCase {
 
     func testFailedSendOffersRetryWithoutClaimingDelivery() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "A reply"
         let draft = try XCTUnwrap(composer.draftID)
@@ -1066,7 +1069,7 @@ final class MailComposerTests: XCTestCase {
         h.toastUndo?()
         XCTAssertNil(h.session.undoStack.top, "Retry does not claim the send has completed")
         h.source.release(draft)
-        XCTAssertEqual(h.toasts.last?.text, "Sent and Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sent and archived")
         XCTAssertEqual(h.toasts.last?.action, .undoDone)
         h.toastUndo?()
         XCTAssertTrue(h.toasts.last?.text.contains("Already sent") == true)
@@ -1097,9 +1100,9 @@ final class MailComposerTests: XCTestCase {
         let draft = try XCTUnwrap(composer.draftID)
         h.session.sendComposer(thenDone: true)
         h.source.release(draft)
-        XCTAssertEqual(h.toasts.last?.text, "Sent and Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sent and archived")
         XCTAssertEqual(h.toasts.last?.action, .undoDone)
-        XCTAssertEqual(h.toasts.last?.action?.title, "Undo Done")
+        XCTAssertEqual(h.toasts.last?.action?.title, "Undo Archive")
         h.toastUndo?()
         XCTAssertTrue(h.toasts.last?.text.contains("Already sent") == true)
     }
@@ -1121,6 +1124,7 @@ final class MailComposerTests: XCTestCase {
 
     func testSendLeavesTheComposerAddsTheMessageMarkedAsSampleAndOffersUndoForTenSeconds() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.focusLanded(on: .body)
         composer.body = "Looks right. Send it."
@@ -1200,6 +1204,7 @@ final class MailComposerTests: XCTestCase {
 
     func testUndoAfterTheHoldSaysAlreadySentAndUnsendsNothing() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "Gone"
         h.session.sendComposer()
@@ -1277,6 +1282,7 @@ final class MailComposerTests: XCTestCase {
 
     func testTheSendChordSendsAndLeavesTheConversationInTheInbox() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "On it."
         XCTAssertTrue(h.session.perform(.send))
@@ -1296,7 +1302,7 @@ final class MailComposerTests: XCTestCase {
         XCTAssertTrue(h.session.perform(.sendAndDone))
         XCTAssertFalse(h.shown.contains("q3"))
         XCTAssertEqual(h.shown.count, 39, "the Inbox count drops by one")
-        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
         h.now = h.now.addingTimeInterval(4)
         XCTAssertTrue(h.press("z"))
         await h.session.settle()
@@ -1307,6 +1313,7 @@ final class MailComposerTests: XCTestCase {
 
     func testTheTwoSendChordsInEitherOrderWithAnUndoBetween() async throws {
         let h = Harness()
+        h.session.navigation.setArchiveOnSend(false)
         let composer = await h.reply()
         composer.body = "On it."
         XCTAssertTrue(h.session.perform(.sendAndDone))
@@ -1361,6 +1368,35 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(ran, ["bold", "attach"])
     }
 
+    func testActOnRowDonePushesUndoAndRemovesRowBeforeUndo() throws {
+        let h = Harness()
+        let row = try XCTUnwrap(h.session.model.rows.first)
+        h.session.send(.actOnRow(.done, row))
+        XCTAssertNotNil(h.session.undoStack.top)
+        XCTAssertFalse(h.shown.contains(row.id.thread))
+        h.session.undoTop()
+        XCTAssertTrue(h.shown.contains(row.id.thread))
+    }
+
+    func testSendAndDoneOutsideMailWindowArchivesTheReplyHostAndAnnouncesItOnce() async throws {
+        let h = Harness()
+        h.session.show(.drafts)
+        let target = id("invite")
+        XCTAssertFalse(h.session.model.rows.contains { $0.id == target })
+        h.session.begin(.replyAll(target))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        composer.body = "Thanks."
+        var advanced: [MailConversationID] = []
+        let observation = h.session.sentAndDone.sink { advanced.append($0) }
+        h.session.sendComposer(thenDone: true)
+        let thread = await h.conversation("invite")
+        XCTAssertEqual(thread?.inInbox, false)
+        XCTAssertEqual(advanced, [target])
+        XCTAssertEqual(h.session.undoStack.count, 1)
+        observation.cancel()
+    }
+
     func testSendAndDoneSendsAndMarksDoneAsOneActionWithOneUndoEntry() async throws {
         let h = Harness()
         let composer = await h.reply()
@@ -1378,9 +1414,9 @@ final class MailComposerTests: XCTestCase {
         }
         XCTAssertEqual(holdEnds, h.now.addingTimeInterval(10))
         XCTAssertEqual(doneSubject, "Q3 numbers before Thursday")
-        XCTAssertEqual(h.session.undoStack.top?.description, "Sent and marked Done")
+        XCTAssertEqual(h.session.undoStack.top?.description, "Sent and archived")
         XCTAssertGreaterThan(h.session.undoStack.top?.receipt.sequence ?? 0, 0, "completed with the send's receipt")
-        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} marked Done")
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
         XCTAssertEqual(h.toasts.last?.action, .undo)
         XCTAssertEqual(h.toasts.last?.lasts, 10)
     }
@@ -1528,6 +1564,37 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(saved?.editToken, "replacement-baseline")
     }
 
+    func testSendAndDoneIsIntegratedAndGuardsRefusedHostFallingBackToPlainSend() async throws {
+        XCTAssertTrue(MailAction.sendAndDone.isIntegratedGmailAction)
+        let deniedHost = id("q3")
+        let h = Harness(allowsTarget: { target in
+            switch target {
+            case .conversations(let ids): return !ids.contains(deniedHost)
+            case .reading(let rows): return !rows.contains(where: { $0.id == deniedHost })
+            default: return true
+            }
+        })
+        let composer = await h.reply()
+        composer.body = "Fallback plain send body."
+        h.session.sendComposer(thenDone: true)
+        XCTAssertNil(h.session.pendingSend)
+        XCTAssertEqual(h.toasts.last?.text, "Sending")
+        XCTAssertTrue(h.shown.contains("q3"))
+    }
+
+    func testExternalSendAndDoneUsesInboxScopeForUndo() async throws {
+        let h = Harness()
+        h.session.show(.done)
+        h.session.begin(.reply(id("q3")))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        composer.body = "Cross-mailbox reply."
+        h.session.sendComposer(thenDone: true)
+        XCTAssertNil(h.session.pendingSend)
+        XCTAssertEqual(h.session.undoStack.top?.scope, MailSession.inbox)
+        XCTAssertEqual(h.toasts.last?.text, "Sending \u{00B7} archived")
+    }
+
     func testVoiceFeedbackCapturesUnchangedRewriteFactOnlyRegeneratedAndDiscardedDrafts() async throws {
         let h1 = Harness()
         var events1: [MailVoiceDraftEvent] = []
@@ -1640,6 +1707,66 @@ final class MailComposerTests: XCTestCase {
         XCTAssertEqual(events6.count, 1)
         XCTAssertEqual(events6.first?.outcome, .sentLightlyEdited)
         XCTAssertEqual(events6.first?.register, "sameDomain")
+    }
+
+    func testArchiveOnSendDefaultsEnabledAndRepliesArchiveOnSend() async throws {
+        let suiteName = "MailComposerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let source = MailFixtureSource()
+        let session = MailSession(source: source, now: source.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        session.enter()
+        XCTAssertTrue(session.navigation.archiveOnSend)
+
+        XCTAssertTrue(session.handle(.character("r"), shift: false, typed: "r"))
+        let reply = try XCTUnwrap(session.composer)
+        await reply.waitForDraft()
+        reply.body = "On it."
+        XCTAssertTrue(session.perform(.send))
+        XCTAssertFalse(session.model.rows.contains { $0.id == id("q3") })
+        let archivedThread = await source.conversation(id("q3"))
+        XCTAssertEqual(archivedThread?.inInbox, false)
+
+        session.begin(.new, from: account)
+        let standalone = try XCTUnwrap(session.composer)
+        await standalone.waitForDraft()
+        standalone.to = [MailPerson(name: nil, address: "noor@plan.example", isMe: false, isKnown: false, fromTheirMail: false)]
+        standalone.subject = "Standalone"
+        standalone.body = "Hello"
+        let beforeInbox = session.model.rows.count
+        session.sendComposer()
+        XCTAssertEqual(session.model.rows.count, beforeInbox)
+    }
+
+    func testTurningOffArchiveOnSendLeavesReplyInInboxAndPersists() async throws {
+        let suiteName = "MailComposerTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let source1 = MailFixtureSource()
+        let s1 = MailSession(source: source1, now: source1.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        s1.enter()
+        s1.navigation.setArchiveOnSend(false)
+
+        let source2 = MailFixtureSource()
+        let s2 = MailSession(source: source2, now: source2.now, deviceName: "Mac", defaults: defaults, present: { _, _ in })
+        s2.enter()
+        XCTAssertFalse(s2.navigation.archiveOnSend)
+
+        XCTAssertTrue(s2.handle(.character("r"), shift: false, typed: "r"))
+        let reply = try XCTUnwrap(s2.composer)
+        await reply.waitForDraft()
+        reply.body = "Keeping in inbox."
+        s2.sendComposer()
+        XCTAssertTrue(s2.model.rows.contains { $0.id == id("q3") })
+
+        XCTAssertTrue(s2.handle(.character("r"), shift: false, typed: "r"))
+        let explicit = try XCTUnwrap(s2.composer)
+        await explicit.waitForDraft()
+        explicit.body = "Archive anyway."
+        XCTAssertTrue(s2.perform(.sendAndDone))
+        XCTAssertFalse(s2.model.rows.contains { $0.id == id("q3") })
     }
 
 }

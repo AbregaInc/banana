@@ -10,6 +10,9 @@ struct ShellSearchHit: Identifiable, Equatable {
         #if !BANANA_PUBLIC
         case mail(MailConversationID)
         #endif
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case whatsApp(account: String, chat: WhatsAppChat, message: String)
+        #endif
         case note(UUID)
     }
 
@@ -23,7 +26,13 @@ struct ShellSearchHit: Identifiable, Equatable {
 final class ShellSearch: ObservableObject {
     static let shared = ShellSearch()
 
-    @Published var text = "" { didSet { updateFieldMode() } }
+    @Published var text = "" {
+        didSet {
+            guard oldValue != text else { return }
+            updateFieldMode()
+            textChanged()
+        }
+    }
     @Published var focused = false {
         didSet {
             if focused && !presented { presented = true }
@@ -47,7 +56,45 @@ final class ShellSearch: ObservableObject {
 
     let focusRequests = PassthroughSubject<Bool, Never>()
 
+    @Published private(set) var recent: [String] = []
     private var pending: Task<Void, Never>?
+    private var accountChanges: AnyCancellable?
+
+    init() {
+        accountChanges = BananaAccount.shared.$account
+            .map { $0?.id }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self else { return }
+                recent.removeAll()
+                mailSentences.removeAll()
+                if mode != .idle { clear() }
+            }
+    }
+
+    func submitSearch() {
+        guard let query = ShellSearchRules.query(text) else { return }
+        rememberSearch()
+        if answered != query {
+            pending?.cancel()
+            pending = Task { [weak self] in await self?.run(query) }
+        }
+        #if os(iOS)
+        focusRequests.send(false)
+        #endif
+    }
+
+    private func rememberSearch() {
+        recent = ShellSearchRules.record(text, in: recent)
+    }
+
+    func restore(_ words: String) {
+        text = words
+        presented = true
+        focusRequests.send(true)
+    }
+
     private typealias PlanFound = ShellSearchRules.PlanFound<ShellSearchHit>
     #if !BANANA_PUBLIC
     private var mailObservation: MailObservation?
@@ -55,7 +102,71 @@ final class ShellSearch: ObservableObject {
 
     var mode: ShellFieldMode { .of(text: text, focused: focused, presented: presented) }
 
-    func textChanged() {
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private var whatsAppCursor: String?
+    private var whatsAppRequest: UUID?
+
+    private func searchWhatsApp(_ query: String, more: Bool = false) async {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { return }
+        #if os(iOS)
+        let account = MobileWhatsApp.shared
+        guard ModuleStore.shared.includes(.email) else { return }
+        account.startHubSync()
+        if account.ownerAccount == nil {
+            _ = try? await account.refreshStatus()
+        }
+        guard let owner = account.ownerAccount, !owner.isEmpty else { return }
+        #else
+        let account = MacWhatsAppAccount.shared
+        guard ModuleStore.shared.includes(.email), let owner = account.accountID else { return }
+        #endif
+        let cursor = more ? whatsAppCursor : nil
+        guard !more || cursor != nil else { return }
+        let request = UUID()
+        whatsAppRequest = request
+        if more { groups.more.remove(.whatsApp) }
+        do {
+            let rows: [WhatsAppText]
+            let nextCursor: String?
+            #if os(iOS)
+            (rows, nextCursor) = try await account.searchMessages(
+                query,
+                limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup,
+                cursor: cursor
+            )
+            guard account.ownerAccount == owner else { return }
+            #else
+            account.resume()
+            let data = try await account.read(.search(query, limit: ShellSearchGroups<ShellSearchHit>.shownPerGroup, cursor: cursor), account: owner)
+            guard account.accountID == owner else { return }
+            rows = try WhatsAppInbox.records(data)
+            nextCursor = try WhatsAppInbox.cursor(data)
+            #endif
+            guard !Task.isCancelled, whatsAppRequest == request, answered == query,
+                  ShellSearchRules.query(text) == query else { return }
+            let hits: [ShellSearchHit] = rows.compactMap { row in
+                guard !row.DeletedForMe, !row.Revoked, !row.isProtocolOnly, row.PayloadKind != "viewOnce",
+                      row.ChatJID.hasSuffix("@g.us") || row.ChatJID.hasSuffix("@lid") || row.ChatJID.hasSuffix("@s.whatsapp.net") else { return nil }
+                let chat = WhatsAppChat(jid: row.ChatJID, name: row.ChatName ?? "", kind: row.ChatJID.hasSuffix("@g.us") ? "group" : "dm",
+                                        last_message_ts: row.Timestamp ?? .distantPast, archived: false, unread: false)
+                return ShellSearchHit(id: "whatsapp:" + owner + ":" + chat.id + ":" + row.id, title: account.names.title(chat),
+                                      detail: String(row.body.prefix(180)), target: .whatsApp(account: owner, chat: chat, message: row.id))
+            }
+            let seen = more ? Set(groups.whatsApp.map(\.id)) : []
+            groups.whatsApp = (more ? groups.whatsApp : []) + hits.filter { !seen.contains($0.id) }
+            whatsAppCursor = nextCursor
+            if whatsAppCursor != nil { groups.more.insert(.whatsApp) }
+        } catch {
+            guard whatsAppRequest == request, answered == query, ShellSearchRules.query(text) == query else { return }
+            if more {
+                whatsAppCursor = nil
+                await searchWhatsApp(query)
+            }
+        }
+    }
+
+    #endif
+    private func textChanged() {
         pending?.cancel()
         guard let query = ShellSearchRules.query(text) else {
             stopMail()
@@ -64,8 +175,9 @@ final class ShellSearch: ObservableObject {
             searchingNotes = false
             return
         }
-        pending = Task { [weak self] in
-            try? await Task.sleep(for: ShellSearchRules.settle)
+        let ready = ContinuousClock.now + ShellSearchRules.settle
+        pending = Task(priority: .userInitiated) { [weak self] in
+            try? await Task.sleep(until: ready, tolerance: .milliseconds(1), clock: .continuous)
             guard !Task.isCancelled else { return }
             await self?.run(query)
         }
@@ -76,14 +188,12 @@ final class ShellSearch: ObservableObject {
     func edit(mailSearch expression: String) {
         let filter = LiveFilter.fromSearchExpression(expression, scope: "mail")
         text = mailSentences[expression] ?? filter?.text ?? (expression.hasPrefix("banana-filter:") ? "" : expression)
-        textChanged()
         focusRequests.send(true)
     }
 
     func clear() {
         presented = false
         text = ""
-        textChanged()
         focusRequests.send(false)
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
@@ -116,6 +226,12 @@ final class ShellSearch: ObservableObject {
         let listed = Array(notes.prefix(shown))
         if groups.notes != listed { groups.notes = listed }
         if notes.count > shown { groups.more.insert(.notes) } else { groups.more.remove(.notes) }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            await searchWhatsApp(query)
+            guard !Task.isCancelled, answered == query else { return }
+        }
+        #endif
         searchingNotes = false
     }
 
@@ -225,9 +341,10 @@ final class ShellSearch: ObservableObject {
         guard ModuleStore.shared.includes(.email) else { return }
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
-        let scope = MailScope(place: .search(LiveFilterParser.parse(query, scope: "mail").searchExpression), localSearchOnly: true)
+        let filter = LiveFilterParser.parse(query, scope: "mail")
+        let scope = MailScope(place: .search(filter.searchExpression), localSearchOnly: true)
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let searched = LiveFilterParser.parse(query, scope: "mail").text
+        let searched = filter.text
         let observation = session.source.observeList(scope, limit: shown + 1) {
             [weak self] snapshot in
             guard let self, self.answered == query else { return }
@@ -267,9 +384,29 @@ final class ShellSearch: ObservableObject {
 
     func open(_ hit: ShellSearchHit) {
         let words = text
+        rememberSearch()
         clear()
         let shell = ShellNavigation.shared
         switch hit.target {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case let .whatsApp(owner, chat, message):
+            guard FeatureAccessStore.shared.whatsAppAvailable else { return }
+            #if os(iOS)
+            guard owner == MobileWhatsApp.shared.ownerAccount else { return }
+            MobileWhatsApp.shared.destination = .chat(chat, message)
+            #else
+            let account = MacWhatsAppAccount.shared
+            guard account.accountID == owner else { return }
+            MessagesInboxController.shared.accountScope = .all
+            account.selected = chat
+            account.searchDestination = .init(account: owner, chat: chat.id, message: message)
+            #endif
+            Self.show(.mail)
+            #if !BANANA_PUBLIC
+            MailApplication.shared.start()
+            MailApplication.shared.session?.send(.openExternal(.whatsApp(account: owner, chat: chat.id)))
+            #endif
+        #endif
         case .plan(let start, let calendarID, let eventID):
             Self.show(.plan)
             PlanOpenRequests.shared.pending = .init(calendarID: calendarID, eventID: eventID, start: start)
@@ -288,11 +425,21 @@ final class ShellSearch: ObservableObject {
     func showAll(_ group: ShellSearchGroups<ShellSearchHit>.Group) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { return }
+            Task { await searchWhatsApp(words, more: true) }
+        #endif
         case .plan: return
         case .mail:
             clear()
             #if !BANANA_PUBLIC
             Self.show(.mail)
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if FeatureAccessStore.shared.whatsAppAvailable {
+                MessagesInboxController.shared.accountScope = .email
+            }
+            #endif
             MailApplication.shared.start()
             let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
             mailSentences = [expression: words]
@@ -317,6 +464,7 @@ final class ShellSearch: ObservableObject {
 
     func ask(submit: Bool) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, ShellAssistant.isAvailable else { return }
         clear()
         ShellAssistant.ask(words, submit: submit)
     }
@@ -342,6 +490,7 @@ enum ShellAssistant {
 
     @MainActor static func ask(_ words: String, submit: Bool) {
         #if BANANA_AI
+        PageChrome.shared.assistantSearch = words.isEmpty ? nil : words
         PageChrome.shared.agentPrefill = words.isEmpty ? nil : (words, submit)
         open()
         #endif
@@ -362,6 +511,11 @@ enum ShellMailOpener {
     }
 
     static func open(_ id: MailConversationID, scope: MailScope) {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if FeatureAccessStore.shared.whatsAppAvailable {
+            MessagesInboxController.shared.accountScope = .email
+        }
+        #endif
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
         session.switchTo(scope)
@@ -383,12 +537,13 @@ struct ShellSearchResults: View {
     let section: AppSection
     @ObservedObject private var modules = ModuleStore.shared
     @State private var showsAddKinds = false
+    var fitsContent = false
+    @State private var contentHeight: CGFloat?
 
     var body: some View {
         let _ = RenderStats.note("ShellSearchResults")
         let mode = search.mode
         let draft = mode == .results ? ShellSearchRules.creation(search.text) : nil
-        let directAsk = mode == .results && draft == nil && ShellSearchRules.isDirectAsk(search.text)
         VStack(spacing: 0) {
             List {
                 switch mode {
@@ -397,19 +552,16 @@ struct ShellSearchResults: View {
                 case .add:
                     addRows
                 case .results:
-                    resultRows(draft: draft, directAsk: directAsk)
+                    resultRows(draft: draft)
                 }
             }
             .listStyle(.plain)
             .scrollDismissesKeyboard(.immediately)
             .accessibilityIdentifier(search.mode == .add ? "page.add.list" : "shell.results")
-
-            if mode == .results, ShellAssistant.isAvailable, draft == nil, !directAsk {
-                Divider()
-                actionRow("Ask Banana…") { search.ask(submit: false) }
-                    .padding(.horizontal, DS.Space.l)
-                    .background(DS.Palette.page)
-            }
+            .onScrollGeometryChange(for: CGFloat?.self) { geometry in
+                fitsContent ? min(520, max(84, ceil(geometry.contentSize.height))) : nil
+            } action: { _, height in contentHeight = height }
+            .frame(maxHeight: fitsContent ? contentHeight ?? 520 : nil)
         }
         .onChange(of: search.mode) { _, mode in
             if mode != .add { showsAddKinds = false }
@@ -431,6 +583,19 @@ struct ShellSearchResults: View {
                 }
             }
         } else {
+            if !search.recent.isEmpty {
+                Section("Recent searches") {
+                    ForEach(search.recent, id: \.self) { words in
+                        Button { search.restore(words) } label: {
+                            Label(words, systemImage: "clock").lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("shell.recent")
+                    }
+                }
+            }
             Button { showsAddKinds = true } label: {
                 HStack {
                     Label("Add", systemImage: "plus")
@@ -445,17 +610,19 @@ struct ShellSearchResults: View {
         }
     }
 
-    @ViewBuilder private func resultRows(draft: ShellSearchRules.Creation?, directAsk: Bool) -> some View {
+    @ViewBuilder private func resultRows(draft: ShellSearchRules.Creation?) -> some View {
         if let draft {
             if case .event(let phrase) = draft {
                 actionRow(draft.title, symbol: "calendar.badge.plus") { pick(.event, phrase: phrase) }
             } else if ShellAssistant.isAvailable {
                 actionRow(draft.title) { search.ask(submit: true) }
             }
-        } else if ShellAssistant.isAvailable, directAsk {
-            actionRow("Ask Banana") { search.ask(submit: true) }
         }
-        let currentAnswer = search.answered != nil && search.answered == ShellSearchRules.query(search.text)
+        let query = ShellSearchRules.query(search.text)
+        let currentAnswer = search.answered != nil && search.answered == query
+        if query == nil && draft == nil {
+            Text("Keep typing…").foregroundStyle(.secondary)
+        }
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
         let providers: Set<ShellSearchGroups<ShellSearchHit>.Group> = currentAnswer
             ? (ModuleStore.shared.includes(.email) ? [.plan, .mail] : [.plan]) : []
@@ -469,7 +636,7 @@ struct ShellSearchResults: View {
                 if groups.more.contains(group) || providers.contains(group) {
                     Button { showAll(group) } label: {
                         HStack {
-                            Text(group == .plan ? "Search Google Calendar" : group == .mail ? "Search all Mail" : "Show all in \(title(group))").foregroundStyle(DS.Palette.accent)
+                            Text(moreLabel(group)).foregroundStyle(DS.Palette.accent)
                             Spacer(minLength: 0)
                             RowChevron()
                         }
@@ -497,6 +664,9 @@ struct ShellSearchResults: View {
                 else { BananaAIIcon(placement: .leading) }
                 Text(title).foregroundStyle(DS.Palette.accent)
                 Spacer(minLength: 0)
+                if symbol == nil {
+                    ShellDesktopLinkIndicator(font: .subheadline, triggersProbe: true, accessibilityHidden: true)
+                }
                 RowChevron()
             }
             .font(.body.weight(.semibold))
@@ -504,7 +674,7 @@ struct ShellSearchResults: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier(symbol == nil ? "shell.ask" : "shell.draft.event")
+        .accessibilityIdentifier(symbol == nil ? "shell.draft.assistant" : "shell.draft.event")
     }
 
     @State private var showsCalendarSearch = false
@@ -528,8 +698,22 @@ struct ShellSearchResults: View {
         .contentShape(Rectangle())
     }
 
+    private func moreLabel(_ group: ShellSearchGroups<ShellSearchHit>.Group) -> String {
+        switch group {
+        case .plan: "Search Google Calendar"
+        case .mail: "Search all Mail"
+        case .notes: "Show all in Notes"
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: "More WhatsApp messages"
+        #endif
+        }
+    }
+
     private func title(_ group: ShellSearchGroups<ShellSearchHit>.Group) -> String {
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: "WhatsApp"
+        #endif
         case .plan: "Plan"
         case .mail: "Mail"
         case .notes: "Notes"
@@ -538,6 +722,9 @@ struct ShellSearchResults: View {
 
     private func symbol(_ group: ShellSearchGroups<ShellSearchHit>.Group) -> String {
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: "bubble.left.and.bubble.right"
+        #endif
         case .plan: "calendar"
         case .mail: "envelope"
         case .notes: "doc.text"
@@ -546,6 +733,9 @@ struct ShellSearchResults: View {
 
     private func tint(_ group: ShellSearchGroups<ShellSearchHit>.Group) -> Color {
         switch group {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        case .whatsApp: DS.Palette.success
+        #endif
         case .plan: DS.Palette.success
         case .mail: DS.Palette.info
         case .notes: DS.Palette.warning

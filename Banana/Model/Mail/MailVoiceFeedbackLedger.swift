@@ -363,6 +363,17 @@ enum MailVoiceRetrainPolicy {
 }
 
 struct MailVoiceFeedbackStore: Sendable {
+    private static let writes = DispatchQueue(label: "MailVoiceFeedback", qos: .utility)
+
+    @MainActor static func writer(for source: MailSource) -> (@Sendable (MailVoiceDraftEvent) -> Void)? {
+        guard source.liveMailSource != nil else { return nil }
+        return { event in
+            writes.async {
+                try? Self(baseDirectory: defaultDirectory).append(event)
+            }
+        }
+    }
+
     static let retentionDays = 548
     private static let millisPerDayInt64: Int64 = 86_400_000
 

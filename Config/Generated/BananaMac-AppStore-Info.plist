@@ -64,7 +64,7 @@
 		<string>_banana-link._tcp</string>
 	</array>
 	<key>NSContactsUsageDescription</key>
-	<string>Banana looks up the people you type when adding guests to an event, so “Lunch with Sam” can invite the Sam you mean.</string>
+	<string>Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Banana uses your local network to share this Mac’s AI model with your devices.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

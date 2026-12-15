@@ -54,6 +54,20 @@ enum MailRankedSchema {
                 }
             }
         }
+        migrations.blobs.registerMigration("mail-ranked-blob-triggers-v2") { db in
+            for (table, column, condition) in [
+                ("prepared", "text", "old.text IS NOT new.text"),
+                ("attachment", "filename,inline", "old.filename IS NOT new.filename OR old.inline IS NOT new.inline"),
+                ("content", "structure", "old.structure IS NOT new.structure"),
+            ] {
+                try db.execute(sql: """
+                    DROP TRIGGER IF EXISTS ranked_\(table)_UPD;
+                    CREATE TRIGGER ranked_\(table)_UPD AFTER UPDATE OF \(column) ON \(table) WHEN \(condition) BEGIN
+                    INSERT INTO ranked_blob_dirty VALUES(new.account,new.gmail_id,randomblob(16))
+                        ON CONFLICT(account,gmail_id) DO UPDATE SET version=excluded.version; END
+                    """)
+            }
+        }
     }
 
     private static func epoch(_ db: Database) throws {

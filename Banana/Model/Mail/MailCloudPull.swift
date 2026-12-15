@@ -23,7 +23,7 @@ actor MailCloudPull {
     private let loader: GmailConversationLoader
     private let source: any MailCloudFeedSource
     private let clock: @Sendable () -> Int64
-    private let pace: @Sendable () -> MailWorkPace
+    private let pause: @Sendable (TimeInterval) -> TimeInterval?
     private let sleep: @Sendable (TimeInterval) async throws -> Void
     private let stored: @Sendable (String, Int) -> Void
     private var opened: [MailMessageID] = []
@@ -39,10 +39,12 @@ actor MailCloudPull {
     init(stores: MailStores, loader: GmailConversationLoader, source: any MailCloudFeedSource,
          clock: @escaping @Sendable () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
          pace: @escaping @Sendable () -> MailWorkPace = { .full },
+         pause: (@Sendable (TimeInterval) -> TimeInterval?)? = nil,
          sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) },
          stored: @escaping @Sendable (String, Int) -> Void = { _, _ in }) {
         self.stores = stores; self.loader = loader; self.source = source; self.clock = clock; self.stored = stored
-        self.pace = pace; self.sleep = sleep
+        self.pause = pause ?? { work in pace().pause(afterWorking: work) }
+        self.sleep = sleep
     }
 
     func isCloud(_ account: String) async throws -> Bool {
@@ -183,13 +185,19 @@ actor MailCloudPull {
 
     func nextRetry() -> Int64? {
         let now = clock()
-        return (retryAt.values.filter { $0 > now } + arrivalRetry.values.map(\.at).filter { $0 > now }).min()
+        let arrivals = arrivalRetry.map { max($0.value.at, retryAt[$0.key.account] ?? 0) }
+        return (Array(retryAt.values) + arrivals).filter { $0 > now }.min()
+    }
+
+    private func postpone(_ account: String, delay: Int64 = transientRetryMS) {
+        let (deadline, overflow) = clock().addingReportingOverflow(max(Self.transientRetryMS, delay))
+        retryAt[account] = overflow ? .max : max(retryAt[account] ?? 0, deadline)
     }
 
     func step(fill: Bool) async throws -> Step {
         let now = clock()
         let blocked = Set(retryAt.filter { $0.value > now }.keys).union(noCloud.filter { $0.value > now }.keys)
-        let stopped = pace().pause(afterWorking: 0) == nil
+        let stopped = pause(0) == nil
         let arrivals = try await arrivalCandidates(now: now, blocked: blocked, limit: Self.batch * 2)
         var candidates: [MailMessageID] = []
         if fill && !stopped { candidates = try await fillCandidates(limit: Self.batch * 2, blocked: blocked) }
@@ -200,6 +208,8 @@ actor MailCloudPull {
         let account = plan.ids[0].account
         inFlight.formUnion(plan.ids)
         defer { inFlight.subtract(plan.ids) }
+        let span = PowerTrace.begin("mailBodyPull")
+        defer { PowerTrace.end(span) }
         var step = Step(tier: plan.tier)
         func urgentFallback(_ ids: [MailMessageID]) -> [Fallback] {
             guard plan.tier <= .arrivals else { return [] }
@@ -215,13 +225,15 @@ actor MailCloudPull {
             step.fallback = plan.tier >= .screen ? taken.map { Fallback(id: $0, urgent: false) } : urgentFallback(taken)
             return step
         } catch GmailError.limited(_, let hint) {
-            retryAt[account] = now + Int64(((hint.flatMap { $0.isFinite ? $0 : nil } ?? 30) * 1000).rounded())
-            if plan.tier == .arrivals { deferArrivals(plan.ids, now: now) }
+            let delay = Int64(exactly: ((hint ?? 30) * 1000).rounded(.up)) ?? 30_000
+            postpone(account, delay: delay)
+            if plan.tier == .arrivals { deferArrivals(plan.ids, now: clock()) }
             return step
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            retryAt[account] = now + Self.transientRetryMS
+            try Task.checkCancellation()
+            postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
             return step
@@ -230,6 +242,7 @@ actor MailCloudPull {
         var texts: [String: [MailCloudText.Part]] = [:]
         for answer in answers {
             let id = MailMessageID(account: account, message: answer.id)
+            guard plan.ids.contains(id) else { continue }
             switch answer {
             case .message(let message, let text):
                 messages.append(message)
@@ -238,6 +251,10 @@ actor MailCloudPull {
             case .gone: gone.append(id); done.insert(id)
             case .later: break
             }
+        }
+        guard !messages.isEmpty || !done.isEmpty else {
+            postpone(account)
+            return step
         }
         let started = ContinuousClock.now
         let whole = try await stores.index.read { db in
@@ -254,14 +271,11 @@ actor MailCloudPull {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            retryAt[account] = now + Self.transientRetryMS
+            try Task.checkCancellation()
+            postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
             return step
-        }
-        if plan.tier >= .screen {
-            let work = started.duration(to: .now).components
-            if let pause = pace().pause(afterWorking: Double(work.seconds) + Double(work.attoseconds) / 1e18), pause > 0 { try await sleep(pause) }
         }
         let held = Set(result.stored).union(whole)
         let answered = messages.compactMap(\.id).filter { held.contains($0) }
@@ -276,6 +290,11 @@ actor MailCloudPull {
                         """, arguments: [texts[id] == nil ? 0 : 2, id, account])
                 }
             }
+        }
+        if plan.tier >= .screen {
+            let work = started.duration(to: .now).components
+            let seconds = max(0, Double(work.seconds) + Double(work.attoseconds) / 1e18)
+            if let wait = pause(seconds), wait > 0 { try await sleep(wait) }
         }
         let stored = result.stored.map { MailMessageID(account: account, message: $0) }
         let headed = Set(result.headersOnly.map { MailMessageID(account: account, message: $0) })
@@ -297,11 +316,11 @@ actor MailCloudPull {
             deferArrivals(owed + gone, now: now)
             step.fallback = owed.map { Fallback(id: $0, urgent: true) }
         case .fill:
-            let cleared = missing.map(\.message)
+            let cleared = (missing + gone).map(\.message)
             if !cleared.isEmpty {
                 try await stores.index.write { db in
                     for id in cleared {
-                        try db.execute(sql: "UPDATE message SET cloud_content=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
+                        try db.execute(sql: "UPDATE message SET cloud_content=0, cloud_text=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
                                        arguments: [id, account])
                     }
                 }

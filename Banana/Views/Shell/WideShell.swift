@@ -78,6 +78,9 @@ struct ShellSidebar: View {
     @ObservedObject private var badges = ActionBadges.shared
     @SceneStorage("shell.sidebar.planExpanded") private var planExpanded = true
     private let scope = ShellCalendarScope.shared
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    #endif
 
     #if os(macOS)
     static let width = CGFloat(ShellLayout.macRailColumn)
@@ -88,6 +91,9 @@ struct ShellSidebar: View {
     #endif
 
     var body: some View {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let _ = featureAccess.whatsAppAvailable
+        #endif
         ScrollView {
             VStack(spacing: 2) {
                 ForEach(pages) { page in
@@ -245,44 +251,142 @@ private struct ShellSidebarMailPlaces: View {
     let active: Bool
     let open: () -> Void
     let dismiss: () -> Void
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var featureAccess = FeatureAccessStore.shared
+    @ObservedObject private var controller = MessagesInboxController.shared
+    #endif
+    #if !os(macOS)
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    #endif
+    #endif
 
     var body: some View {
         VStack(spacing: 2) {
-            if !accounts.isEmpty {
-                Picker("Account", selection: Binding(
-                    get: { accounts.contains { $0.id == navigation.scope.account } ? navigation.scope.account : nil },
-                    set: { account in
-                        show(navigation.scope.mailbox ?? .inbox, account: account)
-                    }
-                )) {
-                    Text("All accounts").tag(nil as String?)
-                    ForEach(accounts) { account in
-                        Text(account.shortName.isEmpty ? account.id : account.shortName).tag(Optional(account.id))
-                    }
-                }
-                .pickerStyle(.menu)
-                .accessibilityIdentifier("shell.mail.account")
+            #if !os(macOS)
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if featureAccess.whatsAppAvailable {
+                mobileSourceMenu
+            } else {
+                mobileAccountPicker
             }
-            ForEach(MailPlacesModel.all.filter { [.inbox, .starred, .sent, .drafts].contains($0.mailbox) }) { place in
-                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && navigation.scope.mailbox == place.mailbox, contextual: true) {
+            #else
+            mobileAccountPicker
+            #endif
+            #endif
+            ForEach(MailPlacesModel.all.filter { availableMailboxes.contains($0.mailbox) }) { place in
+                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && isSelected(place.mailbox), contextual: true) {
                     show(place.mailbox, account: navigation.scope.account)
                     dismiss()
                 }
                 .accessibilityIdentifier("shell.mail.\(place.mailbox.rawValue)")
             }
         }
+        #if !os(macOS)
         .onAppear {
             observation = session.source.observeAccounts { new in
                 let usable = new.filter { $0.state != .notConnected }
                 if accounts != usable { accounts = usable }
             }
         }
-        .onDisappear { observation = nil }
+        .onDisappear {
+            observation?.cancel()
+            observation = nil
+        }
+        #endif
+    }
+
+    #if !os(macOS)
+    @ViewBuilder private var mobileAccountPicker: some View {
+        if !accounts.isEmpty {
+            Picker("Account", selection: Binding(
+                get: { accounts.contains { $0.id == navigation.scope.account } ? navigation.scope.account : nil },
+                set: { account in
+                    show(navigation.scope.mailbox ?? .inbox, account: account)
+                }
+            )) {
+                Text("All accounts").tag(nil as String?)
+                ForEach(accounts) { account in
+                    Text(account.shortName.isEmpty ? account.id : account.shortName).tag(Optional(account.id))
+                }
+            }
+            .pickerStyle(.menu)
+            .accessibilityIdentifier("shell.mail.account")
+        }
+    }
+
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private var mobileSourceTitle: String {
+        controller.accountScope.title(email: controller.emailAccount.map(displayName(for:)))
+    }
+
+    private func displayName(for id: String) -> String {
+        guard let name = accounts.first(where: { $0.id == id })?.shortName, !name.isEmpty else { return id }
+        return name
+    }
+
+    private var mobileSourceMenu: some View {
+        Menu {
+            MessagesAccountMenuItems(session: session, scope: navigation.scope, accounts: accounts, linked: mobileWhatsApp.isLinked) {
+                open()
+                dismiss()
+            }
+            if !mobileWhatsApp.directSessionLinked {
+                Button {
+                    mobileWhatsApp.setup = true
+                    dismiss()
+                } label: {
+                    Label("Link WhatsApp", systemImage: "qrcode")
+                }
+            }
+        } label: {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: controller.selection.symbol)
+                    .font(.subheadline)
+                    .foregroundStyle(DS.Palette.accent)
+                    .frame(width: 18)
+                Text(mobileSourceTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, DS.Space.s)
+            .frame(minHeight: 36)
+            .contentShape(Rectangle())
+        }
+        .tint(.primary)
+        .accessibilityLabel("Account")
+        .accessibilityIdentifier("shell.mail.account")
+    }
+
+    #endif
+    #endif
+
+    private func isSelected(_ mailbox: MailMailbox) -> Bool {
+        navigation.scope.mailbox == mailbox
+    }
+
+    private var availableMailboxes: [MailMailbox] {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if featureAccess.whatsAppAvailable { return controller.selection.mailboxes }
+        #endif
+        return [.inbox, .starred, .snoozed, .sent, .drafts]
     }
 
     private func show(_ mailbox: MailMailbox, account: String?) {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if featureAccess.whatsAppAvailable,
+           !controller.selection.mailboxes.contains(mailbox) {
+            controller.accountScope = .email
+        }
+        #endif
         session.switchTo(MailScope(place: .mailbox(mailbox), account: account))
         open()
     }
@@ -290,7 +394,11 @@ private struct ShellSidebarMailPlaces: View {
 #endif
 
 struct ShellRailToggle: View {
+    #if os(macOS)
+    @Binding var shown: Bool
+    #else
     @AppStorage(ShellRailVisibility.key) private var shown = true
+    #endif
 
     var body: some View {
         Button { withAnimation(.snappy) { shown.toggle() } } label: {
@@ -331,41 +439,159 @@ struct ShellToolbarField: View {
 #endif
 
 struct ShellWideField: View {
-    static var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
-
     @ObservedObject var search: ShellSearch
-    @FocusState private var focused: Bool
+    var toggleChat: (() -> Void)? = nil
+    var chatOpen = false
 
     var body: some View {
-        HStack(spacing: DS.Space.s) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField(Self.prompt, text: $search.text, onEditingChanged: { editing in
-                if search.focused != editing { search.focused = editing }
-            })
-                .textFieldStyle(.plain)
-                .focused($focused)
-                #if os(macOS)
-                .onExitCommand { search.clear() }
-                #endif
-                .accessibilityIdentifier("shell.field")
+        #if os(iOS)
+        ShellField(search: search, showsChip: false, toolbar: true)
+        #else
+        ShellField(search: search, toggleChat: toggleChat, chatOpen: chatOpen)
+        #endif
+    }
+}
+
+struct ShellField: View {
+    @ObservedObject var search: ShellSearch
+    var showsChip = false
+    var toolbar = false
+    var toggleChat: (() -> Void)? = nil
+    var chatOpen = false
+    @FocusState private var focused: Bool
+    @Environment(\.showsWorkspaceChat) private var workspaceChat
+
+    #if os(iOS)
+    private var height: CGFloat { toolbar ? 44 : 52 }
+    private let target: CGFloat = 44
+    private var logoPlacement: BananaControlPlacement { toolbar ? .topTrailing : .bottomTrailing }
+    private let logoSize: CGFloat = 30
+    #else
+    private let height: CGFloat = 36
+    private let target: CGFloat = 30
+    private let logoPlacement: BananaControlPlacement = .topTrailing
+    private let logoSize: CGFloat = 22
+    #endif
+
+    private var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
+    private var hasQuery: Bool { search.mode == .results }
+    private var isChatOpen: Bool { chatOpen || workspaceChat }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            #if os(iOS) && BANANA_MODULE_PODCASTS
+            if showsChip {
+                ShellPlayerChip().padding(.leading, 5)
+            }
+            #endif
+            HStack(spacing: 6) {
+                if !showsChip {
+                    Image(systemName: "magnifyingglass")
+                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                        .foregroundStyle(Color.primary.opacity(0.6))
+                        .accessibilityHidden(true)
+                }
+                TextField(prompt, text: $search.text, prompt: Text(""))
+                    .textFieldStyle(.plain)
+                    .focused($focused)
+                    .submitLabel(.search)
+                    .autocorrectionDisabled()
+                    .accessibilityIdentifier("shell.field")
+                    .overlay(alignment: .leading) {
+                        if search.text.isEmpty {
+                            ViewThatFits(in: .horizontal) {
+                                Text(prompt).font(.footnote).fixedSize()
+                                Text("Search").font(.subheadline).fixedSize()
+                                if showsChip {
+                                    Image(systemName: "magnifyingglass").font(.body).fixedSize()
+                                }
+                                Color.clear.frame(width: 0, height: 1)
+                            }
+                            .foregroundStyle(.secondary)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
+                        }
+                    }
+                    .onSubmit { search.submitSearch() }
+                    #if os(macOS)
+                    .onExitCommand { search.clear() }
+                    #endif
+            }
+            .padding(.leading, showsChip ? 5 : 12)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { focused = true }
             if search.mode != .idle {
                 Button { search.clear() } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.primary.opacity(0.6))
+                        .frame(width: target, height: target)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(search.text.isEmpty ? "Close search" : "Clear")
                 .accessibilityIdentifier("shell.field.clear")
             }
+            if ShellAssistant.isAvailable {
+                if search.mode != .idle {
+                    ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)
+                }
+                assistantButton
+            }
         }
-        .padding(.horizontal, DS.Space.m)
-        .frame(height: 36)
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .padding(.trailing, 4)
+        .frame(minHeight: height)
+        #if os(macOS)
+        .background(Color.primary.opacity(0.05), in: Capsule())
+        #endif
+        .glassEffect(.regular, in: .capsule)
         .onAppear { if search.focused { focused = true } }
-        .onChange(of: search.text) { _, _ in search.textChanged() }
-        .onChange(of: focused) { _, now in if search.focused != now { search.focused = now } }
+        .onChange(of: focused) { _, now in
+            if search.focused != now { search.focused = now }
+            #if os(iOS)
+            if now { ShellChrome.shared.switcherOpen = false }
+            #endif
+        }
         .onReceive(search.focusRequests) { focused = $0 }
+    }
+
+    private var assistantButton: some View {
+        let label = hasQuery ? "Ask Banana" : isChatOpen ? "Hide chat" : "Ask Banana"
+        return Button {
+            if hasQuery {
+                search.ask(submit: true)
+            } else {
+                if search.mode != .idle { search.clear() }
+                #if os(iOS)
+                ShellChrome.shared.switcherOpen = false
+                if isChatOpen { PageChrome.shared.showAssistant = false }
+                else { ShellAssistant.open() }
+                #else
+                if let toggleChat { toggleChat() } else { ShellAssistant.open() }
+                #endif
+            }
+        } label: {
+            Group {
+                if hasQuery {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: target * 0.42, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: target - 6, height: target - 6)
+                        .background(DS.Palette.accent, in: Circle())
+                } else {
+                    BananaAIIcon(placement: focused ? .trailing : logoPlacement, size: logoSize)
+                        .frame(width: target - 4, height: target - 4)
+                        .background(DS.Palette.accent.opacity(isChatOpen ? 0.15 : 0), in: Circle())
+                }
+            }
+            .frame(width: target, height: target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(hasQuery ? "shell.ask" : "shell.ai")
+        .help(label)
+        .keyboardShortcut(hasQuery ? KeyboardShortcut(.return, modifiers: .command) : nil)
     }
 }
 
@@ -384,7 +610,6 @@ private struct ShellDetailToolbar: ViewModifier {
             if wideShell {
                 ToolbarItem(placement: .topBarTrailing) { ShellToolbarField() }
                     .sharedBackgroundVisibility(.hidden)
-                ToolbarItem(placement: .topBarTrailing) { ShellAIButton() }
             }
         }
         #else
@@ -393,27 +618,11 @@ private struct ShellDetailToolbar: ViewModifier {
     }
 }
 
-struct ShellAIButton: View {
-    @ObservedObject private var field = ShellSearch.shared.fieldMode
-    @ObservedObject private var chrome = PageChrome.shared
-
-    var body: some View {
-        if ShellAssistant.isAvailable {
-            Button {
-                if chrome.showAssistant { chrome.showAssistant = false }
-                else { ShellAssistant.open() }
-            } label: {
-                BananaAIIcon(placement: field.mode == .idle ? .topTrailing : .trailing, size: 26)
-            }
-            .help(chrome.showAssistant ? "Hide Chat" : "Show Chat")
-            .accessibilityLabel(chrome.showAssistant ? "Hide chat" : "Show chat")
-            .accessibilityIdentifier("shell.ai")
-        }
-    }
-}
-
 struct ShellWideResults: View {
     let section: AppSection
+    #if os(macOS)
+    let railShown: Bool
+    #endif
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
@@ -422,11 +631,17 @@ struct ShellWideResults: View {
                 Color.black.opacity(0.0001)
                     .onTapGesture { ShellSearch.shared.clear() }
                     .accessibilityHidden(true)
-                ShellSearchResults(search: ShellSearch.shared, section: section)
-                    .frame(maxWidth: 560, maxHeight: 520)
+                ShellSearchResults(search: ShellSearch.shared, section: section, fitsContent: true)
+                    .frame(maxWidth: 510)
                     .background(DS.Palette.page, in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
                     .shadow(color: .black.opacity(0.18), radius: 18, y: 8)
+                    #if os(iOS)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.trailing, 70)
+                    #else
+                    .padding(.trailing, railShown ? ShellLayout.macRailColumn : 0)
+                    #endif
                     .padding(.top, DS.Space.s)
                     .padding(.horizontal, DS.Space.l)
             }

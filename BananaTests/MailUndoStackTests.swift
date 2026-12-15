@@ -5,7 +5,7 @@ final class MailUndoStackTests: XCTestCase {
 
     private let now = TriageHarness.now
 
-    private func entry(_ sequence: UInt64, _ text: String = "Marked Done", count: Int? = 1,
+    private func entry(_ sequence: UInt64, _ text: String = "Archived", count: Int? = 1,
                        kind: MailUndoEntry.Kind? = nil) -> MailUndoEntry {
         MailUndoEntry(kind: kind ?? .change(.done, .done),
                       receipt: MailReceipt(sequence: sequence, count: count), description: text,
@@ -42,7 +42,7 @@ final class MailUndoStackTests: XCTestCase {
 
         let entry = h.stack.top!
         XCTAssertEqual(entry.kind, .change(.done, .done))
-        XCTAssertEqual(entry.description, "Marked Done")
+        XCTAssertEqual(entry.description, "Archived")
         XCTAssertEqual(entry.scope, h.important)
         XCTAssertEqual(entry.cursor, h.id("C"))
         XCTAssertEqual(entry.cursorKey, TriageHarness.row("C", rank: 2).key)
@@ -121,7 +121,7 @@ final class MailUndoStackTests: XCTestCase {
         h.press(.done)
         h.press(.toggleStar)
         h.undoTop()
-        XCTAssertEqual(h.toasts.last, MailToast(text: "Undone", action: .undoPrevious("Marked Done")))
+        XCTAssertEqual(h.toasts.last, MailToast(text: "Undone", action: .undoPrevious("Archived")))
         h.undoTop()
         XCTAssertEqual(h.toasts.last, MailToast(text: "Undone", action: nil), "nothing more to undo")
     }
@@ -193,7 +193,7 @@ final class MailUndoStackTests: XCTestCase {
 
     func testT29_thereIsNoRedoAnUndoneEntryIsGoneAndTheNextUndoIsTheOneBeforeIt() {
         var stack = MailUndoStack()
-        stack.push(entry(1, "Marked Done"), at: now)
+        stack.push(entry(1, "Archived"), at: now)
         stack.push(entry(2, "Starred"), at: now)
         guard case .reverse(let first) = stack.beginUndo(now: now) else { return XCTFail() }
         XCTAssertEqual(first.receipt.sequence, 2)
@@ -245,7 +245,7 @@ final class MailUndoStackTests: XCTestCase {
         stack.push(entry(1, count: nil), at: now)
         XCTAssertNil(stack.setCount(12, for: MailReceipt(sequence: 1, count: nil)))
         XCTAssertEqual(stack.top?.count, 12)
-        XCTAssertEqual(stack.top?.description, "12 marked Done")
+        XCTAssertEqual(stack.top?.description, "12 archived")
         XCTAssertEqual(stack.setCount(0, for: MailReceipt(sequence: 1, count: nil))?.receipt.sequence, 1)
         XCTAssertTrue(stack.isEmpty)
     }

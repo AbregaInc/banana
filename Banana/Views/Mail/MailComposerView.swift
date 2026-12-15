@@ -30,14 +30,14 @@ struct MailComposerView: View {
             MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
             MailDivider(axis: .horizontal)
             MailComposerBodyArea(session: session, model: model, focused: $focused,
-                                 linking: $linking, toolsBelow: !footerHasRoom).disabled(model.isForeign)
+                                 linking: $linking, toolsBelow: !footerHasRoom || pinnedFooter).disabled(model.isForeign)
             MailSignatureBlock(model: model).disabled(model.isForeign)
             if let quote = model.quote {
                 MailQuotedBlock(part: quote)
             }
             MailDivider(axis: .horizontal)
             if model.allowsScheduling { MailSendLaterPanel(model: model) }
-            MailComposerFooter(session: session, model: model, showsTools: footerHasRoom)
+            if !pinnedFooter { MailComposerFooter(session: session, model: model, showsTools: footerHasRoom) }
             #if os(macOS)
             MailKeyHints()
             #endif
@@ -56,11 +56,20 @@ struct MailComposerView: View {
             if let request { focused = request.field }
         }
         .task(id: model.focusRequest) { await chaseCaret() }
-        .onChange(of: focused) { _, field in
+        .onChange(of: focused) { previous, field in
+            model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.composer)
+    }
+
+    private var pinnedFooter: Bool {
+        #if os(iOS)
+        frame == .sheet
+        #else
+        false
+        #endif
     }
 
     private func escape() {
@@ -187,7 +196,35 @@ struct MailQuotedBlock: View {
     }
 }
 
-private struct MailComposerFooter: View {
+struct MailArchiveOnSendToggle: View {
+    @ObservedObject var navigation: MailNavigation
+
+    private var isOn: Binding<Bool> {
+        Binding(
+            get: { navigation.archiveOnSend },
+            set: { navigation.setArchiveOnSend($0) }
+        )
+    }
+
+    var body: some View {
+        #if os(macOS)
+        Toggle("Archive", isOn: isOn)
+            .toggleStyle(.checkbox)
+            .accessibilityIdentifier(MailID.archiveOnSend)
+            .help("Archive the conversation when sending")
+        #else
+        Toggle("Archive", isOn: isOn)
+            .toggleStyle(.switch)
+            .tint(DS.Palette.accent)
+            .font(.subheadline.weight(.medium))
+            .fixedSize()
+            .accessibilityIdentifier(MailID.archiveOnSend)
+            .help("Archive the conversation when sending")
+        #endif
+    }
+}
+
+struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let showsTools: Bool
@@ -206,21 +243,37 @@ private struct MailComposerFooter: View {
             .help("Discard draft (\u{21E7}\u{2318},)")
             if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign) }
             Spacer(minLength: DS.Space.s)
+            #if os(iOS)
+            if model.allowsScheduling { MailSendLaterButton(model: model) }
             if model.canSendAndDone, model.schedule == nil {
-                Button("Send and Done") { session.sendComposer(thenDone: true) }
-                    .composerShortcut(.return, [.command, .shift])
-                    .disabled(!model.isReady)
-                    .accessibilityIdentifier(MailID.sendAndDone)
-                    .help("Send, and mark the conversation Done (\u{21E7}\u{2318}Return)")
+                MailArchiveOnSendToggle(navigation: session.navigation)
+            }
+            sendButton.buttonStyle(.borderedProminent)
+            #else
+            if model.canSendAndDone, model.schedule == nil {
+                MailArchiveOnSendToggle(navigation: session.navigation)
             }
             if model.allowsScheduling { MailSendLaterButton(model: model) }
-            Button(model.schedule == nil ? "Send" : MailScheduleCopy.schedule) { session.sendComposer() }
-                .buttonStyle(.borderedProminent)
-                .composerShortcut(.return, .command)
-                .disabled(!model.isReady)
-                .accessibilityIdentifier(MailID.send)
-                .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
+            sendButton.buttonStyle(.borderedProminent)
+            #endif
         }
+        .background {
+            if model.canSendAndDone, model.schedule == nil {
+                Button("") { session.sendComposer(thenDone: true) }
+                    .composerShortcut(.return, [.command, .shift])
+                    .disabled(!model.isReady)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    private var sendButton: some View {
+        Button(model.schedule == nil ? "Send" : MailScheduleCopy.schedule) { session.sendComposer() }
+            .composerShortcut(.return, .command)
+            .disabled(!model.isReady)
+            .accessibilityIdentifier(MailID.send)
     }
 }
 
@@ -237,7 +290,7 @@ extension View {
 #if os(macOS)
 private struct MailKeyHints: View {
     var body: some View {
-        Text("\u{2318}Return Send  \u{00B7}  \u{21E7}\u{2318}Return Send and Done  \u{00B7}  \u{21E7}\u{2318}L Send later  \u{00B7}  \u{21E7}\u{2318}C Cc  \u{21E7}\u{2318}B Bcc  \u{00B7}  Esc Keep draft")
+        Text("\u{2318}Return Send  \u{00B7}  \u{21E7}\u{2318}Return Send and Archive  \u{00B7}  \u{21E7}\u{2318}L Send later  \u{00B7}  \u{21E7}\u{2318}C Cc  \u{21E7}\u{2318}B Bcc  \u{00B7}  Esc Keep draft")
             .font(.caption)
             .foregroundStyle(.secondary)
     }

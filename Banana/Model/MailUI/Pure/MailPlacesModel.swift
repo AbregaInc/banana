@@ -28,7 +28,7 @@ final class MailPlacesModel: ObservableObject {
         Place(mailbox: .drafts, title: "Drafts", symbol: "square.and.pencil"),
         Place(mailbox: .snoozed, title: "Snoozed", symbol: "alarm"),
         Place(mailbox: .outbox, title: "Scheduled", symbol: "clock"),
-        Place(mailbox: .done, title: "Done", symbol: "checkmark.circle"),
+        Place(mailbox: .done, title: "Archive", symbol: "archivebox"),
         Place(mailbox: .sent, title: "Sent", symbol: "paperplane"),
         Place(mailbox: .all, title: "All mail", symbol: "tray.full"),
         Place(mailbox: .spam, title: "Spam", symbol: "exclamationmark.shield"),

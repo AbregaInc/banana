@@ -49,7 +49,7 @@ key j
 expect mail.cursor is intro
 key e
 expect toast contains Intro: Noor and Dewey
-expect toast contains Done
+expect toast contains Archived
 expect mail.counts.inbox is 39
 expect mail.cursor is hiring
 shot done-on-last-row
@@ -70,8 +70,8 @@ expect toast is Undone
 # Done, then the Done place, then Shift-E brings one back
 key e
 expect mail.counts.done is 1
-click label:Done,
-expect mail.place is Done
+click label:Archive,
+expect mail.place is Archive
 expect mail.cursor is intro
 shot done-place
 key shift+e
@@ -108,7 +108,7 @@ click label:Drafts,
 expect mail.place is Drafts
 click label:Scheduled,
 expect mail.place is Scheduled
-click label:Done,
-expect mail.place is Done
+click label:Archive,
+expect mail.place is Archive
 click label:Inbox,
 expect mail.place is Inbox

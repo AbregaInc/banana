@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 420" role="img" aria-labelledby="drafts-errors-title drafts-errors-desc">
+<title id="drafts-errors-title">Drafts written across four rounds on 70 guided emails</title>
+<desc id="drafts-errors-desc">Line chart of interactive drafts out of 70 across four stages: in the first 100-mail test Base drafted 63% (44) vs LoRA 80% (56); after fixing checks Base jumped to 77% (54) vs LoRA 83% (58); after note-conditioned LoRA training Base drafted 79% (55) vs LoRA 89% (62); after general prompt fixes Base reached 90% (63). Underneath, reply rejections fell from 81 to 16 for LoRA and 35 to 4 for Base, and hard errors out of 100 fell from 12 to 0 for LoRA and 1 to 0 for Base.</desc>
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.h{font-size:18px;font-weight:700}.sub{font-size:12px;fill:#625a78}.ax{font-size:12px;fill:#625a78}.lbl{font-size:13px;font-weight:700}.row{font-size:12px;font-weight:700}.num{font-size:12.5px}</style>
+<rect width="720" height="420" rx="8" fill="#fbf6ea"/>
+<text class="h" x="24" y="32">Drafts written across four rounds (70 guided emails)</text>
+<text class="sub" x="24" y="53">Fixing checks and prompts lifted the base model past LoRA with 4x fewer rejections</text>
+<line x1="24" y1="67" x2="696" y2="67" stroke="#e6dccb" stroke-width="1.5"/>
+
+<circle cx="30" cy="91" r="5" fill="#2a78d6"/>
+<text class="lbl" x="42" y="95">Base + voice profile</text>
+<circle cx="250" cy="91" r="5" fill="#d95926"/>
+<text class="lbl" x="262" y="95">On-device LoRA</text>
+
+<line x1="170" y1="118" x2="680" y2="118" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="122" text-anchor="end">100%</text>
+<line x1="170" y1="146" x2="680" y2="146" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="150" text-anchor="end">90%</text>
+<line x1="170" y1="174" x2="680" y2="174" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="178" text-anchor="end">80%</text>
+<line x1="170" y1="202" x2="680" y2="202" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="206" text-anchor="end">70%</text>
+<line x1="170" y1="230" x2="680" y2="230" stroke="#e6dccb" stroke-width="1"/>
+<text class="ax" x="158" y="234" text-anchor="end">60%</text>
+<line x1="170" y1="258" x2="680" y2="258" stroke="#221d38" stroke-width="1.2"/>
+<text class="ax" x="158" y="262" text-anchor="end">50%</text>
+
+<line x1="210" y1="118" x2="210" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="350" y1="118" x2="350" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="490" y1="118" x2="490" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+<line x1="630" y1="118" x2="630" y2="258" stroke="#e6dccb" stroke-width="1" stroke-dasharray="3 4"/>
+
+<path d="M210 221.9 L350 182.1 L490 177.9 L630 146.0" fill="none" stroke="#2a78d6" stroke-width="3" stroke-linejoin="round"/>
+<path d="M210 174.0 L350 165.9 L490 149.9" fill="none" stroke="#d95926" stroke-width="3" stroke-linejoin="round"/>
+
+<circle cx="210" cy="221.9" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="350" cy="182.1" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="490" cy="177.9" r="5.5" fill="#2a78d6" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="630" cy="146.0" r="7" fill="#2a78d6" stroke="#221d38" stroke-width="1.5"/>
+
+<circle cx="210" cy="174.0" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="350" cy="165.9" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+<circle cx="490" cy="149.9" r="5.5" fill="#d95926" stroke="#fbf6ea" stroke-width="1.5"/>
+
+<text class="lbl" x="210" y="159" text-anchor="middle" fill="#d95926">80%</text>
+<text class="lbl" x="350" y="151" text-anchor="middle" fill="#d95926">83%</text>
+<text class="lbl" x="490" y="135" text-anchor="middle" fill="#d95926">89%</text>
+
+<text class="lbl" x="210" y="242" text-anchor="middle" fill="#2a78d6">63%</text>
+<text class="lbl" x="350" y="203" text-anchor="middle" fill="#2a78d6">77%</text>
+<text class="lbl" x="490" y="199" text-anchor="middle" fill="#2a78d6">79%</text>
+<text class="lbl" x="630" y="131" text-anchor="middle" fill="#2a78d6">90%</text>
+<text class="sub" x="630" y="168" text-anchor="middle">Base only</text>
+
+<text class="row" x="210" y="279" text-anchor="middle">1. First</text>
+<text class="sub" x="210" y="295" text-anchor="middle">100-mail test</text>
+<text class="row" x="350" y="279" text-anchor="middle">2. Fixed</text>
+<text class="sub" x="350" y="295" text-anchor="middle">checks</text>
+<text class="row" x="490" y="279" text-anchor="middle">3. Trained</text>
+<text class="sub" x="490" y="295" text-anchor="middle">on notes</text>
+<text class="row" x="630" y="279" text-anchor="middle">4. Prompt</text>
+<text class="sub" x="630" y="295" text-anchor="middle">fixes</text>
+
+<rect x="20" y="314" width="680" height="90" rx="6" fill="#fffaf1" stroke="#e6dccb" stroke-width="1.5"/>
+
+<text class="row" x="32" y="339">Reply rejections</text>
+<text class="sub" x="32" y="354">LoRA / Base</text>
+<text class="num" x="210" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">81</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">35</tspan></text>
+<text class="num" x="350" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">39</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">10</tspan></text>
+<text class="num" x="490" y="346" text-anchor="middle"><tspan fill="#d95926" font-weight="700">16</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">11</tspan></text>
+<text class="num" x="630" y="346" text-anchor="middle"><tspan fill="#625a78">-- / </tspan><tspan fill="#2a78d6" font-weight="700">4</tspan></text>
+
+<line x1="32" y1="364" x2="688" y2="364" stroke="#e6dccb" stroke-width="1"/>
+
+<text class="row" x="32" y="384">Hard errors (of 100)</text>
+<text class="num" x="210" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">12</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">1</tspan></text>
+<text class="num" x="350" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">1</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+<text class="num" x="490" y="388" text-anchor="middle"><tspan fill="#d95926" font-weight="700">0</tspan><tspan fill="#625a78"> / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+<text class="num" x="630" y="388" text-anchor="middle"><tspan fill="#625a78">-- / </tspan><tspan fill="#2a78d6" font-weight="700">0</tspan></text>
+</svg>

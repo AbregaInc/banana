@@ -11,16 +11,14 @@ final class ModuleStore: ObservableObject {
 
     @Published private(set) var choice: ModuleChoice
     @Published private var emailEligible = false
+    @Published private(set) var whatsAppEligible = false
     private var featureObservation: AnyCancellable?
+    private var whatsAppObservation: AnyCancellable?
 
-    var effectiveChoice: ModuleChoice {
-        guard !emailVisible else { return choice }
-        switch choice {
-        case .everything: return .only(Set(AppModule.allCases.filter { $0 != .email }.map(\.rawValue)))
-        case .only(let names): return .only(names.subtracting(["email"]))
-        }
-    }
-    var selectable: [AppModule] { AppModule.selectable.filter { $0 != .email || emailVisible } }
+    var emailAlwaysOn: Bool { AppModule.email.isAvailable && emailVisible }
+
+    var effectiveChoice: ModuleChoice { choice.resolved(emailVisible: emailVisible) }
+    var selectable: [AppModule] { AppModule.selectable }
 
     private var emailVisible: Bool { emailEligible || Self.fixtureEmail }
     private static let fixtureEmail: Bool = {
@@ -50,6 +48,10 @@ final class ModuleStore: ObservableObject {
         featureObservation = FeatureAccessStore.shared.$emailOffered.removeDuplicates().sink { [weak self] allowed in
             guard self?.emailEligible != allowed else { return }
             self?.emailEligible = allowed
+        }
+        whatsAppObservation = FeatureAccessStore.shared.$whatsAppAvailable.removeDuplicates().sink { [weak self] allowed in
+            guard self?.whatsAppEligible != allowed else { return }
+            self?.whatsAppEligible = allowed
         }
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -105,7 +107,7 @@ final class ModuleStore: ObservableObject {
     }
 
     func set(_ module: AppModule, on: Bool) {
-        guard !on || selectable.contains(module) else { return }
+        guard !module.isAlwaysOn, (!on || selectable.contains(module)) else { return }
         set(choice.setting(module, on: on))
     }
 

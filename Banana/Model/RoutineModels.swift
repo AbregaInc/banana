@@ -241,3 +241,22 @@ struct DayMoment: Identifiable {
 private extension Array {
     subscript(safe index: Int) -> Element? { indices.contains(index) ? self[index] : nil }
 }
+
+extension Routine {
+    var defaultKind: String { cueType == .custom ? "custom:" + name : cueType.rawValue }
+
+    func isUntouchedDefault(among templates: [Routine]) -> Bool {
+        templates.contains { template in
+            var copy = self
+            copy.id = template.id
+            return copy == template
+        }
+    }
+
+    static func redundantDefaults(in routines: [Routine], templates: [Routine], order: [UUID: Int64]) -> Set<UUID> {
+        RedundantDefaults.ids(among: routines.map { routine in
+            RedundantDefaults.Candidate(id: routine.id, kind: routine.defaultKind,
+                                        untouched: routine.isUntouchedDefault(among: templates), order: order[routine.id])
+        })
+    }
+}
