@@ -122,7 +122,7 @@ private actor MobileWhatsAppTransport {
         hubArchiveJournal.pause = ""
         if hubArchivePace != pace {
             hubArchivePace = pace
-            PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(pace.pause(more: true)) s between passes")
+            PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(WhatsAppPeerArchive.rows(pace.rows)) rows a request, \(pace.pause(more: true)) s between passes")
         }
         if pass.delivered > 0 || pass.removed > 0 || pass.restarted || pass.switched {
             PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(WhatsAppSyncJournal.pace(delivered: pass.delivered, duration: duration)), \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")

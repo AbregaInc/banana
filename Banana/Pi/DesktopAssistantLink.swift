@@ -1719,6 +1719,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 if pass.recentFinished { break }
                 continue
             }
+            pass.rows = pace.rows
             guard pass.requests < pace.requests, let request = pass.next else { break }
             let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
             let reply = try await firstAnswer(for: .whatsApp) { host, target in
@@ -1733,7 +1734,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 let slice = try JSONDecoder().decode(WhatsAppPeerArchive.Slice.self, from: Data(body.utf8))
                 var advanced = before
                 let change = try advanced.adopt(slice, answering: request)
-                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local)
+                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local,
+                                    limit: WhatsAppPeerArchive.rows(request.rows))
                 try advanced.progress.save(file)
                 return advanced
             }.value
