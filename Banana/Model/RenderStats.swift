@@ -7,7 +7,7 @@ enum RenderStats {
     private static let lock = NSLock()
     #if DEBUG
     nonisolated(unsafe) static var observer: ((String) -> Void)?
-    #endif
+
     @MainActor private static var gridFrame = CGRect.null
 
     @MainActor static func noteGridFrame(_ frame: CGRect, offset: CGFloat) {
@@ -15,10 +15,9 @@ enum RenderStats {
         guard frame.width > 1, frame.height > 1, frame != gridFrame else { return }
         gridFrame = frame
         note("Grid.resize")
-        #if DEBUG
         observer?("Grid.frame x=\(Int(frame.minX)) y=\(Int(frame.minY)) w=\(Int(frame.width)) h=\(Int(frame.height)) offset=\(Int(offset))")
-        #endif
     }
+    #endif
 
     static func note(_ view: String) {
         #if DEBUG

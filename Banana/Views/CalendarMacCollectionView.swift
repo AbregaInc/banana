@@ -94,7 +94,9 @@ final class CalendarMacScrollView: NSScrollView {
     override func layout() {
         super.layout()
         applyInitialOffset()
+        #if DEBUG
         if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentView.bounds.minY) }
+        #endif
     }
 
     func applyInitialOffset() {

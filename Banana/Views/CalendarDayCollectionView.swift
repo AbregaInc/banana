@@ -652,7 +652,9 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             prepareOpeningPosition(self)
         }
         preserveRulerWhenResized()
+        #if DEBUG
         if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentOffset.y) }
+        #endif
         if deferredCells.count > 0 {
             for cell in deferredCells.allObjects {
                 guard let path = indexPath(for: cell), items.indices.contains(path.item),
