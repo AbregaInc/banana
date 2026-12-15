@@ -24,7 +24,7 @@ class DateComparisonBinaryTests(unittest.TestCase):
             def compile(sources):
                 subprocess.run([str(ROOT / "tools/agents/xcode-lock.sh"), "xcrun", "swiftc", "-O",
                                 "-target", "arm64-apple-macos26.0", *map(str, sources), "-o", str(binary)],
-                               check=True, capture_output=True, text=True, timeout=120)
+                               check=True, capture_output=True, text=True, timeout=1800)
             def check():
                 return subprocess.run([str(ROOT / "tools/check-release.sh"), str(app)],
                                       capture_output=True, text=True, timeout=60)

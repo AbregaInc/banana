@@ -33,7 +33,7 @@ class ReleaseRoutingTests(unittest.TestCase):
         self.write('bin/git', '''case "$1" in
   rev-parse) echo ''' + REVISION + ''' ;;
   symbolic-ref|branch) echo main ;;
-  ls-tree) echo tree ;;
+  ls-files) echo tree ;;
   status|fetch|diff|tag) ;;
   *) exit 5 ;;
 esac''')
@@ -194,6 +194,34 @@ touch "$2/Test.pkg"''')
         for extra in (['MailTests'], ['--skip', 'unit'], ['--allow-dirty'], ['--testflight']):
             with self.subTest(extra=extra):
                 self.assertNotIn('already passed', self.reuse(*extra)[1])
+
+    def test_the_source_fingerprint_follows_the_source_and_ignores_what_a_release_commits(self):
+        repo = self.root / 'repo'
+        (repo / 'LandingPage/site/updates/mac-beta').mkdir(parents=True)
+        (repo / 'App.swift').write_text('one')
+        (repo / 'LandingPage/site/updates/mac-beta/appcast.xml').write_text('228')
+        (repo / 'LandingPage/site/index.html').write_text('home')
+        env = dict(os.environ, HOME=str(self.root), GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_SYSTEM=os.devnull)
+        def git(*args):
+            subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@plan.example', *args], cwd=repo, env=env,
+                           check=True, capture_output=True)
+        def fingerprint():
+            script = f'cd {repo} && die() {{ echo "$*" >&2; exit 1; }} && eval "$(sed -n \'/^source_fingerprint()/,/^}}/p\' {TOOLS}/release/lib.sh)" && source_fingerprint'
+            result = subprocess.run(['bash', '-c', script], env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertRegex(result.stdout.strip(), '^[0-9a-f]{40}$')
+            return result.stdout.strip()
+        def commit():
+            git('add', '-A'); git('commit', '-q', '-m', 'c')
+        git('init', '-q'); commit()
+        first = fingerprint()
+        (repo / 'LandingPage/site/updates/mac-beta/appcast.xml').write_text('229'); commit()
+        self.assertEqual(fingerprint(), first)
+        (repo / 'LandingPage/site/index.html').write_text('new home'); commit()
+        second = fingerprint()
+        self.assertNotEqual(second, first)
+        (repo / 'App.swift').write_text('two'); commit()
+        self.assertNotEqual(fingerprint(), second)
 
     def test_the_installer_is_sent_to_the_notary_once(self):
         package = (TOOLS / 'mac-distribution/package.py').read_text()
