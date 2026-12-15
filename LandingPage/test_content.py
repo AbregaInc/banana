@@ -181,6 +181,49 @@ class PublishingTests(unittest.TestCase):
             checked += 1
         self.assertGreaterEqual(checked, 4)
 
+    def test_narrated_video_renders_captions_without_muted_autoplay(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            posts = root / 'posts'
+            posts.mkdir()
+            (posts / 'film.md').write_text(
+                '+++\ntitle = "Film"\ndescription = "Narrated clip."\npublished = 2026-12-14\nupdated = 2026-12-14\n'
+                'author = "Banana team"\ncategory = "Engineering"\ndraft = false\n+++\n'
+                'Lead paragraph.\n\n'
+                '```video\n'
+                'src: /assets/blog/four-local-models-one-private-assistant/app/demo.mp4\n'
+                'poster: /assets/blog/four-local-models-one-private-assistant/app/demo-poster.jpg\n'
+                'captions: /assets/blog/four-local-models-one-private-assistant/app/demo.vtt\n'
+                'audio: true\n'
+                'width: 1920\n'
+                'height: 1080\n'
+                'caption: Walkthrough film.\n'
+                '```\n'
+            )
+            post = read_post(posts / 'film.md', date(2026, 12, 14))
+            self.assertIn('<track kind="captions" src="/assets/blog/four-local-models-one-private-assistant/app/demo.vtt" srclang="en" label="English" default>', post['body'])
+            self.assertNotIn('data-autoplay', post['body'])
+            self.assertNotIn(' muted ', post['body'])
+
+    def test_interactive_app_renders_bundle_and_keeps_fallback_article(self):
+        with TemporaryDirectory() as temp:
+            root = Path(temp)
+            posts = root / 'posts'
+            posts.mkdir()
+            (posts / 'rich.md').write_text(
+                '+++\ntitle = "Rich"\ndescription = "Interactive post."\npublished = 2026-12-14\nupdated = 2026-12-14\n'
+                'author = "Banana team"\ncategory = "Engineering"\ndraft = false\n'
+                'interactive_app = "/assets/blog/four-local-models-one-private-assistant/app/bundle.json"\n+++\n'
+                'Fallback summary.\n'
+            )
+            out = root / 'site'
+            build(out, posts, date(2026, 12, 14))
+            html = (out / 'blog/rich/index.html').read_text()
+            self.assertIn('id="interactive-post-root"', html)
+            self.assertIn('<script type="module" src="/assets/blog/four-local-models-one-private-assistant/app/assets/', html)
+            self.assertIn('<noscript><link rel="stylesheet" href="/editorial.css', html)
+            self.assertIn('Fallback summary.', (out / 'blog/rich/index.md').read_text())
+
 
 class StoreSwitchTests(unittest.TestCase):
     """store.json's appStoreUrl is the one switch between the beta links and the App Store."""

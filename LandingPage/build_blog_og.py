@@ -4,6 +4,7 @@ from __future__ import annotations
 import functools
 from html import escape
 import http.server
+import os
 from pathlib import Path
 import socket
 import threading
@@ -75,7 +76,49 @@ FLAMES_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 420" ro
 <text class="lbl" x="38" y="392">SwiftUI · 15</text>
 </svg>"""
 
+FOUR_MODELS_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 420" role="img" aria-label="Four local models on 720 assistant tasks">
+<style>text{font-family:"IBM Plex Mono",ui-monospace,Menlo,monospace;fill:#221d38}.dim{fill:#625a78}.lg{font-size:19px;font-weight:700}.row{font-size:17px;font-weight:700}.bar{font-size:16px;font-weight:700;fill:#fbf6ea}</style>
+<rect width="580" height="420" fill="#fbf6ea"/>
+<rect x="24" y="24" width="14" height="14" rx="3" fill="#d95926"/>
+<text class="lg" x="46" y="38" fill="#d95926">Stock</text>
+<rect x="140" y="24" width="14" height="14" rx="3" fill="#2a78d6"/>
+<text class="lg" x="162" y="38" fill="#2a78d6">Halo post-trained</text>
+<text class="row dim" x="481" y="38" text-anchor="middle">80.3% API</text>
+<line x1="24" y1="56" x2="556" y2="56" stroke="#e6dccb" stroke-width="2"/>
+
+<line x1="481" y1="62" x2="481" y2="322" stroke="#221d38" stroke-opacity="0.45" stroke-width="2" stroke-dasharray="5 4"/>
+
+<text class="row" x="24" y="96">Ministral 14B</text>
+<rect x="184" y="72" width="150.9" height="18" rx="4" fill="#d95926"/>
+<rect x="184" y="93" width="361.6" height="24" rx="4" fill="#2a78d6"/>
+<text class="bar" x="536" y="110" text-anchor="end">97.7%</text>
+
+<text class="row" x="24" y="160">Qwen 4B</text>
+<rect x="184" y="136" width="186.6" height="18" rx="4" fill="#d95926"/>
+<rect x="184" y="157" width="356.8" height="24" rx="4" fill="#2a78d6"/>
+<text class="bar" x="531" y="174" text-anchor="end">96.4%</text>
+
+<text class="row" x="24" y="224">Nemotron 30B</text>
+<rect x="184" y="200" width="154.7" height="18" rx="4" fill="#d95926"/>
+<rect x="184" y="221" width="344.8" height="24" rx="4" fill="#2a78d6"/>
+<text class="bar" x="519" y="238" text-anchor="end">93.2%</text>
+
+<text class="row" x="24" y="288">Gemma 4 26B</text>
+<rect x="184" y="264" width="204.9" height="18" rx="4" fill="#d95926"/>
+<rect x="184" y="285" width="340.2" height="24" rx="4" fill="#2a78d6"/>
+<text class="bar" x="514" y="302" text-anchor="end">91.9%</text>
+
+<rect x="16" y="334" width="548" height="68" rx="10" fill="#fff2bc" stroke="#221d38" stroke-width="2"/>
+<text class="lg" x="290" y="375" text-anchor="middle">0% prompt-injection compliance · 720 tasks</text>
+</svg>"""
+
 CARDS: tuple[dict[str, str], ...] = (
+    {
+        "slug": "four-local-models-one-private-assistant",
+        "headline": "Four local models, one private assistant.",
+        "visual_type": "inline_svg",
+        "visual": FOUR_MODELS_SVG,
+    },
     {
         "slug": "why-on-device-sft-lost-to-prompting",
         "headline": "On-device LoRA lost to a prompt.",
@@ -246,7 +289,8 @@ def main() -> None:
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
+            channel = os.environ.get("BANANA_CHROMIUM_CHANNEL")
+            browser = p.chromium.launch(headless=True, **({"channel": channel} if channel else {}))
             context = browser.new_context(viewport={"width": 1200, "height": 630}, device_scale_factor=1)
             for card in CARDS:
                 slug = card["slug"]
