@@ -87,8 +87,10 @@ release_from_main() {
 PREFLIGHT_RECORDS=${BANANA_PREFLIGHT_RECORDS:-$HOME/.cache/banana/preflight}
 
 source_fingerprint() {
-  git ls-tree -r HEAD -- . ':(exclude)LandingPage/site/updates' ':(exclude)LandingPage/site/_redirects' \
-    ':(exclude)LandingPage/site/_headers' | shasum -a 256 | cut -c1-40
+  local files
+  files=$(git ls-files -s -- . ':(exclude)LandingPage/site/updates' ':(exclude)LandingPage/site/_redirects' \
+    ':(exclude)LandingPage/site/_headers') && [ -n "$files" ] || die "cannot list the source for its fingerprint"
+  printf '%s\n' "$files" | shasum -a 256 | cut -c1-40
 }
 
 preflight_record() { printf '%s/%s-%s\n' "$PREFLIGHT_RECORDS" "$1" "$(source_fingerprint)"; }
