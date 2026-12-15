@@ -10,6 +10,21 @@ enum MainThreadSampler {
         mainThread = mach_thread_self()
     }
 
+    static func cpuSeconds() -> TimeInterval? {
+        let thread = mainThread
+        guard thread != 0 else { return nil }
+        var info = thread_basic_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return nil }
+        return TimeInterval(info.user_time.seconds) + TimeInterval(info.user_time.microseconds) / 1_000_000
+            + TimeInterval(info.system_time.seconds) + TimeInterval(info.system_time.microseconds) / 1_000_000
+    }
+
     static func addresses(most: Int = 64) -> [UInt] {
         let thread = mainThread
         guard thread != 0, pthread_main_np() == 0 else { return [] }

@@ -2300,6 +2300,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                               targetMessage: String? = nil) async -> PushPull {
         let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let fillArchive = includeContent && (normalizedTarget?.isEmpty ?? true)
+        let work = PowerTrace.begin("mailPushPull")
+        defer { PowerTrace.end(work) }
         pushCatchUp += 1
         paceGauge.enterWindow()
         defer {
@@ -2398,6 +2400,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                   (syncRetryAt[item.account] ?? .distantPast) <= clock.now else { continue }
             let loader = conversationLoader
             downloads[item] = Task { [weak self] in
+                let work = PowerTrace.begin("mailDownload")
+                defer { PowerTrace.end(work) }
                 do {
                     switch item {
                     case .thread(let id):
