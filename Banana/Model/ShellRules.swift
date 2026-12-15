@@ -424,6 +424,12 @@ enum ShellToastInset {
     }
 }
 
+enum SideBarEdge {
+    static func clip(_ bounds: CGRect) -> CGRect {
+        CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height + bounds.height)
+    }
+}
+
 enum ShellComposerRoom {
     static let topRow: Double = 52
 

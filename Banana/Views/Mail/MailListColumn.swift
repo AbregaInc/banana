@@ -36,6 +36,7 @@ struct MailListColumn: View {
             #endif
             MailListHost(session: session, style: MailRowStyle(arrangement),
                          opensOnTap: arrangement.tapOpens)
+                .ignoresSafeArea(.container, edges: .bottom)
                 .id(scope)
                 .accessibilityIdentifier(MailID.list)
                 .overlay {
