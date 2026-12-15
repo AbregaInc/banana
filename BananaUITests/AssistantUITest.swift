@@ -603,10 +603,13 @@ final class AssistantUITest: XCTestCase {
         let app = launch()
         send("Save note: Keep this note", in: app)
         XCTAssertTrue(app.staticTexts["Saved your note."].waitForExistence(timeout: 15))
-        app.buttons["assistant.options"].tap()
-        app.buttons["Delete all conversations…"].tap()
+        app.buttons["assistant.conversations"].tap()
+        let deleteAll = app.buttons["Delete all conversations…"]
+        XCTAssertTrue(deleteAll.waitForExistence(timeout: 5), app.debugDescription); deleteAll.tap()
         let confirmation = app.buttons["Delete conversations"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5)); confirmation.tap()
+        let close = app.buttons["sheet.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription); close.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !app.staticTexts["Saved your note."].exists })
         XCTAssertEqual(app.staticTexts["assistant.test.notes"].label, "1 saved note")
         send("A fresh start", in: app)
