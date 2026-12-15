@@ -159,18 +159,20 @@ final class ShellRulesTests: XCTestCase {
     }
 
     func testThePlayerSitsAboveTheBarFoldsIntoTheFieldAndGivesWayToTyping() {
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: false, hidden: false, fieldInUse: false), .none)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: false, fieldInUse: false), .capsule)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: true, fieldInUse: false), .chip)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: false, fieldInUse: true), .none)
+        for expanded in [false, true] {
+            XCTAssertEqual(ShellPlayerPlacement.of(loaded: false, expanded: expanded, fieldInUse: false), .none)
+            XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: expanded, fieldInUse: true), .none)
+        }
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: true, fieldInUse: false), .capsule)
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: false, fieldInUse: false), .chip)
     }
 
-    func testANewEpisodeShowsTheCapsuleAgain() {
-        XCTAssertTrue(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "a", hidden: true))
-        XCTAssertFalse(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "b", hidden: true))
-        XCTAssertFalse(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "a", hidden: false))
-        XCTAssertTrue(ShellPlayerPlacement.hiddenAfterLoad(previous: nil, current: "a", hidden: true),
-                      "the first episode seen keeps what is set")
+    func testThePlayerStartsFoldedAndKeepsThePersonsChoice() {
+        XCTAssertFalse(ShellPlayerPlacement.expanded(stored: nil), "folded into the field until someone opens it")
+        XCTAssertTrue(ShellPlayerPlacement.expanded(stored: true))
+        XCTAssertFalse(ShellPlayerPlacement.expanded(stored: false))
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: ShellPlayerPlacement.expanded(stored: nil),
+                                               fieldInUse: false), .chip)
     }
 
     func testResultGroupsKeepTheFieldsOrderAndSkipEmptyOnes() {

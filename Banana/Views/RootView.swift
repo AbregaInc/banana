@@ -89,7 +89,7 @@ struct RootView: View {
                                     player.duration = max(player.duration, 2_400)
                                     player.currentTime = player.duration * 0.42
                                 }
-                                if args.contains("--player-hidden") { ShellChrome.shared.playerHidden = true }
+                                ShellChrome.shared.playerExpanded = args.contains("--player-expanded")
                                 if args.contains("--skip-notice-preview") { player.showSkipNoticeForPreview() }
                             }
                             #endif
@@ -852,6 +852,7 @@ struct RootView: View {
         }
         #if BANANA_MODULE_PODCASTS
         .sheet(isPresented: $showNowPlaying) { NowPlayingView() }
+        .onReceive(ShellChrome.shared.fullPlayerRequests) { showNowPlaying = true }
         #endif
         #if BANANA_MODULE_NOTES
         .modifier(VoiceCaptureHost(playerOpen: showNowPlaying))

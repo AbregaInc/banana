@@ -479,18 +479,11 @@ struct ShellField: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            #if os(iOS) && BANANA_MODULE_PODCASTS
-            if showsChip {
-                ShellPlayerChip().padding(.leading, 5)
-            }
-            #endif
             HStack(spacing: 6) {
-                if !showsChip {
-                    Image(systemName: "magnifyingglass")
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "magnifyingglass")
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .accessibilityHidden(true)
                 TextField(prompt, text: $search.text, prompt: Text(""))
                     .textFieldStyle(.plain)
                     .focused($focused)
@@ -502,9 +495,6 @@ struct ShellField: View {
                             ViewThatFits(in: .horizontal) {
                                 Text(prompt).font(.footnote).fixedSize()
                                 Text("Search").font(.subheadline).fixedSize()
-                                if showsChip {
-                                    Image(systemName: "magnifyingglass").font(.body).fixedSize()
-                                }
                                 Color.clear.frame(width: 0, height: 1)
                             }
                             .foregroundStyle(.secondary)
@@ -517,7 +507,7 @@ struct ShellField: View {
                     .onExitCommand { search.clear() }
                     #endif
             }
-            .padding(.leading, showsChip ? 5 : 12)
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { focused = true }
@@ -532,6 +522,11 @@ struct ShellField: View {
                 .accessibilityLabel(search.text.isEmpty ? "Close search" : "Clear")
                 .accessibilityIdentifier("shell.field.clear")
             }
+            #if os(iOS) && BANANA_MODULE_PODCASTS
+            if showsChip {
+                ShellPlayerChip().padding(.trailing, 2)
+            }
+            #endif
             if ShellAssistant.isAvailable {
                 if search.mode != .idle {
                     ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)

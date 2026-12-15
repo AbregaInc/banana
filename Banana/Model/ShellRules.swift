@@ -348,15 +348,15 @@ enum ShellSearchRules {
 enum ShellPlayerPlacement: Equatable, Sendable {
     case none, capsule, chip
 
-    static func of(loaded: Bool, hidden: Bool, fieldInUse: Bool) -> Self {
-        guard loaded else { return .none }
-        if fieldInUse { return .none }
-        return hidden ? .chip : .capsule
+    static let expandedKey = "shellPlayerExpanded"
+
+    static func of(loaded: Bool, expanded: Bool, fieldInUse: Bool) -> Self {
+        guard loaded, !fieldInUse else { return .none }
+        return expanded ? .capsule : .chip
     }
 
-    static func hiddenAfterLoad(previous: String?, current: String?, hidden: Bool) -> Bool {
-        guard let previous else { return hidden }
-        return previous == current ? hidden : false
+    static func expanded(stored: Bool?) -> Bool {
+        stored ?? false
     }
 }
 

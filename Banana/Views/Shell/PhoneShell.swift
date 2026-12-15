@@ -8,7 +8,11 @@ final class ShellChrome: ObservableObject {
     static let shared = ShellChrome()
 
     @Published var switcherOpen = false
-    @Published var playerHidden = false
+    let fullPlayerRequests = PassthroughSubject<Void, Never>()
+    @Published var playerExpanded = ShellPlayerPlacement.expanded(
+        stored: UserDefaults.standard.object(forKey: ShellPlayerPlacement.expandedKey) as? Bool) {
+        didSet { UserDefaults.standard.set(playerExpanded, forKey: ShellPlayerPlacement.expandedKey) }
+    }
     @Published private(set) var keyboardUp = false
     @Published private(set) var barHeight: CGFloat = 76
     @Published private(set) var skipNoticeHeight: CGFloat = 0
@@ -40,7 +44,6 @@ final class ShellChrome: ObservableObject {
         if mailBoxOpen != boxOpen { mailBoxOpen = boxOpen }
     }
 
-    private var loadedEpisode: String?
     private var observers: [NSObjectProtocol] = []
 
     private init() {
@@ -92,12 +95,6 @@ final class ShellChrome: ObservableObject {
     func setBarHeight(_ height: CGFloat) {
         let rounded = height.rounded()
         if abs(rounded - barHeight) >= 1 { barHeight = rounded }
-    }
-
-    func episodeChanged(_ id: String?) {
-        let hidden = ShellPlayerPlacement.hiddenAfterLoad(previous: loadedEpisode, current: id, hidden: playerHidden)
-        loadedEpisode = id
-        if hidden != playerHidden { playerHidden = hidden }
     }
 }
 
@@ -210,7 +207,7 @@ struct ShellBottomBar: View {
         let loaded = false
         #endif
         let placement = ShellPlayerPlacement.of(loaded: loaded,
-                                                hidden: chrome.playerHidden,
+                                                expanded: chrome.playerExpanded,
                                                 fieldInUse: mode.hidesSideButtons || composing)
         let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
         let shownShortcuts = composing ? [] : ShellPage.shortcutsShown(pages)
@@ -258,9 +255,6 @@ struct ShellBottomBar: View {
         .animation(.snappy(duration: 0.25), value: mode.hidesSideButtons)
         .animation(.snappy(duration: 0.25), value: switcherShown)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chrome.setBarHeight($0) }
-        #if BANANA_MODULE_PODCASTS
-        .onChange(of: player.currentEpisode?.id, initial: true) { _, id in chrome.episodeChanged(id.map { "\($0)" }) }
-        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("shell.bar")
     }
@@ -359,28 +353,31 @@ private struct ShellFieldRow: View {
 
     #if BANANA_UNRELEASED
     @ViewBuilder private func replyField(_ session: MailSession) -> some View {
-        Button { session.reply(.replyAll) } label: {
-            HStack(spacing: DS.Space.s) {
-                #if BANANA_MODULE_PODCASTS
-                if showsChip { ShellPlayerChip() }
-                #endif
-                Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
-                ViewThatFits(in: .horizontal) {
-                    Text("Reply or ask").fixedSize()
-                    Text("Reply").fixedSize()
-                    Color.clear.frame(width: 0, height: 1)
-                }.foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+        HStack(spacing: 0) {
+            Button { session.reply(.replyAll) } label: {
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        Text("Reply or ask").fixedSize()
+                        Text("Reply").fixedSize()
+                        Color.clear.frame(width: 0, height: 1)
+                    }.foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, DS.Space.l)
+                .padding(.trailing, showsChip ? DS.Space.s : DS.Space.l)
+                .frame(maxWidth: .infinity, minHeight: ShellMetrics.control)
+                .contentShape(Capsule())
             }
-            .padding(.horizontal, DS.Space.l)
-            .frame(maxWidth: .infinity, minHeight: ShellMetrics.control)
-            .contentShape(Capsule())
+            .buttonStyle(.plain)
+            .disabled(!session.allowsComposing)
+            .accessibilityLabel("Reply")
+            .accessibilityIdentifier("shell.reply")
+            #if BANANA_MODULE_PODCASTS
+            if showsChip { ShellPlayerChip().padding(.trailing, 4) }
+            #endif
         }
-        .buttonStyle(.plain)
         .glassEffect(.regular.interactive(), in: .capsule)
-        .disabled(!session.allowsComposing)
-        .accessibilityLabel("Reply")
-        .accessibilityIdentifier("shell.reply")
         if MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: !verticalBar) == .replyRow {
             MailThreadStepSlot(height: ShellMetrics.control)
         }
@@ -668,7 +665,7 @@ struct ShellPlayerCapsule: View {
                 .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
                 .accessibilityIdentifier("shell.player.play")
                 Button {
-                    withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerHidden = true }
+                    withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerExpanded = false }
                 } label: {
                     Image(systemName: "chevron.down")
                         .font(.body.weight(.semibold))
@@ -676,7 +673,7 @@ struct ShellPlayerCapsule: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Hide player")
+                .accessibilityLabel("Fold player")
                 .accessibilityIdentifier("shell.player.hide")
             }
             .tint(.primary)
@@ -724,19 +721,38 @@ struct ShellPlayerChip: View {
 
     var body: some View {
         let podcast = player.currentPodcastID.flatMap { library.podcast($0) }
-        ZStack {
-            Artwork(url: podcast?.artworkURL, size: 34, fallbackSeed: podcast?.title)
-                .clipShape(Circle())
-            ShellPlaybackRing()
+        HStack(spacing: 0) {
+            Button(action: expand) {
+                Artwork(url: podcast?.artworkURL, size: 32, fallbackSeed: podcast?.title)
+                    .clipShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Player, \([podcast?.title, player.currentEpisode?.title].compactMap { $0 }.joined(separator: ", "))")
+            .accessibilityHint("Shows the mini player")
+            .accessibilityAction(named: "Open player", openPlayer)
+            .accessibilityAction(named: "Stop playback") { player.stop() }
+            .accessibilityIdentifier("shell.player.chip")
+            Button { player.togglePlayPause() } label: {
+                Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.body)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .frame(width: 40, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+            .accessibilityIdentifier("shell.player.chip.play")
         }
-        .frame(width: 44, height: 44)
+        .tint(.primary)
+        .foregroundStyle(.primary)
+        .padding(.leading, 2)
+        .padding(.trailing, 4)
+        .background(Color.primary.opacity(0.07), in: Capsule())
         .offset(x: drag)
         .opacity(1 - min(0.7, abs(drag) / 80))
-        .contentShape(Circle())
-        .onTapGesture {
-            withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerHidden = false }
-        }
-        .gesture(DragGesture(minimumDistance: 8)
+        .simultaneousGesture(DragGesture(minimumDistance: 8)
             .onChanged { drag = min(0, $0.translation.width) }
             .onEnded { value in
                 if value.translation.width < -44 || value.predictedEndTranslation.width < -90 {
@@ -744,30 +760,21 @@ struct ShellPlayerChip: View {
                 }
                 withAnimation(.snappy) { drag = 0 }
             })
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Player, \(player.currentEpisode?.title ?? "")")
-        .accessibilityAddTraits(.isButton)
-        .accessibilityHint("Shows the player")
-        .accessibilityAction(named: "Stop playback") { player.stop() }
-        .accessibilityIdentifier("shell.player.chip")
-    }
-}
-#endif
-
-#if BANANA_MODULE_PODCASTS
-private struct ShellPlaybackRing: View {
-    @EnvironmentObject private var clock: PlaybackClock
-
-    var body: some View {
-        let fraction = clock.duration > 0 && clock.time.isFinite ? min(1, max(0, clock.time / clock.duration)) : 0
-        ZStack {
-            Circle().stroke(Color.secondary.opacity(0.25), lineWidth: 3)
-            Circle().trim(from: 0, to: fraction)
-                .stroke(DS.Palette.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
-                .rotationEffect(.degrees(-90))
+        .contextMenu {
+            Button("Show Mini Player", systemImage: "rectangle.expand.vertical", action: expand)
+            Button("Open Player", systemImage: "arrow.up.left.and.arrow.down.right", action: openPlayer)
+            Button("Stop Playback", systemImage: "stop.fill", role: .destructive) { player.stop() }
         }
-        .frame(width: 40, height: 40)
-        .accessibilityHidden(true)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("shell.player.folded")
+    }
+
+    private func expand() {
+        withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerExpanded = true }
+    }
+
+    private func openPlayer() {
+        ShellChrome.shared.fullPlayerRequests.send()
     }
 }
 #endif

@@ -172,7 +172,7 @@ final class BottomBarShellUITest: XCTestCase {
     }
 
     func testSkipNoticeClearsExpandedAndFoldedPlayerAndOtherUndo() throws {
-        let app = try launch(["--tab", "library", "--library", "--sample-episode", "--shell-long-feed", "--skip-notice-preview", "--toast-preview"])
+        let app = try launch(["--tab", "library", "--library", "--sample-episode", "--player-expanded", "--shell-long-feed", "--skip-notice-preview", "--toast-preview"])
         let notice = any(app, "adSkip.notice"), bar = any(app, "shell.bar"), player = any(app, "shell.player")
         let toast = any(app, "toast")
         XCTAssertTrue(notice.waitForExistence(timeout: 10), app.debugDescription)
@@ -516,32 +516,59 @@ final class BottomBarShellUITest: XCTestCase {
                       "the reminder sheet didn't open")
     }
 
-    func testThePlayerHidesIntoTheFieldComesBackAndASwipeStopsIt() throws {
-        let app = try launch(["--tab", "plan", "--sample-episode"])
+    func testThePlayerStartsFoldedInTheFieldOpensFoldsAndASwipeStopsIt() throws {
+        let app = try launch(["--tab", "plan", "--sample-episode", "--sample-playing"])
         let capsule = any(app, "shell.player")
-        XCTAssertTrue(capsule.waitForExistence(timeout: 10), app.debugDescription)
+        let chip = app.buttons["shell.player.chip"], play = app.buttons["shell.player.chip.play"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(capsule.exists, "the player starts folded into the field")
+        let field = app.textFields["shell.field"], ai = app.buttons["shell.ai"]
+        XCTAssertGreaterThan(chip.frame.minX, field.frame.minX, "the chip sits at the trailing end of the field")
+        XCTAssertLessThanOrEqual(play.frame.maxX, ai.frame.minX + 1)
+        XCTAssertGreaterThanOrEqual(play.frame.height, 44)
+        XCTAssertEqual(play.label, "Pause")
+        play.tap()
+        XCTAssertTrue(waitUntil { play.label == "Play" }, "the chip's button pauses")
+        shot("player-folded")
+
+        chip.press(forDuration: 1.2)
+        let openPlayer = app.buttons["Open Player"]
+        XCTAssertTrue(openPlayer.waitForExistence(timeout: 3), app.debugDescription)
+        openPlayer.tap()
+        XCTAssertTrue(app.sliders["player.scrubber"].waitForExistence(timeout: 5), "the long-press menu opens the full player")
+        app.swipeDown(velocity: .fast)
+        XCTAssertTrue(app.sliders["player.scrubber"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "closing the full player leaves the chip folded")
+
+        chip.tap()
+        XCTAssertTrue(capsule.waitForExistence(timeout: 3), "a tap opens the mini player")
+        XCTAssertTrue(chip.waitForNonExistence(timeout: 3))
         XCTAssertLessThan(capsule.frame.maxY, app.buttons["shell.switcher"].frame.minY + 1)
 
         app.buttons["shell.player.hide"].tap()
-        let chip = any(app, "shell.player.chip")
-        XCTAssertTrue(chip.waitForExistence(timeout: 3))
-        XCTAssertTrue(capsule.waitForNonExistence(timeout: 3))
-        XCTAssertGreaterThan(chip.frame.minX, app.buttons["shell.switcher"].frame.maxX)
-        XCTAssertLessThan(chip.frame.midX, app.windows.firstMatch.frame.width * 0.4)
-
-        chip.tap()
-        XCTAssertTrue(capsule.waitForExistence(timeout: 3), "a tap brings the player back")
-
-        app.buttons["shell.player.hide"].tap()
-        XCTAssertTrue(chip.waitForExistence(timeout: 3))
+        XCTAssertTrue(chip.waitForExistence(timeout: 3), "the mini player folds back into the field")
         let start = chip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: -140, dy: 0)))
         XCTAssertTrue(chip.waitForNonExistence(timeout: 3), "a swipe away stops playback")
         XCTAssertFalse(capsule.exists)
     }
 
-    func testThePlaybackTickRedrawsOnlyTheProgressLine() throws {
+    func testTheFoldedPlayerKeepsTheBarStillOnATick() throws {
         let app = try launch(["--tab", "plan", "--sample-episode", "--shell-tick", "--perf-trace"])
+        XCTAssertTrue(app.buttons["shell.player.chip"].waitForExistence(timeout: 10), app.debugDescription)
+        func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
+        XCTAssertTrue(waitUntil(timeout: 10) { count("shell.performance.bar") > 0 }, app.debugDescription)
+        _ = waitUntil(timeout: 3) { false }
+        let bar = count("shell.performance.bar"), root = count("shell.performance.root")
+        let plan = count("day.performance.renderCount")
+        _ = waitUntil(timeout: 4.5) { false }
+        XCTAssertEqual(count("shell.performance.bar"), bar, "the bar redrew on a tick")
+        XCTAssertEqual(count("shell.performance.root"), root, "the shell redrew on a tick")
+        XCTAssertEqual(count("day.performance.renderCount"), plan, "the plan redrew on a tick")
+    }
+
+    func testThePlaybackTickRedrawsOnlyTheProgressLine() throws {
+        let app = try launch(["--tab", "plan", "--sample-episode", "--player-expanded", "--shell-tick", "--perf-trace"])
         XCTAssertTrue(any(app, "shell.player").waitForExistence(timeout: 10))
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
         XCTAssertTrue(waitUntil(timeout: 10) { count("shell.performance.line") > 0 }, app.debugDescription)

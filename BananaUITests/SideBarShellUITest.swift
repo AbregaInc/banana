@@ -202,6 +202,31 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertGreaterThan(app.buttons["sheet.close"].frame.minX, new.frame.maxX)
     }
 
+    func testThePlayerStartsFoldedIntoTheFieldAndOpensFromIt() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = try launch(["--tab", "plan", "--sample-episode", "--sample-playing",
+                                  "-UIPreferredContentSizeCategoryName", size])
+            let chip = app.buttons["shell.player.chip"], play = app.buttons["shell.player.chip.play"]
+            let capsule = app.descendants(matching: .any)["shell.player"].firstMatch
+            XCTAssertTrue(chip.waitForExistence(timeout: 15), app.debugDescription)
+            keep("player-folded-\(size)")
+            XCTAssertFalse(capsule.exists, "the player starts folded into the field")
+            let field = app.textFields["shell.field"], ai = app.buttons["shell.ai"]
+            XCTAssertGreaterThan(chip.frame.minX, field.frame.minX)
+            XCTAssertLessThanOrEqual(play.frame.maxX, ai.frame.minX + 1)
+            for target in [chip, play, ai] {
+                XCTAssertTrue(target.isHittable, "\(target.identifier) \(target.frame)")
+                XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            }
+            chip.tap()
+            XCTAssertTrue(capsule.waitForExistence(timeout: 5), "a tap opens the mini player\n" + app.debugDescription)
+            keep("player-open-\(size)")
+            app.buttons["shell.player.hide"].tap()
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "the mini player folds back into the field")
+            app.terminate()
+        }
+    }
+
     func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
         let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         let plan = try launch(["--tab", "plan"] + large)
