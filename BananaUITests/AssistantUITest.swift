@@ -423,6 +423,8 @@ final class AssistantUITest: XCTestCase {
         XCTAssertGreaterThanOrEqual(here.frame.height, 44)
         XCTAssertGreaterThanOrEqual(later.frame.height, 44)
         XCTAssertTrue(leads(here, later), "an answer now leads until the person has chosen\n\(here.frame) \(later.frame)")
+        XCTAssertEqual(here.frame.midY, later.frame.midY, accuracy: 1, "both ways share one row")
+        XCTAssertGreaterThanOrEqual(later.frame.minX, input.frame.minX - 24, "neither label is cut off")
         capture("Away Mac offers two ways to send", in: app)
 
         later.tap()

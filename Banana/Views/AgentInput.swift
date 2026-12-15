@@ -67,14 +67,12 @@ struct AgentInputField: View {
                         choiceButton(primary.other, prominent: false, choose: choose)
                     }
                 }
-                .padding(.trailing, DS.Space.xs)
+                .padding(.horizontal, DS.Space.xs)
                 .padding(.bottom, DS.Space.xs)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("\(context.identifier).offline")
             }
         }
-        .padding(.leading, DS.Space.l)
-        .padding(.trailing, DS.Space.xs)
         .padding(.vertical, DS.Space.xs)
         .background {
             let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
@@ -86,9 +84,14 @@ struct AgentInputField: View {
 
     private func choiceButton(_ choice: AssistantOfflineChoice, prominent: Bool,
                               choose: @escaping (AssistantOfflineChoice) -> Void) -> some View {
-        Button(choice.title(deviceName: DeviceRole.current.name)) { choose(choice) }
-            .buttonStyle(AppButtonStyle(kind: prominent ? .primary : .secondary))
-            .lineLimit(1)
+        Button { choose(choice) } label: {
+            Text(choice.title(deviceName: DeviceRole.current.name))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minHeight: 36)
+        }
+            .buttonStyle(AppButtonStyle(kind: prominent ? .primary : .secondary, size: .small))
             .disabled(!allows(choice))
             .accessibilityIdentifier(choice.identifier)
     }
@@ -131,6 +134,8 @@ struct AgentInputField: View {
                 .disabled(!canSend)
             }
         }
+        .padding(.leading, DS.Space.l)
+        .padding(.trailing, DS.Space.xs)
     }
 
     private var borderColor: Color {
