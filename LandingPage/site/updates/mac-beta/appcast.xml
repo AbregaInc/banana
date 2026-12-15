@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (227)</title>
-      <description>The assistant searches the right mailbox when you ask about mail, and shows when a paired Mac is answering.</description>
+      <title>Banana Beta 1.0.9 (228)</title>
+      <description>WhatsApp on iPhone and iPad now keeps your full history, filled in from the Mac in the background, and shows profile pictures and more contact names.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-227/Banana.dmg" length="398456358" type="application/octet-stream" sparkle:version="227" sparkle:shortVersionString="1.0.9" sparkle:edSignature="21KN+KRsQ1Ysjx1w9DPLMF/v56jvtjVB6pG7JcRE/guwQIb/lPfFvhCKRM05DdZJCE51gkXlaISvXb7Xk5yxBA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-228/Banana.dmg" length="398568656" type="application/octet-stream" sparkle:version="228" sparkle:shortVersionString="1.0.9" sparkle:edSignature="4+E4/bV8dYWiKwWHqaaMZPMwK0yfDkGSMjLCC41H82qfrJ2i1oNnY5HePWLingyVIThkyllAVcE5V0ZrPdv9DQ==" />
     </item>
   </channel>
 </rss>
