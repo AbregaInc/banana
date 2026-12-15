@@ -846,12 +846,12 @@ struct MailWhatsAppConversationScreen: View {
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu { menuItems } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
     }
     #endif

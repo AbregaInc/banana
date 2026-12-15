@@ -833,6 +833,25 @@ struct VerticalBarShellReader: ViewModifier {
     }
 }
 
+struct VerticalBarAware<Content: View>: View {
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View {
+        if #available(iOS 27.1, *) {
+            EdgeReader(content: content)
+        } else {
+            content(false)
+        }
+    }
+
+    @available(iOS 27.1, *)
+    private struct EdgeReader: View {
+        @Environment(\.toolbarVerticalEdge) private var edge
+        let content: (Bool) -> Content
+        var body: some View { content(edge != nil) }
+    }
+}
+
 @available(iOS 27.1, *)
 private struct VerticalBarEdgeReader: ViewModifier {
     @Environment(\.toolbarVerticalEdge) private var edge

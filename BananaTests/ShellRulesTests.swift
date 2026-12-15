@@ -28,6 +28,15 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellPage.shortcuts([.plan, .notes, .library, .settings]), [.notes, .plan])
     }
 
+    func testBackAndCloseSitInTheSideBarAndOnlyTheMainActionOnTheTopRow() {
+        for role in SideBarControls.Role.allCases {
+            XCTAssertEqual(SideBarControls.place(of: role), role == .main ? .topRow : .sideBar, "\(role)")
+        }
+        XCTAssertEqual(SideBarControls.place(of: .back), .sideBar)
+        XCTAssertEqual(SideBarControls.place(of: .dismiss), .sideBar)
+        XCTAssertEqual(SideBarControls.place(of: .main), .topRow)
+    }
+
     func testThePageSwitcherHidesWhenOnlyOnePageCanBeSwitchedTo() {
         for mask in 0..<64 {
             let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,

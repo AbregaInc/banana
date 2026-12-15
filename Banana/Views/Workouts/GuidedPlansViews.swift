@@ -114,7 +114,7 @@ struct WorkoutBuilderView: View {
             .navigationTitle("Workout builder")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(building ? "Building…" : "Build") { Task { await build() } }.sheetConfirm().disabled(building)
                 }

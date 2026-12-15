@@ -10,6 +10,19 @@ extension View {
     }
 }
 
+extension ToolbarContent {
+    @ToolbarContentBuilder func sideBarRole(_ role: SideBarControls.Role) -> some ToolbarContent {
+        #if os(iOS)
+        switch SideBarControls.place(of: role) {
+        case .sideBar: verticalBarPreferred()
+        case .topRow: horizontalBarOnly()
+        }
+        #else
+        self
+        #endif
+    }
+}
+
 struct SheetClose: ToolbarContent {
     var identifier = "sheet.close"
     let action: () -> Void
@@ -25,10 +38,41 @@ struct SheetClose: ToolbarContent {
             Button(role: .close, action: action)
                 .accessibilityIdentifier(identifier)
         }
+        .sideBarRole(.dismiss)
         #else
         ToolbarItem(placement: .cancellationAction) {
             Button("Close", action: action)
                 .accessibilityIdentifier(identifier)
+        }
+        #endif
+    }
+}
+
+struct SheetCancel: ToolbarContent {
+    var identifier = "sheet.cancel"
+    var disabled = false
+    let action: () -> Void
+
+    init(id identifier: String = "sheet.cancel", disabled: Bool = false, _ action: @escaping () -> Void) {
+        self.identifier = identifier
+        self.disabled = disabled
+        self.action = action
+    }
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        ToolbarItem(placement: .cancellationAction) {
+            Button(role: .close, action: action)
+                .accessibilityLabel("Cancel")
+                .accessibilityIdentifier(identifier)
+                .disabled(disabled)
+        }
+        .sideBarRole(.dismiss)
+        #else
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel", action: action)
+                .accessibilityIdentifier(identifier)
+                .disabled(disabled)
         }
         #endif
     }

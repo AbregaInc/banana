@@ -490,21 +490,21 @@ private struct MailConversationHeader: View {
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.act(.done) } label: { Image(systemName: "archivebox") }
                     .disabled(!state.canArchive)
                     .accessibilityLabel("Archive")
                     .accessibilityIdentifier("mail.reader.archive")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.reply(.replyAll) } label: { Image(systemName: "arrowshape.turn.up.left") }
                     .disabled(!session.allowsComposing)
                     .accessibilityLabel("Reply")
                     .accessibilityIdentifier("mail.reader.reply")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
         .sideBarOverflowMenu { shellMenuItems(state) }
     }

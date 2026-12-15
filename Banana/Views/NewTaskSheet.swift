@@ -143,9 +143,7 @@ struct NewTaskSheet: View {
                     .navigationTitle(reminderID == nil ? "New reminder" : "Edit reminder")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { dismiss() }
-                        }
+                        SheetCancel { dismiss() }
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Save") { save() }
                                 .sheetConfirm()

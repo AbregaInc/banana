@@ -92,7 +92,7 @@ struct LiveFilterSearch: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { editing = nil } } }
+                .toolbar { SheetClose { editing = nil } }
             }
             .presentationDetents([.medium, .large])
             #if os(macOS)

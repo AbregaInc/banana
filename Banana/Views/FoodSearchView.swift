@@ -69,7 +69,7 @@ struct FoodSearchView: View {
                 FoodAmountView(result: result, startGrams: replacingGrams) { item in pick(item, from: result) }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
             }
             .task(id: trimmed) { await search(trimmed) }
             .onAppear {

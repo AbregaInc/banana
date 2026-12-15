@@ -161,6 +161,47 @@ final class SideBarShellUITest: XCTestCase {
         }
     }
 
+    func testCloseAndCancelSitInTheSideBarAndTheMainActionOnTheTopRow() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let text = ["-UIPreferredContentSizeCategoryName", size]
+            let event = try launch(["--tab", "plan", "--open-event"] + text)
+            let edit = event.buttons["eventDetail.edit"], close = event.buttons["sheet.close"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 15), event.debugDescription)
+            keep("event-\(size)")
+            XCTAssertTrue(close.isHittable, event.debugDescription)
+            XCTAssertGreaterThan(close.frame.minX, edit.frame.maxX, "Close sits in the side bar, Edit on the top row")
+            let title = event.staticTexts["Design review with Sam"].firstMatch
+            XCTAssertTrue(title.exists, event.debugDescription)
+            if size.contains("Accessibility") {
+                XCTAssertGreaterThan(title.frame.minY, edit.frame.maxY, "at accessibility sizes the title stays in the page")
+            } else {
+                XCTAssertEqual(title.frame.midY, edit.frame.midY, accuracy: 8, "the title joins Edit on the top row")
+            }
+            event.terminate()
+            let meal = try launch(["--wellness", "--tab", "nutrition", "--meal-editor-preview"] + text)
+            let cancel = meal.buttons["sheet.cancel"], save = meal.buttons["Save"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 15), meal.debugDescription)
+            keep("meal-\(size)")
+            XCTAssertEqual(cancel.label, "Cancel")
+            XCTAssertTrue(save.exists, meal.debugDescription)
+            XCTAssertGreaterThan(cancel.frame.minX, save.frame.maxX, "Cancel sits in the side bar, Save on the top row")
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), "Cancel closes the editor")
+            meal.terminate()
+        }
+    }
+
+    func testTheAssistantsHistorySitsInTheSideBarAndNewOnTheTopRow() throws {
+        let app = try launch(["--store-capture", "--assistant-canned", "--tab", "plan"])
+        let new = app.buttons["assistant.new"], history = app.buttons["assistant.conversations"]
+        XCTAssertTrue(new.waitForExistence(timeout: 20), app.debugDescription)
+        keep("assistant")
+        XCTAssertTrue(history.isHittable, app.debugDescription)
+        XCTAssertGreaterThan(history.frame.minX, new.frame.maxX, "History sits in the side bar, New on the top row")
+        XCTAssertGreaterThan(history.frame.minY, new.frame.maxY)
+        XCTAssertGreaterThan(app.buttons["sheet.close"].frame.minX, new.frame.maxX)
+    }
+
     func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
         let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         let plan = try launch(["--tab", "plan"] + large)

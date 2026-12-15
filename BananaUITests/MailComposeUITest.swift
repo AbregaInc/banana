@@ -579,7 +579,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         tap(app.buttons["whatsapp.sender.0"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
         capture("WhatsApp sender card")
-        tap(app.buttons["Done"])
+        tap(app.buttons["sheet.close"].firstMatch)
     }
 
     func testSendAndDoneAdvancesMixedInbox() throws {
@@ -625,7 +625,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Contact"].exists)
         tap(app.buttons["mail.avatar.q3~3"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
-        tap(app.buttons["Done"])
+        tap(app.buttons["sheet.close"].firstMatch)
         if app.buttons[MailID.back].exists { tap(app.buttons[MailID.back]) }
         let whatsAppRow = app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch
         XCTAssertTrue(whatsAppRow.waitForExistence(timeout: 10))

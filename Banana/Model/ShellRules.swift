@@ -480,6 +480,13 @@ enum SideBarControls {
     static func titleRowInBar(verticalBar: Bool, accessibilityText: Bool) -> Bool {
         verticalBar && !accessibilityText
     }
+
+    enum Role: Equatable, Sendable, CaseIterable { case back, dismiss, main, other }
+    enum Place: Equatable, Sendable { case sideBar, topRow }
+
+    static func place(of role: Role) -> Place {
+        role == .main ? .topRow : .sideBar
+    }
 }
 
 enum MacUpdateMoment {
