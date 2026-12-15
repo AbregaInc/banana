@@ -1623,6 +1623,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func backfillWhatsApp() async throws -> Bool {
         guard FeatureAccessStore.shared.whatsAppAvailable else { return false }
         guard let target = targetHost?.target else { return false }
+        let work = PowerTrace.begin("whatsappHistory")
+        defer { PowerTrace.end(work) }
         let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp"))
         let local = try await Task.detached(priority: .utility) { try archive.identity() }.value
         let peerReply = try await call(.init("whatsapp.identity.v1", payload: local.owner), target: target, tailscaleAddress: awayAddress, timeout: .seconds(15), allowCloud: false)
@@ -1654,6 +1656,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func walkWhatsAppArchive(owner: String, directory: URL,
                              proceed: @MainActor () -> Bool) async throws -> (pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        let work = PowerTrace.begin("whatsappArchive")
+        defer { PowerTrace.end(work) }
         let archive = WhatsAppPeerArchive(directory: directory, receiver: owner)
         let file = WhatsAppArchiveProgress.file(in: directory)
         let begun = try await Task.detached(priority: .utility) { () -> (WhatsAppPeerArchive.Identity, WhatsAppArchivePass) in

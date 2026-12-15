@@ -40,6 +40,8 @@ actor GmailMailboxSync {
     func pass(account: String, nowMS: Int64) async throws -> Progress {
         guard running.insert(account).inserted else { throw Failure.busy }
         defer { running.remove(account) }
+        let work = PowerTrace.begin("mailSync")
+        defer { PowerTrace.end(work) }
         if let feed, let progress = try await feed.pass(account: account, nowMS: nowMS) {
             await sourceSelected(account, true)
             try Task.checkCancellation()
