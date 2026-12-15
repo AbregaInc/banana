@@ -1458,7 +1458,7 @@ no launch is averaged away, and a missing phase, a wrong, missing or stray busy 
 | Occurrence publications during an unchanged launch | at most 1 |
 | Grid size changes after the first frame | 0 |
 | Plan evaluations after the first frame of an unchanged launch | at most 1 |
-| Plan evaluations while the app is briefly left and the weather refreshes | 0 |
+| Root and Plan evaluations while the app is briefly left and the weather refreshes | 0 |
 | Unchanged pass: requests for our own copies, writes, window publications, grid layouts | 0 |
 | A change made while a pass is writing is on screen within | 3 s |
 | A copy moved by another device | read again and put back |

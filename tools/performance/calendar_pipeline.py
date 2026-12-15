@@ -28,10 +28,10 @@ LIMITS = {
     'launchOccurrencePublications': 1,
     'launchGridResizesAfterFirst': 0,
     'launchPlanEvaluationsAfterFirstFrame': 1,
-    'unseenPlanEvaluations': 0,
+    'unseenEvaluations': 0,
 }
 PHASES = ('launch', 'unchanged', 'unchangedAgain', 'unseen', 'changeWhileBusy', 'otherDevice', 'leftovers')
-PLAN = ('PlannerTab', 'WeekView', 'MacWeekView')
+UNSEEN = ('RootView', 'PlannerTab', 'WeekView', 'MacWeekView')
 
 
 def private_copy(app, folder):
@@ -183,7 +183,7 @@ def verdict(summary):
         limit(number, 'launchOccurrencePublications', phases['launch']['published.occurrences'])
         limit(number, 'launchGridResizesAfterFirst', max(0, phases['launch']['Grid.resize'] - 1))
         limit(number, 'launchPlanEvaluationsAfterFirstFrame', phases['launch']['planAfterFirstFrame'])
-        limit(number, 'unseenPlanEvaluations', sum(phases['unseen'][name] for name in PLAN))
+        limit(number, 'unseenEvaluations', sum(phases['unseen'][name] for name in UNSEEN))
         if phases['otherDevice']['request.write'] < 1 or phases['otherDevice']['request.owned'] < 1:
             failures.append(f'run {number}: the block another device moved was not read again and put back')
     return failures

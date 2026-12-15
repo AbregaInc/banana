@@ -50,7 +50,7 @@ class CalendarPipelineVerdictTests(unittest.TestCase):
             'launchOccurrencePublications': self.changed('launch', {'published.occurrences': 2}),
             'launchGridResizesAfterFirst': self.changed('launch', {'Grid.resize': 2}),
             'launchPlanEvaluationsAfterFirstFrame': self.changed('launch', planAfterFirstFrame=2),
-            'unseenPlanEvaluations': self.changed('unseen', {'PlannerTab': 1}),
+            'unseenEvaluations': self.changed('unseen', {'PlannerTab': 1}),
         }
         self.assertEqual(set(cases), set(pipeline.LIMITS))
         for name, measured in cases.items():
@@ -69,11 +69,11 @@ class CalendarPipelineVerdictTests(unittest.TestCase):
         wrong['blocksAgree'] = False
         self.assertIn('busy blocks disagree', self.verdict(wrong)[0])
 
-    def test_every_plan_view_counts_toward_unseen_evaluations(self):
-        for name in ('PlannerTab', 'WeekView', 'MacWeekView'):
+    def test_the_root_and_every_plan_view_count_toward_unseen_evaluations(self):
+        for name in ('RootView', 'PlannerTab', 'WeekView', 'MacWeekView'):
             failures = self.verdict(self.changed('unseen', {name: 1}))
             self.assertEqual(len(failures), 1, failures)
-            self.assertIn('unseenPlanEvaluations 1 > 0', failures[0])
+            self.assertIn('unseenEvaluations 1 > 0', failures[0])
 
     def test_another_devices_change_must_be_read_and_put_back(self):
         ignored = self.changed('otherDevice', {'request.owned': 0})
