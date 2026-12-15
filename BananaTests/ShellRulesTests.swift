@@ -269,6 +269,23 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellComposerRoom.height(window: 320, topInset: 59, keyboard: 291, bottomInset: 0, gap: 8), 0)
     }
 
+    func testTheFullComposerStartsBelowTheTitleRowWhereverThatRowEnds() {
+        XCTAssertEqual(ShellComposerRoom.height(window: 678, topInset: 5, titleRowBottom: 72, keyboard: 336, bottomInset: 0, gap: 8), 262,
+                       "a title row that ends lower than the reserved row is cleared in full")
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: 100, keyboard: 336, bottomInset: 34, gap: 8), 416,
+                       "a title row inside the reserved row changes nothing")
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: nil, keyboard: 336, bottomInset: 34, gap: 8), 416)
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, titleRowBottom: 160, keyboard: 336, bottomInset: 34, gap: 8), 370,
+                       "a taller title row at large text sizes is cleared too")
+        for window in [320.0, 568, 678, 874, 1366] {
+            for title in [0.0, 44, 72, 111, 160, 400] {
+                let height = ShellComposerRoom.height(window: window, topInset: 59, titleRowBottom: title, keyboard: 291, bottomInset: 34, gap: 8)
+                XCTAssertGreaterThanOrEqual(height, 0)
+                if height > 0 { XCTAssertLessThanOrEqual(title + height + 8 + 291, window, "window \(window), title \(title)") }
+            }
+        }
+    }
+
     func testGeneralToastClearsTheWholeSkipNoticeForEveryMeasuredHeight() {
         for footer in [0.0, 52, 120, 180] {
             for notice in [36.0, 60, 100] {
@@ -379,6 +396,13 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(SideBarControls.controls(on: .mailList, verticalBar: true), [.compose, .options])
         XCTAssertEqual(SideBarControls.controls(on: .mailReader, verticalBar: true), [.back, .archive, .reply, .options])
         XCTAssertEqual(SideBarControls.controls(on: .chat, verticalBar: true), [.back, .options])
+    }
+
+    func testTheTitleRowLeavesTheBarForThePageAtAccessibilityTextSizes() {
+        XCTAssertTrue(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: true))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: true))
     }
 
     func testMailTakesKeyFocusOnlyWithAHardwareKeyboard() {

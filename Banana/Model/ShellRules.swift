@@ -427,9 +427,11 @@ enum ShellToastInset {
 enum ShellComposerRoom {
     static let topRow: Double = 52
 
-    static func height(window: Double, topInset: Double, keyboard: Double, bottomInset: Double, gap: Double) -> Double {
+    static func height(window: Double, topInset: Double, titleRowBottom: Double? = nil, keyboard: Double,
+                       bottomInset: Double, gap: Double) -> Double {
         let covered = keyboard > 0 ? keyboard : max(0, bottomInset)
-        return max(0, window - max(0, topInset) - topRow - covered - max(0, gap))
+        let top = max(max(0, topInset) + topRow, titleRowBottom ?? 0)
+        return max(0, window - top - covered - max(0, gap))
     }
 }
 
@@ -455,6 +457,10 @@ enum SideBarControls {
         case .mailReader: return [.back, .archive, .reply, .options]
         case .chat: return [.back, .options]
         }
+    }
+
+    static func titleRowInBar(verticalBar: Bool, accessibilityText: Bool) -> Bool {
+        verticalBar && !accessibilityText
     }
 }
 

@@ -174,6 +174,7 @@ final class OnboardingFlowTests: XCTestCase {
             XCTAssertEqual(scene.coveredArea, 0, "\(page): something is drawn over Banana")
             XCTAssertTrue(scene.drawnAbove.isEmpty, "\(page): Banana is not drawn last")
             XCTAssertTrue(scene.mascotInsideCanvas, "\(page): Banana leaves the picture")
+            XCTAssertTrue(scene.groundInsideWidth, "\(page): the ground under Banana runs past the picture's side")
         }
     }
 
@@ -220,5 +221,18 @@ final class OnboardingFlowTests: XCTestCase {
 
     func testAllowedLocationIsUsed() {
         XCTAssertEqual(LocationUse.unprompted(.allowed), .fetch)
+    }
+
+    func testFirstRunArtShrinksAboutItsCentreAndNeverGrows() {
+        XCTAssertEqual(FirstRunFit.artScales.first, 1)
+        XCTAssertEqual(FirstRunFit.artScales, FirstRunFit.artScales.sorted(by: >))
+        XCTAssertTrue(FirstRunFit.artScales.allSatisfy { $0 > 0 && $0 <= 1 })
+        let whole = FirstRunFit.Art(scale: 1, width: 400)
+        XCTAssertNil(whole.drawnWidth)
+        XCTAssertEqual(whole.sideRoom, 0)
+        let small = FirstRunFit.Art(scale: 0.7, width: 400)
+        XCTAssertEqual(small.drawnWidth ?? 0, 280, accuracy: 0.001)
+        XCTAssertEqual(small.sideRoom, 60, accuracy: 0.001)
+        XCTAssertNil(FirstRunFit.Art(scale: 0.7, width: 0).drawnWidth)
     }
 }

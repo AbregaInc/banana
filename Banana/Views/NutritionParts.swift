@@ -57,12 +57,41 @@ struct NutritionSummary: View {
         VStack(alignment: .leading, spacing: DS.Space.m) {
             StatValue(label: label, value: macros.map { $0.calories.rounded().formatted(.number.precision(.fractionLength(0))) },
                       unit: "kcal", size: size)
-            HStack(spacing: DS.Space.s) {
-                MacroTile(name: "Protein", grams: macros?.proteinGrams, color: DS.Palette.Macro.protein)
-                MacroTile(name: "Carbs", grams: macros?.carbohydrateGrams, color: DS.Palette.Macro.carbs)
-                MacroTile(name: "Fat", grams: macros?.fatGrams, color: DS.Palette.Macro.fat)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.s) {
+                    protein
+                    carbs
+                    fat
+                }
+                Grid(horizontalSpacing: DS.Space.s, verticalSpacing: DS.Space.s) {
+                    GridRow {
+                        protein
+                        carbs
+                    }
+                    GridRow {
+                        fat
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                    }
+                }
+                VStack(spacing: DS.Space.s) {
+                    protein
+                    carbs
+                    fat
+                }
             }
         }
+    }
+
+    private var protein: some View {
+        MacroTile(name: "Protein", grams: macros?.proteinGrams, color: DS.Palette.Macro.protein)
+    }
+
+    private var carbs: some View {
+        MacroTile(name: "Carbs", grams: macros?.carbohydrateGrams, color: DS.Palette.Macro.carbs)
+    }
+
+    private var fat: some View {
+        MacroTile(name: "Fat", grams: macros?.fatGrams, color: DS.Palette.Macro.fat)
     }
 }
 
@@ -102,8 +131,27 @@ struct NutritionWeekStrip: View {
 
     var body: some View {
         let calendar = index.calendar
-        HStack(spacing: DS.Space.xs) {
-            ForEach(NutritionDays.window(for: day, calendar: calendar), id: \.self) { date in
+        let dates = NutritionDays.window(for: day, calendar: calendar)
+        ViewThatFits(in: .horizontal) {
+            days(dates, fills: true)
+            ScrollViewReader { proxy in
+                let chosen = dates.first { calendar.isDate($0, inSameDayAs: day) }
+                ScrollView(.horizontal) {
+                    days(dates, fills: false)
+                }
+                .scrollIndicators(.hidden)
+                .defaultScrollAnchor(.trailing)
+                .onChange(of: chosen) { _, next in
+                    withAnimation { proxy.scrollTo(next, anchor: .center) }
+                }
+            }
+        }
+    }
+
+    private func days(_ dates: [Date], fills: Bool) -> some View {
+        let calendar = index.calendar
+        return HStack(spacing: DS.Space.xs) {
+            ForEach(dates, id: \.self) { date in
                 let selected = calendar.isDate(date, inSameDayAs: day)
                 let total = index.total(on: date)
                 Button { day = calendar.startOfDay(for: date) } label: {
@@ -111,22 +159,26 @@ struct NutritionWeekStrip: View {
                         Text(date.formatted(.dateTime.weekday(.abbreviated)))
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                         Text(date.formatted(.dateTime.day()))
                             .font(.headline.monospacedDigit())
                             .foregroundStyle(calendar.isDateInToday(date) ? DS.Palette.accent : .primary)
+                            .lineLimit(1)
                         Text(total.calories > 0
                              ? total.calories.rounded().formatted(.number.precision(.fractionLength(0)))
                              : DS.placeholder)
                             .font(.caption2.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .minimumScaleFactor(fills ? 0.8 : 1)
                         Circle()
                             .fill(DS.Palette.accent)
                             .frame(width: 5, height: 5)
                             .opacity(MealBacklogDays.items(inbox.items, on: date).isEmpty ? 0 : 1)
                     }
-                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, fills ? 0 : DS.Space.s)
+                    .frame(minWidth: fills ? nil : 44, maxWidth: fills ? .infinity : nil)
+                    .fixedSize(horizontal: !fills, vertical: false)
                     .padding(.vertical, DS.Space.s)
                     .background(selected ? DS.Palette.accent.opacity(DS.Tint.soft) : Color.clear,
                                 in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
