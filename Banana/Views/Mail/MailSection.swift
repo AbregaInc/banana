@@ -778,8 +778,15 @@ struct MailWhatsAppConversationScreen: View {
 
     @ViewBuilder private var titleView: some View {
         #if os(iOS)
-        let label = Text(chatTitle).font(.headline).lineLimit(1)
-        if let ref = EntityReference.whatsAppChat(account.names.key(chat.id), name: chatTitle) {
+        let jid = account.names.key(chat.id)
+        let label = HStack(spacing: DS.Space.s) {
+            MobileWhatsAppPortrait(jid: jid, size: DS.Row.iconTile) {
+                Monogram(initial: MailFace.initial(name: chatTitle, address: jid), hue: MailFace.hue(jid), size: DS.Row.iconTile)
+            }
+            .accessibilityHidden(true)
+            Text(chatTitle).font(.headline).lineLimit(1)
+        }
+        if let ref = EntityReference.whatsAppChat(jid, name: chatTitle) {
             EntityNameButton(reference: ref) { label }
         } else {
             label

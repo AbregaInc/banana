@@ -268,6 +268,52 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         return prepared
     }
 
+    private static let portraitWait: Duration = .seconds(12)
+
+    @MainActor private final class PortraitRace {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+        func settle(_ fetched: Bool) {
+            continuation?.resume(returning: fetched)
+            continuation = nil
+        }
+    }
+
+    func livePortrait(_ query: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let account = MacWhatsAppAccount.shared
+        guard let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        guard !query.jid.isEmpty, query.jid.utf8.count <= 256 else { throw WhatsAppRelayHostError.invalidMessage }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        let wait = Self.portraitWait
+        let settled = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let race = PortraitRace(continuation)
+            Task { @MainActor in
+                _ = await account.profilePhoto(for: query.jid, full: query.full)
+                race.settle(true)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: wait)
+                race.settle(false)
+            }
+        }
+        let saved = await account.savedPortrait(for: query.jid, full: query.full)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        guard let saved else {
+            let absent = settled && account.connection == .online
+            return WhatsAppPortrait.Reply(status: absent ? .none : .unavailable, ownerJID: owner, full: query.full)
+        }
+        return await Task.detached(priority: .utility) {
+            WhatsAppPortrait.reply(saved: saved.bytes, identity: saved.identity, modified: saved.modified,
+                                   full: query.full, owner: owner, known: query.known)
+        }.value
+    }
+
     func executeLiveAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard isAccessAllowed else {
             throw WhatsAppRelayHostError.unavailable

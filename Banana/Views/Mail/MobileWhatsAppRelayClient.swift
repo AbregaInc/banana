@@ -674,6 +674,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         syncedKeyFromMacThisSession = false
         lastError = nil
         try? FileManager.default.removeItem(at: Self.hubDirectory)
+        MobileWhatsAppPortraits.shared.clear()
     }
 
     private func handleCloudSettingChange() {

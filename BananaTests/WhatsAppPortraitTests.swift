@@ -1,0 +1,361 @@
+import CoreGraphics
+import ImageIO
+import UniformTypeIdentifiers
+import XCTest
+
+final class WhatsAppPortraitTests: XCTestCase {
+    private typealias Portrait = WhatsAppPortrait
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var now = Date(timeIntervalSince1970: 1_800_000_000)
+        func read() -> Date { lock.withLock { now } }
+        func advance(_ seconds: TimeInterval) { lock.withLock { now.addTimeInterval(seconds) } }
+    }
+
+    private final class Mac: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [Portrait.Request] = []
+        private var gate: CheckedContinuation<Void, Never>?
+        private var holds = false
+        private var answer: @Sendable (Portrait.Request) throws -> Portrait.Reply
+
+        init(_ answer: @escaping @Sendable (Portrait.Request) throws -> Portrait.Reply) { self.answer = answer }
+
+        var requests: [Portrait.Request] { lock.withLock { seen } }
+
+        func answers(_ next: @escaping @Sendable (Portrait.Request) throws -> Portrait.Reply) { lock.withLock { answer = next } }
+
+        func hold() { lock.withLock { holds = true } }
+
+        func release() {
+            let waiting = lock.withLock { () -> CheckedContinuation<Void, Never>? in
+                holds = false
+                defer { gate = nil }
+                return gate
+            }
+            waiting?.resume()
+        }
+
+        func fetch(_ request: Portrait.Request) async throws -> Portrait.Reply {
+            let (held, answer) = lock.withLock { () -> (Bool, @Sendable (Portrait.Request) throws -> Portrait.Reply) in
+                seen.append(request)
+                return (holds, self.answer)
+            }
+            if held {
+                await withCheckedContinuation { continuation in
+                    let open = lock.withLock { () -> Bool in
+                        if holds { gate = continuation }
+                        return !holds
+                    }
+                    if open { continuation.resume() }
+                }
+            }
+            return try answer(request)
+        }
+    }
+
+    private let owner = "15550001111@s.whatsapp.net"
+    private let phone = "15550002222@s.whatsapp.net"
+    private let alias = "202@lid"
+    private var root: URL!
+    private var clock: Clock!
+
+    override func setUpWithError() throws {
+        root = FileManager.default.temporaryDirectory.appending(path: "whatsapp-portraits-" + UUID().uuidString)
+        clock = Clock()
+    }
+
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func picture(side: Int = 96, noise: Bool = false) -> Data {
+        var pixels = [UInt8](repeating: 180, count: side * side * 4)
+        if noise { for index in pixels.indices { pixels[index] = UInt8.random(in: 0...255) } }
+        let image = pixels.withUnsafeMutableBytes { buffer in
+            CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!.makeImage()!
+        }
+        let output = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, image, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        return output as Data
+    }
+
+    private func found(_ bytes: Data, as identity: String, by owner: String? = nil) -> @Sendable (Portrait.Request) throws -> Portrait.Reply {
+        let owner = owner ?? self.owner
+        return { request in
+            Portrait.reply(saved: bytes, identity: identity, modified: Date(timeIntervalSince1970: 1_700_000_000),
+                           full: request.full, owner: owner, known: request.known)
+        }
+    }
+
+    private func store(_ mac: Mac, policy: WhatsAppPortraitStore.Policy = .init()) -> WhatsAppPortraitStore {
+        let clock = clock!
+        return WhatsAppPortraitStore(directory: root, policy: policy, clock: { clock.read() }) { try await mac.fetch($0) }
+    }
+
+    func testRequestAndReplyKeepTheirWireShape() throws {
+        XCTAssertEqual(Portrait.operation, "whatsapp.hub.portrait.v1")
+        let request = Portrait.Request(jid: phone, full: true, known: "abc")
+        let sent = try JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+        XCTAssertEqual(sent?["jid"] as? String, phone)
+        XCTAssertEqual(sent?["full"] as? Bool, true)
+        XCTAssertEqual(sent?["known"] as? String, "abc")
+        XCTAssertEqual(try JSONDecoder().decode(Portrait.Request.self, from: Data(#"{"jid":"202@lid","full":false}"#.utf8)),
+                       Portrait.Request(jid: alias, full: false, known: nil))
+
+        let bytes = picture()
+        let reply = Portrait.reply(saved: bytes, identity: alias, modified: Date(timeIntervalSince1970: 1_700_000_000.5),
+                                   full: false, owner: owner, known: nil)
+        XCTAssertEqual(reply.status, .image)
+        XCTAssertEqual(reply.identity, alias)
+        XCTAssertEqual(reply.ownerJID, owner)
+        XCTAssertEqual(reply.modifiedMS, 1_700_000_000_500)
+        XCTAssertEqual(reply.mimeType, "image/png")
+        XCTAssertEqual(reply.version, Portrait.version(of: bytes))
+        XCTAssertEqual(reply.dataBase64.flatMap { Data(base64Encoded: $0) }, bytes)
+        XCTAssertEqual(try JSONDecoder().decode(Portrait.Reply.self, from: JSONEncoder().encode(reply)), reply)
+        let bare = try JSONDecoder().decode(Portrait.Reply.self, from: Data(#"{"status":"none","ownerJID":"1@s.whatsapp.net","full":true}"#.utf8))
+        XCTAssertEqual(bare, Portrait.Reply(status: .none, ownerJID: "1@s.whatsapp.net", full: true))
+    }
+
+    func testAKnownVersionIsAnsweredWithoutBytes() {
+        let bytes = picture()
+        let reply = Portrait.reply(saved: bytes, identity: phone, modified: Date(), full: false, owner: owner, known: Portrait.version(of: bytes))
+        XCTAssertEqual(reply.status, .unchanged)
+        XCTAssertNil(reply.dataBase64)
+        XCTAssertEqual(Portrait.reply(saved: bytes, identity: phone, modified: Date(), full: false, owner: owner, known: "older").status, .image)
+    }
+
+    func testAReplyStaysWithinTheLinkFrame() throws {
+        let large = picture(side: 600, noise: true)
+        let limit = 150_000
+        XCTAssertGreaterThan(large.count, limit)
+        let reply = Portrait.reply(saved: large, identity: phone, modified: Date(), full: true, owner: owner, known: nil, maxBytes: limit)
+        XCTAssertEqual(reply.status, .image)
+        XCTAssertEqual(reply.mimeType, "image/jpeg")
+        XCTAssertEqual(reply.version, Portrait.version(of: large))
+        let sent = try XCTUnwrap(reply.dataBase64.flatMap { Data(base64Encoded: $0) })
+        XCTAssertLessThanOrEqual(sent.count, limit)
+        XCTAssertNotNil(Portrait.decode(sent, full: true))
+
+        XCTAssertEqual(Portrait.reply(saved: large, identity: phone, modified: Date(), full: true, owner: owner, known: nil, maxBytes: 200).status, .unavailable)
+        XCTAssertEqual(Portrait.reply(saved: Data("not a picture".utf8), identity: phone, modified: Date(), full: false, owner: owner, known: nil).status, .unavailable)
+
+        let fullest = Portrait.Reply(status: .image, ownerJID: owner, full: true, identity: phone, version: String(repeating: "f", count: 32),
+                                     modifiedMS: .max, mimeType: "image/jpeg",
+                                     dataBase64: Data(count: Portrait.maxReplyBytes).base64EncodedString())
+        XCTAssertLessThan(try JSONEncoder().encode(fullest).count + 4_096, DesktopCloudRelay.maximumFrame)
+    }
+
+    func testAPictureIsFoundUnderEitherIdentityOfOnePerson() async throws {
+        let mac = Mac(found(picture(), as: alias))
+        let first = store(mac)
+        let fetched = await first.image(owner: owner, identities: [phone, alias], full: false)
+        XCTAssertNotNil(fetched)
+        XCTAssertEqual(mac.requests, [Portrait.Request(jid: phone, full: false, known: nil)])
+        XCTAssertNotNil(first.cached(owner: owner, identities: [phone, alias], full: false))
+
+        let relaunched = store(mac)
+        let byAlias = await relaunched.image(owner: owner, identities: [alias], full: false)
+        let byBoth = await relaunched.image(owner: owner, identities: [phone, alias], full: false)
+        XCTAssertNotNil(byAlias)
+        XCTAssertNotNil(byBoth)
+        XCTAssertEqual(mac.requests.count, 1)
+
+        _ = await relaunched.image(owner: owner, identities: [phone, alias], full: true)
+        XCTAssertEqual(mac.requests.last, Portrait.Request(jid: phone, full: true, known: nil))
+        mac.answers(found(picture(), as: phone, by: "15550009999@s.whatsapp.net"))
+        let other = await relaunched.image(owner: "15550009999@s.whatsapp.net", identities: [phone, alias], full: false)
+        XCTAssertNotNil(other)
+        XCTAssertEqual(mac.requests.count, 3)
+    }
+
+    func testAPictureForAnotherAccountIsNotKept() async {
+        let mac = Mac(found(picture(), as: phone, by: "15550009999@s.whatsapp.net"))
+        let portraits = store(mac)
+        let image = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNil(image)
+        let relaunched = await store(mac).image(owner: owner, identities: [phone], full: false, savedOnly: true)
+        XCTAssertNil(relaunched)
+    }
+
+    func testAMissingPictureIsRememberedThenAskedAgain() async {
+        let owner = owner
+        let mac = Mac { Portrait.Reply(status: .none, ownerJID: owner, full: $0.full) }
+        let portraits = store(mac)
+        for _ in 0..<3 {
+            let image = await portraits.image(owner: owner, identities: [phone], full: false)
+            XCTAssertNil(image)
+        }
+        XCTAssertEqual(mac.requests.count, 1)
+        clock.advance(600)
+        let relaunched = store(mac)
+        let again = await relaunched.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNil(again)
+        XCTAssertEqual(mac.requests.count, 1)
+        clock.advance(301)
+        mac.answers(found(picture(), as: phone))
+        let appeared = await relaunched.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(appeared)
+        XCTAssertEqual(mac.requests.count, 2)
+    }
+
+    func testASavedPictureShowsWhileItIsRefreshedOnceADay() async throws {
+        let bytes = picture()
+        let mac = Mac(found(bytes, as: phone))
+        let portraits = store(mac)
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        clock.advance(86_399)
+        let fresh = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(fresh)
+        XCTAssertEqual(mac.requests.count, 1)
+
+        clock.advance(2)
+        mac.hold()
+        let stale = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(stale)
+        try await settled { mac.requests.count == 2 }
+        XCTAssertEqual(mac.requests.last, Portrait.Request(jid: phone, full: false, known: Portrait.version(of: bytes)))
+        mac.release()
+        let root = root!
+        try await settled {
+            let index = (try? Data(contentsOf: root.appending(path: "index.json")))
+                .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: [String: Any]] } ?? [:]
+            return index.values.compactMap { $0["checked"] as? Double } == [1_800_086_401]
+        }
+
+        clock.advance(86_399)
+        let confirmed = await store(mac).image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(confirmed)
+        XCTAssertEqual(mac.requests.count, 2)
+    }
+
+    func testAFailedRefreshWaitsBeforeTryingAgain() async throws {
+        let mac = Mac(found(picture(), as: phone))
+        let portraits = store(mac)
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        clock.advance(86_401)
+        mac.answers { _ in throw URLError(.timedOut) }
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        try await settled { mac.requests.count == 2 }
+        try await Task.sleep(for: .milliseconds(50))
+        mac.answers(found(picture(), as: phone))
+        clock.advance(899)
+        let waiting = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(waiting)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(mac.requests.count, 2)
+        clock.advance(2)
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        try await settled { mac.requests.count == 3 }
+    }
+
+    func testRowsAskingForOnePictureShareOneRequest() async throws {
+        let mac = Mac(found(picture(), as: phone))
+        mac.hold()
+        let portraits = store(mac)
+        let owner = owner, phone = phone
+        let rows = (0..<5).map { _ in Task { await portraits.image(owner: owner, identities: [phone], full: false) != nil } }
+        try await settled { mac.requests.count == 1 }
+        try await Task.sleep(for: .milliseconds(50))
+        mac.release()
+        for row in rows {
+            let shown = await row.value
+            XCTAssertTrue(shown)
+        }
+        XCTAssertEqual(mac.requests.count, 1)
+    }
+
+    func testARowThatLeftTheScreenIsNotFetched() async throws {
+        let mac = Mac(found(picture(), as: phone))
+        mac.hold()
+        var policy = WhatsAppPortraitStore.Policy()
+        policy.lanes = 1
+        let portraits = store(mac, policy: policy)
+        let owner = owner, phone = phone
+        let visible = Task { await portraits.image(owner: owner, identities: [phone], full: false) != nil }
+        try await settled { mac.requests.count == 1 }
+        let scrolledAway = Task { await portraits.image(owner: owner, identities: ["303@lid"], full: false) != nil }
+        try await Task.sleep(for: .milliseconds(50))
+        scrolledAway.cancel()
+        let abandoned = await scrolledAway.value
+        XCTAssertFalse(abandoned)
+        mac.release()
+        let shown = await visible.value
+        XCTAssertTrue(shown)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(mac.requests.map(\.jid), [phone])
+    }
+
+    func testAnOlderMacIsAskedOnceThenLeftAlone() async {
+        let incompatible = DesktopPeerLink.Failure.incompatible.localizedDescription
+        XCTAssertTrue(Portrait.declined(DesktopPeerLink.Failure.rejected(incompatible), incompatible: incompatible))
+        XCTAssertFalse(Portrait.declined(DesktopPeerLink.Failure.timeout, incompatible: incompatible))
+
+        let mac = Mac { _ in throw Portrait.Failure.declined }
+        let portraits = store(mac)
+        for row in 0..<20 {
+            let image = await portraits.image(owner: owner, identities: ["\(row)@lid"], full: false)
+            XCTAssertNil(image)
+        }
+        XCTAssertEqual(mac.requests.count, 1)
+        clock.advance(3_599)
+        _ = await portraits.image(owner: owner, identities: ["30@lid"], full: false)
+        XCTAssertEqual(mac.requests.count, 1)
+        clock.advance(2)
+        mac.answers(found(picture(), as: "31@lid"))
+        let updated = await portraits.image(owner: owner, identities: ["31@lid"], full: false)
+        XCTAssertNotNil(updated)
+        XCTAssertEqual(mac.requests.count, 2)
+    }
+
+    func testAnUnreachableMacPausesEveryRow() async {
+        let mac = Mac { _ in throw URLError(.cannotConnectToHost) }
+        let portraits = store(mac)
+        for row in 0..<10 {
+            let image = await portraits.image(owner: owner, identities: ["\(row)@lid"], full: false)
+            XCTAssertNil(image)
+        }
+        XCTAssertEqual(mac.requests.count, 1)
+        clock.advance(RetryPause.first + 1)
+        _ = await portraits.image(owner: owner, identities: ["11@lid"], full: false)
+        XCTAssertEqual(mac.requests.count, 2)
+        mac.answers(found(picture(), as: "12@lid"))
+        await portraits.resume()
+        let back = await portraits.image(owner: owner, identities: ["12@lid"], full: false)
+        XCTAssertNotNil(back)
+    }
+
+    func testSavedOnlyNeverAsksTheMac() async {
+        let mac = Mac(found(picture(), as: phone))
+        let portraits = store(mac)
+        let image = await portraits.image(owner: owner, identities: [phone], full: false, savedOnly: true)
+        XCTAssertNil(image)
+        XCTAssertTrue(mac.requests.isEmpty)
+    }
+
+    func testPicturesStayOutOfBackupsAndClearWithTheAccount() async throws {
+        let mac = Mac(found(picture(), as: phone))
+        let portraits = store(mac)
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertEqual(try root.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: root.appending(path: Portrait.fileName(identity: owner + "\n" + phone, full: false)).path))
+        await portraits.reset()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.path))
+        XCTAssertNil(portraits.cached(owner: owner, identities: [phone], full: false))
+        _ = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertEqual(mac.requests.count, 2)
+    }
+
+    private func settled(_ condition: @escaping () -> Bool) async throws {
+        for _ in 0..<400 {
+            if condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("The expected request never happened")
+    }
+}
