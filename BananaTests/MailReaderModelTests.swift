@@ -139,6 +139,23 @@ import Combine
         XCTAssertTrue(MailMessageDisplay(message).senderIsMe)
     }
 
+    func testAMessageCarriesBothItsFullAndItsShortDate() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let locale = Locale(identifier: "en_US")
+        let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 9, minute: 41))!
+        var message = conversation(body: .text).messages[0]
+        message.date = calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 9, minute: 12))!
+        let display = MailMessageDisplay(message, now: now, calendar: calendar, locale: locale)
+        XCTAssertEqual(display.shortDate, "Oct 5")
+        XCTAssertTrue(display.date.contains("Mon") && display.date.contains("9:12"), display.date)
+        message.date = calendar.date(from: DateComponents(year: 2025, month: 12, day: 2, hour: 9, minute: 12))!
+        XCTAssertEqual(MailMessageDisplay(message, now: now, calendar: calendar, locale: locale).shortDate, "Dec 2, 2025")
+        let given = MailMessageDisplay(message, now: now, calendar: calendar, locale: locale,
+                                       formattedDate: "full", formattedDay: "short")
+        XCTAssertEqual([given.date, given.shortDate], ["full", "short"])
+    }
+
     func testBlankSenderNameFallsBackToAddress() {
         var message = conversation(body: .text).messages[0]
         for name in ["", "  \n "] {

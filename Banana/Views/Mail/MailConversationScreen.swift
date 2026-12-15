@@ -622,6 +622,49 @@ private struct MailConversationHeader: View {
     }
 }
 
+private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, recipientLine, ownLine }
+
+#if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+private struct MailRecipientScroller<Names: View>: View {
+    private let names: Names
+    @Environment(\.layoutDirection) private var direction
+    @State private var fade = MailOverflowFade.Edges(leading: false, trailing: true)
+
+    init(@ViewBuilder names: () -> Names) {
+        self.names = names()
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 4) { names }
+                .frame(minHeight: DS.Space.l, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: MailOverflowFade.Edges.self) {
+            MailOverflowFade.edges(offset: $0.contentOffset.x + $0.contentInsets.leading,
+                                   content: $0.contentSize.width, viewport: $0.containerSize.width,
+                                   rightToLeft: direction == .rightToLeft)
+        } action: { _, edges in
+            fade = edges
+        }
+        .mask {
+            let left = direction == .rightToLeft ? fade.trailing : fade.leading
+            let right = direction == .rightToLeft ? fade.leading : fade.trailing
+            HStack(spacing: 0) {
+                LinearGradient(colors: [left ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: DS.Space.xl)
+                Color.black
+                LinearGradient(colors: [.black, right ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: DS.Space.xl)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .accessibilityIdentifier("mail.recipients.scroller")
+    }
+}
+#endif
+
 struct MailMessageCard: View {
 
     let message: MailMessageDisplay
@@ -646,6 +689,8 @@ struct MailMessageCard: View {
     private var canReply: Bool {
         message.canReply && reply != nil && session?.allowsComposing == true
     }
+
+    @ScaledMetric(relativeTo: .caption) private var recipientRoom: CGFloat = 72
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -718,67 +763,11 @@ struct MailMessageCard: View {
 
     private var header: some View {
         HStack(spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                HStack(alignment: .firstTextBaseline) {
-                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                    EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
-                        senderLabel
-                    }
-                    .accessibilityIdentifier("mail.sender." + message.id.message)
-                    .contextMenu {
-                        Button("Message details") { session?.askForDetails(toggles: false) }
-                        if MailAddressRules.isValid(message.senderAddress) {
-                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
-                        }
-                    }
-                    #else
-                    Menu {
-                        Button("Message details") { session?.askForDetails(toggles: false) }
-                        if MailAddressRules.isValid(message.senderAddress) {
-                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
-                        }
-                    } label: {
-                        senderLabel
-                            .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                    } primaryAction: {
-                        session?.askForDetails(toggles: false)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .tint(.primary)
-                    .zIndex(1)
-                    .disabled(session == nil)
-                    .accessibilityLabel(message.sender)
-                    .accessibilityHint("Shows the details")
-                    .accessibilityIdentifier("mail.sender." + message.id.message)
-                    #endif
-                    Spacer(minLength: DS.Space.s)
-                    Text(message.date)
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-                }
-                .zIndex(1)
-                #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 4) {
-                        recipientNames(message.to, role: "To")
-                        recipientNames(message.cc, role: "Cc")
-                    }
-                    .frame(minHeight: DS.Space.l, alignment: .leading)
-                }.fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { session?.askForDetails(toggles: false) }
-                .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
-                #else
-                Text(message.recipients)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { session?.askForDetails(toggles: false) }
-                #endif
+            ViewThatFits(in: .horizontal) {
+                headerLines(.senderLineFull)
+                headerLines(.senderLineShort)
+                headerLines(.recipientLine)
+                headerLines(.ownLine)
             }
             if hasOriginal || canReply {
                 HStack(spacing: DS.Space.hair) {
@@ -793,6 +782,97 @@ struct MailMessageCard: View {
                 }
             }
         }
+    }
+
+    private func headerLines(_ place: MailHeaderDatePlace) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.hair) {
+            HStack(alignment: .firstTextBaseline) {
+                senderControl
+                if place == .senderLineFull || place == .senderLineShort {
+                    Spacer(minLength: DS.Space.s)
+                    dateLabel(place == .senderLineFull ? message.date : message.shortDate)
+                }
+            }
+            .zIndex(1)
+            HStack(spacing: DS.Space.s) {
+                recipientLine
+                    .frame(idealWidth: place == .recipientLine ? recipientRoom : 0, maxWidth: .infinity, alignment: .leading)
+                if place == .recipientLine { dateLabel(message.shortDate) }
+            }
+            if place == .ownLine { dateLabel(message.shortDate) }
+        }
+    }
+
+    private func dateLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .textSelection(.enabled)
+            .accessibilityLabel(message.date)
+            .accessibilityIdentifier("mail.message.date." + message.id.message)
+    }
+
+    @ViewBuilder private var senderControl: some View {
+        #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+        EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
+            senderLabel
+        }
+        .accessibilityIdentifier("mail.sender." + message.id.message)
+        .contextMenu {
+            Button("Message details") { session?.askForDetails(toggles: false) }
+            if MailAddressRules.isValid(message.senderAddress) {
+                Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
+            }
+        }
+        #else
+        Menu {
+            Button("Message details") { session?.askForDetails(toggles: false) }
+            if MailAddressRules.isValid(message.senderAddress) {
+                Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
+            }
+        } label: {
+            senderLabel
+                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            session?.askForDetails(toggles: false)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(.primary)
+        .zIndex(1)
+        .disabled(session == nil)
+        .accessibilityLabel(message.sender)
+        .accessibilityHint("Shows the details")
+        .accessibilityIdentifier("mail.sender." + message.id.message)
+        #endif
+    }
+
+    @ViewBuilder private var recipientLine: some View {
+        #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                recipientNames(message.to, role: "To")
+                recipientNames(message.cc, role: "Cc")
+            }
+            .frame(minHeight: DS.Space.l, alignment: .leading)
+            MailRecipientScroller {
+                recipientNames(message.to, role: "To")
+                recipientNames(message.cc, role: "Cc")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { session?.askForDetails(toggles: false) }
+        .font(.caption).foregroundStyle(.secondary)
+        #else
+        Text(message.recipients)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { session?.askForDetails(toggles: false) }
+        #endif
     }
 
     #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))

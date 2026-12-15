@@ -156,10 +156,12 @@ final class MailReaderModel: ObservableObject {
         if let conversation {
             let calendar = Calendar.current, locale = Locale.current, now = Date()
             let dates = MailDateText.fullFormatter(calendar: calendar, locale: locale)
+            let days = MailDateText.Rows(now: now, calendar: calendar, locale: locale)
             facts = MailConversationFacts(conversation, formatDate: dates.string(from:))
             messages = visible.map {
                 MailMessageDisplay($0, now: now, calendar: calendar, locale: locale,
-                                   formattedDate: dates.string(from: $0.date))
+                                   formattedDate: dates.string(from: $0.date),
+                                   formattedDay: days.day(for: $0.date))
             }
         } else {
             facts = nil

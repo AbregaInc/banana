@@ -50,7 +50,15 @@ final class SideBarShellUITest: XCTestCase {
         compose.tap()
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "Compose must open the composer")
         keep("mail-compose")
-        XCTAssertFalse(app.buttons[MailID.placeMenu].exists, "the mailbox title steps aside while a message is being written")
+        let title = app.buttons[MailID.placeMenu]
+        XCTAssertTrue(title.exists, "the mailbox title keeps the row the composer leaves free\n" + app.debugDescription)
+        XCTAssertFalse(compose.exists, "Compose steps aside while a message is being written")
+        let body = app.descendants(matching: .any)[MailID.composerBody].firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertGreaterThanOrEqual(body.frame.minY, title.frame.maxY, "the composer opens below the title row")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", MailID.row("")))
+        XCTAssertTrue(rows.allElementsBoundByIndex.allSatisfy { !$0.isHittable || $0.frame.minY >= title.frame.maxY - 1 },
+                      "no part of a message row shows above the composer in the title's place")
     }
 
     func testTheComposersControlsStayAboveTheKeyboard() throws {

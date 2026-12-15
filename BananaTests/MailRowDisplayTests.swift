@@ -162,6 +162,33 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertTrue(full.contains("Mon") && full.contains("Oct") && full.contains("9:12 AM"), full)
     }
 
+    func testAMessagesShortDateIsTheDayAndMonthWithTheYearOnlyWhenItDiffers() {
+        XCTAssertEqual(MailDateText.day(moment(2026, 10, 5), now: now, calendar: utc, locale: us), "Oct 5",
+                       "today keeps its day: the short form stands in for a full date, not for a row's time")
+        XCTAssertEqual(MailDateText.day(moment(2026, 10, 4), now: now, calendar: utc, locale: us), "Oct 4")
+        XCTAssertEqual(MailDateText.day(moment(2026, 9, 28), now: now, calendar: utc, locale: us), "Sep 28")
+        XCTAssertEqual(MailDateText.day(moment(2025, 12, 2), now: now, calendar: utc, locale: us), "Dec 2, 2025")
+        XCTAssertEqual(MailDateText.day(moment(2026, 10, 5), now: now, calendar: utc, locale: gb), "5 Oct")
+        let rows = MailDateText.Rows(now: now, calendar: utc, locale: us)
+        XCTAssertEqual(rows.day(for: moment(2026, 10, 5)), "Oct 5")
+        XCTAssertEqual(plain(rows.string(for: moment(2026, 10, 5))), "9:12 AM", "row dates are unchanged")
+    }
+
+    func testAnOverflowingLineFadesOnlyTheEdgesThatHideSomething() {
+        typealias Edges = MailOverflowFade.Edges
+        XCTAssertEqual(MailOverflowFade.edges(offset: 0, content: 900, viewport: 300), Edges(leading: false, trailing: true))
+        XCTAssertEqual(MailOverflowFade.edges(offset: 200, content: 900, viewport: 300), Edges(leading: true, trailing: true))
+        XCTAssertEqual(MailOverflowFade.edges(offset: 600, content: 900, viewport: 300), Edges(leading: true, trailing: false))
+        XCTAssertEqual(MailOverflowFade.edges(offset: 0, content: 300, viewport: 300), Edges(leading: false, trailing: false))
+        XCTAssertEqual(MailOverflowFade.edges(offset: 0, content: 120, viewport: 300), Edges(leading: false, trailing: false))
+        XCTAssertEqual(MailOverflowFade.edges(offset: -40, content: 900, viewport: 300), Edges(leading: false, trailing: true),
+                       "a bounce past the start shows no fade there")
+        XCTAssertEqual(MailOverflowFade.edges(offset: 600, content: 900, viewport: 300, rightToLeft: true),
+                       Edges(leading: false, trailing: true), "right to left starts at the far offset")
+        XCTAssertEqual(MailOverflowFade.edges(offset: 0, content: 900, viewport: 300, rightToLeft: true),
+                       Edges(leading: true, trailing: false))
+    }
+
     func testStylesBecomeAttributesAndSafeLinksRemainInteractive() {
         let runs = [
             MailTextRun(text: "plain "),

@@ -70,9 +70,17 @@ final class ShellChrome: ObservableObject {
         guard let window = Self.keyWindow else { return 520 }
         return CGFloat(ShellComposerRoom.height(window: Double(window.bounds.height),
                                                 topInset: Double(window.safeAreaInsets.top),
+                                                titleRowBottom: titleRowBottom.map(Double.init),
                                                 keyboard: Double(keyboardHeight),
                                                 bottomInset: Double(window.safeAreaInsets.bottom),
                                                 gap: Double(DS.Space.s)))
+    }
+
+    @Published private(set) var titleRowBottom: CGFloat?
+
+    func setTitleRowBottom(_ bottom: CGFloat?) {
+        let rounded = bottom.flatMap { $0.isFinite ? $0.rounded() : nil }
+        if rounded != titleRowBottom { titleRowBottom = rounded }
     }
 
     @Published private(set) var barShown = true
