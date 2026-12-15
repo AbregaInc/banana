@@ -250,6 +250,25 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellToastInset.bottom(footerHeight: 0), 0, "no footer")
     }
 
+    func testTheFullComposerNeverClaimsMoreHeightThanTheDisplayLeavesAboveTheKeyboard() {
+        for window in [320.0, 568, 678, 874, 1366] {
+            for keyboard in [0.0, 216, 291, 336, 420] {
+                let height = ShellComposerRoom.height(window: window, topInset: 59, keyboard: keyboard, bottomInset: 34, gap: 8)
+                let covered = keyboard > 0 ? keyboard : 34
+                XCTAssertGreaterThanOrEqual(height, 0)
+                if height > 0 {
+                    XCTAssertLessThanOrEqual(59 + ShellComposerRoom.topRow + height + 8 + covered, window,
+                                             "window \(window), keyboard \(keyboard)")
+                }
+            }
+        }
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, keyboard: 336, bottomInset: 34, gap: 8), 416)
+        XCTAssertEqual(ShellComposerRoom.height(window: 874, topInset: 62, keyboard: 0, bottomInset: 34, gap: 8), 718)
+        XCTAssertEqual(ShellComposerRoom.height(window: 678, topInset: 59, keyboard: 336, bottomInset: 0, gap: 8), 223,
+                       "a short display gets the room it has, not a fixed minimum")
+        XCTAssertEqual(ShellComposerRoom.height(window: 320, topInset: 59, keyboard: 291, bottomInset: 0, gap: 8), 0)
+    }
+
     func testGeneralToastClearsTheWholeSkipNoticeForEveryMeasuredHeight() {
         for footer in [0.0, 52, 120, 180] {
             for notice in [36.0, 60, 100] {

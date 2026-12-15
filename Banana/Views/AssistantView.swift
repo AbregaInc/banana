@@ -192,6 +192,7 @@ struct AssistantView: View {
         .onChange(of: assistant.available) { _, _ in submitPendingQuestion() }
         .onChange(of: assistant.busy) { _, _ in submitPendingQuestion() }
         .onChange(of: assistant.sending) { _, _ in submitPendingQuestion() }
+        .onChange(of: assistant.checkingAvailability) { _, _ in submitPendingQuestion() }
     }
 
     private func restoreDraft() {
@@ -442,6 +443,11 @@ struct AssistantView: View {
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
+                #if os(iOS)
+                .onChange(of: assistant.offline.waiting(in: assistant.selected).last?.id) { _, id in
+                    if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
+                }
+                #endif
                 .onChange(of: assistant.workspace?.allActions.map(\.id) ?? []) { _, ids in
                     if !ids.isEmpty { proxy.scrollTo("assistant.workspace.top", anchor: .top) }
                 }
@@ -523,7 +529,7 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
-            AgentInputField(text: composerText, focused: $composerFocused, send: send)
+            AgentInputField(text: composerText, focused: $composerFocused, send: send, choose: offlineChooser)
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
@@ -661,13 +667,84 @@ struct AssistantView: View {
             Button("Load earlier messages") { Task { await assistant.loadEarlier() } }
                 .accessibilityIdentifier("assistant.earlier")
         }
-        ForEach(assistant.messages) { message in messageView(message).id(message.id) }
+        ForEach(assistant.messages) { message in
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                messageView(message)
+                #if os(iOS)
+                if let answer = assistant.offline.phoneAnswer(forMessage: message.id, in: assistant.selected) {
+                    phoneAnswerRow(answer)
+                }
+                #endif
+            }
+            .id(message.id)
+        }
         if assistant.busy {
             StreamingAssistantRow(
                 conversationID: assistant.selected,
                 hasInFlightActivity: assistant.messages.last?.role == "activity",
             )
         }
+        #if os(iOS)
+        ForEach(assistant.offline.waiting(in: assistant.selected)) { item in waitingRow(item) }
+        #endif
+    }
+
+    #if os(iOS)
+    private func phoneAnswerRow(_ answer: AssistantOfflineLedger.PhoneAnswer) -> some View {
+        HStack(spacing: DS.Space.m) {
+            Label(AssistantOfflineCopy.answered(deviceName: DeviceRole.current.name),
+                  systemImage: DeviceRole.current == .pad ? "ipad" : "iphone")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.offline.answered")
+            if !answer.redone {
+                Button { assistant.redoOnMac(answer.id) } label: {
+                    Text(AssistantOfflineCopy.redo).frame(minHeight: DS.Row.minHeight).contentShape(Rectangle())
+                }
+                .buttonStyle(.inline)
+                .accessibilityIdentifier("assistant.offline.redo")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func waitingRow(_ item: AssistantOfflineLedger.Waiting) -> some View {
+        VStack(alignment: .trailing, spacing: DS.Space.xs) {
+            userBubble(item.text)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("You, " + item.text)
+                .accessibilityIdentifier("assistant.offline.waiting.message")
+            Label(AssistantOfflineCopy.waiting, systemImage: "desktopcomputer")
+                .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("assistant.offline.waiting")
+            HStack(spacing: DS.Space.m) {
+                Button { Task { await assistant.answerWaitingOnDevice(item.id) } } label: {
+                    Text(AssistantOfflineChoice.answerOnDevice.title(deviceName: DeviceRole.current.name))
+                        .frame(minHeight: DS.Row.minHeight).contentShape(Rectangle())
+                }
+                .disabled(!assistant.available || conversationActionsDisabled)
+                .accessibilityIdentifier("assistant.offline.waiting.answerHere")
+                Button { assistant.cancelWaiting(item.id) } label: {
+                    Text(AssistantOfflineCopy.cancel).frame(minHeight: DS.Row.minHeight).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("assistant.offline.waiting.cancel")
+            }
+            .buttonStyle(.inline)
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .id(item.id)
+    }
+    #endif
+
+    private func userBubble(_ text: String) -> some View {
+        Text(text)
+            .font(.body)
+            .lineSpacing(3)
+            .textSelection(.enabled)
+            .padding(.vertical, DS.Space.s)
+            .padding(.horizontal, DS.Space.m)
+            .background(DS.Palette.selection, in: .rect(cornerRadius: DS.Radius.panel))
+            .padding(.leading, DS.Space.xl)
+            .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     @ViewBuilder private func messageView(_ message: AssistantMessage) -> some View {
@@ -692,15 +769,7 @@ struct AssistantView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         } else if message.role == "user" {
-            Text(message.text)
-                .font(.body)
-                .lineSpacing(3)
-                .textSelection(.enabled)
-                .padding(.vertical, DS.Space.s)
-                .padding(.horizontal, DS.Space.m)
-                .background(DS.Palette.selection, in: .rect(cornerRadius: DS.Radius.panel))
-                .padding(.leading, DS.Space.xl)
-                .frame(maxWidth: .infinity, alignment: .trailing)
+            userBubble(message.text)
                 .accessibilityLabel("You, " + message.text)
                 .accessibilityIdentifier("assistant.message.user")
         } else {
@@ -768,19 +837,53 @@ struct AssistantView: View {
     }
 
     private func submitPendingQuestion() {
-        guard let text = pendingQuestion, assistant.selected != nil, assistant.available, !conversationActionsDisabled else { return }
+        guard let text = pendingQuestion, assistant.selected != nil, !conversationActionsDisabled else { return }
+        #if os(iOS)
+        let route = assistant.offlineRoute
+        #else
+        let route = AssistantRoute.send
+        #endif
+        var choice: AssistantOfflineChoice?
+        if route.offersChoice {
+            guard assistant.available || !assistant.checkingAvailability else { return }
+            choice = route.returnKeyChoice
+            if choice == nil || (choice == .answerOnDevice && !assistant.available) {
+                pendingQuestion = nil
+                incomingDraft = text
+                composerFocused = true
+                return
+            }
+        }
+        guard choice == .sendWhenMacIsBack || assistant.available else { return }
         pendingQuestion = nil
         let owner = assistant.historyOwner, selection = assistant.selected
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
-            if !(await assistant.send(text)), assistant.historyOwner == owner, assistant.selected == selection {
+            if !(await deliver(text, choice)), assistant.historyOwner == owner, assistant.selected == selection {
                 incomingDraft = text
                 composerFocused = true
             }
         }
     }
 
-    private func send() {
+    private func deliver(_ text: String, _ choice: AssistantOfflineChoice?) async -> Bool {
+        #if os(iOS)
+        if let choice { return await assistant.chooseOffline(choice, text: text) }
+        #endif
+        return await assistant.send(text)
+    }
+
+    private var offlineChooser: ((AssistantOfflineChoice) -> Void)? {
+        #if os(iOS)
+        return { choice in submit(choice) }
+        #else
+        return nil
+        #endif
+    }
+
+    private func send() { submit(nil) }
+
+    private func submit(_ choice: AssistantOfflineChoice?) {
         let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let owner = assistant.historyOwner, selection = assistant.selected
@@ -793,7 +896,7 @@ struct AssistantView: View {
         let original = composerText.wrappedValue
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
-            if await assistant.send(text + scope), assistant.historyOwner == owner, assistant.selected == selection, composerText.wrappedValue == original {
+            if await deliver(text + scope, choice), assistant.historyOwner == owner, assistant.selected == selection, composerText.wrappedValue == original {
                 if incomingDraft != nil { incomingDraft = nil }
                 else { composerText.wrappedValue = "" }
                 composerFocused = false

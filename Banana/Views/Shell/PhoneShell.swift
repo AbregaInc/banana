@@ -62,9 +62,11 @@ final class ShellChrome: ObservableObject {
 
     var fullComposerHeight: CGFloat {
         guard let window = Self.keyWindow else { return 520 }
-        let top = window.safeAreaInsets.top + 52
-        let bottom = keyboardHeight > 0 ? keyboardHeight : window.safeAreaInsets.bottom
-        return max(240, window.bounds.height - top - bottom - DS.Space.s)
+        return CGFloat(ShellComposerRoom.height(window: Double(window.bounds.height),
+                                                topInset: Double(window.safeAreaInsets.top),
+                                                keyboard: Double(keyboardHeight),
+                                                bottomInset: Double(window.safeAreaInsets.bottom),
+                                                gap: Double(DS.Space.s)))
     }
 
     @Published private(set) var barShown = true

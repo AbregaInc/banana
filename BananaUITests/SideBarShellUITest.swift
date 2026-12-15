@@ -53,6 +53,38 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertFalse(app.buttons[MailID.placeMenu].exists, "the mailbox title steps aside while a message is being written")
     }
 
+    func testTheComposersControlsStayAboveTheKeyboard() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let compose = app.buttons[MailID.compose]
+        XCTAssertTrue(compose.waitForExistence(timeout: 15), app.debugDescription)
+        compose.tap()
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Compose must open the composer")
+        let required = [MailID.attach, MailID.composerPhoto, MailID.formatToggle, MailID.composerSchedulingLink, MailID.send]
+        let controls = (required + [MailID.composerAssistant]).map { app.descendants(matching: .any)[$0].firstMatch }
+        for (identifier, control) in zip(required, controls) {
+            XCTAssertTrue(control.waitForExistence(timeout: 5), "\(identifier) is missing\n" + app.debugDescription)
+        }
+        var top = keyboard.frame.minY
+        waitUntil(timeout: 5) {
+            let now = keyboard.frame.minY
+            defer { top = now }
+            return now > 0 && now == top && controls.allSatisfy { !$0.exists || $0.frame.maxY <= now }
+        }
+        keep("mail-compose-controls")
+        top = keyboard.frame.minY
+        XCTAssertGreaterThan(top, 0, app.debugDescription)
+        for control in controls where control.exists {
+            XCTAssertGreaterThan(control.frame.height, 0, control.identifier)
+            XCTAssertLessThanOrEqual(control.frame.maxY, top,
+                                     "\(control.identifier) must sit fully above the keyboard: \(control.frame) against keyboard top \(top)")
+            XCTAssertGreaterThanOrEqual(control.frame.minY, 0, control.identifier)
+        }
+        let body = app.descendants(matching: .any)[MailID.composerBody].firstMatch
+        XCTAssertTrue(body.exists && body.frame.height > 0, "the message body keeps some room\n" + app.debugDescription)
+        XCTAssertLessThanOrEqual(body.frame.maxY, controls[0].frame.minY, "the body gives way to the controls")
+    }
+
     func testTheMailboxMenuOpensBesideThePrimaryAndSecondaryPicker() throws {
         let app = try launch(["--tab", "mail", "--mail-fixtures", "--messages-lanes"])
         let lanes = app.segmentedControls.firstMatch
