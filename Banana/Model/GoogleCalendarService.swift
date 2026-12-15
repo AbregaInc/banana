@@ -290,12 +290,19 @@ final class GoogleCalendarService: ObservableObject {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(
                 clientID: clientID,
                 serverClientID: BananaService.isAvailable ? BananaService.googleServerClientID : nil)
-            accounts = GoogleAccountStore.load()
+            accounts = Self.storedAccounts()
         }
         observeAccountHint()
         Task { @MainActor [weak self] in
             await self?.restoreIfNeeded()
         }
+    }
+
+    private static func storedAccounts() -> [GoogleAccountCredential] {
+        #if DEBUG
+        if CalendarRig.isRequested { return CalendarRig.accounts }
+        #endif
+        return GoogleAccountStore.load()
     }
 
     func restoreIfNeeded() async {
@@ -535,7 +542,7 @@ final class GoogleCalendarService: ObservableObject {
 
     @discardableResult
     func adoptAccountsFromStore() -> Bool {
-        let stored = GoogleAccountStore.load()
+        let stored = Self.storedAccounts()
         let known = Set(accounts.map(\.id))
         let added = stored.filter { !known.contains($0.id) }
         let retired = Set(stored.filter { $0.cloudOnly == true }.map(\.id))
@@ -2090,7 +2097,7 @@ final class GoogleCalendarService: ObservableObject {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture { return }
         #endif
-        accounts = GoogleAccountStore.load()
+        accounts = Self.storedAccounts()
 
         if AppVariant.mayMigrateGoogleSDKSession, accounts.isEmpty, GIDSignIn.sharedInstance.hasPreviousSignIn() {
             do {

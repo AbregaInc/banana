@@ -156,6 +156,13 @@ final class TravelService {
         if let hit = cache[key], Date().timeIntervalSince(hit.at) < 3600 {
             return estimate(hit.time)
         }
+        #if DEBUG
+        if CalendarRig.isRequested {
+            let seconds = await CalendarRig.route(from: origin, to: destination)
+            cache[key] = (seconds, Date())
+            return estimate(seconds)
+        }
+        #endif
 
         let request = MKDirections.Request()
         request.source = MKMapItem(location: CLLocation(latitude: origin.latitude, longitude: origin.longitude), address: nil)
@@ -198,6 +205,13 @@ final class TravelService {
             + "\(round(to.latitude * 1e3)),\(round(to.longitude * 1e3))-"
             + "\(arrivalBucket)-\(departureBucket)-\(mode.rawValue)"
         if let hit = cache[key], Date().timeIntervalSince(hit.at) < 3600 { return hit.time }
+        #if DEBUG
+        if CalendarRig.isRequested {
+            let seconds = await CalendarRig.route(from: from, to: to)
+            cache[key] = (seconds, Date())
+            return seconds
+        }
+        #endif
 
         let request = MKDirections.Request()
         request.source = MKMapItem(location: CLLocation(latitude: from.latitude, longitude: from.longitude), address: nil)
@@ -219,6 +233,9 @@ final class TravelService {
     }
 
     func geocode(_ address: String, near: CLLocationCoordinate2D? = nil) async -> CLLocationCoordinate2D? {
+        #if DEBUG
+        if CalendarRig.isRequested { return CalendarRig.place }
+        #endif
         guard let request = MKGeocodingRequest(addressString: address) else { return nil }
         guard let items = try? await request.mapItems, !items.isEmpty else { return nil }
         guard let near else { return items.first?.location.coordinate }

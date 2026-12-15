@@ -94,6 +94,7 @@ final class CalendarMacScrollView: NSScrollView {
     override func layout() {
         super.layout()
         applyInitialOffset()
+        if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentView.bounds.minY) }
     }
 
     func applyInitialOffset() {
@@ -238,6 +239,9 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         func update(_ input: CalendarMacCollectionViewport, environment: EnvironmentValues) {
             let changedIDs = !items.elementsEqual(input.items) { $0.id == $1.id }
             let changedFrames = layout.replaceItems(input.items)
+            RenderStats.note("Grid.push")
+            if changedFrames { RenderStats.note("Grid.relayout") }
+            if changedIDs { RenderStats.note("Grid.reload") }
             self.environment = environment
             onOffset = input.onOffset
             onScrollEnd = input.onScrollEnd

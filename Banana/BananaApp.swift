@@ -23,6 +23,9 @@ enum VisualAuditRoute {
 
 @main
 struct BananaApp: App {
+    #if DEBUG
+    private let calendarRig: Void = CalendarRig.prepareIfRequested()
+    #endif
     #if os(iOS)
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     #elseif os(macOS)
@@ -210,7 +213,7 @@ struct BananaApp: App {
         GoogleRoundTripProbe.runIfRequested()
         #endif
         #if os(macOS)
-        if !CalendarWriteBack.isDiagnosticLaunch {
+        if !CalendarWriteBack.isDiagnosticLaunch && !isCalendarRig {
             DispatchQueue.main.async {
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
@@ -219,6 +222,9 @@ struct BananaApp: App {
         #endif
         #if DEBUG && os(macOS) && BANANA_AI
         MainActor.assumeIsolated { AssistantVerification.scheduleHeadlessIfRequested() }
+        #endif
+        #if DEBUG && os(iOS)
+        MainActor.assumeIsolated { CalendarRigDriver.startIfRequested() }
         #endif
         LaunchClock.mark("app.init.done")
     }
@@ -239,10 +245,26 @@ struct BananaApp: App {
         #endif
     }
 
+    private var isCalendarRig: Bool {
+        #if DEBUG
+        CalendarRig.isRequested
+        #else
+        false
+        #endif
+    }
+
+    #if DEBUG && os(macOS)
+    private func hostCalendarRig() {
+        guard CalendarRig.isRequested else { return }
+        CalendarRigDriver.host { NSHostingView(rootView: AnyView(configuredRoot)) }
+    }
+    #endif
+
     private var mainScene: some Scene {
         #if DEBUG && os(macOS)
         let _ = scheduleHeadlessAppStoreSnapshotIfNeeded()
         let _ = MailKeyDriver.startIfNeeded(root: AnyView(configuredPlatformRoot))
+        let _ = hostCalendarRig()
         #endif
         #if os(macOS)
         let _ = wireUpEvenWithoutAWindow()
@@ -313,7 +335,7 @@ struct BananaApp: App {
                 #else
                 configuredPlatformRoot
                 #endif
-            } else if MailKeyDriver.requested {
+            } else if MailKeyDriver.requested || CalendarRig.isRequested {
                 Color.clear
             } else if let outputURL = routineEditorSnapshotURL {
                 configured(MacRoutineEditorSnapshotHarness(outputURL: outputURL))
@@ -351,7 +373,7 @@ struct BananaApp: App {
             .defaultSize(width: 1120, height: 780)
             .windowResizability(.contentMinSize)
             .commands { MacCommands() }
-            .defaultLaunchBehavior(MailKeyDriver.requested ? .suppressed : .automatic)
+            .defaultLaunchBehavior(MailKeyDriver.requested || CalendarRig.isRequested ? .suppressed : .automatic)
         #else
         return group
             .defaultSize(width: 1120, height: 780)
