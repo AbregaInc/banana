@@ -35,6 +35,7 @@ struct WhatsAppPeerArchive {
         let walk: Position?
         let tail: Int64?
         var rows: Int? = nil
+        var count: Bool? = nil
     }
 
     struct Key: Codable, Hashable {
@@ -52,6 +53,7 @@ struct WhatsAppPeerArchive {
         let tail: Int64?
         let more: Bool
         var stale: Bool? = nil
+        var left: Int? = nil
     }
 
     struct RecentRequest: Codable, Equatable {
@@ -128,6 +130,7 @@ struct WhatsAppPeerArchive {
     static let scan = selection + " WHERE m.rowid>? ORDER BY m.rowid LIMIT 25"
     static let headSQL = selection + " ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
     static let walkSQL = selection + " WHERE (m.ts,m.rowid)<(?,?) ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
+    static let leftSQL = "SELECT COUNT(*) FROM messages m WHERE (m.ts,m.rowid)<(?,?)"
     static let recentSQL = selection + " WHERE m.chat_jid=? ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
     static let pageRecords = 24
     static let largePageRecords = 2_000
@@ -303,14 +306,18 @@ struct WhatsAppPeerArchive {
                 let part = try gather(rows, limit: limit)
                 let out = try released(part)
                 let reached = part.taken > 0 ? Position(time: rows[part.taken - 1]["ts"], row: rows[part.taken - 1]["position"]) : Position(time: 0, row: 0)
-                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: high, more: part.taken < rows.count)
+                let more = part.taken < rows.count
+                let left = request.count == true && more ? try Int.fetchOne(db, sql: Self.leftSQL, arguments: [reached.time, reached.row]) : nil
+                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: high, more: more, left: left)
             case .walk:
                 guard let from = request.walk else { throw Failure.invalidPage }
                 let rows = try Row.fetchAll(db, sql: Self.walkSQL, arguments: [from.time, from.row, limit + 1])
                 let part = try gather(rows, limit: limit)
                 let out = try released(part)
                 let reached = part.taken > 0 ? Position(time: rows[part.taken - 1]["ts"], row: rows[part.taken - 1]["position"]) : from
-                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: nil, more: part.taken < rows.count)
+                let more = part.taken < rows.count
+                let left = request.count == true && more ? try Int.fetchOne(db, sql: Self.leftSQL, arguments: [reached.time, reached.row]) : nil
+                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: nil, more: more, left: left)
             }
         }
     }
@@ -413,6 +420,7 @@ struct WhatsAppArchiveProgress: Codable, Equatable {
         var walk: WhatsAppPeerArchive.Position?
         var walked = false
         var recent: Recent?
+        var left: Int?
 
         var started: Bool { tail != nil && (walked || walk != nil) }
     }
@@ -430,6 +438,7 @@ struct WhatsAppArchiveProgress: Codable, Equatable {
     var started: Bool { sources.values.contains(where: \.started) }
     var complete: Bool { sources.values.contains { $0.started && $0.walked } }
     var caughtUp: Bool { current.flatMap { sources[$0] }.map { $0.started && $0.walked } ?? false }
+    var left: Int? { current.flatMap { sources[$0] }.flatMap { $0.walked ? 0 : $0.left } }
 
     static func file(in directory: URL) -> URL {
         directory.appending(path: "hub-archive.json")
@@ -465,6 +474,21 @@ enum WhatsAppArchivePace: String, Equatable {
 
     static func retry(after failures: Int) -> Int {
         min(idle, 5 << min(max(failures, 1) - 1, 4))
+    }
+}
+
+enum WhatsAppArchiveStatus {
+    static func line(left: Int?, rate: Double?, caughtUp: Bool, paused: Bool) -> String? {
+        if caughtUp { return nil }
+        if paused { return "Backfill paused" }
+        guard let left, let rate, left > 0, rate > 0 else { return "Backfilling" }
+        return "Backfilling, about \(span(Double(left) / rate)) left"
+    }
+
+    static func span(_ seconds: Double) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes < 90 { return "\(minutes) min" }
+        return "\(Int((seconds / 3_600).rounded())) h"
     }
 }
 
@@ -517,6 +541,7 @@ struct WhatsAppArchivePass {
     private(set) var recentDeclined = false
     private var recentPlan: [String]?
     private var drained = false
+    private var counted = false
     var rows: Int?
 
     init(resuming progress: WhatsAppArchiveProgress, recent plan: [String]? = nil) {
@@ -592,14 +617,14 @@ struct WhatsAppArchivePass {
         guard requests < Self.requestLimit else { return nil }
         let store = progress.current
         guard let store, let source = progress.sources[store], source.started, let tail = source.tail else {
-            return .init(owner: progress.owner, store: store, step: .head, walk: nil, tail: nil, rows: rows)
+            return .init(owner: progress.owner, store: store, step: .head, walk: nil, tail: nil, rows: rows, count: counted ? nil : true)
         }
         if recentPending { return nil }
         if !drained {
             return .init(owner: progress.owner, store: store, step: .tail, walk: nil, tail: tail, rows: rows)
         }
         if !source.walked {
-            return .init(owner: progress.owner, store: store, step: .walk, walk: source.walk, tail: nil, rows: rows)
+            return .init(owner: progress.owner, store: store, step: .walk, walk: source.walk, tail: nil, rows: rows, count: counted ? nil : true)
         }
         return nil
     }
@@ -629,7 +654,8 @@ struct WhatsAppArchivePass {
         switch request.step {
         case .head:
             guard let walk = slice.walk, let tail = slice.tail, tail >= 0 else { throw WhatsAppPeerArchive.Failure.invalidPage }
-            source = .init(tail: tail, walk: walk, walked: !slice.more)
+            source = .init(tail: tail, walk: walk, walked: !slice.more, left: slice.left.map { max($0, 0) })
+            counted = request.count == true
             drained = true
         case .tail:
             guard let tail = slice.tail, let known = source.tail, tail >= known, !slice.more || tail > known else {
@@ -644,6 +670,9 @@ struct WhatsAppArchivePass {
             }
             source.walk = walk
             source.walked = !slice.more
+            let taken = slice.records.count + (slice.removed?.count ?? 0)
+            source.left = slice.left.map { max($0, 0) } ?? source.left.map { max($0 - taken, 0) }
+            if request.count == true { counted = true }
         }
         progress.sources[store] = source
         delivered += slice.records.count

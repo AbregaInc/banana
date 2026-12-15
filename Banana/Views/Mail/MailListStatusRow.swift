@@ -1,8 +1,21 @@
 #if !BANANA_PUBLIC
 import SwiftUI
 
+@MainActor final class MessagesBackfill: ObservableObject {
+    static let shared = MessagesBackfill()
+    @Published var line: String? = MessagesBackfill.pictured
+
+    #if DEBUG
+    private static let pictured: String? = ProcessInfo.processInfo.arguments.contains("--messages-backfilling")
+        ? "Backfilling, about 4 min left" : nil
+    #else
+    private static let pictured: String? = nil
+    #endif
+}
+
 struct MailListStatusRow: View {
     @ObservedObject var feed: MailListFeed
+    @ObservedObject var backfill = MessagesBackfill.shared
     var retry: () -> Void
 
     var body: some View {
@@ -23,10 +36,11 @@ struct MailListStatusRow: View {
                 ProgressView()
                     .accessibilityLabel("Loading more mail")
             case .end:
-                Text("No more")
+                let line = feed.shown.remote == nil ? backfill.line : nil
+                Text(line ?? "No more")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("No more mail")
+                    .accessibilityLabel(line ?? "No more mail")
             case .failed:
                 HStack(spacing: DS.Space.s) {
                     Text("Couldn’t load").foregroundStyle(.secondary)

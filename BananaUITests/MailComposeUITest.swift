@@ -634,4 +634,16 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Contact"].exists)
     }
 
+    func testTheEndOfTheInboxSaysHistoryIsStillBackfilling() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud", "--messages-backfilling"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch.waitForExistence(timeout: 15))
+        let line = app.staticTexts["Backfilling, about 4 min left"]
+        for _ in 0..<12 where !line.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["No more mail"].exists)
+        capture("Backfilling at the end of the inbox")
+    }
+
 }

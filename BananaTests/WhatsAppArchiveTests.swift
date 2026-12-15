@@ -696,6 +696,67 @@ final class WhatsAppArchiveTests: XCTestCase {
         XCTAssertEqual(WhatsAppArchivePace.retry(after: .max), WhatsAppArchivePace.idle)
     }
 
+    func testTheWalkLearnsHowMuchIsLeftOncePerPassAndCountsDownBetween() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...100, to: mac, time: { $0 })
+        var pass = WhatsAppArchivePass(resuming: WhatsAppArchiveProgress(owner: owner))
+        let source = try desktop(mac)
+        var asked: [Bool?] = []
+        var left: [Int?] = []
+        while let request = pass.next {
+            let reply = try JSONDecoder().decode(Archive.Slice.self, from: JSONEncoder().encode(mac.slice(request, source: source)))
+            asked.append(request.count)
+            _ = try pass.adopt(reply, answering: request)
+            left.append(pass.progress.left)
+        }
+        XCTAssertEqual(asked, [true, nil, nil, nil, nil])
+        XCTAssertEqual(left, [76, 52, 28, 4, 0])
+        XCTAssertTrue(pass.progress.caughtUp)
+
+        var resumed = WhatsAppArchivePass(resuming: try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone, requests: 2).pass.progress)
+        XCTAssertEqual(resumed.progress.left, 52)
+        let tail = try XCTUnwrap(resumed.next)
+        XCTAssertEqual(tail.step, .tail)
+        XCTAssertNil(tail.count)
+        _ = try resumed.adopt(mac.slice(tail, source: source), answering: tail)
+        let walk = try XCTUnwrap(resumed.next)
+        XCTAssertEqual(walk.count, true)
+        let reply = try mac.slice(walk, source: source)
+        XCTAssertEqual(reply.left, 28)
+
+        let earlier = try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: try store("other", receiver: owner), earlierMac: true)
+        XCTAssertNil(earlier.pass.progress.sources["desktop"]?.left)
+        XCTAssertTrue(earlier.pass.progress.caughtUp)
+        let saved = try JSONEncoder().encode(EarlierProgress(owner: owner, current: "desktop", sources: ["desktop": .init(tail: 3, walk: .init(time: 9, row: 9), walked: false)], delivered: 24))
+        XCTAssertNil(try JSONDecoder().decode(WhatsAppArchiveProgress.self, from: saved).left)
+    }
+
+    private struct EarlierProgress: Codable {
+        struct Source: Codable {
+            var tail: Int64?
+            var walk: Archive.Position?
+            var walked: Bool
+        }
+        var owner: String
+        var current: String?
+        var sources: [String: Source]
+        var delivered: Int
+    }
+
+    func testTheBackfillLineSaysWhatIsLeftOnlyWhenItIsMeasured() {
+        XCTAssertNil(WhatsAppArchiveStatus.line(left: 0, rate: 10, caughtUp: true, paused: false))
+        XCTAssertNil(WhatsAppArchiveStatus.line(left: 500, rate: nil, caughtUp: true, paused: true))
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: 10, caughtUp: false, paused: true), "Backfill paused")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: nil, rate: 10, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: nil, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: 0, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 10, rate: 100, caughtUp: false, paused: false), "Backfilling, about 1 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 240_000, rate: 1_000, caughtUp: false, paused: false), "Backfilling, about 4 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 534_000, rate: 100, caughtUp: false, paused: false), "Backfilling, about 89 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 720_000, rate: 100, caughtUp: false, paused: false), "Backfilling, about 2 h left")
+    }
+
     func testReceivingTheSamePageTwiceKeepsOneCopy() throws {
         let mac = try store("desktop")
         let phone = try store("phone", receiver: owner)
@@ -806,6 +867,8 @@ final class WhatsAppArchiveTests: XCTestCase {
             XCTAssertTrue(changes.hasPrefix("SEARCH g USING INTEGER PRIMARY KEY (rowid>?)"), changes)
             XCTAssertTrue(changes.contains("SEARCH m USING INDEX sqlite_autoindex_messages_1 (chat_jid=? AND msg_id=?)"), changes)
             XCTAssertFalse(changes.contains("TEMP B-TREE"), changes)
+            let left = try plan(Archive.leftSQL, [10, 10])
+            XCTAssertTrue(left.hasPrefix("SEARCH m USING COVERING INDEX idx_messages_ts ((ts,rowid)<(?,?))"), left)
             let floor = try plan(Archive.floorSQL, [0])
             XCTAssertTrue(floor.contains("message_changes_recorded"), floor)
             XCTAssertFalse(try plan(Archive.highSQL).contains("SCAN message_changes"))
