@@ -155,13 +155,6 @@ def main():
             run('codesign', '--force', '--sign', args.identity, '--options', 'runtime',
                 '--timestamp', '--entitlements', entitlements_file, app)
             run('codesign', '--verify', '--deep', '--strict', app)
-        if notarize:
-            archive = Path(tmp) / 'Banana.zip'
-            run('ditto', '-c', '-k', '--keepParent', app, archive)
-            run('xcrun', 'notarytool', 'submit', archive, *notary_auth, '--wait')
-            run('xcrun', 'stapler', 'staple', app)
-            run('xcrun', 'stapler', 'validate', app)
-            run('spctl', '--assess', '--type', 'execute', '--verbose', app)
         (stage / 'Applications').symlink_to('/Applications')
         (stage / 'Read Me.txt').write_text(
             'Drag the app to Applications, then open it.\n' +

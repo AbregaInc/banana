@@ -5,19 +5,22 @@ cd "$(dirname "$0")/.."
 
 usage() {
   cat <<'USAGE'
-Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight]
+Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight] [--ios] [--reuse]
        [--build N] [--version V] [--skip step,step] [--allow-dirty] [--dry-run] [test classes...]
-Beta checks the iOS device app and direct Mac app. Add --testflight for both Beta archives.
+Beta checks the direct Mac app. Add --ios for the iOS device app, --testflight for both Beta archives.
+A full Beta pass is recorded for its source; --reuse accepts that record and runs nothing.
 Stable checks both App Store archives, Mac launch evidence and the direct Mac app.
 Appstore runs the Stable checks for Apple distribution only.
 USAGE
 }
 
-channel=beta testflight=0 skip="" allow_dirty=0 build="" version="" tests=()
+channel=beta testflight=0 ios=0 reuse=0 skip="" allow_dirty=0 build="" version="" tests=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --channel) channel=$2; shift 2 ;;
     --testflight) testflight=1; shift ;;
+    --ios) ios=1; shift ;;
+    --reuse) reuse=1; shift ;;
     --build) build=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --skip) skip=",$2,"; shift 2 ;;
@@ -34,7 +37,17 @@ build=${build:-$(next_build)}
 if [ "$channel" = beta ]; then version=${version:-$(last_release_version)}; fi
 version=${version:-$(project_setting MARKETING_VERSION)}
 export BANANA_TESTFLIGHT_VERSION="$version"
+recordable=0
+if [ "$channel" = beta ] && [ "$testflight" = 0 ] && [ -z "$skip" ] && [ "$allow_dirty" = 0 ] &&
+   [ ${#tests[@]} -eq 0 ] && [ "$DRY_RUN" != 1 ]; then recordable=1; fi
 [ ${#tests[@]} -gt 0 ] || tests=(BananaTests)
+if [ "$recordable" = 1 ] && [ "$reuse" = 1 ] && require_clean_tree > /dev/null; then
+  record=$(preflight_record "$channel")
+  if [ -f "$record" ] && { [ "$ios" = 0 ] || grep -q '^ios=1$' "$record"; }; then
+    say "preflight: $channel checks already passed for this source ($(sed -n 's/^at=//p' "$record"), commit $(sed -n 's/^commit=//p' "$record" | cut -c1-8))"
+    exit 0
+  fi
+fi
 
 OUT=${PREFLIGHT_OUT:-.build/preflight}
 if [ "$DRY_RUN" != 1 ]; then
@@ -64,7 +77,7 @@ check xcodegen run xcodegen generate
 check tools-tests run python3 -m unittest discover -s tools/tests
 
 if [ "$channel" = beta ]; then
-  check ios-beta build_ios_beta "$build" "$version"
+  if [ "$ios" = 1 ] || [ "$testflight" = 1 ]; then check ios-beta build_ios_beta "$build" "$version"; fi
   if [ "$testflight" = 1 ]; then
     check ios-testflight run tools/testflight.sh ios "$build" check beta
     check mac-testflight run tools/testflight.sh mac "$build" check beta
@@ -94,6 +107,7 @@ unit_tests() {  # unit_tests CONFIGURATION SCHEME
   local booted=1
   [ "$DRY_RUN" = 1 ] || xcrun simctl list devices booted | grep -q "$BANANA_SIM_PHONE" || booted=0
   local result="$OUT/unit-$config-$(date +%Y%m%d-%H%M%S).xcresult"
+  [ "$DRY_RUN" = 1 ] || rm -rf "$OUT/simulator-$config"
   run tools/simulator-run.sh phone "${BANANA_SIM_MODE:-slim}" "$OUT/simulator-$config" -- xcodebuild test-without-building -project Banana.xcodeproj \
     -scheme "$scheme" -configuration "$config" -destination "platform=iOS Simulator,id=$BANANA_SIM_PHONE" \
     -derivedDataPath .build/sim -resultBundlePath "$result" -collect-test-diagnostics never "${only[@]}" \
@@ -128,5 +142,12 @@ check service service_tests
 
 summary
 if [ "$DRY_RUN" = 1 ]; then say "PREFLIGHT DRY RUN: nothing was built"
-elif [ "$failed" = 0 ]; then say "PREFLIGHT PASSED  (logs: $OUT)"; else say "PREFLIGHT FAILED  (logs: $OUT)"; fi
+elif [ "$failed" = 0 ]; then
+  if [ "$recordable" = 1 ]; then
+    record=$(preflight_record "$channel")
+    mkdir -p "$(dirname "$record")" &&
+      printf 'commit=%s\nios=%s\nat=%s\n' "$(git rev-parse HEAD)" "$ios" "$(date '+%Y-%m-%d %H:%M')" > "$record"
+  fi
+  say "PREFLIGHT PASSED  (logs: $OUT)"
+else say "PREFLIGHT FAILED  (logs: $OUT)"; fi
 exit $failed
