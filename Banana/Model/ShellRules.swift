@@ -466,3 +466,9 @@ enum MacUpdateMoment {
         !playing && sinceInput >= quiet
     }
 }
+
+enum ShellBarPresence {
+    static func shows(keyboardUp: Bool, fieldInUse: Bool, mailComposing: Bool, chatOpen: Bool) -> Bool {
+        !chatOpen && (!keyboardUp || fieldInUse || mailComposing)
+    }
+}

@@ -413,4 +413,16 @@ final class ShellRulesTests: XCTestCase {
     func testAStagedMacUpdateWaitsWhileAudioPlays() {
         XCTAssertFalse(MacUpdateMoment.installsNow(sinceInput: 3600, playing: true))
     }
+
+    func testAnOpenChatOwnsTheBottomOfTheScreen() {
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: false, fieldInUse: false, mailComposing: false, chatOpen: false))
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: false, fieldInUse: false, mailComposing: false, chatOpen: true))
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: true, fieldInUse: true, mailComposing: false, chatOpen: true))
+    }
+
+    func testTheBarLeavesForTheKeyboardUnlessItsFieldOrTheMailComposerIsInUse() {
+        XCTAssertFalse(ShellBarPresence.shows(keyboardUp: true, fieldInUse: false, mailComposing: false, chatOpen: false))
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: true, mailComposing: false, chatOpen: false))
+        XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: false, mailComposing: true, chatOpen: false))
+    }
 }

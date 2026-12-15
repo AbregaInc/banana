@@ -468,6 +468,10 @@ private struct MailScreen: View {
                     MailWhatsAppConversationScreen(session: session, id: whatsAppID, anchor: whatsAppAnchorBinding)
                         .id(whatsAppID)
                         .background(Color.mailBackground)
+                        #if os(iOS)
+                        .onAppear { ShellChrome.shared.setMailChat(open: true) }
+                        .onDisappear { ShellChrome.shared.setMailChat(open: false) }
+                        #endif
                 } else if let reader = navigation.reader {
                     #if os(iOS)
                     MailConversationScreen(session: session, reader: reader,

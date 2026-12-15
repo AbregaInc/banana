@@ -29,6 +29,12 @@ final class ShellChrome: ObservableObject {
     @Published private(set) var mailComposing = false
     @Published private(set) var mailBoxOpen = false
 
+    @Published private(set) var mailChatOpen = false
+
+    func setMailChat(open: Bool) {
+        if mailChatOpen != open { mailChatOpen = open }
+    }
+
     func setMailComposer(composing: Bool, boxOpen: Bool) {
         if mailComposing != composing { mailComposing = composing }
         if mailBoxOpen != boxOpen { mailBoxOpen = boxOpen }
@@ -157,7 +163,9 @@ struct ShellBarHost: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if !chrome.keyboardUp || field.mode != .idle || (section == .mail && chrome.mailComposing) {
+        if ShellBarPresence.shows(keyboardUp: chrome.keyboardUp, fieldInUse: field.mode != .idle,
+                                  mailComposing: section == .mail && chrome.mailComposing,
+                                  chatOpen: section == .mail && chrome.mailChatOpen) {
             ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
                 .modifier(ShellSkipNoticeHost())
                 .onAppear { chrome.setBarShown(true) }
