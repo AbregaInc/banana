@@ -867,7 +867,7 @@ private final class PodcastPeerTransfer: NSObject {
         let token = Self.loadGroupToken()
         groupToken = token
         groupDigest = Self.digest(token)
-        let device = ProcessInfo.processInfo.hostName
+        let device = LocalHostName.withoutLookup
         peerID = MCPeerID(displayName: "\(String(device.prefix(38)))-\(UUID().uuidString.prefix(8))")
         super.init()
         session.delegate = self
