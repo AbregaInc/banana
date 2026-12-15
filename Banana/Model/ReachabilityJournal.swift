@@ -5,7 +5,14 @@ struct ReachabilityJournal: Equatable, Sendable {
     private(set) var reason: String?
 
     static func saysNothing(_ error: Error?) -> Bool {
-        error is CancellationError || (error as? URLError)?.code == .cancelled
+        guard let error else { return false }
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return true }
+        let bridged = error as NSError
+        return bridged.domain == NSPOSIXErrorDomain && bridged.code == Int(ECANCELED)
+    }
+
+    static func settled(_ error: Error, cancelled: Bool) -> Error {
+        cancelled || saysNothing(error) ? CancellationError() : error
     }
 
     mutating func note(reachable next: Bool, reason nextReason: String? = nil, peer: String) -> String? {

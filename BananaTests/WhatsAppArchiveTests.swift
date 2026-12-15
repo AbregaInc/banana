@@ -88,20 +88,266 @@ final class WhatsAppArchiveTests: XCTestCase {
         var removals: [[Archive.Key]] = []
     }
 
-    private func run(_ progress: WhatsAppArchiveProgress, from mac: Archive, into phone: Archive, requests: Int = .max) throws -> Run {
+    private struct EarlierRequest: Codable {
+        let owner: String
+        let store: String?
+        let step: Archive.Request.Step
+        let walk: Archive.Position?
+        let tail: Int64?
+    }
+
+    private func run(_ progress: WhatsAppArchiveProgress, from mac: Archive, into phone: Archive, requests: Int = .max,
+                     rows: Int? = nil, earlierMac: Bool = false) throws -> Run {
         var result = Run(pass: WhatsAppArchivePass(resuming: progress))
+        result.pass.rows = rows
         let local = try phone.identity()
         while result.steps.count < requests, let request = result.pass.next {
-            let wire = try JSONEncoder().encode(request)
+            var wire = try JSONEncoder().encode(request)
+            if earlierMac { wire = try JSONEncoder().encode(JSONDecoder().decode(EarlierRequest.self, from: wire)) }
             let slice = try mac.slice(JSONDecoder().decode(Archive.Request.self, from: wire), source: desktop(mac))
             let reply = try JSONDecoder().decode(Archive.Slice.self, from: JSONEncoder().encode(slice))
             let change = try result.pass.adopt(reply, answering: request)
-            try phone.receive(change.records, removing: change.removed, from: reply.source, into: local)
+            try phone.receive(change.records, removing: change.removed, from: reply.source, into: local, limit: Archive.rows(request.rows))
             result.steps.append(request.step)
             result.deliveries.append(change.records)
             result.removals.append(change.removed)
         }
         return result
+    }
+
+    private struct Session {
+        var pass: WhatsAppArchivePass
+        var order: [String] = []
+        var asked: [[String]] = []
+    }
+
+    private func sync(_ progress: WhatsAppArchiveProgress, recent plan: [String]?, from mac: Archive, into phone: Archive,
+                      pages: Int = WhatsAppArchivePass.requestLimit, recents: Int = .max, older: Bool = false) throws -> Session {
+        var session = Session(pass: WhatsAppArchivePass(resuming: progress, recent: plan))
+        let local = try phone.identity()
+        var taken = 0
+        while true {
+            if let request = session.pass.recent {
+                guard taken < recents else { break }
+                taken += 1
+                if older {
+                    session.pass.declineRecent()
+                    session.order.append("declined")
+                    continue
+                }
+                let wire = try JSONDecoder().decode(Archive.RecentRequest.self, from: JSONEncoder().encode(request))
+                let reply = try JSONDecoder().decode(Archive.RecentSlice.self, from: JSONEncoder().encode(mac.recent(wire, source: desktop(mac))))
+                let change = try session.pass.adopt(reply, answering: request)
+                try phone.receive(change.records, removing: change.removed, from: reply.source, into: local,
+                                  limit: WhatsAppArchiveRecent.recordsPerReply)
+                session.order.append("recent")
+                session.asked.append(Array(request.chats.prefix(reply.covered)))
+                if session.pass.recentFinished { break }
+                continue
+            }
+            guard session.pass.requests < pages, let request = session.pass.next else { break }
+            let slice = try mac.slice(JSONDecoder().decode(Archive.Request.self, from: JSONEncoder().encode(request)), source: desktop(mac))
+            let reply = try JSONDecoder().decode(Archive.Slice.self, from: JSONEncoder().encode(slice))
+            let change = try session.pass.adopt(reply, answering: request)
+            try phone.receive(change.records, removing: change.removed, from: reply.source, into: local)
+            session.order.append(request.step.rawValue)
+            if session.pass.recentFinished { break }
+        }
+        return session
+    }
+
+    private func count(_ archive: Archive, chat: String) throws -> Int {
+        try queue(archive).read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM messages WHERE chat_jid=?", arguments: [chat]) ?? 0 }
+    }
+
+    private func conversations(_ mac: Archive, _ sizes: [(chat: String, messages: Int, newest: Int)]) throws {
+        var next = 1
+        for entry in sizes {
+            let first = next
+            try add(first...(first + entry.messages - 1), to: mac, chat: entry.chat, time: { entry.newest - (first + entry.messages - 1 - $0) })
+            next += entry.messages
+        }
+    }
+
+    func testUnreadChatsLeadThePlanThenTheMostRecentWithinTheWindow() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let day: Int64 = 86_400_000
+        let at = Int64(now.timeIntervalSince1970 * 1_000)
+        func chat(_ jid: String, unread: Bool, age: Int64) -> WhatsAppArchiveRecent.Candidate {
+            .init(jid: jid, unread: unread, lastMessageMS: at - age)
+        }
+        let plan = WhatsAppArchiveRecent.plan([
+            chat("read-old@g.us", unread: false, age: 8 * day),
+            chat("read-today@g.us", unread: false, age: 1_000),
+            chat("unread-old@g.us", unread: true, age: 400 * day),
+            chat("read-week@g.us", unread: false, age: 7 * day),
+            chat("unread-today@g.us", unread: true, age: 2_000),
+            chat("read-today@g.us", unread: false, age: 1_000),
+            chat("", unread: true, age: 0)
+        ], now: now)
+        XCTAssertEqual(plan, ["unread-today@g.us", "unread-old@g.us", "read-today@g.us", "read-week@g.us"])
+        XCTAssertEqual(WhatsAppArchiveRecent.days, 7)
+        XCTAssertEqual(WhatsAppArchiveRecent.depth, 75)
+    }
+
+    func testRecentChatsArriveRightAfterTheHeadAndBeforeTheWalkContinues() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try conversations(mac, [("old@g.us", 200, 50_000), ("quiet@g.us", 400, 90_000), ("busy@g.us", 300, 99_000)])
+        let first = try sync(WhatsAppArchiveProgress(owner: owner), recent: ["old@g.us", "busy@g.us"], from: mac, into: phone)
+        XCTAssertEqual(first.order, ["head", "recent"])
+        XCTAssertEqual(first.asked, [["old@g.us", "busy@g.us"]])
+        XCTAssertTrue(first.pass.recentFinished)
+        XCTAssertTrue(first.pass.more)
+        XCTAssertEqual(try count(phone, chat: "old@g.us"), WhatsAppArchiveRecent.depth)
+        XCTAssertEqual(try count(phone, chat: "busy@g.us"), WhatsAppArchiveRecent.depth)
+        XCTAssertEqual(try count(phone, chat: "quiet@g.us"), 0)
+        let newest = try queue(phone).read { try String.fetchAll($0, sql: "SELECT msg_id FROM messages WHERE chat_jid='old@g.us' ORDER BY ts DESC LIMIT 2") }
+        XCTAssertEqual(newest, ["200", "199"])
+        let planned = try XCTUnwrap(first.pass.progress.sources["desktop"]?.recent)
+        XCTAssertEqual(planned, .init(pending: [], chats: 2, delivered: 2 * WhatsAppArchiveRecent.depth))
+
+        let second = try sync(first.pass.progress, recent: ["quiet@g.us"], from: mac, into: phone)
+        XCTAssertFalse(second.order.contains("recent"))
+        XCTAssertEqual(second.order.first, "tail")
+        XCTAssertEqual(second.pass.progress.sources["desktop"]?.recent, planned)
+    }
+
+    func testTheRecentPhaseThenTheWalkHoldEveryMessageOnceWithTheWalkPositionUntouched() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        let plain = try store("plain", receiver: owner)
+        try conversations(mac, [("old@g.us", 120, 5_000), ("busy@g.us", 150, 9_000)])
+        let head = try sync(WhatsAppArchiveProgress(owner: owner), recent: nil, from: mac, into: plain, pages: 1)
+        let both = try sync(WhatsAppArchiveProgress(owner: owner), recent: ["old@g.us", "busy@g.us"], from: mac, into: phone)
+        XCTAssertEqual(both.pass.progress.sources["desktop"]?.walk, head.pass.progress.sources["desktop"]?.walk)
+        XCTAssertEqual(both.pass.progress.sources["desktop"]?.tail, head.pass.progress.sources["desktop"]?.tail)
+        XCTAssertEqual(both.pass.progress.delivered, head.pass.progress.delivered)
+
+        var progress = both.pass.progress
+        for _ in 0..<50 {
+            let step = try sync(progress, recent: ["old@g.us", "busy@g.us"], from: mac, into: phone)
+            progress = step.pass.progress
+            if !step.pass.more { break }
+        }
+        XCTAssertTrue(progress.caughtUp)
+        let walked = try finish(head.pass.progress, from: mac, into: plain)
+        XCTAssertEqual(try held(phone), (1...270).map(String.init))
+        XCTAssertEqual(try held(phone), try held(plain))
+        XCTAssertEqual(progress.sources["desktop"]?.walk, walked.sources["desktop"]?.walk)
+        let copies = try queue(phone).read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM messages") }
+        XCTAssertEqual(copies, 270)
+    }
+
+    func testAnInterruptedRecentPhaseResumesWithTheChatsStillPending() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        let chats = (1...9).map { "chat\($0)@g.us" }
+        try conversations(mac, chats.enumerated().map { ($0.element, 80, 10_000 + $0.offset * 100) })
+        let first = try sync(WhatsAppArchiveProgress(owner: owner), recent: chats, from: mac, into: phone, recents: 1)
+        XCTAssertEqual(first.order, ["head", "recent"])
+        XCTAssertEqual(first.asked, [Array(chats.prefix(4))])
+        XCTAssertEqual(first.pass.progress.sources["desktop"]?.recent?.pending, Array(chats.dropFirst(4)))
+        XCTAssertFalse(first.pass.recentFinished)
+        XCTAssertNil(first.pass.next)
+
+        let file = WhatsAppArchiveProgress.file(in: root)
+        try first.pass.progress.save(file)
+        let saved = try XCTUnwrap(WhatsAppArchiveProgress.load(file))
+        let later = try sync(saved, recent: ["chat9@g.us"], from: mac, into: phone)
+        XCTAssertEqual(later.order, ["recent", "recent"])
+        XCTAssertEqual(later.asked.flatMap { $0 }, Array(chats.dropFirst(4)))
+        XCTAssertTrue(later.pass.recentFinished)
+        for chat in chats { XCTAssertEqual(try count(phone, chat: chat), WhatsAppArchiveRecent.depth, chat) }
+        XCTAssertEqual(later.pass.progress.sources["desktop"]?.recent, .init(pending: [], chats: 9, delivered: 9 * WhatsAppArchiveRecent.depth))
+    }
+
+    func testRepeatingARecentReplyKeepsOneCopyAndAnswersOnlyWholeChats() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try conversations(mac, [("a@g.us", 80, 1_000), ("b@g.us", 10, 2_000), ("c@g.us", 1, 3_000)])
+        try change(mac, "UPDATE messages SET revoked=1 WHERE msg_id='80'")
+        let request = Archive.RecentRequest(owner: owner, store: "desktop", chats: ["a@g.us", "missing@g.us", "b@g.us", "c@g.us"], depth: 500)
+        let slice = try mac.recent(request, source: desktop(mac))
+        XCTAssertEqual(slice.covered, 4)
+        XCTAssertEqual(slice.records.count, WhatsAppArchiveRecent.depth - 1 + 10 + 1)
+        XCTAssertEqual(slice.removed, [Archive.Key(chat: "a@g.us", id: "80")])
+        let local = try phone.identity()
+        for _ in 0..<2 {
+            try phone.receive(slice.records, removing: slice.removed ?? [], from: slice.source, into: local,
+                              limit: WhatsAppArchiveRecent.recordsPerReply)
+        }
+        XCTAssertEqual(try held(phone).count, slice.records.count)
+        XCTAssertThrowsError(try phone.receive(slice.records, removing: [], from: slice.source, into: local))
+
+        try change(mac, "UPDATE messages SET text='\(String(repeating: "x", count: 9_000))' WHERE chat_jid IN ('a@g.us','b@g.us')")
+        let heavy = try mac.recent(request, source: desktop(mac))
+        XCTAssertEqual(heavy.covered, 2)
+        XCTAssertLessThan(heavy.records.count, WhatsAppArchiveRecent.depth)
+        XCTAssertEqual(heavy.records.first?.id, "79")
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(heavy).count, 2 * Archive.pageBytes)
+    }
+
+    func testARecentReplyIsRefusedForAnotherAccountAStrayChatOrNoProgress() throws {
+        let mac = try store("desktop")
+        try conversations(mac, [("a@g.us", 30, 1_000), ("b@g.us", 30, 2_000)])
+        let source = try desktop(mac)
+        XCTAssertThrowsError(try mac.recent(.init(owner: "15550002222@s.whatsapp.net", store: nil, chats: ["a@g.us"], depth: 10), source: source))
+        XCTAssertThrowsError(try mac.recent(.init(owner: owner, store: nil, chats: [], depth: 10), source: source))
+        XCTAssertEqual(try mac.recent(.init(owner: owner, store: "laptop", chats: ["a@g.us"], depth: 10), source: source).covered, 0)
+
+        var progress = WhatsAppArchiveProgress(owner: owner)
+        progress.current = "desktop"
+        progress.sources["desktop"] = .init(tail: 60, walk: .init(time: 2_000, row: 60), walked: false)
+        var pass = WhatsAppArchivePass(resuming: progress, recent: ["a@g.us", "b@g.us"])
+        let request = try XCTUnwrap(pass.recent)
+        XCTAssertEqual(request, .init(owner: owner, store: "desktop", chats: ["a@g.us", "b@g.us"], depth: WhatsAppArchiveRecent.depth))
+        let record = try XCTUnwrap(try mac.recent(.init(owner: owner, store: nil, chats: ["b@g.us"], depth: 1), source: source).records.first)
+        XCTAssertThrowsError(try pass.adopt(.init(source: .init(owner: "15550002222@s.whatsapp.net", store: "desktop"), records: [], covered: 1), answering: request))
+        XCTAssertThrowsError(try pass.adopt(.init(source: source, records: [], covered: 0), answering: request))
+        XCTAssertThrowsError(try pass.adopt(.init(source: source, records: [], covered: 3), answering: request))
+        XCTAssertThrowsError(try pass.adopt(.init(source: source, records: [record], covered: 1), answering: request))
+        _ = try pass.adopt(.init(source: source, records: [record], covered: 2), answering: request)
+        XCTAssertTrue(pass.recentFinished)
+        XCTAssertNil(pass.recent)
+        XCTAssertEqual(pass.next?.step, .tail)
+    }
+
+    func testAMacOnAnEarlierBuildDeclinesAndTheWalkGoesOnAsBefore() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try conversations(mac, [("old@g.us", 120, 5_000), ("busy@g.us", 150, 9_000)])
+        let pass = try sync(WhatsAppArchiveProgress(owner: owner), recent: ["old@g.us"], from: mac, into: phone, older: true)
+        XCTAssertEqual(pass.order.prefix(3), ["head", "declined", "walk"])
+        XCTAssertTrue(pass.pass.recentDeclined)
+        XCTAssertEqual(pass.pass.progress.sources["desktop"]?.recent?.pending, ["old@g.us"])
+
+        let plain = try finish(pass.pass.progress, from: mac, into: phone)
+        XCTAssertTrue(plain.caughtUp)
+        XCTAssertEqual(try held(phone), (1...270).map(String.init))
+        let updated = WhatsAppArchivePass(resuming: plain, recent: ["old@g.us"])
+        XCTAssertNil(updated.recent)
+        XCTAssertEqual(updated.next?.step, .tail)
+        XCTAssertEqual(updated.progress.sources["desktop"]?.recent?.pending, [])
+    }
+
+    func testAnArchiveThatFitsTheHeadOrAnEarlierProgressFileNeedsNoRecentPhase() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try conversations(mac, [("a@g.us", 10, 1_000)])
+        let small = try sync(WhatsAppArchiveProgress(owner: owner), recent: ["a@g.us"], from: mac, into: phone)
+        XCTAssertEqual(small.order, ["head"])
+        XCTAssertTrue(small.pass.recentFinished)
+        XCTAssertEqual(small.pass.progress.sources["desktop"]?.recent, .init(pending: [], chats: 0))
+
+        let earlier = Data(#"{"owner":"15550001111@s.whatsapp.net","current":"desktop","sources":{"desktop":{"tail":9,"walk":{"time":4,"row":2},"walked":false}},"delivered":7}"#.utf8)
+        let progress = try JSONDecoder().decode(WhatsAppArchiveProgress.self, from: earlier)
+        XCTAssertNil(progress.sources["desktop"]?.recent)
+        let pass = WhatsAppArchivePass(resuming: progress, recent: ["a@g.us"])
+        XCTAssertEqual(pass.recent?.chats, ["a@g.us"])
+        XCTAssertEqual(Archive.RecentRequest.operation, "whatsapp.archive.recent.v1")
+        let wire = try JSONDecoder().decode(Archive.RecentSlice.self, from: Data(#"{"source":{"owner":"15550001111@s.whatsapp.net","store":"desktop"},"records":[],"covered":1,"later":true}"#.utf8))
+        XCTAssertNil(wire.removed)
     }
 
     private func finish(_ progress: WhatsAppArchiveProgress, from mac: Archive, into phone: Archive) throws -> WhatsAppArchiveProgress {
@@ -374,14 +620,141 @@ final class WhatsAppArchiveTests: XCTestCase {
         let local = WhatsAppArchivePace(local: true)
         XCTAssertEqual(local, .fast)
         XCTAssertEqual(local.requests, WhatsAppArchivePass.requestLimit)
-        XCTAssertEqual(local.pause(more: true), 1)
+        XCTAssertEqual(local.rows, Archive.largePageRecords)
+        XCTAssertEqual(local.pause(more: true), 0)
         XCTAssertEqual(local.pause(more: false), 60)
         let away = WhatsAppArchivePace(local: false)
         XCTAssertEqual(away, .gentle)
         XCTAssertEqual(away.requests, 1)
+        XCTAssertNil(away.rows)
+        XCTAssertEqual(Archive.rows(away.rows), 24)
         XCTAssertEqual(away.pause(more: true), 5)
         XCTAssertEqual(away.pause(more: false), 60)
         XCTAssertEqual(WhatsAppArchivePass(resuming: WhatsAppArchiveProgress(owner: owner)).next?.step, .head)
+    }
+
+    func testALocalWalkFillsEachReplyUpToTheByteCap() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...3_000, to: mac, time: { $0 })
+        let short = try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone, rows: Archive.largePageRecords)
+        XCTAssertEqual(short.steps, [.head, .walk])
+        XCTAssertEqual(short.deliveries.map(\.count), [Archive.largePageRecords, 1_000])
+        XCTAssertTrue(short.pass.progress.caughtUp)
+        XCTAssertEqual(try held(phone).count, 3_000)
+
+        try change(mac, "UPDATE messages SET text=printf('%.*c',4000,'x')")
+        let wide = try store("wide", receiver: owner)
+        var progress = WhatsAppArchiveProgress(owner: owner)
+        var pages: [[Archive.Record]] = []
+        for _ in 0..<4 where !progress.caughtUp {
+            let pass = try run(progress, from: mac, into: wide, rows: Archive.largePageRecords)
+            progress = pass.pass.progress
+            pages += zip(pass.steps, pass.deliveries).filter { $0.0 != .tail }.map(\.1)
+        }
+        XCTAssertTrue(progress.caughtUp)
+        XCTAssertTrue((100...130).contains(pages[0].count), "\(pages[0].count)")
+        XCTAssertEqual(pages.count, (3_000 + pages[0].count - 1) / pages[0].count)
+        for page in pages {
+            XCTAssertLessThanOrEqual(try page.reduce(0) { try $0 + JSONEncoder().encode($1).count }, Archive.pageBytes)
+        }
+        XCTAssertEqual(try held(wide).count, 3_000)
+    }
+
+    func testAMacOnAnEarlierBuildAnswersItsOwnPageSizeAndTheWalkCompletes() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...100, to: mac, time: { $0 })
+        let walk = try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone, rows: Archive.largePageRecords, earlierMac: true)
+        XCTAssertEqual(walk.deliveries.map(\.count), [24, 24, 24, 24, 4])
+        XCTAssertTrue(walk.pass.progress.caughtUp)
+        XCTAssertEqual(try held(phone).count, 100)
+    }
+
+    func testAReplyLargerThanThePageAskedForIsRefused() throws {
+        let mac = try store("desktop")
+        try add(1...100, to: mac, time: { $0 })
+        let source = try desktop(mac)
+        let large = try mac.slice(.init(owner: owner, store: nil, step: .head, walk: nil, tail: nil, rows: 60), source: source)
+        XCTAssertEqual(large.records.count, 60)
+        var small = WhatsAppArchivePass(resuming: WhatsAppArchiveProgress(owner: owner))
+        XCTAssertThrowsError(try small.adopt(large, answering: try XCTUnwrap(small.next)))
+        var asked = WhatsAppArchivePass(resuming: WhatsAppArchiveProgress(owner: owner))
+        asked.rows = 60
+        XCTAssertEqual(try asked.adopt(large, answering: try XCTUnwrap(asked.next)).records.count, 60)
+        let phone = try store("phone", receiver: owner)
+        XCTAssertThrowsError(try phone.receive(large.records, removing: [], from: source, into: try phone.identity()))
+        let capped = try mac.slice(.init(owner: owner, store: nil, step: .head, walk: nil, tail: nil, rows: 1_000_000), source: source)
+        XCTAssertEqual(capped.records.count, 100)
+        XCTAssertEqual(Archive.rows(1_000_000), Archive.largePageRecords)
+        XCTAssertEqual(Archive.rows(0), 1)
+    }
+
+    func testAFailedPassIsTriedAgainSoonThenEverLessOftenUpToTheIdlePause() {
+        XCTAssertEqual((1...7).map(WhatsAppArchivePace.retry), [5, 10, 20, 40, 60, 60, 60])
+        XCTAssertEqual(WhatsAppArchivePace.retry(after: 0), 5)
+        XCTAssertEqual(WhatsAppArchivePace.retry(after: .max), WhatsAppArchivePace.idle)
+    }
+
+    func testTheWalkLearnsHowMuchIsLeftOncePerPassAndCountsDownBetween() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...100, to: mac, time: { $0 })
+        var pass = WhatsAppArchivePass(resuming: WhatsAppArchiveProgress(owner: owner))
+        let source = try desktop(mac)
+        var asked: [Bool?] = []
+        var left: [Int?] = []
+        while let request = pass.next {
+            let reply = try JSONDecoder().decode(Archive.Slice.self, from: JSONEncoder().encode(mac.slice(request, source: source)))
+            asked.append(request.count)
+            _ = try pass.adopt(reply, answering: request)
+            left.append(pass.progress.left)
+        }
+        XCTAssertEqual(asked, [true, nil, nil, nil, nil])
+        XCTAssertEqual(left, [76, 52, 28, 4, 0])
+        XCTAssertTrue(pass.progress.caughtUp)
+
+        var resumed = WhatsAppArchivePass(resuming: try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone, requests: 2).pass.progress)
+        XCTAssertEqual(resumed.progress.left, 52)
+        let tail = try XCTUnwrap(resumed.next)
+        XCTAssertEqual(tail.step, .tail)
+        XCTAssertNil(tail.count)
+        _ = try resumed.adopt(mac.slice(tail, source: source), answering: tail)
+        let walk = try XCTUnwrap(resumed.next)
+        XCTAssertEqual(walk.count, true)
+        let reply = try mac.slice(walk, source: source)
+        XCTAssertEqual(reply.left, 28)
+
+        let earlier = try run(WhatsAppArchiveProgress(owner: owner), from: mac, into: try store("other", receiver: owner), earlierMac: true)
+        XCTAssertNil(earlier.pass.progress.sources["desktop"]?.left)
+        XCTAssertTrue(earlier.pass.progress.caughtUp)
+        let saved = try JSONEncoder().encode(EarlierProgress(owner: owner, current: "desktop", sources: ["desktop": .init(tail: 3, walk: .init(time: 9, row: 9), walked: false)], delivered: 24))
+        XCTAssertNil(try JSONDecoder().decode(WhatsAppArchiveProgress.self, from: saved).left)
+    }
+
+    private struct EarlierProgress: Codable {
+        struct Source: Codable {
+            var tail: Int64?
+            var walk: Archive.Position?
+            var walked: Bool
+        }
+        var owner: String
+        var current: String?
+        var sources: [String: Source]
+        var delivered: Int
+    }
+
+    func testTheBackfillLineSaysWhatIsLeftOnlyWhenItIsMeasured() {
+        XCTAssertNil(WhatsAppArchiveStatus.line(left: 0, rate: 10, caughtUp: true, paused: false))
+        XCTAssertNil(WhatsAppArchiveStatus.line(left: 500, rate: nil, caughtUp: true, paused: true))
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: 10, caughtUp: false, paused: true), "Backfill paused")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: nil, rate: 10, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: nil, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 500, rate: 0, caughtUp: false, paused: false), "Backfilling")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 10, rate: 100, caughtUp: false, paused: false), "Backfilling, about 1 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 240_000, rate: 1_000, caughtUp: false, paused: false), "Backfilling, about 4 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 534_000, rate: 100, caughtUp: false, paused: false), "Backfilling, about 89 min left")
+        XCTAssertEqual(WhatsAppArchiveStatus.line(left: 720_000, rate: 100, caughtUp: false, paused: false), "Backfilling, about 2 h left")
     }
 
     func testReceivingTheSamePageTwiceKeepsOneCopy() throws {
@@ -418,6 +791,33 @@ final class WhatsAppArchiveTests: XCTestCase {
         XCTAssertEqual(later.pass.progress.sources["desktop"]?.tail, 63)
         XCTAssertFalse(later.pass.more)
         XCTAssertEqual(try held(phone).count, 63)
+    }
+
+    func testARecordWithNoContentReachesThePhoneAsStoredSoEveryDeviceClassifiesItAlike() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...2, to: mac, time: { $0 })
+        for (id, kind) in [("stored", nil), ("empty", "empty"), ("context", "messageContextInfo")] as [(String, String?)] {
+            try queue(mac).write { db in
+                try db.execute(sql: "INSERT INTO messages(chat_jid,msg_id,ts,from_me,sender_jid,display_text,banana_payload_kind) VALUES('1@g.us',?,3,0,?,'(message)',?)",
+                               arguments: [id, owner, kind])
+            }
+        }
+        let done = try finish(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone)
+        XCTAssertTrue(done.caughtUp)
+        let rows = try queue(phone).read {
+            try Row.fetchAll($0, sql: "SELECT msg_id,from_me,sender_jid,text,display_text,media_type,banana_payload_kind FROM messages WHERE ts=3 ORDER BY rowid")
+        }
+        XCTAssertEqual(Set(rows.map { $0["msg_id"] as String }), ["stored", "empty", "context"])
+        for row in rows {
+            let id: String = row["msg_id"]
+            XCTAssertEqual(row["from_me"] as Int, 0, id)
+            XCTAssertEqual(row["sender_jid"] as String?, owner, id)
+            XCTAssertNil(row["text"] as String?, id)
+            XCTAssertEqual(row["display_text"] as String?, "(message)", id)
+            XCTAssertNil(row["media_type"] as String?, id)
+            XCTAssertEqual(row["banana_payload_kind"] as String?, ["empty": "empty", "context": "messageContextInfo"][id], id)
+        }
     }
 
     func testWithheldMessagesAreSkippedAndThePositionStillAdvances() throws {
@@ -473,10 +873,14 @@ final class WhatsAppArchiveTests: XCTestCase {
                 try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + sql, arguments: arguments)
                     .map { $0["detail"] as String }.joined(separator: "\n")
             }
-            let head = try plan(Archive.headSQL)
+            let head = try plan(Archive.headSQL, [25])
             XCTAssertTrue(head.hasPrefix("SCAN m USING INDEX idx_messages_ts"), head)
             XCTAssertFalse(head.contains("TEMP B-TREE"), head)
-            let walk = try plan(Archive.walkSQL, [10, 10])
+            let recent = try plan(Archive.recentSQL, ["1@g.us", 75])
+            XCTAssertTrue(recent.contains("SEARCH m USING INDEX idx_messages_chat_ts (chat_jid=?)"), recent)
+            XCTAssertTrue(recent.contains("SEARCH c USING INDEX sqlite_autoindex_chats_1 (jid=?)"), recent)
+            XCTAssertFalse(recent.contains("TEMP B-TREE"), recent)
+            let walk = try plan(Archive.walkSQL, [10, 10, 25])
             XCTAssertTrue(walk.hasPrefix("SEARCH m USING INDEX idx_messages_ts ((ts,rowid)<(?,?))"), walk)
             XCTAssertFalse(walk.contains("TEMP B-TREE"), walk)
             let scan = try plan(Archive.scan, [0])
@@ -486,10 +890,12 @@ final class WhatsAppArchiveTests: XCTestCase {
             XCTAssertFalse(top.contains("SCAN"), top)
             let any = try plan(Archive.anySQL)
             XCTAssertFalse(any.contains("TEMP B-TREE"), any)
-            let changes = try plan(Archive.changesSQL, [0])
+            let changes = try plan(Archive.changesSQL, [0, 25])
             XCTAssertTrue(changes.hasPrefix("SEARCH g USING INTEGER PRIMARY KEY (rowid>?)"), changes)
             XCTAssertTrue(changes.contains("SEARCH m USING INDEX sqlite_autoindex_messages_1 (chat_jid=? AND msg_id=?)"), changes)
             XCTAssertFalse(changes.contains("TEMP B-TREE"), changes)
+            let left = try plan(Archive.leftSQL, [10, 10])
+            XCTAssertTrue(left.hasPrefix("SEARCH m USING COVERING INDEX idx_messages_ts ((ts,rowid)<(?,?))"), left)
             let floor = try plan(Archive.floorSQL, [0])
             XCTAssertTrue(floor.contains("message_changes_recorded"), floor)
             XCTAssertFalse(try plan(Archive.highSQL).contains("SCAN message_changes"))

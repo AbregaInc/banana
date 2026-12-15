@@ -39,6 +39,10 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     private var latestStateMS: Int64 = 0
 
     private var reachabilityJournal = ReachabilityJournal()
+    private var journaledCensus: WhatsAppSyncJournal.Census?
+    private(set) var startedAt: ContinuousClock.Instant?
+    private(set) var liveStateAt: ContinuousClock.Instant?
+    private var latestLiveStateAt: ContinuousClock.Instant?
 
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
         if ReachabilityJournal.saysNothing(error) { return }
@@ -92,6 +96,9 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         refreshTask = nil
         state = nil
         latestStateMS = 0
+        journaledCensus = nil
+        liveStateAt = nil
+        latestLiveStateAt = nil
         cache = MessagingRelayThreadCache()
         actions = [:]
         threadRevisions = [:]
@@ -167,6 +174,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         wantsStarted = true
         guard isAccessAllowed, !started else { return }
         started = true
+        startedAt = .now
         PlaybackDiagnostics.shared.log("💬 relay", "starting, paired \(isPairedToMac)")
 
         NotificationCenter.default.publisher(for: AppSettings.whatsAppCloudSyncDidChange)
@@ -262,6 +270,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 guard self.isAccessAllowed, !Task.isCancelled else { return }
                 self.setReachability(true)
                 self.adoptState(remote)
+                self.latestLiveStateAt = .now
+                if self.liveStateAt == nil { self.liveStateAt = self.latestLiveStateAt }
                 if AppSettings.currentWhatsAppCloudSyncEnabled
                     && (self.needsSyncKey || !self.syncedKeyFromMacThisSession || !MessagingSyncCrypto.shared.hasExistingKey()) {
                     _ = await self.syncKeyFromMac()
@@ -297,6 +307,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             if covered {
                 topUp(chatJID, owner: owner, limit: archive?.cursor == nil && !archiveComplete ? limit : Self.topUpLimit)
             } else {
+                let asked = ContinuousClock.now
                 do {
                     let remote = try await DesktopAssistantLink.shared.fetchWhatsAppHistory(
                         MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: anchor)
@@ -306,8 +317,13 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                     }
                     setReachability(true)
                     adoptThread(remote, notifyReader: false)
+                    PlaybackDiagnostics.shared.log("💬 relay", WhatsAppSyncJournal.thread(
+                        messages: remote.messages.count, duration: asked.duration(to: .now), waited: true))
                     return WhatsAppInbox.merged(archive: nil, live: timeline(from: remote), complete: false)
                 } catch {
+                    if !ReachabilityJournal.saysNothing(error) {
+                        PlaybackDiagnostics.shared.log("💬 relay", WhatsAppSyncJournal.threadFailed(duration: asked.duration(to: .now)))
+                    }
                     setReachability(false, error: error)
                 }
             }
@@ -333,20 +349,30 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         if let last = toppedUp[chatJID], last.duration(to: .now) < .seconds(4) { return }
         guard toppingUp.insert(chatJID).inserted else { return }
         Task { [weak self] in
-            let remote = try? await DesktopAssistantLink.shared.fetchWhatsAppHistory(
-                MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: nil)
-            )
+            let asked = ContinuousClock.now
+            var failure: Error?
+            var remote: MessagingRelayThread?
+            do {
+                remote = try await DesktopAssistantLink.shared.fetchWhatsAppHistory(
+                    MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: nil)
+                )
+            } catch {
+                failure = error
+            }
             guard let self else { return }
             self.toppingUp.remove(chatJID)
             self.toppedUp[chatJID] = .now
             guard self.ownerJID == owner else { return }
             guard let remote else {
-                self.setReachability(false)
+                self.setReachability(false, error: failure)
                 return
             }
             guard remote.ownerJID == owner, remote.chatJID == chatJID else { return }
             self.setReachability(true)
-            self.adoptThread(remote, notifyReader: true)
+            if self.adoptThread(remote, notifyReader: true) {
+                PlaybackDiagnostics.shared.log("💬 relay", WhatsAppSyncJournal.thread(
+                    messages: remote.messages.count, duration: asked.duration(to: .now), waited: false))
+            }
         }
         #endif
     }
@@ -575,7 +601,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         let cloudEnabled = isAccessAllowed && AppSettings.currentWhatsAppCloudSyncEnabled
         for (id, synced) in incoming {
             result[id] = .taken
-            guard cloudEnabled else { continue }
+            guard cloudEnabled, MessagingRelayState.cloudCopyApplies(sinceLive: latestLiveStateAt.map { $0.duration(to: .now) }) else { continue }
             if synced.updatedAtMS >= latestStateMS {
                 adoptState(synced)
             }
@@ -662,6 +688,9 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         refreshTask = nil
         state = nil
         latestStateMS = 0
+        journaledCensus = nil
+        liveStateAt = nil
+        latestLiveStateAt = nil
         cache = MessagingRelayThreadCache()
         actions = [:]
         threadRevisions = [:]
@@ -698,19 +727,26 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     private func adoptState(_ incoming: MessagingRelayState) {
         latestStateMS = incoming.updatedAtMS
+        let census = WhatsAppSyncJournal.census(titles: incoming.chats.map { ($0.title, $0.unread) })
+        if census != journaledCensus {
+            journaledCensus = census
+            PlaybackDiagnostics.shared.log("💬 relay", WhatsAppSyncJournal.state(census))
+        }
         if let state, state.hasSameContent(as: incoming) { return }
         state = incoming
         rebuildNames()
         saveStateToDisk(incoming)
     }
 
-    private func adoptThread(_ incoming: MessagingRelayThread, notifyReader: Bool) {
-        guard cache.adopt(incoming) else { return }
+    @discardableResult
+    private func adoptThread(_ incoming: MessagingRelayThread, notifyReader: Bool) -> Bool {
+        guard cache.adopt(incoming) else { return false }
         if notifyReader {
             let key = MessagingSyncAdapter.threadRecordID(ownerJID: incoming.ownerJID, chatJID: incoming.chatJID)
             threadRevisions[key, default: 0] += 1
         }
         saveThreadToDisk(incoming)
+        return true
     }
 
     private func rebuildNames() {

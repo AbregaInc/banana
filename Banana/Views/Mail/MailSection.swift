@@ -141,6 +141,7 @@ final class MailAccountActions: ObservableObject {
 struct MailAccountsMenuItems: View {
     let source: any MailSource
     let accounts: [MailAccount]
+    @ObservedObject var backfill = MessagesBackfill.shared
 
     var body: some View {
         let live = source.liveMailSource
@@ -166,6 +167,9 @@ struct MailAccountsMenuItems: View {
                     #endif
                 }
             }
+        }
+        if let line = backfill.line {
+            Section("WhatsApp") { Text(line) }
         }
         if let live {
             #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED

@@ -51,6 +51,14 @@ def empty(row):
                                               "MediaCaption", "Filename", "ReactionToID")))
 
 
+UNCLASSIFIED = {None, "", "empty", "messageContextInfo"}
+
+
+def connector_kind(row):
+    kind = row.get("PayloadKind")
+    return None if kind in UNCLASSIFIED else kind
+
+
 def classify(row, root):
     kind, event, text_length, relative = row
     if kind == 6:
@@ -76,7 +84,7 @@ def history_windows(rows, classified, window_size=44):
     for page in rows:
         for row in page:
             key = row["ChatJID"], row["MsgID"]
-            needs_history = empty(row) and not row.get("PayloadKind") and key not in classified
+            needs_history = empty(row) and not connector_kind(row) and key not in classified
             by_chat[key[0]].append((key[1], needs_history))
     for chat, messages in by_chat.items():
         covered = -1
@@ -158,7 +166,7 @@ def repair(store, desktop, owner, pages, apply, verified=None, read=None):
                 if kind:
                     classified[key] = kind
                     counts[kind.partition(":")[0]] += 1
-                elif row.get("PayloadKind"):
+                elif connector_kind(row):
                     counts["connectorClassified"] += 1
                 elif previous and previous.execute(SAVED_EDIT, key).fetchone():
                     applied_edits[key] = None

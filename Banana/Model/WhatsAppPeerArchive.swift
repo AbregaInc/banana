@@ -34,11 +34,15 @@ struct WhatsAppPeerArchive {
         let step: Step
         let walk: Position?
         let tail: Int64?
+        var rows: Int? = nil
+        var count: Bool? = nil
     }
 
     struct Key: Codable, Hashable {
         let chat: String
         let id: String
+
+        var bytes: Int { chat.utf8.count + id.utf8.count + 24 }
     }
 
     struct Slice: Codable {
@@ -49,6 +53,22 @@ struct WhatsAppPeerArchive {
         let tail: Int64?
         let more: Bool
         var stale: Bool? = nil
+        var left: Int? = nil
+    }
+
+    struct RecentRequest: Codable, Equatable {
+        static let operation = "whatsapp.archive.recent.v1"
+        let owner: String
+        let store: String?
+        let chats: [String]
+        let depth: Int
+    }
+
+    struct RecentSlice: Codable {
+        let source: Identity
+        var records: [Record]
+        var removed: [Key]? = nil
+        let covered: Int
     }
 
     struct Record: Codable {
@@ -89,7 +109,7 @@ struct WhatsAppPeerArchive {
         FROM message_changes g
         LEFT JOIN messages m ON m.chat_jid=COALESCE(NULLIF(g.new_chat_jid,''),g.chat_jid) AND m.msg_id=COALESCE(NULLIF(g.new_msg_id,''),g.msg_id)
         LEFT JOIN chats c ON c.jid=m.chat_jid
-        WHERE g.sequence>? ORDER BY g.sequence LIMIT 25
+        WHERE g.sequence>? ORDER BY g.sequence LIMIT ?
         """
     static let feedSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_changes'"
     static let highSQL = "SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='message_changes'),0)"
@@ -108,8 +128,21 @@ struct WhatsAppPeerArchive {
         """
     static let copiedSQL = "DELETE FROM messages WHERE rowid<=?"
     static let scan = selection + " WHERE m.rowid>? ORDER BY m.rowid LIMIT 25"
-    static let headSQL = selection + " ORDER BY m.ts DESC,m.rowid DESC LIMIT 25"
-    static let walkSQL = selection + " WHERE (m.ts,m.rowid)<(?,?) ORDER BY m.ts DESC,m.rowid DESC LIMIT 25"
+    static let headSQL = selection + " ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
+    static let walkSQL = selection + " WHERE (m.ts,m.rowid)<(?,?) ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
+    static let leftSQL = "SELECT COUNT(*) FROM messages m WHERE (m.ts,m.rowid)<(?,?)"
+    static let recentSQL = selection + " WHERE m.chat_jid=? ORDER BY m.ts DESC,m.rowid DESC LIMIT ?"
+    static let pageRecords = 24
+    static let largePageRecords = 2_000
+
+    static func rows(_ asked: Int?) -> Int {
+        min(max(asked ?? pageRecords, 1), largePageRecords)
+    }
+
+    static func removals(_ rows: Int) -> Int {
+        max(64, rows * 2)
+    }
+    static let pageBytes = 512_000
     static let topSQL = "SELECT MAX(rowid) FROM messages"
     static let deviceTableSQL = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='whatsmeow_device'"
     static let anySQL = "SELECT 1 FROM messages LIMIT 1"
@@ -181,19 +214,25 @@ struct WhatsAppPeerArchive {
         var records: [Record] = []
         var removed: [Key] = []
         var taken = 0
+        var bytes = 0
     }
 
-    private func gather(_ rows: [Row], changes: Bool = false) throws -> Batch {
+    private func gather(_ rows: [Row], changes: Bool = false, limit: Int = pageRecords, room: Int = pageBytes) throws -> Batch {
         var batch = Batch()
         var size = 0
         var seen = Set<Key>()
-        for row in rows.prefix(24) {
+        for row in rows.prefix(limit) {
+            if size >= room, batch.taken > 0 { break }
             if changes {
                 let was = Key(chat: row["was_chat"], id: row["was_id"])
                 let now = Key(chat: row["now_chat"], id: row["now_id"])
-                if was != now { batch.removed.append(was) }
+                if was != now {
+                    batch.removed.append(was)
+                    size += was.bytes
+                }
                 guard (row["position"] as Int64?) != nil else {
                     batch.removed.append(now)
+                    size += now.bytes
                     batch.taken += 1
                     continue
                 }
@@ -205,18 +244,21 @@ struct WhatsAppPeerArchive {
             let hidden: Bool = row["revoked"] || row["deleted_for_me"]
             let type: String? = row["banana_payload_kind"]
             if hidden || (row["deleted_at"] as Int64?) != nil || (row["payload_purged_at"] as Int64?) != nil || type == "viewOnce" {
-                batch.removed.append(Key(chat: row["chat_jid"], id: row["msg_id"]))
+                let key = Key(chat: row["chat_jid"], id: row["msg_id"])
+                batch.removed.append(key)
+                size += key.bytes
                 batch.taken += 1
                 continue
             }
             let record = Record(chat: row["chat_jid"], id: row["msg_id"], kind: row["kind"], name: row["name"] ?? "", archived: row["archived"], time: row["ts"], mine: row["from_me"], fields: Self.text.map { row[$0] as String? }, media: Self.blobs.map { row[$0] as Data? })
             let bytes = try JSONEncoder().encode(record).count
-            if size + bytes > 512_000 && !batch.records.isEmpty { break }
+            if size + bytes > room && !batch.records.isEmpty { break }
             guard bytes < 900_000 else { throw Failure.invalidPage }
             batch.taken += 1
             size += bytes
             batch.records.append(record)
         }
+        batch.bytes = size
         return batch
     }
 
@@ -242,6 +284,7 @@ struct WhatsAppPeerArchive {
         if let store = request.store, store != source.store {
             return Slice(source: source, records: [], walk: nil, tail: nil, more: true)
         }
+        let limit = Self.rows(request.rows)
         return try database("wacli.db").read { db in
             guard try Int.fetchOne(db, sql: Self.feedSQL) != nil else { throw Failure.unavailable }
             switch request.step {
@@ -252,32 +295,70 @@ struct WhatsAppPeerArchive {
                 guard after >= floor, after <= high else {
                     return Slice(source: source, records: [], walk: nil, tail: nil, more: true, stale: true)
                 }
-                let rows = try Row.fetchAll(db, sql: Self.changesSQL, arguments: [after])
-                let part = try gather(rows, changes: true)
+                let rows = try Row.fetchAll(db, sql: Self.changesSQL, arguments: [after, limit + 1])
+                let part = try gather(rows, changes: true, limit: limit)
                 let out = try released(part)
                 let end: Int64 = part.taken > 0 ? rows[part.taken - 1]["sequence"] : after
                 return Slice(source: source, records: out.records, removed: out.removed, walk: nil, tail: end, more: part.taken < rows.count)
             case .head:
                 let high = try Int64.fetchOne(db, sql: Self.highSQL) ?? 0
-                let rows = try Row.fetchAll(db, sql: Self.headSQL)
-                let part = try gather(rows)
+                let rows = try Row.fetchAll(db, sql: Self.headSQL, arguments: [limit + 1])
+                let part = try gather(rows, limit: limit)
                 let out = try released(part)
                 let reached = part.taken > 0 ? Position(time: rows[part.taken - 1]["ts"], row: rows[part.taken - 1]["position"]) : Position(time: 0, row: 0)
-                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: high, more: part.taken < rows.count)
+                let more = part.taken < rows.count
+                let left = request.count == true && more ? try Int.fetchOne(db, sql: Self.leftSQL, arguments: [reached.time, reached.row]) : nil
+                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: high, more: more, left: left)
             case .walk:
                 guard let from = request.walk else { throw Failure.invalidPage }
-                let rows = try Row.fetchAll(db, sql: Self.walkSQL, arguments: [from.time, from.row])
-                let part = try gather(rows)
+                let rows = try Row.fetchAll(db, sql: Self.walkSQL, arguments: [from.time, from.row, limit + 1])
+                let part = try gather(rows, limit: limit)
                 let out = try released(part)
                 let reached = part.taken > 0 ? Position(time: rows[part.taken - 1]["ts"], row: rows[part.taken - 1]["position"]) : from
-                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: nil, more: part.taken < rows.count)
+                let more = part.taken < rows.count
+                let left = request.count == true && more ? try Int.fetchOne(db, sql: Self.leftSQL, arguments: [reached.time, reached.row]) : nil
+                return Slice(source: source, records: out.records, removed: out.removed, walk: reached, tail: nil, more: more, left: left)
             }
         }
     }
 
-    func receive(_ records: [Record], removing removed: [Key], from source: Identity, into expected: Identity) throws {
+    func recent(_ request: RecentRequest, source: Identity) throws -> RecentSlice {
+        guard request.owner == source.owner else { throw Failure.wrongAccount }
+        guard !request.chats.isEmpty else { throw Failure.invalidPage }
+        if let store = request.store, store != source.store {
+            return RecentSlice(source: source, records: [], covered: 0)
+        }
+        let depth = min(max(request.depth, 1), WhatsAppArchiveRecent.depth)
+        let seats = WhatsAppArchiveRecent.recordsPerReply
+        return try database("wacli.db").read { db in
+            guard try Int.fetchOne(db, sql: Self.feedSQL) != nil else { throw Failure.unavailable }
+            var all = Batch()
+            var covered = 0
+            for chat in request.chats.prefix(WhatsAppArchiveRecent.chatsPerRequest) {
+                let rows = try Row.fetchAll(db, sql: Self.recentSQL, arguments: [chat, depth])
+                let room = Self.pageBytes - all.bytes
+                if covered > 0, all.records.count + all.removed.count + rows.count > seats { break }
+                var part = Batch()
+                do {
+                    part = try gather(rows, limit: seats, room: covered == 0 ? Self.pageBytes : room)
+                } catch Failure.invalidPage {
+                    part = Batch()
+                }
+                if covered > 0, part.taken < rows.count || part.bytes > room { break }
+                all.records += part.records
+                all.removed += part.removed
+                all.bytes += part.bytes
+                covered += 1
+            }
+            let out = try released(all)
+            return RecentSlice(source: source, records: out.records, removed: out.removed, covered: covered)
+        }
+    }
+
+    func receive(_ records: [Record], removing removed: [Key], from source: Identity, into expected: Identity,
+                 limit: Int = pageRecords) throws {
         guard receiver != nil, try identity() == expected, source.owner == expected.owner else { throw Failure.wrongAccount }
-        guard records.count <= 24, removed.count <= 64 else { throw Failure.invalidPage }
+        guard records.count <= limit, removed.count <= Self.removals(limit) else { throw Failure.invalidPage }
         let records = try transferable(records)
         if records.isEmpty && removed.isEmpty { return }
         try database("wacli.db", writable: true).write { db in
@@ -328,10 +409,18 @@ struct WhatsAppPeerArchive {
 }
 
 struct WhatsAppArchiveProgress: Codable, Equatable {
+    struct Recent: Codable, Equatable {
+        var pending: [String]
+        var chats: Int
+        var delivered = 0
+    }
+
     struct Source: Codable, Equatable {
         var tail: Int64?
         var walk: WhatsAppPeerArchive.Position?
         var walked = false
+        var recent: Recent?
+        var left: Int?
 
         var started: Bool { tail != nil && (walked || walk != nil) }
     }
@@ -349,6 +438,7 @@ struct WhatsAppArchiveProgress: Codable, Equatable {
     var started: Bool { sources.values.contains(where: \.started) }
     var complete: Bool { sources.values.contains { $0.started && $0.walked } }
     var caughtUp: Bool { current.flatMap { sources[$0] }.map { $0.started && $0.walked } ?? false }
+    var left: Int? { current.flatMap { sources[$0] }.flatMap { $0.walked ? 0 : $0.left } }
 
     static func file(in directory: URL) -> URL {
         directory.appending(path: "hub-archive.json")
@@ -371,11 +461,62 @@ enum WhatsAppArchivePace: String, Equatable {
         self = local ? .fast : .gentle
     }
 
+    static let idle = 60
+
     var requests: Int { self == .fast ? WhatsAppArchivePass.requestLimit : 1 }
 
+    var rows: Int? { self == .fast ? WhatsAppPeerArchive.largePageRecords : nil }
+
     func pause(more: Bool) -> Int {
-        guard more else { return 60 }
-        return self == .fast ? 1 : 5
+        guard more else { return Self.idle }
+        return self == .fast ? 0 : 5
+    }
+
+    static func retry(after failures: Int) -> Int {
+        min(idle, 5 << min(max(failures, 1) - 1, 4))
+    }
+}
+
+enum WhatsAppArchiveStatus {
+    static func line(left: Int?, rate: Double?, caughtUp: Bool, paused: Bool) -> String? {
+        if caughtUp { return nil }
+        if paused { return "Backfill paused" }
+        guard let left, let rate, left > 0, rate > 0 else { return "Backfilling" }
+        return "Backfilling, about \(span(Double(left) / rate)) left"
+    }
+
+    static func span(_ seconds: Double) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        if minutes < 90 { return "\(minutes) min" }
+        return "\(Int((seconds / 3_600).rounded())) h"
+    }
+}
+
+enum WhatsAppArchiveRecent {
+    static let depth = 75
+    static let days = 7
+    static let chatsPerRequest = 32
+    static let recordsPerReply = 300
+    static let requestsPerPass = 20
+    static let declinedPause: TimeInterval = 3_600
+
+    struct Candidate {
+        var jid: String
+        var unread: Bool
+        var lastMessageMS: Int64
+    }
+
+    static func plan(_ chats: [Candidate], now: Date) -> [String] {
+        let since = Int64(now.timeIntervalSince1970 * 1_000) - Int64(days) * 86_400_000
+        var seen = Set<String>()
+        return chats.filter { !$0.jid.isEmpty && ($0.unread || $0.lastMessageMS >= since) }
+            .sorted {
+                if $0.unread != $1.unread { return $0.unread }
+                if $0.lastMessageMS != $1.lastMessageMS { return $0.lastMessageMS > $1.lastMessageMS }
+                return $0.jid < $1.jid
+            }
+            .map(\.jid)
+            .filter { seen.insert($0).inserted }
     }
 }
 
@@ -393,32 +534,107 @@ struct WhatsAppArchivePass {
     private(set) var removed = 0
     private(set) var restarted = false
     private(set) var switched = false
+    private(set) var recentRequests = 0
+    private(set) var recentDelivered = 0
+    private(set) var recentChats = 0
+    private(set) var recentFinished = false
+    private(set) var recentDeclined = false
+    private var recentPlan: [String]?
     private var drained = false
+    private var counted = false
+    var rows: Int?
 
-    init(resuming progress: WhatsAppArchiveProgress) {
+    init(resuming progress: WhatsAppArchiveProgress, recent plan: [String]? = nil) {
         self.progress = progress
+        recentPlan = plan
+        offerRecent()
     }
 
-    var more: Bool { !progress.caughtUp || !drained }
+    var more: Bool { !progress.caughtUp || !drained || recentPending }
+
+    private var recentPending: Bool {
+        guard recentPlan != nil, let store = progress.current, let source = progress.sources[store], source.started else { return false }
+        return source.recent?.pending.isEmpty == false
+    }
+
+    var recent: WhatsAppPeerArchive.RecentRequest? {
+        guard recentPending, recentRequests < WhatsAppArchiveRecent.requestsPerPass,
+              let store = progress.current, let pending = progress.sources[store]?.recent?.pending else { return nil }
+        return .init(owner: progress.owner, store: store, chats: Array(pending.prefix(WhatsAppArchiveRecent.chatsPerRequest)),
+                     depth: WhatsAppArchiveRecent.depth)
+    }
+
+    mutating func declineRecent() {
+        recentPlan = nil
+        recentDeclined = true
+    }
+
+    private mutating func offerRecent() {
+        guard let recentPlan, let store = progress.current, var source = progress.sources[store], source.started else { return }
+        if let planned = source.recent {
+            guard source.walked, !planned.pending.isEmpty else { return }
+            source.recent?.pending = []
+        } else {
+            source.recent = .init(pending: source.walked ? [] : recentPlan, chats: source.walked ? 0 : recentPlan.count)
+        }
+        progress.sources[store] = source
+        if source.recent?.pending.isEmpty == true { recentFinished = true }
+    }
+
+    mutating func adopt(_ slice: WhatsAppPeerArchive.RecentSlice, answering request: WhatsAppPeerArchive.RecentRequest) throws -> Change {
+        guard slice.source.owner == progress.owner else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+        let seats = WhatsAppArchiveRecent.recordsPerReply
+        guard slice.records.count <= seats, (slice.removed?.count ?? 0) <= seats else { throw WhatsAppPeerArchive.Failure.invalidPage }
+        recentRequests += 1
+        let store = slice.source.store
+        if request.store != store {
+            progress.current = store
+            drained = false
+            switched = true
+            offerRecent()
+            return Change()
+        }
+        guard var source = progress.sources[store], var planned = source.recent,
+              (1...request.chats.count).contains(slice.covered),
+              planned.pending.prefix(slice.covered).elementsEqual(request.chats.prefix(slice.covered)) else {
+            throw WhatsAppPeerArchive.Failure.invalidPage
+        }
+        let answered = Set(request.chats.prefix(slice.covered))
+        guard slice.records.allSatisfy({ answered.contains($0.chat) }),
+              (slice.removed ?? []).allSatisfy({ answered.contains($0.chat) }) else { throw WhatsAppPeerArchive.Failure.invalidPage }
+        planned.pending.removeFirst(slice.covered)
+        planned.delivered += slice.records.count
+        source.recent = planned
+        progress.sources[store] = source
+        recentDelivered += slice.records.count
+        recentChats += slice.covered
+        removed += slice.removed?.count ?? 0
+        if planned.pending.isEmpty { recentFinished = true }
+        return Change(records: slice.records, removed: slice.removed ?? [])
+    }
 
     var next: WhatsAppPeerArchive.Request? {
         guard requests < Self.requestLimit else { return nil }
         let store = progress.current
         guard let store, let source = progress.sources[store], source.started, let tail = source.tail else {
-            return .init(owner: progress.owner, store: store, step: .head, walk: nil, tail: nil)
+            return .init(owner: progress.owner, store: store, step: .head, walk: nil, tail: nil, rows: rows, count: counted ? nil : true)
         }
+        if recentPending { return nil }
         if !drained {
-            return .init(owner: progress.owner, store: store, step: .tail, walk: nil, tail: tail)
+            return .init(owner: progress.owner, store: store, step: .tail, walk: nil, tail: tail, rows: rows)
         }
         if !source.walked {
-            return .init(owner: progress.owner, store: store, step: .walk, walk: source.walk, tail: nil)
+            return .init(owner: progress.owner, store: store, step: .walk, walk: source.walk, tail: nil, rows: rows, count: counted ? nil : true)
         }
         return nil
     }
 
     mutating func adopt(_ slice: WhatsAppPeerArchive.Slice, answering request: WhatsAppPeerArchive.Request) throws -> Change {
         guard slice.source.owner == progress.owner else { throw WhatsAppPeerArchive.Failure.wrongAccount }
-        guard slice.records.count <= 24, (slice.removed?.count ?? 0) <= 64 else { throw WhatsAppPeerArchive.Failure.invalidPage }
+        let limit = WhatsAppPeerArchive.rows(request.rows)
+        guard slice.records.count <= limit, (slice.removed?.count ?? 0) <= WhatsAppPeerArchive.removals(limit) else {
+            throw WhatsAppPeerArchive.Failure.invalidPage
+        }
         requests += 1
         let store = slice.source.store
         if let asked = request.store, asked != store {
@@ -438,7 +654,8 @@ struct WhatsAppArchivePass {
         switch request.step {
         case .head:
             guard let walk = slice.walk, let tail = slice.tail, tail >= 0 else { throw WhatsAppPeerArchive.Failure.invalidPage }
-            source = .init(tail: tail, walk: walk, walked: !slice.more)
+            source = .init(tail: tail, walk: walk, walked: !slice.more, left: slice.left.map { max($0, 0) })
+            counted = request.count == true
             drained = true
         case .tail:
             guard let tail = slice.tail, let known = source.tail, tail >= known, !slice.more || tail > known else {
@@ -453,11 +670,15 @@ struct WhatsAppArchivePass {
             }
             source.walk = walk
             source.walked = !slice.more
+            let taken = slice.records.count + (slice.removed?.count ?? 0)
+            source.left = slice.left.map { max($0, 0) } ?? source.left.map { max($0 - taken, 0) }
+            if request.count == true { counted = true }
         }
         progress.sources[store] = source
         delivered += slice.records.count
         removed += slice.removed?.count ?? 0
         progress.delivered += slice.records.count
+        offerRecent()
         return Change(records: slice.records, removed: slice.removed ?? [])
     }
 }

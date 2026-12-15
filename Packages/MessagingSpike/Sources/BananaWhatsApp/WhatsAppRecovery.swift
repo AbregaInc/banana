@@ -306,18 +306,19 @@ struct WhatsAppHistoryRepair {
                 }
                 guard !kinds.isEmpty else { return row }
                 var result = row
+                let unclassified = WhatsAppText.unclassifiedKinds.contains(row["PayloadKind"] as? String ?? "")
                 if let restriction = kinds["restriction"] {
                     if restriction == "hidden" { changed = true; return nil }
                     result["BananaArchiveNotice"] = "Open this view-once message in WhatsApp on your phone"
                 } else if kinds["desktop"] == "deleted" { result["Revoked"] = true }
-                else if let kind = row["PayloadKind"] as? String, !kind.isEmpty { return row }
+                else if !unclassified { return row }
                 else if kinds["appliedEdit"] != nil { changed = true; return nil }
                 else if kinds["desktop"]?.hasPrefix("group:") == true { result["BananaArchiveNotice"] = "Group update" }
                 else if kinds["desktop"] == "historyNotice" { result["PayloadKind"] = "messageHistoryNotice" }
                 else if kinds["desktop"] == "notice" { result["BananaArchiveNotice"] = "WhatsApp notice" }
                 else if kinds["payload"] == nil, let kind = kinds["desktop"], let fields = desktopContent(id: id, chat: chat, owner: owner, kind: kind) {
                     result.merge(fields) { _, new in new }
-                } else if row["PayloadKind"] as? String == nil, let payload = kinds["payload"] {
+                } else if let payload = kinds["payload"] {
                     let controls: Set<String> = ["senderKeyDistributionMessage","protocolMessage:APP_STATE_SYNC_KEY_SHARE","protocolMessage:HISTORY_SYNC_NOTIFICATION","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"]
                     if controls.contains(payload) { changed = true; return nil }
                     result["PayloadKind"] = payload

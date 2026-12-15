@@ -14,7 +14,13 @@ struct MessagingRelayChat: Codable, Equatable, Sendable {
 
 struct MessagingRelayState: Codable, Equatable, Sendable {
     static let maxChats = 200
+    static let maxUnreadBeyond = 200
     static let maxPlaintextBytes = 150_000
+    static let liveLead: Duration = .seconds(30)
+
+    static func cloudCopyApplies(sinceLive: Duration?) -> Bool {
+        sinceLive.map { $0 >= liveLead } ?? true
+    }
 
     var ownerJID: String
     var accountID: String
@@ -31,19 +37,27 @@ struct MessagingRelayState: Codable, Equatable, Sendable {
         return comparable == other
     }
 
-    func capped(maxChats: Int = Self.maxChats, maxBytes: Int = Self.maxPlaintextBytes) -> MessagingRelayState {
+    func capped(maxChats: Int = Self.maxChats, maxUnreadBeyond: Int = Self.maxUnreadBeyond,
+                maxBytes: Int = Self.maxPlaintextBytes) -> MessagingRelayState {
         var copy = self
-        copy.chats = copy.chats.sorted {
+        let ordered = chats.sorted {
             if $0.lastMessageMS != $1.lastMessageMS { return $0.lastMessageMS > $1.lastMessageMS }
             return $0.jid < $1.jid
         }
-        if copy.chats.count > maxChats {
-            copy.chats = Array(copy.chats.prefix(maxChats))
-        }
+        copy.chats = Array(ordered.prefix(maxChats)) + ordered.dropFirst(maxChats).filter(\.unread).prefix(maxUnreadBeyond)
         let encoder = JSONEncoder()
+        func fits(_ state: MessagingRelayState) -> Bool {
+            (try? encoder.encode(state)).map { $0.count <= maxBytes } ?? false
+        }
+        if fits(copy) { return copy }
+        let listed = Set(copy.chats.map(\.jid))
+        copy.aliases = aliases.filter { listed.contains($0.key) || listed.contains($0.value) }
+        let people = listed.union(copy.aliases.keys).union(copy.aliases.values)
+        copy.names = names.filter { people.contains($0.key) }
+        copy.groups = groups.filter { listed.contains($0.key) }
         while copy.chats.count > 1 {
-            if let data = try? encoder.encode(copy), data.count <= maxBytes { return copy }
-            copy.chats.removeLast()
+            if fits(copy) { return copy }
+            copy.chats.remove(at: copy.chats.lastIndex { !$0.unread } ?? copy.chats.count - 1)
         }
         if let data = try? encoder.encode(copy), data.count > maxBytes {
             copy.names = [:]
