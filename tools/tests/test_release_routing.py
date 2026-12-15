@@ -33,6 +33,7 @@ class ReleaseRoutingTests(unittest.TestCase):
         self.write('bin/git', '''case "$1" in
   rev-parse) echo ''' + REVISION + ''' ;;
   symbolic-ref|branch) echo main ;;
+  ls-tree) echo tree ;;
   status|fetch|diff|tag) ;;
   *) exit 5 ;;
 esac''')
@@ -152,6 +153,52 @@ touch "$2/Test.pkg"''')
         self.assertEqual((self.root / '.build/preflight/01-clean-tree.log').read_bytes(), original)
         self.assertFalse((self.root / 'called').exists())
         self.assertFalse((self.root / 'checks').exists())
+
+    def test_a_mac_only_beta_checks_no_ios_build(self):
+        self.assertNotIn('-scheme BananaBeta ', self.invoke('preflight.sh', '--build', '123', '--dry-run'))
+        self.assertIn('-scheme BananaBeta ', self.invoke('preflight.sh', '--build', '123', '--ios', '--dry-run'))
+        self.assertNotIn('-scheme BananaBeta ', self.ship('beta', '--dry-run'))
+        self.assertIn('-scheme BananaBeta ', self.ship('beta', '--install-devices', '--dry-run'))
+
+    def preflight_record(self, ios):
+        import hashlib
+        record = self.root / '.cache/banana/preflight' / ('beta-' + hashlib.sha256(b'tree\n').hexdigest()[:40])
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(f'commit={REVISION}\nios={ios}\nat=2026-01-01 09:00\n')
+
+    def reuse(self, *args):
+        result = subprocess.run(['bash', 'tools/preflight.sh', '--build', '123', '--reuse', *args], cwd=self.root,
+                                env=self.env, capture_output=True, text=True, timeout=20)
+        return result.returncode, result.stdout + result.stderr
+
+    def test_checks_that_passed_for_this_source_are_not_run_again(self):
+        code, output = self.reuse()
+        self.assertNotEqual(code, 0, output)
+        self.assertNotIn('already passed', output)
+        (self.root / 'archive-args').unlink(missing_ok=True)
+        self.preflight_record(ios=0)
+        code, output = self.reuse()
+        self.assertEqual(code, 0, output)
+        self.assertIn('already passed for this source (2026-01-01 09:00, commit aaaaaaaa)', output)
+        self.assertFalse((self.root / 'archive-args').exists())
+
+    def test_a_pass_without_the_ios_build_does_not_stand_in_for_one_with_it(self):
+        self.preflight_record(ios=0)
+        code, output = self.reuse('--ios')
+        self.assertNotIn('already passed', output)
+        self.preflight_record(ios=1)
+        self.assertEqual(self.reuse('--ios')[0], 0)
+
+    def test_a_filtered_or_partial_run_neither_uses_nor_is_a_recorded_pass(self):
+        self.preflight_record(ios=1)
+        for extra in (['MailTests'], ['--skip', 'unit'], ['--allow-dirty'], ['--testflight']):
+            with self.subTest(extra=extra):
+                self.assertNotIn('already passed', self.reuse(*extra)[1])
+
+    def test_the_installer_is_sent_to_the_notary_once(self):
+        package = (TOOLS / 'mac-distribution/package.py').read_text()
+        self.assertEqual(package.count("'notarytool', 'submit'"), 1)
+        self.assertIn("'notarytool', 'submit', dmg", package)
 
     def test_both_uploads_need_approval_before_the_first_upload(self):
         self.write('tools/testflight.sh', 'echo "$*" >> calls')

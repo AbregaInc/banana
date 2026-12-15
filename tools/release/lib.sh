@@ -84,6 +84,15 @@ release_from_main() {
   BANANA_RELEASE_REEXEC=1 exec "$@"
 }
 
+PREFLIGHT_RECORDS=${BANANA_PREFLIGHT_RECORDS:-$HOME/.cache/banana/preflight}
+
+source_fingerprint() {
+  git ls-tree -r HEAD -- . ':(exclude)LandingPage/site/updates' ':(exclude)LandingPage/site/_redirects' \
+    ':(exclude)LandingPage/site/_headers' | shasum -a 256 | cut -c1-40
+}
+
+preflight_record() { printf '%s/%s-%s\n' "$PREFLIGHT_RECORDS" "$1" "$(source_fingerprint)"; }
+
 project_setting() {  # MARKETING_VERSION | CURRENT_PROJECT_VERSION from project.yml
   sed -n "s/^ *$1: *\"\\(.*\\)\"/\\1/p" project.yml | head -1
 }
@@ -266,8 +275,11 @@ site_release() {
   run bash LandingPage/publish.sh || die "site publish failed"
   run curl -fsS -o /dev/null "$SITE_HOST/updates/$route/appcast.xml" || die "the feed is not reachable"
   if [ "$DRY_RUN" != 1 ]; then
-    curl -fsS "$SITE_HOST/updates/$route/appcast.xml" | grep -q "sparkle:version=\"$build\"" ||
-      die "the live $route feed does not offer build $build yet"
+    local waited=0
+    until curl -fsS "$SITE_HOST/updates/$route/appcast.xml?build=$build" | grep -q "sparkle:version=\"$build\""; do
+      [ "$waited" -lt "${BANANA_FEED_WAIT:-180}" ] || die "the live $route feed does not offer build $build yet"
+      sleep 10; waited=$((waited + 10))
+    done
     say "  live: $route feed offers $build; /download/$route -> $(curl -s -o /dev/null -w '%{redirect_url}' "$SITE_HOST/download/$route")"
   fi
   if [ "$DRY_RUN" != 1 ] && [ -n "$(git status --porcelain)" ]; then
