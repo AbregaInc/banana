@@ -625,6 +625,7 @@ targets:
       - path: Banana/Model/ControlsCloudRecords.swift
       - path: Banana/Model/OneOffAlarm.swift
       - path: Banana/Model/PlanningWindowSlice.swift
+      - path: Banana/Model/LatestWorkLane.swift
       - path: Banana/Model/OwnedBusyBlocks.swift
       - path: Banana/Model/CalendarNowLine.swift
       - path: Banana/Model/PlanningWindow.swift

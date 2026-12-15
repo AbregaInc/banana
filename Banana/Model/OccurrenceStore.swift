@@ -183,12 +183,17 @@ final class OccurrenceStore: ObservableObject {
         }
     }
 
-    private func saveSnapshot(_ source: [Occurrence]) async {
-        let url = Self.snapshotURL
+    private let snapshotLane = LatestWorkLane<[Occurrence]>(run: { source in
+        let url = OccurrenceStore.snapshotURL
         await Task.detached(priority: .utility) {
             guard let data = try? JSONEncoder().encode(source) else { return }
             try? data.write(to: url, options: .atomic)
         }.value
+    })
+
+    private func saveSnapshot(_ source: [Occurrence]) async {
+        snapshotLane.submit(source)
+        await snapshotLane.idle()
     }
 
     private func savePlanningWindowCache() {
@@ -252,6 +257,8 @@ final class OccurrenceStore: ObservableObject {
     private(set) var lastComputed: Date?
     private var recomputeTask: Task<Void, Never>?
     private var recomputeAgain = false
+    private var lastPassWasCutShort = false
+    private var shownGeneration = 0
     private var pendingTaskCompletions: [String: Bool] = [:]
     private var pendingTaskDueMoves: [String: Date] = [:]
     private var heldTaskCompletions: [String: Bool] = [:]
@@ -269,7 +276,7 @@ final class OccurrenceStore: ObservableObject {
             await recomputeTask.value
             return
         }
-        if let last = lastComputed, Date().timeIntervalSince(last) < maxAge, !occurrences.isEmpty { return }
+        if !lastPassWasCutShort, let last = lastComputed, Date().timeIntervalSince(last) < maxAge, !occurrences.isEmpty { return }
         await recompute(reason: reason)
     }
 
@@ -306,8 +313,33 @@ final class OccurrenceStore: ObservableObject {
     }
 
     private var queuedReasons: [String] = []
-    private var lastPassPhases = ""
     private var currentPassPhases = ""
+
+    private struct PassTail {
+        let generation: Int
+        let started: Date
+        let reasons: String
+        let base: [Occurrence]
+        let shown: [Occurrence]
+        let travelMeetings: [MeetingInfo]
+        let travelEvents: [TravelEvent]
+        let syncedTravelBlocks: [CalendarSyncedTravelBlock]
+        let existingBusyIntervals: [CalendarBusyInterval]
+        let calendarSourcesHealthy: Bool
+        let excludedCalendarIDs: Set<String>
+        let horizonStart: Date
+        let bypassForegroundGate: Bool
+        var phases: RecomputePhases
+    }
+
+    private lazy var tailLane = LatestWorkLane<PassTail>(
+        run: { [weak self] tail in _ = await self?.finishPass(tail) },
+        superseded: { tail in Self.journal(tail.phases, reasons: tail.reasons, started: tail.started, note: "a newer pass takes over") })
+
+    private static func journal(_ phases: RecomputePhases, reasons: String, started: Date, note: String? = nil) {
+        PlaybackDiagnostics.shared.log(
+            "📅 recompute", "\(Int(Date().timeIntervalSince(started) * 1000))ms — \(reasons) — \(phases.summary)" + (note.map { " — \($0)" } ?? ""))
+    }
 
     private struct RecomputePhases {
         private var last = Date()
@@ -492,18 +524,22 @@ final class OccurrenceStore: ObservableObject {
             let reasons = Set(queuedReasons).sorted().joined(separator: ", ")
             queuedReasons.removeAll()
             let started = Date()
-            let watchdog = Task { @MainActor [weak self] in
-                try? await Task.sleep(for: .seconds(20))
-                guard !Task.isCancelled, let self else { return }
-                let progress = self.currentPassPhases.isEmpty ? "still in the Google read" : self.currentPassPhases
-                PlaybackDiagnostics.shared.log("📅 recompute slow", "20 s in — \(reasons) — done so far: \(progress)")
-            }
-            await performRecompute()
+            let watchdog = slowPassWatchdog(reasons: reasons) { [weak self] in self?.currentPassPhases ?? "" }
+            let tail = await showPass(reasons: reasons, started: started)
             watchdog.cancel()
-            PlaybackDiagnostics.shared.log("📅 recompute",
-                                           "\(Int(Date().timeIntervalSince(started) * 1000))ms — \(reasons) — \(lastPassPhases)")
+            if let tail { tailLane.submit(tail) }
         }
         recomputeTask = nil
+    }
+
+    private func slowPassWatchdog(reasons: String, progress: @escaping @MainActor () -> String) -> Task<Void, Never> {
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled else { return }
+            let done = progress()
+            PlaybackDiagnostics.shared.log(
+                "📅 recompute slow", "20 s in — \(reasons) — done so far: \(done.isEmpty ? "still in the Google read" : done)")
+        }
     }
 
     #if os(iOS)
@@ -512,36 +548,30 @@ final class OccurrenceStore: ObservableObject {
         if let recomputeTask {
             await recomputeTask.value
         }
-        return await performRecompute(bypassForegroundGate: true)
+        await tailLane.idle()
+        guard let tail = await showPass(reasons: "background write-back", started: Date(), bypassForegroundGate: true) else { return 0 }
+        return await finishPass(tail)
     }
     #endif
 
     #if PERFORMANCE_TESTING && os(iOS)
     func recomputeReadOnlyForPerformance() async {
-        await performRecompute(allowsExternalWrites: false)
+        _ = await showPass(reasons: "performance", started: Date(), allowsExternalWrites: false)
     }
     #endif
 
-    @discardableResult
-    private func performRecompute(
+    private func showPass(
+        reasons: String,
+        started: Date,
         allowsExternalWrites: Bool = true,
         bypassForegroundGate: Bool = false
-    ) async -> Int {
+    ) async -> PassTail? {
         let sp = Signpost.begin("recompute")
-        var completedFullPass = false
-        var writtenBlockCount = 0
         var phases = RecomputePhases() {
             didSet { currentPassPhases = phases.summary }
         }
         currentPassPhases = ""
-        defer {
-            if completedFullPass {
-                lastComputed = Date()
-                UserDefaults.standard.set(Date(), forKey: CalendarRefreshPace.lastFullPassKey)
-            }
-            lastPassPhases = phases.summary
-            Signpost.end(sp)
-        }
+        defer { Signpost.end(sp) }
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--slow-occurrence-recompute-regression") {
             performanceRecomputeCount += 1
@@ -626,61 +656,97 @@ final class OccurrenceStore: ObservableObject {
         }
         phases.mark("reminders")
 
-        var sorted = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon)
+        shownGeneration += 1
+        let generation = shownGeneration
+        let shown = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon)
         phases.mark("shown")
         refreshRecentPlanningWindows()
 
+        guard externalWritesEnabled else {
+            passFinished(phases, reasons: reasons, started: started)
+            return nil
+        }
         #if os(iOS)
-        guard bypassForegroundGate || AppVisibility.shared.isActive else { return writtenBlockCount }
+        guard bypassForegroundGate || AppVisibility.shared.isActive else {
+            passCutShort(phases, reasons: reasons, started: started)
+            return nil
+        }
         #endif
 
-        if externalWritesEnabled {
-            let travelCutoff = cal.date(
-                byAdding: .day,
-                value: Self.writeBackTravelHorizonDays,
-                to: horizonStart
-            ) ?? horizonStart
-            let localTravel = await effectiveSmart.calendarTravelOccurrences(
-                meetings: travelMeetings.filter { $0.start < travelCutoff },
-                travelEvents: travelEvents.filter { $0.start < travelCutoff },
-                fallingBackTo: syncedTravelBlocks.filter { $0.start < travelCutoff }
-            )
-            if !localTravel.isEmpty {
-                let localTravelIDs = Set(localTravel.map(\.id))
-                result.removeAll { localTravelIDs.contains($0.id) }
-                result += localTravel
-                sorted = await publish(result)
-            }
-            phases.mark("travel")
+        if !bypassForegroundGate {
+            await armWake(shown)
+        } else {
+            #if os(iOS)
+            await followWakeInBackground(shown, sourcesHealthy: calendarSourcesHealthy)
+            #endif
         }
+        phases.mark("alarms")
+        lastComputed = Date()
+        lastPassWasCutShort = false
+        return PassTail(
+            generation: generation, started: started, reasons: reasons, base: result, shown: shown,
+            travelMeetings: travelMeetings, travelEvents: travelEvents,
+            syncedTravelBlocks: syncedTravelBlocks, existingBusyIntervals: existingBusyIntervals,
+            calendarSourcesHealthy: calendarSourcesHealthy, excludedCalendarIDs: excludedCalendarIDs,
+            horizonStart: horizonStart, bypassForegroundGate: bypassForegroundGate, phases: phases)
+    }
+
+    @discardableResult
+    private func finishPass(_ tail: PassTail) async -> Int {
+        let sp = Signpost.begin("recompute.tail")
+        defer { Signpost.end(sp) }
+        var phases = tail.phases
+        phases.mark("waited")
+        let watchdog = slowPassWatchdog(reasons: tail.reasons) { phases.summary }
+        defer { watchdog.cancel() }
+        let effectiveSmart = smart ?? SmartScheduleStore.shared
+        let travelCutoff = Calendar.current.date(
+            byAdding: .day, value: Self.writeBackTravelHorizonDays, to: tail.horizonStart) ?? tail.horizonStart
+        let localTravel = await effectiveSmart.calendarTravelOccurrences(
+            meetings: tail.travelMeetings.filter { $0.start < travelCutoff },
+            travelEvents: tail.travelEvents.filter { $0.start < travelCutoff },
+            fallingBackTo: tail.syncedTravelBlocks.filter { $0.start < travelCutoff })
+        var sorted = tail.shown
+        if !localTravel.isEmpty {
+            let fresh = Set(localTravel.map(\.id))
+            let complete = tail.base.filter { !fresh.contains($0.id) } + localTravel
+            sorted = shownGeneration == tail.generation
+                ? await publish(complete) : complete.sorted(by: Occurrence.planningOrder)
+        }
+        phases.mark("travel")
 
         #if os(iOS)
-        guard bypassForegroundGate || AppVisibility.shared.isActive else { return writtenBlockCount }
-        #endif
-        if externalWritesEnabled {
-            writtenBlockCount = await CalendarWriteBack.shared.sync(
-                sorted,
-                existingBusyIntervals: existingBusyIntervals,
-                excluding: excludedCalendarIDs.union(
-                    effectiveSmart.settings.writeBackExcludedCalendarIDs),
-                includingShared: effectiveSmart.settings.writeBackSharedCalendarIDs,
-                reserveTaskTime: effectiveSmart.settings.reserveTaskTime,
-                sourcesHealthy: calendarSourcesHealthy,
-                sourceExcluding: excludedCalendarIDs
-            )
-            phases.mark("write-back")
-
-            if !bypassForegroundGate {
-                await armWake(sorted)
-            } else {
-                #if os(iOS)
-                await followWakeInBackground(sorted, sourcesHealthy: calendarSourcesHealthy)
-                #endif
-            }
-            phases.mark("alarms")
+        guard tail.bypassForegroundGate || AppVisibility.shared.isActive else {
+            passCutShort(phases, reasons: tail.reasons, started: tail.started)
+            return 0
         }
-        completedFullPass = true
-        return writtenBlockCount
+        #endif
+        let written = await CalendarWriteBack.shared.sync(
+            sorted,
+            existingBusyIntervals: tail.existingBusyIntervals,
+            excluding: tail.excludedCalendarIDs.union(
+                effectiveSmart.settings.writeBackExcludedCalendarIDs),
+            includingShared: effectiveSmart.settings.writeBackSharedCalendarIDs,
+            reserveTaskTime: effectiveSmart.settings.reserveTaskTime,
+            sourcesHealthy: tail.calendarSourcesHealthy,
+            sourceExcluding: tail.excludedCalendarIDs
+        )
+        phases.mark("write-back")
+        let reads = CalendarWriteBack.shared.ownedReads
+        passFinished(phases, reasons: tail.reasons, started: tail.started, note: "blocks read on \(reads.read) of \(reads.of) calendars")
+        return written
+    }
+
+    private func passFinished(_ phases: RecomputePhases, reasons: String, started: Date, note: String? = nil) {
+        lastComputed = Date()
+        lastPassWasCutShort = false
+        UserDefaults.standard.set(Date(), forKey: CalendarRefreshPace.lastFullPassKey)
+        Self.journal(phases, reasons: reasons, started: started, note: note)
+    }
+
+    private func passCutShort(_ phases: RecomputePhases, reasons: String, started: Date) {
+        lastPassWasCutShort = true
+        Self.journal(phases, reasons: reasons, started: started, note: "left for when the app is open")
     }
 
     @discardableResult
