@@ -321,6 +321,7 @@ final class OccurrenceStore: ObservableObject {
         let reasons: String
         let base: [Occurrence]
         let shown: [Occurrence]
+        let carriesTravel: Bool
         let travelMeetings: [MeetingInfo]
         let travelEvents: [TravelEvent]
         let syncedTravelBlocks: [CalendarSyncedTravelBlock]
@@ -656,9 +657,12 @@ final class OccurrenceStore: ObservableObject {
         }
         phases.mark("reminders")
 
+        let carried = externalWritesEnabled && effectiveSmart.settings.blockTravelTime
+            ? carriedTravel(meetings: travelMeetings, blocks: syncedTravelBlocks, now: now) : []
         shownGeneration += 1
         let generation = shownGeneration
-        let shown = await publish(result, mainFetch: mainFetch, mainHorizon: mainHorizon)
+        let shown = await publish(CarriedTravel.replacing(result, with: carried, id: \.id),
+                                  mainFetch: mainFetch, mainHorizon: mainHorizon)
         phases.mark("shown")
         refreshRecentPlanningWindows()
 
@@ -685,7 +689,7 @@ final class OccurrenceStore: ObservableObject {
         lastPassWasCutShort = false
         return PassTail(
             generation: generation, started: started, reasons: reasons, base: result, shown: shown,
-            travelMeetings: travelMeetings, travelEvents: travelEvents,
+            carriesTravel: !carried.isEmpty, travelMeetings: travelMeetings, travelEvents: travelEvents,
             syncedTravelBlocks: syncedTravelBlocks, existingBusyIntervals: existingBusyIntervals,
             calendarSourcesHealthy: calendarSourcesHealthy, excludedCalendarIDs: excludedCalendarIDs,
             horizonStart: horizonStart, bypassForegroundGate: bypassForegroundGate, phases: phases)
@@ -707,9 +711,8 @@ final class OccurrenceStore: ObservableObject {
             travelEvents: tail.travelEvents.filter { $0.start < travelCutoff },
             fallingBackTo: tail.syncedTravelBlocks.filter { $0.start < travelCutoff })
         var sorted = tail.shown
-        if !localTravel.isEmpty {
-            let fresh = Set(localTravel.map(\.id))
-            let complete = tail.base.filter { !fresh.contains($0.id) } + localTravel
+        if !localTravel.isEmpty || tail.carriesTravel {
+            let complete = CarriedTravel.replacing(tail.base, with: localTravel, id: \.id)
             sorted = shownGeneration == tail.generation
                 ? await publish(complete) : complete.sorted(by: Occurrence.planningOrder)
         }
@@ -747,6 +750,14 @@ final class OccurrenceStore: ObservableObject {
     private func passCutShort(_ phases: RecomputePhases, reasons: String, started: Date) {
         lastPassWasCutShort = true
         Self.journal(phases, reasons: reasons, started: started, note: "left for when the app is open")
+    }
+
+    private func carriedTravel(meetings: [MeetingInfo], blocks: [CalendarSyncedTravelBlock], now: Date) -> [Occurrence] {
+        CarriedTravel.rows(
+            from: occurrences,
+            isLocalTravel: { $0.source == .derived && $0.id.hasPrefix("travel-") },
+            id: \.id, span: { ($0.start, $0.resolvedEnd) }, blockIDs: Set(blocks.map(\.appItemID)),
+            meetings: meetings.filter(\.hasPhysicalLocation).map { ($0.start, $0.end ?? $0.start) }, after: now)
     }
 
     @discardableResult
