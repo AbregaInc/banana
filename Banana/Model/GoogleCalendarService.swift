@@ -2029,17 +2029,14 @@ final class GoogleCalendarService: ObservableObject {
             .mapValues { $0.map(\.eventID) }
     }
 
-    struct OwnedBlock: Equatable {
-        let etag: String
-        let eventID: String
-        let start: Date
-        let end: Date
-        var content: String? = nil
-        var creatorEmail: String? = nil
-        var blocksTime = true
-        var sources: Set<String> = []
-        var inputs: String? = nil
-        var updated: Date? = nil
+    typealias OwnedBlock = OwnedBusyBlock
+
+    func ownedBusyBlocksInSharedRead(calendarID: String, variant: String,
+                                     from start: Date, to end: Date, now: Date = Date()) -> [String: [OwnedBlock]]? {
+        guard coreFailures[calendarID] == nil, !coreFreshness.dirtyCalendarIDs.contains(calendarID),
+              coreFreshness.coveredCalendarIDs.contains(calendarID),
+              let snapshot = eventCache[calendarID] else { return nil }
+        return OwnedBusyBlocks.inSharedRead(snapshot, variant: variant, from: start, to: end, now: now)
     }
 
     func ownedBusyBlockDetails(calendarID: String, variant: String,
@@ -2064,23 +2061,10 @@ final class GoogleCalendarService: ObservableObject {
             if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
             components.queryItems = query
             let page: GoogleEventsResponse = try await request(url: components.url!)
-            for event in page.items ?? [] where event.status != "cancelled" {
-                guard let id = event.id,
-                      let itemID = GoogleBusyBlocks.appItemID(
-                        fromPrivateProperties: event.extendedProperties?.private, variant: variant),
-                      let span = GoogleCalendarDates.range(of: event)
-                else { continue }
-                guard let etag = event.etag, !etag.isEmpty else { throw GoogleCalendarError.malformedResponse }
-                found[itemID, default: []].append(OwnedBlock(
-                    etag: etag, eventID: id, start: span.start, end: span.end,
-                    content: event.summary.map {
-                        GoogleBusyBlocks.content(title: $0, start: span.start, end: span.end, isAllDay: span.isAllDay)
-                    },
-                    creatorEmail: event.creator?.email,
-                    blocksTime: event.transparency != "transparent",
-                    sources: GoogleBusyBlocks.sources(of: event.extendedProperties),
-                    inputs: event.extendedProperties?.private?[GoogleBusyBlocks.inputsKey],
-                    updated: event.updated.flatMap(GoogleCalendarDates.parseRFC3339)))
+            do {
+                try OwnedBusyBlocks.collect(page.items ?? [], variant: variant, into: &found)
+            } catch {
+                throw GoogleCalendarError.malformedResponse
             }
             pageToken = page.nextPageToken
         } while pageToken != nil
