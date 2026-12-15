@@ -142,18 +142,29 @@ struct MacEventInspectorView: View {
                     .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
 
                     ForEach(noteStore.notes(forEventID: meeting.id)) { note in
-                        HStack {
-                            Button(note.displayTitle) {
+                        HStack(spacing: DS.Space.s) {
+                            Button {
                                 AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
+                            } label: {
+                                HStack(spacing: DS.Space.xs) {
+                                    Text(note.displayTitle)
+                                        .lineLimit(1)
+                                        .truncationMode(.tail)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .lineLimit(1)
-                            .buttonStyle(.inline)
-                            Spacer(minLength: DS.Space.xs)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(.primary)
                             #if BANANA_AI
                             Button { askingMeetingNote = note } label: {
                                 Label("Ask Banana", systemImage: "sparkle")
                             }
-                            .buttonStyle(.borderless)
+                            .buttonStyle(.inline)
+                            .fixedSize()
                             #endif
                         }
                     }

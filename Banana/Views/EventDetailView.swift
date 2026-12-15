@@ -470,19 +470,25 @@ struct EventDetailView: View {
             VStack(alignment: .leading, spacing: DS.Space.s) {
                 meetingRecordButton
                 ForEach(linked) { note in
-                    HStack {
-                        Button(note.displayTitle) {
+                    HStack(spacing: DS.Space.xs) {
+                        Button {
                             AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
+                        } label: {
+                            Text(note.displayTitle)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
                         }
-                        .lineLimit(1)
-                        .buttonStyle(.inline)
-                        Spacer(minLength: DS.Space.xs)
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
                         #if BANANA_AI
                         Button { askingMeetingNote = note } label: {
                             Image(systemName: "sparkle")
                         }
                         .accessibilityLabel("Ask Banana about note")
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.inline)
+                        .fixedSize()
                         #endif
                     }
                 }
