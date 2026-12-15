@@ -39,8 +39,10 @@ final class BookingSettingsUITest: XCTestCase {
         XCTAssertTrue(element(app, "booking.type.meeting").exists)
         XCTAssertTrue(element(app, "booking.type.intro-call").exists)
         keep("booking-suggested")
+        let use = element(app, "booking.use")
+        XCTAssertGreaterThan(use.frame.width, use.frame.height, "the button's word stays on one line")
 
-        element(app, "booking.use").tap()
+        use.tap()
         XCTAssertTrue(element(app, "booking.copy").waitForExistence(timeout: 5), "taken at once, Copy and Share show")
         XCTAssertTrue(element(app, "booking.shareLink").exists)
         XCTAssertFalse(element(app, "booking.use").exists)
