@@ -58,6 +58,87 @@ private final class FakeMessagingRelaySyncSource: MessagingRelaySyncSource {
 }
 
 @MainActor
+private final class ClaimingHost: MessagingRelaySyncSource {
+    let device: String
+    let engine: SpaceSync
+    var records: [String: MessagingRelayAction] = [:]
+    var executed: [MessagingRelayAction] = []
+    var published: [String] = []
+    var nowMS: Int64 = 1_760_100_000_000
+    var pauses: [Duration] = []
+    var onPause: @MainActor (ClaimingHost, Duration) async -> Bool = { host, duration in
+        host.nowMS += Int64(duration.components.seconds) * 1_000
+        await Task.yield()
+        return host.pauses.count < 20
+    }
+    private(set) var claims: MessagingRelayClaims!
+
+    init(device: String, owner: String?, server: MemorySyncServer, catalog: DataCatalog, crypto: MessagingSyncCrypto) async throws {
+        self.device = device
+        var config = SpaceSync.Configuration(device: device, isHub: false, catalog: catalog)
+        config.debounce = .seconds(3_600)
+        engine = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: device), config: config)
+        let type = MessagingSyncAdapter.actionType
+        let engine = self.engine
+        claims = MessagingRelayClaims(.init(
+            device: device,
+            now: { [unowned self] in self.nowMS },
+            owner: { owner },
+            settled: { _ in nil },
+            publish: { [unowned self] id, action in
+                self.records[id] = action
+                self.published.append(id)
+                engine.changed(type: type, ids: [id])
+            },
+            withdraw: { [unowned self] ids in
+                ids.forEach { self.records[$0] = nil }
+                engine.deleted(type: type, ids: ids)
+            },
+            exchange: { sent in await engine.exchange(type: type, sent: sent, reason: "claim") },
+            execute: { [unowned self] action in
+                self.executed.append(action)
+                var receipt = action
+                receipt.status = .done
+                receipt.messageID = "sent-by-" + device
+                receipt.updatedAtMS = self.nowMS
+                return receipt
+            },
+            pause: { [unowned self] duration in
+                self.pauses.append(duration)
+                return await self.onPause(self, duration)
+            }
+        ))
+        await engine.registerAdapter(MessagingSyncAdapter.adapter(self, crypto: crypto))
+        await engine.setHubPresence(.seeded(Set(MessagingSyncAdapter.allTypes)))
+        await engine.seed(types: MessagingSyncAdapter.allTypes)
+    }
+
+    func syncSnapshotMessagingStates() -> [String: MessagingRelayState] { [:] }
+    func syncSnapshotMessagingThreads() -> [String: MessagingRelayThread] { [:] }
+    func syncSnapshotMessagingActions() -> [String: MessagingRelayAction] { records }
+    func adoptSyncedMessagingStates(_ incoming: [(id: String, state: MessagingRelayState)]) -> [String: SyncApplied] { [:] }
+    func adoptSyncedMessagingThreads(_ incoming: [(id: String, thread: MessagingRelayThread)]) -> [String: SyncApplied] { [:] }
+
+    func adoptSyncedMessagingActions(_ incoming: [(id: String, action: MessagingRelayAction)]) -> [String: SyncApplied] {
+        for (id, action) in incoming { claims.adopt(recordID: id, action: action) }
+        return [:]
+    }
+
+    func removeSyncedMessagingRecords(type: String, ids: [String]) {
+        ids.forEach { records[$0] = nil }
+        claims.remove(recordIDs: ids)
+    }
+
+    func noteMissingMessagingSyncKey() {}
+
+    func settle() async {
+        let deadline = ContinuousClock.now + .seconds(20)
+        while !claims.isIdle, ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        await engine.syncNow(reason: "settle")
+    }
+}
+
+@MainActor
 final class MessagingRelaySyncTests: XCTestCase {
     private let ownerJID = "15550100001@s.whatsapp.net"
     private let contactJID = "15550100002@s.whatsapp.net"
@@ -573,6 +654,170 @@ final class MessagingRelaySyncTests: XCTestCase {
         await iosEngine.syncNow(reason: "ios-observes-purge")
         XCTAssertTrue(iosSource.removed.contains { $0.type == MessagingSyncAdapter.stateType && $0.ids.contains(MessagingSyncAdapter.whatsAppStateID) })
         XCTAssertTrue(iosSource.removed.contains { $0.type == MessagingSyncAdapter.threadType && $0.ids.contains(threadID) })
+    }
+
+    private struct QueuedWorld {
+        let server: MemorySyncServer
+        let catalog: DataCatalog
+        let crypto: MessagingSyncCrypto
+        let phone: SpaceSync
+        let phoneSource: FakeMessagingRelaySyncSource
+    }
+
+    private func queuedWorld() async throws -> QueuedWorld {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
+        let catalog = try DataCatalog.decode(Data(contentsOf: url))
+        let server = MemorySyncServer(catalog: catalog)
+        server.hubDevices = ["phone"]
+        let crypto = MessagingSyncCrypto(key: SymmetricKey(size: .bits256))
+        let source = FakeMessagingRelaySyncSource()
+        var config = SpaceSync.Configuration(device: "phone", isHub: true, catalog: catalog)
+        config.debounce = .seconds(3_600)
+        let phone = try SpaceSync(mirror: RecordMirror(), transport: MemoryTransport(server: server, device: "phone"), config: config)
+        await phone.registerAdapter(MessagingSyncAdapter.adapter(source, crypto: crypto))
+        await phone.seed(types: MessagingSyncAdapter.allTypes)
+        return QueuedWorld(server: server, catalog: catalog, crypto: crypto, phone: phone, phoneSource: source)
+    }
+
+    private func queue(_ kind: MessagingRelayAction.Kind, id: String, in world: QueuedWorld) async -> String {
+        let action = MessagingRelayAction(
+            id: id, ownerJID: ownerJID, kind: kind, chatJID: contactJID, text: kind == .send ? "See you at 7" : nil,
+            createdAtMS: 1_760_100_000_000, updatedAtMS: 1_760_100_000_000, status: .pending
+        )
+        let recordID = MessagingSyncAdapter.actionRecordID(id)
+        world.phoneSource.actions[recordID] = action
+        world.phone.changed(type: MessagingSyncAdapter.actionType, ids: [recordID])
+        await world.phone.syncNow(reason: "queue")
+        return recordID
+    }
+
+    private func stored(_ recordID: String, in world: QueuedWorld) throws -> MessagingRelayAction? {
+        guard let state = world.server.record(MessagingSyncAdapter.actionType, recordID), state.isVisible else { return nil }
+        let envelope = try SyncShape.wrapped.decode(MessagingSyncEnvelope.self, from: state.fields)
+        guard case .ok(let action) = world.crypto.open(MessagingRelayAction.self, envelope: envelope,
+                                                         syncType: MessagingSyncAdapter.actionType, recordID: recordID) else { return nil }
+        return action
+    }
+
+    private func claimIDs(in world: QueuedWorld) -> [String] {
+        world.server.visible(type: MessagingSyncAdapter.actionType).keys.filter { $0.hasPrefix("claim:") }.sorted()
+    }
+
+    func testTwoMacsRacingOnOneQueuedSendDeliverItOnce() async throws {
+        for round in 0..<8 {
+            let world = try await queuedWorld()
+            let first = try await ClaimingHost(device: "mac-a", owner: ownerJID, server: world.server, catalog: world.catalog, crypto: world.crypto)
+            let second = try await ClaimingHost(device: "mac-b", owner: ownerJID, server: world.server, catalog: world.catalog, crypto: world.crypto)
+            let hosts = round.isMultiple(of: 2) ? [first, second] : [second, first]
+            for host in hosts {
+                host.onPause = { _, _ in
+                    let deadline = ContinuousClock.now + .seconds(20)
+                    while first.executed.count + second.executed.count == 0, ContinuousClock.now < deadline {
+                        try? await Task.sleep(for: .milliseconds(5))
+                    }
+                    for other in [first, second] { await other.engine.syncNow(reason: "receipt") }
+                    return true
+                }
+            }
+            let recordID = await queue(.send, id: "race-\(round)", in: world)
+            async let one: Void = hosts[0].engine.syncNow(reason: "see")
+            async let two: Void = hosts[1].engine.syncNow(reason: "see")
+            _ = await (one, two)
+            for host in hosts { await host.settle() }
+            for host in hosts { await host.settle() }
+
+            XCTAssertEqual(first.executed.count + second.executed.count, 1, "round \(round)")
+            for host in hosts {
+                XCTAssertTrue(host.published.contains(MessagingSyncAdapter.claimRecordID(actionID: "race-\(round)", device: host.device)))
+            }
+            let receipt = try XCTUnwrap(stored(recordID, in: world))
+            XCTAssertEqual(receipt.status, .done)
+            XCTAssertNil(receipt.deliveryUnconfirmed)
+            XCTAssertNil(receipt.claimedBy)
+            let winner = first.executed.isEmpty ? second : first
+            XCTAssertEqual(receipt.messageID, "sent-by-" + winner.device)
+            XCTAssertEqual(claimIDs(in: world), [])
+            await world.phone.syncNow(reason: "receipt")
+            XCTAssertEqual(world.phoneSource.actions[recordID]?.status, .done)
+            XCTAssertEqual(world.phoneSource.actions.keys.filter { $0.hasPrefix("claim:") }, [])
+        }
+    }
+
+    func testAClaimThatExpiresIsTakenOverForARepeatableActionAndLeavesASendUnconfirmed() async throws {
+        for kind in [MessagingRelayAction.Kind.read, .send] {
+            let world = try await queuedWorld()
+            let recordID = await queue(kind, id: "stalled-\(kind.rawValue)", in: world)
+            let gone = try await ClaimingHost(device: "mac-a", owner: nil, server: world.server, catalog: world.catalog, crypto: world.crypto)
+            let pending = try XCTUnwrap(stored(recordID, in: world))
+            let goneClaim = MessagingSyncAdapter.claimRecordID(actionID: pending.id, device: gone.device)
+            gone.records[goneClaim] = pending.claim(by: gone.device, at: gone.nowMS)
+            gone.engine.changed(type: MessagingSyncAdapter.actionType, ids: [goneClaim])
+            await gone.engine.syncNow(reason: "claim-then-stop")
+            XCTAssertEqual(claimIDs(in: world), [goneClaim])
+
+            let taker = try await ClaimingHost(device: "mac-b", owner: ownerJID, server: world.server, catalog: world.catalog, crypto: world.crypto)
+            var executedBeforeExpiry = -1
+            taker.onPause = { host, duration in
+                if executedBeforeExpiry < 0 { executedBeforeExpiry = host.executed.count + host.published.filter { $0 == recordID }.count }
+                host.nowMS += Int64(duration.components.seconds) * 1_000
+                return host.pauses.count < 20
+            }
+            await taker.engine.syncNow(reason: "see")
+            await taker.settle()
+
+            XCTAssertEqual(executedBeforeExpiry, 0)
+            XCTAssertEqual(taker.pauses.first, .milliseconds(MessagingRelayClaims.lifetimeMS))
+            XCTAssertTrue(gone.executed.isEmpty)
+            let receipt = try XCTUnwrap(stored(recordID, in: world))
+            if kind == .send {
+                XCTAssertTrue(taker.executed.isEmpty)
+                XCTAssertEqual(receipt.status, .failed)
+                XCTAssertEqual(receipt.deliveryUnconfirmed, true)
+            } else {
+                XCTAssertEqual(taker.executed.map(\.id), [pending.id])
+                XCTAssertEqual(receipt.status, .done)
+            }
+            XCTAssertEqual(claimIDs(in: world), [goneClaim])
+        }
+    }
+
+    func testAMacLinkedToAnotherAccountOrToNoneNeverClaims() async throws {
+        let world = try await queuedWorld()
+        let other = try await ClaimingHost(device: "mac-a", owner: contactJID, server: world.server, catalog: world.catalog, crypto: world.crypto)
+        let unlinked = try await ClaimingHost(device: "mac-b", owner: nil, server: world.server, catalog: world.catalog, crypto: world.crypto)
+        let recordID = await queue(.send, id: "not-theirs", in: world)
+        for host in [other, unlinked] {
+            await host.engine.syncNow(reason: "see")
+            await host.settle()
+            XCTAssertTrue(host.executed.isEmpty)
+            XCTAssertTrue(host.published.isEmpty)
+            XCTAssertTrue(host.pauses.isEmpty)
+        }
+        XCTAssertEqual(claimIDs(in: world), [])
+        XCTAssertEqual(try stored(recordID, in: world)?.status, .pending)
+
+        let linked = try await ClaimingHost(device: "mac-c", owner: ownerJID, server: world.server, catalog: world.catalog, crypto: world.crypto)
+        await linked.engine.syncNow(reason: "see")
+        await linked.settle()
+        XCTAssertEqual(linked.executed.count, 1)
+        XCTAssertEqual(try stored(recordID, in: world)?.status, .done)
+    }
+
+    func testAnExchangeReportsOrderOnlyAfterTheClaimReachedTheService() async throws {
+        let world = try await queuedWorld()
+        let host = try await ClaimingHost(device: "mac-a", owner: nil, server: world.server, catalog: world.catalog, crypto: world.crypto)
+        let recordID = await queue(.send, id: "ordered", in: world)
+        let pending = try XCTUnwrap(stored(recordID, in: world))
+        let claim = MessagingSyncAdapter.claimRecordID(actionID: pending.id, device: host.device)
+        host.records[claim] = pending.claim(by: host.device, at: host.nowMS)
+        host.engine.changed(type: MessagingSyncAdapter.actionType, ids: [claim])
+        world.server.offline = [host.device]
+        let offline = await host.engine.exchange(type: MessagingSyncAdapter.actionType, sent: [claim], reason: "offline")
+        XCTAssertNil(offline)
+        world.server.offline = []
+        let online = await host.engine.exchange(type: MessagingSyncAdapter.actionType, sent: [claim], reason: "online")
+        let order = try XCTUnwrap(online)
+        XCTAssertLessThan(try XCTUnwrap(order[recordID]), try XCTUnwrap(order[claim]))
     }
 
     func testClientSyncCryptoAvoidsLocalKeyGenerationAndPrefersMacHubKey() throws {

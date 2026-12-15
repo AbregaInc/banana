@@ -278,6 +278,11 @@ enum SpaceSyncLaunch {
         return await engine.accountOrder(type: type)
     }
 
+    static func exchange(type: String, sent: [String], reason: String) async -> [String: Int64]? {
+        guard let engine = await engineStarted(), adapters != nil else { return nil }
+        return await engine.exchange(type: type, sent: sent, reason: reason)
+    }
+
     static func adaptersJoined() async -> Bool {
         for _ in 0..<120 {
             if engine != nil, adapters != nil { return true }

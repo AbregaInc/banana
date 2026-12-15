@@ -169,8 +169,16 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
     var status: Status
     var error: String?
     var deliveryUnconfirmed: Bool?
+    var claimedBy: String?
 
     var identity: String { ownerJID + "\n" + id }
+
+    var repeatsSafely: Bool { kind != .send }
+
+    func claim(by device: String, at ms: Int64) -> Self {
+        Self(id: id, ownerJID: ownerJID, kind: kind, chatJID: chatJID, createdAtMS: ms, updatedAtMS: ms,
+             status: .failed, claimedBy: device)
+    }
 
     var unconfirmedReceipt: Self {
         var receipt = self
@@ -359,6 +367,14 @@ enum MessagingSyncAdapter {
         "act:" + actionID
     }
 
+    static func claimRecordID(actionID: String, device: String) -> String {
+        "claim:" + actionID + ":" + device
+    }
+
+    static func claimPrefix(actionID: String) -> String {
+        "claim:" + actionID + ":"
+    }
+
     @MainActor
     static func adapter(_ source: MessagingRelaySyncSource,
                         crypto: MessagingSyncCrypto = .shared) -> BoundAdapter {
@@ -489,6 +505,15 @@ final class MessagingRelayDeliveries {
         receipts = nil
     }
 
+    func settled(_ action: MessagingRelayAction) -> MessagingRelayAction? {
+        if receipts == nil, FileManager.default.fileExists(atPath: file.path),
+           let data = try? Data(contentsOf: file),
+           let stored = try? JSONDecoder().decode([String: MessagingRelayAction].self, from: data) {
+            receipts = Dictionary(stored.values.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        return receipts?[action.identity]
+    }
+
     func execute(
         _ action: MessagingRelayAction,
         owner: String,
@@ -544,6 +569,130 @@ final class MessagingRelayDeliveries {
         }
         try JSONEncoder().encode(updated).write(to: file, options: .atomic)
         receipts = updated
+    }
+}
+
+@MainActor
+final class MessagingRelayClaims {
+    struct Ports {
+        var device: String
+        var now: @MainActor () -> Int64
+        var owner: @MainActor () async -> String?
+        var settled: @MainActor (MessagingRelayAction) -> MessagingRelayAction?
+        var publish: @MainActor (String, MessagingRelayAction) -> Void
+        var withdraw: @MainActor ([String]) -> Void
+        var exchange: @MainActor ([String]) async -> [String: Int64]?
+        var execute: @MainActor (MessagingRelayAction) async -> MessagingRelayAction
+        var pause: @MainActor (Duration) async -> Bool
+    }
+
+    static let lifetimeMS: Int64 = 120_000
+    static let retries: [Duration] = [.seconds(5), .seconds(10), .seconds(20), .seconds(40), .seconds(60)]
+
+    private let ports: Ports
+    private var waiting: [String: MessagingRelayAction] = [:]
+    private var stamped: [String: Int64] = [:]
+    private var outranked: Set<String> = []
+    private var tasks: [String: Task<Void, Never>] = [:]
+
+    init(_ ports: Ports) { self.ports = ports }
+
+    var isIdle: Bool { tasks.isEmpty }
+
+    func adopt(recordID: String, action: MessagingRelayAction) {
+        if let device = action.claimedBy {
+            guard recordID == MessagingSyncAdapter.claimRecordID(actionID: action.id, device: device) else { return }
+            if device != ports.device || stamped[recordID] == nil { stamped[recordID] = action.updatedAtMS }
+            return
+        }
+        guard recordID == MessagingSyncAdapter.actionRecordID(action.id) else { return }
+        guard action.status == .pending else {
+            if waiting.removeValue(forKey: recordID) != nil { release(action.id) }
+            return
+        }
+        waiting[recordID] = action
+        guard tasks[recordID] == nil else { return }
+        tasks[recordID] = Task { [weak self] in
+            await self?.resolve(recordID)
+            self?.tasks[recordID] = nil
+        }
+    }
+
+    func remove(recordIDs: [String]) {
+        for recordID in recordIDs {
+            stamped[recordID] = nil
+            if let action = waiting.removeValue(forKey: recordID) { release(action.id) }
+        }
+    }
+
+    func reset() {
+        tasks.values.forEach { $0.cancel() }
+        tasks.removeAll()
+        waiting.removeAll()
+        stamped.removeAll()
+        outranked.removeAll()
+    }
+
+    private func release(_ actionID: String) {
+        let mine = MessagingSyncAdapter.claimRecordID(actionID: actionID, device: ports.device)
+        outranked.remove(actionID)
+        if stamped.removeValue(forKey: mine) != nil { ports.withdraw([mine]) }
+    }
+
+    private func finish(_ recordID: String, _ receipt: MessagingRelayAction) {
+        waiting[recordID] = nil
+        ports.publish(recordID, receipt)
+        release(receipt.id)
+    }
+
+    private func resolve(_ recordID: String) async {
+        var failures = 0
+        while let action = waiting[recordID], !Task.isCancelled {
+            guard let owner = await ports.owner(), !owner.isEmpty, owner == action.ownerJID else {
+                waiting[recordID] = nil
+                return
+            }
+            guard waiting[recordID] == action else { continue }
+            if let receipt = ports.settled(action) {
+                finish(recordID, receipt)
+                return
+            }
+            let mine = MessagingSyncAdapter.claimRecordID(actionID: action.id, device: ports.device)
+            let held = stamped[mine]
+            if held == nil || (action.repeatsSafely && ports.now() - (held ?? 0) >= Self.lifetimeMS) {
+                let at = ports.now()
+                stamped[mine] = at
+                ports.publish(mine, action.claim(by: ports.device, at: at))
+            }
+            guard let order = await ports.exchange([mine]), let rank = order[mine] else {
+                let delay = Self.retries[min(failures, Self.retries.count - 1)]
+                failures += 1
+                guard await ports.pause(delay) else { return }
+                continue
+            }
+            failures = 0
+            guard waiting[recordID] == action else { continue }
+            let prefix = MessagingSyncAdapter.claimPrefix(actionID: action.id)
+            let ahead = order.filter { $0.key != mine && $0.key.hasPrefix(prefix) && $0.value < rank }.map(\.key)
+            let now = ports.now()
+            for rival in ahead where stamped[rival] == nil { stamped[rival] = now }
+            let alive = ahead.compactMap { stamped[$0] }.filter { now - $0 < Self.lifetimeMS }
+            if !ahead.isEmpty && !action.repeatsSafely { outranked.insert(action.id) }
+            if alive.isEmpty {
+                if outranked.contains(action.id) {
+                    var unknown = action.unconfirmedReceipt
+                    unknown.updatedAtMS = now
+                    finish(recordID, unknown)
+                    return
+                }
+                var receipt = await ports.execute(action)
+                receipt.claimedBy = nil
+                finish(recordID, receipt)
+                return
+            }
+            let wait = max(1_000, min(Self.lifetimeMS, (alive.min() ?? now) + Self.lifetimeMS - now))
+            guard await ports.pause(.milliseconds(wait)) else { return }
+        }
     }
 }
 
