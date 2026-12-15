@@ -560,6 +560,19 @@ final class MobileMessagesInteractionTests: XCTestCase {
         element.tap()
     }
 
+    func testAnOpenChatHasNoSearchFieldBelowItsMessageEntry() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", "1@g.us")
+        let back = app.buttons[MailID.back]
+        XCTAssertTrue(back.waitForExistence(timeout: 15))
+        XCTAssertFalse(app.textFields["shell.field"].exists)
+        XCTAssertFalse(app.buttons["shell.switcher"].exists)
+        capture("WhatsApp chat without the search field")
+        tap(back)
+        XCTAssertTrue(app.textFields["shell.field"].waitForExistence(timeout: 5))
+        capture("Inbox with the search field back")
+    }
+
     func testGroupSenderOpensContactCard() throws {
         let app = try reviewApp()
         open(app, "--messages-open-chat", "1@g.us")
@@ -603,7 +616,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
 
     func testInboxRowAvatarOpensConversationAndConversationAvatarOpensContactCard() throws {
         let app = try reviewApp()
-        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud"]
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud"]
         app.launch()
         let emailRow = app.descendants(matching: .any)[MailID.row("q3")].firstMatch
         XCTAssertTrue(emailRow.waitForExistence(timeout: 15))

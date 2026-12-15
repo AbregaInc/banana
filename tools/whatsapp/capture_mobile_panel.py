@@ -22,7 +22,7 @@ def sim(*args):
 
 def launch(device, section, *args):
     sim("launch", "--terminate-running-process", device, BUNDLE, "--ui-preview", "--tab",
-        section, "--mail-fixtures", "--disable-icloud", *args)
+        section, "--mail-fixtures", "--messages-lanes", "--disable-icloud", *args)
 
 
 def seed(device):
