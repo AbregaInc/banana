@@ -68,6 +68,22 @@ final class ScreensOpenUITest: XCTestCase {
         XCTAssertTrue(waitUntil { blocks.value as? String == "Does not block my time" })
     }
 
+    func testCalendarVisibilityAndAboutCarryNoHelperSentences() {
+        for page in [["--calendar-settings-preview"], ["--settings", "--settings-page", "about"]] {
+            let app = XCUIApplication()
+            app.launchArguments = page + ["--disable-icloud", "--no-space-sync", "-onboardingCompleted", "YES"]
+            app.launch()
+            XCTAssertTrue(app.cells.firstMatch.waitForExistence(timeout: 20), "\(page) did not open")
+            let segments = ["Visibility", "Blocks my time", "Notifications"].filter { app.buttons[$0].exists }
+            for segment in segments.isEmpty ? [""] : segments {
+                if !segment.isEmpty { app.buttons[segment].tap() }
+                let sentences = app.staticTexts.allElementsBoundByIndex.map(\.label).filter { $0.hasSuffix(".") }
+                XCTAssertEqual(sentences, [], "\(page) \(segment) shows helper text")
+            }
+            app.terminate()
+        }
+    }
+
     func testEverySectionAndSettingsPageOpens() throws {
         #if targetEnvironment(simulator)
         throw XCTSkip("for a real device, in the Release build")
