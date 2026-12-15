@@ -74,10 +74,20 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
             (Filename ?? "").isEmpty && (ReactionToID ?? "").isEmpty && (DisplayText.isEmpty || DisplayText == "(message)")
     }
 
-    private var missingPayloadKind: String? { hasMissingPayload ? PayloadKind : nil }
+    static let unclassifiedKinds: Set<String> = ["", "empty", "messageContextInfo"]
+
+    public var isUnclassifiedBlank: Bool {
+        hasMissingPayload && BananaArchiveNotice == nil && BananaPoll == nil && BananaLocation == nil &&
+            (Buttons ?? []).isEmpty && Self.unclassifiedKinds.contains(PayloadKind ?? "")
+    }
+
+    private var missingPayloadKind: String? {
+        guard hasMissingPayload, let kind = PayloadKind, !Self.unclassifiedKinds.contains(kind) else { return nil }
+        return kind
+    }
 
     public var isProtocolOnly: Bool {
-        if PayloadKind == "pollUpdateApplied" { return true }
+        if PayloadKind == "pollUpdateApplied" || isUnclassifiedBlank { return true }
         guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
         return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION", "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"].contains(kind)
     }
@@ -365,7 +375,7 @@ public enum WhatsAppInbox {
         for message in records where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
             let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
             let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
-            let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
+            let outgoing = names.isOutgoing(message)
             let sender = outgoing ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
             if let notice = message.BananaNotice {
                 result[names.key(message.ChatJID)] = notice
@@ -542,7 +552,7 @@ public enum WhatsAppInbox {
         let rows = records.compactMap { record -> WhatsAppText? in
             guard names.key(record.ChatJID) == names.key(chat), seen.insert(record.id).inserted else { return nil }
             var row = record
-            row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+            row.FromMe = names.isOutgoing(row)
             return row
         }
         let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })

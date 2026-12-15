@@ -1,3 +1,4 @@
+import Combine
 import CoreLocation
 import Foundation
 
@@ -165,5 +166,40 @@ enum TripLearning {
     static func distance(_ a: CLLocationCoordinate2D, _ b: CLLocationCoordinate2D) -> CLLocationDistance {
         CLLocation(latitude: a.latitude, longitude: a.longitude)
             .distance(from: CLLocation(latitude: b.latitude, longitude: b.longitude))
+    }
+}
+
+@MainActor
+final class TripVisitLog {
+    struct Stored: Codable, Equatable {
+        var visits: [VisitRecord] = []
+        var ratios: [String: [Double]] = [:]
+        var learnedDepartures: [Date] = []
+    }
+
+    var stored = Stored()
+    private let fileURL: URL
+
+    init(fileURL: URL) {
+        self.fileURL = fileURL
+        guard let data = try? Data(contentsOf: fileURL),
+              let decoded = try? JSONDecoder().decode(Stored.self, from: data) else { return }
+        stored = decoded
+    }
+
+    func eraseVisitsWhenTurnedOff(_ learning: some Publisher<Bool, Never>) -> AnyCancellable {
+        var wasLearning = false
+        return learning.sink { [weak self] isLearning in
+            if wasLearning, !isLearning, let self {
+                stored.visits = []
+                save()
+            }
+            wasLearning = isLearning
+        }
+    }
+
+    func save() {
+        guard let data = try? JSONEncoder().encode(stored) else { return }
+        try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

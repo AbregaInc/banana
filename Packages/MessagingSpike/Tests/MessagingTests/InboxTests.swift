@@ -321,8 +321,8 @@ import Testing
     let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": rows]])
     let page = try WhatsAppInbox.timeline(data, in: "123@s.whatsapp.net", names: .init())
     let byID = Dictionary(uniqueKeysWithValues: page.messages.map { ($0.id, $0) })
-    #expect(byID["missing"]?.content == nil)
-    #expect(byID["missing"]?.body == "Message content missing from Banana’s history")
+    #expect(byID["missing"] == nil)
+    #expect(byID["reply"]?.body == "Message content missing from Banana’s history")
     #expect(byID["literal"]?.body == "(message)")
     #expect(byID["caption"]?.body == "Map")
     #expect(byID["file"]?.body == "map.pdf")
@@ -649,4 +649,50 @@ private func archiveRow(_ id: String, at second: TimeInterval, text: String = "E
     let live = WhatsAppInbox.Timeline(messages: [archiveRow("3", at: 30), archiveRow("4", at: 40)], cursor: "mac-earlier")
     #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: false).cursor == "mac-earlier")
     #expect(WhatsAppInbox.merged(archive: archive, live: live, complete: true).cursor == nil)
+}
+
+@Test func aRecordWithNoContentAndNoClassificationIsNotAMessageFromAnyone() throws {
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"123@s.whatsapp.net"}}"#.utf8))
+    try names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"123@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+    let chat = "1@g.us"
+    func row(_ id: String, sender: String = "456@lid", text: String = "", fields: [String: Any] = [:]) -> [String: Any] {
+        let base: [String: Any] = ["ChatJID": chat, "MsgID": id, "SenderName": sender == "456@lid" ? "" : "Noor Haddad",
+                                   "SenderJID": sender, "FromMe": false, "Text": text,
+                                   "DisplayText": text.isEmpty ? "(message)" : text, "MediaType": "",
+                                   "DeletedForMe": false, "Revoked": false]
+        return base.merging(fields) { _, override in override }
+    }
+    let blanks = [row("stored"), row("unnamed", fields: ["PayloadKind": ""]), row("empty", fields: ["PayloadKind": "empty"]),
+                  row("context", fields: ["PayloadKind": "messageContextInfo"]), row("participant", sender: "789@lid")]
+    let rows = blanks + [row("answer", sender: "789@lid", text: "Sure", fields: ["quoted_msg_id": "stored", "quoted_sender_jid": "456@lid"]),
+                         row("joined", fields: ["PayloadKind": "stub:GROUP_PARTICIPANT_ADD"]),
+                         row("mine", text: "On my way"), row("theirs", sender: "789@lid", text: "Hello")]
+    let records = try rows.map { try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: $0)) }
+    for blank in records.prefix(blanks.count) {
+        #expect(blank.isUnclassifiedBlank)
+        #expect(blank.isProtocolOnly)
+        #expect(blank.BananaNotice == nil)
+        #expect(!blank.isInboundReadBoundary)
+        #expect(!names.isOutgoing(blank))
+    }
+    for cursor in [nil, "older"] {
+        let page: [String: Any] = cursor.map { ["messages": rows, "page": ["next_cursor": $0]] } ?? ["messages": rows]
+        let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": page])
+        let timeline = try WhatsAppInbox.timeline(data, in: chat, names: names)
+        #expect(timeline.messages.map(\.id) == ["theirs", "mine", "joined", "answer"])
+        #expect(timeline.messages.map(\.FromMe) == [false, true, false, false])
+        #expect(timeline.messages.map(\.body) == ["Hello", "On my way", "Group member added", "Sure"])
+        #expect(timeline.quotes["answer"]?.excerpt == "Original message unavailable")
+        #expect(timeline.cursor == cursor)
+        #expect(WhatsAppInbox.chatItems(timeline.messages, names: names).map(\.id) == ["theirs", "mine", "joined", "answer"])
+        #expect(try WhatsAppInbox.messages(data, in: chat, names: names).map(\.id) == ["theirs", "mine", "joined", "answer"])
+        #expect(try WhatsAppInbox.previews(data, names: names) == [chat: "Noor Haddad: Sure"])
+    }
+    #expect(WhatsAppInbox.previews(Array(records.prefix(blanks.count)), names: names).isEmpty)
+    #expect(WhatsAppInbox.timeline(records: Array(records.prefix(blanks.count)), cursor: nil, in: chat, names: names).messages.isEmpty)
+    let reported = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject:
+        row("left", sender: "789@lid", fields: ["PayloadKind": "stub:GROUP_PARTICIPANT_LEAVE", "FromMe": true])))
+    #expect(names.isOutgoing(reported))
+    #expect(!names.isOutgoing(chat: chat, sender: reported.SenderJID, reported: reported.FromMe))
 }

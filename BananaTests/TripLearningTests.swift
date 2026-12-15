@@ -1,3 +1,4 @@
+import Combine
 import CoreLocation
 import XCTest
 
@@ -78,5 +79,44 @@ final class TripLearningTests: XCTestCase {
         let decoded = try JSONDecoder().decode(SmartScheduleSettings.self, from: broken)
         XCTAssertTrue(decoded.enabled, "a bad summary never costs the rest of the settings")
         XCTAssertEqual(decoded.learnedTravel.factors, [:])
+    }
+
+    @MainActor
+    func testVisitsSurviveStartingOffAndSettingsArrivingLater() throws {
+        let file = try storedVisits()
+        let learning = CurrentValueSubject<Bool, Never>(false)
+        let log = TripVisitLog(fileURL: file)
+        let watch = log.eraseVisitsWhenTurnedOff(learning)
+        defer { watch.cancel() }
+        XCTAssertEqual(log.stored.visits.count, 2)
+        learning.send(false)
+        learning.send(true)
+        XCTAssertEqual(log.stored.visits.count, 2)
+        XCTAssertEqual(TripVisitLog(fileURL: file).stored.visits.count, 2)
+    }
+
+    @MainActor
+    func testTurningLearningOffErasesVisitsAndKeepsWhatWasLearned() throws {
+        let file = try storedVisits()
+        let learning = CurrentValueSubject<Bool, Never>(true)
+        let log = TripVisitLog(fileURL: file)
+        let watch = log.eraseVisitsWhenTurnedOff(learning)
+        defer { watch.cancel() }
+        learning.send(false)
+        let reopened = TripVisitLog(fileURL: file).stored
+        XCTAssertEqual(reopened.visits, [])
+        XCTAssertEqual(reopened.ratios, ["walk": [1.1]])
+        XCTAssertEqual(reopened.learnedDepartures, [t0])
+    }
+
+    @MainActor
+    private func storedVisits() throws -> URL {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).json")
+        addTeardownBlock { try? FileManager.default.removeItem(at: file) }
+        let log = TripVisitLog(fileURL: file)
+        log.stored = .init(visits: [visit(home, arrive: 0, leave: 60), visit(gym, arrive: 82, leave: nil)],
+                           ratios: ["walk": [1.1]], learnedDepartures: [t0])
+        log.save()
+        return file
     }
 }

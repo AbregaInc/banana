@@ -24,6 +24,9 @@ class HistoryRepairTests(unittest.TestCase):
                   row("b","second"), row("a","fifth"),row("b","third",Text="content")]]
         self.assertEqual(list(repair.history_windows(pages, {("b","second")}, 2)),
                          [("a","first"), ("a","fourth")])
+        for kind in ["", "empty", "messageContextInfo"]:
+            blank = [[row("a","first",Text="content"), row("a","second",PayloadKind=kind)]]
+            self.assertEqual(list(repair.history_windows(blank, {}, 2)), [("a","first")])
 
     def test_account_chat_identity_types_and_replay(self):
         with tempfile.TemporaryDirectory() as tmp:

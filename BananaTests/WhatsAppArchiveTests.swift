@@ -793,6 +793,33 @@ final class WhatsAppArchiveTests: XCTestCase {
         XCTAssertEqual(try held(phone).count, 63)
     }
 
+    func testARecordWithNoContentReachesThePhoneAsStoredSoEveryDeviceClassifiesItAlike() throws {
+        let mac = try store("desktop")
+        let phone = try store("phone", receiver: owner)
+        try add(1...2, to: mac, time: { $0 })
+        for (id, kind) in [("stored", nil), ("empty", "empty"), ("context", "messageContextInfo")] as [(String, String?)] {
+            try queue(mac).write { db in
+                try db.execute(sql: "INSERT INTO messages(chat_jid,msg_id,ts,from_me,sender_jid,display_text,banana_payload_kind) VALUES('1@g.us',?,3,0,?,'(message)',?)",
+                               arguments: [id, owner, kind])
+            }
+        }
+        let done = try finish(WhatsAppArchiveProgress(owner: owner), from: mac, into: phone)
+        XCTAssertTrue(done.caughtUp)
+        let rows = try queue(phone).read {
+            try Row.fetchAll($0, sql: "SELECT msg_id,from_me,sender_jid,text,display_text,media_type,banana_payload_kind FROM messages WHERE ts=3 ORDER BY rowid")
+        }
+        XCTAssertEqual(Set(rows.map { $0["msg_id"] as String }), ["stored", "empty", "context"])
+        for row in rows {
+            let id: String = row["msg_id"]
+            XCTAssertEqual(row["from_me"] as Int, 0, id)
+            XCTAssertEqual(row["sender_jid"] as String?, owner, id)
+            XCTAssertNil(row["text"] as String?, id)
+            XCTAssertEqual(row["display_text"] as String?, "(message)", id)
+            XCTAssertNil(row["media_type"] as String?, id)
+            XCTAssertEqual(row["banana_payload_kind"] as String?, ["empty": "empty", "context": "messageContextInfo"][id], id)
+        }
+    }
+
     func testWithheldMessagesAreSkippedAndThePositionStillAdvances() throws {
         let mac = try store("desktop")
         let phone = try store("phone", receiver: owner)

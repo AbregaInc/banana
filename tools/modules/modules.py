@@ -13,7 +13,10 @@
         tools/check-release.sh: an .xcarchive, .app or folder must carry nothing of a module its
         app's BananaModules leaves out: no Info.plist key, background mode, task identifier, URL
         scheme, entitlement, linked framework, embedded target, privacy-manifest data type or
-        purpose, or marker in any executable.
+        purpose, or marker in any executable. It refuses an owner device build outright.
+    tools/modules/modules.py owner-device APP
+        tools/ios-install.sh owner: the built app must be the owner device build, with the primary
+        identity, the production service and cloud, and the optional modules without WhatsApp.
 
 A module is named in BANANA_MODULES by its compile condition (BANANA_MODULE_PODCASTS). An item
 several modules list stays while any of them is carried.
@@ -34,6 +37,8 @@ MAP = json.loads((ROOT / "Config/Modules.json").read_text())
 MODULES: dict = {**MAP["modules"], **{k: v for k, v in MAP.get("features", {}).items() if isinstance(v, dict)}}
 BETA_SERVICE_HOST = "beta-api.bananatheapp.com"
 TESTFLIGHT_MODULES = set(MAP["modules"]) | {"whatsapp", "tripLearning"}
+OWNER_CHANNEL = "owner"
+OWNER_MODULES = (set(MAP["modules"]) | {"tripLearning"}) - {"email"}
 
 APP_STORE_FILES = [
     ("Banana/Info.plist", "Config/Generated/Banana-AppStore-Info.plist"),
@@ -308,6 +313,41 @@ def testflight_problems(info: dict, have: set[str]) -> list[str]:
     return problems
 
 
+def owner_device_problems(info: dict) -> list[str]:
+    problems = []
+    if info.get("BananaReleaseChannel") != OWNER_CHANNEL:
+        problems.append("not built with the OwnerDevice configuration")
+    primary = info.get("BananaPrimaryBundleIdentifier")
+    if not primary or info.get("CFBundleIdentifier") != primary:
+        problems.append("requires the primary app identity")
+    host = info.get("BananaServiceHost")
+    if not host or host == BETA_SERVICE_HOST:
+        problems.append("requires the production service")
+    container = info.get("BananaCloudContainer")
+    if not container or container.endswith((".beta", ".dev")):
+        problems.append("requires the production cloud container")
+    have = carried(info.get("BananaModules", ""))
+    if missing := sorted(OWNER_MODULES - have):
+        problems.append("missing modules: " + ", ".join(missing))
+    if extra := sorted(have - OWNER_MODULES - {"email"}):
+        problems.append("carries " + ", ".join(extra))
+    return problems
+
+
+def owner_device(target: Path) -> int:
+    app = primary_app(target)
+    info = info_plist(app)
+    problems = owner_device_problems(info)
+    if problems:
+        print(f"Not the owner device build: {app.name}")
+        for problem in problems:
+            print(f"  - {problem}")
+        return 1
+    print(f"OK: {app.name} is the owner device build of {info['CFBundleIdentifier']} on {info['BananaServiceHost']} "
+          f"with {', '.join(sorted(carried(info['BananaModules'])))}")
+    return 0
+
+
 def watch_problems(app: Path, info: dict) -> list[str]:
     watches = list((app / "Watch").glob("*.app"))
     if len(watches) != 1:
@@ -336,6 +376,9 @@ def watch_problems(app: Path, info: dict) -> list[str]:
 def check(target: Path) -> int:
     app = primary_app(target)
     info = info_plist(app)
+    if info.get("BananaReleaseChannel") == OWNER_CHANNEL:
+        print(f"Not for distribution: {app.name} is an owner device build")
+        return 1
     setting = info.get("BananaModules")
     if setting is None:
         print(f"Not for distribution: {app.name} has no BananaModules in its Info.plist")
@@ -462,6 +505,8 @@ def main(argv: list[str]) -> int:
         return 0
     if len(argv) == 3 and argv[1] == "check":
         return check(Path(argv[2]))
+    if len(argv) == 3 and argv[1] == "owner-device":
+        return owner_device(Path(argv[2]))
     print(__doc__)
     return 2
 
