@@ -11,29 +11,28 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     private let manager = CLLocationManager()
     private let motion = CMMotionActivityManager()
     private let travel = TravelService()
-    private var store = Stored()
+    private let log: TripVisitLog
     private var enableContinuation: CheckedContinuation<Bool, Never>?
     private var settingsObserver: AnyCancellable?
+    private var eraseObserver: AnyCancellable?
     private var askWhenActive = false
 
-    private struct Stored: Codable {
-        var visits: [VisitRecord] = []
-        var ratios: [String: [Double]] = [:]
-        var learnedDepartures: [Date] = []
+    private var store: TripVisitLog.Stored {
+        get { log.stored }
+        set { log.stored = newValue }
     }
-
-    private var fileURL: URL { AppSupport.directory.appendingPathComponent("trip-learning.json") }
     private var settings: SmartScheduleSettings { SmartScheduleStore.shared.settings }
 
     private override init() {
+        log = TripVisitLog(fileURL: AppSupport.directory.appendingPathComponent("trip-learning.json"))
         super.init()
         manager.delegate = self
-        load()
     }
 
     func startIfEnabled() {
         guard DeviceRole.current.isHub else { return }
         Task { await apply(prompting: false) }
+        eraseObserver = log.eraseVisitsWhenTurnedOff(SmartScheduleStore.shared.$settings.map(\.learnFromTrips))
         settingsObserver = SmartScheduleStore.shared.$settings
             .map(\.learnFromTrips)
             .removeDuplicates()
@@ -89,8 +88,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
 
     func disable() {
         manager.stopMonitoringVisits()
-        store.visits = []
-        save()
     }
 
     var needsSettingsToEnable: Bool {
@@ -138,7 +135,7 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
         let cutoff = Date().addingTimeInterval(-60 * 86_400)
         store.visits.removeAll { $0.arrival < cutoff }
         store.learnedDepartures.removeAll { $0 < cutoff }
-        save()
+        log.save()
         await learnFromNewTrips()
     }
 
@@ -169,7 +166,7 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
             store.learnedDepartures.append(trip.departure)
             Log.travel.notice("[travel] learned trip \(trip.mode.rawValue, privacy: .public) \(Int(trip.seconds))s vs estimate \(Int(estimate ?? -1))s")
         }
-        save()
+        log.save()
         if learned != settings.learnedTravel {
             SmartScheduleStore.shared.settings.learnedTravel = learned
         }
@@ -195,17 +192,6 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
             if let kind { totals[kind, default: 0] += duration }
         }
         return totals
-    }
-
-    private func load() {
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode(Stored.self, from: data) else { return }
-        store = decoded
-    }
-
-    private func save() {
-        guard let data = try? JSONEncoder().encode(store) else { return }
-        try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }
 #endif
