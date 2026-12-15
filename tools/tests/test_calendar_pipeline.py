@@ -13,11 +13,13 @@ def report():
     def phase(name, counts=None, **values):
         return {'name': name, 'milliseconds': 100, 'values': values, 'frames': [], 'counts': counts or {}}
     return {'blocksAgree': True, 'problems': [], 'phases': [
-        phase('launch', {'Grid.resize': 1, 'request.events': 3}),
+        phase('launch', {'Grid.resize': 1, 'request.events': 3, 'WeekView': 3}, planAfterFirstFrame=1),
         phase('unchanged'),
         phase('unchangedAgain'),
+        phase('unseen'),
         phase('changeWhileBusy', {'request.write': 4}, shownAfter=900, callerWaited=950),
-        phase('otherDevice', {'request.owned': 1, 'request.write': 1})]}
+        phase('otherDevice', {'request.owned': 1, 'request.write': 1}),
+        phase('leftovers', {'request.write': 2})]}
 
 
 class CalendarPipelineVerdictTests(unittest.TestCase):
@@ -47,6 +49,8 @@ class CalendarPipelineVerdictTests(unittest.TestCase):
             'busyShownAfterMilliseconds': self.changed('changeWhileBusy', shownAfter=3001),
             'launchOccurrencePublications': self.changed('launch', {'published.occurrences': 2}),
             'launchGridResizesAfterFirst': self.changed('launch', {'Grid.resize': 2}),
+            'launchPlanEvaluationsAfterFirstFrame': self.changed('launch', planAfterFirstFrame=2),
+            'unseenPlanEvaluations': self.changed('unseen', {'PlannerTab': 1}),
         }
         self.assertEqual(set(cases), set(pipeline.LIMITS))
         for name, measured in cases.items():
@@ -64,6 +68,12 @@ class CalendarPipelineVerdictTests(unittest.TestCase):
         wrong = report()
         wrong['blocksAgree'] = False
         self.assertIn('busy blocks disagree', self.verdict(wrong)[0])
+
+    def test_every_plan_view_counts_toward_unseen_evaluations(self):
+        for name in ('PlannerTab', 'WeekView', 'MacWeekView'):
+            failures = self.verdict(self.changed('unseen', {name: 1}))
+            self.assertEqual(len(failures), 1, failures)
+            self.assertIn('unseenPlanEvaluations 1 > 0', failures[0])
 
     def test_another_devices_change_must_be_read_and_put_back(self):
         ignored = self.changed('otherDevice', {'request.owned': 0})

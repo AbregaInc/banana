@@ -17,7 +17,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = 'com.example.banana.calendarrig'
-COUNTS = ('WeekView', 'MacWeekView', 'RootView', 'Calendar.prepareDays', 'Grid.push', 'Grid.relayout', 'Grid.reload',
+COUNTS = ('PlannerTab', 'WeekView', 'MacWeekView', 'RootView', 'Calendar.prepareDays', 'Grid.push', 'Grid.relayout', 'Grid.reload',
           'Grid.resize', 'published.occurrences', 'published.window', 'request.owned', 'request.events', 'request.write')
 LIMITS = {
     'unchangedOwnedRequests': 0,
@@ -27,7 +27,11 @@ LIMITS = {
     'busyShownAfterMilliseconds': 3000,
     'launchOccurrencePublications': 1,
     'launchGridResizesAfterFirst': 0,
+    'launchPlanEvaluationsAfterFirstFrame': 1,
+    'unseenPlanEvaluations': 0,
 }
+PHASES = ('launch', 'unchanged', 'unchangedAgain', 'unseen', 'changeWhileBusy', 'otherDevice', 'leftovers')
+PLAN = ('PlannerTab', 'WeekView', 'MacWeekView')
 
 
 def private_copy(app, folder):
@@ -85,7 +89,7 @@ def run_phone(app, out, launches, device):
             started = subprocess.run(['xcrun', 'simctl', 'launch', device, BUNDLE, *arguments(folder)],
                                      check=True, capture_output=True, text=True)
             pid = int(started.stdout.split(':')[1])
-            reports.append(wait_for(folder / 'report.json', 300, lambda: alive(pid)))
+            reports.append(wait_for(folder / 'report.json', 420, lambda: alive(pid)))
             time.sleep(2)
         container = subprocess.run(['xcrun', 'simctl', 'get_app_container', device, BUNDLE, 'data'],
                                    capture_output=True, text=True).stdout.strip()
@@ -118,7 +122,7 @@ def run_mac(app, out, launches):
             process = subprocess.Popen(['sandbox-exec', '-p', policy, str(executable), *arguments(folder)],
                                        env={**os.environ, 'CFFIXED_USER_HOME': str(home)}, stdout=log, stderr=log)
             try:
-                reports.append(wait_for(folder / 'report.json', 300, lambda: process.poll() is None))
+                reports.append(wait_for(folder / 'report.json', 420, lambda: process.poll() is None))
             finally:
                 try:
                     process.wait(10)
@@ -165,7 +169,7 @@ def verdict(summary):
         failures.append('no measured launches')
     for number, run in enumerate(summary['runs'], 1):
         phases = run['phases']
-        missing = {'launch', 'unchanged', 'unchangedAgain', 'changeWhileBusy', 'otherDevice'} - set(phases)
+        missing = set(PHASES) - set(phases)
         if missing:
             failures.append(f'run {number}: missing {sorted(missing)}')
             continue
@@ -178,18 +182,20 @@ def verdict(summary):
         limit(number, 'busyShownAfterMilliseconds', phases['changeWhileBusy']['shownAfter'])
         limit(number, 'launchOccurrencePublications', phases['launch']['published.occurrences'])
         limit(number, 'launchGridResizesAfterFirst', max(0, phases['launch']['Grid.resize'] - 1))
+        limit(number, 'launchPlanEvaluationsAfterFirstFrame', phases['launch']['planAfterFirstFrame'])
+        limit(number, 'unseenPlanEvaluations', sum(phases['unseen'][name] for name in PLAN))
         if phases['otherDevice']['request.write'] < 1 or phases['otherDevice']['request.owned'] < 1:
             failures.append(f'run {number}: the block another device moved was not read again and put back')
     return failures
 
 
 def show(summary):
-    for phase in ('launch', 'unchanged', 'unchangedAgain', 'changeWhileBusy', 'otherDevice'):
+    for phase in PHASES:
         rows = [run['phases'][phase] for run in summary['runs'] if phase in run['phases']]
         if not rows:
             continue
         print(phase)
-        for name in ('milliseconds', 'callerWaited', 'shownAfter', *COUNTS):
+        for name in ('milliseconds', 'callerWaited', 'shownAfter', 'planAfterFirstFrame', *COUNTS):
             values = [row[name] for row in rows if name in row]
             if values and any(values):
                 print(f'  {name:24} {statistics.median(values):>8g}   {values}')

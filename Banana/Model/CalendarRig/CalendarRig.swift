@@ -133,12 +133,14 @@ final class CalendarRigDriver {
 
     private func run() async {
         await wait(60) { self.recorder.all.contains { $0.name == "Grid.resize" } }
+        let firstFrame = recorder.all.firstIndex { $0.name == "Grid.resize" } ?? 0
         await pause(0.1)
         capture("first")
         await wait(150) { self.occurrences.lastComputed != nil }
         await settle(quietFor: 5, atLeast: 10)
         capture("settled")
-        await close("launch", since: processStart)
+        let planAfterFirstFrame = recorder.all[firstFrame...].filter { Self.planViews.contains($0.name) }.count
+        await close("launch", since: processStart, values: ["planAfterFirstFrame": planAfterFirstFrame])
 
         var from = Date()
         await occurrences.recompute(reason: "rig unchanged")
@@ -151,8 +153,10 @@ final class CalendarRigDriver {
         await settle()
         await close("unchangedAgain", since: from)
 
+        await publishWhatThePlanDoesNotShow()
         await changeWhileBusy()
         await changeOnAnotherDevice()
+        await letLeftoversGo()
 
         report.blocksAgree = blocksAgree()
         if !SmartScheduleStore.shared.settings.hasHome { report.problems.append("the home place was lost") }
@@ -162,6 +166,20 @@ final class CalendarRigDriver {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         try? encoder.encode(report).write(to: CalendarRig.outputURL!.appendingPathComponent("report.json"), options: .atomic)
         exit(0)
+    }
+
+    private static let planViews: Set<String> = ["PlannerTab", "WeekView", "MacWeekView"]
+
+    private func publishWhatThePlanDoesNotShow() async {
+        let from = Date()
+        AppVisibility.shared.set(active: false)
+        for _ in 0..<5 {
+            WeatherStore.shared.objectWillChange.send()
+            await pause(0.1)
+        }
+        AppVisibility.shared.set(active: true)
+        await pause(1)
+        await close("unseen", since: from)
     }
 
     private func changeWhileBusy() async {
@@ -208,6 +226,17 @@ final class CalendarRigDriver {
         await close("otherDevice", since: from)
     }
 
+    private func letLeftoversGo() async {
+        let from = Date()
+        await pause(BlockRemovalGate.confirmationDelay + 2)
+        for _ in 0..<2 {
+            GoogleCalendarService.shared.invalidateEventCache()
+            await occurrences.recompute(reason: "rig leftovers")
+            await settle()
+        }
+        await close("leftovers", since: from)
+    }
+
     private func shows(_ id: String, at date: Date) -> Bool {
         occurrences.occurrences.contains {
             $0.meeting?.eventID?.hasSuffix(Data(id.utf8).base64EncodedString()) == true && abs($0.start.timeIntervalSince(date)) < 1
@@ -242,6 +271,18 @@ final class CalendarRigDriver {
                         report.problems.append("\(copies.count) copies of \(item.event.id ?? "?") on \(target)")
                     }
                 }
+            }
+        }
+        let wanted = contents.mapValues { items in
+            Set(items.filter { GoogleEventWindowBuilder.ownership(of: $0.event) == nil }.map { DateInterval(start: $0.span.start, end: $0.span.end) })
+        }
+        for (calendar, items) in contents {
+            let elsewhere = wanted.filter { $0.key != calendar }.values.reduce(into: Set<DateInterval>()) { $0.formUnion($1) }
+            for item in items where item.span.start > now {
+                guard let copy = GoogleEventWindowBuilder.ownership(of: item.event), copy.appItemID.hasPrefix("mirror-"),
+                      !elsewhere.contains(DateInterval(start: item.span.start, end: item.span.end)) else { continue }
+                agrees = false
+                report.problems.append("a copy on \(calendar) belongs to no event")
             }
         }
         return agrees

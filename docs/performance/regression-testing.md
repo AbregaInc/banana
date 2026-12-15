@@ -206,6 +206,12 @@ Retain the complementary suites:
   and UI max 100 ms (50 ms goal, about 32 ms preferred). Missing physical 120 Hz evidence remains
   unmeasured. Instrumentation/real-device collection is still outstanding; do not fill it with
   synthetic values or Simulator gesture durations.
+- [`calendar_pipeline.py`](../../tools/performance/calendar_pipeline.py): the calendar's real launch,
+  unchanged pass, publications the Plan does not show, change during a running pass, another device's
+  edit and leftover removal, with busy copies written to a sample Google inside the app (three
+  calendars, 0.4 s per request). Run it on the phone and the Mac for changes to calendar reads, busy
+  copies, recompute or Plan observation. See
+  [Calendar pipeline with external writes](#calendar-pipeline-with-external-writes).
 - [`PerformanceInfrastructure`](../../PerformanceInfrastructure/README.md): dedicated-device power,
   background and endurance checks. Follow its preparation protocol separately.
 
@@ -1432,3 +1438,34 @@ Measure energy separately on the same physical iPad with fixed brightness, charg
 account data and network. Compare equal idle intervals with Mail hidden, email only, a mixed
 inbox after paging and an open chat. Record CPU time, wakeups, network activity, thermal state
 and battery change for both builds. These operation counts alone cannot establish a power saving.
+
+## Calendar pipeline with external writes
+
+```sh
+python3 tools/performance/calendar_pipeline.py phone --device <device-udid> --app PATH/TO/Debug.app --out NEW_DIRECTORY
+python3 tools/performance/calendar_pipeline.py mac --app PATH/TO/Debug.app --out NEW_DIRECTORY
+python3 tools/performance/calendar_pipeline.py check NEW_DIRECTORY/summary.json
+```
+
+Take the Simulator lock first (`tools/agents/xcode-lock.sh -l sim-phone ...`). The tool runs a private
+copy of a Debug build with its own identity and no accounts. Every Google request is answered inside the
+app; on the Mac the copy also has no network, no keychain and its own home, and draws in a transparent
+window far off screen. One seed launch fills the sample calendars, then each launch is measured and kept:
+no launch is averaged away, and a missing phase, a wrong, missing or stray busy copy fails the run.
+
+| Limit, per launch | Value |
+| --- | --- |
+| Occurrence publications during an unchanged launch | at most 1 |
+| Grid size changes after the first frame | 0 |
+| Plan evaluations after the first frame of an unchanged launch | at most 1 |
+| Plan evaluations while the app is briefly left and the weather refreshes | 0 |
+| Unchanged pass: requests for our own copies, writes, window publications, grid layouts | 0 |
+| A change made while a pass is writing is on screen within | 3 s |
+| A copy moved by another device | read again and put back |
+
+The one evaluation allowed after the first frame is the travel times worked out after launch; it moves
+nothing on screen and is still open. On the Mac the first launch frame can come from a second build of
+the Plan: the split view builds its detail column twice before anything is drawn.
+
+Requests take a fixed 0.4 s, so milliseconds compare two builds on one Mac and are not device latency.
+The counts do not depend on the machine. Nothing here proves 120 Hz or input latency.
