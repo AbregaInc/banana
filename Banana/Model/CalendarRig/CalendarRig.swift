@@ -156,6 +156,7 @@ final class CalendarRigDriver {
         await publishWhatThePlanDoesNotShow()
         await changeWhileBusy()
         await changeOnAnotherDevice()
+        await replaceWhatWasCarried()
         await letLeftoversGo()
 
         report.blocksAgree = blocksAgree()
@@ -226,6 +227,35 @@ final class CalendarRigDriver {
         await close("otherDevice", since: from)
     }
 
+    private func replaceWhatWasCarried() async {
+        let place = "48 Mill Lane"
+        let smart = SmartScheduleStore.shared
+        let from = Date()
+        smart.setMode(.walk, forPlace: place, fallbackName: "Studio", coordinate: CalendarRig.place)
+        await wait(30) { self.travel(to: place, other: .walk) == 0 }
+        let shown = since(from)
+        await settle()
+        var carriedLeft = carried(to: place, other: .walk)
+        smart.settings.savedPlaces.removeAll { $0.query == SavedPlace.key(place) }
+        await wait(30) { self.travel(to: place, other: .drive) == 0 }
+        await settle()
+        carriedLeft += carried(to: place, other: .drive)
+        await close("recheck", since: from, values: ["shownAfter": shown, "carriedLeft": carriedLeft])
+    }
+
+    private func travel(to place: String, other mode: TransitMode) -> Int? {
+        let rows = occurrences.occurrences.filter { $0.travel?.query == place && $0.resolvedEnd > Date() }
+        return rows.isEmpty ? nil : rows.filter { $0.travel?.mode != mode }.count
+    }
+
+    private func carried(to place: String, other mode: TransitMode) -> Int {
+        guard let count = travel(to: place, other: mode) else {
+            report.problems.append("no travel to \(place) is shown")
+            return 0
+        }
+        return count
+    }
+
     private func letLeftoversGo() async {
         let from = Date()
         await pause(BlockRemovalGate.confirmationDelay + 2)
@@ -294,7 +324,7 @@ final class CalendarRigDriver {
         let slice = all[closedAt...]
         closedAt = all.count
         report.phases.append(Phase(
-            name: name, milliseconds: slice.last.map { Int(($0.at - start.timeIntervalSinceReferenceDate) * 1000) } ?? 0,
+            name: name, milliseconds: slice.last { !$0.name.hasPrefix("rig.") }.map { Int(($0.at - start.timeIntervalSinceReferenceDate) * 1000) } ?? 0,
             counts: Dictionary(slice.filter { !$0.name.hasPrefix("Grid.frame") }.map { ($0.name, 1) }, uniquingKeysWith: +),
             frames: slice.filter { $0.name.hasPrefix("Grid.frame") }.map(\.name), values: values))
     }
@@ -319,6 +349,7 @@ final class CalendarRigDriver {
     private func since(_ date: Date) -> Int { Int(Date().timeIntervalSince(date) * 1000) }
 
     private func capture(_ name: String) {
+        recorder.note("rig.capture." + name)
         let url = CalendarRig.outputURL!.appendingPathComponent(name + ".png")
         #if os(macOS)
         guard let view = Self.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }

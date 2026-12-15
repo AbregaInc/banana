@@ -6,6 +6,7 @@ final class CarriedTravelTests: XCTestCase {
         var local = true
         let start: Date
         let end: Date
+        var answer = ""
     }
 
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -43,5 +44,23 @@ final class CarriedTravelTests: XCTestCase {
         XCTAssertEqual(first, CarriedTravel.replacing(base, with: [travel], id: \.id))
         XCTAssertEqual(first.filter { $0.id == "t" }, [travel])
         XCTAssertEqual(CarriedTravel.replacing(base, with: [], id: \.id), base)
+    }
+
+    func testTheRecheckReplacesWhatWasCarried() {
+        let meeting = Row(id: "meeting", local: false, start: at(60), end: at(120))
+        let copy = Row(id: "there", local: false, start: at(35), end: at(60))
+        let base = [meeting, copy]
+        let carried = [Row(id: "there", start: at(35), end: at(60), answer: "car · 48 Mill Lane"),
+                       Row(id: "home", start: at(120), end: at(145), answer: "car · home")]
+        let shown = CarriedTravel.replacing(base, with: carried, id: \.id)
+        XCTAssertEqual(shown.filter { $0.local }, carried)
+
+        let fresh = Row(id: "there", start: at(30), end: at(60), answer: "walk · Studio")
+        let finished = CarriedTravel.rechecked(base, travel: [fresh], carried: true, id: \.id)
+        XCTAssertEqual(finished, [meeting, fresh])
+
+        XCTAssertEqual(CarriedTravel.rechecked(base, travel: [], carried: true, id: \.id), base,
+                       "with no rows rechecked, the carried ones go and Google's copies come back")
+        XCTAssertNil(CarriedTravel.rechecked(base, travel: [], carried: false, id: \.id))
     }
 }

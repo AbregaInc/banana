@@ -15,6 +15,11 @@ enum CarriedTravel {
         }
     }
 
+    static func rechecked<Row>(_ base: [Row], travel: [Row], carried: Bool, id: (Row) -> String) -> [Row]? {
+        guard carried || !travel.isEmpty else { return nil }
+        return replacing(base, with: travel, id: id)
+    }
+
     static func replacing<Row>(_ rows: [Row], with travel: [Row], id: (Row) -> String) -> [Row] {
         guard !travel.isEmpty else { return rows }
         let replaced = Set(travel.map(id))

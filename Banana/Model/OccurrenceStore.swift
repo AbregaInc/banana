@@ -711,8 +711,7 @@ final class OccurrenceStore: ObservableObject {
             travelEvents: tail.travelEvents.filter { $0.start < travelCutoff },
             fallingBackTo: tail.syncedTravelBlocks.filter { $0.start < travelCutoff })
         var sorted = tail.shown
-        if !localTravel.isEmpty || tail.carriesTravel {
-            let complete = CarriedTravel.replacing(tail.base, with: localTravel, id: \.id)
+        if let complete = CarriedTravel.rechecked(tail.base, travel: localTravel, carried: tail.carriesTravel, id: \.id) {
             sorted = shownGeneration == tail.generation
                 ? await publish(complete) : complete.sorted(by: Occurrence.planningOrder)
         }
