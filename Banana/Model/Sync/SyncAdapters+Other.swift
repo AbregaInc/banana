@@ -7,9 +7,20 @@ extension SyncAdapters {
             ControlsAdapter.binding(LegacyInventory.controlKinds[kind.rawValue]!, kind: kind, source: source,
                                     codec: .model(model, shape: shape), editedAt: { _, _ in nil })
         }
+        var routines = control(.routine, stores.routines, Routine.self)
+        let routineStore = stores.routines
+        let routineType = routines.type
+        routines.pullCompleted = {
+            Task { @MainActor in
+                let order = await SpaceSyncLaunch.accountOrder(type: routineType)
+                routineStore.dropRedundantDefaults(order: Dictionary(uniqueKeysWithValues: order.compactMap { id, seq in
+                    UUID(uuidString: id).map { ($0, seq) }
+                }))
+            }
+        }
         var adapters: [any RecordAdapter] = [
             BoundAdapter("routines, alarms and wake sounds", [
-                control(.routine, stores.routines, Routine.self),
+                routines,
                 control(.alarm, stores.alarms, OneOffAlarm.self),
                 control(.wake, stores.wake, WakeSource.self, .wrapped),
             ]),

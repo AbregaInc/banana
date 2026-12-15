@@ -4,7 +4,9 @@ On iPhone and iPad, the native week scroller rubber-bands beyond either week edg
 
 UIKit supplies the elastic interaction. The release decision uses constant-size geometry without rebuilding the grid during finger movement. Only the small date/all-day strips observe the paired content/stretch offset. These choices preserve direct manipulation and familiar scrolling behavior; they are not a claim of measured frame or input latency.
 
-The bottom shell has no opaque rectangular background or bottom scroll-edge mask. Content extends beneath the independently glass-backed buttons and search field. Safe-area and scroll-content insets still let the final item clear the controls; keyboards and expanded composers retain their existing placement and their own readable surfaces. Wide rail layouts retain their normal edge treatment.
+The compact shell uses a clear footer with separate glass controls. The native soft bottom scroll edge blurs scrolling content behind the buttons and search field. Safe-area and scroll-content insets still let the final item clear the controls. Keyboards and expanded composers retain their existing placement and their own readable surfaces. Wide rail layouts retain their normal edge treatment.
+
+The week grid fills the space left by the actual header and reminder rows. Day and week use the measured compact footer height for the bottom content inset. Scrolling, paging, zooming and restoring the time position all use the same visible height so the final hour can scroll clear of the controls.
 
 The system app badge adds Plan, Food, Taken and enabled Mail's unified Inbox unread conversations. Mail-only changes update the total; disabled Mail is excluded. The initial zero clears an old badge, and equal totals are not rewritten. Cold/background startup uses the cached Mail count, followed by a read-only index count after account hydration; a newer live publication wins over an older read. Notification-daemon calls remain serialized off the main thread.
 

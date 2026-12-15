@@ -115,38 +115,43 @@ def services() -> None:
     print(subprocess.run([sys.executable, str(ROOT / "tools/release/deploy_log.py"), "recent", "4"], capture_output=True, text=True).stdout.rstrip())
 
 
+def _load_asc():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("asc_builds_status", ROOT / "tools/asc-builds.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def store_versions(asc, app: str) -> None:
+    versions = asc.fetch(f"/v1/apps/{app}/appStoreVersions", **{
+        "limit": "12", "fields[appStoreVersions]": "versionString,platform,appStoreState,createdDate"})
+    recent = sorted((d["attributes"] for d in versions["data"]), key=lambda a: a.get("createdDate") or "", reverse=True)
+    for version in recent[:4]:
+        print(f"  App Store {version['platform']:6} {version['versionString']:7} {version['appStoreState']}")
+
+
 def apple() -> list[int]:
-    try:
-        spec_path = ROOT / "tools/asc-builds.py"
-        sys.dont_write_bytecode = True
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("asc_builds_status", spec_path)
-    except OSError:
-        return []
     print("\nAPP STORE / TESTFLIGHT (read-only)")
     seen: list[int] = []
     try:
-        import io, contextlib
-        buffer = io.StringIO()
-        module = importlib.util.module_from_spec(spec)
-        with contextlib.redirect_stdout(buffer):
-            spec.loader.exec_module(module)
-        apps = module.get("/v1/apps", **{"filter[bundleId]": module.BUNDLE_ID, "fields[apps]": "name"})
-        app = apps["data"][0]["id"]
-        versions = module.get(f"/v1/apps/{app}/appStoreVersions", **{"limit": "12", "fields[appStoreVersions]": "versionString,platform,appStoreState,createdDate"})
-        for d in sorted(versions["data"], key=lambda d: d["attributes"].get("createdDate") or "", reverse=True)[:4]:
-            a = d["attributes"]
-            print(f"  App Store {a['platform']:6} {a['versionString']:7} {a['appStoreState']}")
-        builds = module.get("/v1/builds", **{"filter[app]": app, "sort": "-uploadedDate", "limit": "50", "include": "preReleaseVersion",
-                                              "fields[builds]": "version,uploadedDate,processingState,preReleaseVersion",
-                                              "fields[preReleaseVersions]": "version,platform"})
-        pre = {i["id"]: i["attributes"] for i in builds.get("included", [])}
-        seen = [int(d["attributes"]["version"]) for d in builds["data"] if str(d["attributes"].get("version", "")).isdigit()]
-        for d in builds["data"][:4]:
-            a = d["attributes"]; p = pre.get(((d.get("relationships") or {}).get("preReleaseVersion", {}).get("data") or {}).get("id"), {})
-            print(f"  TestFlight {p.get('platform', '?'):6} {p.get('version', '?'):7} build {a['version']:5} {str(a.get('uploadedDate'))[:10]}  {a.get('processingState')}")
-    except (SystemExit, KeyError, IndexError, OSError, TypeError) as error:
-        print(f"  (not available here: {str(error)[:90] or type(error).__name__})")
+        asc = _load_asc()
+    except (ImportError, OSError, SystemExit) as error:
+        print(f"  Apple build numbers unavailable: {error}")
+        return seen
+    for label, bundle in asc.CHANNELS:
+        try:
+            app = asc.app_for_bundle(bundle)
+            if not app:
+                print("  Beta TestFlight has no .beta app record yet")
+                continue
+            builds = asc.app_builds(app)
+            seen.extend(asc.build_numbers(builds))
+            asc.show_builds(label, builds, 4)
+            if bundle == asc.BUNDLE_ID:
+                store_versions(asc, app)
+        except (ImportError, SystemExit, KeyError, ValueError, OSError, TypeError) as error:
+            print(f"  {label} unavailable: {error}. The build inventory may be incomplete.")
     return seen
 
 

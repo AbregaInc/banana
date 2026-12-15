@@ -783,7 +783,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         ON CONFLICT (google_sub) DO UPDATE SET account_id = excluded.account_id, read_at = excluded.read_at`, sub, account, now(), now());
       return who;
     },
-    async feed({ after, era = 0, limit, fresh }) {
+    async feed({ after, era = 0, limit, fresh, head = false }) {
       setup();
       box.setMeta(port, "read_at", now());
       const needsFreshPoll = () => box.checkpoint(port) === null
@@ -806,7 +806,8 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       }
       if (box.checkpoint(port) === null) return { ready: false };
       await arm();
-      return { ready: true, ...box.feed(port, { after, era, limit: Math.min(Math.max(1, limit), box.FEED_MAX) }) };
+      const most = Math.min(Math.max(1, limit), box.FEED_MAX);
+      return { ready: true, ...(head ? box.head(port, { limit: most }) : box.feed(port, { after, era, limit: most })) };
     },
     async check(ids) { setup(); const result = box.check(port, ids, now()); await arm(); return result; },
     async noteAction(ids, labels = []) { setup(); if (!box.identity(port).sub) return; box.noteAction(port, ids, now(), labels); await arm(); },

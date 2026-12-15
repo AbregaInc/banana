@@ -19,6 +19,17 @@ extension XCUIApplication {
         button.tap()
     }
 
+    func openMessageDetails(from sender: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(sender.wait(for: \.isHittable, toEqual: true, timeout: 3), "Sender is covered", file: file, line: line)
+        XCTAssertTrue(sender.isEnabled, "Sender is disabled", file: file, line: line)
+        sender.tap()
+        let details = buttons["contact.card.messageDetails"].firstMatch
+        if navigationBars["Contact"].waitForExistence(timeout: 2) {
+            XCTAssertTrue(details.waitForExistence(timeout: 5), "Contact has no message details action", file: file, line: line)
+            details.tap()
+        }
+    }
+
     func waitForShell(timeout: TimeInterval = 20) -> Bool {
         let switcher = buttons["shell.switcher"], rail = descendants(matching: .any)["shell.rail"]
         let tabs = tabBars.firstMatch

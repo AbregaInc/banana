@@ -13,9 +13,11 @@ if [ "$enabled" != YES ]; then
 fi
 case "${TARGET_NAME:-}:${CONFIGURATION:-}:${ACTION:-build}" in
     BananaMacDirect:Debug:build|BananaMacLocalBeta:Debug:build) ;;
+    BananaMacBeta:TestFlight:build|BananaMacBeta:TestFlight:install)
+        python3 "$SRCROOT/tools/modules/modules.py" testflight-target BananaMacBeta ;;
     BananaMacBetaDirect:Release:build|BananaMacBetaDirect:Release:install)
         [ "${BANANA_RELEASE_CHANNEL:-}" = beta ] || { echo "WhatsApp requires Beta release channel." >&2; exit 1; } ;;
-    *) echo "WhatsApp is limited to local Mac Debug and Beta Direct Release builds." >&2; exit 1 ;;
+    *) echo "WhatsApp requires local Mac Debug or a dedicated Beta build." >&2; exit 1 ;;
 esac
 mkdir -p "$dest/Helpers" "$dest/Resources"
 sh "$SRCROOT/tools/whatsapp/build-local-helper.sh" "$helper" "$license"

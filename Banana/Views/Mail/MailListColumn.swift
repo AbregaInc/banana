@@ -9,12 +9,9 @@ struct MailListColumn: View {
     @Environment(\.wideShell) private var wideShell
     #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @ObservedObject private var inboxController = MessagesInboxController.shared
-    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
 
     private var showsInboxLaneControls: Bool {
-        let _ = (featureAccess.whatsAppAvailable, macWhatsApp.accountID, macWhatsApp.chats.count,
-                 inboxController.lane, inboxController.accountScope, inboxController.inboxFilter)
+        let _ = featureAccess.whatsAppAvailable
         return MessagesInboxLanePicker.shows(for: scope)
     }
     #endif
@@ -57,6 +54,7 @@ private struct MailListHeader: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
     #if os(iOS)
     @Environment(\.dynamicTypeSize) private var textSize
     #endif
@@ -72,12 +70,40 @@ private struct MailListHeader: View {
     #endif
 
     var body: some View {
+        #if os(iOS)
+        if bottomBarShell && verticalBarShell {
+            barHeader
+        } else if !(bottomBarShell && arrangement.showsPane) {
+            header
+        }
+        #else
         if !(bottomBarShell && arrangement.showsPane) { header }
+        #endif
     }
+
+    #if os(iOS)
+    private var barHeader: some View {
+        Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: 0)
+            .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
+            .toolbar {
+                MailListBarItems(session: session, scope: scope, showsLanes: showsPhoneLanes) { composeControl }
+            }
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
+            if !allowed { showsNewWhatsApp = false }
+        }
+        .sheet(isPresented: $showsNewWhatsApp) {
+            NewWhatsAppMessageSheet(session: session)
+        }
+        #endif
+    }
+    #endif
 
     private var showsPhoneLanes: Bool {
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        let _ = (featureAccess.whatsAppAvailable, mobileWhatsApp.isLinked, mobileWhatsApp.chats.count, inboxController.lane)
+        let _ = featureAccess.whatsAppAvailable
         return bottomBarShell && !wideShell && MessagesInboxLanePicker.shows(for: scope)
         #else
         return false
@@ -168,11 +194,12 @@ private struct MailListHeader: View {
     }
 
     @ViewBuilder private var composeControl: some View {
+        let inBar = bottomBarShell && verticalBarShell
         let icon = Image(systemName: "square.and.pencil")
             #if os(iOS)
-            .font(.system(size: 20))
+            .font(inBar ? nil : .system(size: 20))
             #endif
-            .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+            .frame(width: inBar ? nil : DS.Row.minHeight, height: inBar ? nil : DS.Mail.header)
             .contentShape(Rectangle())
 
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -253,6 +280,98 @@ private struct MailListHeader: View {
     }
 }
 
+#if os(iOS)
+private struct MailListBarItems<Compose: View>: ToolbarContent {
+    let session: MailSession
+    let scope: MailScope
+    let showsLanes: Bool
+    @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var chrome = ShellChrome.shared
+    private let compose: Compose
+
+    init(session: MailSession, scope: MailScope, showsLanes: Bool, @ViewBuilder compose: () -> Compose) {
+        self.session = session
+        self.scope = scope
+        self.showsLanes = showsLanes
+        self.compose = compose()
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+    }
+
+    var body: some ToolbarContent {
+        let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
+                                                chatOpen: navigation.openWhatsApp != nil)
+        if screen == .mailList, !chrome.mailComposing {
+            ToolbarItem(placement: .topBarLeading) {
+                if case .search = scope.place {
+                    HStack(spacing: DS.Space.s) {
+                        MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
+                        Button { session.show(.inbox) } label: {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                        }
+                        .accessibilityLabel("Close search")
+                        .accessibilityIdentifier("mail.search.close")
+                    }
+                } else {
+                    MailPlaceTitleMenu(session: session)
+                }
+            }
+            .horizontalBarOnly()
+            ToolbarItem(placement: .topBarLeading) {
+                MailHeaderSyncStatus(source: session.source, scope: scope, alignment: .leading)
+                    .frame(width: 22)
+            }
+            .sharedBackgroundVisibility(.hidden)
+            .horizontalBarOnly()
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            if showsLanes {
+                ToolbarItem(placement: .topBarLeading) { MessagesInboxLanePicker() }
+                    .sharedBackgroundVisibility(.hidden)
+                    .horizontalBarOnly()
+            }
+            #endif
+            ToolbarItem(placement: .topBarTrailing) { compose }
+                .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
+                .verticalBarPreferred()
+        }
+    }
+}
+#endif
+
+#if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MessagesAccountMenuItems: View {
+    let session: MailSession
+    let scope: MailScope
+    let accounts: [MailAccount]
+    let linked: Bool
+    var didSelect: () -> Void = {}
+    @ObservedObject private var controller = MessagesInboxController.shared
+
+    var body: some View {
+        item(.init(.all))
+        Divider()
+        item(.init(.email))
+        ForEach(accounts) { account in
+            item(.init(.email, account: account.id), title: account.shortName.isEmpty ? account.id : account.shortName)
+        }
+        if linked {
+            Divider()
+            item(.init(.whatsApp))
+        }
+    }
+
+    private func item(_ choice: MessagesAccountSelection, title: String? = nil) -> some View {
+        Button {
+            controller.selection = choice
+            session.switchTo(choice.destination(from: scope))
+            didSelect()
+        } label: {
+            Label(title ?? choice.scope.title(email: nil), systemImage: controller.selection == choice ? "checkmark" : choice.symbol)
+        }
+    }
+}
+#endif
+
 #if os(macOS)
 private struct MacMailSourceMenu: View {
     let session: MailSession
@@ -289,11 +408,7 @@ private struct MacMailSourceMenu: View {
     private var activeSymbol: String {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
-            switch controller.accountScope {
-            case .all: return "tray.2"
-            case .email: return controller.emailAccount == nil ? "envelope" : "person.crop.circle"
-            case .whatsApp: return "bubble.left.and.bubble.right"
-            }
+            return controller.selection.symbol
         }
         #endif
         return scope.account == nil ? "tray.2" : "person.crop.circle"
@@ -351,41 +466,7 @@ private struct MacMailSourceMenu: View {
     @ViewBuilder private var items: some View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if featureAccess.whatsAppAvailable {
-            Button {
-                controller.accountScope = .all
-                controller.emailAccount = nil
-                switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All accounts", systemImage: controller.accountScope == .all ? "checkmark" : "tray.2")
-            }
-            Divider()
-            Button {
-                controller.accountScope = .email
-                controller.emailAccount = nil
-                switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-            } label: {
-                Label("All Mail", systemImage: controller.accountScope == .email && controller.emailAccount == nil ? "checkmark" : "envelope")
-            }
-            ForEach(accounts) { account in
-                let selected = controller.accountScope == .email && controller.emailAccount?.lowercased() == account.id.lowercased()
-                Button {
-                    controller.accountScope = .email
-                    controller.emailAccount = account.id
-                    switchMailbox(compatibleWith: [.inbox, .starred, .snoozed, .sent, .drafts])
-                } label: {
-                    Label(displayName(for: account.id), systemImage: selected ? "checkmark" : "person.crop.circle")
-                }
-            }
-            Divider()
-            if messaging.accountID != nil {
-                Button {
-                    controller.accountScope = .whatsApp
-                    controller.emailAccount = nil
-                    switchMailbox(compatibleWith: [.inbox, .snoozed, .drafts])
-                } label: {
-                    Label("WhatsApp", systemImage: controller.accountScope == .whatsApp ? "checkmark" : "bubble.left.and.bubble.right")
-                }
-            }
+            MessagesAccountMenuItems(session: session, scope: scope, accounts: accounts, linked: messaging.accountID != nil)
             if let source = session.source.liveMailSource {
                 MessagesAddAccountMenu(source: source)
             }
@@ -413,12 +494,6 @@ private struct MacMailSourceMenu: View {
         }
     }
 
-    private func switchMailbox(compatibleWith allowed: [MailMailbox]) {
-        let current = scope.mailbox ?? .inbox
-        let mailbox = allowed.contains(current) ? current : .inbox
-        let filters = mailbox == .inbox ? scope.filters : []
-        session.switchTo(MailScope(place: .mailbox(mailbox), filters: filters, account: nil))
-    }
 }
 #endif
 
@@ -593,15 +668,18 @@ private struct MailEmptyState: View {
 struct MessagesFilterMenuItems: View {
     let session: MailSession
     let scope: MailScope
+    var showsLanes = true
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
 
     var body: some View {
         if featureAccess.whatsAppAvailable {
-            Picker("View", selection: $inboxController.lane) {
-                ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
-                    Text(lane.title).tag(lane)
+            if showsLanes {
+                Picker("View", selection: $inboxController.lane) {
+                    ForEach(MessagesInboxLane.allCases, id: \.self) { lane in
+                        Text(lane.title).tag(lane)
+                    }
                 }
             }
             Picker("Source", selection: $inboxController.accountScope) {

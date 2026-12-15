@@ -21,12 +21,12 @@ actor MailDraftDriver {
     }
     func record(_ id: MailDraftID) async throws -> MailDraftRecord? { try await store.draftRecord(scope: scope, id: id) }
     func create(_ draft: MailDraft, inReplyTo: String? = nil, forwardMessageID: String? = nil,
-                awaitingFirstEdit: Bool = false) async throws {
+                awaitingFirstEdit: Bool = false, requireNewReply: Bool = false) async throws {
         var value = MailDraftRecord(scope: scope, snapshot: .init(draft))
         value.snapshot.inReplyTo = inReplyTo
         value.snapshot.forwardMessageID = forwardMessageID
         if awaitingFirstEdit { value.awaitingFirstEdit = true }
-        guard try await store.putDraftRecord(value, expectedGeneration: nil) else { throw Failure.changed }
+        guard try await store.putDraftRecord(value, expectedGeneration: nil, requireNewReply: requireNewReply) else { throw Failure.changed }
         changed(value, value.needsDelivery)
     }
     func permitsOvernightDraft(conversation: MailConversationID, anchor: String) async throws -> Bool {
@@ -126,10 +126,14 @@ actor MailDraftDriver {
             if existing?.pending != nil { continue }
             let wire = try await api.draft(token: reference, id: remoteID)
             guard wire.id == remoteID, await allowed(account) else { continue }
-            try await importDraft(wire, account: account)
+            try await importScannedDraft(wire, account: account)
             if let scan { try await store.markDraftSeen(scope: scope, account: account, remoteID: remoteID, scan: scan) }
         }
         return page.nextPageToken
+    }
+    private static func hasLocalChanges(_ record: MailDraftRecord) -> Bool {
+        record.needsDelivery || record.conflict ||
+            (record.state == .failed && record.revision > record.acknowledgedRevision)
     }
     func finishScan(account: String, scan: String) async throws {
         guard await allowed(account) else { return }
@@ -145,13 +149,13 @@ actor MailDraftDriver {
                 do {
                     let wire = try await api.draft(token: reference, id: remote.id)
                     guard await allowed(account) else { return }
-                    try await importDraft(wire, account: account)
+                    try await importScannedDraft(wire, account: account)
                     try await store.markDraftSeen(scope: scope, account: account, remoteID: remote.id, scan: scan)
                 } catch GmailError.notFound {
                     guard await allowed(account) else { return }
                     _ = try await mutate(record.snapshot.id) { current in
                         guard current.pending == nil, current.remote == record.remote else { throw Failure.changed }
-                        if current.needsDelivery || current.conflict { current.conflict = true }
+                        if Self.hasLocalChanges(current) { current.conflict = true }
                         else { current.state = .deleted }
                     }
                 }
@@ -159,12 +163,16 @@ actor MailDraftDriver {
             cursor = last.snapshot.id.raw
         } while true
     }
+    private func importScannedDraft(_ wire: GmailDraftValue, account: String) async throws {
+        do { try await importDraft(wire, account: account) }
+        catch Failure.notEditable, Failure.notFound { return }
+    }
     func importDraft(_ wire: GmailDraftValue, account: String, replacingConflict: Int? = nil) async throws {
         guard let messageID = wire.message.id, let payload = wire.message.payload else { throw Failure.notFound }
         let existing = try await store.draftRecord(scope: scope, account: account, remoteID: wire.id)
         if let replacingConflict, existing?.generation != replacingConflict { throw Failure.changed }
         guard existing?.pending == nil || (replacingConflict != nil && existing?.state == .failed && existing?.conflict == true) else { return }
-        if let existing, replacingConflict == nil && (existing.needsDelivery || existing.conflict) {
+        if let existing, replacingConflict == nil, Self.hasLocalChanges(existing) {
             if existing.remote?.message.id != messageID {
                 _ = try await mutate(existing.snapshot.id) { value in
                     guard value.pending == nil else { throw Failure.changed }
@@ -177,15 +185,20 @@ actor MailDraftDriver {
            existing?.remote?.message.id == messageID { return }
         let headers = MessageHeaders(payload: payload), extracted = MIMEStructure.extract(payload)
         guard extracted.structure.cut == nil, extracted.missingBodyPartIDs.isEmpty, !extracted.bodyTooLarge, !extracted.malformedBody else { throw Failure.notEditable }
-        let prepared = try MailHTMLPreparer.prepare(plain: extracted.plain, html: extracted.html, preserveBlankLines: true)
-        var body = prepared.text
+        func preparedText(plain: String?, html: String?) throws -> MailText {
+            try Task.checkCancellation()
+            do { return try MailHTMLPreparer.prepare(plain: plain, html: html, preserveBlankLines: true).text }
+            catch is CancellationError { throw CancellationError() }
+            catch { throw Failure.notEditable }
+        }
+        var body = try preparedText(plain: extracted.plain, html: extracted.html)
         if let plain = extracted.plain, extracted.html != nil,
            body.blocks.allSatisfy({ block in
                block.kind == .paragraph && block.runs.allSatisfy { $0.style.isEmpty && $0.link == nil }
            }) {
             let rendered = body.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: " ")
             if rendered.split(whereSeparator: \.isWhitespace) == plain.split(whereSeparator: \.isWhitespace) {
-                body = try MailHTMLPreparer.prepare(plain: plain, html: nil, preserveBlankLines: true).text
+                body = try preparedText(plain: plain, html: nil)
             }
         }
         let editable = extracted.html.flatMap { try? MailHTMLPreparer.editableDraftHTML($0) }
@@ -210,7 +223,7 @@ actor MailDraftDriver {
             }
         }
         if canEditDirectly, let editable, editable.signature != nil || editable.quote != nil {
-            body = try MailHTMLPreparer.prepare(plain: nil, html: editable.body, preserveBlankLines: true).text
+            body = try preparedText(plain: nil, html: editable.body)
         }
         let id = existing?.snapshot.id ?? MailDraftID(raw: UUID().uuidString.lowercased())
         let from = headers.sender
@@ -279,7 +292,7 @@ actor MailDraftDriver {
         guard let latest = fetched else {
             _ = try await mutate(id) { value in
                 guard value.generation == before.generation else { throw Failure.changed }
-                value.pending = nil; value.pendingRevision = nil; value.pendingFiles = nil; value.conflict = false
+                value.clearPending(); value.conflict = false
                 value.sendAt = nil; value.wantsDelete = false
                 if keepMine {
                     value.remote = nil; value.acknowledgedRevision = 0; value.revision += 1; value.state = .editing
@@ -296,7 +309,7 @@ actor MailDraftDriver {
         _ = try await mutate(id) { value in
             guard value.generation == before.generation else { throw Failure.changed }
             value.remote = .init(id: remote.id, message: .init(id: version, threadId: latest.message.threadId))
-            value.pending = nil; value.pendingRevision = nil; value.pendingFiles = nil; value.conflict = false
+            value.clearPending(); value.conflict = false
             value.state = .editing; value.sendAt = nil; value.wantsDelete = false
             value.revision += 1
         }
@@ -306,7 +319,7 @@ actor MailDraftDriver {
         _ = try await mutate(draft.id) { value in
             guard value.legacyReview != true, value.state == .editing || value.state == .failed || (value.pending?.action != .send && value.state == .uncertain) else { throw Failure.notEditable }
             if value.state == .failed {
-                value.pending = nil; value.pendingRevision = nil; value.pendingFiles = nil; value.state = .editing; value.sendAt = nil
+                value.clearPending(); value.state = .editing; value.sendAt = nil
             }
             guard value.snapshot.account == draft.account else { throw Failure.changed }
             var incoming = MailDraftRecord.Snapshot(draft)
@@ -484,7 +497,7 @@ actor MailDraftDriver {
                 guard current.state == .failed, !current.conflict else { throw Failure.changed }
                 current.state = current.pending?.action == .send ? .held : .editing
                 current.sendAt = current.state == .held ? Date() : nil
-                current.pending = nil; current.pendingRevision = nil; current.pendingFiles = nil; current.deliveryFailed = nil
+                current.clearPending()
             }
         }
         try await flush(id)
@@ -526,7 +539,11 @@ actor MailDraftDriver {
                 let reference = try await token(value.snapshot.account)
                 guard await allowed(value.snapshot.account) else { return }
                 try await uploadParts(value, token: reference)
-                let data = try await api.mutateDraft(token: reference, request: pending)
+                try Task.checkCancellation()
+                guard await allowed(value.snapshot.account) else { return }
+                let data: Data
+                do { data = try await api.mutateDraft(token: reference, request: pending) }
+                catch let refusal as GmailDraftRejection where refusal.badRequest { throw GmailDraftValidationFailure.badRequest }
                 struct Sent: Decodable { var id: String; var threadId: String? }
                 let sent = pending.action == .send ? try JSONDecoder().decode(Sent.self, from: data) : nil
                 let remote: GmailDraftReference? = [.create, .update].contains(pending.action)
@@ -534,7 +551,7 @@ actor MailDraftDriver {
                 _ = try await mutate(id) { current in
                     guard current.pending?.operationID == pending.operationID else { throw Failure.changed }
                     if let remote { current.remote = remote; current.acknowledgedRevision = current.pendingRevision ?? 0 }
-                    current.pending = nil; current.pendingRevision = nil; current.pendingFiles = nil; current.deliveryFailed = nil
+                    current.clearPending()
                     if pending.action == .send {
                         current.state = .sent
                         if let message = sent?.id { current.sentMessage = MailMessageID(account: current.snapshot.account, message: message) }
@@ -546,6 +563,14 @@ actor MailDraftDriver {
             } catch {
                 _ = try await mutate(id) { current in
                     guard current.pending?.operationID == pending.operationID else { throw Failure.changed }
+                    if error is GmailDraftValidationFailure,
+                       pending.action == .create || pending.action == .update {
+                        let superseded = current.pendingRevision != current.revision || current.wantsDelete
+                        current.clearPending()
+                        if current.wantsDelete && current.remote == nil { current.state = .deleted }
+                        else if !superseded { current.state = .failed; current.deliveryFailed = true }
+                        return
+                    }
                     current.deliveryFailed = true
                     if let refusal = error as? GmailDraftRejection, refusal.terminal {
                         current.state = .failed; current.conflict = refusal.status == 409

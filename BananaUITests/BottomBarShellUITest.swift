@@ -120,8 +120,21 @@ final class BottomBarShellUITest: XCTestCase {
 
         let sender = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mail.sender.'")).firstMatch
         XCTAssertTrue(sender.waitForExistence(timeout: 5), "the sender is a button: \(app.debugDescription)")
-        sender.tap()
+        app.openMessageDetails(from: sender)
         XCTAssertTrue(close.waitForExistence(timeout: 5), "a tap on the sender opens Details too")
+    }
+
+    func testSenderKeepsCopyAddressOnLongPress() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let row = app.collectionViews.cells.firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 15))
+        row.tap()
+        let sender = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'mail.sender.'")).firstMatch
+        XCTAssertTrue(sender.wait(for: \.isHittable, toEqual: true, timeout: 5))
+        sender.press(forDuration: 0.8)
+        XCTAssertTrue(app.buttons["Copy address"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Message details"].firstMatch.isHittable)
+        XCTAssertFalse(app.buttons["mail.details.close"].exists)
     }
 
     func testAToastStandsAboveTheBarAndThePlayer() throws {
@@ -161,7 +174,9 @@ final class BottomBarShellUITest: XCTestCase {
         app.buttons["shell.switcher"].tap()
         let settings = app.buttons["shell.page.settings"]
         XCTAssertTrue(settings.waitForExistence(timeout: 3))
-        XCTAssertTrue(settings.isHittable)
+        XCTAssertTrue(settings.wait(for: \.isHittable, toEqual: true, timeout: 3), "\(settings.frame) \(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(settings.frame.height, 44)
+        XCTAssertFalse(app.buttons["toast.undo"].exists)
         shot("skip-with-switcher")
         app.buttons["shell.switcher"].tap()
         XCTAssertTrue(settings.waitForNonExistence(timeout: 3))
@@ -192,11 +207,12 @@ final class BottomBarShellUITest: XCTestCase {
         shot("podcast-scrolled-bottom-edge")
     }
 
-    func testTheSwitcherBadgeAddsUpThePagesCounts() throws {
+    func testEachShortcutHasItsOwnCountAndMoreExcludesThem() throws {
         let app = try launch(["--tab", "plan", "--plan", "--outstanding-reminders", "--mail-fresh"])
         let switcher = app.buttons["shell.switcher"]
-        XCTAssertTrue(waitUntil(timeout: 10) { switcher.label.contains("need") }, "Pages, N need attention: \(switcher.label)")
-        XCTAssertTrue(switcher.label.hasPrefix("Pages, "))
+        XCTAssertTrue(waitUntil(timeout: 10) { (app.buttons["shell.page.mail"].value as? String)?.contains("need") == true })
+        XCTAssertTrue(switcher.label.hasPrefix("More"))
+        XCTAssertTrue((app.buttons["shell.page.plan"].value as? String)?.contains("need") == true)
         shot("switcher-badge")
         switcher.tap()
         let plan = app.buttons["shell.page.plan"]
@@ -340,8 +356,9 @@ final class BottomBarShellUITest: XCTestCase {
         let notes = app.buttons["shell.page.notes"]
         XCTAssertTrue(notes.waitForExistence(timeout: 3))
         let plan = app.buttons["shell.page.plan"], settings = app.buttons["shell.page.settings"]
-        XCTAssertLessThan(plan.frame.maxY, switcher.frame.minY + 1)
-        XCTAssertLessThan(settings.frame.minY, plan.frame.minY, "Settings is the top of the column")
+        XCTAssertEqual(plan.frame.midY, switcher.frame.midY, accuracy: 2)
+        XCTAssertLessThan(notes.frame.maxY, switcher.frame.minY + 1)
+        XCTAssertLessThan(settings.frame.minY, notes.frame.minY, "Settings is the top of the column")
         XCTAssertTrue(plan.isSelected, "the page showing is marked")
 
         switcher.tap()
@@ -377,7 +394,7 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(app.buttons["shell.add"].waitForExistence(timeout: 3))
         XCTAssertFalse(app.buttons["mobile.week.add.event"].exists)
         XCTAssertFalse(app.buttons["shell.switcher"].exists)
-        XCTAssertFalse(app.buttons["shell.ai"].exists)
+        XCTAssertTrue(app.buttons["shell.ai"].isHittable)
 
         field.typeText("lunch")
         let ask = app.buttons["shell.ask"]
@@ -527,18 +544,19 @@ final class BottomBarShellUITest: XCTestCase {
         let app = try launch(["--tab", "plan", "-planMode", "day", "--mail-fresh", "--hidden-plan-recompute-regression"])
         func count(_ id: String) -> Int { Int(any(app, id).value as? String ?? "") ?? -1 }
         XCTAssertTrue(waitUntil(timeout: 10) { count("day.performance.renderCount") > 0 }, app.debugDescription)
-        app.buttons["shell.switcher"].tap()
         let mail = app.buttons["shell.page.mail"]
         XCTAssertTrue(mail.waitForExistence(timeout: 5), app.debugDescription)
         mail.tap()
         XCTAssertTrue(app.collectionViews.cells.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         let prepared = count("calendar.performance.preparations")
-        _ = waitUntil(timeout: 9) { false }
+        XCTAssertTrue(mail.isSelected)
+        XCTAssertTrue(waitUntil(timeout: 12) { count("calendar.performance.offscreenChanges") == 20 })
+        XCTAssertTrue(mail.isSelected)
         XCTAssertEqual(count("calendar.performance.preparations"), prepared, "Plan prepared its days behind Mail")
-        app.buttons["shell.switcher"].tap()
         let plan = app.buttons["shell.page.plan"]
         XCTAssertTrue(plan.waitForExistence(timeout: 3))
         plan.tap()
+        XCTAssertTrue(waitUntil { plan.isSelected })
         XCTAssertTrue(waitUntil(timeout: 5) { count("calendar.performance.preparations") > prepared },
                       "back in front, Plan drew what changed while it was behind")
     }
@@ -580,5 +598,108 @@ final class BottomBarShellUITest: XCTestCase {
         app.buttons["shell.archive"].tap()
         XCTAssertTrue(waitUntil(timeout: 5) { !title.exists || title.label != subject },
                       "Archive didn't take \(subject) away")
+    }
+
+    private func attachScreen(_ name: String, app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func assertVisibleConversation(
+        _ app: XCUIApplication,
+        subject expectedSubject: String,
+        step: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        let title = app.descendants(matching: .any).matching(identifier: MailID.conversationTitle).firstMatch
+        let window = app.windows.firstMatch
+        let reached = waitUntil(timeout: timeout) {
+            guard title.exists, window.exists else { return false }
+            let tf = title.frame
+            let wf = window.frame
+            let onScreen = tf.width > 0 && tf.minX >= wf.minX - 1 && tf.maxX <= wf.maxX + 1
+            return onScreen && title.label == expectedSubject && title.isHittable
+        }
+        let tf = title.exists ? title.frame : .zero
+        let wf = window.exists ? window.frame : .zero
+        let label = title.exists ? title.label : "<missing>"
+        let hittable = title.exists ? title.isHittable : false
+        NSLog("RAPID-ARCHIVE-CHECK [%@] expected='%@' actual='%@' titleFrame=%@ windowFrame=%@ hittable=%d",
+              step, expectedSubject, label, NSCoder.string(for: tf), NSCoder.string(for: wf), hittable ? 1 : 0)
+        attachScreen(step, app: app)
+        XCTAssertTrue(reached,
+                      "step \(step): expected onscreen '\(expectedSubject)', got '\(label)' titleFrame=\(tf) windowFrame=\(wf) hittable=\(hittable)",
+                      file: file, line: line)
+    }
+
+    func testRapidArchiveAdvancesVisibleEmailOnEveryTap() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let rowInvite = any(app, MailID.row("invite"))
+        XCTAssertTrue(rowInvite.waitForExistence(timeout: 15), app.debugDescription)
+        rowInvite.tap()
+        assertVisibleConversation(app, subject: "Invitation: Design review", step: "caseA-01-open-invite")
+
+        let archive = app.buttons["shell.archive"]
+        XCTAssertTrue(archive.waitForExistence(timeout: 5), app.debugDescription)
+        archive.tap()
+        assertVisibleConversation(app, subject: "Northwind kickoff", step: "caseA-02-after-single-archive")
+
+        let center = archive.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        center.doubleTap()
+        assertVisibleConversation(app, subject: "Contract draft", step: "caseA-03-after-doubletap-1")
+
+        center.doubleTap()
+        assertVisibleConversation(app, subject: "Dispatch no. 212: the week in review", step: "caseA-04-after-doubletap-2")
+
+        any(app, MailID.back).tap()
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(any(app, MailID.row("q3")).waitForExistence(timeout: 5))
+        XCTAssertFalse(any(app, MailID.row("invite")).exists)
+        XCTAssertFalse(any(app, MailID.row("plain-chain")).exists)
+        XCTAssertFalse(any(app, MailID.row("receipt")).exists)
+        XCTAssertFalse(any(app, MailID.row("me-newest")).exists)
+        XCTAssertFalse(any(app, MailID.row("vip-1")).exists)
+        XCTAssertTrue(any(app, MailID.row("newsletter")).exists)
+
+        any(app, MailID.row("q3")).tap()
+        assertVisibleConversation(app, subject: "Q3 numbers before Thursday", step: "caseB-01-open-q3")
+
+        center.doubleTap()
+        assertVisibleConversation(app, subject: "Standup notes: Monday", step: "caseB-02-after-doubletap-1")
+
+        center.doubleTap()
+        assertVisibleConversation(app, subject: "[abrega/app] Update the release notes (#1047)", step: "caseB-03-after-doubletap-2")
+
+        any(app, MailID.back).tap()
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(any(app, MailID.row("q3")).exists)
+        XCTAssertFalse(any(app, MailID.row("newsletter")).exists)
+        XCTAssertFalse(any(app, MailID.row("standup")).exists)
+        XCTAssertFalse(any(app, MailID.row("no-name")).exists)
+        XCTAssertTrue(any(app, MailID.row("github-8")).waitForExistence(timeout: 5))
+
+        any(app, MailID.row("github-8")).tap()
+        assertVisibleConversation(app, subject: "[abrega/app] Update the release notes (#1047)", step: "caseC-01-open-github8")
+
+        let pager = any(app, MailID.pager)
+        XCTAssertTrue(pager.waitForExistence(timeout: 5))
+        let from = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.55))
+        let to = pager.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.55))
+        from.press(forDuration: 0.02, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
+        assertVisibleConversation(app, subject: "[abrega/app] Add tests for the cursor (#1046)", step: "caseC-02-after-swipe")
+
+        center.doubleTap()
+        assertVisibleConversation(app, subject: "Pilot numbers", step: "caseC-03-after-doubletap")
+
+        any(app, MailID.back).tap()
+        XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(any(app, MailID.row("github-8")).waitForExistence(timeout: 5))
+        XCTAssertFalse(any(app, MailID.row("github-7")).exists)
+        XCTAssertFalse(any(app, MailID.row("github-6")).exists)
+        XCTAssertTrue(any(app, MailID.row("vip-2")).exists)
     }
 }

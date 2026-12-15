@@ -68,12 +68,13 @@ export function bookingApi(app, deps, { signedIn, readJson, vault }) {
 
   app.get("/v1/booking/upcoming", signedIn, async (c) => {
     const rows = await db.all(
-      `SELECT manage_id, type_title, start_at, end_at, status, invite, guest_name, guest_email, place_kind, place_detail, guest_phone FROM bookings
+      `SELECT manage_id, type_title, start_at, end_at, status, invite, guest_name, guest_email, place_kind, place_detail, guest_phone, created_at FROM bookings
        WHERE account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ? ORDER BY start_at LIMIT 100`, c.get("account"), now());
     return c.json({ bookings: rows.map((r) => ({
       id: r.manage_id, title: r.type_title, start: new Date(Number(r.start_at)).toISOString(), end: new Date(Number(r.end_at)).toISOString(),
       status: r.status, invited: r.invite === "sent", guest: { name: r.guest_name, email: r.guest_email, phone: r.guest_phone ?? null },
       place: r.place_kind ? { kind: r.place_kind, detail: r.place_detail ?? null } : null,
+      createdAt: r.created_at ? new Date(Number(r.created_at)).toISOString() : null,
     })) });
   });
 }

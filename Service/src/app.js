@@ -18,6 +18,7 @@ import { GoogleRefused } from "./google.js";
 import { SESSION_PROOF } from "./sessions.js";
 import { readText, TOO_LARGE } from "./body.js";
 import { admission, quotaError, shareStatement, takeShare } from "./anonymous-shares.js";
+import { accountKey } from "./derived-keys.js";
 import { constantTimeEqual, createVault, newId, newSecret, newSessionToken, sha256Hex, uuid } from "./crypto.js";
 import { audit, forget, forgetUnwatched, reconcile, WATCH_TTL_SECONDS } from "./calendar.js";
 import { clearAlert, syncCalendar } from "./events.js";
@@ -316,6 +317,11 @@ export function createApp(deps) {
   }
 
   app.get("/v1/account", signedIn, async (c) => c.json(await summary(c.get("account"))));
+
+  app.get("/v1/account/link-key", signedIn, async (c) => {
+    c.header("Cache-Control", "no-store");
+    return c.json({ key: await accountKey(deps.config.tokenKey, "desktop peer sync", c.get("account")) });
+  });
 
   app.delete("/v1/session", signedIn, async (c) => {
     const text = await readText(c, 1024);

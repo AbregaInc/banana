@@ -100,7 +100,6 @@ struct RootView: View {
                                     try? await Task.sleep(for: .seconds(1.5))
                                     ShellSearch.shared.text = words
                                     ShellSearch.shared.focusRequests.send(true)
-                                    ShellSearch.shared.textChanged()
                                 }
                             }
                             #if BANANA_MODULE_PODCASTS
@@ -305,27 +304,32 @@ struct RootView: View {
         }
         .task {
             guard ProcessInfo.processInfo.arguments.contains("--hidden-plan-recompute-regression") else { return }
-            try? await Task.sleep(for: .seconds(6))
-            for round in 0..<20 where !Task.isCancelled {
-                OccurrenceStore.shared.republishWithOffscreenChange(round: round)
-                try? await Task.sleep(for: .milliseconds(150))
+            for await state in ShellNavigation.shared.$state.values where state.tab == .mail {
+                try? await Task.sleep(for: .seconds(6))
+                for round in 0..<20 where !Task.isCancelled {
+                    OccurrenceStore.shared.republishWithOffscreenChange(round: round)
+                    RenderStats.note("Calendar.offscreenChange")
+                    try? await Task.sleep(for: .milliseconds(150))
+                }
+                break
             }
         }
         #endif
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .task(id: "\(scenePhase == .active)-\(modules.whatsAppEligible)") {
             guard scenePhase == .active, modules.whatsAppEligible else { return }
+            await MobileWhatsApp.shared.recoverDirectSessionIfPresent()
             if MobileWhatsApp.shared.hasSavedSession {
                 try? await MobileWhatsApp.shared.resume()
-                #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                while !Task.isCancelled {
-                    let more = await MobileWhatsApp.shared.backfill()
-                    do { try await Task.sleep(for: .seconds(more ? 1 : 60)) } catch { return }
-                }
-                #endif
             } else {
                 MobileWhatsApp.shared.startHubSync()
             }
+            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            while !Task.isCancelled {
+                let more = await MobileWhatsApp.shared.backfill()
+                do { try await Task.sleep(for: .seconds(MobileWhatsApp.shared.backfillPause(more: more))) } catch { return }
+            }
+            #endif
         }
         #endif
         .onChange(of: onboarding.completed) { _, done in
@@ -624,6 +628,7 @@ struct RootView: View {
                     .transition(.move(edge: .leading))
             }
             browseTabs
+                .modifier(VerticalBarShellReader())
         }
         .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell))
         .onGeometryChange(for: ShellLayout.self) { ShellLayout.of(width: Double($0.size.width)) } action: { layout in
@@ -636,7 +641,7 @@ struct RootView: View {
 
     #if !BANANA_PUBLIC
     @ViewBuilder private var mobileMailSection: some View {
-        MailSection()
+        NavigationStack { MailSection() }
     }
     #endif
 
@@ -795,6 +800,7 @@ struct RootView: View {
         }
         #endif
         .tint(DS.Palette.accent)
+        .modifier(ShellPageInteraction())
         .safeAreaBar(edge: .bottom, spacing: 0) {
             if bottomBarShell {
                 ShellBarHost(section: shell.state.tab.tabBarHome, pages: shellPages,
@@ -911,6 +917,7 @@ private struct DayPerformanceRenderProbe: View {
     private let probes = [
         ("day.performance.renderCount", "WeekView"),
         ("calendar.performance.preparations", "Calendar.prepareDays"),
+        ("calendar.performance.offscreenChanges", "Calendar.offscreenChange"),
         ("calendar.performance.appearances", "Calendar.appear"),
         ("notes.performance.renderCount", "NotesView"),
         ("notes.performance.loads", "Notes.loadPage"),
@@ -1077,17 +1084,17 @@ private struct PageChromeHost: ViewModifier {
             .inspector(isPresented: inspectorPresentation) {
                 HStack(spacing: 0) {
                     Divider().accessibilityHidden(true)
-                    workspacePanel
+                    if inspector { workspacePanel }
                 }
                 .inspectorColumnWidth(min: 320, ideal: 340, max: 420)
             }
             .sheet(isPresented: planPanelSheet) {
-                workspacePanel
+                if !chrome.showAssistant { workspacePanel }
             }
             #if BANANA_AI
             .sheet(isPresented: Binding(get: { !inspector && chrome.showAssistant }, set: { if !inspector { chrome.showAssistant = $0 } }),
                    onDismiss: assistantDidClose) {
-                AssistantView(showsDoneButton: true)
+                AssistantView(searchOrigin: chrome.assistantSearch, showsDoneButton: true)
             }
             #endif
             .sheet(item: Binding(get: { (sidebar && !Self.reviewIsASheet) || !AppSection.review.isShown(with: modules.effectiveChoice) ? nil : chrome.review }, set: { chrome.review = $0 })) { from in
@@ -1177,7 +1184,7 @@ private struct PageChromeHost: ViewModifier {
             AvailabilitySheet(close: { setWorkspacePanel(nil) })
         case .chat:
             #if BANANA_AI
-            AssistantView(panelClose: { setWorkspacePanel(nil) })
+            AssistantView(searchOrigin: chrome.assistantSearch, panelClose: { setWorkspacePanel(nil) })
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("assistant.panel")
             #else

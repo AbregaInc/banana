@@ -1,6 +1,7 @@
 #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import Combine
 import UniformTypeIdentifiers
 import QuickLook
 import Contacts
@@ -193,6 +194,8 @@ struct WhatsAppConversationView: View {
     @ObservedObject var account: MacWhatsAppAccount
     let accountID: String
     let chat: WhatsAppChat
+    var marksRead = true
+    var onReading: (() -> Void)? = nil
     var onMarkRead: (() -> Void)? = nil
     @State private var messages: [WhatsAppText] = []
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
@@ -219,7 +222,7 @@ struct WhatsAppConversationView: View {
     @State private var prependAnchor: String?
     @State private var lastScrollMetrics = ScrollMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
     private var readBoundary: String? {
-        guard windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
+        guard marksRead, windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
               account.connection == .online, account.selected?.id == chat.id,
               account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
                 account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
@@ -291,10 +294,15 @@ struct WhatsAppConversationView: View {
     private var draftController: MacWhatsAppDraftController { draftHolder.controller }
     @AppStorage private var unconfirmed: Bool
 
-    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, onMarkRead: (() -> Void)? = nil) {
+    let replyRequests: AnyPublisher<Void, Never>
+
+    init(account: MacWhatsAppAccount, accountID: String, chat: WhatsAppChat, replyRequests: AnyPublisher<Void, Never> = Empty().eraseToAnyPublisher(), marksRead: Bool = true, onReading: (() -> Void)? = nil, onMarkRead: (() -> Void)? = nil) {
         self.account = account
         self.accountID = accountID
         self.chat = chat
+        self.replyRequests = replyRequests
+        self.marksRead = marksRead
+        self.onReading = onReading
         self.onMarkRead = onMarkRead
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
         _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
@@ -389,7 +397,7 @@ struct WhatsAppConversationView: View {
                                             canReact: false,
                                             online: account.connection == .online,
                                             statusFooter: AnyView(
-                                                MacWhatsAppPendingFooter(
+                                                WhatsAppPendingFooter(
                                                     pending: pending,
                                                     onRetry: { account.retryPending(id: pending.id) },
                                                     onCheck: {
@@ -526,6 +534,7 @@ struct WhatsAppConversationView: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10).frame(minWidth: 260)
         .quickLookPreview($albumSelection, in: albumURLs)
+        .onReceive(replyRequests) { draftController.requestFocus() }
         .onAppear {
             draftController.setPresenceHandler { [weak account] hasText in
                 account?.recordDraft(chat, account: accountID, hasText: hasText)
@@ -572,6 +581,7 @@ struct WhatsAppConversationView: View {
         .task(id: readBoundary) {
             guard let boundary = readBoundary else { return }
             while !Task.isCancelled {
+                onReading?()
                 if await account.markRead(chat: chat.id, through: boundary, account: accountID) {
                     onMarkRead?()
                     return

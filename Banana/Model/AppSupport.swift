@@ -197,8 +197,17 @@ enum AppVariant: Equatable {
     static let betaRemindersList = "Banana Beta"
     #endif
 
+    var fencedRemindersList: String? {
+        #if BANANA_DEVELOPMENT || PI_DEVELOPMENT
+        self == .beta ? Self.betaRemindersList : nil
+        #else
+        nil
+        #endif
+    }
+
     func mayChangeReminder(inListTitled list: String?) -> Bool {
-        self == .production || list == Self.betaRemindersList
+        guard let fenced = fencedRemindersList else { return true }
+        return list == fenced
     }
 
     var mayWriteHealth: Bool { self == .production }

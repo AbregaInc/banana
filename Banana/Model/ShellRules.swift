@@ -70,6 +70,12 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         return pages
     }
 
+    static func shortcuts(_ pages: [ShellPage]) -> [ShellPage] {
+        guard pages.contains(.plan) else { return [] }
+        let secondary = pages.contains(.mail) ? Self.mail : pages.first { $0 != .plan && !$0.opensOver }
+        return [secondary, .plan].compactMap { $0 }
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 
@@ -114,6 +120,10 @@ enum PlanAttentionLine {
 
 enum ShellRailVisibility {
     static let key = "shellRailShown"
+
+    static func macShown(preference: Bool?, pages: [ShellPage], hasCalendars: Bool) -> Bool {
+        preference ?? (pages.count > 1 || hasCalendars)
+    }
 }
 
 enum ShellFieldMode: Equatable, Sendable {
@@ -230,7 +240,13 @@ enum ShellSearchRules {
                 "what is", "what are", "how many", "where is", "where are"].contains(prefix)
     }
 
-    static let settle: Duration = .milliseconds(120)
+    static func record(_ text: String, in recent: [String]) -> [String] {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, words.count <= 128 else { return recent }
+        return [words] + recent.filter { $0.caseInsensitiveCompare(words) != .orderedSame }.prefix(2)
+    }
+
+    static let settle: Duration = .milliseconds(24)
 
     static func titleMatches(_ title: String, query: String) -> Bool {
         let wanted = words(query)
@@ -405,5 +421,54 @@ enum ShellBadge {
 enum ShellToastInset {
     static func bottom(footerHeight: Double, noticeHeight: Double = 0) -> Double {
         max(0, footerHeight) + (noticeHeight > 0 ? noticeHeight + 8 : 0)
+    }
+}
+
+enum ShellComposerRoom {
+    static let topRow: Double = 52
+
+    static func height(window: Double, topInset: Double, keyboard: Double, bottomInset: Double, gap: Double) -> Double {
+        let covered = keyboard > 0 ? keyboard : max(0, bottomInset)
+        return max(0, window - max(0, topInset) - topRow - covered - max(0, gap))
+    }
+}
+
+enum MailKeyFocus {
+    static func takes(inFront: Bool, typing: Bool, hardwareKeyboard: Bool) -> Bool {
+        inFront && !typing && hardwareKeyboard
+    }
+}
+
+enum SideBarControls {
+    enum Control: Equatable, Sendable { case back, compose, archive, reply, options, review }
+    enum Screen: Equatable, Sendable { case plan(reviewAvailable: Bool), mailList, mailReader, chat }
+
+    static func mailScreen(readerOpen: Bool, chatOpen: Bool) -> Screen {
+        chatOpen ? .chat : readerOpen ? .mailReader : .mailList
+    }
+
+    static func controls(on screen: Screen, verticalBar: Bool) -> [Control] {
+        guard verticalBar else { return [] }
+        switch screen {
+        case .plan(let reviewAvailable): return reviewAvailable ? [.options, .review] : [.options]
+        case .mailList: return [.compose, .options]
+        case .mailReader: return [.back, .archive, .reply, .options]
+        case .chat: return [.back, .options]
+        }
+    }
+}
+
+enum MacUpdateMoment {
+    static let quiet: TimeInterval = 120
+    static let recheck: TimeInterval = 30
+
+    static func installsNow(sinceInput: TimeInterval, playing: Bool) -> Bool {
+        !playing && sinceInput >= quiet
+    }
+}
+
+enum ShellBarPresence {
+    static func shows(keyboardUp: Bool, fieldInUse: Bool, mailComposing: Bool, chatOpen: Bool) -> Bool {
+        !chatOpen && (!keyboardUp || fieldInUse || mailComposing)
     }
 }

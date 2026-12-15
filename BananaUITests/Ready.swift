@@ -9,7 +9,27 @@ extension XCTestCase {
     }
 }
 
+enum TouchTarget {
+    static let minimum: CGFloat = 44
+    static let measurementError: CGFloat = 0.001
+
+    static func reaches(_ length: CGFloat) -> Bool { length >= minimum - measurementError }
+}
+
 extension XCUIApplication {
+    func softwareKeyboardSettled(timeout: TimeInterval = 5) -> Bool {
+        let keyboard = keyboards.firstMatch
+        let screen = windows.firstMatch
+        var last = CGRect.null
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard keyboard.exists, keyboard.isHittable else { last = .null; return false }
+            let frame = keyboard.frame
+            defer { last = frame }
+            return frame == last && frame.height > 100 && frame.maxY <= screen.frame.maxY + 1
+        }, object: nil)
+        return XCTWaiter().wait(for: [done], timeout: timeout) == .completed
+    }
+
     func pointAtCenter(of element: XCUIElement) -> XCUICoordinate {
         let target = element.frame, origin = frame.origin
         return coordinate(withNormalizedOffset: .zero)

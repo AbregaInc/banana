@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
         #else
         MainActor.assumeIsolated {
+            AppNotificationDelegate.register()
             #if BANANA_FEATURE_TRIP_LEARNING
             TripLearningService.shared.startIfEnabled()
             #endif
@@ -87,6 +88,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             let done = UncheckedSendableBox(completionHandler)
             MainActor.assumeIsolated { MailPushWake.handle { done.value($0) } }
+            return
+        }
+        if BananaService.isBookingPush(userInfo) {
+            let done = UncheckedSendableBox(completionHandler)
+            Task { @MainActor in
+                await BookingCenter.shared.refreshUpcoming(force: true)
+                await SmartScheduleStore.shared.calendarChangedElsewhere()
+                done.value(.newData)
+            }
             return
         }
         if BananaService.isCalendarPush(userInfo) {

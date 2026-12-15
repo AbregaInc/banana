@@ -1,4 +1,5 @@
 import CryptoKit
+import Security
 import Foundation
 import XCTest
 
@@ -38,6 +39,106 @@ final class DesktopLinkAndSyncTests: XCTestCase {
     private func makeCatalog() throws -> DataCatalog {
         let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "DataCatalog", withExtension: "json"))
         return try DataCatalog.decode(Data(contentsOf: url))
+    }
+
+    func testSyncKeyReadFailureCannotGenerateReplacement() {
+        let bytes = Data(repeating: 42, count: 32)
+        var read = SyncKeyStore.Read.unavailable
+        var creations = 0
+        let store = SyncKeyStore(read: { read }, insert: { _, _ in
+            creations += 1
+            return errSecSuccess
+        })
+        XCTAssertNil(store.primaryKey())
+        read = .found([Data()])
+        XCTAssertNil(store.primaryKey())
+        read = .found([bytes])
+        XCTAssertEqual(store.exportPrimaryKeyBase64(), bytes.base64EncodedString())
+        XCTAssertEqual(creations, 0)
+    }
+
+    func testAccountKeyIsUsedEvenWhenTheKeychainCannotBeReadOrWritten() throws {
+        let local = Data(repeating: 7, count: 32)
+        let account = Data(repeating: 9, count: 32)
+        let unreadable = SyncKeyStore(read: { .unavailable }, insert: { _, _ in errSecMissingEntitlement })
+        XCTAssertNil(unreadable.primaryKey())
+        XCTAssertNil(unreadable.adoptPreferredKeyBase64("not a key"))
+        XCTAssertEqual(unreadable.adoptPreferredKeyBase64(account.base64EncodedString()), true)
+        XCTAssertEqual(unreadable.exportPrimaryKeyBase64(), account.base64EncodedString())
+        XCTAssertEqual(unreadable.adoptPreferredKeyBase64(account.base64EncodedString()), false)
+
+        let holdingAnother = SyncKeyStore(read: { .found([local]) }, insert: { _, _ in errSecSuccess })
+        XCTAssertEqual(holdingAnother.exportPrimaryKeyBase64(), local.base64EncodedString())
+        XCTAssertEqual(holdingAnother.adoptPreferredKeyBase64(account.base64EncodedString()), true)
+        XCTAssertEqual(holdingAnother.exportPrimaryKeyBase64(), account.base64EncodedString())
+        XCTAssertNotNil(holdingAnother.key(for: SyncKeyStore.keyID(for: SymmetricKey(data: local))))
+    }
+
+    func testSyncKeyIsCreatedOnceAfterConfirmedAbsence() throws {
+        var writes: [Data] = []
+        let store = SyncKeyStore(read: { .missing }, insert: { id, bytes in
+            XCTAssertEqual(id, SyncKeyStore.keyID(for: SymmetricKey(data: bytes)))
+            writes.append(bytes)
+            return errSecSuccess
+        })
+        XCTAssertNil(store.key(for: "unknown"))
+        XCTAssertTrue(writes.isEmpty)
+        let primary = try XCTUnwrap(store.primaryKey())
+        XCTAssertEqual(store.primaryKey()?.kid, primary.kid)
+        XCTAssertEqual(writes.count, 1)
+        XCTAssertEqual(writes.first?.count, 32)
+    }
+
+    func testNonGeneratingSyncKeyStoreDoesNotCreateAndPrefersImportedKey() throws {
+        var stored: [Data] = []
+        var inserts = 0
+        let suiteName = "SyncKeyStoreTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let clientStore = SyncKeyStore(
+            read: { stored.isEmpty ? .missing : .found(stored) },
+            insert: { _, bytes in
+                inserts += 1
+                stored.append(bytes)
+                return errSecSuccess
+            },
+            allowsGeneration: false,
+            preferredKeyStorageKey: "preferred",
+            defaults: defaults
+        )
+
+        XCTAssertNil(clientStore.existingPrimaryKey())
+        XCTAssertNil(clientStore.primaryKey())
+        XCTAssertEqual(inserts, 0)
+
+        let strayKey = SymmetricKey(data: Data(repeating: 0x00, count: 32))
+        var hubBytes = Data(repeating: 0xff, count: 32)
+        var hubKey = SymmetricKey(data: hubBytes)
+        while SyncKeyStore.keyID(for: strayKey) >= SyncKeyStore.keyID(for: hubKey) {
+            hubBytes[0] &-= 1
+            hubKey = SymmetricKey(data: hubBytes)
+        }
+        let strayBase64 = strayKey.withUnsafeBytes { Data($0) }.base64EncodedString()
+        let hubBase64 = hubKey.withUnsafeBytes { Data($0) }.base64EncodedString()
+
+        XCTAssertTrue(clientStore.importKeyBase64(strayBase64))
+        XCTAssertEqual(clientStore.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: strayKey))
+
+        XCTAssertTrue(clientStore.importKeyBase64(hubBase64, prefer: true))
+        XCTAssertEqual(clientStore.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
+        XCTAssertEqual(clientStore.primaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
+        XCTAssertNotNil(clientStore.key(for: SyncKeyStore.keyID(for: strayKey)))
+        XCTAssertNotNil(clientStore.key(for: SyncKeyStore.keyID(for: hubKey)))
+
+        let reloaded = SyncKeyStore(
+            read: { stored.isEmpty ? .missing : .found(stored) },
+            insert: { _, _ in errSecDuplicateItem },
+            allowsGeneration: false,
+            preferredKeyStorageKey: "preferred",
+            defaults: defaults
+        )
+        XCTAssertEqual(reloaded.existingPrimaryKey()?.kid, SyncKeyStore.keyID(for: hubKey))
     }
 
     func testAssistantSyncCryptoRoundTripAndSecurityBoundaries() throws {
@@ -167,9 +268,11 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         await phoneEngine.syncNow(reason: "test-upload")
 
         let serverRecord = try XCTUnwrap(server.record(AssistantConversationAdapter.type, conv.syncId))
-        XCTAssertEqual(serverRecord.fields.keys.sorted(), ["kid", "sealed", "updatedAt", "v"])
-        XCTAssertNil(serverRecord.fields["messages"])
-        XCTAssertEqual(serverRecord.fields["v"], .int(1))
+        XCTAssertEqual(serverRecord.fields.keys.sorted(), ["v"], "a whole-record kind carries one field, or the service refuses it")
+        guard case .object(let sealed)? = serverRecord.fields["v"] else { return XCTFail("the envelope is the one field") }
+        XCTAssertEqual(sealed.keys.sorted(), ["kid", "sealed", "updatedAt", "v"])
+        XCTAssertNil(sealed["messages"])
+        XCTAssertEqual(sealed["v"], .int(1))
 
         let ipadSource = FakeConversationSyncSource()
         var ipadConfig = SpaceSync.Configuration(device: "ipad", isHub: false, catalog: catalog)
@@ -395,6 +498,86 @@ final class DesktopLinkAndSyncTests: XCTestCase {
             try DesktopCloudRelay.openResponseV2(frame: respFrame, id: id, session: clientSession).payload,
             "ready"
         )
+    }
+
+    func testHostOrderTriesTheMacThatLastAnsweredThenTheChosenOneThenTheRest() {
+        let hosts = ["study", "kitchen", "office"]
+
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "office", chosen: "kitchen"), ["office", "kitchen", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: nil, chosen: "kitchen"), ["kitchen", "study", "office"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "gone", chosen: "study"), ["study", "kitchen", "office"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "study", chosen: "study"), ["study", "kitchen", "office"])
+        XCTAssertEqual(DesktopHostOrder.order([], answered: "study", chosen: nil), [])
+    }
+
+    func testHostOrderPutsMacsOfferingWhatsAppAheadAndMacsLackingItLast() {
+        let hosts = ["study", "kitchen", "office"]
+
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: nil, chosen: "study", offering: ["office"], lacking: ["study"]),
+                       ["office", "kitchen", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "study", chosen: nil, offering: [], lacking: ["study"]),
+                       ["kitchen", "office", "study"])
+        XCTAssertEqual(DesktopHostOrder.order(hosts, answered: "kitchen", chosen: "study", offering: ["office"]),
+                       ["kitchen", "office", "study"])
+    }
+
+    func testPeerRecordSaysWhetherWhatsAppIsLinkedAndReadsRecordsThatDoNot() throws {
+        XCTAssertTrue(DesktopPeerRecord.whatsAppLinked(available: true, account: "one", sessionLost: false))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: true, account: "one", sessionLost: true))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: true, account: nil, sessionLost: false))
+        XCTAssertFalse(DesktopPeerRecord.whatsAppLinked(available: false, account: "one", sessionLost: false))
+
+        var record = DesktopPeerRecord(deviceId: "mac", name: "mac", platform: "macos", role: .host, publicKey: "key", updatedAtMS: 1)
+        let older = try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertNil(older.whatsAppLinked)
+        record.whatsAppLinked = true
+        XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
+    }
+
+    func testAnAbandonedRequestSaysNothingAboutWhetherTheMacCanBeReached() {
+        XCTAssertTrue(ReachabilityJournal.saysNothing(CancellationError()))
+        XCTAssertTrue(ReachabilityJournal.saysNothing(URLError(.cancelled)))
+        XCTAssertFalse(ReachabilityJournal.saysNothing(URLError(.timedOut)))
+        XCTAssertFalse(ReachabilityJournal.saysNothing(nil))
+    }
+
+    func testReachabilityJournalSpeaksOnTheFirstFailureAndOnEveryChange() {
+        var journal = ReachabilityJournal()
+
+        XCTAssertEqual(journal.note(reachable: false, reason: "timed out", peer: "Mac"), "Mac not reachable: timed out")
+        XCTAssertNil(journal.note(reachable: false, reason: "timed out", peer: "Mac"))
+        XCTAssertEqual(journal.note(reachable: false, reason: "refused", peer: "Mac"), "Mac not reachable: refused")
+        XCTAssertEqual(journal.note(reachable: true, reason: "ignored", peer: "Mac"), "Mac reachable")
+        XCTAssertNil(journal.note(reachable: true, peer: "Mac"))
+        XCTAssertEqual(journal.note(reachable: false, peer: "Mac"), "Mac not reachable")
+    }
+
+    func testHostRetryBacksOffToFiveMinutesAndStartsOverOnceListening() {
+        var retry = DesktopHostRetry()
+
+        XCTAssertEqual((0..<8).map { _ in retry.failed() }, [5, 10, 20, 40, 80, 160, 300, 300])
+        retry.started()
+        XCTAssertEqual(retry.failed(), 5)
+    }
+
+    func testHostMemoryKeepsOnlyHostRecordsAndReportsChanges() throws {
+        func record(_ id: String, _ role: DesktopPeerRecord.Role) -> DesktopPeerRecord {
+            DesktopPeerRecord(deviceId: id, name: id, platform: "test", role: role, publicKey: "key-" + id, updatedAtMS: 1)
+        }
+        let mac = record("mac", .host)
+        let phone = record("phone", .client)
+        var memory = DesktopHostMemory()
+
+        XCTAssertTrue(memory.remember(["peer:mac": mac, "peer:phone": phone]))
+        XCTAssertEqual(Set(memory.records.keys), ["peer:mac"])
+        XCTAssertFalse(memory.remember(["peer:mac": mac, "peer:phone": phone]))
+
+        let restored = try JSONDecoder().decode(DesktopHostMemory.self, from: JSONEncoder().encode(memory))
+        XCTAssertEqual(restored, memory)
+        XCTAssertEqual(restored.records["peer:mac"], mac)
+
+        XCTAssertTrue(memory.remember(["peer:phone": phone]))
+        XCTAssertTrue(memory.records.isEmpty)
     }
 
     func testDesktopPeerSyncAdapterEndToEndAndRevocation() async throws {

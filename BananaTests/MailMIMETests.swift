@@ -202,5 +202,51 @@ final class MailMIMETests: XCTestCase {
         XCTAssertEqual(parsedExchange.summary, "New Time Proposed, Noor \\& Ben")
         XCTAssertEqual(parsedExchange.proposedStart, expectedStart)
         XCTAssertEqual(parsedExchange.proposedEnd, expectedEnd)
+        XCTAssertEqual(parsedExchange.start, expectedStart)
+        XCTAssertEqual(parsedExchange.end, expectedEnd)
+        XCTAssertEqual(parsedExchange.isAllDay, false)
+    }
+
+    func testRequestInvitePreservesEventTimesAndAllDayFlag() throws {
+        let timedICS = [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "BEGIN:VEVENT",
+            "UID:request-uid-1@plan.example",
+            "DTSTART;TZID=America/New_York:20261215T130000",
+            "DTEND;TZID=America/New_York:20261215T133000",
+            "SUMMARY:Call: Noor Haddad",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\r\n")
+        let expectedStart = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-15T18:00:00Z"))
+        let expectedEnd = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-15T18:30:00Z"))
+        let timed = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(timedICS.utf8), partID: "1"))
+        XCTAssertEqual(timed.method, "REQUEST")
+        XCTAssertEqual(timed.summary, "Call: Noor Haddad")
+        XCTAssertEqual(timed.start, expectedStart)
+        XCTAssertEqual(timed.end, expectedEnd)
+        XCTAssertEqual(timed.isAllDay, false)
+        XCTAssertNil(timed.proposedStart)
+        XCTAssertNil(timed.proposedEnd)
+
+        let allDayICS = [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "BEGIN:VEVENT",
+            "UID:allday-uid-1@plan.example",
+            "DTSTART;VALUE=DATE:20261215",
+            "DTEND;VALUE=DATE:20261216",
+            "SUMMARY:Offsite",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\r\n")
+        let allDay = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(allDayICS.utf8), partID: "2"))
+        XCTAssertEqual(allDay.method, "REQUEST")
+        XCTAssertEqual(allDay.summary, "Offsite")
+        XCTAssertNotNil(allDay.start)
+        XCTAssertNotNil(allDay.end)
+        XCTAssertEqual(allDay.isAllDay, true)
+        XCTAssertNil(allDay.proposedStart)
     }
 }

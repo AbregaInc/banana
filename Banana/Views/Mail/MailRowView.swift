@@ -41,7 +41,7 @@ struct MailRowView: View, Equatable {
     var body: some View {
         Group {
             switch style {
-            case .oneLine: MailOneLineRow(display: display, isWhatsApp: id.isWhatsApp)
+            case .oneLine: MailOneLineRow(display: display, conversationID: id)
             case .threeLine: MailThreeLineRow(display: display, conversationID: id)
             }
         }
@@ -70,14 +70,16 @@ struct MailRowCursor: View {
 
 private struct MailOneLineRow: View {
     let display: MailRowDisplay
-    var isWhatsApp = false
+    var conversationID: MailConversationID? = nil
+
+    private var isWhatsApp: Bool { conversationID?.isWhatsApp == true }
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
             MailUnreadDot(isUnread: display.isUnread)
             HStack(spacing: DS.Space.xs) {
                 if let face = display.face {
-                    MailFaceView(face: face, size: DS.Mail.faceInline)
+                    MailRowFace(face: face, size: DS.Mail.faceInline, conversationID: conversationID)
                         .overlay(alignment: .bottomTrailing) {
                             if isWhatsApp {
                                 Image(systemName: "bubble.left.fill")
@@ -163,7 +165,7 @@ struct MailThreeLineRow: View {
     }
 
     private func avatar(_ face: MailFace) -> some View {
-        MailFaceView(face: face, size: DS.Mail.face)
+        MailRowFace(face: face, size: DS.Mail.face, conversationID: conversationID)
             .overlay(alignment: .bottomTrailing) {
                 if isWhatsApp {
                     Image(systemName: "bubble.left.fill")
@@ -173,6 +175,24 @@ struct MailThreeLineRow: View {
                         .background(.background, in: Circle())
                 }
             }
+    }
+}
+
+private struct MailRowFace: View {
+    let face: MailFace
+    let size: CGFloat
+    let conversationID: MailConversationID?
+
+    var body: some View {
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        if let jid = conversationID?.whatsAppChatJID {
+            MobileWhatsAppPortrait(jid: jid, size: size) { MailFaceView(face: face, size: size) }
+        } else {
+            MailFaceView(face: face, size: size)
+        }
+        #else
+        MailFaceView(face: face, size: size)
+        #endif
     }
 }
 

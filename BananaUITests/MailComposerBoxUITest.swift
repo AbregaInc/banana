@@ -60,6 +60,11 @@ final class MailComposerBoxUITest: MailUITestCase {
         let body = element(MailID.composerBody)
         if (body.value(forKey: "hasKeyboardFocus") as? Bool) != true { body.tap() }
         body.typeText(text)
+        settleKeyboard()
+    }
+
+    private func settleKeyboard() {
+        XCTAssertTrue(app.softwareKeyboardSettled(), "the software keyboard is up and still after typed keys\n\(app.debugDescription)")
     }
 
     func testContinuingADraftDoesNotDuplicateItAboveTheComposer() {
@@ -98,7 +103,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         let body = element(MailID.composerBody)
         XCTAssertTrue(waitUntil(timeout: 5) { (body.value as? String)?.contains("https://book.bananatheapp.com/noor") == true })
         XCTAssertTrue(element(MailID.send).isHittable, "Inserting a link keeps Send reachable")
-        body.typeText("Thanks")
+        type("Thanks")
         XCTAssertTrue((body.value as? String)?.contains("Choose a time:") == true)
         snap("scheduling-link-keyboard")
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -284,7 +289,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(folded.label.contains("I'll look at it tonight"), "the field shows the draft: \(folded.label)")
         XCTAssertTrue(app.buttons["shell.switcher"].firstMatch.isHittable, "the switcher is back")
         XCTAssertTrue(element(MailID.composerFoldedSend).exists, "Send is in the field")
-        XCTAssertFalse(element(MailID.sendAndDone).exists, "the folded pill omits Send and Done")
+        XCTAssertFalse(element(MailID.archiveOnSend).exists, "the folded pill omits the Archive toggle")
         snap("folded")
         folded.tap()
         XCTAssertTrue(element(MailID.composerBody).waitForExistence(timeout: 5), "a tap resumes")
@@ -301,12 +306,13 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(element(MailID.composerBcc).exists, "and Bcc")
         type("Thanks \u{2014} I'll look at it tonight.")
         let send = element(MailID.send)
-        let sendAndDone = element(MailID.sendAndDone)
+        let archiveToggle = element(MailID.archiveOnSend)
         XCTAssertEqual(send.label, "Send", "the word Send, never a round arrow")
-        XCTAssertEqual(sendAndDone.label, "Send and Archive")
+        XCTAssertTrue(archiveToggle.exists)
+        XCTAssertEqual(archiveToggle.value as? String, "1", "Archive-on-send defaults enabled")
         XCTAssertTrue(send.isHittable)
-        XCTAssertTrue(sendAndDone.isHittable)
-        XCTAssertFalse(send.frame.intersects(sendAndDone.frame), "Send and Send and Done must not overlap")
+        XCTAssertTrue(archiveToggle.isHittable)
+        XCTAssertFalse(send.frame.intersects(archiveToggle.frame), "Send and Archive toggle must not overlap")
         send.tap()
         XCTAssertTrue(waitForToast(containing: "Sending"), "sent, with Undo\n\(app.debugDescription)")
         XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))

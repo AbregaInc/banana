@@ -2739,6 +2739,73 @@ extension MailListModelTests {
         XCTAssertEqual(readEffectsAfter.count, 0)
     }
 
+    func testTheCursorIsChosenOnlyWhenThePersonPlacesIt() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        XCTAssertEqual(h.model.cursor, h.id("A"))
+        XCTAssertFalse(h.model.cursorWasChosen, "The first row on arrival was not chosen")
+
+        var marks: [MailMarkChange] = []
+        let observation = h.model.markChanges.sink { marks.append($0) }
+        defer { observation.cancel() }
+        h.send(.place(h.id("A")))
+        XCTAssertTrue(h.model.cursorWasChosen)
+        XCTAssertEqual(marks.count, 1, "Choosing the row the cursor is already on is announced")
+
+        h.send(.move(.older))
+        XCTAssertEqual(h.model.cursor, h.id("B"))
+        XCTAssertTrue(h.model.cursorWasChosen)
+
+        h.send(.idle)
+        let left = h.id("B")
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == left }) { rows[index].isUnread = false }
+        }
+        XCTAssertNil(h.row("B"))
+        XCTAssertEqual(h.model.cursor, h.id("C"))
+        XCTAssertFalse(h.model.cursorWasChosen, "A cursor moved because its row left was not chosen")
+
+        h.send(.act(.done, on: nil))
+        XCTAssertEqual(h.model.cursor, h.id("D"))
+        XCTAssertTrue(h.model.cursorWasChosen, "Triage advances to the next conversation by choice")
+
+        h.send(.act(.toggleRead, on: nil))
+        XCTAssertEqual(h.model.cursor, h.id("D"), "Marking one read keeps the cursor on it")
+        XCTAssertTrue(h.model.keptIDs.contains(h.id("D")))
+    }
+
+    func testWhatIsBeingReadStaysWhenItLeavesTheUnreadListBeforeTheReadIsNoted() {
+        let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
+        let h = TriageHarness(scope: unreadScope)
+        let target = h.id("B")
+        h.send(.place(target))
+        h.send(.reading(target))
+        h.send(.idle)
+        h.arrive("Z")
+        XCTAssertFalse(h.model.keptIDs.contains(target))
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == target }) { rows[index].isUnread = false }
+        }
+        XCTAssertTrue(h.model.isDimmed(target))
+        XCTAssertEqual(h.row("B")?.isUnread, false)
+        XCTAssertEqual(h.model.cursor, target)
+        XCTAssertTrue(h.model.cursorWasChosen)
+        h.send(.keptRead(target))
+        XCTAssertTrue(h.model.isDimmed(target))
+
+        h.send(.move(.older))
+        XCTAssertNil(h.row("B"))
+        XCTAssertEqual(h.model.cursor, h.id("C"))
+
+        let elsewhere = h.id("D")
+        h.send(.reading(elsewhere))
+        h.send(.idle)
+        h.outside { rows in
+            if let index = rows.firstIndex(where: { $0.id == elsewhere }) { rows[index].isUnread = false }
+        }
+        XCTAssertNil(h.row("D"), "Only the conversation under the cursor is held")
+    }
+
     func testKeptReadRemainsDimmedWhileFocusedThenDropsWithoutTouchingCheckingRows() {
         let unreadScope = MailScope(place: .mailbox(.inbox), filters: [.unread])
         let h = TriageHarness(scope: unreadScope)

@@ -12,11 +12,13 @@ import {
   flattenMessagesForTextRetry,
   incompletePaginationTarget,
   isDeferredReadNarration,
+  isUngroundedMailFollowUp,
   missingCalendarCategoryHints,
   stripHostOnlyToolParams,
   uncheckedDomainNegation,
 } from './guardrails.ts';
 import type {
+  NativeMessage,
   NativeModelRequest,
   NativeModelResult,
   NativeTextPart,
@@ -1910,4 +1912,77 @@ test('guardrailedGeneration normalizes unambiguous prepare_event field aliases f
     time: '14:00',
     durationMinutes: 45,
   });
+});
+
+test('ungrounded follow-up after scrubbed device-only mail excerpts forces a mail read retry', async () => {
+  const scrubbedHistory: NativeMessage[] = [
+    { role: 'user', text: 'Check my emails from Noor about seasonal offers.' },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'c1', name: 'read_mail_thread', arguments: { query: 'Noor' } }] },
+    { role: 'toolResult', toolCallId: 'c1', toolName: 'read_mail_thread', text: '{"subject":"Spring Deals","body":"$25 off"}' },
+    { role: 'assistant', content: [{ type: 'text', text: 'Found the email from Noor.' }] },
+    { role: 'user', text: 'List the deals' },
+  ];
+
+  const requests: NativeModelRequest[] = [];
+  let attempt = 0;
+  const result = await guardrailedGeneration(
+    req(scrubbedHistory),
+    async (request) => {
+      requests.push(request);
+      attempt += 1;
+      if (attempt === 1) {
+        return { content: [{ type: 'text', text: 'The deals are 20% off.' }] };
+      }
+      return {
+        content: [{ type: 'toolCall', id: 'c2', name: 'read_mail_thread', arguments: { query: 'deals' } }],
+      };
+    },
+  );
+
+  assert.equal(attempt, 2);
+  assert.equal(requests[1].toolChoice, 'required');
+  assert.deepEqual(
+    requests[1].tools.map((t) => t.name).sort(),
+    ['read_mail_inbox', 'read_mail_thread', 'search_mail'],
+  );
+  assert.equal((result.content[0] as NativeToolCallPart).name, 'read_mail_thread');
+
+  const thanksHistory: NativeMessage[] = [
+    ...scrubbedHistory.slice(0, -1),
+    { role: 'user', text: 'Thanks!' },
+  ];
+  let thanksCalls = 0;
+  const thanksResult = await guardrailedGeneration(
+    req(thanksHistory),
+    async () => {
+      thanksCalls += 1;
+      return { content: [{ type: 'text', text: 'You are welcome.' }] };
+    },
+  );
+  assert.equal(thanksCalls, 1);
+  assert.equal(textOf(thanksResult), 'You are welcome.');
+
+  const groundedTurn: NativeModelRequest = req([
+    ...scrubbedHistory.slice(0, 2),
+    { role: 'toolResult', toolCallId: 'c1', toolName: 'read_mail_thread', text: 'Cached email excerpts omitted from later turns.' },
+    scrubbedHistory[3],
+    scrubbedHistory[4],
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'c2', name: 'read_mail_thread', arguments: { query: 'deals' } }] },
+    { role: 'toolResult', toolCallId: 'c2', toolName: 'read_mail_thread', text: '{"body":"10% off"}' },
+  ]);
+  assert.equal(
+    isUngroundedMailFollowUp(groundedTurn, { content: [{ type: 'text', text: '10% off.' }] }),
+    false,
+  );
+
+  const calendarSwitch: NativeModelRequest = req([
+    ...scrubbedHistory.slice(0, 2),
+    { role: 'toolResult', toolCallId: 'c1', toolName: 'read_mail_thread', text: 'Cached email excerpts omitted from later turns.' },
+    scrubbedHistory[3],
+    { role: 'user', text: "What's on my calendar tomorrow?" },
+  ]);
+  assert.equal(
+    isUngroundedMailFollowUp(calendarSwitch, { content: [{ type: 'text', text: 'Checking your calendar.' }] }),
+    false,
+  );
 });

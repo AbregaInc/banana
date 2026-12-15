@@ -8,6 +8,7 @@ enum MailCloudFeedIndex {
         var epoch: String
         var cursor: String?
         var catchUpMaxPK: Int64?
+        var walked: Bool?
     }
     struct Applied: Sendable {
         var change = MailStoreChange()
@@ -123,6 +124,16 @@ enum MailCloudFeedIndex {
         try save(result.state, account: account, in: db)
         try db.execute(sql: "UPDATE account SET last_sync_at=? WHERE account_pk=?", arguments: [nowMS, owner])
         return result
+    }
+
+    static func markWalked(account rawAccount: String, expected: State, in db: Database) throws -> State {
+        guard db.isInsideTransaction else { throw Failure.transactionRequired }
+        let account = rawAccount.lowercased()
+        guard try state(account: account, in: db) == expected else { throw Failure.changedCursor }
+        var next = expected
+        next.walked = true
+        try save(next, account: account, in: db)
+        return next
     }
 
     static func unseen(account rawAccount: String, state: State, limit: Int, in db: Database) throws -> [String] {

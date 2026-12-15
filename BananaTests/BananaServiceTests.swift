@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 
 final class BananaServiceTests: XCTestCase {
@@ -115,6 +116,42 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(BananaService.request(.closeChannel(id: "c1"), host: "service.example", session: "abc").httpMethod, "DELETE")
     }
 
+    func testCalendarWatchChangesSkipTheStartupEchoAndRepeatedReloadsButPreserveRecovery() throws {
+        let calendars = CurrentValueSubject<[GoogleCalendar], Never>([])
+        let accounts = CurrentValueSubject<[GoogleAccountCredential], Never>([])
+        let unreadable = CurrentValueSubject<Set<String>, Never>([])
+        let excluded = CurrentValueSubject<Set<String>, Never>([])
+        var passes = 0
+        let watch = BananaService.calendarWatchChanges(calendars: calendars, accounts: accounts,
+                                                       unreadable: unreadable, excluded: excluded)
+            .sink { passes += 1 }
+        defer { watch.cancel() }
+        XCTAssertEqual(passes, 0)
+        let email = "noor@plan.example"
+        let account = GoogleAccountCredential(email: email, refreshToken: "", grantedScopes: [], cloudOnly: true)
+        accounts.send([account])
+        XCTAssertEqual(passes, 1, "an account arriving during startup needs another pass")
+        var calendar = try JSONDecoder().decode(GoogleCalendar.self, from: Data(#"{"id":"work"}"#.utf8))
+        calendar.accountEmail = email
+        calendars.send([calendar])
+        XCTAssertEqual(passes, 2)
+        for _ in 0..<6 {
+            accounts.send([account])
+            unreadable.send([])
+            calendars.send([calendar])
+            excluded.send([])
+        }
+        XCTAssertEqual(passes, 2, "six unchanged calendar reloads add no requests")
+        unreadable.send([email])
+        calendars.send([calendar])
+        unreadable.send([])
+        XCTAssertEqual(passes, 4, "readability can return without a list change")
+        excluded.send(["work"])
+        excluded.send([])
+        accounts.send([])
+        XCTAssertEqual(passes, 7)
+    }
+
     func testEveryWantedCalendarGetsOneWatchThatOutlastsTheDay() {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let ms = { (days: Double) in (now.timeIntervalSince1970 + days * 86_400) * 1000 }
@@ -134,6 +171,10 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(plan.open.map { "\($0.email)/\($0.calendarID)" }, ["a@x.com/family", "b@x.com/work"])
         XCTAssertEqual(Set(plan.close.map(\.id)), ["spare", "gone"])
         XCTAssertEqual(plan.replaced["a@x.com\nfamily"]?.map(\.id), ["ending"], "closed only once its new watch is open")
+        let renewal = BananaService.watchPlan(wanted: ["a@x.com": ["primary"]], channels: channels,
+                                              now: now.addingTimeInterval(4 * 86_400))
+        XCTAssertEqual(renewal.open.map(\.calendarID), ["primary"])
+        XCTAssertEqual(Set(renewal.replaced["a@x.com\nprimary"]?.map(\.id) ?? []), ["fresh", "spare"])
     }
 
     func testOnlyGoogleAccountsNotYetInTheBananaAccountAreLinked() {
@@ -544,6 +585,20 @@ final class BananaServiceTests: XCTestCase {
                           BananaService.sessionKeychainAccount(for: "api.bananatheapp.com"))
         XCTAssertEqual(BananaService.sessionKeychainAccount(for: nil), BananaService.legacySessionKeychainAccount)
         XCTAssertEqual(BananaService.sessionKeychainAccount(for: "   "), BananaService.legacySessionKeychainAccount)
+    }
+
+    func testAReadIsAskedAgainOnceWhenItsConnectionDropsAndAWriteNever() {
+        let lost = URLError(.networkConnectionLost)
+        let read = BananaService.Call.calendarSnapshot(from: 0, to: 1)
+
+        XCTAssertTrue(BananaService.repeats(read, after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(read, after: lost, attempt: 1))
+        XCTAssertFalse(BananaService.repeats(read, after: URLError(.timedOut), attempt: 0))
+        XCTAssertFalse(BananaService.repeats(read, after: CancellationError(), attempt: 0))
+        XCTAssertTrue(BananaService.repeats(.mailFeed(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.calendarOperation(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.mailOperation(Data()), after: lost, attempt: 0))
+        XCTAssertFalse(BananaService.repeats(.sync(Data()), after: lost, attempt: 0))
     }
 
     func testResolveStoredSessionPrefersScopedSyncedFallsBackToLocalAndSurvivesTombstone() {

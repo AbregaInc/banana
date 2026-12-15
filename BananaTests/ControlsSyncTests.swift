@@ -295,6 +295,27 @@ final class PlanningWindowIncompleteReadTests: XCTestCase {
 }
 
 final class CalendarBlockHeightTests: XCTestCase {
+    func testMobileEventAndTravelFramesShareClippingAndOverlapRules() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let clock = CalendarDayClockGeometry(day: Date(timeIntervalSince1970: 0), calendar: calendar,
+                                             startHour: 8, hourHeight: 60)
+        let start = clock.boundary(8), end = clock.boundary(10)
+        func minute(_ offset: Int) -> Date { start.addingTimeInterval(Double(offset) * 60) }
+        let overlap = CalendarMobileFrames(span: 3..<53, start: minute(30), visualEnd: minute(35), nextTop: 46,
+            outboundTop: 20, returnLeg: (minute(35), minute(60)), clock: clock,
+            visibleStart: start, visibleEnd: end, height: 120, drag: CGSize(width: 100, height: 5))
+        XCTAssertEqual(overlap.event, CGRect(x: 103, y: 35, width: 50, height: 15))
+        XCTAssertEqual(overlap.outbound, CGRect(x: 3, y: 20, width: 50, height: 10))
+        XCTAssertEqual(overlap.returning, CGRect(x: 3, y: 54, width: 50, height: 6))
+        let clipped = CalendarMobileFrames(span: 53..<103, start: minute(-30), visualEnd: minute(150),
+            nextTop: nil, outboundTop: -5, returnLeg: (minute(150), minute(180)), clock: clock,
+            visibleStart: start, visibleEnd: end, height: 120)
+        XCTAssertEqual(clipped.event, CGRect(x: 53, y: 0, width: 50, height: 120))
+        XCTAssertNil(clipped.outbound)
+        XCTAssertNil(clipped.returning)
+    }
+
     func testAShortEventBeforeAnotherKeepsItsOwnMinutes() {
         XCTAssertEqual(CalendarBlockHeight.height(natural: 11, minimum: 24, roomBelow: 11), 11)
     }
@@ -370,6 +391,17 @@ final class PeerBrowsePacingTests: XCTestCase {
         XCTAssertEqual(PeerBrowsePacing.startDelay(now: now, lastStopped: now), PeerBrowsePacing.restartGap)
         XCTAssertEqual(PeerBrowsePacing.startDelay(now: now, lastStopped: now.addingTimeInterval(-0.5)), 1.5, accuracy: 0.0001)
         XCTAssertEqual(PeerBrowsePacing.startDelay(now: now, lastStopped: now.addingTimeInterval(-10)), 0)
+    }
+
+    func testARequestCanExpireBeforeTheBrowserRestarts() {
+        let restart = now.addingTimeInterval(PeerBrowsePacing.startDelay(now: now, lastStopped: now))
+        let timeout = now.addingTimeInterval(PeerBrowsePacing.requestTimeout)
+        XCTAssertLessThan(timeout, restart)
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: nil, now: restart))
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: timeout, now: restart))
+        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: true, settingsUntil: nil, now: restart))
+        let settingsUntil = now.addingTimeInterval(PeerBrowsePacing.settingsWindow)
+        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: settingsUntil, now: restart))
     }
 
     func testABurstSharesOneBrowse() {

@@ -23,20 +23,6 @@ private struct CalendarRefreshStatus<Content: View>: View {
     var body: some View { content(loading.active) }
 }
 
-@MainActor
-private final class CalendarMountSnapshot<Value> {
-    private var value: Value?
-
-    func resolve(_ prepare: () -> Value) -> Value {
-        if let value { return value }
-        let prepared = prepare()
-        value = prepared
-        return prepared
-    }
-
-    func clear() { value = nil }
-}
-
 enum GridDraftSelection {
     static func rangeLabel(start: Date, durationMinutes: Int, calendar: Calendar = .current) -> String {
         let end = calendar.date(byAdding: .minute, value: durationMinutes, to: start)
@@ -260,11 +246,21 @@ struct MacWeekView: View {
     private var visibleDayCount: Int { dayMode ? 1 : weekSpan.rawValue }
 
     @State private var mountedDays: [MacWeekDay]?
-    @State private var mountSnapshot = CalendarMountSnapshot<[MacWeekDay]>()
-    private var days: [MacWeekDay] {
-        mountedDays ?? mountSnapshot.resolve { makeDays(occurrences.occurrences) }
-    }
     private typealias TimedLayout = (placements: [MacWeekPlacement], overflow: [OverflowCluster])
+    private typealias PreparedWeekMount = (days: [MacWeekDay], timedLayouts: [Date: TimedLayout])
+    @State private var mountSnapshot = CalendarMountSnapshot<PreparedWeekMount>()
+    private var resolvedMount: PreparedWeekMount {
+        mountSnapshot.resolve {
+            let resolvedDays = makeDays(occurrences.occurrences)
+            let layouts = Self.reuseTimedLayouts
+                ? Dictionary(uniqueKeysWithValues: resolvedDays.map { ($0.date, Self.makeTimedLayout(for: $0)) })
+                : [:]
+            return (resolvedDays, layouts)
+        }
+    }
+    private var days: [MacWeekDay] {
+        mountedDays ?? resolvedMount.days
+    }
     @State private var preparedTimedLayouts: [Date: TimedLayout] = [:]
     private static let reuseTimedLayouts: Bool = {
         #if DEBUG
@@ -1670,12 +1666,14 @@ struct MacWeekView: View {
         let nextDays = makeDays(all)
         if nextDays != mountedDays {
             if Self.reuseTimedLayouts {
-                let previousDays = Dictionary(uniqueKeysWithValues: (mountedDays ?? []).map { ($0.date, $0) })
+                let priorDays = mountedDays ?? mountSnapshot.current?.days ?? []
+                let previousDays = Dictionary(uniqueKeysWithValues: priorDays.map { ($0.date, $0) })
+                let priorLayouts = mountedDays != nil ? preparedTimedLayouts : (mountSnapshot.current?.timedLayouts ?? preparedTimedLayouts)
                 preparedTimedLayouts = MacWeekTimedLayoutCache.rebuild(
                     days: nextDays,
                     date: \.date,
                     previousDays: previousDays,
-                    previousLayouts: preparedTimedLayouts,
+                    previousLayouts: priorLayouts,
                     makeLayout: Self.makeTimedLayout(for:)
                 )
             }
@@ -1692,7 +1690,10 @@ struct MacWeekView: View {
     private static let maxVisibleLanes = 3
 
     private func timedLayout(for day: MacWeekDay) -> TimedLayout {
-        if Self.reuseTimedLayouts, let layout = preparedTimedLayouts[day.date] { return layout }
+        if Self.reuseTimedLayouts,
+           let layout = preparedTimedLayouts[day.date] ?? (mountedDays == nil ? mountSnapshot.current?.timedLayouts[day.date] : nil) {
+            return layout
+        }
         return Self.makeTimedLayout(for: day)
     }
 
@@ -2329,6 +2330,10 @@ struct CalendarColumnScrollConfiguration {
     let onColumnSettled: (Int) -> Void
 }
 
+extension UIScrollView {
+    var calendarViewportHeight: CGFloat { max(0, bounds.height - contentInset.bottom) }
+}
+
 struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
     let resetToken: String
     let contentHeight: CGFloat
@@ -2366,13 +2371,22 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         return coordinator
     }
 
+    private func configureBottomEdge(_ view: UIScrollView, environment: EnvironmentValues) {
+        view.bottomEdgeEffect.style = environment.bottomBarShell ? .soft : .automatic
+        let inset = environment.bottomBarShell ? environment.toastBottomInset : 0
+        if view.contentInset.bottom != inset {
+            view.contentInset.bottom = inset
+            view.verticalScrollIndicatorInsets.bottom = inset
+        }
+    }
+
     func makeUIView(context: Context) -> UIScrollView {
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
         let scrollView: UIScrollView = nativeItems == nil ? UIScrollView() : CalendarDayCollectionView()
         scrollView.alwaysBounceVertical = true
         scrollView.alwaysBounceHorizontal = week != nil
-        scrollView.bottomEdgeEffect.isHidden = context.environment.bottomBarShell
+        configureBottomEdge(scrollView, environment: context.environment)
         scrollView.isDirectionalLockEnabled = true
         scrollView.isMultipleTouchEnabled = true
         scrollView.showsVerticalScrollIndicator = true
@@ -2483,7 +2497,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             }
             collection.openingRulerOffset = initialOffset
             collection.prepareOpeningPosition = { [weak coordinator = context.coordinator] view in
-                let maximum = max(0, view.contentSize.height - view.bounds.height)
+                let maximum = max(0, view.contentSize.height - view.calendarViewportHeight)
                 view.contentOffset.y = min(max(0, initialOffset), maximum)
                 coordinator?.applySelectedColumn(view)
             }
@@ -2491,16 +2505,16 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
             DispatchQueue.main.async {
                 scrollView.contentSize = CGSize(width: scrollView.bounds.width, height: contentHeight)
                 scrollView.contentOffset.y = min(max(0, initialOffset),
-                                                 max(0, contentHeight - scrollView.bounds.height))
+                                                 max(0, contentHeight - scrollView.calendarViewportHeight))
             }
         }
         return scrollView
     }
 
     func updateUIView(_ scrollView: UIScrollView, context: Context) {
-        scrollView.bottomEdgeEffect.isHidden = context.environment.bottomBarShell
         context.coordinator.isUpdatingView = true
         defer { context.coordinator.isUpdatingView = false }
+        configureBottomEdge(scrollView, environment: context.environment)
         let previousWeek = context.coordinator.week
         context.coordinator.week = week
         context.coordinator.fingerCounter?.tracksDayDrag = week?.pagesBetweenDays == true
@@ -2572,7 +2586,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
         #if DEBUG
         context.coordinator.recordRebase("page after", in: scrollView, shift: shift)
         #endif
-        let maximum = max(0, contentHeight - scrollView.bounds.height)
+        let maximum = max(0, contentHeight - scrollView.calendarViewportHeight)
         let targetOffset = min(maximum, max(0, preservedOffset))
         let targetPoint = CGPoint(x: week == nil ? 0 : scrollView.contentOffset.x, y: targetOffset)
         if scrollView.contentOffset != targetPoint { scrollView.setContentOffset(targetPoint, animated: false) }
@@ -3058,7 +3072,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 scrollView.contentSize = CGSize(width: week?.contentWidth ?? scrollView.bounds.width, height: contentHeight)
                 scrollView.contentOffset.y = MobileZoom.offset(anchorHours: pinchAnchorHours, hourHeight: height,
                                                                fingersAt: onScreen, contentHeight: contentHeight,
-                                                               viewportHeight: scrollView.bounds.height)
+                                                               viewportHeight: scrollView.calendarViewportHeight)
                 onZoomChanged(height)
             case .ended, .cancelled, .failed:
                 guard isPinching else { return }
@@ -3124,7 +3138,7 @@ struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
                 if auditColumns { lastDayDrag["settled"] = ProcessInfo.processInfo.systemUptime }
                 #endif
                 horizontalDayAnchorY = nil
-                let y = min(max(0, anchor), max(0, scrollView.contentSize.height - scrollView.bounds.height))
+                let y = min(max(0, anchor), max(0, scrollView.contentSize.height - scrollView.calendarViewportHeight))
                 if y != scrollView.contentOffset.y { scrollView.contentOffset.y = y }
             }
             onVerticalOffset(scrollView.contentOffset.y)
@@ -3563,6 +3577,7 @@ struct WeekView: View {
     private let calendarScope = ShellCalendarScope.shared
     @Environment(\.tabBarPlacement) private var tabBarPlacement
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
     @Environment(\.wideShell) private var wideShell
     @ObservedObject private var booking = BookingCenter.shared
     private var occurrences: OccurrenceStore { .shared }
@@ -3766,9 +3781,9 @@ struct WeekView: View {
                 Text(moveError ?? "")
             }
             .navigationBarTitleDisplayMode(.inline)
-            .toolbarVisibility(bottomBarShell ? .hidden : .automatic, for: .navigationBar)
+            .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if bottomBarShell { mobileTopRow }
+                if bottomBarShell && !verticalBarShell { mobileTopRow }
             }
             .toolbar {
                 if wideShell {
@@ -3796,6 +3811,17 @@ struct WeekView: View {
                         .glassEffect(.regular.interactive(), in: .circle)
                     }
                     .sharedBackgroundVisibility(.hidden)
+                } else if verticalBarShell {
+                    ToolbarItem(placement: .topBarLeading) { mobileTopRow }
+                        .sharedBackgroundVisibility(.hidden)
+                        .horizontalBarOnly()
+                    ToolbarItem(placement: .topBarTrailing) {
+                        MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
+                            if booking.canShare { BookingShareButton() }
+                            planMoreItems
+                        }
+                    }
+                    SideBarReviewItem(section: .plan)
                 } else if !bottomBarShell {
                     ToolbarItem(placement: tabBarPlacement == .topBar ? .topBarLeading : .principal) {
                         PlanModePicker(widest: tabBarPlacement == .topBar ? 120 : 204)
@@ -4080,15 +4106,17 @@ struct WeekView: View {
             PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
                                glass: true, toCurrent: moveMobileWeekToCurrent)
             if dayMode { mobileDayOverflowSlot }
-            MoreMenu(identifier: "mobile.week.more") {
-                if booking.canShare { BookingShareButton() }
-                planMoreItems
+            if !verticalBarShell {
+                MoreMenu(identifier: "mobile.week.more") {
+                    if booking.canShare { BookingShareButton() }
+                    planMoreItems
+                }
+                .font(.title3)
+                .frame(width: 44, height: 44)
+                .glassEffect(.regular.interactive(), in: .circle)
             }
-            .font(.title3)
-            .frame(width: 44, height: 44)
-            .glassEffect(.regular.interactive(), in: .circle)
         }
-        .padding(.horizontal, DS.Space.l)
+        .padding(.horizontal, verticalBarShell ? 0 : DS.Space.l)
         .padding(.vertical, DS.Space.xs)
     }
 
@@ -4262,6 +4290,7 @@ struct WeekView: View {
             }
             .scrollIndicators(.hidden)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(SideBarEdgeClip())
             .background(Color(.systemBackground))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mobile.plan.todo")
@@ -4416,9 +4445,7 @@ struct WeekView: View {
                 if dayMode, let currentDay = calendarDays.first(where: { $0.id == 1 }) {
                     mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: 1,
-                        viewportHeight: nil, viewportWidth: geometry.size.width)
-                    .frame(minHeight: 1, maxHeight: .infinity)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                        viewportWidth: geometry.size.width)
                     .safeAreaInset(edge: .top, spacing: 0) {
                         if let zone = mobileSecondaryZone {
                             TripZoneNames(secondary: zone, date: currentDay.date)
@@ -4431,7 +4458,7 @@ struct WeekView: View {
                 } else {
                     mobileNativeCalendarViewport(columns: columns, timeWidth: timeWidth, dayWidth: dayWidth,
                         hourHeight: hourHeight, gridHeight: gridHeight, visibleDays: visibleDays,
-                        viewportHeight: max(1, geometry.size.height - 45), viewportWidth: measured)
+                        viewportWidth: measured)
                 }
             }
             .onChange(of: dayMode ? columns.first { $0.day.id == 1 }?.overflowItems.count ?? 0 : 0, initial: true) { _, count in
@@ -4567,7 +4594,7 @@ struct WeekView: View {
 
     private func mobileNativeCalendarViewport(
         columns: [MobileCalendarColumn], timeWidth: CGFloat, dayWidth: CGFloat, hourHeight: CGFloat,
-        gridHeight: CGFloat, visibleDays: Int, viewportHeight: CGFloat?, viewportWidth: CGFloat
+        gridHeight: CGFloat, visibleDays: Int, viewportWidth: CGFloat
     ) -> some View {
         #if DEBUG && (targetEnvironment(simulator) || STRESS_DEVICE_AUDIT)
         if StationaryCalendarProbe.tracksUpdates {
@@ -4659,8 +4686,61 @@ struct WeekView: View {
                 }
             }.frame(width: timeWidth + CGFloat(days.count) * dayWidth, height: gridHeight, alignment: .topLeading)
         )
-        .frame(height: viewportHeight)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, minHeight: 1, maxHeight: .infinity, alignment: .leading)
+    }
+
+    private struct MobileEventLayout {
+        struct Band {
+            let frame: CGRect
+            let minutes: Int
+            let detail: TravelLegDetail?
+            let isReturn: Bool
+
+            @MainActor var view: TravelBand {
+                TravelBand(minutes: minutes, height: frame.height, detail: detail, isReturn: isReturn)
+            }
+        }
+
+        let event: CGRect
+        let outbound: Band?
+        let returning: Band?
+        let isDragging: Bool
+    }
+
+    private func mobileEventLayout(
+        _ placement: GridPlacement, among placements: [GridPlacement],
+        neighbors: [String: CalendarMobileNeighbors.Result]?, width: CGFloat,
+        clock: CalendarDayClockGeometry, visibleStart: Date, visibleEnd: Date, endHour: Int
+    ) -> MobileEventLayout {
+        let occurrence = placement.occurrence
+        let geometry = neighbors?[occurrence.id] ?? CalendarMobileNeighbors.Result(
+            visualEnd: mobileVisualEnd(for: placement, among: placements),
+            nextTop: mobileTopOfNextBlock(below: placement, among: placements, width: width,
+                                          visibleStart: visibleStart, clock: clock))
+        let outbound = outboundBand(for: occurrence)
+        let travelTop = outbound.map {
+            mobileTravelBandTop(placement, among: placements, clock: clock,
+                                preferred: clock.y(max($0.leaveBy, visibleStart)), neighbors: neighbors)
+        }
+        let returning = returnLeg(forGrid: occurrence).flatMap { ($0.end ?? $0.start) > Date() ? $0 : nil }
+        let isDragging = draggingEventID == occurrence.id
+        let frames = CalendarMobileFrames(
+            span: mobileLaneSpan(placement, width: width), start: displayStart(occurrence),
+            visualEnd: geometry.visualEnd, nextTop: geometry.nextTop, outboundTop: travelTop,
+            returnLeg: returning.map { (start: $0.start, end: $0.end ?? $0.start) },
+            clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd,
+            height: CGFloat(endHour - clock.startHour) * clock.hourHeight,
+            drag: isDragging ? CGSize(width: CGFloat(dragDayShift) * width, height: dragOffsetY) : .zero)
+        let departure = outbound.flatMap { leg in
+            frames.outbound.map { MobileEventLayout.Band(frame: $0, minutes: leg.minutes, detail: leg.detail, isReturn: false) }
+        }
+        let arrival = returning.flatMap { leg in
+            frames.returning.map {
+                MobileEventLayout.Band(frame: $0, minutes: Int((leg.end ?? leg.start).timeIntervalSince(leg.start) / 60),
+                                       detail: leg.travel, isReturn: true)
+            }
+        }
+        return MobileEventLayout(event: frames.event, outbound: departure, returning: arrival, isDragging: isDragging)
     }
 
     private func mobileDayColumn(
@@ -4727,55 +4807,19 @@ struct WeekView: View {
             }
             ForEach(includesEvents ? placements : []) { placement in
                 let occurrence = placement.occurrence
-                let neighbor = neighbors?[occurrence.id]
-                let visualEnd = neighbor?.visualEnd ?? mobileVisualEnd(for: placement, among: placements)
-                let span = mobileLaneSpan(placement, width: width)
-                let laneWidth = span.upperBound - span.lowerBound
-                let x = span.lowerBound
-                let start = clock.y(
-                    max(displayStart(occurrence), visibleStart))
-                let end = clock.y(
-                    min(visualEnd, visibleEnd))
-                let blockHeight = CalendarBlockHeight.height(
-                    natural: end - start,
-                    minimum: 24,
-                    roomBelow: (neighbor != nil ? neighbor!.nextTop : mobileTopOfNextBlock(
-                        below: placement, among: placements, width: width,
-                        visibleStart: visibleStart, clock: clock
-                    )).map { $0 - start - 1 })
-                if let outbound = outboundBand(for: occurrence) {
-                    let preferred = clock.y(
-                        max(outbound.leaveBy, visibleStart))
-                    let travelTop = mobileTravelBandTop(
-                        placement, among: placements, clock: clock, preferred: preferred, neighbors: neighbors)
-                    let travelHeight = max(5, start - travelTop)
-                    if travelTop >= 0 {
-                        TravelBand(minutes: outbound.minutes, height: travelHeight, detail: outbound.detail)
-                            .frame(width: laneWidth, height: travelHeight)
-                            .offset(x: x, y: travelTop)
-                    }
+                let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                let laneWidth = layout.event.width
+                let blockHeight = layout.event.height
+                let isDragging = layout.isDragging
+                if let band = layout.outbound {
+                    band.view.frame(width: band.frame.width, height: band.frame.height)
+                        .offset(x: band.frame.minX, y: band.frame.minY)
                 }
-                if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
-                    let returnEnd = ret.end ?? ret.start
-                    let meetingBottom = max(0, start) + max(24, end - start)
-                    let bandTop = max(
-                        clock.y(max(ret.start, visibleStart)),
-                        meetingBottom)
-                    let bandBottom = clock.y(
-                        min(returnEnd, visibleEnd))
-                    let bandHeight = max(5, bandBottom - bandTop)
-                    if bandTop < CGFloat(endHour - startHour) * hourHeight {
-                        TravelBand(
-                            minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60),
-                            height: bandHeight,
-                            detail: ret.travel,
-                            isReturn: true
-                        )
-                            .frame(width: laneWidth, height: bandHeight)
-                            .offset(x: x, y: bandTop)
-                    }
+                if let band = layout.returning {
+                    band.view.frame(width: band.frame.width, height: band.frame.height)
+                        .offset(x: band.frame.minX, y: band.frame.minY)
                 }
-                let isDragging = draggingEventID == occurrence.id
                 gridBlock(occurrence, height: blockHeight, width: laneWidth)
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
@@ -4788,8 +4832,7 @@ struct WeekView: View {
                     .opacity(isDragging ? 0.75 : 1)
                     .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 6 : 0, y: 3)
                     .zIndex(isDragging ? 1 : 0)
-                    .offset(x: x + (isDragging ? CGFloat(dragDayShift) * width : 0),
-                            y: max(0, start) + (isDragging ? dragOffsetY : 0))
+                    .offset(x: layout.event.minX, y: layout.event.minY)
                     .onTapGesture {
                         guard GridZoom.gate.allowsTap(), occurrence.syncState == .failed,
                               let ticket = occurrence.pendingWriteID else { return }
@@ -4852,60 +4895,24 @@ struct WeekView: View {
         items.reserveCapacity(placements.count)
         for placement in placements {
                 let occurrence = placement.occurrence
-                let neighbor = neighbors?[occurrence.id]
-                let visualEnd = neighbor?.visualEnd ?? mobileVisualEnd(for: placement, among: placements)
-                let span = mobileLaneSpan(placement, width: width)
-                let laneWidth = span.upperBound - span.lowerBound
-                let x = span.lowerBound
-                let start = clock.y(
-                    max(displayStart(occurrence), visibleStart))
-                let end = clock.y(
-                    min(visualEnd, visibleEnd))
-                let blockHeight = CalendarBlockHeight.height(
-                    natural: end - start,
-                    minimum: 24,
-                    roomBelow: (neighbor != nil ? neighbor!.nextTop : mobileTopOfNextBlock(
-                        below: placement, among: placements, width: width,
-                        visibleStart: visibleStart, clock: clock
-                    )).map { $0 - start - 1 })
-                if let outbound = outboundBand(for: occurrence) {
-                    let preferred = clock.y(
-                        max(outbound.leaveBy, visibleStart))
-                    let travelTop = mobileTravelBandTop(
-                        placement, among: placements, clock: clock, preferred: preferred, neighbors: neighbors)
-                    let travelHeight = max(5, start - travelTop)
-                    if travelTop >= 0 {
-                        items.append(CalendarViewportItem(id: occurrence.id + ":outbound",
-                            frame: CGRect(x: gutter + x, y: travelTop, width: laneWidth, height: travelHeight)) {
-                            AnyView(TravelBand(minutes: outbound.minutes, height: travelHeight, detail: outbound.detail))
-                        })
-                    }
+                let layout = mobileEventLayout(placement, among: placements, neighbors: neighbors, width: width,
+                                               clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd, endHour: endHour)
+                let laneWidth = layout.event.width
+                let blockHeight = layout.event.height
+                let isDragging = layout.isDragging
+                if let band = layout.outbound {
+                    items.append(CalendarViewportItem(id: occurrence.id + ":outbound",
+                        frame: band.frame.offsetBy(dx: gutter, dy: 0)) { AnyView(band.view) })
                 }
-                if let ret = returnLeg(forGrid: occurrence), (ret.end ?? ret.start) > Date() {
-                    let returnEnd = ret.end ?? ret.start
-                    let meetingBottom = max(0, start) + max(24, end - start)
-                    let bandTop = max(
-                        clock.y(max(ret.start, visibleStart)),
-                        meetingBottom)
-                    let bandBottom = clock.y(
-                        min(returnEnd, visibleEnd))
-                    let bandHeight = max(5, bandBottom - bandTop)
-                    if bandTop < CGFloat(endHour - startHour) * hourHeight {
-                        items.append(CalendarViewportItem(id: occurrence.id + ":return",
-                            frame: CGRect(x: gutter + x, y: bandTop, width: laneWidth, height: bandHeight)) {
-                            AnyView(TravelBand(minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60),
-                                height: bandHeight, detail: ret.travel, isReturn: true))
-                        })
-                    }
+                if let band = layout.returning {
+                    items.append(CalendarViewportItem(id: occurrence.id + ":return",
+                        frame: band.frame.offsetBy(dx: gutter, dy: 0)) { AnyView(band.view) })
                 }
-                let isDragging = draggingEventID == occurrence.id
                 let confirmedMeeting = CalendarDayCollectionView.nativeMovementEnabled && !isDragging
                     && occurrence.behavior == .event && occurrence.syncState == nil && occurrence.pendingWriteID == nil
                     ? occurrence.meeting : nil
                 items.append(CalendarViewportItem(id: occurrence.id,
-                    frame: CGRect(x: gutter + x + (isDragging ? CGFloat(dragDayShift) * width : 0),
-                                  y: max(0, start) + (isDragging ? dragOffsetY : 0),
-                                  width: laneWidth, height: blockHeight),
+                    frame: layout.event.offsetBy(dx: gutter, dy: 0),
                     zIndex: isDragging ? 1 : 0, retainsActiveGesture: isDragging,
                     move: occurrence.behavior == .event && occurrence.meeting != nil && occurrence.pendingWriteID == nil
                         ? CalendarViewportMove(id: occurrence.id, columnWidth: width,

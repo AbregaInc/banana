@@ -240,4 +240,68 @@ final class ProblemReportTests: XCTestCase {
         let source = try String(contentsOf: reporterURL, encoding: .utf8)
         XCTAssertTrue(source.contains("!ProblemReportOutbox.isAutomatedTestProcess()"))
     }
+
+    func testManualProblemReportSendsAheadOfQueuedSpikesEvenWhenSpikesAreRateLimited() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let service = FakeService()
+        await outbox.add(ProblemReport(id: "a-spike-0001", kind: .spike, detector: .storm, page: "plan"), device: device)
+        await outbox.add(ProblemReport(id: "a-spike-0002", kind: .spike, detector: .cpu, page: "mail"), device: device)
+        await outbox.add(ProblemReport(id: "z-manual-0001", kind: .problem, page: "mail", note: "User note"), device: device)
+
+        let transport: ProblemReportOutbox.Transport = { request in
+            service.answers = []
+            guard let body = request.httpBody,
+                  let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let kind = json["kind"] as? String else { return 400 }
+            let status = kind == "problem" ? 204 : 429
+            service.answers = [status]
+            return service.take(request)
+        }
+
+        let now = Date()
+        let sent = await outbox.send(host: "service.test", transport: transport, now: now, automatic: true)?.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(service.ids, ["z-manual-0001", "a-spike-0001"])
+        let remaining = await outbox.waiting()
+        XCTAssertEqual(remaining, ["a-spike-0001", "a-spike-0002"])
+        let backedOff = await outbox.send(host: "service.test", transport: transport, now: now.addingTimeInterval(5), automatic: true)
+        XCTAssertNil(backedOff)
+    }
+
+    func testManualProblemReportAddedDuringRateLimitedSpikeStillDrains() async throws {
+        let outbox = ProblemReportOutbox(folder: folder())
+        let device = self.device
+        await outbox.add(ProblemReport(id: "a-spike-0001", kind: .spike, detector: .storm, page: "plan"), device: device)
+
+        let lock = NSLock()
+        var recorded: [String] = []
+        var addedManual = false
+
+        let transport: ProblemReportOutbox.Transport = { request in
+            let body = request.httpBody ?? Data()
+            let json = (try? JSONSerialization.jsonObject(with: body) as? [String: Any]) ?? [:]
+            let id = json["id"] as? String ?? "?"
+            let kind = json["kind"] as? String ?? "?"
+            let shouldAdd: Bool = {
+                lock.lock(); defer { lock.unlock() }
+                recorded.append(id)
+                if kind == "spike", !addedManual {
+                    addedManual = true
+                    return true
+                }
+                return false
+            }()
+            if shouldAdd {
+                await outbox.add(ProblemReport(id: "z-manual-0002", kind: .problem, page: "plan", note: "Arrived in flight"), device: device)
+                return 429
+            }
+            return 204
+        }
+
+        let sent = await outbox.send(host: "service.test", transport: transport, now: Date(), automatic: true)?.value
+        XCTAssertEqual(sent, 1)
+        XCTAssertEqual(recorded, ["a-spike-0001", "z-manual-0002"])
+        let remaining = await outbox.waiting()
+        XCTAssertEqual(remaining, ["a-spike-0001"])
+    }
 }

@@ -88,10 +88,24 @@ struct CloudMailFeed: MailCloudFeedSource {
         return try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
     }
 
+    static func headBody(email: String, limit: Int) throws -> Data {
+        try JSONSerialization.data(withJSONObject: ["email": email.lowercased(), "limit": limit, "head": true] as [String: Any],
+                                   options: .sortedKeys)
+    }
+
+    func head(account: String, limit: Int) async throws -> MailCloudFeedPage {
+        guard (1...1000).contains(limit) else { throw GmailError.refused(.invalidArgument) }
+        return try await answer(account, body: try Self.headBody(email: account, limit: limit))
+    }
+
     func page(account: String, after: String?, limit: Int, fresh: Bool) async throws -> MailCloudFeedPage {
         guard (1...1000).contains(limit) else { throw GmailError.refused(.invalidArgument) }
+        return try await answer(account, body: try Self.pageBody(email: account, after: after, limit: limit, fresh: fresh))
+    }
+
+    private func answer(_ account: String, body: Data) async throws -> MailCloudFeedPage {
         let route = try await reference(account)
-        let (data, status) = try await transport("feed", route, try Self.pageBody(email: account, after: after, limit: limit, fresh: fresh))
+        let (data, status) = try await transport("feed", route, body)
         switch status {
         case 200:
             do { return try JSONDecoder().decode(MailCloudFeedPage.self, from: data) }

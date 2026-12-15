@@ -25,7 +25,6 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
     private static let maxPublishedChats = 40
     private static let maxMediaBytes = 2_500_000
-    private static let maxReceiptCount = 500
     private static let actionRetentionMS: Int64 = 24 * 60 * 60 * 1_000
 
     private struct PublishedRegistry: Codable, Equatable {
@@ -60,13 +59,26 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private var publishedStates: [String: MessagingRelayState] = [:]
     private var publishedThreads: [String: MessagingRelayThread] = [:]
     private var publishedActions: [String: MessagingRelayAction] = [:]
-    private var executedActions: [String: MessagingRelayAction] = [:]
+    private let deliveries = MessagingRelayDeliveries(file: MacWhatsAppRelayHost.executedURL)
     private var publishedRegistry = PublishedRegistry()
 
     private var publishedStateDigest: String?
     private var publishedThreadDigests: [String: String] = [:]
     private var publishedThreadMarkers: [String: String] = [:]
-    private var activeActionIDs: Set<String> = []
+    private lazy var claims = MessagingRelayClaims(MessagingRelayClaims.Ports(
+        device: BananaAccount.shared.deviceIdentifier,
+        now: { Self.nowMS() },
+        owner: { [weak self] in await self?.claimingOwner() },
+        settled: { [weak self] in self?.deliveries.settled($0) },
+        publish: { [weak self] in self?.publishAction(recordID: $0, $1) },
+        withdraw: { [weak self] in self?.withdrawActions($0) },
+        exchange: { await SpaceSyncLaunch.exchange(type: MessagingSyncAdapter.actionType, sent: $0, reason: "whatsapp-action-claim") },
+        execute: { [weak self] action in
+            guard let self else { return action.missingReceipt(error: WhatsAppRelayHostError.unavailable.localizedDescription) }
+            return await self.executeQueuedCloudAction(action)
+        },
+        pause: { (try? await Task.sleep(for: $0)) != nil }
+    ))
 
     private init() {
         loadPersistedState()
@@ -149,6 +161,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             account.resume()
             await account.refresh(account: accountID, force: false, unreadOnly: false)
         }
+        if let id = account.accountID, account.hasMoreChats, account.listLimit < MessagingRelayState.maxChats {
+            account.requestMoreChats(limit: MessagingRelayState.maxChats, unreadOnly: false)
+            await account.refresh(account: id, force: true)
+        }
         return await buildState()
     }
 
@@ -210,6 +226,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
         await account.resolveNames(WhatsAppInbox.identities(selected), account: accountID)
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
 
         return MessagingRelayThread(
             ownerJID: ownerJID,
@@ -229,11 +246,21 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
               account.connection != .revoked, account.connection != .failed else {
             throw WhatsAppRelayHostError.unavailable
         }
+        if query.archivedChatsOnly == true {
+            let chats = try await account.archivedChats(matching: query.query, limit: query.limit, account: accountID)
+            let owner = await resolvedOwnerJID(accountID: accountID)
+            await account.resolveNames(Set(chats.map(\.jid)), account: accountID)
+            guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+            let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: "") }
+            return MessagingRelaySearchResponse(archivedChats: results, messages: [], nextCursor: nil, ownerJID: owner)
+        }
         let data = try await account.read(.search(query.query, limit: max(1, min(query.limit, 100)), cursor: query.cursor), account: accountID)
         let rows = try WhatsAppInbox.records(data)
         await account.resolveNames(WhatsAppInbox.identities(rows), account: accountID)
         let nextCursor = try WhatsAppInbox.cursor(data)
-        return MessagingRelaySearchResponse(messages: rows.map(MessagingRelayMessage.init), nextCursor: nextCursor)
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        return MessagingRelaySearchResponse(messages: rows.map(MessagingRelayMessage.init), nextCursor: nextCursor, ownerJID: owner)
     }
 
     func liveMedia(_ query: MessagingRelayMediaRequest) async throws -> MessagingRelayMediaPayload {
@@ -247,18 +274,63 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         }
         let message = try await findMessage(chatJID: query.chatJID, messageID: query.messageID, accountID: accountID)
         let fileURL = try await account.inlineMedia(message, account: accountID, recover: query.recover)
-        let prepared = try await Task.detached(priority: .utility) {
+        var prepared = try await Task.detached(priority: .utility) {
             try Self.encodeMediaFile(at: fileURL, maxBytes: Self.maxMediaBytes)
         }.value
+        prepared.ownerJID = await resolvedOwnerJID(accountID: accountID)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
         return prepared
+    }
+
+    private static let portraitWait: Duration = .seconds(12)
+
+    @MainActor private final class PortraitRace {
+        private var continuation: CheckedContinuation<Bool, Never>?
+        init(_ continuation: CheckedContinuation<Bool, Never>) { self.continuation = continuation }
+        func settle(_ fetched: Bool) {
+            continuation?.resume(returning: fetched)
+            continuation = nil
+        }
+    }
+
+    func livePortrait(_ query: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let account = MacWhatsAppAccount.shared
+        guard let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        guard !query.jid.isEmpty, query.jid.utf8.count <= 256 else { throw WhatsAppRelayHostError.invalidMessage }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        let wait = Self.portraitWait
+        let settled = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            let race = PortraitRace(continuation)
+            Task { @MainActor in
+                _ = await account.profilePhoto(for: query.jid, full: query.full)
+                race.settle(true)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: wait)
+                race.settle(false)
+            }
+        }
+        let saved = await account.savedPortrait(for: query.jid, full: query.full)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        guard let saved else {
+            let absent = settled && account.connection == .online
+            return WhatsAppPortrait.Reply(status: absent ? .none : .unavailable, ownerJID: owner, full: query.full)
+        }
+        return await Task.detached(priority: .utility) {
+            WhatsAppPortrait.reply(saved: saved.bytes, identity: saved.identity, modified: saved.modified,
+                                   full: query.full, owner: owner, known: query.known)
+        }.value
     }
 
     func executeLiveAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard isAccessAllowed else {
             throw WhatsAppRelayHostError.unavailable
-        }
-        if let existing = executedActions[action.id] {
-            return existing
         }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
@@ -266,20 +338,43 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             throw WhatsAppRelayHostError.unavailable
         }
 
-        var receipt = action
-        receipt.updatedAtMS = Self.nowMS()
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        if !FileManager.default.fileExists(atPath: Self.hubDirectory.path) { Self.ensureHubDirectory() }
+        return try await deliveries.execute(action, owner: owner, afterDelivery: { [self] in
+            guard account.accountID == accountID else { return }
+            Task {
+                await account.refresh(account: accountID, force: false)
+                self.scheduleSync()
+            }
+        }) { [self] in
+            await dispatch(action, accountID: accountID)
+        }
+    }
 
+    private func dispatch(_ action: MessagingRelayAction, accountID: String) async -> MessagingRelayAction {
+        let account = MacWhatsAppAccount.shared
+        var receipt = action
         do {
+            guard isAccessAllowed, account.accountID == accountID,
+                  (account.names.linkedJID ?? accountID) == action.ownerJID,
+                  account.connection != .revoked, account.connection != .failed else {
+                throw WhatsAppRelayHostError.unavailable
+            }
             switch action.kind {
             case .send:
                 guard let text = action.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw WhatsAppRelayHostError.invalidMessage
                 }
+                receipt = action.unconfirmedReceipt
                 let data = try await account.read(.send(action.chatJID, text), account: accountID)
                 await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
-                guard try WhatsAppInbox.accepted(data, in: action.chatJID, names: account.names) else {
-                    throw WhatsAppRelayHostError.actionFailed("Message send failed")
+                guard account.accountID == accountID,
+                      let serverID = try WhatsAppInbox.acceptedMessageID(data, in: action.chatJID, names: account.names) else {
+                    throw WhatsAppRelayHostError.invalidMessage
                 }
+                receipt.messageID = serverID
+                receipt.deliveryUnconfirmed = nil
             case .react:
                 guard let messageID = action.messageID, let emoji = action.text else {
                     throw WhatsAppRelayHostError.invalidMessage
@@ -313,21 +408,24 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             case .archive:
                 try await account.changeChat(action.chatJID, action: .archive, account: accountID)
             case .unarchive:
-                throw WhatsAppRelayHostError.actionFailed("Unarchiving WhatsApp chats is unsupported")
+                try await account.changeChat(action.chatJID, action: .unarchive, account: accountID)
             case .markUnread:
                 try await account.changeChat(action.chatJID, action: .unread, account: accountID)
             }
             receipt.status = .done
             receipt.error = nil
-            await account.refresh(account: accountID, force: false)
-            scheduleSync()
+        } catch let rejection as MacWhatsAppAccount.WhatsAppRejectedError {
+            receipt.status = .failed
+            receipt.deliveryUnconfirmed = nil
+            receipt.error = rejection.message
         } catch {
             receipt.status = .failed
-            receipt.error = error.localizedDescription
+            if receipt.deliveryUnconfirmed != true {
+                receipt.error = error.localizedDescription
+            }
         }
 
         receipt.updatedAtMS = Self.nowMS()
-        recordExecutedAction(receipt)
         return receipt
     }
 
@@ -368,20 +466,11 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         for (recordID, action) in incoming {
             result[recordID] = .taken
             guard cloudEnabled else { continue }
-            publishedRegistry.actionIDs.insert(recordID)
-            guard action.status == .pending else {
-                publishedActions[recordID] = action
-                continue
+            if action.claimedBy == nil {
+                publishedRegistry.actionIDs.insert(recordID)
+                if action.status != .pending { publishedActions[recordID] = action }
             }
-            if let existing = executedActions[action.id] {
-                publishedActions[recordID] = existing
-                SyncReport.changed(MessagingSyncAdapter.actionType, [recordID])
-                continue
-            }
-            guard activeActionIDs.insert(action.id).inserted else { continue }
-            Task { [weak self] in
-                await self?.processQueuedCloudAction(recordID: recordID, action: action)
-            }
+            claims.adopt(recordID: recordID, action: action)
         }
         savePersistedRegistryAndCache()
         return result
@@ -395,6 +484,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 publishedActions.removeValue(forKey: id)
                 publishedRegistry.actionIDs.remove(id)
             }
+            claims.remove(recordIDs: ids)
         case MessagingSyncAdapter.stateType:
             for id in ids {
                 publishedRegistry.stateIDs.remove(id)
@@ -417,12 +507,12 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         publishedStates.removeAll()
         publishedThreads.removeAll()
         publishedActions.removeAll()
-        executedActions.removeAll()
+        deliveries.reset()
         publishedRegistry = PublishedRegistry()
         publishedStateDigest = nil
         publishedThreadDigests.removeAll()
         publishedThreadMarkers.removeAll()
-        activeActionIDs.removeAll()
+        claims.reset()
         try? FileManager.default.removeItem(at: Self.hubDirectory)
     }
 
@@ -566,34 +656,51 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             syncNeeded = true
         }
 
-        savePersistedRegistryAndCache()
         if syncNeeded {
+            savePersistedRegistryAndCache()
             SpaceSyncLaunch.sync(reason: "whatsapp-publish")
         }
     }
 
-    private func processQueuedCloudAction(recordID: String, action: MessagingRelayAction) async {
-        defer { activeActionIDs.remove(action.id) }
-        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return }
-        let receipt: MessagingRelayAction
+    private func claimingOwner() async -> String? {
+        let account = MacWhatsAppAccount.shared
+        guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled,
+              let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else { return nil }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        return account.accountID == accountID ? owner : nil
+    }
+
+    private func executeQueuedCloudAction(_ action: MessagingRelayAction) async -> MessagingRelayAction {
         do {
-            receipt = try await executeLiveAction(action)
+            return try await executeLiveAction(action)
         } catch {
-            var failed = action
-            failed.status = .failed
-            failed.error = error.localizedDescription
+            var failed = action.missingReceipt(error: error.localizedDescription)
             failed.updatedAtMS = Self.nowMS()
-            receipt = failed
+            return failed
         }
+    }
+
+    private func publishAction(recordID: String, _ action: MessagingRelayAction) {
         guard isAccessAllowed, AppSettings.currentWhatsAppCloudSyncEnabled else { return }
-        publishedActions[recordID] = receipt
+        publishedActions[recordID] = action
         publishedRegistry.actionIDs.insert(recordID)
         savePersistedRegistryAndCache()
         SyncReport.changed(MessagingSyncAdapter.actionType, [recordID])
         SpaceSyncLaunch.sync(reason: "whatsapp-action-receipt")
     }
 
+    private func withdrawActions(_ recordIDs: [String]) {
+        let held = recordIDs.filter { publishedActions.removeValue(forKey: $0) != nil || publishedRegistry.actionIDs.contains($0) }
+        guard !held.isEmpty else { return }
+        held.forEach { publishedRegistry.actionIDs.remove($0) }
+        savePersistedRegistryAndCache()
+        SyncReport.deleted(MessagingSyncAdapter.actionType, held)
+        SpaceSyncLaunch.sync(reason: "whatsapp-action-claim")
+    }
+
     private func purgeCloudRecords(reason: String) {
+        claims.reset()
         let stateIDs = Array(publishedRegistry.stateIDs.union([MessagingSyncAdapter.whatsAppStateID])).sorted()
         let threadIDs = Array(publishedRegistry.threadIDs).sorted()
         let actionIDs = Array(publishedRegistry.actionIDs.union(publishedActions.keys)).sorted()
@@ -627,7 +734,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             return nil
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
-        let directory = account.names.relayDirectory()
+        let shown = account.chats.map(\.jid)
+        await account.resolveNames(Set(shown), account: accountID)
+        guard account.accountID == accountID else { return nil }
+        let directory = account.names.relayDirectory(including: shown)
         let mappedChats = account.chats.map { chat in
             MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")
         }
@@ -668,23 +778,8 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         throw WhatsAppRelayHostError.invalidMessage
     }
 
-    private func recordExecutedAction(_ action: MessagingRelayAction) {
-        executedActions[action.id] = action
-        if executedActions.count > Self.maxReceiptCount {
-            let trimmed = executedActions.values
-                .sorted { $0.updatedAtMS > $1.updatedAtMS }
-                .prefix(Self.maxReceiptCount)
-            executedActions = Dictionary(uniqueKeysWithValues: trimmed.map { ($0.id, $0) })
-        }
-        saveExecutedActions()
-    }
-
     private func loadPersistedState() {
         Self.ensureHubDirectory()
-        if let data = try? Data(contentsOf: Self.executedURL),
-           let loaded = try? JSONDecoder().decode([String: MessagingRelayAction].self, from: data) {
-            executedActions = loaded
-        }
         if let data = try? Data(contentsOf: Self.registryURL),
            let loaded = try? JSONDecoder().decode(PublishedRegistry.self, from: data) {
             publishedRegistry = loaded
@@ -697,13 +792,6 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             publishedStateDigest = loaded.stateDigest
             publishedThreadDigests = loaded.threadDigests
             publishedThreadMarkers = loaded.threadMarkers
-        }
-    }
-
-    private func saveExecutedActions() {
-        Self.ensureHubDirectory()
-        if let data = try? JSONEncoder().encode(executedActions) {
-            try? data.write(to: Self.executedURL, options: .atomic)
         }
     }
 

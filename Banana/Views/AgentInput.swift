@@ -14,6 +14,7 @@ struct AgentInputField: View {
     var focused: FocusState<Bool>.Binding
     var context: Context = .conversation
     let send: () -> Void
+    var choose: ((AssistantOfflineChoice) -> Void)? = nil
     var talk: (() -> Void)? = nil
     var dictate: (() -> Void)? = nil
     @ObservedObject private var assistant = AssistantStore.shared
@@ -28,11 +29,76 @@ struct AgentInputField: View {
     private let radius: CGFloat = 26
     #endif
 
+    private var hasWords: Bool { !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     private var canSend: Bool {
-        assistant.available && !assistant.sending && !assistant.changingConversation && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        assistant.available && !assistant.sending && !assistant.changingConversation && hasWords
+    }
+
+    private var route: AssistantRoute {
+        #if os(iOS)
+        guard choose != nil, assistant.available || !assistant.checkingAvailability else { return .send }
+        return assistant.offlineRoute
+        #else
+        return .send
+        #endif
+    }
+
+    private func submit() {
+        guard let choose, route.offersChoice else { return send() }
+        if let choice = route.returnKeyChoice, allows(choice) { choose(choice) }
+    }
+
+    private func allows(_ choice: AssistantOfflineChoice) -> Bool {
+        guard hasWords, assistant.selected != nil, !assistant.busy, !assistant.sending, !assistant.changingConversation else { return false }
+        return choice == .sendWhenMacIsBack || assistant.available
     }
 
     var body: some View {
+        let offered = assistant.busy || !hasWords ? [] : route.choices
+        VStack(alignment: .trailing, spacing: 0) {
+            field(showsSend: offered.isEmpty)
+            if let choose, let primary = offered.first {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.s) {
+                        choiceButton(primary.other, prominent: false, choose: choose)
+                        choiceButton(primary, prominent: true, choose: choose)
+                    }
+                    VStack(alignment: .trailing, spacing: DS.Space.xs) {
+                        choiceButton(primary, prominent: true, choose: choose)
+                        choiceButton(primary.other, prominent: false, choose: choose)
+                    }
+                }
+                .padding(.horizontal, DS.Space.xs)
+                .padding(.bottom, DS.Space.xs)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("\(context.identifier).offline")
+            }
+        }
+        .padding(.vertical, DS.Space.xs)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            shape.fill(.regularMaterial)
+                .overlay { shape.strokeBorder(borderColor) }
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func choiceButton(_ choice: AssistantOfflineChoice, prominent: Bool,
+                              choose: @escaping (AssistantOfflineChoice) -> Void) -> some View {
+        Button { choose(choice) } label: {
+            Text(choice.title(deviceName: DeviceRole.current.name))
+                .font(.footnote.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize()
+                .frame(minHeight: 36)
+        }
+            .buttonStyle(AppButtonStyle(kind: prominent ? .primary : .secondary, size: .small))
+            .disabled(!allows(choice))
+            .accessibilityIdentifier(choice.identifier)
+    }
+
+    private func field(showsSend: Bool) -> some View {
         HStack(alignment: .bottom, spacing: DS.Space.xs) {
             TextField(context.prompt, text: $text,
                       prompt: Text(context.prompt).foregroundColor(DS.Palette.quietText), axis: .vertical)
@@ -42,11 +108,11 @@ struct AgentInputField: View {
                 .lineLimit(1...context.lineLimit)
                 .focused(focused)
                 .submitLabel(.send)
-                .onSubmit(send)
+                .onSubmit(submit)
                 .onChange(of: text) { _, value in
                     guard value.hasSuffix("\n") else { return }
                     text = String(value.dropLast()).trimmingCharacters(in: .whitespaces)
-                    send()
+                    submit()
                 }
                 .disabled(context == .review && assistant.busy)
                 .padding(.vertical, DS.Space.s)
@@ -86,7 +152,7 @@ struct AgentInputField: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel("Stop")
                 .accessibilityIdentifier("\(context.identifier).stop")
-            } else {
+            } else if showsSend {
                 Button(action: send) {
                     actionIcon("arrow.up", enabled: canSend)
                 }
@@ -98,13 +164,6 @@ struct AgentInputField: View {
         }
         .padding(.leading, DS.Space.l)
         .padding(.trailing, DS.Space.xs)
-        .padding(.vertical, DS.Space.xs)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            shape.fill(.regularMaterial)
-                .overlay { shape.strokeBorder(borderColor) }
-                .allowsHitTesting(false)
-        }
     }
 
     private var borderColor: Color {

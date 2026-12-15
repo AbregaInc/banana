@@ -42,72 +42,11 @@ struct MailComposerBox: View {
     private var style: MailComposerBoxStyle { navigation.dock?.mode == .full ? .full : .docked }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: style == .docked ? DS.Space.xs : DS.Space.s) {
+        VStack(alignment: .leading, spacing: rowSpacing) {
             handle
-            if session.isSample {
-                MailSampleChip(text: "Sample \u{2014} nothing is really sent")
-                    .accessibilityIdentifier(MailID.composerSampleNote)
-            }
-            if model.isForeign {
-                if let url = model.gmailDraftsURL { Link("Continue in Gmail", destination: url) }
-                Button("Edit as text") { Task { await model.rewriteAsText() } }
-            }
-            if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
-            MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isForeign)
-            if model.host == nil {
-                MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
-            }
-            MailDivider(axis: .horizontal)
-            MailComposerBodyArea(session: session, model: model, focused: $focused,
-                                 linking: $linking, toolsBelow: false).disabled(model.isForeign)
-            if style == .full {
-                MailSignatureBlock(model: model).disabled(model.isForeign)
-                if let quote = model.quote { MailQuotedBlock(part: quote) }
-            }
-            if let suggestion, suggestionContext == model.assistantDraftContext {
-                VStack(alignment: .leading, spacing: DS.Space.xs) {
-                    Text("Suggested draft").font(.subheadline.weight(.medium))
-                    ScrollView { Text(suggestion).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
-                        .frame(maxHeight: 120)
-                    HStack {
-                        Button("Use draft") {
-                            guard session.composer === model, suggestionContext == model.assistantDraftContext else { return }
-                            let meta = suggestionMeta
-                            model.writeAssistantDraft(suggestion)
-                            if let meta,
-                               let regen = model.recordAssistantDraftApplied(
-                                   suggestion,
-                                   account: meta.account,
-                                   register: meta.register,
-                                   inboundPrompt: meta.inboundPrompt
-                               ) {
-                                session.recordVoiceFeedback(regen)
-                            }
-                            clearAssistantSuggestion()
-                        }
-                        Button("Dismiss") { clearAssistantSuggestion() }
-                    }
-                    .buttonStyle(.borderless)
-                }
-            }
-            if model.canUndoAssistantDraft || draftFeedback != nil {
-                HStack(spacing: DS.Space.s) {
-                    if model.canUndoAssistantDraft {
-                        Button("Undo") { model.undoAssistantDraft() }
-                            .buttonStyle(.plain)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .accessibilityIdentifier(MailID.composerAssistantUndo)
-                    }
-                    Spacer(minLength: 0)
-                    if let draftFeedback { MailAIFeedbackRow(feedback: draftFeedback, noting: model.aiPicture?.noting == true) }
-                }
-            }
-            if let aiDisplay, let aiFeedback, aiKey == currentAIKey, !aiDisplay.isDraft {
-                MailAIOutcomePanel(display: aiDisplay, feedback: aiFeedback, form: $aiForm, writing: thinking,
-                                   write: writeFromPicker, dismiss: dismissAIResult)
-            }
-            if model.allowsScheduling { MailSendLaterPanel(model: model) }
+            VStack(alignment: .leading, spacing: rowSpacing) { fields }
+                .frame(minHeight: style == .full ? 0 : nil, maxHeight: style == .full ? .infinity : nil, alignment: .top)
+                .clipShape(MailComposerFieldsBounds(clips: style == .full))
             MailDivider(axis: .horizontal)
             footer
         }
@@ -164,6 +103,75 @@ struct MailComposerBox: View {
         .animation(.snappy(duration: 0.25), value: style)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.composer)
+    }
+
+    private var rowSpacing: CGFloat { style == .docked ? DS.Space.xs : DS.Space.s }
+
+    @ViewBuilder private var fields: some View {
+        if session.isSample {
+            MailSampleChip(text: "Sample \u{2014} nothing is really sent")
+                .accessibilityIdentifier(MailID.composerSampleNote)
+        }
+        if model.isForeign {
+            if let url = model.gmailDraftsURL { Link("Continue in Gmail", destination: url) }
+            Button("Edit as text") { Task { await model.rewriteAsText() } }
+        }
+        if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
+        MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isForeign)
+        if model.host == nil {
+            MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
+        }
+        MailDivider(axis: .horizontal)
+        MailComposerBodyArea(session: session, model: model, focused: $focused,
+                             linking: $linking, toolsBelow: false).disabled(model.isForeign)
+        if style == .full {
+            MailSignatureBlock(model: model).disabled(model.isForeign)
+            if let quote = model.quote { MailQuotedBlock(part: quote) }
+        }
+        if let suggestion, suggestionContext == model.assistantDraftContext {
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                Text("Suggested draft").font(.subheadline.weight(.medium))
+                ScrollView { Text(suggestion).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled) }
+                    .frame(maxHeight: 120)
+                HStack {
+                    Button("Use draft") {
+                        guard session.composer === model, suggestionContext == model.assistantDraftContext else { return }
+                        let meta = suggestionMeta
+                        model.writeAssistantDraft(suggestion)
+                        if let meta,
+                           let regen = model.recordAssistantDraftApplied(
+                               suggestion,
+                               account: meta.account,
+                               register: meta.register,
+                               inboundPrompt: meta.inboundPrompt
+                           ) {
+                            session.recordVoiceFeedback(regen)
+                        }
+                        clearAssistantSuggestion()
+                    }
+                    Button("Dismiss") { clearAssistantSuggestion() }
+                }
+                .buttonStyle(.borderless)
+            }
+        }
+        if model.canUndoAssistantDraft || draftFeedback != nil {
+            HStack(spacing: DS.Space.s) {
+                if model.canUndoAssistantDraft {
+                    Button("Undo") { model.undoAssistantDraft() }
+                        .buttonStyle(.plain)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier(MailID.composerAssistantUndo)
+                }
+                Spacer(minLength: 0)
+                if let draftFeedback { MailAIFeedbackRow(feedback: draftFeedback, noting: model.aiPicture?.noting == true) }
+            }
+        }
+        if let aiDisplay, let aiFeedback, aiKey == currentAIKey, !aiDisplay.isDraft {
+            MailAIOutcomePanel(display: aiDisplay, feedback: aiFeedback, form: $aiForm, writing: thinking,
+                               write: writeFromPicker, dismiss: dismissAIResult)
+        }
+        if model.allowsScheduling { MailSendLaterPanel(model: model) }
     }
 
     static var surface: Color {
@@ -504,6 +512,14 @@ struct MailComposerBox: View {
     }
 }
 
+private struct MailComposerFieldsBounds: Shape {
+    var clips: Bool
+
+    func path(in rect: CGRect) -> Path {
+        Path(clips ? rect : rect.insetBy(dx: -4096, dy: -4096))
+    }
+}
+
 struct MailSendSplitButton: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
@@ -512,72 +528,41 @@ struct MailSendSplitButton: View {
     var includeSendAndDone = true
     var beforeLater: (() -> Void)?
 
-    private var showsSendAndDone: Bool {
+    private var showsArchiveToggle: Bool {
         includeSendAndDone && model.canSendAndDone && model.schedule == nil
     }
 
     var body: some View {
-        if showsSendAndDone {
+        if showsArchiveToggle {
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.Space.xs) {
-                    plainSendButton
-                    sendAndDoneCapsule
+                HStack(spacing: DS.Space.s) {
+                    MailArchiveOnSendToggle(navigation: session.navigation)
+                    primarySendCapsule
                 }
                 .fixedSize()
                 VStack(alignment: .trailing, spacing: DS.Space.xs) {
-                    sendAndDoneCapsule
-                    plainSendButton
+                    primarySendCapsule
+                    MailArchiveOnSendToggle(navigation: session.navigation)
                 }
                 .fixedSize()
             }
-            .disabled(!model.isReady)
-            .opacity(model.isReady ? 1 : 0.5)
-        } else {
-            HStack(spacing: 0) {
-                Button { session.sendComposer() } label: {
-                    Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
-                        .font(.body.weight(.semibold))
-                        .padding(.leading, DS.Space.l)
-                        .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
-                        .frame(minHeight: 40)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .composerShortcut(.return, .command)
-                .accessibilityLabel(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
-                .accessibilityIdentifier(sendIdentifier)
-                .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
-                laterButton
+            .background {
+                Button("") { session.sendComposer(thenDone: true) }
+                    .composerShortcut(.return, [.command, .shift])
+                    .disabled(!model.isReady)
+                    .opacity(0)
+                    .frame(width: 0, height: 0)
+                    .accessibilityHidden(true)
             }
-            .foregroundStyle(.white)
-            .background(DS.Palette.accent, in: Capsule())
-            .fixedSize()
-            .disabled(!model.isReady)
-            .opacity(model.isReady ? 1 : 0.5)
+        } else {
+            primarySendCapsule
         }
     }
 
-    private var plainSendButton: some View {
-        Button { session.sendComposer() } label: {
-            Text("Send")
-                .font(.body.weight(.semibold))
-                .padding(.horizontal, DS.Space.l)
-                .frame(minHeight: 40)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .composerShortcut(.return, .command)
-        .foregroundStyle(.primary)
-        .overlay { Capsule().strokeBorder(DS.Palette.separator) }
-        .accessibilityLabel("Send")
-        .accessibilityIdentifier(sendIdentifier)
-        .help("Send (\u{2318}Return)")
-    }
-
-    private var sendAndDoneCapsule: some View {
+    private var primarySendCapsule: some View {
         HStack(spacing: 0) {
-            Button { session.sendComposer(thenDone: true) } label: {
-                Text("Send and Archive")
+            Button { session.sendComposer() } label: {
+                Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
                     .font(.body.weight(.semibold))
                     .padding(.leading, DS.Space.l)
                     .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
@@ -585,14 +570,17 @@ struct MailSendSplitButton: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .composerShortcut(.return, [.command, .shift])
-            .accessibilityLabel("Send and Archive")
-            .accessibilityIdentifier(MailID.sendAndDone)
-            .help("Send and Archive (\u{21E7}\u{2318}Return)")
+            .composerShortcut(.return, .command)
+            .accessibilityLabel(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
+            .accessibilityIdentifier(sendIdentifier)
+            .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
             laterButton
         }
         .foregroundStyle(.white)
         .background(DS.Palette.accent, in: Capsule())
+        .fixedSize()
+        .disabled(!model.isReady)
+        .opacity(model.isReady ? 1 : 0.5)
     }
 
     @ViewBuilder private var laterButton: some View {
@@ -659,22 +647,19 @@ struct MailComposerFoldedField: View {
 
 struct MailDiscardDraftItem: View {
     let session: MailSession
-    @ObservedObject var navigation: MailNavigation
+    @ObservedObject private var commands: MailCommandState
 
     init(session: MailSession) {
         self.session = session
-        _navigation = ObservedObject(wrappedValue: session.navigation)
-    }
-
-    private var draft: MailDraftID? {
-        (navigation.reader ?? session.pane.reader)?.conversation?.draft
+        _commands = ObservedObject(wrappedValue: session.commands)
     }
 
     var body: some View {
-        if navigation.composer != nil || draft != nil {
+        let state = commands.snapshot
+        if state.hasComposer || state.draft != nil {
             Button(role: .destructive) {
-                if navigation.composer != nil { session.discardComposer() }
-                else if let draft { session.discardKept(draft) }
+                if state.hasComposer { session.discardComposer() }
+                else if let draft = state.draft { session.discardKept(draft) }
             } label: { Label("Discard draft", systemImage: "trash") }
                 .accessibilityIdentifier(MailID.discardDraft)
         }

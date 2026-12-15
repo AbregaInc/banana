@@ -7,27 +7,6 @@ import AppKit
 
 @MainActor
 enum MailPushes {
-    static let category = NotificationRoute.mailCategory
-    static let doneAction = NotificationRoute.mailDoneAction
-    static let readAction = NotificationRoute.mailReadAction
-
-    static func register() {
-        let center = UNUserNotificationCenter.current()
-        center.getNotificationCategories { existing in
-            var categories = existing.filter { $0.identifier != category }
-            categories.insert(UNNotificationCategory(
-                identifier: category,
-                actions: [
-                    UNNotificationAction(identifier: doneAction, title: "Done", options: []),
-                    UNNotificationAction(identifier: readAction, title: "Mark as Read", options: []),
-                ],
-                intentIdentifiers: [],
-                options: [.customDismissAction]
-            ))
-            center.setNotificationCategories(categories)
-        }
-    }
-
     static func target(of notification: UNNotification) -> BananaService.MailPushTarget? {
         BananaService.mailAlertTarget(notification.request.content.userInfo)
     }
@@ -45,13 +24,9 @@ enum MailPushes {
         return true
     }
 
-    static func handle(_ response: UNNotificationResponse) async {
-        guard let target = target(of: response.notification) else { return }
-        switch NotificationRoute.of(
-            identifier: response.notification.request.identifier,
-            category: response.notification.request.content.categoryIdentifier,
-            userInfo: response.notification.request.content.userInfo
-        ).action(response.actionIdentifier) {
+    static func handle(_ action: NotificationRoute.Action, for notification: UNNotification) async {
+        guard let target = target(of: notification) else { return }
+        switch action {
         case .openMail:
             openInApp(target)
         case .markMailDone:
@@ -90,13 +65,18 @@ enum MailPushes {
     }
 
     private static func apply(_ change: MailChange, to target: BananaService.MailPushTarget) async {
-        if let session = await MailApplication.shared.readySession() {
-            if let message = target.message {
-                _ = session.source.apply(change, to: .message(MailMessageID(account: target.account, message: message)))
-            } else if let thread = target.thread {
-                _ = session.source.apply(change, to: .conversations([MailConversationID(account: target.account, thread: thread)]))
-            }
+        let destination: MailTarget
+        if let message = target.message {
+            destination = .message(MailMessageID(account: target.account, message: message))
+        } else if let thread = target.thread {
+            destination = .conversations([MailConversationID(account: target.account, thread: thread)])
+        } else { return }
+        guard let source = await MailApplication.shared.readySession()?.source.liveMailSource else { return }
+        var applied = await source.applyFromNotification(change, to: destination)
+        if !applied, await MailPushWake.catchUp(budget: .seconds(12), target: target) {
+            applied = await source.applyFromNotification(change, to: destination)
         }
+        guard applied else { return }
         cleared(target, tellService: true)
     }
 
@@ -111,16 +91,8 @@ enum MailPushes {
         let center = UNUserNotificationCenter.current()
         center.getDeliveredNotifications { delivered in
             let gone = delivered.compactMap { note -> String? in
-                guard note.request.content.categoryIdentifier == category
-                        || BananaService.isMailAlertPush(note.request.content.userInfo),
-                      let noteTarget = BananaService.mailAlertTarget(note.request.content.userInfo),
-                      noteTarget.account == target.account else { return nil }
-                if let msg = target.message {
-                    return noteTarget.message == msg ? note.request.identifier : nil
-                }
-                if let thread = target.thread {
-                    return noteTarget.thread == thread ? note.request.identifier : nil
-                }
+                guard let alert = BananaService.mailAlertTarget(note.request.content.userInfo),
+                      target.clears(alert) else { return nil }
                 return note.request.identifier
             }
             if !gone.isEmpty { NotificationWrites.removeDelivered(gone) }

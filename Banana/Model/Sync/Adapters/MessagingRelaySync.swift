@@ -1,6 +1,5 @@
 import CryptoKit
 import Foundation
-import Security
 
 struct MessagingRelayChat: Codable, Equatable, Sendable {
     var jid: String
@@ -25,6 +24,12 @@ struct MessagingRelayState: Codable, Equatable, Sendable {
     var names: [String: String]
     var groups: [String: String]
     var aliases: [String: String]
+
+    func hasSameContent(as other: Self) -> Bool {
+        var comparable = self
+        comparable.updatedAtMS = other.updatedAtMS
+        return comparable == other
+    }
 
     func capped(maxChats: Int = Self.maxChats, maxBytes: Int = Self.maxPlaintextBytes) -> MessagingRelayState {
         var copy = self
@@ -163,12 +168,40 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
     var updatedAtMS: Int64
     var status: Status
     var error: String?
+    var deliveryUnconfirmed: Bool?
+    var claimedBy: String?
+
+    var identity: String { ownerJID + "\n" + id }
+
+    var repeatsSafely: Bool { kind != .send }
+
+    func claim(by device: String, at ms: Int64) -> Self {
+        Self(id: id, ownerJID: ownerJID, kind: kind, chatJID: chatJID, createdAtMS: ms, updatedAtMS: ms,
+             status: .failed, claimedBy: device)
+    }
+
+    var unconfirmedReceipt: Self {
+        var receipt = self
+        receipt.status = .failed
+        receipt.deliveryUnconfirmed = true
+        receipt.error = "Delivery unconfirmed. Check the conversation before sending again."
+        return receipt
+    }
+
+    func missingReceipt(error: String) -> Self {
+        if kind == .send { return unconfirmedReceipt }
+        var failed = self
+        failed.status = .failed
+        failed.error = error
+        return failed
+    }
 }
 
 struct MessagingRelayMediaPayload: Codable, Equatable, Sendable {
     var filename: String
     var mimeType: String
     var dataBase64: String
+    var ownerJID: String?
 }
 
 struct MessagingRelayHistoryRequest: Codable, Equatable, Sendable {
@@ -178,14 +211,17 @@ struct MessagingRelayHistoryRequest: Codable, Equatable, Sendable {
 }
 
 struct MessagingRelaySearchRequest: Codable, Equatable, Sendable {
+    var archivedChatsOnly: Bool? = nil
     var query: String
     var limit: Int
     var cursor: String?
 }
 
 struct MessagingRelaySearchResponse: Codable, Equatable, Sendable {
+    var archivedChats: [MessagingRelayChat]? = nil
     var messages: [MessagingRelayMessage]
     var nextCursor: String?
+    var ownerJID: String?
 }
 
 struct MessagingRelayMediaRequest: Codable, Equatable, Sendable {
@@ -201,7 +237,7 @@ struct MessagingSyncEnvelope: Codable, Equatable, Sendable {
     var updatedAt: Int64
 }
 
-final class MessagingSyncCrypto: @unchecked Sendable {
+final class MessagingSyncCrypto: Sendable {
     enum OpenResult<Value: Equatable & Sendable>: Equatable, Sendable {
         case ok(Value)
         case missingKey
@@ -214,78 +250,52 @@ final class MessagingSyncCrypto: @unchecked Sendable {
     private static let service = "com.bananatheapp.messaging-sync"
     private static let accountPrefix = "messaging-sync-key-v1:"
 
-    private let lock = NSLock()
-    private let keychainBacked: Bool
-    private var keys: [String: SymmetricKey] = [:]
+    private let store: SyncKeyStore
 
     private init() {
-        self.keychainBacked = true
+        #if os(iOS)
+        store = SyncKeyStore(
+            service: Self.service,
+            accountPrefix: Self.accountPrefix,
+            allowsGeneration: false,
+            preferredKeyStorageKey: "messaging.sync.preferredKeyID"
+        )
+        #else
+        store = SyncKeyStore(service: Self.service, accountPrefix: Self.accountPrefix)
+        #endif
     }
 
-    init(key: SymmetricKey) {
-        self.keychainBacked = false
-        let kid = Self.keyID(for: key)
-        self.keys = [kid: key]
+    convenience init(key: SymmetricKey) { self.init(keys: [key]) }
+    init(keys: [SymmetricKey]) { store = SyncKeyStore(keys: keys) }
+
+    init(
+        read: @escaping () -> SyncKeyStore.Read,
+        insert: @escaping (String, Data) -> OSStatus,
+        allowsGeneration: Bool,
+        preferredKeyStorageKey: String? = nil,
+        defaults: UserDefaults? = nil
+    ) {
+        store = SyncKeyStore(
+            read: read,
+            insert: insert,
+            allowsGeneration: allowsGeneration,
+            preferredKeyStorageKey: preferredKeyStorageKey,
+            defaults: defaults
+        )
     }
 
-    init(keys: [SymmetricKey]) {
-        self.keychainBacked = false
-        var map: [String: SymmetricKey] = [:]
-        for key in keys {
-            map[Self.keyID(for: key)] = key
-        }
-        self.keys = map
-    }
+    func registerTestKey(_ key: SymmetricKey) { store.registerTestKey(key) }
+    func hasExistingKey() -> Bool { store.existingPrimaryKey() != nil }
+    func canSeal() -> Bool { store.primaryKey() != nil }
 
-    func registerTestKey(_ key: SymmetricKey) {
-        guard !keychainBacked else { return }
-        lock.withLock {
-            keys[Self.keyID(for: key)] = key
-        }
-    }
-
-    func canSeal() -> Bool {
-        lock.withLock { primaryKeyLocked() != nil }
-    }
-
-    func exportPrimaryKeyBase64() -> String? {
-        lock.withLock {
-            guard let (_, key) = primaryKeyLocked() else { return nil }
-            return key.withUnsafeBytes { Data($0) }.base64EncodedString()
-        }
-    }
+    func exportPrimaryKeyBase64() -> String? { store.exportPrimaryKeyBase64() }
 
     @discardableResult
-    func importKeyBase64(_ raw: String) -> Bool {
-        guard let data = Data(base64Encoded: raw.trimmingCharacters(in: .whitespacesAndNewlines)),
-              data.count == 32 else { return false }
-        let key = SymmetricKey(data: data)
-        let kid = Self.keyID(for: key)
-        return lock.withLock {
-            if keys[kid] != nil { return true }
-            if keychainBacked {
-                let insertion: [String: Any] = [
-                    kSecClass as String: kSecClassGenericPassword,
-                    kSecAttrService as String: Self.service,
-                    kSecAttrAccount as String: Self.accountPrefix + kid,
-                    kSecAttrSynchronizable as String: true,
-                    kSecUseDataProtectionKeychain as String: true,
-                    kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-                    kSecValueData as String: data,
-                ]
-                let status = SecItemAdd(insertion as CFDictionary, nil)
-                if status != errSecSuccess && status != errSecDuplicateItem {
-                    return false
-                }
-            }
-            keys[kid] = key
-            return true
-        }
-    }
+    func importKeyBase64(_ raw: String, prefer: Bool = false) -> Bool { store.importKeyBase64(raw, prefer: prefer) }
 
     func seal<Value: Encodable>(_ value: Value, syncType: String, recordID: String, updatedAt: Int64) -> MessagingSyncEnvelope? {
         guard !syncType.isEmpty, !recordID.isEmpty else { return nil }
-        guard let (kid, key) = lock.withLock({ primaryKeyLocked() }) else { return nil }
+        guard let (kid, key) = store.primaryKey() else { return nil }
         guard let payload = try? JSONEncoder().encode(value),
               let box = try? ChaChaPoly.seal(payload, using: key, authenticating: Self.aad(syncType: syncType, recordID: recordID, keyID: kid)) else {
             return nil
@@ -311,7 +321,7 @@ final class MessagingSyncCrypto: @unchecked Sendable {
               let box = try? ChaChaPoly.SealedBox(combined: combined) else {
             return .invalid
         }
-        guard let key = lock.withLock({ keyLocked(for: envelope.kid) }) else {
+        guard let key = store.key(for: envelope.kid) else {
             return .missingKey
         }
         guard let plaintext = try? ChaChaPoly.open(box, using: key, authenticating: Self.aad(syncType: syncType, recordID: recordID, keyID: envelope.kid)),
@@ -321,81 +331,11 @@ final class MessagingSyncCrypto: @unchecked Sendable {
         return .ok(decoded)
     }
 
-    private func primaryKeyLocked() -> (kid: String, key: SymmetricKey)? {
-        if let kid = keys.keys.min(), let key = keys[kid] {
-            return (kid, key)
-        }
-        guard keychainBacked else { return nil }
-        reloadKeychainLocked()
-        if let kid = keys.keys.min(), let key = keys[kid] {
-            return (kid, key)
-        }
-        return createAndStoreKeychainKeyLocked()
-    }
-
-    private func keyLocked(for kid: String) -> SymmetricKey? {
-        if let existing = keys[kid] { return existing }
-        guard keychainBacked else { return nil }
-        reloadKeychainLocked()
-        return keys[kid]
-    }
-
-    private func reloadKeychainLocked() {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitAll,
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess else { return }
-        let items: [Data]
-        if let array = result as? [Data] { items = array }
-        else if let single = result as? Data { items = [single] }
-        else { items = [] }
-        for data in items where data.count == 32 {
-            let key = SymmetricKey(data: data)
-            keys[Self.keyID(for: key)] = key
-        }
-    }
-
-    private func createAndStoreKeychainKeyLocked() -> (kid: String, key: SymmetricKey)? {
-        let key = SymmetricKey(size: .bits256)
-        let kid = Self.keyID(for: key)
-        let data = key.withUnsafeBytes { Data($0) }
-        let insertion: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.service,
-            kSecAttrAccount as String: Self.accountPrefix + kid,
-            kSecAttrSynchronizable as String: true,
-            kSecUseDataProtectionKeychain as String: true,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
-            kSecValueData as String: data,
-        ]
-        let status = SecItemAdd(insertion as CFDictionary, nil)
-        if status == errSecSuccess {
-            keys[kid] = key
-            return (kid, key)
-        }
-        if status == errSecDuplicateItem {
-            reloadKeychainLocked()
-            if let existingKid = keys.keys.min(), let existingKey = keys[existingKid] {
-                return (existingKid, existingKey)
-            }
-        }
-        return nil
-    }
-
     private static func aad(syncType: String, recordID: String, keyID: String) -> Data {
         Data("banana.messaging.v1:\(syncType):\(recordID):\(keyID)".utf8)
     }
 
-    static func keyID(for key: SymmetricKey) -> String {
-        let digest = key.withUnsafeBytes { SHA256.hash(data: $0) }
-        return digest.prefix(8).map { String(format: "%02x", $0) }.joined()
-    }
+    static func keyID(for key: SymmetricKey) -> String { SyncKeyStore.keyID(for: key) }
 }
 
 @MainActor
@@ -425,6 +365,14 @@ enum MessagingSyncAdapter {
 
     static func actionRecordID(_ actionID: String) -> String {
         "act:" + actionID
+    }
+
+    static func claimRecordID(actionID: String, device: String) -> String {
+        "claim:" + actionID + ":" + device
+    }
+
+    static func claimPrefix(actionID: String) -> String {
+        "claim:" + actionID + ":"
     }
 
     @MainActor
@@ -538,5 +486,229 @@ enum MessagingSyncAdapter {
             return ms > 0 ? Date(timeIntervalSince1970: Double(ms) / 1_000) : nil
         }
         return binding
+    }
+}
+
+@MainActor
+final class MessagingRelayDeliveries {
+    private let file: URL
+    private var receipts: [String: MessagingRelayAction]?
+    private var running: [String: Task<MessagingRelayAction, Error>] = [:]
+
+    init(file: URL) {
+        self.file = file
+    }
+
+    func reset() {
+        running.values.forEach { $0.cancel() }
+        running.removeAll()
+        receipts = nil
+    }
+
+    func settled(_ action: MessagingRelayAction) -> MessagingRelayAction? {
+        if receipts == nil, FileManager.default.fileExists(atPath: file.path),
+           let data = try? Data(contentsOf: file),
+           let stored = try? JSONDecoder().decode([String: MessagingRelayAction].self, from: data) {
+            receipts = Dictionary(stored.values.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        return receipts?[action.identity]
+    }
+
+    func execute(
+        _ action: MessagingRelayAction,
+        owner: String,
+        afterDelivery: @escaping @MainActor () -> Void = {},
+        dispatch: @escaping @MainActor () async -> MessagingRelayAction
+    ) async throws -> MessagingRelayAction {
+        let key = action.identity
+        if let task = running[key] { return try await task.value }
+        if receipts == nil {
+            var loaded: [String: MessagingRelayAction] = [:]
+            if FileManager.default.fileExists(atPath: file.path) {
+                let data = try Data(contentsOf: file)
+                for receipt in try JSONDecoder().decode([String: MessagingRelayAction].self, from: data).values {
+                    loaded[receipt.identity] = receipt
+                }
+            }
+            receipts = loaded
+        }
+        if let receipt = receipts?[key] { return receipt }
+        guard !owner.isEmpty, owner == action.ownerJID, action.status == .pending else {
+            var failed = action
+            failed.status = .failed
+            failed.error = "The linked WhatsApp account changed."
+            return failed
+        }
+        let task = Task { @MainActor in
+            defer { if !Task.isCancelled { running[key] = nil } }
+            try Task.checkCancellation()
+            if action.kind == .send {
+                try record(action.unconfirmedReceipt)
+            }
+            let receipt = await dispatch()
+            if !Task.isCancelled {
+                try? record(receipt)
+                receipts?[key] = receipt
+                if receipt.status == .done { afterDelivery() }
+            }
+            return receipt
+        }
+        running[key] = task
+        return try await task.value
+    }
+
+    private func record(_ receipt: MessagingRelayAction) throws {
+        var updated = receipts ?? [:]
+        updated[receipt.identity] = receipt
+        if updated.count > 500 {
+            let expired = updated.values
+                .filter { $0.deliveryUnconfirmed != true && $0.identity != receipt.identity }
+                .sorted { $0.updatedAtMS < $1.updatedAtMS }
+                .prefix(updated.count - 500)
+            for item in expired { updated[item.identity] = nil }
+        }
+        try JSONEncoder().encode(updated).write(to: file, options: .atomic)
+        receipts = updated
+    }
+}
+
+@MainActor
+final class MessagingRelayClaims {
+    struct Ports {
+        var device: String
+        var now: @MainActor () -> Int64
+        var owner: @MainActor () async -> String?
+        var settled: @MainActor (MessagingRelayAction) -> MessagingRelayAction?
+        var publish: @MainActor (String, MessagingRelayAction) -> Void
+        var withdraw: @MainActor ([String]) -> Void
+        var exchange: @MainActor ([String]) async -> [String: Int64]?
+        var execute: @MainActor (MessagingRelayAction) async -> MessagingRelayAction
+        var pause: @MainActor (Duration) async -> Bool
+    }
+
+    static let lifetimeMS: Int64 = 120_000
+    static let retries: [Duration] = [.seconds(5), .seconds(10), .seconds(20), .seconds(40), .seconds(60)]
+
+    private let ports: Ports
+    private var waiting: [String: MessagingRelayAction] = [:]
+    private var stamped: [String: Int64] = [:]
+    private var outranked: Set<String> = []
+    private var tasks: [String: Task<Void, Never>] = [:]
+
+    init(_ ports: Ports) { self.ports = ports }
+
+    var isIdle: Bool { tasks.isEmpty }
+
+    func adopt(recordID: String, action: MessagingRelayAction) {
+        if let device = action.claimedBy {
+            guard recordID == MessagingSyncAdapter.claimRecordID(actionID: action.id, device: device) else { return }
+            if device != ports.device || stamped[recordID] == nil { stamped[recordID] = action.updatedAtMS }
+            return
+        }
+        guard recordID == MessagingSyncAdapter.actionRecordID(action.id) else { return }
+        guard action.status == .pending else {
+            if waiting.removeValue(forKey: recordID) != nil { release(action.id) }
+            return
+        }
+        waiting[recordID] = action
+        guard tasks[recordID] == nil else { return }
+        tasks[recordID] = Task { [weak self] in
+            await self?.resolve(recordID)
+            self?.tasks[recordID] = nil
+        }
+    }
+
+    func remove(recordIDs: [String]) {
+        for recordID in recordIDs {
+            stamped[recordID] = nil
+            if let action = waiting.removeValue(forKey: recordID) { release(action.id) }
+        }
+    }
+
+    func reset() {
+        tasks.values.forEach { $0.cancel() }
+        tasks.removeAll()
+        waiting.removeAll()
+        stamped.removeAll()
+        outranked.removeAll()
+    }
+
+    private func release(_ actionID: String) {
+        let mine = MessagingSyncAdapter.claimRecordID(actionID: actionID, device: ports.device)
+        outranked.remove(actionID)
+        if stamped.removeValue(forKey: mine) != nil { ports.withdraw([mine]) }
+    }
+
+    private func finish(_ recordID: String, _ receipt: MessagingRelayAction) {
+        waiting[recordID] = nil
+        ports.publish(recordID, receipt)
+        release(receipt.id)
+    }
+
+    private func resolve(_ recordID: String) async {
+        var failures = 0
+        while let action = waiting[recordID], !Task.isCancelled {
+            guard let owner = await ports.owner(), !owner.isEmpty, owner == action.ownerJID else {
+                waiting[recordID] = nil
+                return
+            }
+            guard waiting[recordID] == action else { continue }
+            if let receipt = ports.settled(action) {
+                finish(recordID, receipt)
+                return
+            }
+            let mine = MessagingSyncAdapter.claimRecordID(actionID: action.id, device: ports.device)
+            let held = stamped[mine]
+            if held == nil || (action.repeatsSafely && ports.now() - (held ?? 0) >= Self.lifetimeMS) {
+                let at = ports.now()
+                stamped[mine] = at
+                ports.publish(mine, action.claim(by: ports.device, at: at))
+            }
+            guard let order = await ports.exchange([mine]), let rank = order[mine] else {
+                let delay = Self.retries[min(failures, Self.retries.count - 1)]
+                failures += 1
+                guard await ports.pause(delay) else { return }
+                continue
+            }
+            failures = 0
+            guard waiting[recordID] == action else { continue }
+            let prefix = MessagingSyncAdapter.claimPrefix(actionID: action.id)
+            let ahead = order.filter { $0.key != mine && $0.key.hasPrefix(prefix) && $0.value < rank }.map(\.key)
+            let now = ports.now()
+            for rival in ahead where stamped[rival] == nil { stamped[rival] = now }
+            let alive = ahead.compactMap { stamped[$0] }.filter { now - $0 < Self.lifetimeMS }
+            if !ahead.isEmpty && !action.repeatsSafely { outranked.insert(action.id) }
+            if alive.isEmpty {
+                if outranked.contains(action.id) {
+                    var unknown = action.unconfirmedReceipt
+                    unknown.updatedAtMS = now
+                    finish(recordID, unknown)
+                    return
+                }
+                var receipt = await ports.execute(action)
+                receipt.claimedBy = nil
+                finish(recordID, receipt)
+                return
+            }
+            let wait = max(1_000, min(Self.lifetimeMS, (alive.min() ?? now) + Self.lifetimeMS - now))
+            guard await ports.pause(.milliseconds(wait)) else { return }
+        }
+    }
+}
+
+struct MessagingRelayThreadCache {
+    private var byOwner: [String: [String: MessagingRelayThread]] = [:]
+
+    func threads(owner: String) -> [String: MessagingRelayThread] {
+        byOwner[owner] ?? [:]
+    }
+
+    mutating func adopt(_ thread: MessagingRelayThread) -> Bool {
+        let owner = thread.ownerJID
+        let chat = thread.chatJID
+        let previous = byOwner[owner]?[chat]
+        guard thread.updatedAtMS >= (previous?.updatedAtMS ?? 0) else { return false }
+        byOwner[owner, default: [:]][chat] = thread
+        return previous?.messages != thread.messages || previous?.hasEarlierOnMac != thread.hasEarlierOnMac
     }
 }

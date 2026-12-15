@@ -68,6 +68,13 @@ final class RoutineStore: ObservableObject {
         return removed
     }
 
+    func dropRedundantDefaults(order: [UUID: Int64]) {
+        let redundant = Routine.redundantDefaults(in: routines, templates: Self.seed(), order: order)
+        guard !redundant.isEmpty else { return }
+        for id in redundant.sorted(by: { $0.uuidString < $1.uuidString }) { delete(id) }
+        PlaybackDiagnostics.shared.log("☑️ cues", "removed \(redundant.count) default cue(s) the account already had")
+    }
+
     func restore(_ removed: Removed<Routine>) {
         routines.putBack(removed)
         save()

@@ -248,7 +248,7 @@ import CoreText
     }
 
     private func actionSource(deliveryAPI: (any GmailAPI)? = nil, senderPolicyAPI: (any MailSenderPolicyAPI)? = nil,
-                              feed: PushFeed? = nil, clock: any MailClock = SystemMailClock(),
+                              feed: (any MailCloudFeedSource)? = nil, clock: any MailClock = SystemMailClock(),
                               accounts: [String] = ["a@example.com"]) async throws -> (MailStores, MailIntentStore, MailLiveSource, MailRow) {
         let stores = try await stores()
         let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
@@ -1114,6 +1114,206 @@ import CoreText
         return record
     }
 
+    private func insertReviewMessage(_ stores: MailStores, conversation: MailConversationID) async throws -> MailMessageID {
+        let id = MailMessageID(account: conversation.account, message: "review")
+        let wire = GmailMessage(id: id.message, threadId: conversation.thread, labelIds: ["INBOX"],
+            historyId: 2, internalDate: 2_000, payload: GmailPart(headers: [
+                GmailHeader(name: "From", value: "noor@plan.example"),
+                GmailHeader(name: "To", value: conversation.account),
+                GmailHeader(name: "Cc", value: "other@plan.example"),
+                GmailHeader(name: "Message-ID", value: "<review@plan.example>"),
+                GmailHeader(name: "Subject", value: "Action"),
+            ]))
+        _ = try await MailWriter(stores: stores, sink: nil).transact {
+            try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: 2, headers: MessageHeaders(payload: wire.payload), structure: nil),
+                                          account: conversation.account, myAddresses: [conversation.account], in: $0)
+        }
+        return id
+    }
+
+    func testReviewedReplyOnlyPersistsApprovedRecipientsIncludingClearedCc() async throws {
+        let (stores, intent, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let anchor = try await insertReviewMessage(stores, conversation: row.id)
+        try await prepareDrafts(source, intent)
+        let reviewed = MailReviewedDraft(to: ["noor@plan.example"], cc: [], bcc: ["copy@plan.example"],
+                                         subject: "Reviewed", body: "Final text")
+        let draft = try await source.assistantCreateAndSaveDraft(kind: .replyAll(to: anchor), reviewed: reviewed, scope: "test-account")
+        let stored = try await intent.draftRecord(scope: "test-account", id: draft.id)
+        let snapshot = try XCTUnwrap(stored?.snapshot)
+        XCTAssertEqual(snapshot.replyToMessage, anchor)
+        XCTAssertEqual(snapshot.inReplyTo, "<review@plan.example>")
+        XCTAssertEqual(snapshot.to.map(\.address), reviewed.to)
+        XCTAssertTrue(snapshot.cc.isEmpty)
+        XCTAssertEqual(snapshot.bcc.map(\.address), reviewed.bcc)
+        XCTAssertEqual(snapshot.body, MailPlainText.text("Final text"))
+    }
+
+    func testReviewedReplyCannotReplaceAManualReplyCreatedDuringPreview() async throws {
+        let (stores, intent, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let anchor = try await insertReviewMessage(stores, conversation: row.id)
+        try await prepareDrafts(source, intent)
+        let reviewed = MailReviewedDraft(to: ["noor@plan.example"], cc: [], bcc: [], subject: "Approved", body: "New")
+        var manual = outgoingRecord(state: .editing, conversation: row.id)
+        manual.snapshot.replyToMessage = anchor
+        manual.snapshot.attachments = [.init(id: "file", name: "notes.pdf", bytes: 42, file: nil, isExecutable: false)]
+        let inserted = try await intent.putDraftRecord(manual, expectedGeneration: nil)
+        XCTAssertTrue(inserted)
+        do {
+            _ = try await source.assistantCreateAndSaveDraft(kind: .reply(to: anchor), reviewed: reviewed, scope: manual.scope)
+            XCTFail("The existing draft requires review")
+        } catch is AssistantFailure {}
+        let records = try await intent.draftRecords(scope: manual.scope)
+        XCTAssertEqual(records.map(\.snapshot), [manual.snapshot])
+    }
+
+    func testLateDraftAccessAndContextReplacementIsolateWorkAndCaches() async throws {
+        let (_, intent, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let api = MailDraftDriverTests.Provider()
+        func install(_ scope: String?, allow: Bool) async throws {
+            try await source.prepareDrafts(intent: intent, scope: scope, api: api,
+                contextAllowed: { allow }, compose: { try GmailDraftComposition(snapshot: $0) })
+            source.accessChanged()
+        }
+        try await install(nil, allow: false)
+        XCTAssertFalse(source.canCompose)
+        try await install("session-a", allow: false)
+        XCTAssertTrue(source.canCompose)
+        var draft = await source.newDraft(.new(account: row.id.account))
+        draft.subject = "First session"
+        source.save(draft)
+        await source.finishSends(within: 1)
+        let saved = try await intent.draftRecord(scope: "session-a", id: draft.id)
+        XCTAssertEqual(saved?.needsDelivery, true)
+        try await install(nil, allow: false)
+        XCTAssertFalse(source.canCompose)
+        let afterSignOut = await source.draft(draft.id)
+        XCTAssertNil(afterSignOut)
+        try await install("session-b", allow: true)
+        XCTAssertTrue(source.canCompose)
+        source.save(draft)
+        let other = await source.newDraft(.new(account: row.id.account))
+        let dispatched = expectation(description: "Current context dispatches its draft")
+        await api.setHook { dispatched.fulfill() }
+        _ = source.send(other.id, .init(hold: 0, thenDone: false))
+        await source.finishSends(within: 2)
+        await fulfillment(of: [dispatched], timeout: 5)
+        let wrongScope = try await intent.draftRecord(scope: "session-b", id: draft.id)
+        XCTAssertNil(wrongScope)
+        let old = try await intent.draftRecord(scope: "session-a", id: draft.id)
+        XCTAssertEqual(old?.needsDelivery, true)
+        let requests = await api.requests
+        XCTAssertFalse(requests.contains { $0.content?.subject == "First session" })
+        XCTAssertTrue(requests.contains { $0.action == .create })
+    }
+
+    #if DEBUG || MAIL_ENGINE_HARNESS
+    func testInstallingDraftsRefreshesEachListOnceAndKeepsRecoveryQuestions() async throws {
+        let (_, intent, source, row) = try await actionSource()
+        for index in 0..<10 {
+            var draft = outgoingRecord(state: .editing, conversation: row.id)
+            draft.snapshot.id = .init(raw: "saved-\(index)")
+            draft.acknowledgedRevision = draft.revision
+            if index == 0 { draft.state = .uncertain; draft.legacyReview = true }
+            let inserted = try await intent.putDraftRecord(draft, expectedGeneration: nil)
+            XCTAssertTrue(inserted)
+        }
+        let inbox = MailScope(place: .mailbox(.inbox))
+        let drafts = MailScope(place: .mailbox(.drafts))
+        let observations = [inbox, drafts].map { source.observeList($0, limit: 20) { _ in } }
+        defer { observations.forEach { $0.cancel() } }
+        var refreshed: [MailScope] = []
+        source.listRefreshScheduled = { refreshed.append($0) }
+        try await prepareDrafts(source, intent)
+        XCTAssertEqual(refreshed.count, 2)
+        XCTAssertEqual(Set(refreshed), [inbox, drafts])
+        XCTAssertTrue(source.hasUnfinishedSends)
+        XCTAssertEqual(source.status.value.questions.map(\.choices), [[.keepAsDraft]])
+        try await prepareDrafts(source, intent)
+        XCTAssertEqual(refreshed.count, 2)
+    }
+    #endif
+
+    #if !MAIL_ENGINE_HARNESS
+    func testRejectedCompositionRestoresArchiveAndOffersToEditTheSameDraft() async throws {
+        let (_, intent, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        var record = outgoingRecord(state: .editing, conversation: row.id)
+        record.snapshot.subject = String(repeating: "a", count: 999)
+        record.awaitingFirstEdit = true
+        let inserted = try await intent.putDraftRecord(record, expectedGeneration: nil)
+        XCTAssertTrue(inserted)
+        let api = MailDraftDriverTests.Provider()
+        await api.setHook { throw GmailDraftValidationFailure.badRequest }
+        try await source.prepareDrafts(intent: intent, scope: record.scope, api: api,
+            contextAllowed: { true }, compose: { try GmailDraftComposition(snapshot: $0) })
+
+        let initial = expectation(description: "Thread in inbox")
+        let restored = expectation(description: "Archive reversed")
+        var began = false, reversed = false
+        let list = source.observeList(MailSession.inbox, limit: 10) { page in
+            guard page.rows.contains(where: { $0.id == row.id }) else { return }
+            if !began { began = true; initial.fulfill() }
+            if page.appliedThrough > 0, !reversed { reversed = true; restored.fulfill() }
+        }
+        defer { list.cancel() }
+        await fulfillment(of: [initial], timeout: 5)
+        let rejected = expectation(description: "Edit the rejected composition")
+        var edit: (@MainActor () -> Void)?
+        let session = MailSession(source: source, now: Date(), deviceName: "Mac") { toast, action in
+            XCTAssertNotEqual(toast.action, .retry)
+            if toast.action == .editDraft {
+                XCTAssertEqual(toast.action?.title, "Edit Draft")
+                edit = action
+                rejected.fulfill()
+            }
+        }
+        session.pendingSend = PendingSend(draft: record.snapshot.id, host: row.id)
+        session.finishSendAndDone(MailUndoEntry(kind: .change(.sendAndDone, .done),
+            receipt: .init(sequence: 0, count: nil), description: "Sent and archived", scope: MailSession.inbox))
+        await fulfillment(of: [rejected, restored], timeout: 5)
+        XCTAssertNil(session.undoStack.top)
+        XCTAssertTrue(session.pendingDeliveryReceipts.isEmpty)
+        edit?()
+        let composer = try XCTUnwrap(session.composer)
+        await composer.waitForDraft()
+        XCTAssertEqual(composer.draftID, record.snapshot.id)
+        XCTAssertEqual(composer.subject, record.snapshot.subject)
+        let requests = await api.requests
+        XCTAssertEqual(requests.map(\.action), [.create])
+    }
+    #endif
+
+    func testLegacySendOffersOnlyKeepAsDraftAndNeverSends() async throws {
+        let (_, intent, source, row) = try await actionSource()
+        var legacy = outgoingRecord(state: .uncertain, conversation: row.id)
+        legacy.legacyReview = true
+        let inserted = try await intent.putDraftRecord(legacy, expectedGeneration: nil)
+        XCTAssertTrue(inserted)
+        try await prepareDrafts(source, intent)
+        let question = try XCTUnwrap(source.status.value.questions.first)
+        XCTAssertEqual(question.choices, [.keepAsDraft])
+        #if !MAIL_ENGINE_HARNESS
+        XCTAssertEqual(question.choices.compactMap(\.draftActionTitle), [MailScheduleCopy.keepAsDraft])
+        XCTAssertEqual(MailChoice.checkAgain.draftActionTitle, "Check again")
+        #endif
+        _ = try await source.resolveDraftQuestion(legacy.snapshot.id, choice: .keepAsDraft)
+        let recovered = try await intent.draftRecord(scope: legacy.scope, id: legacy.snapshot.id)
+        XCTAssertEqual(recovered?.state, .editing)
+        XCTAssertEqual(recovered?.revision, legacy.revision + 1)
+        XCTAssertTrue(source.status.value.questions.isEmpty)
+    }
+
+    #if !MAIL_ENGINE_HARNESS && (DEBUG || MAIL_FIXTURES)
+    func testVoiceFeedbackUsesLiveSourceThroughWrapperAndExcludesFixtures() async throws {
+        let (_, _, source, _) = try await actionSource()
+        let controller = MessagesInboxController(defaults: nil)
+        let fixture = MailFixtureSource(defaults: nil)
+        XCTAssertNotNil(MailVoiceFeedbackStore.writer(for: source))
+        XCTAssertNotNil(MailVoiceFeedbackStore.writer(for: MessagesCompositeSource(email: source, controller: controller)))
+        XCTAssertNil(MailVoiceFeedbackStore.writer(for: fixture))
+        XCTAssertNil(MailVoiceFeedbackStore.writer(for: MessagesCompositeSource(email: fixture, controller: controller)))
+    }
+    #endif
+
     func testReplyUsesCachedHeadersAlongsideAnImportedDraft() async throws {
         let (stores, intent, source, row) = try await actionSource()
         let sender = "noor@plan.example"
@@ -1674,6 +1874,32 @@ import CoreText
         XCTAssertEqual(source.status.value.store, .ready)
         events.cancel(); list.cancel()
     }
+    func testMailNotificationWaitsForPersistedActionAndRejectsMissingMessages() async throws {
+        let (stores, _, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let missing = await source.applyFromNotification(.done, to: .message(.init(account: row.id.account, message: "absent")))
+        XCTAssertFalse(missing)
+        let target = MailTarget.message(.init(account: row.id.account, message: "m"))
+        let injection = try await Task.detached { try DatabaseQueue(path: stores.directories.intentDatabase.path) }.value
+        try await injection.write {
+            try $0.execute(sql: "CREATE TRIGGER fail_push BEFORE INSERT ON label_intent BEGIN SELECT RAISE(ABORT,'injected failure'); END")
+        }
+        let failed = await source.applyFromNotification(.done, to: target)
+        XCTAssertFalse(failed)
+        try await injection.write { try $0.execute(sql: "DROP TRIGGER fail_push") }
+        let saved = await source.applyFromNotification(.done, to: target)
+        XCTAssertTrue(saved)
+    }
+
+    func testMailNotificationConversationsTargetResolvesIndexedReadingWithoutLoadedRows() async throws {
+        let (stores, _, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider())
+        let missing = await source.applyFromNotification(.done, to: .conversations([MailConversationID(account: row.id.account, thread: "absent")]))
+        XCTAssertFalse(missing)
+        let saved = await source.applyFromNotification(.done, to: .conversations([row.id]))
+        XCTAssertTrue(saved)
+        let inbox = try await MailIndexReader(stores: stores).page(PageRequest(view: .unified(.inbox), account: nil, filters: [], before: nil, limit: 20))
+        XCTAssertFalse(inbox.contains { $0.thread == row.id.thread })
+    }
+
     func testLiveIntentFailurePublishesFailureAndUnchangedAcknowledgedRows() async throws {
         let (stores, intent, source, row) = try await actionSource()
         let injection = try await Task.detached { try DatabaseQueue(path: stores.directories.intentDatabase.path) }.value
@@ -2133,6 +2359,19 @@ import CoreText
         ]))
         XCTAssertEqual(paged2.rows.map(\.subject), ["Contract"])
         XCTAssertFalse(paged2.hasMore)
+
+        let disjunctive = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Kyoto OR Contract",
+            "includeRemote": false,
+        ]))
+        XCTAssertEqual(Set(disjunctive.rows.map(\.subject)), Set(["Kyoto Trip", "Contract"]))
+
+        let disjunctiveMulti = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "query": "Kyoto Trip OR Lunch",
+            "maxThreads": 4,
+            "includeRemote": false,
+        ]))
+        XCTAssertEqual(Set(disjunctiveMulti.matches), Set(["Kyoto Trip", "Lunch"]))
     }
 
     func testAssistantThreadEvidenceSelectionKeyComparePaginationDraftsAndAttachments() async throws {
@@ -2632,6 +2871,8 @@ import CoreText
         try await source.prepareActions(intent: intent)
         let initial = await source.catchUpFromPush(budget: .seconds(2), includeContent: false)
         XCTAssertTrue(initial)
+        let metadataRequests = await feed.contentRequests
+        XCTAssertTrue(metadataRequests.isEmpty)
 
         await feed.resetLog()
         let wireAlert = try onDemandWire(id: "m-alert", thread: "t-alert", subject: "Targeted Alert", text: "Targeted alert body")
@@ -2654,9 +2895,12 @@ import CoreText
         XCTAssertEqual(pages.first, "b@example.com")
         XCTAssertEqual(Set(pages), ["a@example.com", "b@example.com"])
 
+        let repeated = await source.catchUpFromPush(budget: .seconds(5), account: "b@example.com",
+                                                    thread: "t-alert", message: "m-alert")
+        XCTAssertTrue(repeated)
         let requests = await feed.contentRequests
-        XCTAssertTrue(requests.contains { $0.account == "b@example.com" && $0.ids == ["m-alert"] })
-        XCTAssertFalse(requests.contains { $0.ids.contains("m-old-archive") })
+        XCTAssertEqual(requests.map(\.account), ["b@example.com"])
+        XCTAssertEqual(requests.flatMap(\.ids), ["m-alert"])
 
         let fullReads = await api.fullReads
         XCTAssertEqual(fullReads, 0)
@@ -2665,6 +2909,79 @@ import CoreText
         XCTAssertEqual(conv.subject, "Targeted Alert")
         XCTAssertEqual(conv.messages.first?.body, .text)
     }
+
+    #if DEBUG || MAIL_ENGINE_HARNESS
+    func testIdleCloudPollsLeaveListReadsAloneAndRefreshOnlyChangedPagingScopes() async throws {
+        let feed = OnDemandFeed()
+        let a = "a@example.com", b = "b@example.com"
+        let (_, intent, source, row) = try await actionSource(deliveryAPI: GmailIntentDeliveryTests.Provider(),
+                                                             feed: feed, accounts: [a, b])
+        try await prepareDrafts(source, intent)
+        func poll(_ cursor: String, pending: Set<String> = [], entries: [MailCloudFeedPage.Entry] = []) async {
+            await feed.setPages([a: MailCloudFeedPage(epoch: "v1", cursor: cursor, more: false,
+                                                     complete: !pending.contains(a), entries: entries),
+                                 b: MailCloudFeedPage(epoch: "v1", cursor: cursor, more: false,
+                                                     complete: !pending.contains(b), entries: [])])
+            let ok = await source.catchUpFromPush(budget: .seconds(5), includeContent: false)
+            XCTAssertTrue(ok)
+        }
+        await poll("1")
+        let unified = MailScope(place: .mailbox(.inbox))
+        let inboxA = MailScope(place: .mailbox(.inbox), account: a)
+        let inboxB = MailScope(place: .mailbox(.inbox), account: b)
+        let label = MailScope(place: .label(account: a, id: "Label_1"))
+        let scopes = [unified, inboxA, inboxB, label, MailScope(place: .mailbox(.drafts)),
+                      MailScope(place: .mailbox(.outbox)), MailScope(place: .search("is:unread"), localSearchOnly: true)]
+        var scheduled: [MailScope] = []
+        source.listRefreshScheduled = { scheduled.append($0) }
+        let initial = expectation(description: "All initial windows loaded")
+        initial.expectedFulfillmentCount = scopes.count
+        let pending = expectation(description: "Cloud enumeration advertises more rows")
+        let complete = expectation(description: "Final page clears the lower bound")
+        let arrived = expectation(description: "Committed labels still reach the inbox")
+        var snapshots: [MailScope: MailListSnapshot] = [:]
+        let subscriptions = scopes.map { scope in
+            source.observeList(scope, limit: 10) { snapshot in
+                let previous = snapshots.updateValue(snapshot, forKey: scope)
+                if previous == nil { initial.fulfill() }
+                guard scope == unified else { return }
+                if previous?.hasMore == false && snapshot.hasMore && snapshot.total.isAtLeast { pending.fulfill() }
+                if previous?.hasMore == true && !snapshot.hasMore && !snapshot.total.isAtLeast { complete.fulfill() }
+                if snapshot.rows.contains(where: { $0.id == row.id && $0.isStarred }) { arrived.fulfill() }
+            }
+        }
+        defer { subscriptions.forEach { $0.cancel() } }
+        await fulfillment(of: [initial], timeout: 5)
+        XCTAssertEqual(scheduled.count, scopes.count)
+        scheduled.removeAll()
+        await feed.resetLog()
+        for cursor in ["2", "3", "4"] { await poll(cursor) }
+        let polls = await feed.pageAccounts
+        XCTAssertEqual(polls.count, 6)
+        XCTAssertEqual(scheduled.count, 0, "Idle polling must not cancel and reschedule list work")
+        let counts = XCTAttachment(string: "accountPolls=\(polls.count) subscriptions=\(scopes.count) scheduledListRefreshes=\(scheduled.count)")
+        counts.name = "Idle cloud poll list work"
+        counts.lifetime = .keepAlways
+        add(counts)
+        await poll("5", pending: [a])
+        await fulfillment(of: [pending], timeout: 5)
+        XCTAssertEqual(Set(scheduled), [unified, inboxA, label])
+        XCTAssertEqual(source.accounts.first(where: { $0.id == a })?.downloadingOlderMail, true)
+        scheduled.removeAll()
+        await poll("6", pending: [a, b])
+        XCTAssertEqual(scheduled, [inboxB])
+        scheduled.removeAll()
+        await poll("7", pending: [a])
+        XCTAssertEqual(scheduled, [inboxB])
+        scheduled.removeAll()
+        await poll("8")
+        await fulfillment(of: [complete], timeout: 5)
+        XCTAssertEqual(Set(scheduled), [unified, inboxA, label])
+        XCTAssertEqual(source.accounts.first(where: { $0.id == a })?.downloadingOlderMail, false)
+        await poll("9", entries: [.init(id: "m", thread: row.id.thread, history: "2", date: 1000, labels: ["INBOX", "STARRED"])])
+        await fulfillment(of: [arrived], timeout: 5)
+    }
+    #endif
 
     func testCheckNowWakesSleepingCloudSyncAndUsesTenSecondCloudCadence() async throws {
         let feed = PushFeed()

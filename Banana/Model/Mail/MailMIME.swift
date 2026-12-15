@@ -41,8 +41,9 @@ extension MIMEStructure {
             .replacingOccurrences(of: "\n\t", with: "")
         var item = Invite(partID: partID)
         var components: [String] = []
-        var proposedStart: Date?
-        var proposedEnd: Date?
+        var eventStart: Date?
+        var eventStartAllDay = false
+        var eventEnd: Date?
 
         for rawLine in unfolded.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
@@ -85,19 +86,39 @@ extension MIMEStructure {
                         if !comment.isEmpty { item.comment = comment }
                     }
                 case "DTSTART":
-                    if proposedStart == nil { proposedStart = parseICSDate(rawValue, params: params) }
+                    if eventStart == nil {
+                        eventStart = parseICSDate(rawValue, params: params)
+                        eventStartAllDay = isAllDayICSDate(rawValue, params: params)
+                    }
                 case "DTEND":
-                    if proposedEnd == nil { proposedEnd = parseICSDate(rawValue, params: params) }
+                    if eventEnd == nil { eventEnd = parseICSDate(rawValue, params: params) }
                 default:
                     break
                 }
             }
         }
+        item.start = eventStart
+        item.end = eventEnd
+        if eventStart != nil { item.isAllDay = eventStartAllDay }
         if item.method?.uppercased() == "COUNTER" {
-            item.proposedStart = proposedStart
-            item.proposedEnd = proposedEnd
+            item.proposedStart = eventStart
+            item.proposedEnd = eventEnd
         }
         return item.uid != nil && item.method != nil ? item : nil
+    }
+
+    private static func isAllDayICSDate(_ rawValue: String, params: String) -> Bool {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        var explicitValue: String?
+        for param in params.split(separator: ";") {
+            let kv = param.split(separator: "=", maxSplits: 1)
+            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).uppercased() == "VALUE" {
+                explicitValue = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")).uppercased()
+                break
+            }
+        }
+        if let explicitValue { return explicitValue == "DATE" }
+        return trimmed.count == 8
     }
 
     private static let windowsTimeZoneAliases: [String: String] = [

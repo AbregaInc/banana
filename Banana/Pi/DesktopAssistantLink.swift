@@ -64,6 +64,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var hostingEnabled: Bool
         var source: LinkedDevice.Source
         var updatedAtMS: Int64
+        var whatsAppLinked: Bool? = nil
 
         var publicKeyData: Data? {
             Data(base64Encoded: publicKey)
@@ -95,6 +96,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         var locallyDisconnectedHostIDs: Set<String> = []
         var revokedByHostNames: [String: String] = [:]
         var autoTailscaleAddress: String?
+        var hostMemory: DesktopHostMemory?
+        var answeringHostIDs: [String: String]?
     }
 
     private static let enroll = "desktop.enroll.v2"
@@ -146,6 +149,10 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     private var detectedTailscaleAddress: String?
     private var cloudHost: Task<Void, Never>?
     private var listener: NWListener?
+    private var advertisedWhatsAppLinked: Bool?
+    private var whatsAppCancellable: AnyCancellable?
+    private var hostRetry = DesktopHostRetry()
+    private var hostRetryTask: Task<Void, Never>?
     private var connections: [UUID: NWConnection] = [:]
     private var activeConnectionsByDevice: [String: Set<UUID>] = [:]
     private var activeCloudJobsByDevice: [String: Set<String>] = [:]
@@ -154,6 +161,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     @Published private(set) var targetHost: DiscoveredHost? {
         didSet {
             isPaired = targetHost != nil
+            PlaybackDiagnostics.shared.log("🖥 link", "host \(targetHost?.name ?? "none"), \(availableHosts.count) available")
             if targetHost != nil {
                 UserDefaults.standard.set(true, forKey: "desktopLink.hasPairing")
             } else {
@@ -169,7 +177,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     @Published private(set) var lastModelError: String?
     @Published private(set) var lastConnectedRoute: DesktopPeerLink.Route?
     @Published private(set) var lastConnectedModel: Model?
+    @Published private(set) var isProbingAvailability = false
+    @Published private(set) var hasProbedAvailability = false
 
+    private var lastProbeCompletedAt: Date?
+    private var activeModelProbe: Task<Model?, Never>?
+    private var probeGeneration: UInt64 = 0
     private var clientState = PersistedClientState()
     #endif
 
@@ -206,8 +219,30 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 self?.reconcileForAccountChange()
             }
 
+        #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let whatsApp = MacWhatsAppAccount.shared
+        advertisedWhatsAppLinked = Self.whatsAppLinked(account: whatsApp.accountID, connection: whatsApp.connection)
+        whatsAppCancellable = whatsApp.$accountID.combineLatest(whatsApp.$connection)
+            .map { Self.whatsAppLinked(account: $0, connection: $1) }
+            .removeDuplicates()
+            .receive(on: RunLoop.main)
+            .sink { [weak self] linked in
+                guard let self, self.advertisedWhatsAppLinked != linked else { return }
+                self.advertisedWhatsAppLinked = linked
+                PlaybackDiagnostics.shared.log("🖥 link", "WhatsApp \(linked ? "linked" : "not linked") on this Mac")
+                self.publishOwnPeerRecordIfNeeded()
+            }
+        #endif
+
         reconcileForAccountChange()
     }
+
+    #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private static func whatsAppLinked(account: String?, connection: MacWhatsAppAccount.Connection) -> Bool {
+        DesktopPeerRecord.whatsAppLinked(available: FeatureAccessStore.shared.whatsAppAvailable, account: account,
+                                         sessionLost: connection == .revoked || connection == .failed)
+    }
+    #endif
 
     func forget() throws {
         #if os(macOS)
@@ -225,6 +260,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     func clearSyncedPeerDataForAccountChange() {
+        accountKeyRefresh?.cancel()
+        accountKeyRefresh = nil
+        accountKeyAdopted = false
         syncedRecords.removeAll()
         lastPublishedOwnRecordID = nil
         lastPublishedOwnRecord = nil
@@ -235,6 +273,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #else
         if !storeCaptureInjected {
             clientState.autoTailscaleAddress = nil
+            clientState.hostMemory = nil
             savePersistedState()
             reconcileHosts()
         }
@@ -261,6 +300,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #if os(macOS)
         reconcileSyncedClients()
         #else
+        PlaybackDiagnostics.shared.log("🖥 link", "adopted \(incoming.count) peer record(s), \(syncedRecords.values.filter { $0.role == .host }.count) host(s) known")
+        rememberHosts()
         reconcileHosts()
         #endif
         return result
@@ -274,17 +315,34 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #if os(macOS)
         reconcileSyncedClients()
         #else
+        rememberHosts()
         reconcileHosts()
         #endif
     }
 
-    func noteMissingDesktopPeerSyncKey() {}
+    #if !os(macOS)
+    private func rememberHosts() {
+        var memory = clientState.hostMemory ?? DesktopHostMemory()
+        guard memory.remember(syncedRecords) else { return }
+        clientState.hostMemory = memory
+        savePersistedState()
+    }
+    #endif
+
+    func noteMissingDesktopPeerSyncKey() {
+        guard !loggedMissingPeerKey else { return }
+        loggedMissingPeerKey = true
+        PlaybackDiagnostics.shared.log("🖥 link", "host records wait for the account key")
+    }
+
+    private var loggedMissingPeerKey = false
 
     private func postDidChange() {
         NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     private func reconcileForAccountChange() {
+        refreshAccountKey()
         #if os(macOS)
         if BananaAccount.shared.isSignedIn && UserDefaults.standard.object(forKey: Self.hostingDisabledKey) == nil {
             hostingEnabled = true
@@ -308,6 +366,28 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         reconcileHosts()
         publishOwnPeerRecordIfNeeded()
         #endif
+    }
+
+    private var accountKeyRefresh: Task<Void, Never>?
+    private var accountKeyAdopted = false
+
+    private func refreshAccountKey() {
+        guard BananaAccount.shared.isSignedIn, !accountKeyAdopted, accountKeyRefresh == nil else { return }
+        accountKeyRefresh = Task { [weak self] in
+            let raw = await BananaAccount.shared.linkKey()
+            guard let self else { return }
+            self.accountKeyRefresh = nil
+            guard let raw, let changed = DesktopPeerSyncCrypto.shared.adoptAccountKeyBase64(raw) else {
+                PlaybackDiagnostics.shared.log("🖥 link", "account key not received")
+                return
+            }
+            self.accountKeyAdopted = true
+            PlaybackDiagnostics.shared.log("🖥 link", changed ? "account key adopted" : "account key current")
+            guard await SpaceSyncLaunch.adaptersJoined() else { return }
+            self.lastPublishedOwnRecord = nil
+            self.publishOwnPeerRecordIfNeeded()
+            SpaceSyncLaunch.replay(types: [DesktopPeerSyncAdapter.type])
+        }
     }
 
     private func publishOwnPeerRecordIfNeeded() {
@@ -343,7 +423,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             hostingEnabled: hostingEnabled,
             revokedDeviceIDs: Array(macState.revokedDeviceIDs).sorted(),
             revokedPublicKeys: Array(macState.revokedPublicKeys).sorted(),
-            updatedAtMS: nowMS
+            updatedAtMS: nowMS,
+            whatsAppLinked: advertisedWhatsAppLinked
         )
         #else
         return DesktopPeerRecord(
@@ -532,12 +613,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                     guard let self, let next, self.listener === next else { return }
                     switch state {
                     case .ready:
+                        self.hostRetry.started()
                         self.hosting = true
                         self.status = "Ready to connect"
                         self.updateHostActivity()
-                    case .failed:
+                    case .failed(let error), .waiting(let error):
                         self.stopHosting()
                         self.status = "Couldn’t start the link. Check Local Network access and try again."
+                        self.retryHosting(after: error.localizedDescription)
                     default: break
                     }
                 }
@@ -554,6 +637,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             LocalModel.shared.refreshStatus()
         } catch {
             status = "Couldn’t start the desktop link."
+            retryHosting(after: error.localizedDescription)
+        }
+    }
+
+    private func retryHosting(after reason: String) {
+        let delay = hostRetry.failed()
+        PlaybackDiagnostics.shared.log("🖥 link", "host could not listen: \(reason); next try in \(Int(delay))s")
+        hostRetryTask?.cancel()
+        hostRetryTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled, let self, self.hostingEnabled, self.listener == nil else { return }
+            self.startHosting()
         }
     }
 
@@ -678,6 +773,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     private func stopHosting() {
+        hostRetryTask?.cancel()
+        hostRetryTask = nil
         listener?.cancel()
         listener = nil
         for connection in connections.values { connection.cancel() }
@@ -1091,6 +1188,15 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }.value
         }
         switch request.operation {
+        case WhatsAppPeerArchive.Request.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
+            return try await Task.detached(priority: .utility) {
+                let wanted = try JSONDecoder().decode(WhatsAppPeerArchive.Request.self, from: Data((request.payload ?? "").utf8))
+                let slice = try archive.slice(wanted, source: archive.identity())
+                return String(decoding: try JSONEncoder().encode(slice), as: UTF8.self)
+            }.value
         case "whatsapp.hub.key.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             return try MacWhatsAppRelayHost.shared.exportSyncKeyBase64()
@@ -1123,6 +1229,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
             let media = try await MacWhatsAppRelayHost.shared.liveMedia(query)
             return String(decoding: try JSONEncoder().encode(media), as: UTF8.self)
+        case WhatsAppPortrait.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let payload = request.payload,
+                  let query = try? JSONDecoder().decode(WhatsAppPortrait.Request.self, from: Data(payload.utf8)) else {
+                throw DesktopPeerLink.Failure.invalidMessage
+            }
+            let portrait = try await MacWhatsAppRelayHost.shared.livePortrait(query)
+            return String(decoding: try JSONEncoder().encode(portrait), as: UTF8.self)
         case "whatsapp.hub.action.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
@@ -1259,6 +1373,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     func connectToHost(id: String) {
         clientState.locallyDisconnectedHostIDs.remove(id)
+        clientState.answeringHostIDs = nil
         clientState.selectedHostID = id
         savePersistedState()
         reconcileHosts()
@@ -1276,6 +1391,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         lastModelError = nil
         lastConnectedRoute = nil
         lastConnectedModel = nil
+        isProbingAvailability = false
+        hasProbedAvailability = false
+        lastProbeCompletedAt = nil
+        probeGeneration &+= 1
+        activeModelProbe?.cancel()
+        activeModelProbe = nil
         savePersistedState()
         reconcileHosts()
         postDidChange()
@@ -1359,16 +1480,20 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
         let route = try await authenticate(target, tailscaleAddress: awayAddress)
         do {
-            let (model, describeRoute) = try await describeModel(using: target)
+            let (model, describeRoute) = try await describeModel(using: target, tailscaleAddress: awayAddress)
             lastConnectedRoute = describeRoute
             lastConnectedModel = model
             lastModelError = nil
+            hasProbedAvailability = true
+            lastProbeCompletedAt = Date()
             postDidChange()
             return ConnectionCheckResult(route: describeRoute, model: model, modelIssue: nil)
         } catch {
             lastConnectedRoute = route
             lastConnectedModel = nil
             lastModelError = error.localizedDescription
+            hasProbedAvailability = true
+            lastProbeCompletedAt = Date()
             postDidChange()
             return ConnectionCheckResult(route: route, model: nil, modelIssue: error.localizedDescription)
         }
@@ -1382,29 +1507,76 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return reply.route
     }
 
-    func model() async -> Model? {
-        guard let target = targetHost?.target else {
-            lastModelError = nil
-            lastConnectedRoute = nil
-            lastConnectedModel = nil
-            return nil
+    nonisolated static let probeFreshness: TimeInterval = 30
+
+    func probeAvailabilityIfNeeded(maxAge: TimeInterval = DesktopAssistantLink.probeFreshness) async {
+        guard isPaired, !storeCaptureInjected, targetHost?.target != nil else { return }
+        if let activeModelProbe {
+            _ = await activeModelProbe.value
+            return
         }
-        do {
-            let (value, route) = try await describeModel(using: target)
-            lastConnectedRoute = route
-            lastConnectedModel = value
-            lastModelError = nil
-            return value
-        } catch {
-            lastConnectedModel = nil
-            lastConnectedRoute = nil
-            lastModelError = error.localizedDescription
-            return nil
+        if hasProbedAvailability,
+           let lastProbeCompletedAt,
+           Date().timeIntervalSince(lastProbeCompletedAt) < maxAge {
+            return
         }
+        _ = await model()
     }
 
-    private func describeModel(using target: DesktopPeerLink.HostTarget) async throws -> (Model, DesktopPeerLink.Route) {
-        let reply = try await call(.init(Self.describe), target: target, tailscaleAddress: awayAddress, timeout: .seconds(8))
+    func model() async -> Model? {
+        guard targetHost?.target != nil else {
+            lastModelError = nil
+            lastConnectedRoute = nil
+            lastConnectedModel = nil
+            hasProbedAvailability = false
+            lastProbeCompletedAt = nil
+            return nil
+        }
+        if let activeModelProbe {
+            return await activeModelProbe.value
+        }
+        let targetID = targetHost?.id
+        probeGeneration &+= 1
+        let generation = probeGeneration
+        isProbingAvailability = true
+        let task = Task<Model?, Never> { @MainActor [weak self] in
+            guard let self else { return nil }
+            defer {
+                if self.probeGeneration == generation {
+                    self.isProbingAvailability = false
+                    self.activeModelProbe = nil
+                }
+            }
+            do {
+                let (value, route) = try await self.firstAnswer(for: .assistant) { host, target in
+                    try await self.describeModel(using: target, tailscaleAddress: self.awayAddress(for: host))
+                }
+                guard self.probeGeneration == generation, self.targetHost?.id == targetID else { return nil }
+                self.lastConnectedRoute = route
+                self.lastConnectedModel = value
+                self.lastModelError = nil
+                self.hasProbedAvailability = true
+                self.lastProbeCompletedAt = Date()
+                return value
+            } catch is CancellationError {
+                return self.lastConnectedModel
+            } catch {
+                guard self.probeGeneration == generation, self.targetHost?.id == targetID else { return nil }
+                self.lastConnectedModel = nil
+                self.lastConnectedRoute = nil
+                self.lastModelError = error.localizedDescription
+                self.hasProbedAvailability = true
+                self.lastProbeCompletedAt = Date()
+                return nil
+            }
+        }
+        activeModelProbe = task
+        return await task.value
+    }
+
+    private func describeModel(using target: DesktopPeerLink.HostTarget,
+                               tailscaleAddress: String?) async throws -> (Model, DesktopPeerLink.Route) {
+        let reply = try await call(.init(Self.describe), target: target, tailscaleAddress: tailscaleAddress, timeout: .seconds(8))
         let value = try JSONDecoder().decode(Model.self, from: Data(reply.payload.utf8))
         guard !value.modelId.isEmpty, (4096...1_048_576).contains(value.contextWindow),
               (1..<value.contextWindow).contains(value.maxTokens),
@@ -1417,7 +1589,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func generate(_ raw: String,
                   onStatus: (@MainActor (String) -> Void)? = nil,
                   onTextDelta: (@MainActor (String) -> Void)? = nil) async throws -> String {
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .assistant), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        let awayAddress = self.awayAddress(for: host)
         let payload = try LocalInferenceTransport.pairedPayload(raw, recipient: target.serviceName)
         do {
             let result = try await callStream(
@@ -1478,15 +1651,57 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return true
     }
 
+    func walkWhatsAppArchive(owner: String, directory: URL,
+                             proceed: @MainActor () -> Bool) async throws -> (pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        let archive = WhatsAppPeerArchive(directory: directory, receiver: owner)
+        let file = WhatsAppArchiveProgress.file(in: directory)
+        let begun = try await Task.detached(priority: .utility) { () -> (WhatsAppPeerArchive.Identity, WhatsAppArchivePass) in
+            let local = try archive.identity()
+            let saved = WhatsAppArchiveProgress.load(file)
+            guard saved.map({ $0.owner == owner }) ?? true else { throw WhatsAppPeerArchive.Failure.wrongAccount }
+            return (local, WhatsAppArchivePass(resuming: saved ?? WhatsAppArchiveProgress(owner: owner)))
+        }.value
+        let local = begun.0
+        var pass = begun.1
+        var pace = WhatsAppArchivePace.gentle
+        while let request = pass.next {
+            try Task.checkCancellation()
+            let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+            let reply = try await firstAnswer(for: .whatsApp) { host, target in
+                try await self.call(.init(WhatsAppPeerArchive.Request.operation, payload: payload), target: target,
+                                    tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(20))
+            }
+            guard proceed() else { throw CancellationError() }
+            pace = WhatsAppArchivePace(local: reply.route == .local)
+            let before = pass
+            let body = reply.payload
+            pass = try await Task.detached(priority: .utility) {
+                let slice = try JSONDecoder().decode(WhatsAppPeerArchive.Slice.self, from: Data(body.utf8))
+                var advanced = before
+                let change = try advanced.adopt(slice, answering: request)
+                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local)
+                try advanced.progress.save(file)
+                return advanced
+            }.value
+            if pass.requests >= pace.requests { break }
+        }
+        return (pass, pace)
+    }
+
     func fetchWhatsAppSyncKey() async throws -> String {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
-        return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress, timeout: .seconds(10)).payload
+        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress(for: host), timeout: .seconds(10)).payload
     }
 
     func fetchWhatsAppState() async throws -> MessagingRelayState {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        return try await callJSON("whatsapp.hub.state.v1", body: Optional<String>.none, as: MessagingRelayState.self, timeout: .seconds(12))
+        return try await firstAnswer(for: .whatsApp) { host, target in
+            let reply = try await self.call(.init("whatsapp.hub.state.v1"), target: target,
+                                            tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(12))
+            return try JSONDecoder().decode(MessagingRelayState.self, from: Data(reply.payload.utf8))
+        }
     }
 
     func fetchWhatsAppHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {
@@ -1504,6 +1719,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return try await callJSON("whatsapp.hub.media.v1", body: query, as: MessagingRelayMediaPayload.self, timeout: .seconds(25))
     }
 
+    func fetchWhatsAppPortrait(_ query: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        do {
+            return try await callJSON(WhatsAppPortrait.operation, body: query, as: WhatsAppPortrait.Reply.self, timeout: .seconds(20))
+        } catch {
+            if WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) {
+                throw WhatsAppPortrait.Failure.declined
+            }
+            throw error
+        }
+    }
+
     func performWhatsAppAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         return try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20))
@@ -1515,12 +1742,62 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         as outputType: Output.Type,
         timeout: Duration
     ) async throws -> Output {
-        guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
         let payload = try body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
-        let reply = try await call(.init(operation, payload: payload), target: target, tailscaleAddress: awayAddress, timeout: timeout)
+        let reply = try await call(.init(operation, payload: payload), target: target, tailscaleAddress: awayAddress(for: host), timeout: timeout)
         return try JSONDecoder().decode(Output.self, from: Data(reply.payload.utf8))
     }
     #endif
+
+    private func hosts(for feature: DesktopHostFeature) -> [DiscoveredHost] {
+        let eligible = availableHosts.filter { !clientState.locallyDisconnectedHostIDs.contains($0.id) && $0.target != nil }
+        let stated = feature == .whatsApp ? eligible.filter { $0.whatsAppLinked != nil } : []
+        let order = DesktopHostOrder.order(eligible.map(\.id),
+                                           answered: clientState.answeringHostIDs?[feature.rawValue],
+                                           chosen: targetHost?.id,
+                                           offering: Set(stated.filter { $0.whatsAppLinked == true }.map(\.id)),
+                                           lacking: Set(stated.filter { $0.whatsAppLinked == false }.map(\.id)))
+        return order.compactMap { id in eligible.first { $0.id == id } }
+    }
+
+    private func host(for feature: DesktopHostFeature) -> DiscoveredHost? {
+        hosts(for: feature).first
+    }
+
+    private func awayAddress(for host: DiscoveredHost) -> String? {
+        guard allowTailscale else { return nil }
+        if host.id == targetHost?.id { return awayAddress }
+        return host.tailscaleAddress.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private func firstAnswer<Output>(
+        for feature: DesktopHostFeature,
+        _ ask: (DiscoveredHost, DesktopPeerLink.HostTarget) async throws -> Output
+    ) async throws -> Output {
+        var firstFailure: Error?
+        for host in hosts(for: feature) {
+            guard let target = host.target else { continue }
+            do {
+                let output = try await ask(host, target)
+                noteAnswer(from: host, for: feature)
+                return output
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if firstFailure == nil { firstFailure = error }
+            }
+        }
+        throw firstFailure ?? DesktopPeerLink.Failure.unavailable
+    }
+
+    private func noteAnswer(from host: DiscoveredHost, for feature: DesktopHostFeature) {
+        guard clientState.answeringHostIDs?[feature.rawValue] != host.id else { return }
+        var answering = clientState.answeringHostIDs ?? [:]
+        answering[feature.rawValue] = host.id
+        clientState.answeringHostIDs = answering
+        savePersistedState()
+        PlaybackDiagnostics.shared.log("🖥 link", "\(feature.rawValue) answered by \(host.name)")
+    }
 
     func syncConversations(_ payload: String) async throws -> String {
         guard let target = targetHost?.target else { throw DesktopPeerLink.Failure.unavailable }
@@ -1696,7 +1973,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 tailscaleAddress: record.tailscaleAddress,
                 hostingEnabled: record.hostingEnabled ?? true,
                 source: .account,
-                updatedAtMS: record.updatedAtMS
+                updatedAtMS: record.updatedAtMS,
+                whatsAppLinked: record.whatsAppLinked
             )
         }
 
@@ -1736,6 +2014,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
         }
 
+        if previousTarget?.id != nextTarget?.id {
+            lastConnectedModel = nil
+            lastConnectedRoute = nil
+            lastModelError = nil
+            isProbingAvailability = false
+            hasProbedAvailability = false
+            lastProbeCompletedAt = nil
+            probeGeneration &+= 1
+            activeModelProbe?.cancel()
+            activeModelProbe = nil
+        }
+
         if previousTarget != nextTarget {
             postDidChange()
         }
@@ -1767,6 +2057,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         #else
         if let decoded = try? JSONDecoder().decode(PersistedClientState.self, from: data) {
             clientState = decoded
+            for (id, record) in decoded.hostMemory?.records ?? [:] where syncedRecords[id] == nil {
+                syncedRecords[id] = record
+            }
         }
         #endif
     }
@@ -1804,6 +2097,25 @@ extension DesktopAssistantLink {
         isPaired = true
         tailscaleAddress = "100.101.102.103"
         allowTailscale = true
+        let previewMode = ProcessInfo.processInfo.arguments
+            .first(where: { $0.hasPrefix("--desktop-link-preview=") })
+            .map { String($0.dropFirst("--desktop-link-preview=".count)) }
+        if previewMode == "unavailable" {
+            lastConnectedModel = nil
+            lastConnectedRoute = nil
+            lastModelError = "Could not reach Noor’s Mac."
+        } else {
+            lastConnectedModel = Model(
+                modelId: "gemma-4",
+                name: "Gemma 4",
+                contextWindow: 131_072,
+                maxTokens: 4096,
+                thinkingLevel: "low"
+            )
+            lastConnectedRoute = .local
+            lastModelError = nil
+        }
+        hasProbedAvailability = true
     }
 }
 #endif

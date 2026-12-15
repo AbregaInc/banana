@@ -47,6 +47,16 @@ final class ReleaseLaunchTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [usable], timeout: 30), .completed, description)
     }
 
+    private func checkSidebar(shown: Bool) {
+        let toggle = app.buttons["shell.railToggle"]
+        let plan = app.buttons["shell.page.plan"]
+        let updated = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            toggle.isHittable && toggle.label == (shown ? "Hide sidebar" : "Show sidebar")
+                && (plan.exists && plan.isHittable) == shown
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 10), .completed)
+    }
+
     private var period: XCUIElement {
         app.descendants(matching: .any)["mac.planner.view"].firstMatch
     }
@@ -91,6 +101,7 @@ final class ReleaseLaunchTests: XCTestCase {
         app.buttons["onboarding.notNow"].click()
         choose("Day")
         choose("Week")
+        checkSidebar(shown: false)
         let initialWeek = Date()
         let before = period.value as? String
         XCTAssertNotNil(before, "Period must expose the displayed dates")
@@ -108,14 +119,23 @@ final class ReleaseLaunchTests: XCTestCase {
         } else {
             XCTAssertFalse(Calendar.current.isDate(initialWeek, equalTo: Date(), toGranularity: .weekOfYear))
         }
+        let dayID = DateFormatter()
+        dayID.locale = Locale(identifier: "en_US_POSIX")
+        dayID.dateFormat = "yyyy-MM-dd"
         let returned = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             let sameWeek = Calendar.current.isDate(initialWeek, equalTo: Date(), toGranularity: .weekOfYear)
-            return today.exists && !today.isEnabled && (!sameWeek || (self.period.value as? String) == before)
+            let currentDay = self.app.staticTexts["mac.week.day.\(dayID.string(from: Date()))"]
+            return currentDay.exists && !today.exists && (!sameWeek || (self.period.value as? String) == before)
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [returned], timeout: 10), .completed)
+        app.buttons["shell.railToggle"].click()
+        checkSidebar(shown: true)
         app.terminate()
         app.launch()
         ready(period, "Relaunch must restore Plan")
+        checkSidebar(shown: true)
+        app.buttons["shell.railToggle"].click()
+        checkSidebar(shown: false)
         XCTAssertFalse(app.staticTexts["onboarding.terms"].exists, "Onboarding completion must persist")
         choose("Day")
         choose("Week")

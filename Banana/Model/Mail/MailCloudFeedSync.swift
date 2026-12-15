@@ -12,6 +12,7 @@ actor MailCloudFeedSync {
     private let recover: GmailHistorySync.Recover
     private var running = Set<String>()
     private var unavailableUntil: [String: Int64] = [:]
+    private var headAsked = Set<String>()
 
     init(stores: MailStores, writer: MailWriter, source: any MailCloudFeedSource,
          recover: @escaping GmailHistorySync.Recover) {
@@ -25,6 +26,17 @@ actor MailCloudFeedSync {
         guard running.insert(account).inserted else { throw Failure.busy }
         defer { running.remove(account) }
         var state = try await stores.index.read { try MailCloudFeedIndex.state(account: account, in: $0) }
+        if state?.walked != true, headAsked.insert(account).inserted,
+           let head = try? await source.head(account: account, limit: Self.pageSize), head.head == true, !head.entries.isEmpty {
+            try Task.checkCancellation()
+            if state?.epoch != head.epoch {
+                state = try await writer.transactValue { db in
+                    (try MailCloudFeedIndex.begin(account: account, epoch: head.epoch, in: db), MailStoreChange())
+                }
+            }
+            _ = try await apply(head, account: account, expected: state!, nowMS: nowMS, advances: false)
+            return GmailMailboxSync.Progress(hasMore: true, checkpoint: nil, enumerationComplete: false, downloadingOlderMail: true)
+        }
         var downloadingOlderMail = state == nil
         var fresh = true
         for _ in 0..<maximumPages {
@@ -54,6 +66,11 @@ actor MailCloudFeedSync {
             }
             state = try await apply(page, account: account, expected: state!, nowMS: nowMS)
             if !page.more {
+                if let reached = state, reached.walked != true {
+                    state = try await writer.transactValue { db in
+                        (try MailCloudFeedIndex.markWalked(account: account, expected: reached, in: db), MailStoreChange())
+                    }
+                }
                 var catchingUp = state?.catchUpMaxPK != nil
                 if catchingUp && page.complete { catchingUp = try await check(account: account, nowMS: nowMS) }
                 return GmailMailboxSync.Progress(hasMore: catchingUp, checkpoint: nil, enumerationComplete: page.complete && !catchingUp,
@@ -65,19 +82,28 @@ actor MailCloudFeedSync {
     }
 
     private func apply(_ page: MailCloudFeedPage, account: String, expected: MailCloudFeedIndex.State,
-                       nowMS: Int64) async throws -> MailCloudFeedIndex.State {
-        var state = expected
-        let slices = stride(from: 0, to: max(page.entries.count, 1), by: Self.sliceSize).map {
-            Array(page.entries[min($0, page.entries.count)..<min($0 + Self.sliceSize, page.entries.count)])
-        }
-        for (index, slice) in slices.enumerated() {
+                       nowMS: Int64, advances: Bool = true) async throws -> MailCloudFeedIndex.State {
+        if advances, page.entries.isEmpty, !page.more, !page.cursor.isEmpty, page.cursor == expected.cursor, page.epoch == expected.epoch {
             try Task.checkCancellation()
+            let recent = try await stores.index.read { db in
+                guard try MailCloudFeedIndex.state(account: account, in: db) == expected else {
+                    throw MailCloudFeedIndex.Failure.changedCursor
+                }
+                let position = try MailSyncCheckpoint.position(account: account, in: db)
+                return MailSyncCheckpoint.isRecent(position.synced, nowMS: nowMS)
+            }
+            if recent { return expected }
+        }
+        var state = expected
+        for start in stride(from: 0, to: max(page.entries.count, 1), by: Self.sliceSize) {
+            try Task.checkCancellation()
+            let end = min(start + Self.sliceSize, page.entries.count)
             var part = page
-            part.entries = slice
-            let last = index == slices.count - 1, current = state
+            part.entries = Array(page.entries[start..<end])
+            let last = end == page.entries.count, current = state
             let applied = try await writer.transactValue { db in
                 let value = try MailCloudFeedIndex.apply(part, account: account, expected: current, nowMS: nowMS,
-                                                         finishesPage: last, in: db)
+                                                         finishesPage: last && advances, in: db)
                 return (value, value.change)
             }
             state = applied.state

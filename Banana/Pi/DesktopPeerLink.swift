@@ -4,6 +4,36 @@ import Foundation
 import Network
 import Security
 
+struct DesktopHostRetry: Equatable, Sendable {
+    private(set) var failures = 0
+
+    mutating func failed() -> TimeInterval {
+        failures += 1
+        return min(5 * pow(2, Double(failures - 1)), 300)
+    }
+
+    mutating func started() {
+        failures = 0
+    }
+}
+
+enum DesktopHostFeature: String, Codable, Sendable {
+    case assistant
+    case whatsApp
+}
+
+enum DesktopHostOrder {
+    static func order(_ hosts: [String], answered: String?, chosen: String?,
+                      offering: Set<String> = [], lacking: Set<String> = []) -> [String] {
+        var ordered: [String] = []
+        let preferred = [answered].compactMap { $0 } + hosts.filter(offering.contains) + [chosen].compactMap { $0 } + hosts
+        for id in preferred where hosts.contains(id) && !ordered.contains(id) {
+            ordered.append(id)
+        }
+        return ordered.filter { !lacking.contains($0) } + ordered.filter(lacking.contains)
+    }
+}
+
 enum DesktopPeerLink {
     static let port = NWEndpoint.Port(rawValue: 47979)!
     static let serviceType = "_banana-link._tcp"

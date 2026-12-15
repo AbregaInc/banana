@@ -30,7 +30,7 @@ enum AssistantConversationAdapter {
                         guard let envelope = crypto.seal(conversation) else {
                             throw SyncShapeError.missingValue
                         }
-                        return try SyncShape.fields.encode(envelope)
+                        return try SyncShape.wrapped.encode(envelope)
                     }
                 }
             },
@@ -38,7 +38,8 @@ enum AssistantConversationAdapter {
                 var results: [String: SyncApplied] = [:]
                 var decoded: [AssistantSyncedConversation] = []
                 for record in records {
-                    guard let envelope = try? SyncShape.fields.decode(AssistantSyncEnvelope.self, from: record.fields) else {
+                    guard let envelope = (try? SyncShape.wrapped.decode(AssistantSyncEnvelope.self, from: record.fields))
+                            ?? (try? SyncShape.fields.decode(AssistantSyncEnvelope.self, from: record.fields)) else {
                         results[record.id] = .taken
                         continue
                     }

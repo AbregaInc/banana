@@ -30,6 +30,26 @@ def verify(helper, store, listener, options):
         assert (receipt.get("selected") or []) == options
 
 
+def verify_chat_state(helper, store, listener):
+    chat = "1@g.us"
+    for action in ("archive", "unarchive", "mark-read", "mark-unread"):
+        command = [helper, "--store", str(store), "--json", "--timeout", "4s", "chats", action, "--chat", chat]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                request = json.loads(reader.readline())
+                assert request["to"] == chat
+                if action.startswith("mark-"):
+                    assert request["kind"] == "mark_read" and request["read"] == (action == "mark-read")
+                else:
+                    assert request["kind"] == "chat_state" and request["chat_state_action"] == action
+                conn.sendall(json.dumps(dict(ok=True, to=chat, chat=chat, action=action)).encode() + b"\n")
+            output, error = process.communicate(timeout=5)
+            assert process.returncode == 0, error.decode()
+            receipt = json.loads(output)["data"]
+            assert receipt["ok"] and receipt["chat"] == chat and receipt["action"] == action
+
+
 def verify_composer(helper, store, listener):
     chat, sender = "1@g.us", "2@lid"
     media = store / "sample.ogg"
@@ -90,6 +110,7 @@ def main():
             listener.listen(1)
             for options in [["Tuesday"], ["Tuesday", "Friday"], ["Friday"], []]:
                 verify(helper, store, listener, options)
+            verify_chat_state(helper, store, listener)
             verify_composer(helper, store, listener)
     print("Single, multiple, changed and retracted ballots passed alongside poll creation, quoted replies, attachments, editing, forwarding, deletion, list selections, poll options, RSVPs and group invitations.")
 

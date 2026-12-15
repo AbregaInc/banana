@@ -1,18 +1,20 @@
 #if SWIFT_PACKAGE || BANANA_FEATURE_WHATSAPP
 import Foundation
+import SystemConfiguration
 
 public enum WhatsAppAction {
     case pair
     case pairInApp
     case sync
     case conversations
+    case archivedChats(String, limit: Int)
     case inboxChats(Int, unreadOnly: Bool = false)
     case recentTexts(Int)
     case earlier(String, String)
     case changes(checkpoint: String?)
     case context(chat: String, message: String)
     case search(String, limit: Int, cursor: String?)
-    public enum ChatChange: String { case archive, read = "mark-read", unread = "mark-unread" }
+    public enum ChatChange: String { case archive, unarchive, read = "mark-read", unread = "mark-unread" }
     case changeChat(String, ChatChange)
     case markRead(chat: String, through: String)
     case history(String)
@@ -124,6 +126,11 @@ public struct WhatsAppModule {
         case .pairInApp: arguments += ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"]
         case .sync: arguments += ["--events", "sync", "--follow", "--presence-mode", "quiet"]
         case .conversations: arguments += ["--read-only", "--json", "chats", "list"]
+        case let .archivedChats(query, limit):
+            guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, (1...100).contains(limit) else {
+                throw WhatsAppFailure.invalidConversation
+            }
+            arguments += ["--read-only", "--json", "chats", "list", "--archived", "--query", query, "--limit", String(limit)]
         case let .inboxChats(limit, unreadOnly):
             arguments += ["--read-only", "--json", "chats", "list", "--no-archived", "--limit", String(limit)]
             if unreadOnly { arguments.append("--unread") }
@@ -248,6 +255,15 @@ public struct WhatsAppModule {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
+        switch action {
+        case .pair, .pairInApp, .sync:
+            var environment = ProcessInfo.processInfo.environment
+            let name = SCDynamicStoreCopyComputerName(nil, nil) as String?
+            environment["WACLI_DEVICE_LABEL"] = WhatsAppDeviceLabel.make(name)
+            process.environment = environment
+        default:
+            break
+        }
         return process
     }
 }

@@ -1,63 +1,53 @@
 #!/bin/bash
-# Everything a rollout can fail on, before the rollout: run this and get a pass before shipping.
-#
-#   tools/preflight.sh                          # Beta rollout checks, default unit tests
-#   tools/preflight.sh --channel stable         # Stable: TestFlight iOS + Mac, Mac direct
-#   tools/preflight.sh --channel appstore       # the App Store app: iOS + Mac, configuration
-#                                               # AppStore (BANANA_APP_STORE_MODULES only)
-#   tools/preflight.sh CalendarOwnershipTests   # these unit test classes instead of the default
-#   tools/preflight.sh --build 116 --version 1.0.4   # stamp what the rollout will stamp
-#                                               # (default: the next build number, last version)
-#   tools/preflight.sh --skip ios-stable,unit   # leave steps out (names as in the summary)
-#   tools/preflight.sh --dry-run                # print the steps and commands only
-#
-# Steps (Beta): clean tree, xcodegen, the repo-rule and tool tests (tools/tests), iOS Beta Release build, the Stable iOS archive (Email off,
-# then the strict tools/check-release.sh), the Mac Beta direct archive and export (with its check),
-# unit tests in Debug and optimized (`unit`, `unit-optimized`), and the Service tests when
-# Service/ changed since the last release tag. Stable swaps the iOS Beta build for the Mac
-# TestFlight archive and builds the Stable direct app. App Store archives the iOS and Mac App
-# Store app (`testflight.sh … check appstore`), each checked by tools/check-release.sh, which
-# refuses anything of a module the app leaves out.
-#
-# The builds are the rollout's own (tools/release/lib.sh, testflight.sh check, build.sh check),
-# in its derived data (.build/ios-beta, .build/ios-prod, .build/mac-check, .build/mac-distribution)
-# with its settings. The iOS Beta build after this is incremental. An archive never is (xcodebuild
-# archive starts from empty intermediates), so the rollout adopts these archives instead when they
-# are the same commit, version and build. Pass the rollout's --build and --version to get that.
-# Each step runs even when an earlier one failed, so one run lists every problem.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 . tools/release/lib.sh
 
-channel=beta skip="" allow_dirty=0 build="" version="" tests=()
+usage() {
+  cat <<'USAGE'
+Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight]
+       [--build N] [--version V] [--skip step,step] [--allow-dirty] [--dry-run] [test classes...]
+Beta checks the iOS device app and direct Mac app. Add --testflight for both Beta archives.
+Stable checks both App Store archives, Mac launch evidence and the direct Mac app.
+Appstore runs the Stable checks for Apple distribution only.
+USAGE
+}
+
+channel=beta testflight=0 skip="" allow_dirty=0 build="" version="" tests=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --channel) channel=$2; shift 2 ;;
+    --testflight) testflight=1; shift ;;
     --build) build=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --skip) skip=",$2,"; shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
-    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     -*) die "unknown option $1" ;;
     *) tests+=("$1"); shift ;;
   esac
 done
 [ "$channel" = beta ] || [ "$channel" = stable ] || [ "$channel" = appstore ] || die "--channel beta|stable|appstore"
+[ "$channel" = beta ] || [ "$testflight" = 0 ] || die "--testflight requires the beta channel"
 build=${build:-$(next_build)}
-version=${version:-$(last_release_version)}
+if [ "$channel" = beta ]; then version=${version:-$(last_release_version)}; fi
 version=${version:-$(project_setting MARKETING_VERSION)}
 export BANANA_TESTFLIGHT_VERSION="$version"
 [ ${#tests[@]} -gt 0 ] || tests=(BananaTests)
 
 OUT=${PREFLIGHT_OUT:-.build/preflight}
-mkdir -p "$OUT"; rm -f "$OUT"/*.log; OUT=$(cd "$OUT" && pwd -P)
+if [ "$DRY_RUN" != 1 ]; then
+  mkdir -p "$OUT" || die "cannot create the preflight directory"
+  OUT=$(cd "$OUT" && pwd -P) || die "cannot open the preflight directory"
+fi
 failed=0
 skipped() { [[ "$skip" == *",$1,"* ]] && { SUMMARY+=("$(printf '%-34s %-6s' "$1" skip)"); return 0; }; return 1; }
 check() {  # check NAME CMD...: one step, recorded pass/FAIL, never stops the run
   local name=$1; shift
   skipped "$name" && return 0
   step "$name"
+  [ "$DRY_RUN" = 1 ] || : > "$STEP_LOG" || die "cannot write $STEP_LOG"
   if "$@"; then step_done ok; else step_done FAIL; failed=1; fi
 }
 
@@ -73,7 +63,14 @@ check clean-tree clean_tree
 check xcodegen run xcodegen generate
 check tools-tests run python3 -m unittest discover -s tools/tests
 
-if [ "$channel" = appstore ]; then
+if [ "$channel" = beta ]; then
+  check ios-beta build_ios_beta "$build" "$version"
+  if [ "$testflight" = 1 ]; then
+    check ios-testflight run tools/testflight.sh ios "$build" check beta
+    check mac-testflight run tools/testflight.sh mac "$build" check beta
+  fi
+  check mac-beta check_mac_direct beta "$build" "$version"
+else
   check ios-appstore run tools/testflight.sh ios "$build" check appstore
   check mac-appstore run tools/testflight.sh mac "$build" check appstore
   mac_launch_evidence() {
@@ -82,16 +79,8 @@ if [ "$channel" = appstore ]; then
     run python3 tools/mac-release-tests.py verify "$candidate"
   }
   check mac-appstore-launch mac_launch_evidence
-else
-  if [ "$channel" = beta ]; then
-    check ios-beta build_ios_beta "$build" "$version"
-  fi
-  check ios-stable run tools/testflight.sh ios "$build" check
   if [ "$channel" = stable ]; then
-    check mac-testflight run tools/testflight.sh mac "$build" check
     check mac-stable check_mac_direct stable "$build" "$version"
-  else
-    check mac-beta check_mac_direct beta "$build" "$version"
   fi
 fi
 
@@ -103,7 +92,7 @@ unit_tests() {  # unit_tests CONFIGURATION SCHEME
   run banana_xcode build-for-testing -project Banana.xcodeproj -scheme "$scheme" -configuration "$config" \
     -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=YES ARCHS=arm64 -derivedDataPath .build/sim || return 1
   local booted=1
-  xcrun simctl list devices booted | grep -q "$BANANA_SIM_PHONE" || booted=0
+  [ "$DRY_RUN" = 1 ] || xcrun simctl list devices booted | grep -q "$BANANA_SIM_PHONE" || booted=0
   local result="$OUT/unit-$config-$(date +%Y%m%d-%H%M%S).xcresult"
   run tools/simulator-run.sh phone "${BANANA_SIM_MODE:-slim}" "$OUT/simulator-$config" -- xcodebuild test-without-building -project Banana.xcodeproj \
     -scheme "$scheme" -configuration "$config" -destination "platform=iOS Simulator,id=$BANANA_SIM_PHONE" \

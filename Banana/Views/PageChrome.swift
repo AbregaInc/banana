@@ -16,11 +16,12 @@ private struct PageNavigationTitle: ViewModifier {
     let presented: Bool
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     func body(content: Content) -> some View {
         content
             .navigationTitle(presented ? title : "")
-            .toolbarVisibility(bottomBarShell || wideShell ? .hidden : .automatic, for: .tabBar)
+            .toolbarVisibility((bottomBarShell && !verticalBarShell) || wideShell ? .hidden : .automatic, for: .tabBar)
     }
 }
 #endif
@@ -302,6 +303,7 @@ extension EnvironmentValues {
     @Entry var addOpensList = false
     @Entry var bottomBarShell = false
     @Entry var wideShell = false
+    @Entry var verticalBarShell = false
     @Entry var shellFieldInDetail = false
 }
 
@@ -434,6 +436,7 @@ final class PageChrome: ObservableObject {
     var reviewFrom: AppSection = .plan
     @Published var showSettings = false
     @Published var showAdd = false
+    var assistantSearch: String?
     var agentPrefill: (text: String, submit: Bool)?
     @Published var pendingAdd: AddKind?
     var pendingEventPhrase: String?
@@ -444,7 +447,14 @@ final class PageChrome: ObservableObject {
     }
     var pickedAdd: AddKind?
     @Published var showRoutines = false
-    @Published var workspacePanel: WorkspacePanel?
+    @Published var workspacePanel: WorkspacePanel? {
+        didSet {
+            if oldValue == .chat && workspacePanel != .chat {
+                assistantSearch = nil
+                agentPrefill = nil
+            }
+        }
+    }
     #if os(iOS)
     @Published private(set) var inspectedPlanEvent: CalendarEventSheet?
 
@@ -481,10 +491,31 @@ struct ReviewToolbarItem: ToolbarContent {
         if wideShell, !fieldInDetail {
             ToolbarItem(placement: .topBarTrailing) { ShellToolbarField() }
                 .sharedBackgroundVisibility(.hidden)
-            ToolbarItem(placement: .topBarTrailing) { ShellAIButton() }
         }
         ToolbarItem(placement: .topBarLeading) {
             if !bottomBarShell, !wideShell, !ReviewSubject.shown(with: modules.effectiveChoice).isEmpty {
+                Button { PageChrome.shared.review = section } label: {
+                    Image(systemName: "chart.bar.fill")
+                }
+                .accessibilityLabel("Review")
+                .accessibilityIdentifier("page.review")
+            }
+        }
+        #else
+        ToolbarItemGroup(placement: .automatic) {}
+        #endif
+    }
+}
+
+struct SideBarReviewItem: ToolbarContent {
+    let section: AppSection
+    @ObservedObject private var modules = ModuleStore.shared
+
+    var body: some ToolbarContent {
+        #if os(iOS)
+        let available = !ReviewSubject.shown(with: modules.effectiveChoice).isEmpty
+        if SideBarControls.controls(on: .plan(reviewAvailable: available), verticalBar: true).contains(.review) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { PageChrome.shared.review = section } label: {
                     Image(systemName: "chart.bar.fill")
                 }
@@ -505,6 +536,7 @@ struct MoreMenu<Items: View>: View {
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
         Menu {
@@ -517,7 +549,7 @@ struct MoreMenu<Items: View>: View {
                 }
                 .accessibilityIdentifier("page.more.routines")
             }
-            if !bottomBarShell && !wideShell {
+            if verticalBarShell || (!bottomBarShell && !wideShell) {
                 Button { PageChrome.shared.showSettings = true } label: {
                     Label("Settings", systemImage: "gearshape")
                 }

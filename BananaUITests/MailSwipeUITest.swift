@@ -21,6 +21,16 @@ final class MailSwipeUITest: MailUITestCase {
         return subject()
     }
 
+    private func assertTitleOnScreen(file: StaticString = #filePath, line: UInt = #line) {
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.exists, file: file, line: line)
+        let tf = title.frame
+        let wf = window.frame
+        XCTAssertGreaterThan(tf.width, 0, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(tf.minX, wf.minX - 1, file: file, line: line)
+        XCTAssertLessThanOrEqual(tf.maxX, wf.maxX + 1, file: file, line: line)
+    }
+
     func testSwipingReadsThroughTheListAndBackReturnsToTheRow() {
         launch()
         let keys = visibleRowKeys()
@@ -28,22 +38,48 @@ final class MailSwipeUITest: MailUITestCase {
         guard keys.count >= 4 else { return }
         openConversation(keys[0])
         let first = subject()
+        assertTitleOnScreen()
         swipe(left: true)
         let second = subject(after: first)
+        assertTitleOnScreen()
         snap("swipe-1")
         XCTAssertNotEqual(second, first, "a swipe left shows the next older conversation")
         swipe(left: true)
         let third = subject(after: second)
+        assertTitleOnScreen()
         snap("swipe-2")
         XCTAssertNotEqual(third, second)
         XCTAssertNotEqual(third, first)
         swipe(left: false)
         XCTAssertEqual(subject(after: third), second, "a swipe right goes back to the newer one")
+        assertTitleOnScreen()
         snap("swiped")
         element(MailID.back).tap()
         XCTAssertTrue(waitGone(element(MailID.conversation)))
         XCTAssertTrue(row(keys[1]).waitForExistence(timeout: 5))
         XCTAssertTrue(row(keys[1]).isHittable, "the list is at the row where the swiping stopped")
+    }
+
+    func testConsecutiveLeftSwipesKeepVisiblePageAnchoredOnScreen() {
+        launch()
+        let keys = visibleRowKeys()
+        XCTAssertGreaterThanOrEqual(keys.count, 5, "the sample inbox shows enough rows for consecutive swipes")
+        guard keys.count >= 5 else { return }
+        openConversation(keys[0])
+        var seen: [String] = [subject()]
+        assertTitleOnScreen()
+        for step in 1...4 {
+            let previous = seen[seen.count - 1]
+            swipe(left: true)
+            let next = subject(after: previous)
+            assertTitleOnScreen()
+            XCTAssertFalse(seen.contains(next), "swipe \(step) should advance to a distinct conversation")
+            seen.append(next)
+        }
+        element(MailID.back).tap()
+        XCTAssertTrue(waitGone(element(MailID.conversation)))
+        XCTAssertTrue(row(keys[4]).waitForExistence(timeout: 5))
+        XCTAssertTrue(row(keys[4]).isHittable)
     }
 
     func testTheNewestConversationRubberBandsAtTheTop() {

@@ -143,6 +143,7 @@ final class MoveOver {
     static func stateKey(account: String) -> String { "moveOver.\(account)" }
 
     func start(listening: Bool = true) async {
+        if Self.current !== self { Self.progress.setActivity(nil) }
         Self.current = self
         if listening {
             await deps.engine.setSeedAcknowledgedHandler { [weak self] in await self?.kick() }
@@ -154,8 +155,13 @@ final class MoveOver {
     func stop() {
         if Self.current === self {
             Self.current = nil
+            Self.progress.setActivity(nil)
             Self.progress.publish(nil)
         }
+    }
+
+    private func setActivity(_ activity: ProgressModel.Activity?) {
+        if Self.current === self { Self.progress.setActivity(activity) }
     }
 
     func kick() { Task { await advance() } }
@@ -192,16 +198,20 @@ final class MoveOver {
     private func drain(_ channel: any LegacyChannel, _ tier: LegacyTier) async throws -> DrainResult {
         let began = Date()
         log("\(tier.rawValue): \(channel.name) drain started")
-        reading[tier] = channel.name
+        let zone = Progress.zone(forChannel: channel.name)
+        drainStage[tier] = .reading(zone)
         refreshProgress()
+        setActivity(.reading)
+        defer { setActivity(nil) }
         do {
             let result = try await withTimeLimit(deps.drainTimeout) { try await channel.drainToEnd() }
             let count = { (part: [String: Set<String>]) in part.values.reduce(0) { $0 + $1.count } }
-            reading[tier] = nil
+            drainStage[tier] = nil
             log("\(tier.rawValue): \(channel.name) drained in \(String(format: "%.1f", Date().timeIntervalSince(began))) s: "
                 + "\(count(result.dirty)) edited, \(count(result.pendingDeletes)) deleted here, \(count(result.absent)) gone elsewhere")
             return result
         } catch {
+            drainStage[tier] = .willRetry(zone)
             log("\(tier.rawValue): \(channel.name) didn't drain after \(String(format: "%.1f", Date().timeIntervalSince(began))) s, "
                 + "trying again at the next step: \(error)")
             throw error
@@ -262,7 +272,6 @@ final class MoveOver {
                 }
             }
             drained = drained.only(types)
-            reading[tier] = nil
             state[tier].phase = seeds ? .seeding : .held
             if !seeds { state[tier].flippedAt = deps.now() }
             for (type, ids) in drained.pendingDeletes { state[tier].pendingDeletes[type, default: []].formUnion(ids) }
@@ -304,6 +313,9 @@ final class MoveOver {
             return
         }
         if state[tier].phase == .seeding {
+            setActivity(.seeding)
+            defer { setActivity(nil) }
+            refreshProgress()
             let status = await deps.engine.status()
             let asked = status.seeded.union(status.waitingToSeed).union(status.awaitingPhoneSet)
             if !types.isSubset(of: asked) { await deps.engine.seed(types: types.subtracting(asked).sorted()) }
@@ -503,6 +515,7 @@ final class MoveOver {
         enum Stage: Equatable, Sendable {
             case waitingForIPhone
             case reading(String)
+            case willRetry(String)
             case uploading(done: Int, of: Int)
             case moving
         }
@@ -514,6 +527,7 @@ final class MoveOver {
             switch stage {
             case .waitingForIPhone: return "\(lead) · waiting for your iPhone"
             case .reading(let zone): return "\(lead) · reading \(zone)"
+            case .willRetry(let zone): return "\(lead) · will retry \(zone)"
             case .uploading(let done, let total):
                 let number = { (n: Int) in n.formatted(.number.locale(locale)) }
                 return "\(lead) · uploading \(number(done)) of \(number(total))"
@@ -537,6 +551,9 @@ final class MoveOver {
 
     @MainActor
     final class ProgressModel: ObservableObject {
+        enum Activity { case reading, seeding }
+
+        @Published private(set) var activity: Activity?
         @Published private(set) var value: Progress?
         var interval: TimeInterval = 1
         private var lastPublished = Date.distantPast
@@ -544,6 +561,15 @@ final class MoveOver {
         private var scheduled: Task<Void, Never>?
 
         var line: String? { value?.text() }
+
+        func setActivity(_ next: Activity?) {
+            guard next != activity else { return }
+            #if os(iOS)
+            if activity == nil, next != nil { KeepAwake.acquire() }
+            if activity != nil, next == nil { KeepAwake.release() }
+            #endif
+            activity = next
+        }
 
         func publish(_ next: Progress?) {
             pending = next
@@ -560,17 +586,17 @@ final class MoveOver {
             scheduled = nil
             lastPublished = Date()
             guard value != pending else { return }
-            #if os(iOS)
-            if value == nil, pending != nil { KeepAwake.acquire() }
-            if value != nil, pending == nil { KeepAwake.release() }
-            #endif
             value = pending
         }
 
+        func shouldWatch(active: Bool) -> Bool {
+            active && activity == .seeding
+        }
+
         func watch() async {
-            while !Task.isCancelled {
+            while !Task.isCancelled && activity == .seeding {
                 MoveOver.current?.refreshProgress()
-                try? await Task.sleep(for: .seconds(interval))
+                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
             }
         }
     }
@@ -578,7 +604,7 @@ final class MoveOver {
     static let progress = ProgressModel()
 
     private(set) var progressNow: Progress?
-    private var reading: [LegacyTier: String] = [:]
+    private var drainStage: [LegacyTier: Progress.Stage] = [:]
 
     func refreshProgress() {
         progressNow = computeProgress()
@@ -600,7 +626,7 @@ final class MoveOver {
             save()
         }
         for tier in LegacyTier.allCases where state[tier].phase == .waiting {
-            if let channel = reading[tier] { return Progress(stage: .reading(Progress.zone(forChannel: channel))) }
+            if let stage = drainStage[tier] { return Progress(stage: stage) }
         }
         if seeding { return Progress(stage: .moving) }
         if !waitingForHub.isEmpty { return Progress(stage: .waitingForIPhone) }
@@ -652,6 +678,10 @@ private final class ResumeOnce<T> {
 
 enum MovePace {
     static let whileAway: TimeInterval = 5 * 60
+
+    static func shouldStartTicker(active: Bool, engineRunning: Bool, ticking: Bool) -> Bool {
+        active && engineRunning && !ticking
+    }
 
     static func stepDue(last: Date?, now: Date) -> Bool {
         last.map { now.timeIntervalSince($0) >= whileAway } ?? true

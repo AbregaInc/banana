@@ -75,4 +75,18 @@ final class MailInviteLookupTests: XCTestCase {
         }
         XCTAssertEqual(live?.calendarID, "other")
     }
+
+    func testInvitationLookupQueryIncludesShowHiddenInvitations() {
+        let base = MailInviteEvent.lookupQueryItems(iCalUID: "invite-1@plan.example")
+        XCTAssertEqual(base, [
+            URLQueryItem(name: "iCalUID", value: "invite-1@plan.example"),
+            URLQueryItem(name: "showHiddenInvitations", value: "true"),
+        ])
+        let paged = MailInviteEvent.lookupQueryItems(iCalUID: "invite-1@plan.example", pageToken: "next-page")
+        XCTAssertEqual(paged, [
+            URLQueryItem(name: "iCalUID", value: "invite-1@plan.example"),
+            URLQueryItem(name: "showHiddenInvitations", value: "true"),
+            URLQueryItem(name: "pageToken", value: "next-page"),
+        ])
+    }
 }

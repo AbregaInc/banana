@@ -79,6 +79,9 @@ enum SyncAdapters {
         WhereaboutsStore.shared.resetForAccountChange()
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MobileWhatsAppRelayClient.shared.clearAllLocalData()
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        await MobileWhatsApp.shared.discardHubArchive()
+        #endif
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MacWhatsAppRelayHost.shared.clearAllLocalData()
         #endif

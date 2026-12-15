@@ -122,21 +122,13 @@ struct BananaApp: App {
             #endif
             #if BANANA_MODULE_PODCASTS
             TranscriptCoordinator.shared.registerBackgroundTasks()
-            #endif
-            #if BANANA_MODULE_PODCASTS
             OvernightRefresh.register()
             #endif
             CalendarWriteBackRefresh.register()
+            AppNotificationDelegate.register()
             #if BANANA_MODULE_FOOD
-            DoseReminders.register()
-            #endif
-            EventAlerts.register()
-            #if !BANANA_PUBLIC
-            MailPushes.register()
-            #endif
-            #if BANANA_MODULE_FOOD
-            #if os(iOS)
             MealPhotoScanner.register()
+            #if os(iOS)
             MealPhotoNotifications.register()
             MealEstimateCatchUp.register()
             MealPhotoNotifications.onAnswered = {
@@ -145,8 +137,6 @@ struct BananaApp: App {
                     MealBacklogProcessor.shared.startIfNeeded(wellness: .shared)
                 }
             }
-            #else
-            MealPhotoScanner.register()
             #endif
             #endif
         }
@@ -392,7 +382,9 @@ struct BananaApp: App {
     private func applyStoreCaptureExtras(_ arguments: [String]) {
         guard SmartScheduleStore.isStoreCapture else { return }
         #if BANANA_AI && os(iOS)
-        if arguments.contains("--assistant-canned") || arguments.contains("--settings-desktop-link") {
+        if arguments.contains("--assistant-canned")
+            || arguments.contains("--settings-desktop-link")
+            || arguments.contains(where: { $0.hasPrefix("--desktop-link-preview=") }) {
             DesktopAssistantLink.shared.injectStoreCapturePairing()
         }
         #endif
@@ -401,7 +393,6 @@ struct BananaApp: App {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(2))
                 ShellSearch.shared.text = words
-                ShellSearch.shared.textChanged()
             }
         }
         #if BANANA_AI

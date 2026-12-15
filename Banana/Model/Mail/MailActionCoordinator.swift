@@ -262,6 +262,17 @@ actor MailActionCoordinator {
         tail = Task { _ = try? await work.value }
         try await work.value
     }
+    static let ruleThreadsSQL = """
+        SELECT DISTINCT m.thread_pk FROM account a
+        JOIN label l ON l.account_pk=a.account_pk
+        CROSS JOIN message_label ml ON ml.label_pk=l.label_pk
+        CROSS JOIN message m ON m.msg_pk=ml.msg_pk AND m.account_pk=a.account_pk
+        JOIN thread t ON t.thread_pk=m.thread_pk
+        WHERE a.email=? AND l.kind=2 AND (l.name LIKE 'Banana/Snoozed/%' OR l.name=?)
+        AND (t.wake_at IS NULL OR (t.wake_at<=? AND t.returned_at IS NULL))
+        ORDER BY m.thread_pk LIMIT 500
+        """
+
     func deriveRules(account: String, now: Int64, sequence: Int64, at: Int64) async throws -> Int {
         let prior = tail, stores = stores, intent = intent, writer = writer
         let work = Task<Int, Error> {
@@ -273,15 +284,9 @@ actor MailActionCoordinator {
                 }
             }
             let (assertions, count) = try await stores.index.read { db -> ([Assertion], Int) in
+                let threads = try Int64.fetchAll(db, sql: Self.ruleThreadsSQL, arguments: [account, BananaLabelRules.returned, now])
+                guard !threads.isEmpty else { return ([], 0) }
                 let ids = try Self.bananaLabelIDs(account: account, in: db)
-                let threads = try Int64.fetchAll(db, sql: """
-                    SELECT DISTINCT m.thread_pk FROM message m JOIN account a ON a.account_pk=m.account_pk
-                    JOIN message_label ml ON ml.msg_pk=m.msg_pk JOIN label l ON l.label_pk=ml.label_pk
-                    JOIN thread t ON t.thread_pk=m.thread_pk
-                    WHERE a.email=? AND l.kind=2 AND (l.name LIKE 'Banana/Snoozed/%' OR l.name=?)
-                    AND (t.wake_at IS NULL OR (t.wake_at<=? AND t.returned_at IS NULL))
-                    ORDER BY m.thread_pk LIMIT 500
-                    """, arguments: [account, BananaLabelRules.returned, now])
                 var result: [Assertion] = [], count = 0
                 for thread in threads {
                     let facts = try MailMessageImporter.facts(threadPK: thread, in: db)

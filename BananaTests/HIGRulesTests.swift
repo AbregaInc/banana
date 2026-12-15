@@ -146,4 +146,13 @@ final class HIGRulesTests: XCTestCase {
             }
         }
     }
+
+    func testMailMessageOriginalButtonUsesBorderlessIconControl() throws {
+        let entry = try XCTUnwrap(try swiftSources().first { $0.path == "Banana/Views/Mail/MailConversationScreen.swift" })
+        let source = entry.lines.joined(separator: "\n")
+        XCTAssertFalse(source.contains("Button(\"Original\")"))
+        let original = try XCTUnwrap(entry.lines.firstIndex { $0.contains("mail.body.original.") })
+        let modifiers = entry.lines[max(0, original - 6)...original]
+        XCTAssertTrue(modifiers.contains { $0.contains(".buttonStyle(.borderless)") })
+    }
 }

@@ -16,6 +16,7 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }
         #endif
+        MainActor.assumeIsolated { AppNotificationDelegate.register() }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MainActor.assumeIsolated {
             MacWhatsAppAccount.shared.resume()
@@ -67,6 +68,13 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
         if BananaService.isMailPush(userInfo) || BananaService.isMailAlertPush(userInfo) {
             Task { @MainActor in _ = await MailPushWake.catchUp() }
+            return
+        }
+        if BananaService.isBookingPush(userInfo) {
+            Task { @MainActor in
+                await BookingCenter.shared.refreshUpcoming(force: true)
+                await SmartScheduleStore.shared.calendarChangedElsewhere()
+            }
             return
         }
         guard BananaService.isCalendarPush(userInfo) else { return }

@@ -45,11 +45,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if let cached = portraits.object(forKey: key as NSString), cached.expires > Date() { return cached.image }
         let requestKey = key + (savedOnly ? ":local" : "")
         if let pending = portraitRequests[requestKey] { return await pending.value }
-        let folder = root.appending(path: account).appending(path: "portraits")
-        let files = identities.map { identity in
-            let hash = SHA256.hash(data: Data(identity.utf8)).map { String(format: "%02x", $0) }.joined()
-            return folder.appending(path: hash + (full ? ".full" : ".thumb"))
-        }
+        let files = portraitFiles(identities, account: account, full: full)
         let request = Task<CGImage?, Never> {
             let saved = await Task.detached(priority: .userInitiated) { () -> (image: CGImage, needsRefresh: Bool)? in
                 for file in files {
@@ -87,6 +83,31 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return image
     }
 
+    private func portraitFiles(_ identities: [String], account: String, full: Bool) -> [URL] {
+        let folder = root.appending(path: account).appending(path: "portraits")
+        return identities.map { folder.appending(path: WhatsAppPortrait.fileName(identity: $0, full: full)) }
+    }
+
+    struct SavedPortrait: Sendable {
+        let identity: String
+        let bytes: Data
+        let modified: Date
+    }
+
+    func savedPortrait(for jid: String, full: Bool) async -> SavedPortrait? {
+        guard isAccessAllowed, let account = accountID, connection != .revoked else { return nil }
+        let identities = names.portraitIdentities(for: jid)
+        let files = portraitFiles(identities, account: account, full: full)
+        return await Task.detached(priority: .utility) {
+            for (identity, file) in zip(identities, files) {
+                guard let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+                      let bytes = try? Data(contentsOf: file), !bytes.isEmpty else { continue }
+                return SavedPortrait(identity: identity, bytes: bytes, modified: modified)
+            }
+            return nil
+        }.value
+    }
+
     private func fetchPortrait(_ jid: String, full: Bool, account: String, file: URL) async -> CGImage? {
         guard let data = try? await read(.profilePreview(jid,full: full), account: account),
               let url = WhatsAppModule.profilePreviewURL(data, for: jid) else { return nil }
@@ -103,11 +124,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     nonisolated private static func decodePortrait(_ data: Data, full: Bool) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
-            kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: full ? 1280 : 96
-        ] as CFDictionary)
+        WhatsAppPortrait.decode(data, full: full)
     }
 
     func openDirectChat(for jid: String) -> (() -> Void)? {
@@ -159,40 +176,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if unreadChats != oldValue { chatsSubject.send() } }
     }
     @Published private(set) var moreUnreadChats = false
-    private static let routingKey = "messages.inbox.routing"
-    @Published private(set) var inboxRouting = UserDefaults.standard.data(forKey: routingKey)
-        .flatMap { try? JSONDecoder().decode(MessagesInboxRouting.self, from: $0) } ?? MessagesInboxRouting()
-
-    func moveConversation(_ key: MessagesConversationKey, to lane: MessagesInboxLane) {
-        var updated = inboxRouting
-        updated.move(key, to: lane)
-        saveRouting(updated)
-    }
-
-    func snooze(_ key: MessagesConversationKey, until: Date) {
-        var updated = inboxRouting
-        updated.snooze(key, until: until)
-        saveRouting(updated)
-    }
-
-    func wakeSnoozed() {
-        var updated = inboxRouting
-        updated.wake(at: Date())
-        saveRouting(updated)
-    }
-
-    private func saveRouting(_ updated: MessagesInboxRouting) {
-        guard let data = try? JSONEncoder().encode(updated) else { return }
-        UserDefaults.standard.set(data, forKey: Self.routingKey)
-        inboxRouting = updated
-    }
 
     struct SearchDestination: Equatable {
         let account, chat, message: String
     }
     @Published var searchDestination: SearchDestination?
 
-    @Published var listLimit = 50
+    @Published private(set) var listLimit = 50
     let activity = MacWhatsAppActivity()
     @Published var selected: WhatsAppChat? {
         didSet { if oldValue?.id != selected?.id { activity.clear() } }
@@ -255,8 +245,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
     }
 
-    private func desktopImportEnvironment(id: String) -> [String:String] {
-        var env = ProcessInfo.processInfo.environment
+    private func addDesktopImportEnvironment(id: String, to env: inout [String:String]) {
         env["BANANA_AUTO_HISTORY"] = "1"
         env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path
         var stale = false
@@ -266,7 +255,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if folder.startAccessingSecurityScopedResource() { desktopFolder = folder }
             env["BANANA_DESKTOP_PATH"] = folder.path
         }
-        return env
     }
 
     private var activeConnector: (account: String, module: WhatsAppModule)?
@@ -407,7 +395,10 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let connector = try configure(id)
             let worker = try connector.process(for: pairing ? .pairInApp : .sync)
             let pipe = Pipe()
-            if !pairing { worker.environment = desktopImportEnvironment(id: id) }
+            if !pairing, var environment = worker.environment {
+                addDesktopImportEnvironment(id: id, to: &environment)
+                worker.environment = environment
+            }
             worker.standardError = pipe
             worker.standardOutput = FileHandle.nullDevice
             try worker.run()
@@ -478,7 +469,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         } catch { connection = .failed }
     }
 
-    private struct WhatsAppRejectedError: LocalizedError {
+    struct WhatsAppRejectedError: LocalizedError {
         let message: String
         var errorDescription: String? { message }
     }
@@ -657,7 +648,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let owner = names.linkedJID
         let priority: TaskPriority
         switch action {
-        case .changes, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
+        case .changes, .archivedChats, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
             priority = .utility
         default:
             priority = .userInitiated
@@ -816,15 +807,17 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 task = pending.task
             } else {
                 let snapshot = names
+                let store = root.appending(path: account)
                 task = Task {
-                    guard let data = try? await read(.contacts, account: account) else { return nil }
+                    let data = try? await read(.contacts, account: account)
                     let groups = try? await read(.groups, account: account)
                     let linked = try? await read(.linkedAccount, account: account)
                     return await Task.detached(priority: .utility) {
                         var directory = snapshot
-                        try? directory.replaceContacts(data)
+                        if let data { try? directory.replaceContacts(data) }
                         if let groups { try? directory.replaceGroups(groups) }
                         if let linked { try? directory.setLinkedAccount(linked) }
+                        directory.replaceStored(WhatsAppSessionContacts.directory(store: store, owner: directory.linkedJID))
                         return directory
                     }.value
                 }
@@ -919,11 +912,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if directory != names { names = directory }
     }
 
-    private struct ChatCount: Decodable {
-        struct Row: Decodable {}
-        let data: [Row]?
-    }
-
     func refresh(account: String, force: Bool = false, unreadOnly: Bool = false) async {
         guard isAccessAllowed else { return }
         do {
@@ -936,21 +924,22 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let changes = try await read(.changes(checkpoint: checkpoint), account: account)
             let page = try JSONDecoder().decode(Journal.self, from: changes).data
             guard accountID == account, !Task.isCancelled else { return }
+            let limit = listLimit
             var unread: [WhatsAppChat] = []
             var moreUnread = false
             if unreadOnly {
-                let data = try await read(.inboxChats(listLimit, unreadOnly: true), account: account)
-                unread = try WhatsAppInbox.chats(data)
-                moreUnread = (try JSONDecoder().decode(ChatCount.self, from: data).data?.count ?? 0) >= listLimit
+                let data = try await read(.inboxChats(limit + 1, unreadOnly: true), account: account)
+                (unread, moreUnread) = try WhatsAppInbox.chatPage(data, limit: limit)
             }
             guard accountID == account, !Task.isCancelled else { return }
-            let chatData = try await read(.inboxChats(listLimit), account: account)
-            let updated = try WhatsAppInbox.chats(chatData)
-            let rawCount = try JSONDecoder().decode(ChatCount.self, from: chatData).data?.count ?? 0
+            let chatData = try await read(.inboxChats(limit + 1), account: account)
+            let (updated, hasMore) = try WhatsAppInbox.chatPage(chatData, limit: limit)
             guard accountID == account, !Task.isCancelled else { return }
-            let hasMore = rawCount >= listLimit
+            let pagingChanged = moreChats != hasMore || moreUnreadChats != moreUnread
             if moreChats != hasMore { moreChats = hasMore }
+            if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             if updated != chats { chats = updated }
+            else if pagingChanged { chatsSubject.send() }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
                 let recentData = try await read(.recentTexts(100), account: account)
                 let records = try WhatsAppInbox.records(recentData)
@@ -979,7 +968,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 refreshID += 1
             }
             if unreadChats != unread { unreadChats = unread }
-            if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             lastCheckpoint = page.next_checkpoint
             readFailed = false
         } catch {
@@ -1013,7 +1001,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 extension MacWhatsAppAccount: MessagesChatFeed {
     var isLinked: Bool { isAccessAllowed && accountID != nil && connection != .revoked }
     var ownerAccount: String? { accountID }
-    var supportsUnarchive: Bool { false }
+    var supportsUnarchive: Bool { true }
+    var hasMoreChats: Bool { moreChats }
+    var hasMoreUnreadChats: Bool { moreUnreadChats }
+
+    func requestMoreChats(limit: Int, unreadOnly: Bool) {
+        if limit > listLimit { listLimit = limit }
+    }
 
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
@@ -1035,8 +1029,8 @@ extension MacWhatsAppAccount: MessagesChatFeed {
     }
 
     func setArchived(_ archived: Bool, chatJID: String) async throws {
-        guard isAccessAllowed, archived, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
-        try await changeChat(chatJID, action: .archive, account: account)
+        guard isAccessAllowed, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
+        try await changeChat(chatJID, action: archived ? .archive : .unarchive, account: account)
         await refresh(account: account)
     }
 
@@ -1046,14 +1040,23 @@ extension MacWhatsAppAccount: MessagesChatFeed {
         await refresh(account: account)
     }
 
+    func archivedChats(matching query: String, limit: Int, account: String) async throws -> [WhatsAppChat] {
+        let data = try await read(.archivedChats(query, limit: min(limit, 100)), account: account)
+        guard accountID == account, !Task.isCancelled else { return [] }
+        return try WhatsAppInbox.chats(data, includingArchived: true)
+    }
+
     func searchChats(query: String, limit: Int) async -> [MessagesChatSummary] {
         guard isAccessAllowed, let account = accountID else { return [] }
+        let archived = (try? await archivedChats(matching: query, limit: limit, account: account)) ?? []
+        guard accountID == account, !Task.isCancelled else { return [] }
+        var result = archived.map { summary(for: $0, isDraft: false) }
         do {
-            let data = try await read(.search(query, limit: limit, cursor: nil), account: account)
+            let data = try await read(.search(query, limit: min(limit, 100), cursor: nil), account: account)
+            guard accountID == account, !Task.isCancelled else { return [] }
             let records = try WhatsAppInbox.records(data)
             let chatsByJID = Dictionary(chats.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
-            var result: [MessagesChatSummary] = []
-            var seen = Set<String>()
+            var seen = Set(archived.map(\.jid))
             for record in records where seen.insert(record.ChatJID).inserted {
                 if let chat = chatsByJID[record.ChatJID] {
                     result.append(summary(for: chat, isDraft: draftChats[chat.jid] != nil))
@@ -1073,7 +1076,7 @@ extension MacWhatsAppAccount: MessagesChatFeed {
             }
             return result
         } catch {
-            return []
+            return accountID == account ? result : []
         }
     }
 

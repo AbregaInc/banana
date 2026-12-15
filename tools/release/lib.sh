@@ -133,11 +133,52 @@ check_mac_direct() {
   run env BANANA_CHECK_BUILD="$2" BANANA_CHECK_VERSION="$3" tools/mac-distribution/build.sh check
 }
 
+release_preflight() {
+  local channel=$1 build=$2 version=$3
+  shift 3
+  step preflight
+  if [ "$DRY_RUN" = 1 ]; then set -- --dry-run "$@"; fi
+  tools/preflight.sh --channel "$channel" --build "$build" --version "$version" "$@" 2>&1 |
+    tee "$STEP_LOG" | sed 's/^/  | /' || die "preflight failed; nothing was shipped"
+  step_done
+}
+
+apple_uploads() {
+  local flavour=$1 build=$2 platform label
+  case "$flavour" in
+    appstore) label="App Store" ;;
+    beta) label=TestFlight ;;
+    *) die "unknown Apple distribution $flavour" ;;
+  esac
+  step "prepare $label"
+  for platform in ios mac; do
+    run tools/testflight.sh "$platform" "$build" prepare "$flavour" || die "$label $platform prepare failed"
+  done
+  if [ "$flavour" = appstore ]; then
+    run python3 tools/mac-release-tests.py verify ".build/mac-appstore/Banana-$build.xcarchive" ||
+      die "missing Mac App Store launch evidence"
+  fi
+  for platform in ios mac; do
+    run python3 tools/release/approval.py require upload "$flavour:$platform:$build" --bind-revision ||
+      die "both $label uploads need approval before sending either build"
+  done
+  step_done
+  for platform in ios mac; do
+    step "upload $label $platform"
+    run tools/testflight.sh "$platform" "$build" upload "$flavour" || die "$label $platform upload failed"
+    step_done
+  done
+}
+
 mac_plan() {
   local channel=$1 version=$2 build=$3 plan=$4
   git fetch origin --tags --quiet >> "$STEP_LOG" 2>&1 || true
   if [ -e "$plan" ]; then
-    say "  plan exists: $plan (kept; delete it to plan again)"
+    [ "$(plan_field "$plan" channel)" = "$channel" ] &&
+      [ "$(plan_field "$plan" shortVersion)" = "$version" ] &&
+      [ "$(plan_field "$plan" sourceCommit)" = "$(git rev-parse HEAD)" ] ||
+      die "retained plan does not match the requested channel, version and commit: $plan"
+    say "  reusing $plan"
   else
     safe python3 tools/mac-distribution/release-plan.py --channel "$channel" --version "$version" --build "$build" --out "$plan" ||
       die "release-plan.py failed; see $STEP_LOG"
@@ -146,7 +187,6 @@ mac_plan() {
   planned=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$plan")
   say "  planned build $planned, tag $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["tag"])' "$plan")"
   [ "$planned" = "$build" ] || {
-    rm -f "$plan"
     if [ "$planned" -gt "$build" ]; then die "build $build is taken (the next free build is $planned)"
     else die "the next free build is $planned, not $build: ship $planned, or check for a missing tag"; fi
   }
@@ -170,6 +210,8 @@ mac_release() {
   step_done
 
   step "tag and draft $tag"
+  run python3 tools/release/approval.py require upload "$channel:direct:$build" --bind-revision ||
+    die "the direct Mac release needs approval before tagging or notarization"
   run git tag -a "$tag" "$commit" -m "$title" || die "tag failed"
   run git push origin "$tag" || die "tag push failed (the private-text guard runs here)"
   run gh release create "$tag" --repo "$REPO_SLUG" --verify-tag --draft "${prerelease[@]}" \
@@ -186,6 +228,7 @@ mac_release() {
     --out "$dir/package" --base-url "$(plan_field "$plan" baseURL)" --sparkle-bin "$BANANA_SPARKLE_BIN" \
     "${sign[@]}" --identity "$BANANA_DEVELOPER_ID_IDENTITY" --notes "$feed_notes" || die "packaging failed"
   [ "$DRY_RUN" = 1 ] || [ -f "$dir/package/release.json" ] || die "no release.json from package.py"
+  run python3 tools/release/approval.py consume upload "$channel:direct:$build" || die "could not archive notarization approval"
   step_done
 
   step "upload and publish $tag"

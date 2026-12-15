@@ -823,4 +823,98 @@ final class MailHTMLPreparerTests: XCTestCase {
         """
         XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: irregularMultiColumn).prefersOriginal, true)
     }
+
+    func testOutlookDesktopBorderTopReplyDividerSplitsQuotedHistoryAndKeepsNative() throws {
+        let html = """
+        <div>
+        <p class="MsoNormal">Thanks, we can proceed next week.</p>
+        <div>
+        <div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in">
+        <p class="MsoNormal"><b>From:</b> Noor Haddad &lt;noor@plan.example&gt;<br>
+        <b>Sent:</b> Thursday, December 10, 2026 9:13 AM<br>
+        <b>To:</b> Alex Rivera &lt;alex@plan.example&gt;<br>
+        <b>Subject:</b> RE: Schedule check</p>
+        </div>
+        </div>
+        <p class="MsoNormal">Earlier message body from the thread.</p>
+        <div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in">
+        <p class="MsoNormal"><b>From:</b> Alex Rivera &lt;alex@plan.example&gt;<br>
+        <b>Sent:</b> Wednesday, December 9, 2026 9:20 PM<br>
+        <b>To:</b> Noor Haddad &lt;noor@plan.example&gt;<br>
+        <b>Subject:</b> Schedule check</p>
+        </div>
+        <p class="MsoNormal">Initial question in the thread.</p>
+        </div>
+        """
+        let prepared = try MailHTMLPreparer.prepare(plain: nil, html: html)
+        XCTAssertFalse(prepared.prefersOriginal == true)
+        XCTAssertEqual(prepared.quoteStartsAt, 1)
+        let blocks = prepared.text.blocks
+        XCTAssertEqual(blocks.first?.kind, .paragraph)
+        XCTAssertTrue(blocks.dropFirst().allSatisfy {
+            if case .quote = $0.kind { return true }
+            return false
+        })
+
+        let leadingReply = """
+        <div>
+        <div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in">
+        <p class="MsoNormal"><b>From:</b> Noor Haddad &lt;noor@plan.example&gt;<br>
+        <b>Sent:</b> Thursday, December 10, 2026 9:13 AM<br>
+        <b>To:</b> Alex Rivera &lt;alex@plan.example&gt;<br>
+        <b>Subject:</b> Fwd: Schedule check</p>
+        </div>
+        <p class="MsoNormal">Forwarded message body with no authored preamble.</p>
+        </div>
+        """
+        XCTAssertNil(try MailHTMLPreparer.prepare(plain: nil, html: leadingReply).quoteStartsAt)
+    }
+
+    func testQuotedSignatureTableDoesNotForceOriginalWhileAuthoredTableBeforeQuoteDoes() throws {
+        let quotedSignature = """
+        <div>
+        <div>Hi Noor,</div>
+        <div>All checks passed. Best regards, Team</div>
+        <hr>
+        <div id="divRplyFwdMsg" dir="ltr">
+        <b>From:</b> Noor Haddad &lt;noor@plan.example&gt;<br>
+        <b>Sent:</b> Friday, December 11, 2026 1:32 AM<br>
+        <b>To:</b> Team &lt;team@plan.example&gt;<br>
+        <b>Subject:</b> Re: Status
+        </div>
+        <div>
+        <p>Thanks for the update.</p>
+        <table><tr><td rowspan="6"><img src="https://cdn.plan.example/icon.png" width="24" height="24"></td><td>Team</td></tr><tr><td>Address</td></tr></table>
+        </div>
+        </div>
+        """
+        let native = try MailHTMLPreparer.prepare(plain: nil, html: quotedSignature)
+        XCTAssertFalse(native.prefersOriginal == true)
+        XCTAssertNotNil(native.quoteStartsAt)
+
+        let authoredTableBeforeQuote = """
+        <div>
+        <p>Summary table:</p>
+        <table style="border:1px solid #d0d7de">
+        <tr><th>Summary</th></tr>
+        <tr><td rowspan="2"><p>Spans multiple rows</p></td></tr>
+        </table>
+        <div id="divRplyFwdMsg"><b>From:</b> Noor Haddad &lt;noor@plan.example&gt;</div>
+        <p>Earlier message.</p>
+        </div>
+        """
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: authoredTableBeforeQuote).prefersOriginal, true)
+
+        let inlineQuoteBeforeAuthoredTable = """
+        <div>
+        <p>See below:</p>
+        <blockquote><p>Quoted question</p></blockquote>
+        <table style="border:1px solid #d0d7de">
+        <tr><th>Summary</th></tr>
+        <tr><td rowspan="2"><p>Authored spanning table</p></td></tr>
+        </table>
+        </div>
+        """
+        XCTAssertEqual(try MailHTMLPreparer.prepare(plain: nil, html: inlineQuoteBeforeAuthoredTable).prefersOriginal, true)
+    }
 }

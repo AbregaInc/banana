@@ -35,6 +35,10 @@ final class MacNavigator: ObservableObject {
     func setPanel(_ panel: WorkspacePanel?) {
         guard workspacePanel != panel else { return }
         if showsAvailability { offeredSlots = [] }
+        if showsAssistant {
+            PageChrome.shared.assistantSearch = nil
+            PageChrome.shared.agentPrefill = nil
+        }
         workspacePanel = panel
     }
 
@@ -184,11 +188,20 @@ struct MacRootView: View {
         }
     }
 
-    @AppStorage(ShellRailVisibility.key) private var railShown = true
+    @AppStorage(ShellRailVisibility.key) private var railPreference: Bool?
+
+    private var railShown: Bool {
+        ShellRailVisibility.macShown(preference: railPreference, pages: railPages,
+                                     hasCalendars: !ShellCalendarScope.shared.accounts.isEmpty)
+    }
+
+    private func setRailShown(_ shown: Bool) {
+        if shown != railShown { railPreference = shown }
+    }
 
     private var railVisibility: Binding<NavigationSplitViewVisibility> {
         Binding(get: { railShown ? .all : .detailOnly },
-                set: { railShown = $0 != .detailOnly })
+                set: { setRailShown($0 != .detailOnly) })
     }
 
     @ViewBuilder private var rightPanel: some View {
@@ -196,7 +209,7 @@ struct MacRootView: View {
         case .chat:
             #if BANANA_AI
             Divider()
-            AssistantView(panelClose: { nav.setPanel(nil) })
+            AssistantView(searchOrigin: chrome.assistantSearch, panelClose: { nav.setPanel(nil) })
                 .frame(width: 376)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("assistant.panel")
@@ -263,7 +276,7 @@ struct MacRootView: View {
                         case .plan:      PlannerTab()
                         case .mail:
                             #if BANANA_UNRELEASED
-                            MailSection().frame(minWidth: LayoutClass.regularWidth)
+                            MailSection()
                             #else
                             ContentUnavailableView("Email is coming soon", systemImage: "envelope")
                             #endif
@@ -308,7 +321,7 @@ struct MacRootView: View {
                     #endif
                     .environment(\.wideShell, true)
                     .environment(\.showsWorkspaceChat, nav.showsAssistant)
-                    .overlay(alignment: .top) { ShellWideResults(section: nav.section) }
+                    .overlay(alignment: .top) { ShellWideResults(section: nav.section, railShown: railShown) }
                     .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
                         nav.setPanel(.chat)
                     }
@@ -370,7 +383,8 @@ struct MacRootView: View {
                 }
                 #endif
             }
-            .modifier(MacSharedToolbar(section: nav.section, railShown: railShown,
+            .modifier(MacSharedToolbar(section: nav.section,
+                                       railShown: Binding(get: { railShown }, set: setRailShown),
                                        panel: nav.workspacePanel, togglePanel: nav.togglePanel))
             #if BANANA_MODULE_PODCASTS
             .sheet(isPresented: $nav.showFullPlayer) { NowPlayingView() }

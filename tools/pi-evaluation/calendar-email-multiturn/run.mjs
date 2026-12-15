@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 import { formatMarkdown, gradeRun } from './score.mjs';
@@ -16,24 +17,26 @@ for (let i = 2; i < process.argv.length; ) {
   const k = process.argv[i];
   const v = process.argv[i + 1];
   const validKeys = [
-    '--model-path', '--mlx-serve', '--port', '--mode', '--thinking', '--out', '--scenario',
+    '--backend', '--apple-runner', '--model-path', '--mlx-serve', '--port', '--mode', '--thinking', '--out', '--scenario',
     '--max-rounds', '--scenarios', '--kv-quant', '--pld', '--stream', '--temp', '--full-app',
     '--ctx-budget', '--archive', '--deferred-tools',
   ];
   if (!validKeys.includes(k) || !v) {
     throw Error(
-      'Usage: node run.mjs --model-path DIR [--mlx-serve BIN] --port PORT --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
+      'Usage: node run.mjs [--backend mlx|apple] [--apple-runner BIN] [--model-path DIR] [--mlx-serve BIN] [--port PORT] --mode guardrailed|routed|norouter --thinking off|budget128|budget256 --out DIR [--scenario ID[,ID...]] [--max-rounds N] [--scenarios FILE] [--kv-quant off|8|4] [--pld on|off] [--stream on|off] [--temp FLOAT] [--full-app on|off] [--ctx-budget INT] [--archive on|off] [--deferred-tools on|off]',
     );
   }
   args.set(k, v);
   i += 2;
 }
 
+const backend = args.get('--backend') ?? (args.has('--apple-runner') ? 'apple' : 'mlx');
+const appleRunnerBin = args.get('--apple-runner') ?? null;
 const modelPath = args.get('--model-path');
 const mlxServeBin = args.get('--mlx-serve') ?? MLX_SERVE;
-const port = Number(args.get('--port'));
+const port = args.has('--port') ? Number(args.get('--port')) : 0;
 const mode = args.get('--mode');
-const thinking = args.get('--thinking');
+const thinking = args.get('--thinking') ?? 'off';
 const outDir = args.get('--out');
 const filterScenario = args.get('--scenario') ?? null;
 const maxRounds = Number(args.get('--max-rounds') ?? 8);
@@ -44,9 +47,10 @@ const pld = args.get('--pld') ?? 'off';
 const streamMode = args.get('--stream') ?? 'off';
 const tempOverride = args.has('--temp') ? Number(args.get('--temp')) : null;
 const fullApp = args.get('--full-app') ?? 'off';
-const ctxBudget = args.has('--ctx-budget') ? Number(args.get('--ctx-budget')) : 32768;
+const ctxBudget = args.has('--ctx-budget') ? Number(args.get('--ctx-budget')) : (backend === 'apple' ? 4096 : 32768);
 const archiveMode = args.get('--archive') ?? 'on';
 const deferredTools = args.get('--deferred-tools') ?? 'off';
+if (!['mlx', 'apple'].includes(backend)) throw Error('--backend must be mlx or apple');
 if (!['guardrailed', 'routed', 'norouter'].includes(mode)) throw Error('--mode must be guardrailed, routed, or norouter');
 if (!['off', 'budget128', 'budget256'].includes(thinking)) throw Error('--thinking must be off, budget128, or budget256');
 if (!['off', '8', '4'].includes(kvQuant)) throw Error('--kv-quant must be off, 8, or 4');
@@ -57,7 +61,8 @@ if (!['on', 'off'].includes(archiveMode)) throw Error('--archive must be on or o
 if (!['on', 'off'].includes(deferredTools)) throw Error('--deferred-tools must be on or off');
 if (!Number.isInteger(ctxBudget) || ctxBudget < 1024) throw Error('--ctx-budget must be an integer >= 1024');
 if (tempOverride !== null && !Number.isFinite(tempOverride)) throw Error('--temp must be numeric');
-if (!Number.isInteger(port) || port < 1024) throw Error('--port must be an integer >= 1024');
+if (backend === 'mlx' && (!Number.isInteger(port) || port < 1024)) throw Error('--port must be an integer >= 1024');
+if (backend === 'mlx' && !modelPath) throw Error('--model-path is required for --backend mlx');
 
 const fixtures = JSON.parse(readFileSync(join(HERE, 'fixtures.json'), 'utf8'));
 const filterSet = filterScenario
@@ -191,9 +196,12 @@ function createMailBridge() {
         if (labelNeedle && !t.labels.some((l) => l.toLowerCase() === labelNeedle)) return false;
         if (senderNeedle && !t.sender.toLowerCase().includes(senderNeedle) && !t.messages.some((m) => m.sender.toLowerCase().includes(senderNeedle))) return false;
         if (needle) {
-          const tokens = needle.split(/\s+/).filter(Boolean);
           const hay = (t.subject + ' ' + t.sender + ' ' + t.snippet + ' ' + t.messages.map((m) => m.sender + ' ' + m.text).join(' ')).toLowerCase();
-          if (!tokens.every((tok) => hay.includes(tok))) return false;
+          const collapsedHay = hay.replace(/([a-z0-9])[()-]+([a-z0-9])/g, '$1$2');
+          const rawQuery = String(args.query).trim();
+          const clauses = rawQuery.split(/\s+OR\s+/).map((clause) => clause.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((c) => c.length > 0);
+          const matched = clauses.some((tokens) => tokens.every((tok) => hay.includes(tok) || collapsedHay.includes(tok)));
+          if (!matched) return false;
         }
         return true;
       });
@@ -852,9 +860,123 @@ function validateComposerPicker(args, selectedText) {
   return { ok: true, picker: { reply, questions: validQuestions } };
 }
 
-async function runComposerScenario(scenario, mailBridge, driverBin, endpoint, serverModel) {
+function compileAppleRunner(tempDir) {
+  const bin = join(tempDir, 'apple-runner');
+  execFileSync('xcrun', [
+    'swiftc', '-O', '-target', 'arm64-apple-macosx27.0', '-D', 'BANANA_AI',
+    join(REPO, 'Banana/Pi/AppleFoundationModel.swift'),
+    join(REPO, 'Banana/Views/Mail/MailDraftPrompt.swift'),
+    join(REPO, 'Banana/Views/Mail/MailDraftWorkflow.swift'),
+    join(REPO, 'tools/pi-evaluation/first-use/AppleComposer.swift'),
+    '-o', bin,
+  ], { stdio: 'inherit' });
+  return bin;
+}
+
+function startAppleWorker(bin) {
+  const proc = spawn(bin, ['--worker'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+  const rl = readline.createInterface({ input: proc.stdout });
+  const pending = new Map();
+  let seq = 0;
+  let readyResolve;
+  let readyReject;
+  const ready = new Promise((resolveReady, rejectReady) => {
+    readyResolve = resolveReady;
+    readyReject = rejectReady;
+  });
+  rl.on('line', (line) => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.ready) {
+      readyResolve(msg);
+      return;
+    }
+    const handler = pending.get(msg.id);
+    if (handler) {
+      pending.delete(msg.id);
+      handler.resolve(msg);
+    }
+  });
+  proc.on('exit', (code) => {
+    const err = new Error(`apple-runner exited (${code}): ${stderr.slice(-800).trim()}`);
+    readyReject(err);
+    for (const [, handler] of pending) handler.reject(err);
+    pending.clear();
+  });
+
+  async function callApple(req) {
+    const id = `apple_${++seq}`;
+    const payload = {
+      id,
+      request: {
+        instructions: req.instructions,
+        tools: req.tools ?? [],
+        messages: req.messages ?? [],
+        maxTokens: Math.min(req.maxTokens ?? 1024, 1024),
+        ...(req.temperature === undefined ? {} : { temperature: req.temperature }),
+        ...(req.responseSchema ? { responseSchema: req.responseSchema } : {}),
+      },
+    };
+    const resp = await new Promise((resolveCall, rejectCall) => {
+      pending.set(id, { resolve: resolveCall, reject: rejectCall });
+      proc.stdin.write(JSON.stringify(payload) + '\n');
+    });
+    if (resp.error) throw new Error(resp.error);
+    return resp.result;
+  }
+
+  return {
+    ready,
+    pid: proc.pid,
+    makeInvoker: () => {
+      let peakReqChars = 0;
+      let archivedToolCount = 0;
+      let modelErrors = 0;
+      return {
+        generate: async (req) => {
+          const reqChars = (req.instructions?.length ?? 0) + JSON.stringify(req.messages ?? []).length;
+          peakReqChars = Math.max(peakReqChars, reqChars);
+          const archivedInReq = (req.messages ?? []).filter(
+            (m) => m.role === 'toolResult' && typeof m.text === 'string' && /^\[Archived\b/.test(m.text),
+          ).length;
+          archivedToolCount = Math.max(archivedToolCount, archivedInReq);
+          try {
+            return await callApple(req);
+          } catch (err) {
+            modelErrors++;
+            throw err;
+          }
+        },
+        stats: () => ({
+          promptTokens: 0,
+          peakPromptTokens: 0,
+          peakReqChars,
+          archivedToolCount,
+          completionTokens: 0,
+          cachedTokens: 0,
+          modelErrors,
+          ttftMs: [],
+          tokPerSec: [],
+        }),
+      };
+    },
+    stop: async () => {
+      rl.close();
+      proc.stdin.end();
+      proc.kill('SIGTERM');
+      await new Promise((resolveExit) => {
+        const timer = setTimeout(() => { proc.kill('SIGKILL'); resolveExit(); }, 3000);
+        proc.once('exit', () => { clearTimeout(timer); resolveExit(); });
+      });
+    },
+  };
+}
+
+async function runComposerScenario(scenario, mailBridge, driverBin, createInvoker, serverModel) {
   const mailBundle = readFileSync(join(REPO, 'Banana/Pi/Resources/pi-mail.js'), 'utf8');
-  const invoker = makeModelInvoker(endpoint, serverModel);
+  const invoker = createInvoker();
   const comp = (scenario.composerKey && fixtures.composerScenarios?.[scenario.composerKey]) || fixtures.composerScenario;
   const matchedThread = comp.threadKey
     ? fixtures.mailThreads.find((t) => !t.mailboxes.includes('spam') && t.selectionKey === comp.threadKey)
@@ -1028,7 +1150,7 @@ async function runComposerScenario(scenario, mailBridge, driverBin, endpoint, se
   };
 }
 
-async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel) {
+async function runChatScenario(scenario, runtime, mailBridge, driverBin, createInvoker) {
   const messages = [];
   const loadedDeferredNames = new Set();
   const turnReports = [];
@@ -1193,7 +1315,7 @@ async function runChatScenario(scenario, runtime, mailBridge, driverBin, endpoin
 
   for (const turn of scenario.turns) {
     messages.push({ role: 'user', text: turn.user });
-    const invoker = makeModelInvoker(endpoint, serverModel);
+    const invoker = createInvoker();
     const turnToolCalls = [];
     const startedAt = Date.now();
     let finalText = null;
@@ -1338,58 +1460,84 @@ const { temp, bin: driverBin } = compileDriver();
 const runtime = await loadAgentRuntime();
 const mailBridge = createMailBridge();
 
-let prefixCacheMem = '1GB';
-let modelType = '';
-try {
-  const modelCfg = JSON.parse(readFileSync(join(modelPath, 'config.json'), 'utf8'));
-  modelType = String(modelCfg.model_type ?? '').toLowerCase();
-  if (modelType.startsWith('gemma4')) prefixCacheMem = '2GB';
-} catch {}
-const mlxArgs = [
-  '--model', modelPath,
-  '--host', '127.0.0.1',
-  '--port', String(port),
-  '--no-vision',
-  '--ctx-size', '32768',
-  '--max-tokens', '3072',
-  '--prefix-cache-mem', prefixCacheMem,
-  pld === 'on' ? '--pld' : '--no-pld',
-];
-if (kvQuant !== 'off') {
-  mlxArgs.push('--kv-quant', kvQuant);
-}
-if (modelType.startsWith('qwen3_5') || modelType.startsWith('qwen4') || modelType.startsWith('inkling2')) {
-  mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
-} else if (modelType.startsWith('lfm2')) {
-  mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
-}
-const child = spawn(mlxServeBin, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
-let stderr = '';
-child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
 const runStartedAt = Date.now();
 let peakRssMB = 0;
+let stopBackend = async () => {};
 
 try {
-  await waitForServer(child, () => stderr);
-  peakRssMB = Math.max(peakRssMB, sampleRssMB(child.pid));
-  const modelsJson = await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json();
-  const serverModel = modelsJson.data[0].id;
-  const endpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
+  let serverModel = '';
+  let createInvoker;
+  let workerPid = 0;
+
+  if (backend === 'apple') {
+    const runnerPath = appleRunnerBin || compileAppleRunner(temp);
+    const worker = startAppleWorker(runnerPath);
+    const status = await worker.ready;
+    workerPid = worker.pid ?? 0;
+    serverModel = `apple-foundation/on-device (${status.availability?.contextWindow ?? 4096})`;
+    createInvoker = worker.makeInvoker;
+    stopBackend = worker.stop;
+  } else {
+    let prefixCacheMem = '1GB';
+    let modelType = '';
+    try {
+      const modelCfg = JSON.parse(readFileSync(join(modelPath, 'config.json'), 'utf8'));
+      modelType = String(modelCfg.model_type ?? '').toLowerCase();
+      if (modelType.startsWith('gemma4')) prefixCacheMem = '2GB';
+    } catch {}
+    const mlxArgs = [
+      '--model', modelPath,
+      '--host', '127.0.0.1',
+      '--port', String(port),
+      '--no-vision',
+      '--ctx-size', '32768',
+      '--max-tokens', '3072',
+      '--prefix-cache-mem', prefixCacheMem,
+      pld === 'on' ? '--pld' : '--no-pld',
+    ];
+    if (kvQuant !== 'off') {
+      mlxArgs.push('--kv-quant', kvQuant);
+    }
+    if (modelType.startsWith('qwen3_5') || modelType.startsWith('qwen4') || modelType.startsWith('inkling2')) {
+      mlxArgs.push('--prefill-chunk', '512', '--ssm-checkpoint-stride', '512');
+    } else if (modelType.startsWith('lfm2')) {
+      mlxArgs.push('--prefill-chunk', '256', '--ssm-checkpoint-stride', '256');
+    }
+    const child = spawn(mlxServeBin, mlxArgs, { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+    workerPid = child.pid ?? 0;
+    stopBackend = async () => {
+      child.kill('SIGTERM');
+      await new Promise((resolveExit) => {
+        const timer = setTimeout(() => { child.kill('SIGKILL'); resolveExit(); }, 4000);
+        child.once('exit', () => { clearTimeout(timer); resolveExit(); });
+      });
+    };
+    await waitForServer(child, () => stderr);
+    const modelsJson = await (await fetch(`http://127.0.0.1:${port}/v1/models`)).json();
+    serverModel = modelsJson.data[0].id;
+    const endpoint = `http://127.0.0.1:${port}/v1/chat/completions`;
+    createInvoker = () => makeModelInvoker(endpoint, serverModel);
+  }
+
+  peakRssMB = Math.max(peakRssMB, sampleRssMB(workerPid));
   const results = [];
 
   for (const scenario of scenarios) {
     const res = scenario.surface === 'mail-composer'
-      ? await runComposerScenario(scenario, mailBridge, driverBin, endpoint, serverModel)
-      : await runChatScenario(scenario, runtime, mailBridge, driverBin, endpoint, serverModel);
+      ? await runComposerScenario(scenario, mailBridge, driverBin, createInvoker, serverModel)
+      : await runChatScenario(scenario, runtime, mailBridge, driverBin, createInvoker);
     results.push(res);
-    peakRssMB = Math.max(peakRssMB, sampleRssMB(child.pid));
+    peakRssMB = Math.max(peakRssMB, sampleRssMB(workerPid));
     const ok = res.turns.every((t) => !t.error);
     console.error(`[${serverModel} ${mode}/${thinking}] ${res.id} -> ${res.turns.map((t) => `${t.rounds}r/${t.durationMs}ms`).join(', ')} (${ok ? 'ran' : 'err'})`);
   }
 
   const meta = {
+    backend,
     model: serverModel,
-    modelPath,
+    ...(modelPath ? { modelPath } : {}),
     mode,
     thinking,
     kvQuant,
@@ -1413,10 +1561,6 @@ try {
   writeFileSync(join(outDir, 'summary.md'), formatMarkdown(summary));
   process.stdout.write(formatMarkdown(summary));
 } finally {
-  child.kill('SIGTERM');
-  await new Promise((resolveExit) => {
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolveExit(); }, 4000);
-    child.once('exit', () => { clearTimeout(timer); resolveExit(); });
-  });
+  await stopBackend();
   rmSync(temp, { recursive: true, force: true });
 }

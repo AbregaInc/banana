@@ -43,6 +43,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     let access: any MailAccountAccess
     let api: any GmailAPI
     var reportReadFailure: (String) -> Void = { _ in }
+    var reportPushPull: (String) -> Void = { _ in }
+    private(set) var lastPushPull: PushPull?
+    #if DEBUG || MAIL_ENGINE_HARNESS
+    var listRefreshScheduled: ((MailScope) -> Void)?
+    #endif
     private lazy var writer = MailWriter(stores: stores, sink: Sink { [weak self] change in
         Task { @MainActor in self?.committed(change) }
     })
@@ -188,6 +193,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var refusalTask: Task<Void, Never>?
     private let clock: any MailClock
     private var draftDriver: MailDraftDriver?
+    private var draftSession = UUID()
+    var draftContext: String? { draftDriver?.scope }
     private var draftWork: Task<Void, Never>?
     private var draftWake: Task<Void, Never>?
     private var draftDeliveryTask: Task<Void, Never>?
@@ -534,15 +541,25 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         accounts: Set<String>
     ) async throws -> (rows: [IndexRow], hasMore: Bool, nextCursor: String?) {
         guard !accounts.isEmpty else { return ([], false, nil) }
-        var liveFilter = LiveFilter(scope: "mail")
-        if let q = request.query { liveFilter.terms.append(.init(field: "text", op: "contains", value: q)) }
-        if let s = request.sender { liveFilter.terms.append(.init(field: "person", op: "contains", value: s)) }
-        if let p = request.period { liveFilter.terms.append(.init(field: "date", op: "in", value: p)) }
-        let searchQuery = MailLocalSearchQuery(text: liveFilter.searchExpression, account: nil, limit: request.limit, allowedAccounts: accounts)
-        if request.query != nil || request.sender != nil {
-            guard searchQuery.match != nil else { return ([], false, nil) }
+        var ftsParts: [String] = []
+        if let q = request.query {
+            guard let bodyMatch = AssistantMailQuery.ftsMatch(for: q) else { return ([], false, nil) }
+            ftsParts.append(bodyMatch.contains(" OR ") ? "(" + bodyMatch + ")" : bodyMatch)
         }
-        let dateInterval = request.period != nil ? liveFilter.interval(now: clock.now, calendar: .current) : nil
+        if let s = request.sender {
+            let senderFilter = LiveFilter(scope: "mail", terms: [.init(field: "person", op: "contains", value: s)])
+            let senderQuery = MailLocalSearchQuery(text: senderFilter.searchExpression, account: nil, limit: request.limit, allowedAccounts: accounts)
+            guard let senderMatch = senderQuery.senderMatch else { return ([], false, nil) }
+            ftsParts.append(senderMatch)
+        }
+        let combinedFTSMatch = ftsParts.isEmpty ? nil : ftsParts.joined(separator: " AND ")
+        let dateInterval: DateInterval?
+        if let p = request.period {
+            let periodFilter = LiveFilter(scope: "mail", terms: [.init(field: "date", op: "in", value: p)])
+            dateInterval = periodFilter.interval(now: clock.now, calendar: .current)
+        } else {
+            dateInterval = nil
+        }
         let targetViewKey = try MailIndexReader.viewKey(Self.viewKey(for: request.mailbox ?? .all))
         return try await stores.index.read { db in
             guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [targetViewKey]) else {
@@ -551,7 +568,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             var predicates = ["v.view_pk = ?", "v.sort_key > 0"]
             var arguments: [(any DatabaseValueConvertible)?] = [viewPK]
             MailIndexReader.constrainAccounts(accounts, predicates: &predicates, arguments: &arguments)
-            if let ftsMatch = searchQuery.match {
+            if let ftsMatch = combinedFTSMatch {
                 predicates.append("""
                     t.thread_pk IN (
                         SELECT DISTINCT m_fts.thread_pk
@@ -647,9 +664,9 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         hasAttachment: Bool?
     ) -> String? {
         var parts: [String] = []
-        if let query, !query.isEmpty {
-            let words = query.split(whereSeparator: \.isWhitespace).compactMap { MailGmailQuery.word(String($0)) }
-            parts.append(contentsOf: words)
+        if let query, !query.isEmpty,
+           let expr = AssistantMailQuery.gmailQueryExpression(for: query, sanitizeWord: MailGmailQuery.word) {
+            parts.append(expr.contains(" OR ") ? "(" + expr + ")" : expr)
         }
         if let sender, let phrase = MailGmailQuery.phrase(sender) {
             parts.append("from:" + phrase)
@@ -1536,7 +1553,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 calendarCheckAfter[message.id] = Date().addingTimeInterval(15 * 60)
                 enqueue(.calendarCopies(message.id), priority: false)
             }
-            if let record = try await draftDriver?.forConversation(id) {
+            if let driver = draftDriver, let record = try await driver.forConversation(id), draftDriver === driver {
                 let draft = record.snapshot.value
                 if value == nil {
                     value = MailConversation(id: id, subject: draft.subject, labels: [], inInbox: false,
@@ -1703,8 +1720,19 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
+    private func draftPageDriver(for scope: MailScope) -> MailDraftDriver? {
+        (scope.place == .mailbox(.drafts) || scope.place == .mailbox(.outbox)) ? draftDriver : nil
+    }
+
+    private func enumerationPending(_ account: String) -> Bool {
+        syncUsesCloud[account] == true ? syncEnumerationComplete[account] != true : !completed.contains(account)
+    }
+
     private func refresh(_ id: UUID) {
         guard let subscription = subscriptions[id] else { return }
+        #if DEBUG || MAIL_ENGINE_HARNESS
+        listRefreshScheduled?(subscription.scope)
+        #endif
         subscriptions[id]?.task?.cancel()
         let reader = MailIndexReader(stores: stores)
         subscriptions[id]?.task = Task { [weak self] in
@@ -1712,7 +1740,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             let scope = subscription.scope
             let allowedAccounts = self.readAccounts
             let through = self.actionThrough
-            if let driver = self.draftDriver, scope.place == .mailbox(.drafts) || scope.place == .mailbox(.outbox) {
+            if let driver = self.draftPageDriver(for: scope) {
                 do {
                     let records = try await driver.page(account: scope.account, outbox: scope.place == .mailbox(.outbox), before: scope.before, limit: subscription.limit + 1)
                     guard !Task.isCancelled else { return }
@@ -1781,11 +1809,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 guard !Task.isCancelled, allowedAccounts == self.readAccounts else { return }
                 let connected = self.accounts.filter { $0.state == .connected && (Self.account(for: scope) == nil || Self.account(for: scope) == $0.id) }
                 let pending = connected.contains { self.pageTasks[$0.id] != nil }
-                let more = connected.contains {
-                    self.syncUsesCloud[$0.id] == true
-                        ? self.syncEnumerationComplete[$0.id] != true
-                        : !self.completed.contains($0.id)
-                }
+                let more = connected.contains { self.enumerationPending($0.id) }
                 let failed = connected.contains { self.pagingFailures.contains($0.id) }
                 self.deliver(MailListSnapshot(scope: scope,
                     rows: mapped,
@@ -2231,39 +2255,60 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
+    struct PushPull: Equatable, Sendable {
+        enum Stop: String, Sendable { case finished, budget, cancelled, failed }
+        var reached = false
+        var feeds = 0
+        var steps = 0
+        var stored = 0
+        var stop = Stop.finished
+        var journal: String {
+            "push pull \(reached ? "reached" : "not reached"): feeds \(feeds), steps \(steps), stored \(stored), stopped \(stop.rawValue)"
+        }
+    }
+
     func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
                          account targetAccount: String? = nil,
                          thread targetThread: String? = nil,
                          message targetMessage: String? = nil) async -> Bool {
         guard budget > .zero, !Task.isCancelled, let sync = mailboxSync else { return false }
         let deadline = ContinuousClock.now + budget
-        return await withTaskGroup(of: Bool.self) { group in
+        var pull = await withTaskGroup(of: PushPull?.self) { group in
             group.addTask { @MainActor in
                 await self.pullFromPush(sync, until: deadline, includeContent: includeContent,
                                         targetAccount: targetAccount, targetThread: targetThread, targetMessage: targetMessage)
             }
             group.addTask {
                 try? await Task.sleep(until: deadline, clock: .continuous)
-                return false
+                return nil
             }
-            let completed = await group.next() ?? false
+            var pulled = await group.next() ?? nil
             group.cancelAll()
-            return completed
+            for await rest in group { pulled = pulled ?? rest }
+            return pulled ?? PushPull(stop: .budget)
         }
+        if Task.isCancelled, pull.stop != .finished { pull.stop = .cancelled }
+        lastPushPull = pull
+        reportPushPull(pull.journal)
+        return pull.reached
     }
 
     private func pullFromPush(_ sync: GmailMailboxSync, until deadline: ContinuousClock.Instant,
                               includeContent: Bool,
                               targetAccount: String? = nil,
                               targetThread: String? = nil,
-                              targetMessage: String? = nil) async -> Bool {
+                              targetMessage: String? = nil) async -> PushPull {
+        let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let fillArchive = includeContent && (normalizedTarget?.isEmpty ?? true)
         pushCatchUp += 1
         paceGauge.enterWindow()
-        defer { pushCatchUp -= 1; paceGauge.leaveWindow() }
-        defer { publishAccounts() }
-        defer { kickCloud() }
-        var ok = false
-        let normalizedTarget = targetAccount?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        defer {
+            pushCatchUp -= 1
+            paceGauge.leaveWindow()
+            publishAccounts()
+            if fillArchive && !Task.isCancelled { kickCloud() }
+        }
+        var result = PushPull()
         if includeContent, let account = normalizedTarget, !account.isEmpty,
            let thread = targetThread, !thread.isEmpty {
             let loaded = await loadConversationOnDemand(
@@ -2271,7 +2316,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 hintMessageID: targetMessage,
                 scheduleFollowUp: false
             )
-            if loaded == .loaded { ok = true }
+            if loaded == .loaded { result.reached = true }
         }
         let connected = accounts.filter { $0.state == .connected }
         let split = lastPushAccount.flatMap { last in connected.firstIndex { $0.id == last } }.map { $0 + 1 } ?? 0
@@ -2284,7 +2329,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             ordered = Array(rotated)
         }
         for account in ordered {
-            guard !Task.isCancelled, ContinuousClock.now < deadline else { return ok }
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { result.stop = .budget; return result }
             guard (syncRetryAt[account.id] ?? .distantPast) <= clock.now else { continue }
             lastPushAccount = account.id
             do {
@@ -2298,31 +2343,43 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     failures.remove(account.id)
                     syncHealth[account.id] = progress.hasMore ? .catchingUp : .live
                 }
-                ok = true
+                result.reached = true
+                result.feeds += 1
             } catch GmailMailboxSync.Failure.busy, MailCloudFeedSync.Failure.busy {
-                ok = true
+                result.reached = true
             } catch {
-                guard !Task.isCancelled else { return ok }
+                guard !Task.isCancelled else { result.stop = .budget; return result }
                 let attempts = min((pushFeedFailures[account.id] ?? 0) + 1, 7)
                 pushFeedFailures[account.id] = attempts
                 recordReadFailure(error, account: account.id, minimumDelay: min(300, 5 * pow(2, Double(attempts - 1))))
             }
         }
-        guard includeContent, let pull = cloudPull else { return ok }
-        let fillArchive = normalizedTarget == nil || normalizedTarget?.isEmpty == true
-        while ContinuousClock.now < deadline, !Task.isCancelled {
+        guard includeContent, let pull = cloudPull else { return result }
+        var longestStep = Duration.zero
+        while true {
+            let started = ContinuousClock.now
+            guard !Task.isCancelled, started + longestStep < deadline else { result.stop = .budget; break }
             let step: MailCloudPull.Step
             do { step = try await pull.step(fill: fillArchive) }
-            catch { reportReadFailure("cloud pull " + Self.failureDetail(error)); break }
+            catch {
+                if Task.isCancelled { result.stop = .budget }
+                else { reportReadFailure("cloud pull " + Self.failureDetail(error)); result.stop = .failed }
+                break
+            }
             reportPullProblems(step)
             for item in step.fallback where item.urgent { enqueue(.body(item.id), priority: true) }
-            if step.worked { continue }
+            if step.worked {
+                result.steps += 1
+                result.stored += step.stored.count
+                longestStep = max(longestStep, started.duration(to: .now))
+                continue
+            }
             guard let at = await pull.nextRetry() else { break }
             let wait = Duration.milliseconds(max(0, at - Int64(Date().timeIntervalSince1970 * 1000)))
-            guard ContinuousClock.now + wait < deadline else { break }
+            guard ContinuousClock.now + wait < deadline else { result.stop = .budget; break }
             try? await Task.sleep(for: wait)
         }
-        return ok
+        return result
     }
     func fetchBody(_ id: MailMessageID) { enqueue(.body(id), priority: true) }
     private func enqueue(_ item: Download, priority: Bool) {
@@ -2527,8 +2584,30 @@ extension MailLiveSource {
     }
 
     @discardableResult func apply(_ change: MailChange, to target: MailTarget) -> MailReceipt {
+        enqueue(change, to: target, accepted: nil)
+    }
+
+    func applyFromNotification(_ change: MailChange, to target: MailTarget) async -> Bool {
+        guard permitsChanges(to: target) else { return false }
+        return await withCheckedContinuation { result in
+            _ = enqueue(change, to: target) { result.resume(returning: $0) }
+        }
+    }
+
+    nonisolated static let latestConversationReadingSQL = """
+        SELECT m.internal_date, m.arrival_seq
+        FROM account a
+        JOIN thread t ON t.account_pk=a.account_pk
+        JOIN message m ON m.thread_pk=t.thread_pk
+        WHERE a.email=? AND t.gmail_id=?
+        ORDER BY m.internal_date DESC
+        LIMIT 1
+        """
+
+    private func enqueue(_ change: MailChange, to target: MailTarget, accepted: ((Bool) -> Void)?) -> MailReceipt {
         guard nextActionSequence > 0, nextActionSequence < Int64.max else {
             status.value.store = .cannotSave(.unavailable)
+            accepted?(false)
             return MailReceipt(sequence: 0, count: 0)
         }
         let sequence = nextActionSequence
@@ -2550,6 +2629,8 @@ extension MailLiveSource {
         pendingActions.insert(receipt.sequence)
         let prior = actionTask
         actionTask = Task { [weak self] in
+            var persisted = false
+            defer { accepted?(persisted) }
             await prior?.value
             guard let self else { return }
             defer { self.pendingActions.remove(receipt.sequence) }
@@ -2565,6 +2646,7 @@ extension MailLiveSource {
                     let result = try await coordinator.apply(change, selection: selection, sequence: sequence,
                         at: Int64(Date().timeIntervalSince1970 * 1000))
                     self.finishedAction(result, receipt: receipt, remember: change)
+                    persisted = result.sequence != nil
                     return
                 }
                 let resolved: [MailActionReading]
@@ -2582,6 +2664,16 @@ extension MailLiveSource {
                         return [MailActionReading(id: MailConversationID(account: message.account, thread: row["thread"]),
                             asOf: row["internal_date"], arrivalSequence: row["arrival_seq"])]
                     }
+                } else if case .conversations(let conversations) = target, !conversations.isEmpty {
+                    resolved = try await self.stores.index.read { db in
+                        try conversations.map { id in
+                            guard let row = try Row.fetchOne(db, sql: Self.latestConversationReadingSQL,
+                                arguments: [id.account.lowercased(), id.thread]) else {
+                                throw MailActionCoordinator.Failure.missingConversation
+                            }
+                            return MailActionReading(id: id, asOf: row["internal_date"], arrivalSequence: row["arrival_seq"])
+                        }
+                    }
                 } else { throw MailIntentStore.Failure.invalidGroup }
                 let targets = resolved.map {
                     MailActionCoordinator.Target(id: $0.id, asOf: $0.asOf, messageArrivalCeiling: $0.arrivalSequence)
@@ -2589,6 +2681,7 @@ extension MailLiveSource {
                 let result = try await coordinator.apply(change, to: targets, sequence: sequence,
                     at: Int64(Date().timeIntervalSince1970 * 1000))
                 self.finishedAction(result, receipt: receipt, remember: change)
+                persisted = result.sequence != nil
             } catch {
                 self.failedAction(error, receipt: receipt)
             }
@@ -2941,10 +3034,25 @@ extension MailLiveSource {
     }
 
     private func acceptSyncProgress(_ progress: GmailMailboxSync.Progress, account: String) {
+        let wasPending = enumerationPending(account)
         syncEnumerationComplete[account] = progress.enumerationComplete ?? !progress.hasMore
         if progress.downloadingOlderMail { archiveSync.insert(account) }
         else { archiveSync.remove(account) }
-        for id in subscriptions.keys { refresh(id) }
+        guard wasPending != enumerationPending(account) else { return }
+        let connected = accounts.filter { $0.state == .connected }
+        guard connected.contains(where: { $0.id == account }) else { return }
+        let affectsUnified = !connected.contains { $0.id != account && enumerationPending($0.id) }
+        func affected(_ scope: MailScope) -> Bool {
+            guard draftPageDriver(for: scope) == nil, Self.view(for: scope) != nil else { return false }
+            if let selected = Self.account(for: scope) { return selected == account }
+            return affectsUnified
+        }
+        firstPageOrder.removeAll { scope in
+            guard affected(scope) else { return false }
+            firstPages[scope] = nil
+            return true
+        }
+        for (id, subscription) in subscriptions where affected(subscription.scope) { refresh(id) }
     }
 
     private func startSync(_ account: String) {
@@ -3143,15 +3251,14 @@ extension MailLiveSource {
     }
 
     func resolveDraftQuestion(_ id: MailDraftID, choice: MailChoice) async throws -> MailDraft? {
-        await draftWork?.value
-        guard let driver = draftDriver else { throw MailDraftDriver.Failure.notFound }
+        guard let driver = await currentDraftDriver() else { throw MailDraftDriver.Failure.notFound }
         switch choice {
         case .keepAsDraft: try await driver.keepLegacyAsDraft(id)
         case .checkAgain: try await driver.flush(id)
         case .keepMine, .useOther: try await driver.resolveConflict(id, keepMine: choice == .keepMine)
         default: throw MailDraftDriver.Failure.notEditable
         }
-        guard let record = try await driver.record(id) else { return nil }
+        guard let record = try await driver.record(id), draftDriver === driver else { return nil }
         draftCache.removeValue(forKey: id)
         draftChanged(record)
         resumeDraftDelivery()
@@ -3159,19 +3266,13 @@ extension MailLiveSource {
     }
 
     func answer(_ question: MailQuestion.ID, _ choice: MailChoice) {
-        if question.raw.hasPrefix("draft:"), let driver = draftDriver {
+        if question.raw.hasPrefix("draft:") {
             let id = MailDraftID(raw: String(question.raw.dropFirst(6)))
-            enqueueDraftWork { [weak self] in
-                do {
-                    switch choice {
-                    case .keepAsDraft: try await driver.keepLegacyAsDraft(id)
-                    case .checkAgain: try await driver.flush(id)
-                    case .keepMine, .useOther:
-                        try await driver.resolveConflict(id, keepMine: choice == .keepMine)
-                        self?.resumeDraftDelivery()
-                    default: return
-                    }
-                } catch { self?.emit(.draftNotSaved(id, .unavailable)) }
+            let session = draftSession
+            Task { [weak self] in
+                guard self?.draftSession == session else { return }
+                do { _ = try await self?.resolveDraftQuestion(id, choice: choice) }
+                catch { self?.emit(.draftNotSaved(id, .unavailable)) }
             }
             return
         }
@@ -3179,32 +3280,97 @@ extension MailLiveSource {
     }
 }
 
+struct MailReviewedDraft: Sendable {
+    let to: [String]
+    let cc: [String]
+    let bcc: [String]
+    let subject: String
+    let body: String
+
+    func apply(to draft: inout MailDraft) {
+        func people(_ addresses: [String]) -> [MailPerson] {
+            addresses.map { MailPerson(name: nil, address: $0, isMe: false, isKnown: false, fromTheirMail: false) }
+        }
+        draft.to = people(to)
+        draft.cc = people(cc)
+        draft.bcc = people(bcc)
+        draft.subject = subject
+        draft.body = MailPlainText.text(body)
+        draft.encodedBytes = body.utf8.count
+    }
+}
+
 extension MailLiveSource {
-    func prepareDrafts(intent: MailIntentStore, scope: String, api: any GmailDraftAPI,
+    private func resetDrafts() {
+        let hadDriver = draftDriver != nil
+        draftSession = UUID()
+        draftDriver = nil
+        draftReadTask?.cancel(); draftReadTask = nil; draftReadAgain = false
+        draftWake?.cancel(); draftWake = nil
+        draftDeliveryTask?.cancel(); draftDeliveryTask = nil; draftDeliveryDirty = false
+        draftWork = nil
+        for (_, permit) in overnightSaves.values { permit.invalidate() }
+        draftCache.removeAll(); draftCacheOrder.removeAll()
+        draftStates.removeAll(); draftGenerations.removeAll()
+        draftSentMessages.removeAll(); draftRemoteMessages.removeAll()
+        draftUndo.removeAll(); sendDoneUndo.removeAll(); sendArchivedDrafts.removeAll()
+        draftSaveFailures.removeAll()
+        durablePendingDraftSends = false
+        status.value.questions.removeAll { $0.id.raw.hasPrefix("draft:") }
+        if hadDriver { refreshDraftSubscriptions() }
+    }
+
+    private func refreshDraftSubscriptions() {
+        refreshAfterAction()
+        publishAccountStatus()
+    }
+
+    func prepareDrafts(intent: MailIntentStore, scope: String?, api: any GmailDraftAPI,
                        contextAllowed: @escaping @Sendable () async -> Bool,
                        compose: @escaping @Sendable (MailDraftRecord.Snapshot) throws -> GmailDraftComposition) async throws {
-        guard draftDriver == nil else { return }
+        if let scope, draftContext == scope { return }
+        resetDrafts()
+        guard let scope else { return }
+        let session = draftSession
         try await intent.importLegacyDrafts(scope: scope, accounts: Set(access.connectedAccountIDs))
+        guard draftSession == session else { return }
         let driver = MailDraftDriver(scope: scope, store: intent, api: api,
             token: { [access] account in try await access.mailAccessToken(accountID: account).value },
             allowed: { [weak self] account in
                 guard await contextAllowed() else { return false }
-                return await self?.canDeliver(account) ?? false
+                return await self?.canDeliverDraft(account, session: session) ?? false
             }, compose: compose, changed: { [weak self] record, becamePending in
                 Task { @MainActor in
-                    self?.draftChanged(record)
-                    if becamePending { self?.resumeDraftDelivery() }
+                    guard let self, self.draftSession == session else { return }
+                    self.draftChanged(record)
+                    if becamePending { self.resumeDraftDelivery() }
                 }
             })
+        let pending = try await driver.hasPendingSends()
+        let records = try await driver.records()
+        guard draftSession == session else { return }
         draftDriver = driver
-        durablePendingDraftSends = try await driver.hasPendingSends()
-        for record in try await driver.records() { draftChanged(record) }
+        durablePendingDraftSends = pending
+        for record in records { draftChanged(record, initial: true) }
+        refreshDraftSubscriptions()
         refreshDrafts()
         resumeDraftDelivery()
     }
-    private func enqueueDraftWork(_ work: @escaping @MainActor () async -> Void) {
-        let previous = draftWork
-        draftWork = Task { await previous?.value; await work() }
+    private func canDeliverDraft(_ account: String, session: UUID) -> Bool {
+        draftSession == session && canDeliver(account)
+    }
+    private func currentDraftDriver() async -> MailDraftDriver? {
+        guard let driver = draftDriver else { return nil }
+        await draftWork?.value
+        return draftDriver === driver ? driver : nil
+    }
+    private func enqueueDraftWork(persistLocalEdit: Bool = false, _ work: @escaping @MainActor () async -> Void) {
+        let previous = draftWork, session = draftSession
+        draftWork = Task { [weak self] in
+            await previous?.value
+            guard persistLocalEdit || self?.draftSession == session else { return }
+            await work()
+        }
     }
     private static func draftRow(_ record: MailDraftRecord, uniqueDraft: Bool) -> MailRow {
         let draft = record.snapshot, snippet = draft.body.blocks.flatMap(\.runs).map(\.text).joined(separator: " ")
@@ -3221,7 +3387,8 @@ extension MailLiveSource {
         let sequence = nextActionSequence; nextActionSequence += 1
         return MailReceipt(sequence: UInt64(sequence), count: 1)
     }
-    private func draftChanged(_ record: MailDraftRecord) {
+    private func draftChanged(_ record: MailDraftRecord, initial: Bool = false) {
+        guard draftContext == record.scope else { return }
         let id = record.snapshot.id, previous = draftStates[id]
         let previousConversation = draftCache[id]?.conversation
         let previousEditToken = draftCache[id]?.editToken
@@ -3233,17 +3400,20 @@ extension MailLiveSource {
             draftCacheOrder.removeAll { $0 == victim }
             draftCache.removeValue(forKey: victim); draftStates.removeValue(forKey: victim); draftGenerations.removeValue(forKey: victim); draftSentMessages.removeValue(forKey: victim); draftRemoteMessages.removeValue(forKey: victim)
         }
-        if let driver = draftDriver {
+        if !initial, let driver = draftDriver {
             Task { [weak self] in
-                if let pending = try? await driver.hasPendingSends() { self?.durablePendingDraftSends = pending }
+                if let pending = try? await driver.hasPendingSends(), self?.draftDriver === driver {
+                    self?.durablePendingDraftSends = pending
+                }
             }
         }
         var draft = record.snapshot.value
+        draft.draftContext = record.scope
         if record.state == .editing, record.awaitingFirstEdit != true {
             let saved: MailDraft.SyncState = record.remote != nil && record.revision == record.acknowledgedRevision
                 && !record.conflict && record.pending == nil ? .gmail : .local
             draft.syncState = saved
-            emit(.draftSaved(id, draft.editedAt, saved))
+            if !initial { emit(.draftSaved(id, draft.editedAt, saved)) }
         }
         switch record.state {
         case .held: draft.delivery = draft.schedule.map { .scheduled($0.at) } ?? .held(until: record.sendAt ?? Date())
@@ -3283,13 +3453,23 @@ extension MailLiveSource {
                 }
             }
         }
+        guard !initial else { return }
         if record.state == .sent && previous != nil && previous != .sent {
             emit(.sent(id, draft.conversation))
             if record.thenDone, sendArchivedDrafts.remove(id) == nil {
                 _ = apply(.done, to: .conversations([draft.conversation]))
             }
         }
-        if record.state == .failed && previous != nil && previous != .failed { emit(.sendFailed(id, .other)) }
+        if record.state == .failed && previous != nil && previous != .failed {
+            if record.pending == nil && record.deliveryFailed == true {
+                if let sequence = sendDoneUndo.first(where: { $0.value.draft == id })?.key {
+                    rollbackSendDone(for: sequence)
+                }
+                emit(.draftRejected(id))
+            } else {
+                emit(.sendFailed(id, .other))
+            }
+        }
         for (token, subscription) in conversationSubscriptions where subscription.id == draft.conversation || subscription.id == previousConversation { refreshConversation(token) }
         for token in subscriptions.keys { refresh(token) }
     }
@@ -3365,7 +3545,7 @@ extension MailLiveSource {
         let inserted = try await withTaskCancellationHandler {
             try await driver.insertOvernightDraft(value, anchor: anchor, stores: stores, isEnabled: { permit.valid && isEnabled() })
         } onCancel: { permit.invalidate() }
-        guard inserted else { return false }
+        guard inserted, draftDriver === driver else { return false }
         draftChanged(value)
         if value.needsDelivery { resumeDraftDelivery() }
         return true
@@ -3409,6 +3589,19 @@ extension MailLiveSource {
     }
 
     func newDraft(_ kind: MailDraftKind) async -> MailDraft {
+        var draft = emptyDraft(kind)
+        do { return try await createDraft(kind, draft: &draft, reviewed: nil) }
+        catch {
+            if draft.draftContext == draftDriver?.scope {
+                draftCache[draft.id] = draft
+                status.value.store = .cannotSave(.unavailable)
+                emit(.draftNotSaved(draft.id, .unavailable))
+            }
+            return draft
+        }
+    }
+
+    private func emptyDraft(_ kind: MailDraftKind) -> MailDraft {
         let account: String
         switch kind {
         case .new(let selected): account = selected ?? accounts.first(where: { $0.state == .connected && deliveryAllowed($0.id) })?.id ?? ""
@@ -3421,63 +3614,74 @@ extension MailLiveSource {
             to: [], cc: [], bcc: [], subject: "", body: .init(blocks: []), signature: account.isEmpty ? nil : MailBodyHTML.bananaSignature,
             quote: nil, attachments: [],
             format: .banana, schedule: nil, remindIfNoReply: nil, delivery: nil, encodedBytes: 0, editedAt: Date())
+        draft.draftContext = draftDriver?.scope
+        return draft
+    }
+
+    private func createDraft(_ kind: MailDraftKind, draft: inout MailDraft, reviewed: MailReviewedDraft?) async throws -> MailDraft {
+        let account = draft.account
         var replyID: String?, forwardMessageID: String?
-        do {
-            guard let driver = draftDriver, !account.isEmpty else { throw MailDraftDriver.Failure.notFound }
-            switch kind {
-            case .new: break
-            case .toAddress(let addresses, let subject):
-                draft.to = addresses.map { MailPerson(name: nil, address: $0, isMe: false, isKnown: false, fromTheirMail: false) }
-                draft.subject = subject ?? ""
-            case .reply(let message), .replyAll(let message), .forward(let message):
-                let identity = try await stores.index.read { db -> (String, String?)? in
-                    guard let row = try Row.fetchOne(db, sql: "SELECT t.gmail_id,m.rfc_message_id FROM message m JOIN thread t ON t.thread_pk=m.thread_pk JOIN account a ON a.account_pk=m.account_pk WHERE a.email=? AND m.gmail_id=?", arguments: [account, message.message]) else { return nil }
-                    return (row[0], row[1])
+        guard let driver = draftDriver, !account.isEmpty else { throw MailDraftDriver.Failure.notFound }
+        switch kind {
+        case .new: break
+        case .toAddress(let addresses, let subject):
+            draft.to = addresses.map { MailPerson(name: nil, address: $0, isMe: false, isKnown: false, fromTheirMail: false) }
+            draft.subject = subject ?? ""
+        case .reply(let message), .replyAll(let message), .forward(let message):
+            let identity = try await stores.index.read { db -> (String, String?)? in
+                guard let row = try Row.fetchOne(db, sql: "SELECT t.gmail_id,m.rfc_message_id FROM message m JOIN thread t ON t.thread_pk=m.thread_pk JOIN account a ON a.account_pk=m.account_pk WHERE a.email=? AND m.gmail_id=?", arguments: [account, message.message]) else { return nil }
+                return (row[0], row[1])
+            }
+            guard let identity, let conversation = await conversation(.init(account: account, thread: identity.0)),
+                  var original = conversation.messages.first(where: { $0.id == message }) else { throw MailDraftDriver.Failure.notFound }
+            let forward: Bool; if case .forward = kind { forward = true } else { forward = false }
+            if forward {
+                try await conversationLoader.body(message)
+                if let hydrated = await self.conversation(conversation.id)?.messages.first(where: { $0.id == message }) { original = hydrated }
+            } else {
+                guard original.canReply else { throw MailDraftDriver.Failure.notFound }
+                if reviewed == nil, let existing = try await driver.editableReply(in: conversation.id, message: message, rfcID: identity.1) {
+                    guard draftDriver === driver else { throw MailDraftDriver.Failure.changed }
+                    draftChanged(existing)
+                    return draftCache[existing.snapshot.id] ?? existing.snapshot.value
                 }
-                guard let identity, let conversation = await conversation(.init(account: account, thread: identity.0)),
-                      var original = conversation.messages.first(where: { $0.id == message }) else { throw MailDraftDriver.Failure.notFound }
-                let forward: Bool; if case .forward = kind { forward = true } else { forward = false }
-                if forward {
-                    try await conversationLoader.body(message)
-                    if let hydrated = await self.conversation(conversation.id)?.messages.first(where: { $0.id == message }) { original = hydrated }
-                } else {
-                    guard original.canReply else { throw MailDraftDriver.Failure.notFound }
-                    if let existing = try await driver.editableReply(in: conversation.id, message: message, rfcID: identity.1) {
-                        draftChanged(existing)
-                        return draftCache[existing.snapshot.id] ?? existing.snapshot.value
-                    }
-                    draft.replyToMessage = message
-                }
-                let originalBody = await body(message)
-                draft.conversation = conversation.id; draft.isReply = !forward; draft.isForward = forward
+                draft.replyToMessage = message
+            }
+            let originalBody = await body(message)
+            draft.conversation = conversation.id; draft.isReply = !forward; draft.isForward = forward
+            if reviewed == nil {
                 let recipients = MailReplyRules.recipients(for: kind, original: original, myAddresses: Set(accounts.map { $0.id.lowercased() }))
                 draft.to = recipients.to; draft.cc = recipients.cc
                 draft.subject = MailReplyRules.subject(for: kind, original: conversation.subject)
-                if originalBody != .notOnDevice {
-                    draft.quote = MailReplyRules.quote(message: original, body: originalBody, subject: conversation.subject, forward: forward)
-                }
-                replyID = forward ? nil : identity.1
-                if forward {
-                    forwardMessageID = message.message
-                    draft.attachments = original.attachments.map {
-                        MailDraftAttachment(id: $0.id.part, name: $0.name, bytes: $0.bytes, file: nil, isExecutable: $0.isExecutable)
-                    }
+            }
+            if originalBody != .notOnDevice {
+                draft.quote = MailReplyRules.quote(message: original, body: originalBody, subject: conversation.subject, forward: forward)
+            }
+            replyID = forward ? nil : identity.1
+            if forward {
+                forwardMessageID = message.message
+                draft.attachments = original.attachments.map {
+                    MailDraftAttachment(id: $0.id.part, name: $0.name, bytes: $0.bytes, file: nil, isExecutable: $0.isExecutable)
                 }
             }
-            do {
-                try await driver.create(draft, inReplyTo: replyID, forwardMessageID: forwardMessageID, awaitingFirstEdit: true)
-            } catch MailDraftDriver.Failure.changed {
-                guard let anchor = draft.replyToMessage,
-                      let existing = try await driver.editableReply(in: draft.conversation, message: anchor, rfcID: replyID) else {
-                    throw MailDraftDriver.Failure.changed
-                }
-                draftChanged(existing)
-                return draftCache[existing.snapshot.id] ?? existing.snapshot.value
-            }
-            draftCache[id] = draft; draftStates[id] = .editing
-        } catch {
-            draftCache[id] = draft; status.value.store = .cannotSave(.unavailable); emit(.draftNotSaved(id, .unavailable))
         }
+        guard draftDriver === driver else { throw MailDraftDriver.Failure.changed }
+        reviewed?.apply(to: &draft)
+        do {
+            try await driver.create(draft, inReplyTo: replyID, forwardMessageID: forwardMessageID,
+                                    awaitingFirstEdit: reviewed == nil, requireNewReply: reviewed != nil)
+        } catch MailDraftDriver.Failure.changed {
+            guard reviewed == nil, let anchor = draft.replyToMessage,
+                  let existing = try await driver.editableReply(in: draft.conversation, message: anchor, rfcID: replyID) else {
+                throw MailDraftDriver.Failure.changed
+            }
+            guard draftDriver === driver else { throw MailDraftDriver.Failure.changed }
+            draftChanged(existing)
+            return draftCache[existing.snapshot.id] ?? existing.snapshot.value
+        }
+        guard draftDriver === driver else { throw MailDraftDriver.Failure.changed }
+        draftCache[draft.id] = draft
+        draftStates[draft.id] = .editing
         return draft
     }
 
@@ -3708,35 +3912,19 @@ extension MailLiveSource {
         )
     }
 
-    func assistantCreateAndSaveDraft(
-        kind: MailDraftKind,
-        to: [String],
-        cc: [String],
-        bcc: [String],
-        subject: String,
-        body: String
-    ) async throws -> MailDraft {
-        var draft = await newDraft(kind)
-        guard !draft.account.isEmpty, deliveryAllowed(draft.account) else {
+    func assistantCreateAndSaveDraft(kind: MailDraftKind, reviewed: MailReviewedDraft, scope: String) async throws -> MailDraft {
+        var draft = emptyDraft(kind)
+        guard draft.draftContext == scope, !draft.account.isEmpty, deliveryAllowed(draft.account),
+              accounts.contains(where: { $0.id == draft.account && $0.state == .connected }) else {
             throw AssistantFailure(message: "Connect an Email account that allows composing before saving a draft.")
         }
-        func toPeople(_ emails: [String]) -> [MailPerson] {
-            emails.map { MailPerson(name: nil, address: $0, isMe: false, isKnown: false, fromTheirMail: false) }
-        }
-        if !to.isEmpty { draft.to = toPeople(to) }
-        if !cc.isEmpty { draft.cc = toPeople(cc) }
-        if !bcc.isEmpty { draft.bcc = toPeople(bcc) }
-        if !subject.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            draft.subject = subject.trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        draft.body = MailPlainText.text(body)
-        draft.editedAt = Date()
-        save(draft)
-        await draftWork?.value
-        if draftSaveFailures.contains(draft.id) {
+        do {
+            return try await createDraft(kind, draft: &draft, reviewed: reviewed)
+        } catch MailDraftDriver.Failure.changed where draftDriver?.scope == scope {
+            throw AssistantFailure(message: "A reply draft already exists. Open it in Email to continue editing.")
+        } catch {
             throw AssistantFailure(message: "Couldn’t save the email draft to Email.")
         }
-        return draft
     }
 
     func people(matching text: String, limit: Int) async -> [MailPerson] {
@@ -3761,16 +3949,28 @@ extension MailLiveSource {
 
     func draft(_ id: MailDraftID) async -> MailDraft? {
         if let cached = draftCache[id] { return cached }
-        guard let record = try? await draftDriver?.record(id) else { return nil }
+        guard let driver = draftDriver, let record = try? await driver.record(id), draftDriver === driver else { return nil }
         draftChanged(record); return draftCache[id]
     }
     func save(_ draft: MailDraft) {
+        guard let driver = draftDriver, draft.draftContext == driver.scope else {
+            emit(.draftNotSaved(draft.id, .unavailable))
+            return
+        }
         draftCache[draft.id] = draft
-        guard let driver = draftDriver else { emit(.draftNotSaved(draft.id, .unavailable)); return }
-        enqueueDraftWork { [weak self] in
-            do { try await driver.save(draft); self?.draftSaveFailures.remove(draft.id) }
-            catch { self?.draftCache[draft.id] = draft; self?.draftSaveFailures.insert(draft.id); self?.status.value.store = .cannotSave(.unavailable); self?.emit(.draftNotSaved(draft.id, .unavailable)); return }
-            self?.resumeDraftDelivery()
+        enqueueDraftWork(persistLocalEdit: true) { [weak self] in
+            do { try await driver.save(draft) }
+            catch {
+                guard let self, self.draftDriver === driver else { return }
+                self.draftCache[draft.id] = draft
+                self.draftSaveFailures.insert(draft.id)
+                self.status.value.store = .cannotSave(.unavailable)
+                self.emit(.draftNotSaved(draft.id, .unavailable))
+                return
+            }
+            guard let self, self.draftDriver === driver else { return }
+            self.draftSaveFailures.remove(draft.id)
+            self.resumeDraftDelivery()
         }
     }
     @discardableResult func send(_ id: MailDraftID, _ options: MailSendOptions) -> MailReceipt {
@@ -3790,8 +3990,13 @@ extension MailLiveSource {
                 self?.emit(.notSaved(receipt, .unavailable))
                 return
             }
-            do { try await driver.queueSend(id, options: options, expectedEditToken: expectedEditToken); self?.emit(.applied(receipt, count: 1)) }
+            do {
+                try await driver.queueSend(id, options: options, expectedEditToken: expectedEditToken)
+                guard self?.draftDriver === driver else { return }
+                self?.emit(.applied(receipt, count: 1))
+            }
             catch {
+                guard self?.draftDriver === driver else { return }
                 self?.rollbackSendDone(for: receipt.sequence)
                 self?.emit(.notSaved(receipt, .unavailable))
                 return
@@ -3807,14 +4012,17 @@ extension MailLiveSource {
         _ = undo(archived.done)
     }
     func cancelSend(_ id: MailDraftID) async -> Bool {
-        await draftWork?.value
-        return (try? await draftDriver?.cancelSend(id)) ?? false
+        guard let driver = await currentDraftDriver() else { return false }
+        return (try? await driver.cancelSend(id)) ?? false
     }
     func rewriteAsText(_ id: MailDraftID) async -> MailDraft? {
-        await draftWork?.value
         do {
-            let value = try await draftDriver?.rewriteAsText(id)
-            if let value { draftCache[id] = value; resumeDraftDelivery() }
+            guard let driver = await currentDraftDriver() else { return nil }
+            var value = try await driver.rewriteAsText(id)
+            guard draftDriver === driver else { return nil }
+            value.draftContext = driver.scope
+            draftCache[id] = value
+            resumeDraftDelivery()
             return value
         } catch { emit(.draftNotSaved(id, .unavailable)); return nil }
     }
@@ -3822,8 +4030,11 @@ extension MailLiveSource {
         await addAttachment(file, to: id, basedOn: nil)
     }
     func addAttachment(_ file: URL, to id: MailDraftID, basedOn editToken: String?) async -> MailDraftAttachment? {
-        await draftWork?.value
-        do { return try await draftDriver?.addAttachment(file, to: id, basedOn: editToken) }
+        guard let driver = await currentDraftDriver() else { return nil }
+        do {
+            let file = try await driver.addAttachment(file, to: id, basedOn: editToken)
+            return draftDriver === driver ? file : nil
+        }
         catch { emit(.draftNotSaved(id, .unavailable)); return nil }
     }
     func removeAttachment(_ attachment: String, from id: MailDraftID) {
@@ -3848,8 +4059,7 @@ extension MailLiveSource {
     }
     var hasUnfinishedSends: Bool { durablePendingDraftSends || draftStates.values.contains { [.held, .sending, .uncertain].contains($0) } }
     func finishSends(within limit: TimeInterval) async {
-        await draftWork?.value
-        guard let driver = draftDriver else { return }
+        guard let driver = await currentDraftDriver() else { return }
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
                 var cursor = ""
@@ -3876,7 +4086,7 @@ extension MailLiveSource {
         let connected = accounts.filter { $0.state == .connected }.map(\.id)
         draftReadTask = Task { [weak self] in
             defer {
-                if let self {
+                if let self, self.draftDriver === driver {
                     self.draftReadTask = nil
                     if self.draftReadAgain {
                         self.draftReadAgain = false
@@ -3911,11 +4121,11 @@ extension MailLiveSource {
             do { nextWake = try await driver.deliverPending(at: clock.now) }
             catch is CancellationError { nextWake = nil }
             catch { nextWake = clock.now.addingTimeInterval(30) }
-            guard let self else { return }
+            guard let self, self.draftDriver === driver else { return }
             self.draftDeliveryTask = nil
             if self.draftDeliveryDirty { self.draftDeliveryDirty = false; self.resumeDraftDelivery(); return }
             await self.recordOutgoingWork()
-            guard self.deliveryRuns, let nextWake else { return }
+            guard self.draftDriver === driver, self.deliveryRuns, let nextWake else { return }
             let deadline = max(nextWake, clock.now.addingTimeInterval(0.1))
             self.draftWake = Task { [weak self] in
                 do { try await clock.sleep(until: deadline) }

@@ -193,7 +193,8 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
 }
 
 @Test func chatRowMutationsUseExactChatAndSnoozeRestoresOriginalLane() throws {
-    for change in [WhatsAppAction.ChatChange.archive, .read, .unread] {
+    #expect(try command(.archivedChats("work", limit: 25)) == ["--read-only", "--json", "chats", "list", "--archived", "--query", "work", "--limit", "25"])
+    for change in [WhatsAppAction.ChatChange.archive, .unarchive, .read, .unread] {
         #expect(try command(.changeChat("1@g.us", change)) == ["--json","chats",change.rawValue,"--chat","1@g.us"])
         #expect(throws: WhatsAppFailure.self) { try command(.changeChat("--help", change)) }
     }
@@ -208,4 +209,63 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     routing.wake(at: until)
     #expect(routing.includes(chat, in: .secondary))
     #expect(routing.nextWake == nil)
+}
+
+@Test func unsnoozingKeepsOtherDeadlinesAndLaneMembership() {
+    let first = MessagesConversationKey.whatsApp(account: "1", chat: "2@g.us")
+    let other = MessagesConversationKey.mail(account: "noor@plan.example", thread: "notes")
+    var routing = MessagesInboxRouting()
+    routing.move(first, to: .secondary)
+    routing.snooze(first, until: .distantFuture)
+    routing.snooze(other, until: .distantFuture)
+    routing.unsnooze(first)
+    #expect(routing.snoozed == [other: .distantFuture])
+    #expect(routing.includes(first, in: .secondary))
+    #expect(!routing.includes(first, in: .main))
+}
+
+@Test func inboxRefreshRunsOnlyForVisibleActiveLinkedInbox() {
+    func mode(active: Bool = true, visible: Bool = true, enabled: Bool = true,
+              scope: MessagesAccountScope = .all, direct: Bool = false, paired: Bool = true) -> MessagesInboxRefresh? {
+        MessagesInboxRefresh.mode(active: active, visible: visible, enabled: enabled, scope: scope,
+                                  direct: direct, paired: paired)
+    }
+    #expect(mode() == .relay)
+    #expect(mode(scope: .whatsApp, direct: true, paired: false) == .direct)
+    #expect(mode(paired: false) == nil)
+    for direct in [true, false] {
+        #expect(mode(visible: false, direct: direct) == nil)
+        #expect(mode(active: false, direct: direct) == nil)
+        #expect(mode(enabled: false, direct: direct) == nil)
+        #expect(mode(scope: .email, direct: direct) == nil)
+    }
+}
+
+@Test func hiddenInboxSkipsSessionAndPairingChecks() {
+    var checks = 0
+    func linked() -> Bool {
+        checks += 1
+        return true
+    }
+    let hidden = MessagesInboxRefresh.mode(active: true, visible: false, enabled: true, scope: .all,
+                                          direct: linked(), paired: linked())
+    #expect(hidden == nil)
+    #expect(checks == 0)
+    let visible = MessagesInboxRefresh.mode(active: true, visible: true, enabled: true, scope: .all,
+                                           direct: linked(), paired: linked())
+    #expect(visible == .direct)
+    #expect(checks == 1)
+}
+
+@Test func whatsAppLinkedDeviceUsesBananaAndTheSystemName() throws {
+    #expect(WhatsAppDeviceLabel.make("  Studio Mac\n") == "Banana - Studio Mac")
+    #expect(WhatsAppDeviceLabel.make("iPad") == "Banana - iPad")
+    #expect(WhatsAppDeviceLabel.make(" \n") == "Banana")
+    #expect(WhatsAppDeviceLabel.make(nil) == "Banana")
+    let module = WhatsAppModule(executable: executable, store: store)
+    let label = try #require(module.process(for: .pairInApp).environment?["WACLI_DEVICE_LABEL"])
+    #expect(label == "Banana" || label.hasPrefix("Banana - "))
+    for action in [WhatsAppAction.pair, .sync] {
+        #expect(try module.process(for: action).environment?["WACLI_DEVICE_LABEL"] == label)
+    }
 }

@@ -17,6 +17,7 @@ const SCHEMA = [
      gone INTEGER NOT NULL DEFAULT 0, gone_at INTEGER, cached INTEGER NOT NULL DEFAULT 0, used_at INTEGER,
      first_gen INTEGER NOT NULL DEFAULT 0)`,
   "CREATE INDEX IF NOT EXISTS msg_seq ON msg (seq) WHERE seq > 0",
+  `CREATE INDEX IF NOT EXISTS msg_inbox ON msg (date DESC) WHERE seq > 0 AND gone = 0 AND instr(labels, '"INBOX"') > 0`,
   "CREATE INDEX IF NOT EXISTS msg_gone ON msg (gone_at) WHERE gone = 1",
   "CREATE INDEX IF NOT EXISTS msg_cached ON msg (used_at) WHERE cached > 0",
   "CREATE INDEX IF NOT EXISTS msg_fill ON msg (length(id), id) WHERE cached = 0 AND gone = 0",
@@ -351,6 +352,19 @@ export function check(port, ids, now) {
   });
 }
 
+const entryOf = (r) => r.gone
+  ? { id: r.id, history: String(r.hist), deleted: true }
+  : { id: r.id, thread: r.thread, history: String(r.hist), date: r.date, labels: labelsOf(r), ...(r.cached > 0 ? { content: true } : {}), ...(r.cached > 0 && r.text === 1 ? { text: true } : {}) };
+
+export const INBOX_HEAD = `SELECT id, thread, hist, labels, date, gone, seq, cached,
+    (SELECT state FROM text WHERE text.id = msg.id) AS text FROM msg INDEXED BY msg_inbox
+    WHERE seq > 0 AND gone = 0 AND instr(labels, '"INBOX"') > 0 ORDER BY date DESC LIMIT ?`;
+
+export function head(port, { limit }) {
+  return { epoch: getMeta(port, "epoch"), cursor: "0", more: false, complete: complete(port), head: true,
+    entries: port.exec(INBOX_HEAD, limit).map(entryOf) };
+}
+
 export function feed(port, { after, era = 0, limit }) {
   const horizon = Number(getMeta(port, "horizon") ?? 0), current = Number(getMeta(port, "era") ?? 0);
   if (after !== null && era < current && after < horizon) return { expired: true };
@@ -362,9 +376,7 @@ export function feed(port, { after, era = 0, limit }) {
     cursor: current ? `${seq}-${current}` : String(seq),
     more: rows.length === limit,
     complete: complete(port),
-    entries: rows.map((r) => r.gone
-      ? { id: r.id, history: String(r.hist), deleted: true }
-      : { id: r.id, thread: r.thread, history: String(r.hist), date: r.date, labels: labelsOf(r), ...(r.cached > 0 ? { content: true } : {}), ...(r.cached > 0 && r.text === 1 ? { text: true } : {}) }),
+    entries: rows.map(entryOf),
   };
 }
 

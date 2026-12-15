@@ -41,7 +41,10 @@ export function parseFeedQuery(query) {
   const limit = query.limit === undefined ? 500 : query.limit;
   if (!Number.isInteger(limit) || limit < 1 || limit > 1000) return null;
   if (typeof query.email !== "string") return null;
-  return { email: query.email.toLowerCase(), after: after === null ? null : Number(after), era, limit, fresh: query.fresh === true };
+  if (query.head !== undefined && query.head !== true) return null;
+  if (query.head === true && raw !== null) return null;
+  return { email: query.email.toLowerCase(), after: after === null ? null : Number(after), era, limit, fresh: query.fresh === true,
+    head: query.head === true };
 }
 
 export async function mailFeed(deps, account, request) {
@@ -49,7 +52,7 @@ export async function mailFeed(deps, account, request) {
   if (refusal) return refusal;
   const mailbox = deps.mailboxes.get(link.sub);
   await mailbox.ensure({ sub: link.sub, email: link.email, account });
-  const answer = await mailbox.feed({ after: request.after, era: request.era, limit: request.limit, fresh: request.fresh });
+  const answer = await mailbox.feed({ after: request.after, era: request.era, limit: request.limit, fresh: request.fresh, head: request.head });
   if (!answer.ready) return { status: 503, body: { error: { code: 503, message: "Mail is being prepared. Retry shortly." } }, retryAfter: 2 };
   if (answer.expired) return fail(410, "Start the feed again from the beginning.");
   const { ready, ...feed } = answer;

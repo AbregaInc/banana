@@ -56,10 +56,27 @@ export function referencesMailbox(value: string): boolean {
   );
 }
 
+const mailFindLeadIn =
+  /^(?:(?:hi|hey|hello|great|ok|okay|sure|yes|yeah|yep|alright|well|actually|thanks|thank you|please|can you|could you|would you|will you|help me|i(?:'d|’d| would)? like(?: you)? to|i (?:want|need)(?: you)? to|go ahead and|let's|let’s)[,!.\s]+)+/i;
+
+export function asksForMailAnalysis(value: string): boolean {
+  const words = hideQuotedData(value).trim();
+  return (
+    /^(?:what|where|when|who|why|how|which)\b/i.test(words) ||
+    /\b(?:help\s+(?:me\s+)?understand|understand\s+(?:where|what|which|who|when|why|how|whether|if)|figure\s+out|find\s+out|summari[sz]e|compar(?:e|ing)|explain|extract|tell\s+me\s+(?:the|my|our|its|his|her|their|about|what|where|when|who|why|how|which|whether|if)|(?:what|where|when|who|why|how|which)\s+(?:[\p{L}\p{N}_'-]+\s+){0,2}(?:does|do|did|is|are|was|were|can|could|might|would|should|have|has|had))\b/iu.test(
+      words,
+    )
+  );
+}
+
 export function asksToFindMail(value: string): boolean {
   const words = hideQuotedData(value).trim();
-  return /^(?:(?:please|can you|could you)\s+)?(?:find|search|pull up|locate|look (?:for|up)|show|list|do i have)\b/i.test(words)
-    && !/\b(?:exact phrase|summari[sz]e|extract|forward|send|reply|delete|delete duplicates|spam|scheduled)\b|[<>$]/i.test(words);
+  const stripped = words.replace(mailFindLeadIn, '');
+  return (
+    /^(?:find|search|check|scan|pull up|locate|look (?:for|up|through|in|into)|show|list|do i have|are there|see if)\b/i.test(stripped) &&
+    !asksForMailAnalysis(words) &&
+    !/\b(?:exact phrase|summari[sz]e|extract|forward|send|reply|delete|delete duplicates|spam|scheduled)\b|[<>$]/i.test(words)
+  );
 }
 
 export function explicitOneOffCalendarDraft(value: string): boolean {

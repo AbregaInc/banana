@@ -3,18 +3,38 @@ import SwiftUI
 #if os(macOS)
 import AppKit
 #endif
+#if os(iOS)
+import GameController
+#endif
 
 struct MailSection: View {
     @ObservedObject private var application = MailApplication.shared
     @Environment(\.wideShell) private var wideShell
+    #if os(iOS)
+    @Environment(\.verticalBarShell) private var verticalBarShell
+    #endif
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var scenePhase
-    #elseif os(macOS)
-    @ObservedObject private var macWhatsApp = MacWhatsAppAccount.shared
+    @Environment(\.sectionInFront) private var sectionInFront
+
+    private struct InboxRequest: Equatable {
+        let mode: MessagesInboxRefresh
+        let unreadOnly: Bool
+    }
+
+    private var inboxRequest: InboxRequest? {
+        let mode = MessagesInboxRefresh.mode(
+            active: scenePhase == .active, visible: sectionInFront, enabled: featureAccess.whatsAppAvailable,
+            scope: inboxController.accountScope, direct: mobileWhatsApp.hasSavedSession,
+            paired: mobileWhatsApp.isPairedToMac
+        )
+        return mode.map { InboxRequest(mode: $0, unreadOnly: wantsWhatsAppUnreadRefresh) }
+    }
+
     #endif
     private var wantsWhatsAppUnreadRefresh: Bool {
         guard featureAccess.whatsAppAvailable else { return false }
@@ -26,6 +46,9 @@ struct MailSection: View {
 
     var body: some View {
         let _ = RenderStats.note("MailSection")
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let request = inboxRequest
+        #endif
         Group {
             if let session = application.session {
                 VStack(spacing: 0) {
@@ -49,6 +72,11 @@ struct MailSection: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        #if os(iOS)
+        .pageNavigationTitle(AppSection.mail.title)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(verticalBarShell ? .automatic : .hidden, for: .navigationBar)
+        #endif
         .task { application.start() }
         .modifier(GooglePermissionUpgradePrompt())
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -56,33 +84,17 @@ struct MailSection: View {
                                     set: { mobileWhatsApp.setup = $0 })) {
             MobileWhatsAppSetup()
         }
-        .task(id: "\(scenePhase == .active)-\(featureAccess.whatsAppAvailable)-\(wantsWhatsAppUnreadRefresh)-\(mobileWhatsApp.hasSavedSession)-\(mobileWhatsApp.isLinked)-\(mobileWhatsApp.isUsingMacHub)") {
-            guard scenePhase == .active, featureAccess.whatsAppAvailable,
-                  mobileWhatsApp.hasSavedSession || mobileWhatsApp.isLinked || mobileWhatsApp.isUsingMacHub else { return }
-            mobileWhatsApp.startHubSync()
-            let unreadOnly = wantsWhatsAppUnreadRefresh
+        .task(id: request) {
+            guard let request else { return }
+            if request.mode == .relay { mobileWhatsApp.startHubSync() }
             while !Task.isCancelled {
-                try? await mobileWhatsApp.refresh(unread: unreadOnly, limit: 50)
-                let interval = mobileWhatsApp.isUsingMacHub ? 10 : 3
-                do { try await Task.sleep(for: .seconds(interval)) } catch { return }
+                try? await mobileWhatsApp.refresh(unread: request.unreadOnly, limit: 50, polling: true)
+                do { try await Task.sleep(for: request.mode.interval, tolerance: .milliseconds(300)) } catch { return }
             }
         }
         #elseif os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        .environment(\.whatsAppDirectory, featureAccess.whatsAppAvailable ? macWhatsApp : nil)
-        .environment(\.whatsAppPhotoSession, featureAccess.whatsAppAvailable ? macWhatsApp.portraitSessionID : nil)
-        .task(id: featureAccess.whatsAppAvailable) {
-            if featureAccess.whatsAppAvailable { macWhatsApp.resume() }
-        }
-        .task(id: "\(featureAccess.whatsAppAvailable)-\(macWhatsApp.accountID ?? "")-\(macWhatsApp.listLimit)-\(wantsWhatsAppUnreadRefresh)-\(macWhatsApp.readRevision)") {
-            guard featureAccess.whatsAppAvailable, let id = macWhatsApp.accountID else { return }
-            let unread = wantsWhatsAppUnreadRefresh
-            var first = true
-            while !Task.isCancelled {
-                await macWhatsApp.refresh(account: id, force: first, unreadOnly: unread)
-                first = false
-                do { try await Task.sleep(for: .seconds(4)) } catch { return }
-            }
-        }
+        .modifier(MailSectionMacWhatsAppBridge(enabled: featureAccess.whatsAppAvailable,
+                                              unreadOnly: wantsWhatsAppUnreadRefresh))
         #endif
         #if os(macOS)
         .macToolbarLeading {
@@ -399,6 +411,40 @@ private struct MailScreen: View {
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @State private var contactCard: EntityCardRequest?
     @State private var whatsAppAnchor: String?
+    @FocusState private var keyboardFocused: Bool
+    @State private var hardwareKeyboard = Self.hardwareKeyboardAttached
+
+    private static var hardwareKeyboardAttached: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--no-hardware-keyboard") { return false }
+        #endif
+        return GCKeyboard.coalesced != nil
+    }
+
+    private func takeKeyFocus(inFront: Bool) {
+        if MailKeyFocus.takes(inFront: inFront, typing: UIResponder.isTyping, hardwareKeyboard: hardwareKeyboard) {
+            keyboardFocused = true
+        }
+    }
+
+    private func handleMailKey(_ press: KeyPress) -> KeyPress.Result {
+        guard sectionInFront, scenePhase == .active, navigation.composer == nil,
+              !UIResponder.isTyping, press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        let key: MailKey
+        switch press.key {
+        case .upArrow: key = .up
+        case .downArrow: key = .down
+        case .leftArrow: key = .left
+        case .rightArrow: key = .right
+        case .return: key = .returnKey
+        case .escape: key = .escape
+        default:
+            let text = press.characters.lowercased()
+            guard text.count == 1, let character = text.first else { return .ignored }
+            key = .character(character)
+        }
+        return session.handle(key, shift: press.modifiers.contains(.shift), isRepeat: press.phase == .repeat) ? .handled : .ignored
+    }
     #endif
 
     init(session: MailSession) {
@@ -422,6 +468,10 @@ private struct MailScreen: View {
                     MailWhatsAppConversationScreen(session: session, id: whatsAppID, anchor: whatsAppAnchorBinding)
                         .id(whatsAppID)
                         .background(Color.mailBackground)
+                        #if os(iOS)
+                        .onAppear { ShellChrome.shared.setMailChat(open: true) }
+                        .onDisappear { ShellChrome.shared.setMailChat(open: false) }
+                        #endif
                 } else if let reader = navigation.reader {
                     #if os(iOS)
                     MailConversationScreen(session: session, reader: reader,
@@ -492,6 +542,23 @@ private struct MailScreen: View {
         }
         .modifier(MailSnoozeSheetHost(session: session, navigation: navigation))
         .modifier(MailSenderBlockHost(session: session, navigation: navigation))
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        .focusable(hardwareKeyboard)
+        .focusEffectDisabled()
+        .focused($keyboardFocused)
+        .onKeyPress(phases: [.down, .repeat], action: handleMailKey)
+        .onChange(of: sectionInFront, initial: true) { _, visible in
+            takeKeyFocus(inFront: visible)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
+            hardwareKeyboard = Self.hardwareKeyboardAttached
+            takeKeyFocus(inFront: sectionInFront)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
+            hardwareKeyboard = Self.hardwareKeyboardAttached
+            if !hardwareKeyboard { keyboardFocused = false }
+        }
+        #endif
         .onAppear {
             onScreen = true
             #if os(iOS)
@@ -596,12 +663,13 @@ private struct MailColumns: View {
     let scope: MailScope
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
         VStack(spacing: 0) {
             if session.isSample && !bottomBarShell && !wideShell { MailSampleNote(); MailDivider(axis: .horizontal) }
             #if os(iOS)
-            if bottomBarShell && arrangement.showsPane { MailShellTopRow(session: session, scope: scope) }
+            if bottomBarShell && arrangement.showsPane && !verticalBarShell { MailShellTopRow(session: session, scope: scope) }
             #endif
             HStack(spacing: 0) {
                 if arrangement.showsControl {
@@ -660,19 +728,13 @@ struct MailDivider: View {
 }
 
 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-struct MailWhatsAppConversationScreen: View {
-    let session: MailSession
-    let id: MailConversationID
-    @Binding var anchor: String?
-    @Environment(\.bottomBarShell) private var bottomBarShell
-
-    #if os(iOS)
-    @ObservedObject private var account = MobileWhatsApp.shared
-    #elseif os(macOS)
-    @ObservedObject private var account = MacWhatsAppAccount.shared
-    #endif
-
-    private var chat: WhatsAppChat {
+extension MailSession {
+    func whatsAppChat(for id: MailConversationID) -> WhatsAppChat {
+        #if os(iOS)
+        let account = MobileWhatsApp.shared
+        #elseif os(macOS)
+        let account = MacWhatsAppAccount.shared
+        #endif
         let jid = id.whatsAppChatJID ?? id.thread
         #if os(iOS)
         if let found = account.chats.first(where: { $0.id == jid }) { return found }
@@ -683,16 +745,32 @@ struct MailWhatsAppConversationScreen: View {
             return found
         }
         #endif
-        let row = session.model.rows.first(where: { $0.id == id })
+        let row = model.rows.first(where: { $0.id == id })
         return WhatsAppChat(
             jid: jid,
             name: row?.subject ?? jid,
             kind: jid.hasSuffix("@g.us") ? "group" : "dm",
             last_message_ts: row?.date ?? Date(),
-            archived: false,
+            archived: row?.inInbox == false,
             unread: row?.isUnread ?? false
         )
     }
+}
+
+struct MailWhatsAppConversationScreen: View {
+    let session: MailSession
+    let id: MailConversationID
+    @Binding var anchor: String?
+    @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
+
+    #if os(iOS)
+    @ObservedObject private var account = MobileWhatsApp.shared
+    #elseif os(macOS)
+    @ObservedObject private var account = MacWhatsAppAccount.shared
+    #endif
+
+    private var chat: WhatsAppChat { session.whatsAppChat(for: id) }
 
     private var chatTitle: String {
         #if os(iOS) || os(macOS)
@@ -702,51 +780,96 @@ struct MailWhatsAppConversationScreen: View {
         #endif
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: DS.Space.s) {
+    @ViewBuilder private var titleView: some View {
+        #if os(iOS)
+        let jid = account.names.key(chat.id)
+        let label = HStack(spacing: DS.Space.s) {
+            MobileWhatsAppPortrait(jid: jid, size: DS.Row.iconTile) {
+                Monogram(initial: MailFace.initial(name: chatTitle, address: jid), hue: MailFace.hue(jid), size: DS.Row.iconTile)
+            }
+            .accessibilityHidden(true)
+            Text(chatTitle).font(.headline).lineLimit(1)
+        }
+        if let ref = EntityReference.whatsAppChat(jid, name: chatTitle) {
+            EntityNameButton(reference: ref) { label }
+        } else {
+            label
+        }
+        #else
+        Text(chatTitle).font(.headline).lineLimit(1)
+        #endif
+    }
+
+    @ViewBuilder private var menuItems: some View {
+        Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
+            .disabled(!session.canPerform(.toggleRead, on: id))
+        let archive: MailAction = chat.archived ? .notDone : .done
+        Button(chat.archived ? "Unarchive" : "Archive") { session.act(archive, on: id) }
+            .disabled(!session.canPerform(archive, on: id))
+        Button("Snooze") { session.askToSnooze(id) }
+    }
+
+    private var headerRow: some View {
+        HStack(spacing: DS.Space.s) {
+            Button { session.close() } label: {
+                Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
+                    .lineLimit(1)
+                    .frame(minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier(MailID.back)
+            Spacer(minLength: 0)
+            titleView
+            Spacer(minLength: 0)
+            Menu { menuItems } label: {
+                Image(systemName: "ellipsis")
+                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel("More")
+        }
+        .padding(.horizontal, DS.Space.m)
+        .frame(minHeight: DS.Mail.header)
+    }
+
+    #if os(iOS)
+    private var barRow: some View {
+        Color.clear.frame(height: 0).toolbar {
+            ToolbarItem(placement: .topBarLeading) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
-                        .lineLimit(1)
-                        .frame(minHeight: DS.Row.minHeight)
-                        .contentShape(Rectangle())
+                        .labelStyle(.iconOnly)
                 }
-                .buttonStyle(.borderless)
                 .accessibilityIdentifier(MailID.back)
-                Spacer(minLength: 0)
-                #if os(iOS)
-                let titleView = Text(chatTitle).font(.headline).lineLimit(1)
-                if let ref = EntityReference.whatsAppChat(account.names.key(chat.id), name: chatTitle) {
-                    EntityNameButton(reference: ref) { titleView }
-                } else {
-                    titleView
-                }
-                #else
-                Text(chatTitle).font(.headline).lineLimit(1)
-                #endif
-                Spacer(minLength: 0)
-                Menu {
-                    Button(chat.unread ? "Mark read" : "Mark unread") { session.act(.toggleRead, on: id) }
-                        .disabled(!session.canPerform(.toggleRead, on: id))
-                    Button("Archive") { session.act(.done, on: id) }
-                        .disabled(!session.canPerform(.done, on: id))
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("More")
             }
-            .padding(.horizontal, DS.Space.m)
-            .frame(minHeight: DS.Mail.header)
+            .verticalBarPreferred()
+            ToolbarItem(placement: .principal) { titleView }
+                .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                    .accessibilityLabel("More")
+            }
+            .verticalBarPreferred()
+        }
+    }
+    #endif
+
+    var body: some View {
+        VStack(spacing: 0) {
+            #if os(iOS)
+            if bottomBarShell && verticalBarShell { barRow } else { headerRow }
+            #else
+            headerRow
+            #endif
             if !bottomBarShell { MailDivider(axis: .horizontal) }
             #if os(iOS)
-            MobileWhatsAppReader(chat: chat, anchor: $anchor, onMarkRead: { session.noteConversationRead(id) })
-                .id(chat.id)
+            MobileWhatsAppReader(owner: id.whatsAppOwner ?? "", chat: chat, anchor: $anchor, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+                .id(id)
             #elseif os(macOS)
-            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, onMarkRead: { session.noteConversationRead(id) })
-                .id(chat.id)
+            WhatsAppConversationView(account: account, accountID: id.whatsAppOwner ?? account.accountID ?? "", chat: chat, replyRequests: session.whatsAppReplyRequests(for: id), onReading: { session.noteConversationBeingRead(id) }, onMarkRead: { session.noteConversationRead(id) })
+                .id(id)
                 .onAppear { account.selected = chat }
                 .onChange(of: id) { _, _ in account.selected = chat }
                 .onDisappear { if account.selected?.id == chat.id { account.selected = nil } }
@@ -767,5 +890,57 @@ extension Color {
         #endif
     }
 }
+
+#if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+@MainActor
+private struct MailSectionMacWhatsAppBridge: ViewModifier {
+    let enabled: Bool
+    let unreadOnly: Bool
+
+    private struct Projection: Equatable {
+        let accountID: String?
+        let listLimit: Int
+        let readRevision: Int
+        let portraitSessionID: String?
+
+        @MainActor
+        static func current() -> Projection {
+            let account = MacWhatsAppAccount.shared
+            return Projection(
+                accountID: account.accountID,
+                listLimit: account.listLimit,
+                readRevision: account.readRevision,
+                portraitSessionID: account.portraitSessionID
+            )
+        }
+    }
+
+    @State private var projection = Projection.current()
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.whatsAppDirectory, enabled ? MacWhatsAppAccount.shared : nil)
+            .environment(\.whatsAppPhotoSession, enabled ? projection.portraitSessionID : nil)
+            .onReceive(MacWhatsAppAccount.shared.objectWillChange) { _ in
+                Task { @MainActor in
+                    let next = Projection.current()
+                    if next != projection { projection = next }
+                }
+            }
+            .task(id: enabled) {
+                if enabled { MacWhatsAppAccount.shared.resume() }
+            }
+            .task(id: "\(enabled)-\(projection.accountID ?? "")-\(projection.listLimit)-\(unreadOnly)-\(projection.readRevision)") {
+                guard enabled, let id = projection.accountID else { return }
+                var first = true
+                while !Task.isCancelled {
+                    await MacWhatsAppAccount.shared.refresh(account: id, force: first, unreadOnly: unreadOnly)
+                    first = false
+                    do { try await Task.sleep(for: .seconds(4)) } catch { return }
+                }
+            }
+    }
+}
+#endif
 
 #endif

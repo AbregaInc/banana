@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.8 (220)</title>
-      <description>Overnight reply drafts enabled by default and synced across devices, Email always on, and WhatsApp setup surfaced in Mail settings.</description>
+      <title>Banana Beta 1.0.9 (228)</title>
+      <description>WhatsApp on iPhone and iPad now keeps your full history, filled in from the Mac in the background, and shows profile pictures and more contact names.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.8-220/Banana.dmg" length="398320524" type="application/octet-stream" sparkle:version="220" sparkle:shortVersionString="1.0.8" sparkle:edSignature="How5qxuqQw4sZT6laqE07BszgWRcdjG0PYlLPYbGrcyXds0m4qIYdI1bF6aOsG+ssfvehKnwn6mtHue0Mp54DQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-228/Banana.dmg" length="398568656" type="application/octet-stream" sparkle:version="228" sparkle:shortVersionString="1.0.9" sparkle:edSignature="4+E4/bV8dYWiKwWHqaaMZPMwK0yfDkGSMjLCC41H82qfrJ2i1oNnY5HePWLingyVIThkyllAVcE5V0ZrPdv9DQ==" />
     </item>
   </channel>
 </rss>

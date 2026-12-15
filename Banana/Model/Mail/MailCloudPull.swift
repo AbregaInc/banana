@@ -185,7 +185,13 @@ actor MailCloudPull {
 
     func nextRetry() -> Int64? {
         let now = clock()
-        return (retryAt.values.filter { $0 > now } + arrivalRetry.values.map(\.at).filter { $0 > now }).min()
+        let arrivals = arrivalRetry.map { max($0.value.at, retryAt[$0.key.account] ?? 0) }
+        return (Array(retryAt.values) + arrivals).filter { $0 > now }.min()
+    }
+
+    private func postpone(_ account: String, delay: Int64 = transientRetryMS) {
+        let (deadline, overflow) = clock().addingReportingOverflow(max(Self.transientRetryMS, delay))
+        retryAt[account] = overflow ? .max : max(retryAt[account] ?? 0, deadline)
     }
 
     func step(fill: Bool) async throws -> Step {
@@ -217,13 +223,15 @@ actor MailCloudPull {
             step.fallback = plan.tier >= .screen ? taken.map { Fallback(id: $0, urgent: false) } : urgentFallback(taken)
             return step
         } catch GmailError.limited(_, let hint) {
-            retryAt[account] = now + Int64(((hint.flatMap { $0.isFinite ? $0 : nil } ?? 30) * 1000).rounded())
-            if plan.tier == .arrivals { deferArrivals(plan.ids, now: now) }
+            let delay = Int64(exactly: ((hint ?? 30) * 1000).rounded(.up)) ?? 30_000
+            postpone(account, delay: delay)
+            if plan.tier == .arrivals { deferArrivals(plan.ids, now: clock()) }
             return step
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            retryAt[account] = now + Self.transientRetryMS
+            try Task.checkCancellation()
+            postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
             return step
@@ -232,6 +240,7 @@ actor MailCloudPull {
         var texts: [String: [MailCloudText.Part]] = [:]
         for answer in answers {
             let id = MailMessageID(account: account, message: answer.id)
+            guard plan.ids.contains(id) else { continue }
             switch answer {
             case .message(let message, let text):
                 messages.append(message)
@@ -240,6 +249,10 @@ actor MailCloudPull {
             case .gone: gone.append(id); done.insert(id)
             case .later: break
             }
+        }
+        guard !messages.isEmpty || !done.isEmpty else {
+            postpone(account)
+            return step
         }
         let started = ContinuousClock.now
         let whole = try await stores.index.read { db in
@@ -256,7 +269,8 @@ actor MailCloudPull {
         } catch is CancellationError {
             throw CancellationError()
         } catch {
-            retryAt[account] = now + Self.transientRetryMS
+            try Task.checkCancellation()
+            postpone(account)
             step.problems = [GmailConversationLoader.describe(error)]
             step.fallback = urgentFallback(take(plan.ids, tier: plan.tier == .opened ? .opened : .fill))
             return step

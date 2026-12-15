@@ -233,6 +233,7 @@ struct MailListSnapshot: Equatable, Codable, Sendable {
     var heldSince: Date? = nil
     var viewKey: String? = nil
     var forcesStructureMerge: Bool? = nil
+    var selectLoadedRowsOnly: Bool? = nil
 }
 
 enum MailRemoteSearch: Equatable, Codable, Sendable {
@@ -356,6 +357,9 @@ struct MailInvite: Equatable, Sendable {
     var uid: String
     var proposedStart: Date? = nil
     var proposedEnd: Date? = nil
+    var start: Date? = nil
+    var end: Date? = nil
+    var isAllDay: Bool = false
     var summary: String? = nil
     var comment: String? = nil
 }
@@ -425,6 +429,7 @@ struct MailDraft: Identifiable, Equatable, Sendable {
     enum SyncState: Equatable, Sendable { case local, gmail }
     var syncState: SyncState? = nil
     var editToken: String = "local"
+    var draftContext: String?
     var attachmentMessageID: String?
     enum Format: String, Codable, Sendable {
         case banana, foreign
@@ -707,6 +712,7 @@ extension MailTarget {
 struct MailReceipt: Hashable, Sendable {
     let sequence: UInt64
     let count: Int?
+    var restoresMailOnly = false
 
     static func == (a: MailReceipt, b: MailReceipt) -> Bool {
         a.sequence == b.sequence
@@ -754,8 +760,10 @@ enum MailChoice: String, Codable, Sendable {
 
 enum MailEvent: Equatable, Sendable {
     case applied(MailReceipt, count: Int)
+    case batchFailure(MailReceipt, failedMail: Bool, remaining: Int)
     case notSaved(MailReceipt, MailStoreProblem)
     case draftNotSaved(MailDraftID, MailStoreProblem)
+    case draftRejected(MailDraftID)
     case draftSaved(MailDraftID, Date, MailDraft.SyncState)
     case draftRefreshed(MailDraft)
     case refused(MailReceipt, MailFailure)

@@ -135,6 +135,7 @@ enum MailListInput {
     case reader(MailReaderFacts)
     case readDelayElapsed(MailConversationID)
     case keptRead(MailConversationID)
+    case reading(MailConversationID)
     case dropLeavingKept
 
     case enter
@@ -165,10 +166,20 @@ enum MailListInput {
     fileprivate var isThePersons: Bool {
         switch self {
         case .snapshot, .checkFinished, .performed, .reverted, .idle, .firstRowOnScreen, .reader,
-             .readDelayElapsed, .keptRead:
+             .readDelayElapsed, .keptRead, .reading:
             return false
         default:
             return true
+        }
+    }
+
+    fileprivate var movesTheCursorByChoice: Bool {
+        switch self {
+        case .move, .step, .extendSelection, .jumpToOldest, .jumpToNewest, .place,
+             .open, .openDraft, .openAndReply, .act, .actOnRow, .actOnMessage, .restore:
+            return true
+        default:
+            return false
         }
     }
 
@@ -202,6 +213,8 @@ final class MailListModel {
     private(set) var limit = MailTuning.listStep
     let cap: Int
     private(set) var windowBefore: MailOrderKey?
+    private(set) var cursorChangeDefersPane = false
+    private(set) var cursorWasChosen = false
     var windowScope: MailScope {
         var window = scope
         window.before = windowBefore
@@ -296,6 +309,8 @@ final class MailListModel {
     }
 
     private var kept: [MailConversationID: KeptState] = [:]
+    private var beingRead: MailConversationID?
+    private var placesCursorByChoice = false
     private var unresolved: Set<MailConversationID> = []
 
     private var cursorKey: MailOrderKey?
@@ -369,6 +384,15 @@ final class MailListModel {
         case .move, .step, .jumpToOldest, .jumpToNewest, .place, .extendSelection: cursorMovedLast = true
         default: break
         }
+        switch input {
+        case .move, .extendSelection: cursorChangeDefersPane = true
+        default: cursorChangeDefersPane = false
+        }
+        placesCursorByChoice = input.movesTheCursorByChoice
+        defer {
+            cursorChangeDefersPane = false
+            placesCursorByChoice = false
+        }
 
         switch input {
         case .snapshot(let snapshot, let answersEntry, let answersRequest):
@@ -386,6 +410,8 @@ final class MailListModel {
             if let index = indexOf(id), rows[index].isUnread {
                 applyToRows(.read(true), ids: [id], disposing: false)
             }
+        case .reading(let id):
+            if cursorID == id || open?.id == id { beingRead = id }
         case .dropLeavingKept:
             dropLeavingKeptRows(except: nil)
 
@@ -482,6 +508,7 @@ final class MailListModel {
         currentViewKey = snapshot.viewKey
         pending = nil
         kept = [:]
+        beingRead = nil
         unresolved = []
         direction = .older
         viewport = nil
@@ -536,6 +563,7 @@ final class MailListModel {
     }
 
     private func merge(_ snapshot: MailListSnapshot, structure: Bool, top: Bool) {
+        keepWhatIsBeingRead(absentFrom: snapshot)
         if kept.isEmpty, unresolved.isEmpty, snapshot.rows.count == rows.count,
            sameOrder(snapshot.rows) {
             if snapshot.rows != rows {
@@ -751,7 +779,29 @@ final class MailListModel {
             if !keepingPlace { cursorKey = nil }
             cursorIndexCache = nil
         }
-        if old != id { marks.send(.cursor(from: old, to: id)) }
+        if old != id { beingRead = nil }
+        let wasChosen = cursorWasChosen
+        if id == nil {
+            cursorWasChosen = false
+        } else if old != id {
+            cursorWasChosen = placesCursorByChoice
+        }
+        if old != id || wasChosen != cursorWasChosen { marks.send(.cursor(from: old, to: id)) }
+    }
+
+    private func chooseCursorRow() {
+        guard let id = cursorID, !cursorWasChosen else { return }
+        cursorWasChosen = true
+        marks.send(.cursor(from: id, to: id))
+    }
+
+    private func keepWhatIsBeingRead(absentFrom snapshot: MailListSnapshot) {
+        guard let id = beingRead, kept[id] == nil, let index = indexOf(id),
+              !snapshot.rows.contains(where: { $0.id == id })
+        else { return }
+        rows[index].isUnread = false
+        kept[id] = .dimmed
+        dirty = true
     }
 
     private func rowsLeft() {
@@ -914,6 +964,7 @@ final class MailListModel {
         let index = dropLeavingKeptRows(except: id) ? indexOf(id) : initial
         guard let index else { return }
         moveCursor(to: id, at: index)
+        chooseCursorRow()
     }
 
     private func openConversation(_ id: MailConversationID?, reading: MailConversationID? = nil, composer: MailComposerStart?,
@@ -922,6 +973,7 @@ final class MailListModel {
         let index = dropLeavingKeptRows(except: target) ? indexOf(target) : initial
         guard let index else { return }
         if cursorID != target { moveCursor(to: target, at: index) }
+        chooseCursorRow()
         let conversation = reading ?? target
         open = MailOpenConversation(id: conversation, facts: .fresh)
         openSubject = rows[index].subject
@@ -1186,6 +1238,15 @@ final class MailListModel {
         } else {
             guard !rows.isEmpty else { return }
             start = 0
+        }
+        if latest?.selectLoadedRowsOnly == true || rows.contains(where: { $0.id.isWhatsApp }) {
+            changeSelection {
+                selectionBase = Set(rows[start...].map(\.id))
+                runAnchor = nil
+                runAnchorKey = nil
+                scopeSelection = nil
+            }
+            return
         }
         let key = rows[start].key
         let known = max(meta.total.value - arrivals, rows.count) - start

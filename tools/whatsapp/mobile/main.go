@@ -8,6 +8,7 @@ import (
 	"github.com/openclaw/wacli/internal/app"
 	"github.com/openclaw/wacli/internal/store"
 	"github.com/openclaw/wacli/internal/wa"
+	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 	"os"
 	"path/filepath"
@@ -17,16 +18,41 @@ import (
 )
 
 type request struct {
-	Op, Directory, Phone, Chat, Text, Message string
-	Limit                                     int
-	Unread                                    bool
-	Options                                   []string
+	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner string
+	Limit                                                         int
+	Unread                                                        bool
+	Options                                                       []string
 }
+
+func (r request) allowsLinkedAccount(jid string) bool {
+	if r.Op != "read" && r.Op != "send" {
+		return true
+	}
+	linked, err := types.ParseJID(jid)
+	return err == nil && !linked.IsEmpty() && linked.ToNonAD().String() == r.Owner
+}
+
 type status struct {
 	Owner          string `json:"linked_jid"`
 	Phase          string
 	Code           string
 	Online, Linked bool
+}
+
+type sendReceipt struct {
+	ServerID       string `json:"serverID"`
+	LocalCopySaved bool   `json:"localCopySaved"`
+}
+
+type messageStore interface {
+	UpsertMessage(store.UpsertMessageParams) error
+	UpsertChat(string, string, string, time.Time) error
+}
+
+func recordSent(db messageStore, message store.UpsertMessageParams, kind string) sendReceipt {
+	messageErr := db.UpsertMessage(message)
+	chatErr := db.UpsertChat(message.ChatJID, kind, "", message.Timestamp)
+	return sendReceipt{ServerID: message.MsgID, LocalCopySaved: messageErr == nil && chatErr == nil}
 }
 
 var client *app.App
@@ -41,9 +67,25 @@ func clearStoreFiles(dir string) {
 	if dir == "" {
 		return
 	}
-	for _, name := range []string{"linked", "session.db", "session.db-wal", "session.db-shm", "wacli.db", "wacli.db-wal", "wacli.db-shm"} {
+	for _, name := range []string{"linked", "linked.tmp", "session.db", "session.db-wal", "session.db-shm", "wacli.db", "wacli.db-wal", "wacli.db-shm"} {
 		_ = os.Remove(filepath.Join(dir, name))
 	}
+}
+
+func writeLinkedMarker(dir, owner string) error {
+	owner = strings.TrimSpace(owner)
+	if dir == "" || owner == "" {
+		return nil
+	}
+	path := filepath.Join(dir, "linked")
+	if existing, err := os.ReadFile(path); err == nil && strings.TrimSpace(string(existing)) == owner {
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(owner), 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 func call(r request) (any, error) {
@@ -63,6 +105,9 @@ func call(r request) (any, error) {
 		if r.Op != "open" {
 			return nil, errors.New("WhatsApp is not open")
 		}
+		if r.DeviceLabel != "" {
+			wastore.DeviceProps.Os = new(r.DeviceLabel)
+		}
 		wa.SetHistorySyncLimits(wa.HistorySyncLimits{Full: true})
 		a, err := app.New(app.Options{StoreDir: r.Directory, AllowUnauthed: true, JSON: true})
 		if err != nil {
@@ -79,7 +124,10 @@ func call(r request) (any, error) {
 	case "open", "status":
 		state.Online = a.WA().IsConnected() && a.WA().IsAuthed()
 		state.Linked = a.WA().IsAuthed()
-		state.Owner = a.WA().LinkedJID()
+		state.Owner = strings.TrimSpace(a.WA().LinkedJID())
+		if state.Linked && state.Owner != "" {
+			_ = writeLinkedMarker(a.StoreDir(), state.Owner)
+		}
 		if state.Owner == "" {
 			if saved, err := os.ReadFile(filepath.Join(a.StoreDir(), "linked")); err == nil {
 				state.Owner = strings.TrimSpace(string(saved))
@@ -140,6 +188,9 @@ func call(r request) (any, error) {
 			}
 		}
 		if r.Op == "link" && a.WA().IsAuthed() {
+			if owner := strings.TrimSpace(a.WA().LinkedJID()); owner != "" {
+				_ = writeLinkedMarker(a.StoreDir(), owner)
+			}
 			return nil, errors.New("Account already linked")
 		}
 		state = status{Phase: "connecting"}
@@ -156,7 +207,7 @@ func call(r request) (any, error) {
 			defer close(done)
 			defer cancel()
 			_, err := a.Sync(ctx, app.SyncOptions{Mode: app.SyncModeFollow, PresenceMode: app.SyncPresenceModeQuiet, AutoHistory: true, AllowQR: r.Op == "link", PairPhoneNumber: r.Phone, OnQRCode: func(code string) { set("qr", code) }, OnPairCode: func(code string) { set("code", code) }, AfterConnect: func(context.Context) error {
-				return os.WriteFile(filepath.Join(a.StoreDir(), "linked"), []byte(a.WA().LinkedJID()), 0600)
+				return writeLinkedMarker(a.StoreDir(), a.WA().LinkedJID())
 			}, RefreshContacts: true, RefreshGroups: true})
 			lock.Lock()
 			defer lock.Unlock()
@@ -196,7 +247,10 @@ func call(r request) (any, error) {
 		return a.DB().GetChat(r.Chat)
 	case "chats":
 		archived := false
-		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit, Archived: &archived}
+		filter := store.ChatListFilter{Query: r.Text, Limit: r.Limit}
+		if r.Text == "" {
+			filter.Archived = &archived
+		}
 		if r.Unread {
 			filter.Unread = &r.Unread
 		}
@@ -218,7 +272,7 @@ func call(r request) (any, error) {
 			}
 			seen[msg.ChatJID] = true
 			chat, err := a.DB().GetChat(msg.ChatJID)
-			if err == nil && !chat.Archived && (!r.Unread || chat.Unread) {
+			if err == nil && (!r.Unread || chat.Unread) {
 				chats = append(chats, chat)
 			}
 		}
@@ -266,6 +320,10 @@ func call(r request) (any, error) {
 		if !a.WA().IsConnected() || !a.WA().IsAuthed() {
 			return nil, errors.New("WhatsApp is offline")
 		}
+		linked := a.WA().LinkedJID()
+		if !r.allowsLinkedAccount(linked) {
+			return nil, errors.New("The linked WhatsApp account changed")
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		if r.Op == "archive" || r.Op == "unarchive" {
@@ -311,21 +369,16 @@ func call(r request) (any, error) {
 		}
 		id, err := a.WA().SendText(ctx, jid, r.Text)
 		if err != nil {
-			return nil, err
+			return sendReceipt{}, err
 		}
-		now := time.Now()
-		err = a.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: now, FromMe: true, SenderJID: a.WA().LinkedJID(), Text: r.Text, DisplayText: r.Text})
-		if err != nil {
-			return nil, errors.New("Message sent, but saving the local copy failed")
+		if id == "" {
+			return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
 		}
 		kind := "dm"
 		if jid.Server == types.GroupServer {
 			kind = "group"
 		}
-		if err = a.DB().UpsertChat(r.Chat, kind, "", now); err != nil {
-			return nil, err
-		}
-		return id, nil
+		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: r.Text, DisplayText: r.Text}, kind), nil
 	}
 	return nil, errors.New("Unknown action")
 }

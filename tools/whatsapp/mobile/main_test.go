@@ -1,19 +1,35 @@
 package main
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/openclaw/wacli/internal/store"
+	wastore "go.mau.fi/whatsmeow/store"
 )
 
+func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
+	for _, op := range []string{"send", "read"} {
+		r := request{Op: op, Owner: "100@s.whatsapp.net"}
+		if !r.allowsLinkedAccount("100:1@s.whatsapp.net") || r.allowsLinkedAccount("200@s.whatsapp.net") || r.allowsLinkedAccount("") {
+			t.Fatal("wrong account scope", op)
+		}
+	}
+}
+
 func TestOfflineArchive(t *testing.T) {
-	if _, err := call(request{Op: "open", Directory: t.TempDir()}); err != nil {
+	previous := wastore.DeviceProps.Os
+	t.Cleanup(func() { wastore.DeviceProps.Os = previous })
+	if _, err := call(request{Op: "open", Directory: t.TempDir(), DeviceLabel: "Banana - iPad"}); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { client.Close(); client = nil })
+	if wastore.DeviceProps.GetOs() != "Banana - iPad" {
+		t.Fatal("missing linked device label")
+	}
 	result, err := call(request{Op: "resume"})
 	if err != nil || result.(status).Linked || running {
 		t.Fatal("unlinked archive started a session", err)
@@ -64,6 +80,17 @@ func TestOfflineArchive(t *testing.T) {
 	if err != nil || len(filtered.([]store.Chat)) != 0 {
 		t.Fatal("read chat in unread results", filtered, err)
 	}
+	if err := client.DB().SetChatArchived(group, true); err != nil {
+		t.Fatal(err)
+	}
+	inbox, err := call(request{Op: "chats", Limit: 10})
+	if err != nil || len(inbox.([]store.Chat)) != 1 || inbox.([]store.Chat)[0].Archived {
+		t.Fatal("archive leaked into inbox", err)
+	}
+	matches, err := call(request{Op: "chats", Text: "earlier", Limit: 10})
+	if err != nil || len(matches.([]store.Chat)) != 1 || !matches.([]store.Chat)[0].Archived {
+		t.Fatal("archived chat missing from search", err)
+	}
 	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive", "unarchive"} {
 		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {
 			t.Fatal("accepted offline action", op)
@@ -102,5 +129,124 @@ func TestUnlinkClearsArchive(t *testing.T) {
 	st := res.(status)
 	if st.Linked || st.Owner != "" {
 		t.Fatalf("expected unlinked clean state after reopen, got %+v", st)
+	}
+}
+
+type localCopyStore struct {
+	messageErr, chatErr error
+}
+
+func (db localCopyStore) UpsertMessage(store.UpsertMessageParams) error {
+	return db.messageErr
+}
+
+func (db localCopyStore) UpsertChat(string, string, string, time.Time) error {
+	return db.chatErr
+}
+
+func TestAcknowledgmentSurvivesLocalWriteFailure(t *testing.T) {
+	for _, db := range []localCopyStore{
+		{messageErr: os.ErrPermission},
+		{chatErr: os.ErrPermission},
+		{},
+	} {
+		receipt := recordSent(db, store.UpsertMessageParams{MsgID: "server-1"}, "dm")
+		if receipt.ServerID != "server-1" || receipt.LocalCopySaved != (db == (localCopyStore{})) {
+			t.Fatal(receipt)
+		}
+	}
+}
+
+func TestWriteLinkedMarker(t *testing.T) {
+	dir := t.TempDir()
+	linkedPath := filepath.Join(dir, "linked")
+	tmpPath := linkedPath + ".tmp"
+
+	if err := writeLinkedMarker("", "15550100001@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, "   "); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(linkedPath); !os.IsNotExist(err) {
+		t.Fatalf("expected no marker for empty inputs, got err=%v", err)
+	}
+
+	if err := os.WriteFile(linkedPath, []byte(" \n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, " 15550100001@s.whatsapp.net "); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(linkedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "15550100001@s.whatsapp.net" {
+		t.Fatalf("unexpected marker contents: %q", string(data))
+	}
+	if _, err := os.Stat(tmpPath); !os.IsNotExist(err) {
+		t.Fatalf("expected temp file removed after rename, got err=%v", err)
+	}
+
+	if err := writeLinkedMarker(dir, "15550100001@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeLinkedMarker(dir, "15550100002@s.whatsapp.net"); err != nil {
+		t.Fatal(err)
+	}
+	updated, err := os.ReadFile(linkedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(updated) != "15550100002@s.whatsapp.net" {
+		t.Fatalf("expected stale marker overwritten, got %q", string(updated))
+	}
+}
+
+func TestAFreshDirectoryOpensAnUnlinkedStoreWithIdentityAndAChangeJournal(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "WhatsApp")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(request{Op: "open", Directory: dir}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { client.Close(); client = nil })
+	count := func(file, query string) int {
+		db, err := sql.Open("sqlite3", filepath.Join(dir, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		var n int
+		if err := db.QueryRow(query).Scan(&n); err != nil {
+			t.Fatal(file, query, err)
+		}
+		return n
+	}
+	if count("session.db", "SELECT count(*) FROM whatsmeow_device") != 0 {
+		t.Fatal("a fresh store holds a device")
+	}
+	if count("wacli.db", "SELECT count(*) FROM retrieval_state WHERE id=1 AND store_id<>''") != 1 {
+		t.Fatal("a fresh store has no identity")
+	}
+	if count("wacli.db", "SELECT count(*) FROM change_state WHERE id=1") != 1 || count("wacli.db", "SELECT count(*) FROM message_changes") != 0 {
+		t.Fatal("a fresh store has no empty change journal")
+	}
+	now := time.Now().Truncate(time.Second)
+	if err := client.DB().UpsertChat("1@g.us", "group", "Study group", now); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first", "edited"} {
+		if err := client.DB().UpsertMessage(store.UpsertMessageParams{ChatJID: "1@g.us", MsgID: "one", SenderJID: "3@lid", Text: text, Timestamp: now}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count("wacli.db", "SELECT count(*) FROM messages") != 1 || count("wacli.db", "SELECT max(rowid) FROM messages") != 1 {
+		t.Fatal("a rewritten message moved")
+	}
+	if count("wacli.db", "SELECT count(*) FROM message_changes WHERE chat_jid='1@g.us' AND msg_id='one' AND operation='upsert'") != 2 {
+		t.Fatal("a rewritten message left no change record")
 	}
 }

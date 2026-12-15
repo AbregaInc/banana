@@ -1,3 +1,4 @@
+import Combine
 import CryptoKit
 import Foundation
 
@@ -174,6 +175,7 @@ enum BananaService {
         case signIn(code: String, device: Device)
         case identity(idToken: String, device: Device)
         case account
+        case linkKey
         case calendarSnapshot(from: Int64, to: Int64)
         case calendarRead(CloudCalendarRequest)
         case calendarOperation(Data)
@@ -211,6 +213,20 @@ enum BananaService {
         case booking
         case claimHandle(handle: String, timeZone: String?)
         case upcomingBookings
+
+        var onlyReads: Bool {
+            switch self {
+            case .account, .linkKey, .calendarSnapshot, .calendarRead, .mailRead, .mailFeed, .mailContent,
+                 .channels, .booking, .upcomingBookings:
+                true
+            default:
+                false
+            }
+        }
+    }
+
+    static func repeats(_ call: Call, after error: Error, attempt: Int) -> Bool {
+        attempt == 0 && call.onlyReads && (error as? URLError)?.code == .networkConnectionLost
     }
 
     struct BookingState: Codable, Equatable, Sendable {
@@ -293,6 +309,7 @@ enum BananaService {
             var invited: Bool
             var guest: Guest
             var place: Place?
+            var createdAt: Date? = nil
         }
         var bookings: [Booking]
 
@@ -319,6 +336,8 @@ enum BananaService {
                 return ("POST", "/v1/google/identity", encode(["idToken": idToken, "device": deviceJSON(device)]))
             case .account:
                 return ("GET", "/v1/account", nil)
+            case .linkKey:
+                return ("GET", "/v1/account/link-key", nil)
             case .serverCalendars(let email, let ids):
                 return ("PUT", "/v1/google/calendars", encode(["email": email, "ids": ids]))
             case .mailRead(let body): return ("POST", "/v1/mail/read", body)
@@ -568,6 +587,13 @@ enum BananaService {
         var account: String
         var thread: String?
         var message: String?
+
+        func clears(_ alert: MailPushTarget) -> Bool {
+            guard account == alert.account else { return false }
+            if let message { return alert.message == message }
+            if let thread { return alert.thread == thread }
+            return alert.thread == nil && alert.message == nil
+        }
     }
 
     static func isMailAlertPush(_ userInfo: [AnyHashable: Any]) -> Bool {
@@ -611,6 +637,18 @@ enum BananaService {
 
     static func hex(_ token: Data) -> String {
         token.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func calendarWatchChanges(
+        calendars: some Publisher<[GoogleCalendar], Never>,
+        accounts: some Publisher<[GoogleAccountCredential], Never>,
+        unreadable: some Publisher<Set<String>, Never>,
+        excluded: some Publisher<Set<String>, Never>
+    ) -> some Publisher<Void, Never> {
+        Publishers.CombineLatest4(calendars.removeDuplicates(), accounts.removeDuplicates(),
+                                  unreadable.removeDuplicates(), excluded.removeDuplicates())
+            .dropFirst()
+            .map { _ in () }
     }
 
     static func watchPlan(wanted: [String: [String]], channels: [Channel], now: Date,

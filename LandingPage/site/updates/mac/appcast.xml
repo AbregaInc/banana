@@ -3,10 +3,10 @@
   <channel>
     <title>Banana updates</title>
     <item>
-      <title>Banana 1.0.8 (216)</title>
-      <description>Plan navigation stays in place as you move between dates.</description>
+      <title>Banana 1.0.9 (222)</title>
+      <description>Plan now opens at full width on Mac when there are no other pages or calendars. Use the sidebar button to reopen it. Banana remembers your choice.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.8-216/Banana.dmg" length="383988292" type="application/octet-stream" sparkle:version="216" sparkle:shortVersionString="1.0.8" sparkle:edSignature="mvi+bqJOWB8cjBJ2qcnftxFFpm3ovkFMs1FNJFgPsCQ5oKrytaX9UWCCxrnJvkKsmzXSpkVlFGyInz4OiRTvAg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.9-222/Banana.dmg" length="316828931" type="application/octet-stream" sparkle:version="222" sparkle:shortVersionString="1.0.9" sparkle:edSignature="ejqAPZqvKNKVDBm+okP//lqf4pkFApuqtMx1iq27CgWnoPjn4pMZRH6wZxgzh9H/aJz3nLJghXoWbwbsQDurDA==" />
     </item>
   </channel>
 </rss>

@@ -16,13 +16,14 @@ if [ "${#primary_apps[@]}" -eq 1 ]; then
   primary=$(/usr/libexec/PlistBuddy -c 'Print :BananaPrimaryBundleIdentifier' "$info" 2>/dev/null || true)
   if [ -n "$primary" ]; then
     feed=$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$info" 2>/dev/null || true)
-    if [ "$channel" = beta ] && [ "$bundle" = "$primary.beta" ] && [ "$feed" = 'https://bananatheapp.com/updates/mac-beta/appcast.xml' ]; then
+    if [ "$bundle" = "$primary.beta" ] &&
+       { [ "$channel:$feed" = 'beta:https://bananatheapp.com/updates/mac-beta/appcast.xml' ] || [ "$channel:$feed" = testflight: ]; }; then
       ai_allowed=1
       email_allowed=1
       whatsapp_allowed=1
     elif [ "$bundle" = "$primary" ]; then
       case "$channel" in
-        stable|testflight|appstore) ai_allowed=1 ;;
+        stable|appstore) ai_allowed=1 ;;
       esac
     fi
   fi
@@ -54,10 +55,15 @@ while IFS= read -r -d '' marker; do
 done < <(find "$target" -name banana-local-features.txt -print0)
 
 if [[ "$target" == *.xcarchive && "${#primary_apps[@]}" -eq 1 && "${channel:-}" =~ ^(testflight|appstore)$ ]]; then
-  for runtime in "${primary_apps[0]}/Contents/Resources/PiRuntime" "${primary_apps[0]}/Contents/Resources/MlxServe"; do
-  if [ -d "$runtime" ]; then
+  contents="${primary_apps[0]}/Contents"
+  for runtime in "$contents/Resources/PiRuntime" "$contents/Resources/MlxServe" "$contents/Helpers/wacli"; do
+  if [ -e "$runtime" ]; then
     while IFS= read -r -d '' helper; do
       format=$(file -b "$helper")
+      if [[ "$helper" == "$contents/Helpers/wacli" && "$format" != *Mach-O*executable* ]]; then
+        echo "Invalid WhatsApp helper executable"
+        exit 1
+      fi
       [[ "$format" == *Mach-O*executable* ]] || continue
       if ! codesign -d --entitlements :- "$helper" 2>/dev/null | python3 -c '
 import plistlib, sys
@@ -69,7 +75,7 @@ expected = {"com.apple.security.app-sandbox", "com.apple.security.inherit"}
 sys.exit(not isinstance(entitlements, dict) or set(entitlements) != expected
          or any(value is not True for value in entitlements.values()))
 '; then
-        echo "Missing sandbox inheritance on Mac inference helper ${helper##*/}"
+        echo "Missing sandbox inheritance on Mac helper ${helper##*/}"
         exit 1
       fi
     done < <(find "$runtime" -type f -perm -u+x -print0)
@@ -161,7 +167,7 @@ if [ "$checked" -eq 0 ]; then
   exit 2
 fi
 if [ "$found" -ne 0 ]; then
-  echo "Not for Apple: this build has unreleased modules in it. Email requires the dedicated direct Beta identity and feed."
+  echo "This build has unreleased modules. Email and WhatsApp require a dedicated Beta identity."
   exit 1
 fi
 echo "OK: release checks passed for $checked executable(s) under $target"

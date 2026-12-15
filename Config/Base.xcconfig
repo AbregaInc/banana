@@ -39,7 +39,13 @@ BANANA_LOCAL_EMAIL[config=AppStore] = NO
 BANANA_LOCAL_AI[config=AppStore] = YES
 BANANA_RELEASE_CHANNEL[config=AppStore] = appstore
 
+BANANA_WATCH_COMPANION_ID = $(BANANA_BUNDLE_ID)
+BANANA_WATCH_COMPANION_ID[config=Release] = $(BANANA_BUNDLE_ID).beta
+BANANA_WATCH_COMPANION_ID[config=TestFlight] = $(BANANA_BUNDLE_ID).beta
 BANANA_WATCH_EMBED_PATH = $(CONTENTS_FOLDER_PATH)/Watch
+BANANA_BETA_WATCH_EMBED_PATH = ModulesLeftOut/Watch
+BANANA_BETA_WATCH_EMBED_PATH[config=Release] = $(CONTENTS_FOLDER_PATH)/Watch
+BANANA_BETA_WATCH_EMBED_PATH[config=TestFlight] = $(CONTENTS_FOLDER_PATH)/Watch
 #include? "Generated/Modules.xcconfig"
 
 #include? "Local.xcconfig"

@@ -1,6 +1,19 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+enum MessagesInboxRefresh: Equatable {
+    case direct, relay
+
+    static func mode(active: Bool, visible: Bool, enabled: Bool, scope: MessagesAccountScope,
+                     direct: @autoclosure () -> Bool, paired: @autoclosure () -> Bool) -> Self? {
+        guard active, visible, enabled, scope != .email else { return nil }
+        if direct() { return .direct }
+        return paired() ? .relay : nil
+    }
+
+    var interval: Duration { .seconds(self == .direct ? 3 : 10) }
+}
+
 enum MessagesInboxLane: String, CaseIterable {
     case main, secondary
 
@@ -29,6 +42,10 @@ struct MessagesInboxRouting: Codable, Equatable {
         dates = dates.filter { $0.value > Date() }
         dates[key] = until
         snoozed = dates
+    }
+
+    mutating func unsnooze(_ key: MessagesConversationKey) {
+        snoozed?.removeValue(forKey: key)
     }
 
     var nextWake: Date? { snoozed?.values.min() }
@@ -94,6 +111,36 @@ public enum MessagesAccountScope: Equatable {
         case .email: email ?? "All Mail"
         case .whatsApp: "WhatsApp"
         }
+    }
+}
+
+struct WhatsAppDirectLinkTransition: Equatable {
+    let keepDirectLinking: Bool
+    let endBackgroundTask: Bool
+    let shouldResume: Bool
+    let shouldAdoptStatus: Bool
+
+    static func evaluate(
+        linked: Bool,
+        online: Bool,
+        phase: String,
+        hasSavedSession: Bool,
+        wasDirectLinking: Bool,
+        allowResume: Bool
+    ) -> Self {
+        let completed = hasSavedSession && linked
+        let failedUnlinked = !linked && phase == "failed"
+        let keepDirectLinking = wasDirectLinking && !completed && !failedUnlinked
+        let endBackgroundTask = completed || failedUnlinked
+        let inProgress = phase == "connecting" || phase == "qr" || phase == "code"
+        let shouldResume = allowResume && linked && !online && !inProgress
+        let shouldAdoptStatus = hasSavedSession || keepDirectLinking || linked
+        return Self(
+            keepDirectLinking: keepDirectLinking,
+            endBackgroundTask: endBackgroundTask,
+            shouldResume: shouldResume,
+            shouldAdoptStatus: shouldAdoptStatus
+        )
     }
 }
 #endif
