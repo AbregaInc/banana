@@ -3592,7 +3592,7 @@ struct WeekView: View {
         }
         return store
     }
-    @EnvironmentObject var weather: WeatherStore
+    private var weather: WeatherStore { .shared }
     @ObservedObject private var signals = CalendarSignals.shared
 
     private let dayMode: Bool

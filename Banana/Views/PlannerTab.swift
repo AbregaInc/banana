@@ -18,7 +18,7 @@ enum MacWeekSpan: Int, CaseIterable, Identifiable {
 
 struct PlannerTab: View, Equatable {
     @AppStorage("planMode") private var mode: PlanMode = .day
-    @ObservedObject private var visibility = AppVisibility.shared
+    @State private var rendersContent = AppVisibility.shared.rendersContent
     @AppStorage(PlannerTab.legacyLayoutKey) private var legacyLayout = "calendar"
     #if os(macOS)
     private static let legacyLayoutKey = "macWeekLayout"
@@ -32,7 +32,7 @@ struct PlannerTab: View, Equatable {
         let _ = RenderStats.note("PlannerTab")
 
         Group {
-        if visibility.rendersContent {
+        if rendersContent {
             switch mode.retiringAgendaLayout(legacyLayout == "agenda") {
             case .day:
                 #if os(macOS)
@@ -51,6 +51,7 @@ struct PlannerTab: View, Equatable {
             Color.clear
         }
         }
+        .onReceive(AppVisibility.shared.$rendersContent.removeDuplicates()) { rendersContent = $0 }
         .onAppear {
             guard legacyLayout == "agenda" else { return }
             mode = mode.retiringAgendaLayout(true)
