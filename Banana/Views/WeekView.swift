@@ -4439,6 +4439,7 @@ struct WeekView: View {
                             onShowItems: openMobileDayList,
                             offset: headerOffset
                         )
+                        .modifier(SideBarEdgeClip())
                 }
                 Divider()
                 if calendarDays.contains(where: { $0.items.contains {
@@ -4458,6 +4459,7 @@ struct WeekView: View {
                             onBlock: { occurrence, busy in
                                 if let meeting = occurrence.meeting { AllDayBlocking.set(meeting, busy: busy) }
                             })
+                            .modifier(SideBarEdgeClip())
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Divider()
