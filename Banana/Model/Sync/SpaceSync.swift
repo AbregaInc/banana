@@ -221,6 +221,20 @@ actor SpaceSync {
         for type in types.sorted() { await replayWaiting(type: type, only: nil) }
     }
 
+    private var pullsCompleted = 0
+
+    func exchange(type: String, sent: [String], reason: String) async -> [String: Int64]? {
+        await acquire()
+        defer { release() }
+        guard !stopped else { return nil }
+        let before = pullsCompleted
+        await pass(reason: reason)
+        guard pullsCompleted > before else { return nil }
+        guard intents.pendingIDs(type).isDisjoint(with: sent) else { return nil }
+        let unsent = read { tx in try sent.contains { try tx.pending(RecordKey(type: type, id: $0)) != nil } } ?? true
+        return unsent ? nil : accountOrder(type: type)
+    }
+
     func accountOrder(type: String) -> [String: Int64] {
         let stored = read { try $0.records(type: type) } ?? []
         return Dictionary(uniqueKeysWithValues: stored.compactMap { record in
@@ -328,6 +342,7 @@ actor SpaceSync {
             }
             if changes.isEmpty && !answer.more {
                 pullComplete = true
+                pullsCompleted += 1
                 break
             }
         }
