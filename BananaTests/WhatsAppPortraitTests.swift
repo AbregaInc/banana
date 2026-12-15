@@ -341,6 +341,136 @@ final class WhatsAppPortraitTests: XCTestCase {
         XCTAssertEqual(mac.requests.count, 2)
     }
 
+    func testOneFailedPictureLeavesTheOthersAlone() async {
+        let mac = Mac { [owner] request in
+            if request.jid == "1@lid" { throw URLError(.timedOut) }
+            return Portrait.Reply(status: .none, ownerJID: owner, full: request.full)
+        }
+        let portraits = store(mac)
+        for row in 0..<10 {
+            _ = await portraits.image(owner: owner, identities: ["\(row)@lid"], full: false)
+        }
+        XCTAssertEqual(mac.requests.count, 10)
+        _ = await portraits.image(owner: owner, identities: ["1@lid"], full: false)
+        XCTAssertEqual(mac.requests.count, 10)
+        clock.advance(61)
+        _ = await portraits.image(owner: owner, identities: ["1@lid"], full: false)
+        XCTAssertEqual(mac.requests.count, 11)
+    }
+
+    func testACancelledRequestIsNotAFailureAndIsAskedAgain() async {
+        let mac = Mac { _ in throw CancellationError() }
+        let portraits = store(mac)
+        for row in 0..<4 {
+            _ = await portraits.image(owner: owner, identities: ["\(row)@lid"], full: false)
+        }
+        XCTAssertEqual(mac.requests.count, 4)
+        mac.answers(found(picture(), as: "0@lid"))
+        let image = await portraits.image(owner: owner, identities: ["0@lid"], full: false)
+        XCTAssertNotNil(image)
+    }
+
+    private final class Batches: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seen: [WhatsAppPortraitBatch.Request] = []
+        private var answer: @Sendable (WhatsAppPortraitBatch.Request) throws -> WhatsAppPortraitBatch.Reply
+        init(_ answer: @escaping @Sendable (WhatsAppPortraitBatch.Request) throws -> WhatsAppPortraitBatch.Reply) { self.answer = answer }
+        var requests: [WhatsAppPortraitBatch.Request] { lock.withLock { seen } }
+        func answers(_ next: @escaping @Sendable (WhatsAppPortraitBatch.Request) throws -> WhatsAppPortraitBatch.Reply) { lock.withLock { answer = next } }
+        func fetch(_ request: WhatsAppPortraitBatch.Request) throws -> WhatsAppPortraitBatch.Reply {
+            let answer = lock.withLock { () -> @Sendable (WhatsAppPortraitBatch.Request) throws -> WhatsAppPortraitBatch.Reply in
+                seen.append(request)
+                return self.answer
+            }
+            return try answer(request)
+        }
+    }
+
+    private func store(_ mac: Mac, batches: Batches, lines: Lines? = nil) -> WhatsAppPortraitStore {
+        let clock = clock!
+        return WhatsAppPortraitStore(directory: root, clock: { clock.read() }, report: lines.map { lines in { lines.add($0) } },
+                                     fetchMany: { try batches.fetch($0) }) { try await mac.fetch($0) }
+    }
+
+    func testABatchReplyCarriesManyPicturesWithinTheReplyCapAndLeavesTheRestUnanswered() throws {
+        XCTAssertEqual(WhatsAppPortraitBatch.operation, "whatsapp.hub.portraits.v1")
+        let bytes = picture()
+        let asks = (0..<70).map { WhatsAppPortraitBatch.Ask(jid: "\($0)@lid", known: $0 == 1 ? Portrait.version(of: bytes) : nil) }
+        let reply = WhatsAppPortraitBatch.reply(owner: owner, asks: asks + [asks[0]]) { jid in
+            jid == "2@lid" ? nil : .init(identity: jid, bytes: bytes, modified: Date(timeIntervalSince1970: 1_700_000_000))
+        }
+        XCTAssertEqual(reply.answers.map(\.jid), (0..<WhatsAppPortraitBatch.maxPeople).map { "\($0)@lid" })
+        XCTAssertEqual(reply.answers[0].portrait.status, .image)
+        XCTAssertEqual(reply.answers[1].portrait.status, .unchanged)
+        XCTAssertEqual(reply.answers[2].portrait.status, .unavailable)
+        XCTAssertEqual(try JSONDecoder().decode(WhatsAppPortraitBatch.Reply.self, from: JSONEncoder().encode(reply)), reply)
+
+        let one = bytes.base64EncodedString().utf8.count
+        let tight = WhatsAppPortraitBatch.reply(owner: owner, asks: asks, maxBytes: one * 3 + 1) { jid in
+            .init(identity: jid, bytes: bytes, modified: Date())
+        }
+        XCTAssertEqual(tight.answers.filter { $0.portrait.status == .image }.count, 3)
+        XCTAssertEqual(tight.answers.count, 4)
+        let wire = try JSONDecoder().decode(WhatsAppPortraitBatch.Request.self, from: Data(#"{"people":[{"jid":"202@lid"}],"later":1}"#.utf8))
+        XCTAssertEqual(wire, .init(people: [.init(jid: alias, known: nil)]))
+    }
+
+    func testListedChatsAreFetchedTogetherBeforeAnyRowAsks() async throws {
+        let bytes = picture()
+        let mac = Mac(found(bytes, as: phone))
+        let owner = owner
+        let batches = Batches { request in
+            WhatsAppPortraitBatch.reply(owner: owner, asks: request.people) { jid in
+                jid == "3@lid" ? nil : .init(identity: jid, bytes: bytes, modified: Date(timeIntervalSince1970: 1_700_000_000))
+            }
+        }
+        let lines = Lines()
+        let portraits = store(mac, batches: batches, lines: lines)
+        let people = (0..<100).map { ["\($0)@lid"] }
+        let first = await portraits.prefetch(owner: owner, people: people)
+        XCTAssertEqual(first, .init(asked: 100, saved: 99, pending: 1, requests: 2))
+        XCTAssertEqual(batches.requests.map(\.people.count), [64, 36])
+        XCTAssertEqual(lines.all.count, 2)
+        XCTAssertTrue(lines.all[1].hasSuffix("99 saved in all"), lines.all[1])
+        XCTAssertNotNil(portraits.cached(owner: owner, identities: ["7@lid"], full: false))
+        let row = await portraits.image(owner: owner, identities: ["7@lid"], full: false)
+        XCTAssertNotNil(row)
+        XCTAssertTrue(mac.requests.isEmpty)
+
+        let again = await portraits.prefetch(owner: owner, people: people)
+        XCTAssertEqual(again, .init())
+        clock.advance(61)
+        let later = await portraits.prefetch(owner: owner, people: people)
+        XCTAssertEqual(later, .init(asked: 1, saved: 0, pending: 1, requests: 1))
+        XCTAssertEqual(batches.requests.last?.people, [.init(jid: "3@lid", known: nil)])
+    }
+
+    func testAMacWithoutBatchesDeclinesOnceAndRowsStillAskOneByOne() async {
+        let mac = Mac(found(picture(), as: phone))
+        let batches = Batches { _ in throw Portrait.Failure.declined }
+        let portraits = store(mac, batches: batches)
+        let none = await portraits.prefetch(owner: owner, people: [[phone], [alias]])
+        XCTAssertEqual(none, .init())
+        _ = await portraits.prefetch(owner: owner, people: [[phone], [alias]])
+        XCTAssertEqual(batches.requests.count, 1)
+        let row = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(row)
+        XCTAssertEqual(mac.requests.count, 1)
+    }
+
+    func testAFailedOrCancelledBatchDoesNotPauseTheRows() async {
+        let mac = Mac(found(picture(), as: phone))
+        let batches = Batches { _ in throw URLError(.timedOut) }
+        let portraits = store(mac, batches: batches)
+        _ = await portraits.prefetch(owner: owner, people: [[alias]])
+        batches.answers { _ in throw CancellationError() }
+        _ = await portraits.prefetch(owner: owner, people: [[alias]])
+        _ = await portraits.prefetch(owner: owner, people: [[alias]])
+        XCTAssertEqual(batches.requests.count, 3)
+        let row = await portraits.image(owner: owner, identities: [phone], full: false)
+        XCTAssertNotNil(row)
+    }
+
     func testAnUnreachableMacPausesEveryRow() async {
         let mac = Mac { _ in throw URLError(.cannotConnectToHost) }
         let portraits = store(mac)
@@ -348,10 +478,10 @@ final class WhatsAppPortraitTests: XCTestCase {
             let image = await portraits.image(owner: owner, identities: ["\(row)@lid"], full: false)
             XCTAssertNil(image)
         }
-        XCTAssertEqual(mac.requests.count, 1)
+        XCTAssertEqual(mac.requests.count, 2)
         clock.advance(RetryPause.first + 1)
         _ = await portraits.image(owner: owner, identities: ["11@lid"], full: false)
-        XCTAssertEqual(mac.requests.count, 2)
+        XCTAssertEqual(mac.requests.count, 3)
         mac.answers(found(picture(), as: "12@lid"))
         await portraits.resume()
         let back = await portraits.image(owner: owner, identities: ["12@lid"], full: false)

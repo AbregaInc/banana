@@ -86,6 +86,58 @@ enum WhatsAppPortrait {
     }
 }
 
+enum WhatsAppPortraitBatch {
+    static let operation = "whatsapp.hub.portraits.v1"
+    static let maxPeople = 64
+
+    struct Ask: Codable, Equatable, Sendable {
+        var jid: String
+        var known: String?
+    }
+
+    struct Request: Codable, Equatable, Sendable {
+        var people: [Ask]
+    }
+
+    struct Answer: Codable, Equatable, Sendable {
+        var jid: String
+        var portrait: WhatsAppPortrait.Reply
+    }
+
+    struct Reply: Codable, Equatable, Sendable {
+        var answers: [Answer]
+    }
+
+    struct Saved: Sendable {
+        var identity: String
+        var bytes: Data
+        var modified: Date
+    }
+
+    static func reply(owner: String, asks: [Ask], maxBytes: Int = WhatsAppPortrait.maxReplyBytes, saved: (String) -> Saved?) -> Reply {
+        var answers: [Answer] = []
+        var size = 0
+        var seen = Set<String>()
+        for ask in asks.prefix(maxPeople) where seen.insert(ask.jid).inserted {
+            guard let held = saved(ask.jid) else {
+                answers.append(Answer(jid: ask.jid, portrait: .init(status: .unavailable, ownerJID: owner, full: false)))
+                continue
+            }
+            let portrait = WhatsAppPortrait.reply(saved: held.bytes, identity: held.identity, modified: held.modified, full: false,
+                                                  owner: owner, known: ask.known, maxBytes: maxBytes)
+            let bytes = portrait.dataBase64?.utf8.count ?? 0
+            if size + bytes > maxBytes, size > 0 { break }
+            size += bytes
+            answers.append(Answer(jid: ask.jid, portrait: portrait))
+        }
+        return Reply(answers: answers)
+    }
+
+    static func line(asked: Int, saved: Int, pending: Int, duration: Duration, total: Int) -> String {
+        "portraits: \(asked) asked, \(saved) saved, \(pending) pending in \(WhatsAppSyncJournal.milliseconds(duration)) ms, \(total) saved in all"
+    }
+}
+
 actor WhatsAppPortraitStore {
     struct Policy: Sendable {
         var refresh: TimeInterval = 86_400
@@ -100,7 +152,15 @@ actor WhatsAppPortraitStore {
     }
 
     typealias Fetch = @Sendable (WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply
+    typealias FetchMany = @Sendable (WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply
     typealias Report = @Sendable (String) -> Void
+
+    struct Prefetch: Equatable, Sendable {
+        var asked = 0
+        var saved = 0
+        var pending = 0
+        var requests = 0
+    }
 
     private struct Entry: Codable {
         var version: String?
@@ -155,6 +215,7 @@ actor WhatsAppPortraitStore {
     private let policy: Policy
     private let clock: @Sendable () -> Date
     private let fetch: Fetch
+    private let fetchMany: FetchMany?
     private let report: Report?
     private let memory = Memory()
     private var index: [String: Entry]?
@@ -164,14 +225,17 @@ actor WhatsAppPortraitStore {
     private var running = 0
     private var transport = OperationBackoff()
     private var declinedUntil = Date.distantPast
+    private var batchDeclinedUntil = Date.distantPast
+    private var failures = 0
     private var attempted: [String: Date] = [:]
 
     init(directory: URL, policy: Policy = Policy(), clock: @escaping @Sendable () -> Date = { Date() },
-         report: Report? = nil, fetch: @escaping Fetch) {
+         report: Report? = nil, fetchMany: FetchMany? = nil, fetch: @escaping Fetch) {
         self.directory = directory
         self.policy = policy
         self.clock = clock
         self.report = report
+        self.fetchMany = fetchMany
         self.fetch = fetch
         memory.thumbnails.countLimit = policy.thumbnails
         memory.fullSize.countLimit = policy.fullSize
@@ -234,9 +298,77 @@ actor WhatsAppPortraitStore {
         }
     }
 
+    func prefetch(owner: String, people: [[String]]) async -> Prefetch {
+        var outcome = Prefetch()
+        guard let fetchMany, !owner.isEmpty else { return outcome }
+        let began = clock()
+        var listed = Set<String>()
+        var wanted: [(key: String, job: Job)] = []
+        for identities in people {
+            guard let primary = identities.first, !primary.isEmpty else { continue }
+            let key = Self.key(owner: owner, identities: identities, full: false)
+            guard listed.insert(key).inserted, jobs[key] == nil else { continue }
+            if let held = memory.held(key, full: false), held.expires > began { continue }
+            let saved = saved(owner: owner, identities: identities, full: false)
+            if let saved, began.timeIntervalSince1970 - saved.checked < policy.refresh { continue }
+            if saved == nil, let entry = entries()[file(owner: owner, identity: primary, full: false)], entry.absent,
+               entry.checked + policy.absent > began.timeIntervalSince1970 { continue }
+            if let last = attempted[key], last.addingTimeInterval(saved == nil ? policy.unavailable : policy.memory) > began { continue }
+            wanted.append((key, Job(owner: owner, identities: identities, full: false, saved: saved)))
+        }
+        while !wanted.isEmpty {
+            let now = clock()
+            guard batchDeclinedUntil <= now, transport.remaining(at: now) == nil else { break }
+            let chunk = Array(wanted.prefix(WhatsAppPortraitBatch.maxPeople))
+            let asks = chunk.map { WhatsAppPortraitBatch.Ask(jid: $0.job.identities[0], known: $0.job.saved?.version) }
+            let asked = ContinuousClock.now
+            var answered = Set<String>()
+            var round = Prefetch()
+            do {
+                let reply = try await fetchMany(.init(people: asks))
+                succeeded()
+                for answer in reply.answers {
+                    guard let item = chunk.first(where: { $0.job.identities[0] == answer.jid }),
+                          answered.insert(item.key).inserted else { continue }
+                    attempted[item.key] = now
+                    _ = adopt(answer.portrait, for: item.job, key: item.key)
+                    if answer.portrait.status == .image { round.saved += 1 }
+                    if answer.portrait.status == .unavailable { round.pending += 1 }
+                }
+            } catch WhatsAppPortrait.Failure.declined {
+                batchDeclinedUntil = clock().addingTimeInterval(policy.declined)
+                break
+            } catch {
+                if !ReachabilityJournal.saysNothing(error) { failed() }
+                break
+            }
+            outcome.requests += 1
+            outcome.asked += answered.count
+            outcome.saved += round.saved
+            outcome.pending += round.pending
+            report?(WhatsAppPortraitBatch.line(asked: answered.count, saved: round.saved, pending: round.pending,
+                                               duration: asked.duration(to: .now), total: savedCount))
+            guard !answered.isEmpty else { break }
+            wanted.removeAll { answered.contains($0.key) }
+        }
+        return outcome
+    }
+
+    private func succeeded() {
+        failures = 0
+        transport.accepted()
+    }
+
+    private func failed() {
+        failures += 1
+        if failures > 1 { transport.refused(at: clock()) }
+    }
+
     func resume() {
+        failures = 0
         transport.accepted()
         declinedUntil = .distantPast
+        batchDeclinedUntil = .distantPast
         attempted.removeAll()
     }
 
@@ -246,8 +378,10 @@ actor WhatsAppPortraitStore {
         waiting.removeAll()
         refreshing.removeAll()
         attempted.removeAll()
+        failures = 0
         transport.accepted()
         declinedUntil = .distantPast
+        batchDeclinedUntil = .distantPast
         index = nil
         memory.empty()
         try? FileManager.default.removeItem(at: directory)
@@ -289,14 +423,19 @@ actor WhatsAppPortraitStore {
                 var result = "failed"
                 do {
                     let reply = try await fetch(.init(jid: job.identities[0], full: job.full, known: job.saved?.version))
-                    transport.accepted()
+                    succeeded()
                     outcome = adopt(reply, for: job, key: key)
                     result = reply.status.rawValue
                 } catch WhatsAppPortrait.Failure.declined {
                     declinedUntil = clock().addingTimeInterval(policy.declined)
                     result = "declined"
                 } catch {
-                    transport.refused(at: clock())
+                    if ReachabilityJournal.saysNothing(error) {
+                        attempted[key] = nil
+                        result = "cancelled"
+                    } else {
+                        failed()
+                    }
                 }
                 report?(WhatsAppSyncJournal.portrait(outcome: result, duration: asked.duration(to: .now), saved: savedCount))
             }

@@ -1246,6 +1246,16 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
             let portrait = try await MacWhatsAppRelayHost.shared.livePortrait(query)
             return String(decoding: try JSONEncoder().encode(portrait), as: UTF8.self)
+        case WhatsAppPortraitBatch.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let payload = request.payload,
+                  let query = try? JSONDecoder().decode(WhatsAppPortraitBatch.Request.self, from: Data(payload.utf8)) else {
+                throw DesktopPeerLink.Failure.invalidMessage
+            }
+            let portraits = try await MacWhatsAppRelayHost.shared.livePortraits(query)
+            return try await Task.detached(priority: .utility) {
+                String(decoding: try JSONEncoder().encode(portraits), as: UTF8.self)
+            }.value
         case "whatsapp.hub.action.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
@@ -1770,6 +1780,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
     }
 
+    func fetchWhatsAppPortraits(_ query: WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        do {
+            return try await callJSON(WhatsAppPortraitBatch.operation, body: query, as: WhatsAppPortraitBatch.Reply.self, timeout: .seconds(20))
+        } catch {
+            if WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) {
+                throw WhatsAppPortrait.Failure.declined
+            }
+            throw error
+        }
+    }
+
     func performWhatsAppAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         return try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20))
@@ -1845,7 +1867,11 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     private func call(_ request: DesktopPeerLink.Request, target: DesktopPeerLink.HostTarget,
                       tailscaleAddress: String?, timeout: Duration, allowCloud: Bool = true) async throws -> (payload: String, route: DesktopPeerLink.Route) {
-        try await callStream(request, target: target, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud) { _ in }
+        do {
+            return try await callStream(request, target: target, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud) { _ in }
+        } catch {
+            throw ReachabilityJournal.settled(error, cancelled: Task.isCancelled)
+        }
     }
 
     private func callStream(_ request: DesktopPeerLink.Request, target: DesktopPeerLink.HostTarget,

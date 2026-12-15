@@ -165,7 +165,56 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             account.requestMoreChats(limit: MessagingRelayState.maxChats, unreadOnly: false)
             await account.refresh(account: id, force: true)
         }
-        return await buildState()
+        let state = await buildState()
+        if let state { warmPortraits(state.chats.map(\.jid), account: state.accountID) }
+        return state
+    }
+
+    private static let portraitWarmth: TimeInterval = 3_600
+    private var warmedPortraits: (account: String, at: [String: Date]) = ("", [:])
+
+    private func warmPortraits(_ jids: [String], account accountID: String) {
+        if warmedPortraits.account != accountID { warmedPortraits = (accountID, [:]) }
+        let now = Date()
+        let due = jids.filter { warmedPortraits.at[$0].map { now.timeIntervalSince($0) >= Self.portraitWarmth } ?? true }
+        guard !due.isEmpty else { return }
+        for jid in due { warmedPortraits.at[jid] = now }
+        Task { @MainActor in
+            let account = MacWhatsAppAccount.shared
+            for jid in due {
+                guard account.accountID == accountID, account.connection == .online else {
+                    if self.warmedPortraits.account == accountID { self.warmedPortraits.at[jid] = nil }
+                    continue
+                }
+                _ = await account.profilePhoto(for: jid, full: false)
+            }
+        }
+    }
+
+    func livePortraits(_ query: WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let account = MacWhatsAppAccount.shared
+        guard let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let asks = query.people.prefix(WhatsAppPortraitBatch.maxPeople).filter { !$0.jid.isEmpty && $0.jid.utf8.count <= 256 }
+        guard !asks.isEmpty else { throw WhatsAppRelayHostError.invalidMessage }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        var found: [String: WhatsAppPortraitBatch.Saved] = [:]
+        for ask in asks where found[ask.jid] == nil {
+            if let saved = await account.savedPortrait(for: ask.jid, full: false) {
+                found[ask.jid] = .init(identity: saved.identity, bytes: saved.bytes, modified: saved.modified)
+            }
+        }
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        warmPortraits(asks.map(\.jid), account: accountID)
+        let held = found
+        return await Task.detached(priority: .utility) {
+            WhatsAppPortraitBatch.reply(owner: owner, asks: Array(asks)) { held[$0] }
+        }.value
     }
 
     func liveHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {

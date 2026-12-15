@@ -10,6 +10,10 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
     private let store: WhatsAppPortraitStore
     private let account = MobileWhatsApp.shared
     private var reachesMac = false
+    private var listed: [String] = []
+    private var sweep: Task<Void, Never>?
+    private var sweeps = 0
+    private static let sweepRounds = 4
     private var owner: String?
     private var names = WhatsAppNames()
     private var observations: Set<AnyCancellable> = []
@@ -23,10 +27,10 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
                 try await Self.sample($0)
             }
         } else {
-            store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal) { try await Self.askMac($0) }
+            store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal, fetchMany: { try await Self.askMacForMany($0) }) { try await Self.askMac($0) }
         }
         #else
-        store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal) { try await Self.askMac($0) }
+        store = WhatsAppPortraitStore(directory: Self.directory, report: Self.journal, fetchMany: { try await Self.askMacForMany($0) }) { try await Self.askMac($0) }
         #endif
         var changes: [AnyPublisher<Void, Never>] = [
             account.objectWillChange.eraseToAnyPublisher(),
@@ -58,7 +62,27 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
     }
 
     func clear() {
+        sweep?.cancel()
+        sweep = nil
+        listed = []
         Task { await store.reset() }
+    }
+
+    private func prefetch(owner: String, chats: [String]) {
+        let people = chats.map { names.portraitIdentities(for: $0) }
+        sweep?.cancel()
+        sweep = Task { [weak self, store] in
+            for _ in 0..<Self.sweepRounds {
+                let outcome = await store.prefetch(owner: owner, people: people)
+                guard let self, !Task.isCancelled, self.owner == owner else { return }
+                if outcome.saved > 0 {
+                    self.sweeps += 1
+                    self.settle()
+                }
+                guard outcome.pending > 0 else { return }
+                do { try await Task.sleep(for: .seconds(65)) } catch { return }
+            }
+        }
     }
 
     private func settle() {
@@ -66,9 +90,15 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
         self.owner = owner
         names = account.names
         let reaches = owner != nil && Self.macAnswers(hub: account.isUsingMacHub, reachable: account.relayClient.macReachable)
-        if reaches, !reachesMac { Task { await store.resume() } }
+        let returned = reaches && !reachesMac
+        if returned { Task { await store.resume() } }
         reachesMac = reaches
-        let next = owner.map { $0 + (reaches ? ":mac" : ":saved") }
+        let chats = reaches ? account.chats.map(\.jid) : []
+        if let owner, reaches, !chats.isEmpty, returned || chats != listed {
+            prefetch(owner: owner, chats: chats)
+        }
+        listed = chats
+        let next = owner.map { $0 + (reaches ? ":mac" : ":saved") + (sweeps > 0 ? ":\(sweeps)" : "") }
         if session != next { session = next }
     }
 
@@ -88,6 +118,14 @@ final class MobileWhatsAppPortraits: ObservableObject, WhatsAppPhotoDirectory {
     private static func askMac(_ request: WhatsAppPortrait.Request) async throws -> WhatsAppPortrait.Reply {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         return try await DesktopAssistantLink.shared.fetchWhatsAppPortrait(request)
+        #else
+        throw WhatsAppPortrait.Failure.declined
+        #endif
+    }
+
+    private static func askMacForMany(_ request: WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        return try await DesktopAssistantLink.shared.fetchWhatsAppPortraits(request)
         #else
         throw WhatsAppPortrait.Failure.declined
         #endif

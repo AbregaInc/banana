@@ -347,15 +347,21 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         guard toppingUp.insert(chatJID).inserted else { return }
         Task { [weak self] in
             let asked = ContinuousClock.now
-            let remote = try? await DesktopAssistantLink.shared.fetchWhatsAppHistory(
-                MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: nil)
-            )
+            var failure: Error?
+            var remote: MessagingRelayThread?
+            do {
+                remote = try await DesktopAssistantLink.shared.fetchWhatsAppHistory(
+                    MessagingRelayHistoryRequest(chatJID: chatJID, limit: limit, anchor: nil)
+                )
+            } catch {
+                failure = error
+            }
             guard let self else { return }
             self.toppingUp.remove(chatJID)
             self.toppedUp[chatJID] = .now
             guard self.ownerJID == owner else { return }
             guard let remote else {
-                self.setReachability(false)
+                self.setReachability(false, error: failure)
                 return
             }
             guard remote.ownerJID == owner, remote.chatJID == chatJID else { return }
