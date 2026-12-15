@@ -456,6 +456,10 @@ enum SideBarControls {
         case .chat: return [.back, .options]
         }
     }
+
+    static func titleRowInBar(verticalBar: Bool, accessibilityText: Bool) -> Bool {
+        verticalBar && !accessibilityText
+    }
 }
 
 enum MacUpdateMoment {

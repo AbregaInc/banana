@@ -3783,7 +3783,7 @@ struct WeekView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if bottomBarShell && !verticalBarShell { mobileTopRow }
+                if bottomBarShell && !titleRowInBar { mobileTopRow }
             }
             .toolbar {
                 if wideShell {
@@ -3812,9 +3812,11 @@ struct WeekView: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else if verticalBarShell {
-                    ToolbarItem(placement: .topBarLeading) { mobileTopRow }
-                        .sharedBackgroundVisibility(.hidden)
-                        .horizontalBarOnly()
+                    if titleRowInBar {
+                        ToolbarItem(placement: .topBarLeading) { mobileTopRow }
+                            .sharedBackgroundVisibility(.hidden)
+                            .horizontalBarOnly()
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
@@ -4095,29 +4097,57 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
+    private var titleRowInBar: Bool {
+        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: typeSize.isAccessibilitySize)
+    }
+
     private var mobileTopRow: some View {
-        HStack(spacing: DS.Space.s) {
-            let days = dayMode ? 1 : 7
-            let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
-            PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-                PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
-                    .frame(maxWidth: .infinity)
-            }
-            PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
-                               glass: true, toCurrent: moveMobileWeekToCurrent)
-            if dayMode { mobileDayOverflowSlot }
-            if !verticalBarShell {
-                MoreMenu(identifier: "mobile.week.more") {
-                    if booking.canShare { BookingShareButton() }
-                    planMoreItems
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.s) {
+                        mobilePagingRow
+                        mobileTopRowControls(spread: false)
+                    }
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        mobilePagingRow
+                        HStack(spacing: DS.Space.s) { mobileTopRowControls(spread: true) }
+                    }
                 }
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
+            } else {
+                HStack(spacing: DS.Space.s) {
+                    mobilePagingRow
+                    mobileTopRowControls(spread: false)
+                }
             }
         }
-        .padding(.horizontal, verticalBarShell ? 0 : DS.Space.l)
+        .padding(.horizontal, titleRowInBar ? 0 : DS.Space.l)
         .padding(.vertical, DS.Space.xs)
+    }
+
+    private var mobilePagingRow: some View {
+        let days = dayMode ? 1 : 7
+        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
+        return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
+            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private func mobileTopRowControls(spread: Bool) -> some View {
+        PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
+                           glass: true, toCurrent: moveMobileWeekToCurrent)
+        if dayMode { mobileDayOverflowSlot }
+        if !verticalBarShell {
+            if spread { Spacer(minLength: 0) }
+            MoreMenu(identifier: "mobile.week.more") {
+                if booking.canShare { BookingShareButton() }
+                planMoreItems
+            }
+            .font(.title3)
+            .frame(width: 44, height: 44)
+            .glassEffect(.regular.interactive(), in: .circle)
+        }
     }
 
     private var mobilePlanner: some View {

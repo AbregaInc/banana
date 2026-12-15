@@ -123,6 +123,27 @@ final class SideBarShellUITest: XCTestCase {
         }
     }
 
+    func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
+        let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
+        let plan = try launch(["--tab", "plan"] + large)
+        let period = plan.buttons["plan.mode"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), "Plan keeps its period picker on screen\n" + plan.debugDescription)
+        keep("plan-accessibility")
+        XCTAssertTrue(period.isHittable, "the period picker must be reachable without opening a menu")
+        let more = plan.buttons["mobile.week.more"]
+        XCTAssertTrue(more.exists, plan.debugDescription)
+        XCTAssertLessThanOrEqual(period.frame.maxX, more.frame.minX, "the title row stays beside the side bar")
+        plan.terminate()
+        let mail = try launch(["--tab", "mail", "--mail-fresh"] + large)
+        let menu = mail.buttons[MailID.placeMenu]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15), "Mail keeps its mailbox title on screen\n" + mail.debugDescription)
+        keep("mail-accessibility")
+        XCTAssertTrue(menu.isHittable, "the mailbox menu must be reachable without opening a menu")
+        let compose = mail.buttons[MailID.compose]
+        XCTAssertTrue(compose.exists, mail.debugDescription)
+        XCTAssertLessThanOrEqual(menu.frame.maxX, compose.frame.minX, "the mailbox title stays beside the side bar")
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]

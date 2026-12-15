@@ -3,6 +3,7 @@ import SwiftUI
 struct WeatherChip: View {
     let day: Date
     var buttonSize: CGSize?
+    var grows = false
     #if os(iOS)
     var glass = false
     #endif
@@ -31,7 +32,8 @@ struct WeatherChip: View {
                 .foregroundStyle(.primary)
                 .padding(.horizontal, DS.Space.s)
                 #endif
-                .frame(width: buttonSize?.width, height: buttonSize?.height)
+                .frame(width: grows ? nil : buttonSize?.width, height: grows ? nil : buttonSize?.height)
+                .frame(minWidth: grows ? buttonSize?.width : nil, minHeight: grows ? buttonSize?.height : nil)
                 #if !os(macOS)
                 .frame(minHeight: 30)
                 #endif

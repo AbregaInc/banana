@@ -381,6 +381,13 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(SideBarControls.controls(on: .chat, verticalBar: true), [.back, .options])
     }
 
+    func testTheTitleRowLeavesTheBarForThePageAtAccessibilityTextSizes() {
+        XCTAssertTrue(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: true, accessibilityText: true))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: false))
+        XCTAssertFalse(SideBarControls.titleRowInBar(verticalBar: false, accessibilityText: true))
+    }
+
     func testMailTakesKeyFocusOnlyWithAHardwareKeyboard() {
         XCTAssertTrue(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: true))
         XCTAssertFalse(MailKeyFocus.takes(inFront: true, typing: false, hardwareKeyboard: false))
