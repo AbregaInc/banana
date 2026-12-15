@@ -457,3 +457,12 @@ enum SideBarControls {
         }
     }
 }
+
+enum MacUpdateMoment {
+    static let quiet: TimeInterval = 120
+    static let recheck: TimeInterval = 30
+
+    static func installsNow(sinceInput: TimeInterval, playing: Bool) -> Bool {
+        !playing && sinceInput >= quiet
+    }
+}
