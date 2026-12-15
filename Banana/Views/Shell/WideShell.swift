@@ -473,8 +473,8 @@ struct ShellField: View {
     private let logoSize: CGFloat = 22
     #endif
 
-    private var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
-    private var hasQuery: Bool { search.mode == .results }
+    private var prompt: String { search.page?.prompt ?? (ShellAssistant.isAvailable ? "Search or ask" : "Search") }
+    private var hasQuery: Bool { search.mode.asks }
     private var isChatOpen: Bool { chatOpen || workspaceChat }
 
     var body: some View {
@@ -489,6 +489,7 @@ struct ShellField: View {
                     .focused($focused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
+                    .accessibilityLabel(prompt)
                     .accessibilityIdentifier("shell.field")
                     .overlay(alignment: .leading) {
                         if search.text.isEmpty {
@@ -528,7 +529,7 @@ struct ShellField: View {
             }
             #endif
             if ShellAssistant.isAvailable {
-                if search.mode != .idle {
+                if search.mode.hidesSideButtons {
                     ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)
                 }
                 assistantButton
@@ -621,7 +622,7 @@ struct ShellWideResults: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if field.mode != .idle {
+        if field.mode.showsResults {
             ZStack(alignment: .top) {
                 Color.black.opacity(0.0001)
                     .onTapGesture { ShellSearch.shared.clear() }

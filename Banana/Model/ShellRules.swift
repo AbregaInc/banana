@@ -142,13 +142,47 @@ enum ShellFieldMode: Equatable, Sendable {
     case idle
     case add
     case results
+    case page
+    case filtered
 
-    static func of(text: String, focused: Bool, presented: Bool = false) -> Self {
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .results }
+    static func of(text: String, focused: Bool, presented: Bool = false, searchesPage: Bool = false) -> Self {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard searchesPage, ShellSearchRules.creation(text) == nil else { return .results }
+            return focused ? .page : .filtered
+        }
         return focused || presented ? .add : .idle
     }
 
-    var hidesSideButtons: Bool { self != .idle }
+    var hidesSideButtons: Bool { self == .add || self == .results || self == .page }
+    var showsResults: Bool { self == .add || self == .results }
+    var asks: Bool { self == .results || self == .page || self == .filtered }
+}
+
+struct ShellPageSearch: Equatable, Sendable {
+    let scope: String
+    let prompt: String
+
+    static func of(_ section: AppSection) -> Self? {
+        switch section {
+        case .notes: Self(scope: "notes", prompt: "Search notes")
+        case .workouts: Self(scope: "workouts", prompt: "Search workouts")
+        default: nil
+        }
+    }
+}
+
+struct ShellPageWords: Equatable, Sendable {
+    private var saved: [String: String] = [:]
+
+    subscript(scope: String) -> String { saved[scope] ?? "" }
+
+    mutating func set(_ words: String, for scope: String) {
+        saved[scope] = words.isEmpty ? nil : words
+    }
+
+    func text(on page: ShellPageSearch?) -> String {
+        page.map { self[$0.scope] } ?? ""
+    }
 }
 
 struct ShellSearchGroups<Item: Identifiable> {

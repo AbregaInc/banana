@@ -135,6 +135,43 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(ShellFieldMode.results.hidesSideButtons)
     }
 
+    func testNotesAndWorkoutsSearchThemselvesFromTheShellField() {
+        XCTAssertEqual(ShellPageSearch.of(.notes), ShellPageSearch(scope: "notes", prompt: "Search notes"))
+        XCTAssertEqual(ShellPageSearch.of(.workouts), ShellPageSearch(scope: "workouts", prompt: "Search workouts"))
+        for section in AppSection.allCases where section != .notes && section != .workouts {
+            XCTAssertNil(ShellPageSearch.of(section), "\(section) keeps the search across pages")
+        }
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: true, searchesPage: true), .page)
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: false, searchesPage: true), .filtered)
+        XCTAssertEqual(ShellFieldMode.of(text: "", focused: true, searchesPage: true), .add, "focus still offers Add")
+        XCTAssertEqual(ShellFieldMode.of(text: "Add dentist Friday at 4 pm", focused: true, searchesPage: true), .results,
+                       "a command still drafts what it asks for")
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: true, searchesPage: false), .results)
+        for mode in [ShellFieldMode.page, .filtered] {
+            XCTAssertFalse(mode.showsResults, "the page itself shows what was found")
+            XCTAssertTrue(mode.asks, "the words can still go to Banana")
+        }
+        XCTAssertTrue(ShellFieldMode.page.hidesSideButtons)
+        XCTAssertFalse(ShellFieldMode.filtered.hidesSideButtons, "a kept filter leaves the pages one tap away")
+        XCTAssertTrue(ShellFieldMode.add.showsResults)
+        XCTAssertTrue(ShellFieldMode.results.showsResults)
+        XCTAssertFalse(ShellFieldMode.add.asks)
+    }
+
+    func testEachPageKeepsItsOwnSearchWords() {
+        var words = ShellPageWords()
+        let notes = ShellPageSearch.of(.notes), workouts = ShellPageSearch.of(.workouts)
+        XCTAssertEqual(words.text(on: notes), "")
+        words.set("standup", for: "notes")
+        words.set("runs this week", for: "workouts")
+        XCTAssertEqual(words.text(on: notes), "standup")
+        XCTAssertEqual(words.text(on: workouts), "runs this week")
+        XCTAssertEqual(words.text(on: nil), "", "other pages start empty")
+        words.set("", for: "notes")
+        XCTAssertEqual(words["notes"], "")
+        XCTAssertEqual(words, { var kept = ShellPageWords(); kept.set("runs this week", for: "workouts"); return kept }())
+    }
+
     func testAnOpenAddPickerSurvivesKeyboardFocusLossUntilDismissed() {
         XCTAssertEqual(ShellFieldMode.of(text: "", focused: true, presented: true), .add)
         XCTAssertEqual(ShellFieldMode.of(text: "", focused: false, presented: true), .add,

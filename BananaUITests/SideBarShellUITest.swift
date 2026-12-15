@@ -292,6 +292,26 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(many, "Plan") != nil }, "several pages keep the switcher\n" + many.debugDescription)
     }
 
+    func testNotesSearchFromTheFieldAndKeepTheirWordsAcrossPages() throws {
+        let app = try launch(["--notes", "--tab", "notes"])
+        let field = app.textFields["shell.field"]
+        XCTAssertTrue(waitUntil(timeout: 15) { field.label == "Search notes" }, app.debugDescription)
+        XCTAssertFalse(app.textFields["filters.notes.query"].exists, "the page has one search field")
+        field.tap(); field.typeText("standup")
+        let match = app.descendants(matching: .any)["notes.row.99A5F6E1-9D7D-4D98-A8EA-610EF6E13B03"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["shell.results"].exists, "the page itself shows what was found")
+        keep("notes-search")
+        field.typeText("\n")
+        XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(match.exists, "Search keeps the page filtered")
+        XCTAssertFalse(app.descendants(matching: .any)["shell.results"].exists)
+        try XCTUnwrap(switcherButton(app, "Plan"), app.debugDescription).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { field.label == "Search or ask" && (field.value as? String ?? "").isEmpty }, app.debugDescription)
+        try XCTUnwrap(switcherButton(app, "Notes"), app.debugDescription).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "standup" }, "Notes keeps its words\n" + app.debugDescription)
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]

@@ -168,14 +168,18 @@ struct ShellBarHost: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if ShellBarPresence.shows(keyboardUp: chrome.keyboardUp, fieldInUse: field.mode != .idle,
-                                  mailComposing: section == .mail && chrome.mailComposing,
-                                  chatOpen: section == .mail && chrome.mailChatOpen) {
-            ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
-                .modifier(ShellSkipNoticeHost())
-                .onAppear { chrome.setBarShown(true) }
-                .onDisappear { chrome.setBarShown(false) }
+        VStack(spacing: 0) {
+            if ShellBarPresence.shows(keyboardUp: chrome.keyboardUp, fieldInUse: field.mode.hidesSideButtons,
+                                      mailComposing: section == .mail && chrome.mailComposing,
+                                      chatOpen: section == .mail && chrome.mailChatOpen) {
+                ShellBottomBar(section: section, pages: pages, open: open, expandPlayer: expandPlayer)
+                    .modifier(ShellSkipNoticeHost())
+                    .onAppear { chrome.setBarShown(true) }
+                    .onDisappear { chrome.setBarShown(false) }
+            }
         }
+        .onChange(of: section, initial: true) { _, section in ShellSearch.shared.show(page: ShellPageSearch.of(section)) }
+        .onDisappear { ShellSearch.shared.show(page: nil) }
     }
 }
 
@@ -208,7 +212,7 @@ struct ShellBottomBar: View {
         #endif
         let placement = ShellPlayerPlacement.of(loaded: loaded,
                                                 expanded: chrome.playerExpanded,
-                                                fieldInUse: mode.hidesSideButtons || composing)
+                                                fieldInUse: mode != .idle || composing)
         let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
         let shownShortcuts = composing ? [] : ShellPage.shortcutsShown(pages)
         let remaining = pages.filter { !shortcuts.contains($0) }
@@ -617,7 +621,7 @@ struct ShellResultsOverlay: View {
     @ObservedObject private var chrome = ShellChrome.shared
 
     var body: some View {
-        if field.mode != .idle {
+        if field.mode.showsResults {
             ShellSearchResults(search: ShellSearch.shared, section: section)
                 .background(Color(.systemBackground))
                 .padding(.top, max(0, headerBottom ?? Self.topRow))
