@@ -60,6 +60,11 @@ final class MailComposerBoxUITest: MailUITestCase {
         let body = element(MailID.composerBody)
         if (body.value(forKey: "hasKeyboardFocus") as? Bool) != true { body.tap() }
         body.typeText(text)
+        settleKeyboard()
+    }
+
+    private func settleKeyboard() {
+        XCTAssertTrue(app.softwareKeyboardSettled(), "the software keyboard is up and still after typed keys\n\(app.debugDescription)")
     }
 
     func testContinuingADraftDoesNotDuplicateItAboveTheComposer() {
@@ -98,7 +103,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         let body = element(MailID.composerBody)
         XCTAssertTrue(waitUntil(timeout: 5) { (body.value as? String)?.contains("https://book.bananatheapp.com/noor") == true })
         XCTAssertTrue(element(MailID.send).isHittable, "Inserting a link keeps Send reachable")
-        body.typeText("Thanks")
+        type("Thanks")
         XCTAssertTrue((body.value as? String)?.contains("Choose a time:") == true)
         snap("scheduling-link-keyboard")
         let grip = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))

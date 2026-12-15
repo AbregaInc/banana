@@ -96,8 +96,8 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
             input.typeText(question)
         }
         XCTAssertTrue(waitUntil(timeout: 10) { input.frame.height > oneLine.height && send.isEnabled }, app.debugDescription)
-        XCTAssertGreaterThanOrEqual(send.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(send.frame.height, 44)
+        XCTAssertTrue(TouchTarget.reaches(send.frame.width), "\(send.frame)")
+        XCTAssertTrue(TouchTarget.reaches(send.frame.height), "\(send.frame)")
         XCTAssertTrue(send.isHittable)
         XCTAssertTrue(app.keyboards.firstMatch.exists)
         XCTAssertEqual(input.value as? String, question)
@@ -420,8 +420,8 @@ final class AssistantUITest: XCTestCase {
         XCTAssertFalse(app.buttons["assistant.send"].exists, "the two ways replace the send control")
         XCTAssertFalse(app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
         XCTAssertTrue(here.isHittable && later.isHittable)
-        XCTAssertGreaterThanOrEqual(here.frame.height, 44)
-        XCTAssertGreaterThanOrEqual(later.frame.height, 44)
+        XCTAssertTrue(TouchTarget.reaches(here.frame.height), "\(here.frame)")
+        XCTAssertTrue(TouchTarget.reaches(later.frame.height), "\(later.frame)")
         XCTAssertTrue(leads(here, later), "an answer now leads until the person has chosen\n\(here.frame) \(later.frame)")
         XCTAssertEqual(here.frame.midY, later.frame.midY, accuracy: 1, "both ways share one row")
         XCTAssertGreaterThanOrEqual(later.frame.minX, input.frame.minX - 24, "neither label is cut off")
@@ -475,7 +475,7 @@ final class AssistantUITest: XCTestCase {
         XCTAssertTrue(waiting.waitForExistence(timeout: 10), app.debugDescription)
         let answerHere = app.buttons["assistant.offline.waiting.answerHere"].firstMatch
         XCTAssertTrue(answerHere.isHittable)
-        XCTAssertGreaterThanOrEqual(answerHere.frame.height, 44)
+        XCTAssertTrue(TouchTarget.reaches(answerHere.frame.height), "\(answerHere.frame)")
         answerHere.tap()
         XCTAssertTrue(app.staticTexts["Local reply: Summarise my notes"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(waitUntil { !waiting.exists }, "an answered request stops waiting")
@@ -564,8 +564,8 @@ final class AssistantUITest: XCTestCase {
         }
         XCTAssertTrue(up.isHittable && down.isHittable)
         for button in [up, down] {
-            XCTAssertGreaterThanOrEqual(button.frame.width, 44)
-            XCTAssertGreaterThanOrEqual(button.frame.height, 44)
+            XCTAssertTrue(TouchTarget.reaches(button.frame.width), "\(button.frame)")
+            XCTAssertTrue(TouchTarget.reaches(button.frame.height), "\(button.frame)")
         }
         XCTAssertFalse(up.frame.intersects(down.frame))
 
@@ -603,10 +603,13 @@ final class AssistantUITest: XCTestCase {
         let app = launch()
         send("Save note: Keep this note", in: app)
         XCTAssertTrue(app.staticTexts["Saved your note."].waitForExistence(timeout: 15))
-        app.buttons["assistant.options"].tap()
-        app.buttons["Delete all conversations…"].tap()
+        app.buttons["assistant.conversations"].tap()
+        let deleteAll = app.buttons["Delete all conversations…"]
+        XCTAssertTrue(deleteAll.waitForExistence(timeout: 5), app.debugDescription); deleteAll.tap()
         let confirmation = app.buttons["Delete conversations"]
         XCTAssertTrue(confirmation.waitForExistence(timeout: 5)); confirmation.tap()
+        let close = app.buttons["sheet.close"]
+        XCTAssertTrue(close.waitForExistence(timeout: 5), app.debugDescription); close.tap()
         XCTAssertTrue(waitUntil(timeout: 10) { !app.staticTexts["Saved your note."].exists })
         XCTAssertEqual(app.staticTexts["assistant.test.notes"].label, "1 saved note")
         send("A fresh start", in: app)
