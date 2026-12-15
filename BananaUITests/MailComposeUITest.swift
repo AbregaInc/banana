@@ -658,10 +658,8 @@ final class MobileMessagesInteractionTests: XCTestCase {
         app.launch()
         tap(app.buttons[MailID.placeMenu].firstMatch)
         let accounts = app.buttons["mail.accounts"].firstMatch
-        let sent = app.buttons["Sent"].firstMatch
-        XCTAssertTrue(sent.waitForExistence(timeout: 5))
-        for _ in 0..<3 where !(accounts.exists && accounts.isHittable) { sent.swipeUp() }
-        tap(accounts)
+        XCTAssertTrue(accounts.waitForExistence(timeout: 5))
+        accounts.tap()
         XCTAssertTrue(app.descendants(matching: .any)["Backfilling, about 4 min left"].firstMatch.waitForExistence(timeout: 5))
         capture("Backfilling in the accounts menu")
     }
