@@ -12,6 +12,7 @@ the scope. Third-party code, models, data and artwork keep their own licences:
 | [tantivy.swift](https://github.com/botisan-ai/tantivy.swift/tree/0.3.4) and [Tantivy](https://github.com/quickwit-oss/tantivy) | MIT (binding and engine) |
 | [SwiftSoup](https://github.com/scinfu/SwiftSoup) | MIT |
 | [FluidAudio](https://github.com/FluidInference/FluidAudio) | Apache 2.0 |
+| [DTLN-aec CoreML](https://github.com/MimicScribe/dtln-aec-coreml) | MIT |
 | [GoogleSignIn-iOS](https://github.com/google/GoogleSignIn-iOS) | Apache 2.0 |
 | [AppAuth-iOS](https://github.com/openid/AppAuth-iOS) | Apache 2.0 |
 | [GTMAppAuth](https://github.com/google/GTMAppAuth) | Apache 2.0 |
@@ -62,7 +63,7 @@ The cloud web app includes the LZFSE/LZVN decoder from @chrispeoples/aea 0.1.0 (
 ported from Apple's LZFSE reference implementation (BSD-3-Clause). Licenses, source attribution
 and modifications are in Service/public/app/assets/vendor/.
 
-The full licence texts for all eleven resolved Swift packages are bundled in
+The full licence texts for all resolved Swift packages are bundled in
 `Banana/Resources/ThirdPartyLicenses.txt`; their observed revisions are in
 `Config/Package.resolved` and `docs/publication/swift-dependencies.json`.
 

@@ -20,17 +20,25 @@ enum SpeakerAttribution {
         return Set(durationBySpeaker.filter { $0.value >= minimumLocalSpeakerSeconds }.keys)
     }
 
-    static func labelWordsByOverlap(_ words: [TranscriptWord], with turns: [SpeakerTurn]) -> [TranscriptWord] {
+    static func labelWordsByOverlap(
+        _ words: [TranscriptWord],
+        with turns: [SpeakerTurn],
+        nearestFallbackGap: TimeInterval? = SpeakerAttribution.nearestSpeakerMaxGapSeconds
+    ) -> [TranscriptWord] {
         guard !turns.isEmpty else { return words }
         let sortedTurns = turns.sorted { $0.start < $1.start }
         return words.map { word in
             var copy = word
-            copy.speaker = speakerID(for: word, in: sortedTurns)
+            copy.speaker = speakerID(for: word, in: sortedTurns, nearestFallbackGap: nearestFallbackGap)
             return copy
         }
     }
 
-    static func speakerID(for word: TranscriptWord, in sortedTurns: [SpeakerTurn]) -> Int? {
+    static func speakerID(
+        for word: TranscriptWord,
+        in sortedTurns: [SpeakerTurn],
+        nearestFallbackGap: TimeInterval? = SpeakerAttribution.nearestSpeakerMaxGapSeconds
+    ) -> Int? {
         let wStart = word.start
         let wEnd = max(word.end, word.start + 0.05)
 
@@ -49,8 +57,10 @@ enum SpeakerAttribution {
             return best.key
         }
 
+        guard let maxGap = nearestFallbackGap else { return nil }
+
         var nearestSpeaker: Int?
-        var smallestGap = nearestSpeakerMaxGapSeconds
+        var smallestGap = maxGap
         for turn in sortedTurns {
             let gap: TimeInterval
             if wEnd < turn.start {

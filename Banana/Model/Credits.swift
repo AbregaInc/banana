@@ -36,6 +36,7 @@ enum Credits {
         ]),
         Group(title: "Transcription", entries: [
             Entry("Cohere Transcribe 2 Nano · Apache 2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"),
+            Entry("Cohere Transcribe 2 Nano Core ML · FluidInference · Apache 2.0", "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml"),
             Entry("Parakeet TDT v3 · NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
             Entry("FluidAudio · Apache 2.0", "https://github.com/FluidInference/FluidAudio"),
             Entry("DTLN-aec CoreML · MIT", "https://github.com/MimicScribe/dtln-aec-coreml"),

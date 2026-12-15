@@ -125,7 +125,7 @@ enum Diarization {
     }
 
     static func label(_ words: [TranscriptWord], with turns: [SpeakerTurn]) -> [TranscriptWord] {
-        SpeakerAttribution.labelWordsByOverlap(words, with: turns)
+        SpeakerAttribution.labelWordsByOverlap(words, with: turns, nearestFallbackGap: nil)
     }
 }
 #endif
