@@ -59,6 +59,36 @@ See the [linked meeting experiment](#calendar-to-recording-to-cited-answer) for 
    sessions and desktop outside the guest. [screen-relay](https://github.com/vercel-labs/screen-relay)
    carries video and input. Live screen streaming adds exposure and does not
    solve target identity. Leave it out of the first experiment.
+4. **For voice-plus-screen desktop flows**, compare [Freefall](https://github.com/walidboulanouar/freefall)
+   (MIT, macOS 14+), an open-source, model-agnostic alternative to OpenAI Skydive
+   built as a native Swift menu-bar app (`app/`) paired with a local Python
+   WebSocket brain (`freefall serve`) and optional local MCP server (`freefall mcp`).
+   Patterns worth reviewing before writing another prototype:
+   - Change-gated `ScreenCaptureKit` frame streaming, line-by-line streamed
+     command dispatch, a fast separate decision model for bounded yes/no and
+     safety checks, and a sub-millisecond deterministic local command grammar for
+     simple UI commands so trivial actions skip model calls.
+   - Four explicit execution modes — `Dry-run`, `Background` (target-app
+     Accessibility `#N` element actions with pre-action staleness re-checks while
+     leaving the user's pointer untouched), opt-in `Drive` (yielding on user input,
+     with assistive-pointer tolerance), and `Guide` (explain/highlight/point only;
+     refuses acting commands) — plus universal double-`Esc` stop, countdown
+     confirmation pills (`Cancel` / `Now`) before irreversible actions (send,
+     delete, payments, credentials), Private single-app window masking, six-clock
+     per-action JSONL logging (`freefall replay` / `freefall bench`), an offline
+     `FixtureApp` Accessibility harness, and an optional
+     [Dexter-1](https://huggingface.co/SteelmanLabs/Dexter-1-0.8B) pointer lane
+     (`FREEFALL_POINTER=dexter`) scoped to target-app frames (pairing Dexter with
+     a planner and safety gate rather than running it standalone).
+   - Limits that leave our decision record unchanged: Freefall runs unsandboxed on
+     the host desktop and requires Screen Recording, Accessibility, Microphone,
+     and optional Input Monitoring permissions — incompatible with Banana's App
+     Sandbox Mac builds (`MacDirect` / `MacAppStore`) and unsuitable for the
+     owner's primary desktop, so any interactive experiment still belongs in a
+     disposable guest. Action confirmations and element re-checks do not resolve
+     ambiguous cross-record selection or untrusted screen/transcript prompt
+     injection, and Freefall's Live mode and OpenAI Realtime backend are unmeasured
+     previews with no multi-model benchmarks published yet.
 
 ### Platform and authorization
 
