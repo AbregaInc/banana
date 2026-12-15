@@ -354,11 +354,12 @@ struct MacWeekView: View {
                 Divider()
                 GeometryReader { geometry in
                     let viewportWidth = geometry.size.width
-                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    TimelineView(.everyMinute) { timeline in
+                        let now = CalendarNowLine.minute(of: timeline.date)
                         CalendarMacCollectionViewport(
-                            items: macViewportItems(width: geometry.size.width, now: timeline.date),
+                            items: macViewportItems(width: geometry.size.width, now: now),
                             contentSize: CGSize(width: geometry.size.width, height: gridHeight),
-                            background: AnyView(timeGrid(now: timeline.date)),
+                            background: AnyView(timeGrid(now: now)),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
