@@ -269,8 +269,8 @@ struct MailConversationContent: View {
                 session.dock(.threadDraggedDown)
             }
             #endif
-            .shellBottomBarClearance()
-            .overlay(alignment: .bottomTrailing) { threadStepper(proxy: proxy) }
+            .shellBottomBarClearance(reserved: MailThreadSteps.shows(messages: reader.messages.count))
+            .safeAreaInset(edge: .bottom, spacing: 0) { threadStepper(proxy: proxy) }
         }
         .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
@@ -295,7 +295,7 @@ struct MailConversationContent: View {
 
     @ViewBuilder
     private func threadStepper(proxy: ScrollViewProxy) -> some View {
-        if reader.messages.count > 1 {
+        if MailThreadSteps.shows(messages: reader.messages.count) {
             let count = reader.messages.count
             let current = min(max(focusedMessageIndex, 0), count - 1)
             #if os(macOS)
@@ -338,10 +338,13 @@ struct MailConversationContent: View {
             .buttonStyle(.borderless)
             .padding(.horizontal, DS.Space.xs)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.trailing, DS.Space.m)
-            .padding(.bottom, (bottomBarShell ? shellInset : 0) + DS.Space.m)
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("mail.thread.stepper")
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.horizontal, DS.Space.m)
+            .padding(.vertical, DS.Space.xs)
+            .padding(.bottom, bottomBarShell ? shellInset : 0)
+            .background(.background)
         }
     }
 

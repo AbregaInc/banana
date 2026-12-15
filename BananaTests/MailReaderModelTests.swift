@@ -543,6 +543,13 @@ import Combine
         XCTAssertTrue(MailReadingOrder.newestFirst([]).isEmpty)
     }
 
+    func testThreadStepsTakeTheirStripOnlyWhenThereIsAnotherMessageToStepTo() {
+        XCTAssertFalse(MailThreadSteps.shows(messages: 0))
+        XCTAssertFalse(MailThreadSteps.shows(messages: 1))
+        XCTAssertTrue(MailThreadSteps.shows(messages: 2))
+        XCTAssertTrue(MailThreadSteps.shows(messages: 40))
+    }
+
     func testRemoteLoadStateDrivesWaitingContentRetryAndNotFound() async {
         let source = Source()
         let reader = MailReaderModel(id: id, source: source)

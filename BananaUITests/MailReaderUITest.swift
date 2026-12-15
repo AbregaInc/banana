@@ -21,6 +21,21 @@ final class MailReaderUITest: MailUITestCase {
         XCTAssertEqual([previous.frame, next.frame], frames)
     }
 
+    func testThreadStepsSitInTheirOwnStripBelowTheMessages() {
+        launch(open: "forty")
+        let position = element("mail.thread.position")
+        let next = button("mail.thread.older")
+        XCTAssertTrue(position.waitForExistence(timeout: 10))
+        let senders = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender."))
+        for step in 1...4 {
+            let strip = position.frame.union(next.frame)
+            let covered = senders.allElementsBoundByIndex.filter { $0.isHittable && $0.frame.intersects(strip) }
+            XCTAssertTrue(covered.isEmpty, "Step \(step)")
+            next.tap()
+            XCTAssertTrue(waitUntil { position.label == "Message \(step + 1) of 40" })
+        }
+    }
+
     func testMessageAddressMenuAndLocalTimeAnnotation() {
         launch(open: "newsletter", extra: ["--mail-reader-actions"])
         let time = app.textViews.containing(NSPredicate(format: "label CONTAINS %@", "Banana, your local time")).firstMatch

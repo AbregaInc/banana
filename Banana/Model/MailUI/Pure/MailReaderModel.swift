@@ -306,4 +306,10 @@ enum MailReadingOrder {
     }
 }
 
+enum MailThreadSteps {
+    static func shows(messages: Int) -> Bool {
+        messages > 1
+    }
+}
+
 #endif
