@@ -859,6 +859,7 @@ struct SettingsView: View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: tint)
             Text(title)
+                .layoutPriority(1)
             Spacer(minLength: DS.Space.s)
             if let value {
                 Text(value)

@@ -261,19 +261,23 @@ struct PlanPeriodShortcut: View {
     let toCurrent: () -> Void
 
     private static let size = CGSize(width: 76, height: 44)
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let grows = typeSize.isAccessibilitySize
         ZStack {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             if isCurrent {
-                WeatherChip(day: day, buttonSize: Self.size, glass: glass)
+                WeatherChip(day: day, buttonSize: Self.size, grows: grows, glass: glass)
             } else {
-                PlanTodayButton(framed: true, width: Self.size.width, toCurrent: toCurrent)
+                PlanTodayButton(framed: true, width: grows ? nil : Self.size.width, toCurrent: toCurrent)
                     .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
             }
         }
         .buttonStyle(.plain)
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: grows ? nil : Self.size.width, height: grows ? nil : Self.size.height)
+        .frame(minWidth: Self.size.width, minHeight: Self.size.height)
+        .fixedSize(horizontal: grows, vertical: grows)
     }
 }
 #endif

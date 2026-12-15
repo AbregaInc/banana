@@ -139,7 +139,6 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
-    @Environment(\.toastBottomInset) private var shellInset
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -270,7 +269,17 @@ struct MailConversationContent: View {
             }
             #endif
             .shellBottomBarClearance()
-            .overlay(alignment: .bottomTrailing) { threadStepper(proxy: proxy) }
+            .overlay(alignment: .bottomTrailing) {
+                if !bottomBarShell, let steps {
+                    MailThreadStepControl(position: steps) { stepMessage(to: $0, proxy: proxy) }
+                        .padding([.trailing, .bottom], DS.Space.m)
+                }
+            }
+            .onChange(of: MailThreadStepsShown(owner: reader.id, position: bottomBarShell && isShown ? steps : nil),
+                      initial: true) { _, shown in
+                MailThreadStepsState.shared.show(shown) { stepMessage(to: $0, proxy: proxy) }
+            }
+            .onDisappear { MailThreadStepsState.shared.clear(reader.id) }
         }
         .onChange(of: reader.id) { _, _ in focusedMessageIndex = 0 }
         .environmentObject(htmlSlots)
@@ -293,56 +302,8 @@ struct MailConversationContent: View {
         withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
     }
 
-    @ViewBuilder
-    private func threadStepper(proxy: ScrollViewProxy) -> some View {
-        if reader.messages.count > 1 {
-            let count = reader.messages.count
-            let current = min(max(focusedMessageIndex, 0), count - 1)
-            #if os(macOS)
-            let target: CGFloat = 32
-            #else
-            let target = DS.Row.minHeight
-            #endif
-            HStack(spacing: 2) {
-                Text("\(current + 1)/\(count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, DS.Space.s)
-                    .accessibilityLabel("Message \(current + 1) of \(count)")
-                    .accessibilityIdentifier("mail.thread.position")
-
-                Button {
-                    stepMessage(to: max(0, current - 1), proxy: proxy)
-                } label: {
-                    Image(systemName: "chevron.up")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: target, height: target)
-                        .contentShape(Rectangle())
-                }
-                .disabled(current <= 0)
-                .accessibilityLabel("Previous message")
-                .accessibilityIdentifier("mail.thread.newer")
-
-                Button {
-                    stepMessage(to: min(count - 1, current + 1), proxy: proxy)
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: target, height: target)
-                        .contentShape(Rectangle())
-                }
-                .disabled(current >= count - 1)
-                .accessibilityLabel("Next message")
-                .accessibilityIdentifier("mail.thread.older")
-            }
-            .buttonStyle(.borderless)
-            .padding(.horizontal, DS.Space.xs)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.trailing, DS.Space.m)
-            .padding(.bottom, (bottomBarShell ? shellInset : 0) + DS.Space.m)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("mail.thread.stepper")
-        }
+    private var steps: MailThreadSteps.Position? {
+        MailThreadSteps.position(focused: focusedMessageIndex, messages: reader.messages.count)
     }
 
     private func stepMessage(to index: Int, proxy: ScrollViewProxy) {
@@ -393,6 +354,107 @@ struct MailReplyMenu: View {
         .accessibilityLabel("Reply")
         .accessibilityIdentifier(MailID.replyMenu)
         .help("Reply (R), reply to all (Return), forward (F)")
+    }
+}
+
+struct MailThreadStepsShown: Equatable {
+    let owner: MailConversationID
+    let position: MailThreadSteps.Position?
+}
+
+@MainActor
+final class MailThreadStepsState: ObservableObject {
+    static let shared = MailThreadStepsState()
+
+    @Published private(set) var position: MailThreadSteps.Position?
+    private var owner: MailConversationID?
+    private var move: ((Int) -> Void)?
+
+    func show(_ shown: MailThreadStepsShown, move: @escaping (Int) -> Void) {
+        if shown.position == nil {
+            clear(shown.owner)
+            return
+        }
+        owner = shown.owner
+        self.move = move
+        if position != shown.position { position = shown.position }
+    }
+
+    func clear(_ owner: MailConversationID) {
+        guard self.owner == owner else { return }
+        self.owner = nil
+        move = nil
+        if position != nil { position = nil }
+    }
+
+    func step(to index: Int) { move?(index) }
+}
+
+struct MailThreadStepSlot: View {
+    var height: CGFloat? = nil
+    @ObservedObject private var state = MailThreadStepsState.shared
+
+    var body: some View {
+        if let position = state.position {
+            ViewThatFits(in: .horizontal) {
+                MailThreadStepControl(position: position, height: height) { state.step(to: $0) }
+                MailThreadStepControl(position: position, height: height, showsCount: false) { state.step(to: $0) }
+            }
+        }
+    }
+}
+
+struct MailThreadStepControl: View {
+    let position: MailThreadSteps.Position
+    var height: CGFloat? = nil
+    var showsCount = true
+    let step: (Int) -> Void
+
+    private var target: CGFloat {
+        #if os(macOS)
+        32
+        #else
+        DS.Row.minHeight
+        #endif
+    }
+
+    var body: some View {
+        let spoken = "Message \(position.current + 1) of \(position.count)"
+        HStack(spacing: 2) {
+            if showsCount {
+                Text("\(position.current + 1)/\(position.count)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, DS.Space.s)
+                    .accessibilityLabel(spoken)
+                    .accessibilityIdentifier("mail.thread.position")
+            }
+            button("chevron.up", "Previous message", "mail.thread.newer", to: position.newer)
+            button("chevron.down", "Next message", "mail.thread.older", to: position.older)
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, DS.Space.xs)
+        .frame(minHeight: height)
+        .glassEffect(.regular.interactive(), in: .capsule)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mail.thread.stepper")
+        .accessibilityValue(showsCount ? "" : spoken)
+    }
+
+    private func button(_ symbol: String, _ label: String, _ identifier: String, to index: Int?) -> some View {
+        Button {
+            if let index { step(index) }
+        } label: {
+            Image(systemName: symbol)
+                .font(.caption.weight(.semibold))
+                .frame(width: target, height: target)
+                .contentShape(Rectangle())
+        }
+        .disabled(index == nil)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 }
 
@@ -499,6 +561,9 @@ private struct MailConversationHeader: View {
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: DS.Space.s)
+            if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
+                MailThreadStepSlot().padding(.trailing, DS.Space.s)
+            }
             Menu {
                 shellMenuItems(state)
             } label: {
@@ -557,6 +622,49 @@ private struct MailConversationHeader: View {
     }
 }
 
+private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, recipientLine, ownLine }
+
+#if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+private struct MailRecipientScroller<Names: View>: View {
+    private let names: Names
+    @Environment(\.layoutDirection) private var direction
+    @State private var fade = MailOverflowFade.Edges(leading: false, trailing: true)
+
+    init(@ViewBuilder names: () -> Names) {
+        self.names = names()
+    }
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            LazyHStack(spacing: 4) { names }
+                .frame(minHeight: DS.Space.l, alignment: .leading)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .scrollIndicators(.hidden)
+        .onScrollGeometryChange(for: MailOverflowFade.Edges.self) {
+            MailOverflowFade.edges(offset: $0.contentOffset.x + $0.contentInsets.leading,
+                                   content: $0.contentSize.width, viewport: $0.containerSize.width,
+                                   rightToLeft: direction == .rightToLeft)
+        } action: { _, edges in
+            fade = edges
+        }
+        .mask {
+            let left = direction == .rightToLeft ? fade.trailing : fade.leading
+            let right = direction == .rightToLeft ? fade.leading : fade.trailing
+            HStack(spacing: 0) {
+                LinearGradient(colors: [left ? .clear : .black, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: DS.Space.xl)
+                Color.black
+                LinearGradient(colors: [.black, right ? .clear : .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: DS.Space.xl)
+            }
+            .environment(\.layoutDirection, .leftToRight)
+        }
+        .accessibilityIdentifier("mail.recipients.scroller")
+    }
+}
+#endif
+
 struct MailMessageCard: View {
 
     let message: MailMessageDisplay
@@ -581,6 +689,8 @@ struct MailMessageCard: View {
     private var canReply: Bool {
         message.canReply && reply != nil && session?.allowsComposing == true
     }
+
+    @ScaledMetric(relativeTo: .caption) private var recipientRoom: CGFloat = 72
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -653,67 +763,11 @@ struct MailMessageCard: View {
 
     private var header: some View {
         HStack(spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: DS.Space.hair) {
-                HStack(alignment: .firstTextBaseline) {
-                    #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                    EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
-                        senderLabel
-                    }
-                    .accessibilityIdentifier("mail.sender." + message.id.message)
-                    .contextMenu {
-                        Button("Message details") { session?.askForDetails(toggles: false) }
-                        if MailAddressRules.isValid(message.senderAddress) {
-                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
-                        }
-                    }
-                    #else
-                    Menu {
-                        Button("Message details") { session?.askForDetails(toggles: false) }
-                        if MailAddressRules.isValid(message.senderAddress) {
-                            Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
-                        }
-                    } label: {
-                        senderLabel
-                            .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
-                            .contentShape(Rectangle())
-                    } primaryAction: {
-                        session?.askForDetails(toggles: false)
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .tint(.primary)
-                    .zIndex(1)
-                    .disabled(session == nil)
-                    .accessibilityLabel(message.sender)
-                    .accessibilityHint("Shows the details")
-                    .accessibilityIdentifier("mail.sender." + message.id.message)
-                    #endif
-                    Spacer(minLength: DS.Space.s)
-                    Text(message.date)
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        .lineLimit(1)
-                        .textSelection(.enabled)
-                }
-                .zIndex(1)
-                #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
-                ScrollView(.horizontal) {
-                    LazyHStack(spacing: 4) {
-                        recipientNames(message.to, role: "To")
-                        recipientNames(message.cc, role: "Cc")
-                    }
-                    .frame(minHeight: DS.Space.l, alignment: .leading)
-                }.fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { session?.askForDetails(toggles: false) }
-                .scrollIndicators(.hidden).font(.caption).foregroundStyle(.secondary)
-                #else
-                Text(message.recipients)
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture { session?.askForDetails(toggles: false) }
-                #endif
+            ViewThatFits(in: .horizontal) {
+                headerLines(.senderLineFull)
+                headerLines(.senderLineShort)
+                headerLines(.recipientLine)
+                headerLines(.ownLine)
             }
             if hasOriginal || canReply {
                 HStack(spacing: DS.Space.hair) {
@@ -728,6 +782,97 @@ struct MailMessageCard: View {
                 }
             }
         }
+    }
+
+    private func headerLines(_ place: MailHeaderDatePlace) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.hair) {
+            HStack(alignment: .firstTextBaseline) {
+                senderControl
+                if place == .senderLineFull || place == .senderLineShort {
+                    Spacer(minLength: DS.Space.s)
+                    dateLabel(place == .senderLineFull ? message.date : message.shortDate)
+                }
+            }
+            .zIndex(1)
+            HStack(spacing: DS.Space.s) {
+                recipientLine
+                    .frame(idealWidth: place == .recipientLine ? recipientRoom : 0, maxWidth: .infinity, alignment: .leading)
+                if place == .recipientLine { dateLabel(message.shortDate) }
+            }
+            if place == .ownLine { dateLabel(message.shortDate) }
+        }
+    }
+
+    private func dateLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .lineLimit(1)
+            .fixedSize()
+            .textSelection(.enabled)
+            .accessibilityLabel(message.date)
+            .accessibilityIdentifier("mail.message.date." + message.id.message)
+    }
+
+    @ViewBuilder private var senderControl: some View {
+        #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+        EntityNameButton(reference: senderReference, email: composeContact, showDetails: { session?.askForDetails(toggles: false) }) {
+            senderLabel
+        }
+        .accessibilityIdentifier("mail.sender." + message.id.message)
+        .contextMenu {
+            Button("Message details") { session?.askForDetails(toggles: false) }
+            if MailAddressRules.isValid(message.senderAddress) {
+                Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
+            }
+        }
+        #else
+        Menu {
+            Button("Message details") { session?.askForDetails(toggles: false) }
+            if MailAddressRules.isValid(message.senderAddress) {
+                Button("Copy address") { MailReaderAddressActions.copy(message.senderAddress) }
+            }
+        } label: {
+            senderLabel
+                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight, alignment: .leading)
+                .contentShape(Rectangle())
+        } primaryAction: {
+            session?.askForDetails(toggles: false)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .tint(.primary)
+        .zIndex(1)
+        .disabled(session == nil)
+        .accessibilityLabel(message.sender)
+        .accessibilityHint("Shows the details")
+        .accessibilityIdentifier("mail.sender." + message.id.message)
+        #endif
+    }
+
+    @ViewBuilder private var recipientLine: some View {
+        #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 4) {
+                recipientNames(message.to, role: "To")
+                recipientNames(message.cc, role: "Cc")
+            }
+            .frame(minHeight: DS.Space.l, alignment: .leading)
+            MailRecipientScroller {
+                recipientNames(message.to, role: "To")
+                recipientNames(message.cc, role: "Cc")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { session?.askForDetails(toggles: false) }
+        .font(.caption).foregroundStyle(.secondary)
+        #else
+        Text(message.recipients)
+            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { session?.askForDetails(toggles: false) }
+        #endif
     }
 
     #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))

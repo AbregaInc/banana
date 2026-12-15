@@ -208,6 +208,8 @@ actor MailCloudPull {
         let account = plan.ids[0].account
         inFlight.formUnion(plan.ids)
         defer { inFlight.subtract(plan.ids) }
+        let span = PowerTrace.begin("mailBodyPull")
+        defer { PowerTrace.end(span) }
         var step = Step(tier: plan.tier)
         func urgentFallback(_ ids: [MailMessageID]) -> [Fallback] {
             guard plan.tier <= .arrivals else { return [] }
