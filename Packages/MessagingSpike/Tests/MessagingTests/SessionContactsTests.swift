@@ -180,3 +180,23 @@ private let listing = Data(#"""
     #expect(archived == ["SCAN contacts"])
     #expect(!(linked + map + archived).contains { $0.contains("TEMP B-TREE") })
 }
+
+@Test func aRelayedChatKeepsTheResolvedTitleWhenItsStoredNameIsNotAName() {
+    #expect(WhatsAppNames.suggestion(stored: "15550002222", resolved: "Noor Haddad") == "Noor Haddad")
+    #expect(WhatsAppNames.suggestion(stored: "", resolved: "Noor Haddad") == "Noor Haddad")
+    #expect(WhatsAppNames.suggestion(stored: "202@lid", resolved: "Noor Haddad") == "Noor Haddad")
+    #expect(WhatsAppNames.suggestion(stored: "Noor", resolved: "Noor Haddad") == "Noor")
+    #expect(WhatsAppNames.suggestion(stored: "15550002222", resolved: "+15550002222") == "15550002222")
+    let chat = WhatsAppChat(jid: "15550002222@s.whatsapp.net", name: WhatsAppNames.suggestion(stored: "15550002222", resolved: "Noor Haddad"),
+                            kind: "dm", last_message_ts: Date(), archived: false, unread: true)
+    #expect(WhatsAppNames().title(chat) == "Noor Haddad")
+}
+
+@Test func aDirectoryReadThatMissedContactsOrGroupsIsRepeatedSoon() {
+    let read = Date(timeIntervalSince1970: 1_800_000_000)
+    #expect(!WhatsAppNames.directoryIsDue(read: read, complete: true, now: read.addingTimeInterval(299)))
+    #expect(WhatsAppNames.directoryIsDue(read: read, complete: true, now: read.addingTimeInterval(301)))
+    #expect(!WhatsAppNames.directoryIsDue(read: read, complete: false, now: read.addingTimeInterval(9)))
+    #expect(WhatsAppNames.directoryIsDue(read: read, complete: false, now: read.addingTimeInterval(11)))
+    #expect(WhatsAppNames.directoryIsDue(read: .distantPast, complete: false, now: read))
+}
