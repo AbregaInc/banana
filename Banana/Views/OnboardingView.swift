@@ -429,38 +429,73 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
 
     var body: some View {
         GeometryReader { window in
-            let column = min(window.size.width, roomy ? FirstRun.columnWidth : window.size.width)
-            let bleed = max(0, (window.size.width - column) / 2)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    Spacer(minLength: 0)
-                    VStack(alignment: .leading, spacing: DS.Space.l) {
-                        header
-                        if Corner.self != EmptyView.self {
-                            VStack(spacing: 0) { corner }.padding(.top, -cornerOverlap)
-                        }
-                        VStack(alignment: .leading, spacing: DS.Space.l) { content }
-                    }
-                    if roomy {
-                        actionStack.padding(.top, DS.Space.xxl)
+            if roomy { scrolling(window) } else { pinned(window) }
+        }
+        .background(FirstRun.page.ignoresSafeArea())
+    }
+
+    private func scrolling(_ window: GeometryProxy) -> some View {
+        let column = min(window.size.width, FirstRun.columnWidth)
+        let bleed = max(0, (window.size.width - column) / 2)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                sections
+                actionStack.padding(.top, DS.Space.xxl)
+                Spacer(minLength: 0)
+            }
+            .environment(\.firstRunBleed, bleed)
+            .environment(\.firstRunFullBleed, false)
+            .frame(width: column)
+            .padding(.bottom, DS.Space.s)
+            .frame(maxWidth: .infinity, minHeight: window.size.height)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+    }
+
+    private func pinned(_ window: GeometryProxy) -> some View {
+        let smallest = FirstRunFit.artScales.last ?? 1
+        return VStack(spacing: 0) {
+            ViewThatFits(in: .vertical) {
+                ForEach(FirstRunFit.artScales, id: \.self) { scale in
+                    VStack(spacing: 0) {
                         Spacer(minLength: 0)
-                    } else {
+                        column(window, art: scale)
                         Spacer(minLength: DS.Space.xl)
                         Spacer(minLength: 0)
                         Spacer(minLength: 0)
-                        actionStack
                     }
                 }
-                .environment(\.firstRunBleed, bleed)
-                .environment(\.firstRunFullBleed, !roomy)
-                .padding(.horizontal, roomy ? 0 : FirstRun.margin)
-                .frame(width: column)
-                .padding(.bottom, DS.Space.s)
-                .frame(maxWidth: .infinity, minHeight: window.size.height)
+                ScrollView { column(window, art: smallest).padding(.bottom, DS.Space.l) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollClipDisabled()
             }
-            .scrollBounceBehavior(.basedOnSize)
+            actionStack
+                .padding(.horizontal, FirstRun.margin)
+                .padding(.top, DS.Space.s)
+                .padding(.bottom, DS.Space.s)
+                .background(FirstRun.page.ignoresSafeArea(.container, edges: [.bottom, .horizontal]))
+                .zIndex(1)
         }
-        .background(FirstRun.page.ignoresSafeArea())
+    }
+
+    private func column(_ window: GeometryProxy, art scale: CGFloat) -> some View {
+        sections
+            .environment(\.firstRunBleed, max(window.safeAreaInsets.leading, window.safeAreaInsets.trailing))
+            .environment(\.firstRunFullBleed, true)
+            .environment(\.firstRunArtFit, FirstRunFit.Art(scale: scale, width: window.size.width))
+            .padding(.horizontal, FirstRun.margin)
+            .frame(width: window.size.width)
+    }
+
+    private var sections: some View {
+        VStack(alignment: .leading, spacing: DS.Space.l) {
+            header
+            if Corner.self != EmptyView.self {
+                VStack(spacing: 0) { corner }.padding(.top, -cornerOverlap)
+            }
+            VStack(alignment: .leading, spacing: DS.Space.l) { content }
+        }
     }
 
     private var actionStack: some View {
@@ -508,12 +543,17 @@ extension FirstRunPage where Corner == EmptyView {
     }
 }
 
+private struct FirstRunArtFitKey: EnvironmentKey { static let defaultValue = FirstRunFit.Art(scale: 1, width: 0) }
 private struct FirstRunBleedKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct FirstRunFullBleedKey: EnvironmentKey { static let defaultValue = true }
 extension EnvironmentValues {
     var firstRunBleed: CGFloat {
         get { self[FirstRunBleedKey.self] }
         set { self[FirstRunBleedKey.self] = newValue }
+    }
+    var firstRunArtFit: FirstRunFit.Art {
+        get { self[FirstRunArtFitKey.self] }
+        set { self[FirstRunArtFitKey.self] = newValue }
     }
     var firstRunFullBleed: Bool {
         get { self[FirstRunFullBleedKey.self] }

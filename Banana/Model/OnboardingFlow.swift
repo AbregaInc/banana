@@ -213,6 +213,18 @@ enum ConnectAttempt: Equatable {
     }
 }
 
+enum FirstRunFit {
+    struct Art: Equatable {
+        let scale: CGFloat
+        let width: CGFloat
+
+        var drawnWidth: CGFloat? { scale < 1 && width > 0 ? width * scale : nil }
+        var sideRoom: CGFloat { drawnWidth.map { (width - $0) / 2 } ?? 0 }
+    }
+
+    static let artScales: [CGFloat] = [1, 0.85, 0.7]
+}
+
 enum FirstRunArt {
     struct Scene: Equatable {
         let top: CGFloat
