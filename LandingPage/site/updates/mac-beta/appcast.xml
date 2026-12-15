@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (228)</title>
-      <description>WhatsApp on iPhone and iPad now keeps your full history, filled in from the Mac in the background, and shows profile pictures and more contact names.</description>
+      <title>Banana Beta 1.0.9 (229)</title>
+      <description>Banana installs a downloaded update by itself once the Mac has been left alone for two minutes, then checks for a newer one.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-228/Banana.dmg" length="398568656" type="application/octet-stream" sparkle:version="228" sparkle:shortVersionString="1.0.9" sparkle:edSignature="4+E4/bV8dYWiKwWHqaaMZPMwK0yfDkGSMjLCC41H82qfrJ2i1oNnY5HePWLingyVIThkyllAVcE5V0ZrPdv9DQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-229/Banana.dmg" length="398571093" type="application/octet-stream" sparkle:version="229" sparkle:shortVersionString="1.0.9" sparkle:edSignature="iLvTch/mEDMx8CLJ8EnZXqx9N5XUkdlLwuJXuGJnO6BZKUzur4dVaZxZrqz/WMba7cDX2wNMMyh4mEfe1tuJCg==" />
     </item>
   </channel>
 </rss>

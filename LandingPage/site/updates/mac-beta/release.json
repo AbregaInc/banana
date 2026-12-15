@@ -1,11 +1,11 @@
 {
-  "version": "228",
+  "version": "229",
   "shortVersion": "1.0.9",
-  "url": "https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-228/Banana.dmg",
-  "sha256": "a2ee38f5df828d79921c82bb29244ea28c9ba07e7997d20de707c05390f8f0d1",
-  "bytes": 398568656,
+  "url": "https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-229/Banana.dmg",
+  "sha256": "adb16bb5360d53f13c9ec30d58768abc6b9efafee31fe2dcc6629290d57cd36d",
+  "bytes": 398571093,
   "testOnly": false,
   "notarized": true,
   "channel": "beta",
-  "sourceCommit": "c4c1fade57af030a1b132a0689368a063c3eb32a"
+  "sourceCommit": "e50cb91cb68cee0c6e81effd538bcd5cbebe135d"
 }
