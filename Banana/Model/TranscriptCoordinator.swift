@@ -163,6 +163,13 @@ final class TranscriptCoordinator: ObservableObject {
         let id = episode.id
         startedAt[id] = Date()
         defer { startedAt[id] = nil }
+        let podcast = library?.podcasts.first { $0.episode(id) != nil }
+        let boostTerms = VoiceVocabulary.shared.podcastBoostTerms(
+            podcastTitle: podcast?.title,
+            author: podcast?.author,
+            episodeTitle: episode.title,
+            summary: episode.summary
+        )
 
         do {
             if engine == .parakeet {
@@ -174,11 +181,15 @@ final class TranscriptCoordinator: ObservableObject {
                         }
                     }
                 }
-                let words = try await TranscriptionService.transcribeParakeet(
-                    fileURL: fileURL, stage: stageHandler)
+                let rawWords = try await TranscriptionService.transcribeParakeet(
+                    fileURL: fileURL,
+                    vocabularyTerms: boostTerms,
+                    stage: stageHandler
+                )
                 try Task.checkCancellation()
+                let corrected = VoiceVocabulary.correct(words: rawWords, terms: boostTerms)
                 let transcript = await finalize(
-                    episodeID: id, words: words, source: .parakeet, audio: fileURL)
+                    episodeID: id, words: corrected, source: .parakeet, audio: fileURL)
                 if !Task.isCancelled { _ = await credits(for: episode) }
                 clearPartial(id)
                 if failCounts[id] != nil { discardPartial(id) }
@@ -186,9 +197,14 @@ final class TranscriptCoordinator: ObservableObject {
                 return transcript
             }
 
-            let words = try await transcribeResumable(id: id, fileURL: fileURL)
+            let rawWords = try await transcribeResumable(
+                id: id,
+                fileURL: fileURL,
+                contextualStrings: Array(boostTerms.prefix(90))
+            )
             try Task.checkCancellation()
-            let transcript = await finalize(episodeID: id, words: words, source: .onDevice, audio: fileURL)
+            let corrected = VoiceVocabulary.correct(words: rawWords, terms: boostTerms)
+            let transcript = await finalize(episodeID: id, words: corrected, source: .onDevice, audio: fileURL)
             if !Task.isCancelled { _ = await credits(for: episode) }
             clearPartial(id)
             if failCounts[id] != nil { discardPartial(id) }
@@ -210,7 +226,11 @@ final class TranscriptCoordinator: ObservableObject {
     private nonisolated static let rewindSeconds = 10.0
 
     @available(iOS 26, *)
-    private func transcribeResumable(id: String, fileURL: URL) async throws -> [TranscriptWord] {
+    private func transcribeResumable(
+        id: String,
+        fileURL: URL,
+        contextualStrings: [String] = []
+    ) async throws -> [TranscriptWord] {
         try Task.checkCancellation()
         let total = TranscriptionService.duration(of: fileURL)
         guard total > 0 else { return [] }
@@ -245,7 +265,10 @@ final class TranscriptCoordinator: ObservableObject {
                     }
                 }
                 return try await TranscriptionService.transcribeOnDevice(
-                    fileURL: fileURL, stage: stageHandler, checkpoint: checkpoint(after: savedThrough))
+                    fileURL: fileURL,
+                    contextualStrings: contextualStrings,
+                    stage: stageHandler,
+                    checkpoint: checkpoint(after: savedThrough))
             }
 
             let maxSlice = 30.0 * 60.0
@@ -280,6 +303,7 @@ final class TranscriptCoordinator: ObservableObject {
                     seconds: sliceEnd - sliceStart,
                     priority: .utility,
                     retention: .processLifetime,
+                    contextualStrings: contextualStrings,
                     stage: stageHandler,
                     checkpoint: checkpoint(after: durableEnd))
                 produced.append(contentsOf: words)

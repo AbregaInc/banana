@@ -147,3 +147,79 @@ from actual decisions before using these answers to suggest actions.
 The speaker turns here are reference text. Real meeting transcription,
 diarization, noise and spontaneous questions introduce additional errors.
 This run does not establish performance relative to Apple keyboard dictation.
+
+## Grounded runtime gating and December 13, 2026 results
+
+Enabling the two-step schema + 4-boolean entailment gate (`--grounded` in
+`tools/voice/meetings/bench.py` and `useGroundedSchema` in Pi runtime
+`answerNote` for both Apple Foundation Models and `mac-local` backends,
+with plain-note browsing kept outside meeting-transcript gating) materially
+improved abstention and per-topic cancellation accuracy on the same 24-question
+suite and fixture hash (`b5403fa86e7a667505232b2fab486234f477f61862103132c3cdecaf70a36a7b`):
+
+| Benchmark run | Grounded / 24 | Exact abstentions / 7 | Errors | p50 / p95 ms | Notes |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Apple Foundation Models, grounded | 18 | 6 | 0 | 3845 / 4190 | `tools/voice/meetings/bench.py --grounded` |
+| Qwen3.5 4B 4-bit, grounded | 22 | 6 | 0 | 1324 / 1451 | `mlx-lm 0.32.2`, revision `0e7ffd5c629e` |
+| Spoken replay, typed (grounded) | 18 | 6 | 0 | 3886 / 4335 | Apple FM baseline |
+| Spoken replay, Nano clean (grounded) | 18 | 6 | 0 | 3934 / 4299 | 0 / 205 word errors, `decode_p50 = 198.92 ms`, `lost = []` |
+| Spoken replay, Parakeet v3 (grounded) | 19 | 6 | 0 | 3956 / 4318 | 0 / 205 word errors, `decode_p50 = 64.0 ms`, `gained = ["reschedule-2"]` |
+
+End-to-end tool-enabled voice tests (`tools/voice/e2e/run.sh`, combining
+Parakeet v3 ASR, `VoiceVocabulary`, Pi runtime + `read_note` / `list_notes` /
+`read_podcast_transcript`, mid-turn barge-in abort, and round-trip TTS WAV
+decoding) passed `6/6` on both Apple Foundation Models and Qwen3.5 4B
+(`bargeInPassed = true`, `vocabularyCorrected = true`, zero write-tool calls).
+
+## Dual-stream macOS capture, neural AEC, and speaker attribution
+
+Added on December 14, 2026 under `#if os(macOS) && BANANA_MODULE_NOTES`:
+
+- **CoreAudio Process Tap (`CoreAudioProcessTap.swift`)**:
+  `CoreAudioSystemAudioRecorder` captures system/call output via
+  `CATapDescription` + an aggregate device (`kAudioAggregateDeviceTapAutoStartKey: false`,
+  deterministic UIDs with fallback cleanup), resamples to `16 kHz` with
+  wall-clock silence padding for silent gaps, and recovers across output route
+  changes using `TapRebuildPolicy` (`2.0 s`, `5.0 s` delays and `1.5 s` route
+  settling window). `VoiceMemoRecorder` and `VoiceNoteStore` capture mic +
+  system tracks in parallel while keeping macOS dictation independent of active
+  meeting recordings.
+- **Neural echo cancellation (`MeetingNeuralAEC.swift`)**:
+  `MeetingNeuralAEC` feeds the remote system reference track and local mic track
+  through `DTLNAecCoreML` (`DTLNAec256`, `512`-sample frames, streaming writes)
+  before combining into a `44.1 kHz` M4A in `VoiceNoteStore`.
+- **Deterministic speaker attribution (`SpeakerAttribution.swift`, `TranscriptModels.swift`)**:
+  `SpeakerAttribution.labelWordsByOverlap` assigns speakers by maximum interval
+  overlap (and nearest turn within `2.0 s`), `deduplicateResidualEcho` strips
+  near-duplicate residual echo runs (`>= 3` words within `0.6 s`) of the remote
+  track, and `mergeDualChannel` labels the cleaned mic stream as `"You"` alongside
+  diarized remote speakers.
+
+## Automatic meeting detection and stop policies
+
+Added in `MeetingDetectionPolicy.swift`, `MacMeetingMonitor.swift`, and `MenuBarAgenda.swift`:
+
+- **Detection & prompt gating**: `AudioProcessAttributionCollector` inspects
+  CoreAudio processes (`kAudioProcessPropertyIsRunningInput`) for dedicated call
+  apps (Zoom, FaceTime, Teams, Webex), weak social apps verified with active
+  audio (`kAudioDevicePropertyDeviceIsRunningSomewhere`), and browsers paired with
+  `MeetingPlatform` URLs or Calendar events. `MacMeetingMonitor` polls every
+  `3 s` and drives `MeetingPromptStateMachine` (`2` consecutive polls to show,
+  `20`-minute per-app/per-event dismissal cooldown) with a non-activating
+  top-right `NSPanel` and `MenuBarMeetingRecordButton`.
+- **Auto-stop & hardware guards**: `MeetingAutoStopState` prompts after `45 s`
+  of ended call signals (`30 s` countdown) for prompt-started recordings,
+  `MeetingLidStopPolicy` stops on lid close when no external display is active,
+  and `MeetingClamshellMicWarningState` warns once if the effective input is
+  still the built-in mic while closed.
+
+## December 14, 2026 verification
+
+- `zsh tools/voice/mac-verify/run.sh`:
+  - `DTLN_AEC_OK attenuationDB=39.55 beforeRMS=0.0608 afterRMS=0.0006 nearOutRMS=0.1836`
+  - `SILERO_VAD_OK maxProb=1.000 padded=102582 trimmed=73728 reduction=28.1%`
+  - `LAZY_PASTEBOARD_OK concealmentReceipts=0 textReceipts=1 conflictProtected=true`
+  - `SYSTEM_PROBES_OK` (`AudioProcessAttributionCollector`, `MacAudioDeviceManager`, `ClamshellInspector`, `IsSecureEventInputEnabled()`)
+- `zsh tools/voice/e2e/run.sh`:
+  - `E2E[apple]: passed=6/6 bargeIn=true vocab=true`
+  - `E2E[qwen]: passed=6/6 bargeIn=true vocab=true`

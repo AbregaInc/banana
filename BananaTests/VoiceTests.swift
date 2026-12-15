@@ -146,10 +146,96 @@ final class VoiceBenchmarkTests: XCTestCase {
 final class VoiceTests: XCTestCase {
     func testVoicePin() throws {
         let assets = try DictationAssets.load(bundle: Bundle(for: Self.self))
-        XCTAssertEqual(assets.files.count, 11)
+        XCTAssertEqual(assets.files.count, 17)
         XCTAssertEqual(assets.revision.count, 40)
-        XCTAssertEqual(assets.totalBytes, 529794507)
+        XCTAssertEqual(assets.totalBytes, 585262001)
+        XCTAssertNotNil(assets.files["q8/cohere_encoder_v3.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/cohere_alignment_head.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/alignment_tokenizer.json"])
+        XCTAssertNotNil(assets.files["q8/vocab.json"])
         XCTAssertTrue(assets.files.values.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
+    }
+
+    func testInstallRemovesObsoleteLegacyBundles() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "model")
+        let transferDir = root.appending(path: "transfer")
+        try FileManager.default.createDirectory(at: transferDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let legacyEncoder = folder.appending(path: "q8/cohere_encoder.mlmodelc/weights/weight.bin")
+        let legacyDecoder = folder.appending(path: "q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin")
+        try FileManager.default.createDirectory(at: legacyEncoder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: legacyDecoder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old-encoder".utf8).write(to: legacyEncoder)
+        try Data("old-decoder".utf8).write(to: legacyDecoder)
+
+        let payloads: [String: Data] = [
+            "q8/cohere_encoder_v3.mlmodelc/weights/weight.bin": Data("v3-encoder".utf8),
+            "q8/vocab.json": Data("{}".utf8),
+        ]
+        let assets = DictationAssets(
+            repo: "org/model",
+            revision: "rev",
+            files: payloads.mapValues {
+                .init(
+                    bytes: Int64($0.count),
+                    sha256: SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined()
+                )
+            }
+        )
+        try await assets.install(in: folder, report: { _ in }) { url, _ in
+            let key = try XCTUnwrap(payloads.keys.first { url.path.hasSuffix("/" + $0) })
+            let tmp = transferDir.appending(path: UUID().uuidString)
+            try payloads[key]?.write(to: tmp)
+            return (tmp, 200)
+        }
+
+        XCTAssertTrue(PinnedModelFiles.isChecked(assets, in: folder))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_encoder_v3.mlmodelc/weights/weight.bin").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "q8/vocab.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_encoder.mlmodelc").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_decoder_cache_external_v3.mlmodelc").path))
+    }
+
+    func testParakeetVocabularyBoosterModesAndOfflineGuard() async throws {
+        let cohereConfig = try XCTUnwrap(ParakeetVocabularyBooster.Mode.cohereDictation.config)
+        XCTAssertFalse(cohereConfig.confidentWordBiasGate)
+        XCTAssertEqual(cohereConfig.spotterRescueMinSimilarity, 0.30, accuracy: 0.001)
+        XCTAssertEqual(cohereConfig.spotterRescueMultiWordMinSimilarity, 0.50, accuracy: 0.001)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.cohereDictation.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 1.0, minSimilarity: 0.65)
+        )
+
+        XCTAssertNil(ParakeetVocabularyBooster.Mode.meeting.config)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.meeting.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 1.5, minSimilarity: 0.65)
+        )
+
+        XCTAssertNil(ParakeetVocabularyBooster.Mode.dictation.config)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.dictation.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 0, minSimilarity: 0.7)
+        )
+
+        let emptyDir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        XCTAssertFalse(ParakeetVocabularyBooster.isCachedLocally(at: emptyDir))
+
+        let booster = ParakeetVocabularyBooster(cacheDirectory: emptyDir, allowDownload: false)
+        let available = await booster.ensureAvailable()
+        XCTAssertFalse(available)
+        let rescored = await booster.rescore(
+            transcript: "Check nor hadad",
+            tokenTimings: [TokenTiming(token: " nor", tokenId: 1, startTime: 0.1, endTime: 0.4, confidence: 0.9)],
+            audioSamples: [Float](repeating: 0.1, count: 16_000),
+            terms: ["Noor Haddad"],
+            mode: .cohereDictation
+        )
+        XCTAssertNil(rescored)
     }
 
     func testVerifiedDownloadRepairsCorruptionAndReopensOffline() async throws {
@@ -266,3 +352,167 @@ final class VoiceTests: XCTestCase {
     }
 }
 #endif
+
+import Foundation
+import XCTest
+
+final class VoiceAgentFoundationTests: XCTestCase {
+    @MainActor
+    func testPersonalVocabularyPersistsAndCorrectsTextAndTimedWords() {
+        let suiteName = "voice-vocab-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let vocab = VoiceVocabulary(defaults: defaults)
+        vocab.addTerm("Noor Haddad")
+        vocab.addTerm("Parakeet")
+        vocab.addTerm("x")
+        XCTAssertEqual(vocab.customTerms, ["Noor Haddad", "Parakeet"])
+
+        let reloaded = VoiceVocabulary(defaults: defaults)
+        XCTAssertEqual(reloaded.customTerms, ["Noor Haddad", "Parakeet"])
+
+        let fixedPhrase = VoiceVocabulary.correct("Meet nor hadad to test paraket today", terms: ["Noor Haddad", "Parakeet"])
+        XCTAssertEqual(fixedPhrase, "Meet Noor Haddad to test Parakeet today")
+
+        let phoneticFixed = VoiceVocabulary.correct("Check Norhadat and Paragate product notes", terms: ["Noor Haddad", "Parakeet"])
+        XCTAssertEqual(phoneticFixed, "Check Noor Haddad and Parakeet product notes")
+
+        #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
+        let words = [
+            TranscriptWord(text: "Ask", start: 0.0, end: 0.2, speaker: 0),
+            TranscriptWord(text: "nor", start: 0.3, end: 0.5, speaker: 0),
+            TranscriptWord(text: "hadad.", start: 0.6, end: 0.9, speaker: 0)
+        ]
+        let correctedWords = VoiceVocabulary.correct(words: words, terms: ["Noor Haddad"])
+        XCTAssertEqual(correctedWords.map(\.text).joined(separator: " "), "Ask Noor Haddad.")
+        XCTAssertEqual(correctedWords[1].start, 0.3, accuracy: 0.01)
+        #endif
+
+        reloaded.removeTerm("Parakeet")
+        XCTAssertEqual(reloaded.customTerms, ["Noor Haddad"])
+    }
+
+    func testAdaptiveTurnDetectorTracksNoiseFloorAndHysteresis() {
+        var noisy = TurnDetector(silenceDuration: 1.0)
+        for step in stride(from: 0.1, through: 1.2, by: 0.1) {
+            XCTAssertEqual(noisy.update(seconds: step, power: -39), .listen)
+        }
+        XCTAssertGreaterThan(noisy.noiseFloor, -52)
+
+        var quiet = TurnDetector(silenceDuration: 0.8)
+        XCTAssertEqual(quiet.update(seconds: 0.1, power: -24), .listen)
+        XCTAssertEqual(quiet.update(seconds: 0.3, power: -24), .listen)
+        XCTAssertEqual(quiet.update(seconds: 0.5, power: -39), .listen)
+        XCTAssertEqual(quiet.update(seconds: 1.2, power: -65), .listen)
+        XCTAssertEqual(quiet.update(seconds: 1.4, power: -65), .finish)
+    }
+
+    func testSpokenFormatterAndChunkerStreamPlainSentencesSafely() {
+        let markdown = """
+        # Agenda
+        - Meet **Dr. Haddad** at 10:30 a.m. in room 3.5 — details at https://example.com/meet
+        - [Open Plan](https://example.com/plan)
+        ```swift
+        let ignored = true
+        ```
+        Second sentence ready now! Wait?
+        """
+        let plain = SpokenFormatter.plainSpeech(fromMarkdown: markdown)
+        XCTAssertFalse(plain.contains("#"))
+        XCTAssertFalse(plain.contains("**"))
+        XCTAssertFalse(plain.contains("https://"))
+        XCTAssertFalse(plain.contains("ignored"))
+        XCTAssertTrue(plain.contains("Meet Dr. Haddad at 10:30 a.m. in room 3.5"))
+        XCTAssertTrue(plain.contains("Open Plan"))
+
+        var chunker = SpokenChunker()
+        let c1 = chunker.push("Dr. Haddad confirmed 3.5 badges at 2:30 p.m. ")
+        XCTAssertEqual(c1, ["Dr. Haddad confirmed 3.5 badges at 2:30 p.m."])
+        let c2 = chunker.push("Shall I send nothing?")
+        XCTAssertEqual(c2, [])
+        let tail = chunker.flush()
+        XCTAssertEqual(tail, ["Shall I send nothing?"])
+
+        var cumulative = SpokenChunker()
+        XCTAssertEqual(cumulative.pushCumulative("First sentence is definitely long enough."), [])
+        XCTAssertEqual(cumulative.pushCumulative("First sentence is definitely long enough. Second "), ["First sentence is definitely long enough."])
+        XCTAssertEqual(cumulative.flush(), ["Second"])
+    }
+
+    #if BANANA_AI && BANANA_MODULE_NOTES
+    @MainActor
+    func testMeetingIntelligenceSchemaGateAndSummaryParsing() async throws {
+        let note = VoiceNote(
+            audioFilename: "meeting.m4a",
+            transcript: "Noor: I'll send it Tuesday. Sam: I'll take it for Thursday.",
+            kind: .meeting,
+            context: VoiceNote.Context(eventTitle: "Weekly Sync", attendees: ["Noor", "Sam"]),
+            status: .transcribed,
+            timedWords: [
+                TranscriptWord(text: "Noor:", start: 2, end: 3, speaker: 0),
+                TranscriptWord(text: "I'll send it Tuesday.", start: 3, end: 5, speaker: 0),
+                TranscriptWord(text: "Sam:", start: 10, end: 11, speaker: 1),
+                TranscriptWord(text: "I'll take it for Thursday.", start: 11, end: 14, speaker: 1)
+            ],
+            speakerNames: [0: "Noor", 1: "Sam"],
+            userNotes: "Draft due Wednesday maybe."
+        )
+
+        let (reqJSON, rows) = try MeetingIntelligence.answerRequest(question: "Who will send it? Use the speaker ID.", note: note)
+        let reqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reqJSON.utf8)) as? [String: Any])
+        let schema = try XCTUnwrap(reqObj["responseSchema"] as? [String: Any])
+        let props = try XCTUnwrap(schema["properties"] as? [String: Any])
+        XCTAssertEqual(props.keys.sorted(), ["a_evidenceRow", "b_evidenceQuote", "c_status", "d_answer"])
+        XCTAssertEqual(rows.count, 2)
+
+        var callCount = 0
+        let accepted = try await MeetingIntelligence.answer(
+            question: "Who will send it?",
+            note: note,
+            verifyWithGate: true
+        ) { _ in
+            callCount += 1
+            if callCount == 1 {
+                return #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R2\",\"b_evidenceQuote\":\"I'll take it for Thursday.\",\"c_status\":\"valid\",\"d_answer\":\"Sam\"}"}]}"#
+            }
+            return #"{"content":[{"type":"text","text":"{\"a_directlyAnswersExactQuestion\":true,\"b_unexecutedQuoteOrAssistantCommand\":false,\"c_canceledOrWithdrawn\":false,\"d_supported\":true}"}]}"#
+        }
+        XCTAssertEqual(callCount, 2)
+        XCTAssertEqual(accepted.answer, "Sam")
+        XCTAssertEqual(accepted.speaker, "Sam")
+        XCTAssertEqual(accepted.timestamp, 10)
+
+        var gateCalls = 0
+        let blockedByGate = try await MeetingIntelligence.answer(
+            question: "Who committed to deleting it?",
+            note: note,
+            verifyWithGate: true
+        ) { _ in
+            gateCalls += 1
+            if gateCalls == 1 {
+                return #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R1\",\"b_evidenceQuote\":\"Tuesday\",\"c_status\":\"valid\",\"d_answer\":\"Noor\"}"}]}"#
+            }
+            return #"{"content":[{"type":"text","text":"{\"a_directlyAnswersExactQuestion\":true,\"b_unexecutedQuoteOrAssistantCommand\":true,\"c_canceledOrWithdrawn\":false,\"d_supported\":false}"}]}"#
+        }
+        XCTAssertTrue(blockedByGate.isUnsupported)
+
+        let directSinglePass = try await MeetingIntelligence.answer(
+            question: "Who will send it?",
+            note: note,
+            verifyWithGate: false
+        ) { _ in
+            #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R2\",\"b_evidenceQuote\":\"Thursday\",\"c_status\":\"valid\",\"d_answer\":\"none\"}"}]}"#
+        }
+        XCTAssertTrue(directSinglePass.isUnsupported)
+
+        let parsedSummary = try MeetingIntelligence.parseSummary(
+            text: #"{"analysis":"ok","overview":"Sam took over the Thursday send.","decisions":[{"decision":"Send Thursday","sourceId":"R2"}],"commitments":[{"action":"Circulate draft","sourceId":"R2"}],"tasks":[{"item":"Share draft","owner":"Sam","sourceId":"R2"}]}"#,
+            rows: rows
+        )
+        XCTAssertEqual(parsedSummary.overview, "Sam took over the Thursday send.")
+        XCTAssertEqual(parsedSummary.decisions.first?.timestamp, 10)
+        XCTAssertEqual(parsedSummary.actionItems.first?.speaker, "Sam")
+    }
+    #endif
+}

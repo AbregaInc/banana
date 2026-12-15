@@ -1,4 +1,3 @@
-#if os(iOS)
 import Foundation
 import FluidAudio
 
@@ -27,14 +26,55 @@ struct DictationAssets: Decodable, PinnedModelManifest {
         try await PinnedModelFiles.verify(self, in: folder)
         try Task.checkCancellation()
         try PinnedModelFiles.stamp(self, in: folder)
+        removeObsoleteFiles(in: folder)
+    }
+
+    private func removeObsoleteFiles(in folder: URL) {
+        let storage = FileManager.default
+        let base = folder.resolvingSymlinksInPath().standardizedFileURL
+        let basePath = base.path
+        let expectedFiles = Set(files.keys.map { base.appending(path: $0).standardizedFileURL.path })
+            .union([base.appending(path: ".checked").standardizedFileURL.path])
+        var expectedDirs: Set<String> = [basePath]
+        for key in files.keys {
+            var dir = base.appending(path: key).standardizedFileURL.deletingLastPathComponent()
+            while dir.path.count > basePath.count {
+                expectedDirs.insert(dir.path)
+                let parent = dir.deletingLastPathComponent()
+                if parent.path == dir.path { break }
+                dir = parent
+            }
+        }
+        func sweep(_ dir: URL) {
+            guard let children = try? storage.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.isDirectoryKey],
+                options: []
+            ) else { return }
+            for child in children {
+                let resolved = child.resolvingSymlinksInPath().standardizedFileURL
+                let path = resolved.path
+                let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+                if isDirectory {
+                    if expectedDirs.contains(path) {
+                        sweep(resolved)
+                    } else {
+                        try? storage.removeItem(at: resolved)
+                    }
+                } else if !expectedFiles.contains(path) {
+                    try? storage.removeItem(at: resolved)
+                }
+            }
+        }
+        sweep(base)
     }
 }
 
 actor DictationModel {
     static let shared = DictationModel()
     private let slot = TranscriptionSlot()
-    private var models: CoherePipeline.LoadedModels?
     private var eviction: Task<Void, Never>?
+    private var models: CoherePipeline.LoadedModels?
 
     enum Status: Equatable {
         case missing(Int64)
@@ -44,18 +84,39 @@ actor DictationModel {
     func status() throws -> Status {
         let assets = try DictationAssets.load()
         let folder = PinnedModelFiles.folder(for: assets)
-        return PinnedModelFiles.isChecked(assets, in: folder) ? .ready : .missing(assets.totalBytes)
+        if PinnedModelFiles.isChecked(assets, in: folder) {
+            return .ready
+        }
+        let ctcBytes = ParakeetVocabularyBooster.isCachedLocally() ? 0 : ParakeetVocabularyBooster.estimatedBytes
+        return .missing(assets.totalBytes + ctcBytes)
     }
 
     func install(report: @escaping @Sendable (Int64) -> Void) async throws {
         try await slot.perform {
             let assets = try DictationAssets.load()
-            try await assets.install(in: PinnedModelFiles.folder(for: assets), report: report)
+            let folder = PinnedModelFiles.folder(for: assets)
+            let needCtc = !ParakeetVocabularyBooster.isCachedLocally()
+            let ctcBytes = needCtc ? ParakeetVocabularyBooster.estimatedBytes : 0
+            let totalBytes = assets.totalBytes + ctcBytes
+            try await assets.install(in: folder) { done in
+                report(min(done, assets.totalBytes))
+            }
+            if needCtc {
+                _ = await ParakeetVocabularyBooster.shared.ensureAvailable(forceRetry: true) { fraction in
+                    let clamped = max(0, min(1, fraction))
+                    let scaled = assets.totalBytes + Int64(Double(ctcBytes) * clamped)
+                    report(min(max(0, totalBytes - 1), scaled))
+                }
+            }
+            report(totalBytes)
         }
     }
 
     func remove() async throws {
-        try await slot.perform { try await self.deleteFiles() }
+        try await slot.perform {
+            try await self.deleteFiles()
+            await ParakeetVocabularyBooster.shared.removeCachedModelsIfUnused()
+        }
     }
 
     private func deleteFiles() throws {
@@ -70,14 +131,28 @@ actor DictationModel {
         eviction?.cancel()
         eviction = nil
         models = nil
+        Task {
+            await ParakeetVocabularyBooster.shared.unload()
+            await SpeechVadEngine.shared.unload()
+        }
     }
 
-    func transcribe(_ url: URL) async throws -> String {
-        try await slot.perform { try await self.decode(url) }
-    }
-
-    private func decode(_ url: URL) async throws -> String {
+    func transcribe(_ url: URL, hints: [String] = []) async throws -> String {
         let samples = try AudioConverter().resampleAudioFile(url)
+        return try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
+    }
+
+    func transcribeSamples(_ samples: [Float], hints: [String] = []) async throws -> String {
+        try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
+    }
+
+    func transcribePartial(_ url: URL, hints: [String] = []) async throws -> String {
+        let samples = try AudioConverter().resampleAudioFile(url)
+        return try await slot.perform { try await self.decodeSamples(samples, hints: hints, partial: true) }
+    }
+
+    private func decodeSamples(_ samples: [Float], hints: [String], partial: Bool = false) async throws -> String {
+        if partial && samples.count < 5_600 { return "" }
         guard !CoherePipeline.isEffectivelySilent(samples[...]) else { return "" }
         eviction?.cancel()
         defer {
@@ -96,17 +171,49 @@ actor DictationModel {
                 throw PinnedModelFailure("Download dictation first.")
             }
             let dir = folder.appending(path: "q8")
-            loaded = try await CoherePipeline.loadModels(encoderDir: dir, decoderDir: dir, vocabDir: dir,
-                                                         model: .transcribe2Nano)
+            loaded = try await CoherePipeline.loadModels(
+                encoderDir: dir,
+                decoderDir: dir,
+                vocabDir: dir,
+                model: .transcribe2Nano
+            )
             models = loaded
         }
         try Task.checkCancellation()
         let result = try await CoherePipeline().transcribeLong(
-            audio: samples, models: loaded, language: nil, transcriptMode: .clean,
-            chunking: .pauseAligned(maxSeconds: 20), skipSilentWindows: true)
+            audio: samples,
+            models: loaded,
+            language: nil,
+            transcriptMode: .clean,
+            chunking: .pauseAligned(maxSeconds: 20),
+            skipSilentWindows: true
+        )
         try Task.checkCancellation()
-        guard result.cappedWindows == 0 else { throw PinnedModelFailure("Try a shorter recording.") }
-        return result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard result.cappedWindows == 0 else {
+            if partial { return result.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            throw PinnedModelFailure("Try a shorter recording.")
+        }
+        var raw = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let terms = VoiceVocabulary.currentSnapshotTerms(hints: hints)
+        if !partial,
+           let tokenTimings = result.tokenTimings,
+           !tokenTimings.isEmpty,
+           let rescored = await ParakeetVocabularyBooster.shared.rescore(
+               transcript: raw,
+               tokenTimings: tokenTimings,
+               audioSamples: samples,
+               terms: terms,
+               mode: .cohereDictation
+           ),
+           rescored.wasModified {
+            let updated = rescored.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !updated.isEmpty { raw = updated }
+        }
+        return VoiceVocabulary.correct(
+            raw,
+            terms: terms,
+            aliases: VoiceVocabulary.currentAliases(),
+            shortcuts: partial ? [] : VoiceVocabulary.currentShortcuts()
+        )
     }
 }
-#endif

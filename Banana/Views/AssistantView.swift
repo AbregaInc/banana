@@ -1,4 +1,5 @@
 #if BANANA_AI
+import Combine
 import SwiftUI
 
 struct AssistantView: View {
@@ -11,6 +12,7 @@ struct AssistantView: View {
     @State private var incomingDraft: String?
     @State private var pendingQuestion: String?
     @State private var eventContext: MeetingInfo?
+    @State private var noteContext: (id: UUID, header: String)?
     @State private var selectedSlot: CalendarSlotDraft?
     #if PI_DEVELOPMENT
     @ObservedObject private var wellness = WellnessStore.shared
@@ -18,6 +20,8 @@ struct AssistantView: View {
     var showsDoneButton = false
     var panelClose: (() -> Void)? = nil
     var initialEventContext: MeetingInfo? = nil
+    var initialNoteID: UUID? = nil
+    var initialNoteTitle: String? = nil
     @Environment(\.dismiss) private var dismiss
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
@@ -142,6 +146,7 @@ struct AssistantView: View {
         .task {
             restoreDraft()
             eventContext = initialEventContext
+            noteContext = initialNoteID.map { ($0, initialNoteTitle ?? "Meeting note") }
             assistant.activate()
             let opensDirectly = PageChrome.shared.agentPrefill == nil
             consumeShellPrompt()
@@ -431,11 +436,19 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
-            #if os(iOS)
-            SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: eventScope, send: send)
-            #else
-            AgentInputField(text: composerText, focused: $composerFocused, send: send)
-            #endif
+            if let noteContext {
+                HStack {
+                    Label("About " + noteContext.header, systemImage: "note.text")
+                        .font(.subheadline).lineLimit(2)
+                        .accessibilityLabel("About " + noteContext.header)
+                        .accessibilityIdentifier("assistant.noteContext")
+                    Spacer(minLength: 0)
+                    Button("Remove note context", systemImage: "xmark") { self.noteContext = nil }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: composerScope, send: send)
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
@@ -691,20 +704,24 @@ struct AssistantView: View {
         }
     }
 
-    private var eventScope: String {
-        eventContext.map {
+    private var composerScope: String {
+        let eventPart = eventContext.map {
             let title = String(reflecting: $0.title)
             let date = $0.start.formatted(.iso8601)
             let id = $0.eventID.map { ", eventKey " + AssistantCalendarQuery.eventKey(for: $0) } ?? ""
             return "\n\nSelected calendar event: \(title), starts \(date)\(id). References to this event mean that occurrence."
         } ?? ""
+        let notePart = noteContext.map {
+            "\n\nSelected meeting note id: \($0.id.uuidString) (\(String(reflecting: $0.header))). Use read_note with id \"\($0.id.uuidString)\" to inspect its transcript, personal notes, and summary."
+        } ?? ""
+        return eventPart + notePart
     }
 
     private func send() {
         let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let owner = assistant.historyOwner, selection = assistant.selected
-        let scope = eventScope
+        let scope = composerScope
         let original = composerText.wrappedValue
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
@@ -832,53 +849,165 @@ struct SavedNoteRow: View {
 
 #endif
 
-#if BANANA_AI && os(iOS)
+#if BANANA_AI
 private struct SpokenAssistantInput: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding
     let scope: String
     let send: () -> Void
     @StateObject private var voice = VoiceSession()
+    #if os(macOS)
+    @StateObject private var dictation = VoiceSession()
+    @State private var correctionTracker = InAppDictationCorrectionTracker()
+    #endif
     @ObservedObject private var assistant = AssistantStore.shared
     @State private var confirming = false
 
     var body: some View {
         Group {
-            if voice.phase == .idle {
-                AgentInputField(text: $text, focused: focused, send: send, talk: {
-                    focused.wrappedValue = false
-                    confirming = true
-                })
+            if voice.phase != .idle {
+                VoiceControls(voice: voice, conversation: true, start: start)
+                    .padding(.horizontal, DS.Space.s)
+                    .frame(minHeight: 52)
+                    .background(.regularMaterial, in: Capsule())
+            } else if isDictatingOnMac {
+                macDictationControls
+            } else {
+                AgentInputField(
+                    text: $text,
+                    focused: focused,
+                    send: send,
+                    talk: {
+                        focused.wrappedValue = false
+                        confirming = true
+                    },
+                    dictate: macDictationTrigger
+                )
                 .alert("Talk to Banana?", isPresented: $confirming) {
                     Button("Start", action: start)
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("When you pause, Banana sends your words to the selected Assistant, reads the reply aloud and listens again.")
                 }
-            } else {
-                VoiceControls(voice: voice, conversation: true, start: start)
-                    .padding(.horizontal, DS.Space.s)
-                    .frame(minHeight: 52)
-                    .background(.regularMaterial, in: Capsule())
             }
         }
-        .onDisappear { voice.cancel() }
-        .onChange(of: scope) { voice.cancel() }
-        .onChange(of: assistant.historyOwner) { voice.cancel() }
-        .onChange(of: assistant.selected) { voice.cancel() }
-        .onChange(of: text) { if voice.phase != .idle { voice.cancel() } }
+        .onDisappear {
+            voice.cancel()
+            #if os(macOS)
+            correctionTracker.cancel()
+            dictation.cancel()
+            #endif
+        }
+        .onChange(of: scope) {
+            voice.cancel()
+            #if os(macOS)
+            correctionTracker.cancel()
+            #endif
+        }
+        .onChange(of: assistant.historyOwner) {
+            voice.cancel()
+            #if os(macOS)
+            correctionTracker.cancel()
+            #endif
+        }
+        .onChange(of: assistant.selected) {
+            voice.cancel()
+            #if os(macOS)
+            correctionTracker.cancel()
+            #endif
+        }
+        .onChange(of: text) {
+            if voice.phase != .idle { voice.cancel() }
+            #if os(macOS)
+            if dictation.phase == .idle { correctionTracker.textDidChange(to: text) }
+            #endif
+        }
     }
+
+    private var isDictatingOnMac: Bool {
+        #if os(macOS)
+        dictation.phase != .idle
+        #else
+        false
+        #endif
+    }
+
+    @ViewBuilder private var macDictationControls: some View {
+        #if os(macOS)
+        VoiceControls(voice: dictation, conversation: false, start: startMacDictation)
+            .padding(.horizontal, DS.Space.s)
+            .frame(minHeight: 52)
+            .background(.regularMaterial, in: Capsule())
+        #else
+        EmptyView()
+        #endif
+    }
+
+    private var macDictationTrigger: (() -> Void)? {
+        #if os(macOS)
+        return {
+            focused.wrappedValue = false
+            startMacDictation()
+        }
+        #else
+        return nil
+        #endif
+    }
+
+    private func conversationHints() -> [String] {
+        var parts: [String] = []
+        if !text.isEmpty { parts.append(text) }
+        if !scope.isEmpty { parts.append(scope) }
+        for message in assistant.messages.suffix(2) where !message.text.isEmpty {
+            parts.append(message.text)
+        }
+        return VoiceVocabulary.extractContextHints(from: parts.joined(separator: "\n"))
+    }
+
+    #if os(macOS)
+    private func startMacDictation() {
+        correctionTracker.cancel()
+        dictation.start(conversation: false, hints: conversationHints()) { spoken in
+            let cleaned = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                let updated = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? cleaned : "\(text) \(cleaned)"
+                text = updated
+                correctionTracker.recordInsertion(updated)
+            }
+            return nil
+        }
+    }
+    #endif
 
     private func start() {
         let owner = assistant.historyOwner, selection = assistant.selected
-        voice.start(conversation: true) { question in
+        voice.start(
+            conversation: true,
+            hints: conversationHints(),
+            onInterrupt: { Task { await assistant.stop() } }
+        ) { question, pushDelta in
             guard owner == assistant.historyOwner, selection == assistant.selected, text.isEmpty else {
                 throw VoiceFailure.changed
             }
             let prompt = question + scope
             let previous = assistant.messages.last(where: { $0.role == "user" })?.id
-            guard await assistant.send(prompt) else { throw VoiceFailure.answer }
+            guard await assistant.send(prompt, spoken: true) else { throw VoiceFailure.answer }
             try Task.checkCancellation()
+            var sentPlainCount = 0
+            let streamObserver = AssistantStreamingState.shared.$text
+                .receive(on: DispatchQueue.main)
+                .sink { markdown in
+                    guard !markdown.isEmpty else { return }
+                    let plain = SpokenFormatter.plainSpeech(fromMarkdown: markdown)
+                    guard let safeEnd = Self.stabilizedSentenceOffset(in: plain),
+                          safeEnd > sentPlainCount else { return }
+                    let startIndex = plain.index(plain.startIndex, offsetBy: sentPlainCount)
+                    let endIndex = plain.index(plain.startIndex, offsetBy: safeEnd)
+                    let delta = String(plain[startIndex..<endIndex])
+                    sentPlainCount = safeEnd
+                    pushDelta(delta)
+                }
+            defer { streamObserver.cancel() }
             for await busy in assistant.$busy.values {
                 try Task.checkCancellation()
                 guard owner == assistant.historyOwner, selection == assistant.selected, assistant.error == nil else {
@@ -896,10 +1025,35 @@ private struct SpokenAssistantInput: View {
                 }
                 if let card = response.card, response.text.isEmpty { return card.title }
                 guard !response.text.isEmpty else { throw VoiceFailure.answer }
-                return (try? AttributedString(markdown: response.text)).map { String($0.characters) } ?? response.text
+                let finalPlain = SpokenFormatter.plainSpeech(fromMarkdown: response.text)
+                if sentPlainCount < finalPlain.count {
+                    let startIndex = finalPlain.index(finalPlain.startIndex, offsetBy: sentPlainCount)
+                    return String(finalPlain[startIndex...])
+                }
+                return nil
             }
             throw CancellationError()
         }
+    }
+
+    private static func stabilizedSentenceOffset(in plain: String) -> Int? {
+        guard plain.count >= 24 else { return nil }
+        var lastBoundary: Int?
+        var index = plain.startIndex
+        var count = 0
+        while index < plain.endIndex {
+            let ch = plain[index]
+            let next = plain.index(after: index)
+            count += 1
+            if (ch == "." || ch == "!" || ch == "?"),
+               next < plain.endIndex,
+               plain[next].isWhitespace,
+               count >= 24 {
+                lastBoundary = count + 1
+            }
+            index = next
+        }
+        return lastBoundary
     }
 }
 #endif

@@ -78,8 +78,11 @@ struct BananaApp: App {
         #endif
         #if os(iOS)
         KeyboardDictation.shared.observe()
+        UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
+            .apportionsSegmentWidthsByContent = true
+        #endif
         VoiceSession.prepareAudio = {
-            #if BANANA_MODULE_NOTES
+            #if os(iOS) && BANANA_MODULE_NOTES
             guard !VoiceNoteStore.shared.isRecording else { throw VoiceFailure.busy }
             #endif
             #if BANANA_MODULE_PODCASTS
@@ -87,9 +90,6 @@ struct BananaApp: App {
             if player.isPlaying { player.setPlaying(false, reason: "dictation") }
             #endif
         }
-        UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
-            .apportionsSegmentWidthsByContent = true
-        #endif
         #if os(macOS) && !PI_DEVELOPMENT
         let macDefaultsMigrationKey = "didMigrateMacBundleDefaults"
         if !UserDefaults.standard.bool(forKey: macDefaultsMigrationKey),
@@ -234,6 +234,10 @@ struct BananaApp: App {
             DispatchQueue.main.async {
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
+                SystemDictationController.shared.startIfEnabled()
+                #if BANANA_MODULE_NOTES
+                MacMeetingMonitor.shared.start(smart: SmartScheduleStore.shared)
+                #endif
             }
         }
         #endif

@@ -125,14 +125,7 @@ enum Diarization {
     }
 
     static func label(_ words: [TranscriptWord], with turns: [SpeakerTurn]) -> [TranscriptWord] {
-        guard !turns.isEmpty else { return words }
-        let sorted = turns.sorted { $0.start < $1.start }
-        return words.map { word in
-            let mid = (word.start + word.end) / 2
-            var w = word
-            w.speaker = sorted.first(where: { mid >= $0.start && mid <= $0.end })?.speaker
-            return w
-        }
+        SpeakerAttribution.labelWordsByOverlap(words, with: turns)
     }
 }
 #endif

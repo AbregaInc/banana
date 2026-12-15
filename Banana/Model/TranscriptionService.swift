@@ -118,12 +118,14 @@ enum TranscriptionService {
     }
 
     static func transcribeParakeet(
-        fileURL: URL, stage: (@Sendable (Stage) -> Void)? = nil
+        fileURL: URL,
+        vocabularyTerms: [String] = [],
+        stage: (@Sendable (Stage) -> Void)? = nil
     ) async throws -> [TranscriptWord] {
         #if canImport(FluidAudio)
         stage?(.installingModel)
         let words = try await ParakeetTranscriber.slot.perform {
-            try await ParakeetTranscriber.shared.transcribe(fileURL) { progress in
+            try await ParakeetTranscriber.shared.transcribe(fileURL, vocabularyTerms: vocabularyTerms) { progress in
                 stage?(.transcribing(progress))
             }
         }
@@ -169,6 +171,7 @@ enum TranscriptionService {
     static func transcribeSegment(fileURL: URL, startSeconds: Double, seconds: Double,
                                   priority: TaskPriority? = .userInitiated,
                                   retention: SpeechAnalyzer.Options.ModelRetention = .processLifetime,
+                                  contextualStrings: [String] = [],
                                   stage: (@Sendable (Stage) -> Void)? = nil,
                                   checkpoint: (@Sendable ([TranscriptWord]) -> Void)? = nil) async throws -> [TranscriptWord] {
         let tmp = FileManager.default.temporaryDirectory
@@ -183,6 +186,7 @@ enum TranscriptionService {
             }
         }
         let words = try await transcribeOnDevice(fileURL: tmp, priority: priority, retention: retention,
+                                                 contextualStrings: contextualStrings,
                                                  stage: stage) { partial in
             checkpoint?(rebase(partial))
         }
@@ -193,6 +197,7 @@ enum TranscriptionService {
     static func transcribeOnDevice(fileURL: URL,
                                    priority: TaskPriority? = .userInitiated,
                                    retention: SpeechAnalyzer.Options.ModelRetention = .processLifetime,
+                                   contextualStrings: [String] = [],
                                    stage: (@Sendable (Stage) -> Void)? = nil,
                                    checkpoint: (@Sendable ([TranscriptWord]) -> Void)? = nil) async throws -> [TranscriptWord] {
         let audioFile = try AVAudioFile(forReading: fileURL)
@@ -217,6 +222,11 @@ enum TranscriptionService {
             .init(priority: $0, modelRetention: retention)
         }
         let analyzer = SpeechAnalyzer(modules: [transcriber], options: options)
+        if !contextualStrings.isEmpty {
+            let context = AnalysisContext()
+            context.contextualStrings[.general] = Array(contextualStrings.prefix(90))
+            try? await analyzer.setContext(context)
+        }
         let started = Date()
         stage?(.transcribing(0))
 
@@ -287,10 +297,16 @@ private actor ParakeetTranscriber {
     private var manager: AsrManager?
 
     func transcribe(
-        _ fileURL: URL, progress: @escaping @Sendable (Double) -> Void
+        _ fileURL: URL,
+        vocabularyTerms: [String] = [],
+        progress: @escaping @Sendable (Double) -> Void
     ) async throws -> [TranscriptWord] {
         try Task.checkCancellation()
         let manager = try await loadedManager()
+        try Task.checkCancellation()
+        if !vocabularyTerms.isEmpty {
+            _ = await ParakeetVocabularyBooster.shared.ensureAvailable()
+        }
         try Task.checkCancellation()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         progress(0)
@@ -305,7 +321,20 @@ private actor ParakeetTranscriber {
         defer { progressTask.cancel() }
         let result = try await manager.transcribe(fileURL, decoderState: &state)
         try Task.checkCancellation()
-        let timings = buildWordTimings(from: result.tokenTimings ?? [])
+        var timings = buildWordTimings(from: result.tokenTimings ?? [])
+        if !vocabularyTerms.isEmpty,
+           !timings.isEmpty,
+           let tokenTimings = result.tokenTimings,
+           let rescored = await ParakeetVocabularyBooster.shared.rescore(
+               transcript: result.text,
+               tokenTimings: tokenTimings,
+               fileURL: fileURL,
+               terms: vocabularyTerms,
+               mode: .meeting
+           ),
+           rescored.wasModified {
+            timings = ParakeetVocabularyBooster.applyReplacements(rescored.replacements, to: timings)
+        }
         if !timings.isEmpty {
             return timings.map {
                 TranscriptWord(text: $0.word, start: $0.startTime, end: $0.endTime, speaker: nil)

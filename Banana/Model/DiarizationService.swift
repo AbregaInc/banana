@@ -1,4 +1,4 @@
-#if BANANA_MODULE_PODCASTS
+#if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
 import Foundation
 #if canImport(FluidAudio)
 import FluidAudio

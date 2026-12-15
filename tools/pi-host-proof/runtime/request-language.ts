@@ -51,7 +51,7 @@ export function namedCalendarLookup(value: string): string | null {
 
 export function referencesMailbox(value: string): boolean {
   const words = hideQuotedData(value);
-  return /\b(?:inbox|outbox|spam folder|email thread|unread messages|sent (?:mail|emails?|messages?)|(?:email|mail|gmail|my) drafts?|starred (?:mail|emails?|messages?|threads?)|important (?:mail|emails?|messages?|threads?)|(?:email|mail) attachments?|my (?:gmail|mail|emails|messages)|(?:in|from|to|read|open|find|forward|archive|delete|search) (?:the |an? |my |this |your |each |most recent )?(?:email|mailbox|mail thread)\b)/i.test(
+  return /\b(?:inbox|outbox|spam folder|email thread|unread messages|sent (?:mail|emails?|messages?)|(?:email|mail|gmail|my) drafts?|starred (?:mail|emails?|messages?|threads?)|important (?:mail|emails?|messages?|threads?)|(?:email|mail) attachments?|my (?:gmail|mail|emails|messages)|(?:in|from|read|open|find|forward|archive|delete|search) (?:the |an? |my |this |your |each |most recent )?(?:email|mailbox|mail thread)\b|to (?:the|an?|my|this|your|each|most recent) (?:email|mailbox|mail thread)\b)/i.test(
     words,
   );
 }

@@ -1,0 +1,1282 @@
+{
+  "persona": "Noor Haddad <noor@plan.example>",
+  "vocab_sizes": [
+    25,
+    100,
+    250
+  ],
+  "targets": [
+    {
+      "term": "Noor Haddad",
+      "category": "person"
+    },
+    {
+      "term": "Tarek Mansour",
+      "category": "person"
+    },
+    {
+      "term": "Keiko Takahashi",
+      "category": "person"
+    },
+    {
+      "term": "Soren Lindqvist",
+      "category": "person"
+    },
+    {
+      "term": "Priya Nair",
+      "category": "person"
+    },
+    {
+      "term": "VeloxGrid",
+      "category": "organization"
+    },
+    {
+      "term": "HeliosBio",
+      "category": "organization"
+    },
+    {
+      "term": "KestrelDB",
+      "category": "organization"
+    },
+    {
+      "term": "TrellisPay",
+      "category": "organization"
+    },
+    {
+      "term": "OKR",
+      "category": "acronym"
+    },
+    {
+      "term": "EBITDA",
+      "category": "acronym"
+    },
+    {
+      "term": "SOC2",
+      "category": "acronym"
+    },
+    {
+      "term": "GRDB",
+      "category": "acronym"
+    },
+    {
+      "term": "KPI",
+      "category": "acronym"
+    },
+    {
+      "term": "CoreML",
+      "category": "technical"
+    },
+    {
+      "term": "FluidAudio",
+      "category": "technical"
+    },
+    {
+      "term": "SwiftUI",
+      "category": "technical"
+    },
+    {
+      "term": "Parakeet",
+      "category": "technical"
+    },
+    {
+      "term": "diarizer",
+      "category": "domainWord"
+    },
+    {
+      "term": "rescoring",
+      "category": "domainWord"
+    },
+    {
+      "term": "runbook",
+      "category": "domainWord"
+    },
+    {
+      "term": "Project Solstice",
+      "category": "phrase"
+    },
+    {
+      "term": "Project Horizon",
+      "category": "phrase"
+    },
+    {
+      "term": "Board Packet",
+      "category": "phrase"
+    },
+    {
+      "term": "Quarterly Sync",
+      "category": "phrase"
+    }
+  ],
+  "distractors": [
+    {
+      "term": "Mateo Alvarez",
+      "category": "person"
+    },
+    {
+      "term": "Mateo Vance",
+      "category": "person"
+    },
+    {
+      "term": "Amara Patel",
+      "category": "person"
+    },
+    {
+      "term": "Amara Farouk",
+      "category": "person"
+    },
+    {
+      "term": "Henrik Holm",
+      "category": "person"
+    },
+    {
+      "term": "Henrik Alvarez",
+      "category": "person"
+    },
+    {
+      "term": "Yuki Richter",
+      "category": "person"
+    },
+    {
+      "term": "Yuki Patel",
+      "category": "person"
+    },
+    {
+      "term": "Farah Sato",
+      "category": "person"
+    },
+    {
+      "term": "Farah Holm",
+      "category": "person"
+    },
+    {
+      "term": "Lukas Subramanian",
+      "category": "person"
+    },
+    {
+      "term": "Lukas Richter",
+      "category": "person"
+    },
+    {
+      "term": "Nadia Mercer",
+      "category": "person"
+    },
+    {
+      "term": "Nadia Sato",
+      "category": "person"
+    },
+    {
+      "term": "Darius Laurent",
+      "category": "person"
+    },
+    {
+      "term": "Darius Subramanian",
+      "category": "person"
+    },
+    {
+      "term": "Hana Kowalski",
+      "category": "person"
+    },
+    {
+      "term": "Hana Mercer",
+      "category": "person"
+    },
+    {
+      "term": "Oskar Kulkarni",
+      "category": "person"
+    },
+    {
+      "term": "Oskar Laurent",
+      "category": "person"
+    },
+    {
+      "term": "Meera Malik",
+      "category": "person"
+    },
+    {
+      "term": "Meera Kowalski",
+      "category": "person"
+    },
+    {
+      "term": "Caleb Lindholm",
+      "category": "person"
+    },
+    {
+      "term": "Caleb Kulkarni",
+      "category": "person"
+    },
+    {
+      "term": "Ines Bergstrom",
+      "category": "person"
+    },
+    {
+      "term": "Ines Malik",
+      "category": "person"
+    },
+    {
+      "term": "Rohan Qureshi",
+      "category": "person"
+    },
+    {
+      "term": "Rohan Lindholm",
+      "category": "person"
+    },
+    {
+      "term": "Astrid Mensah",
+      "category": "person"
+    },
+    {
+      "term": "Astrid Bergstrom",
+      "category": "person"
+    },
+    {
+      "term": "Kenji Bauer",
+      "category": "person"
+    },
+    {
+      "term": "Kenji Qureshi",
+      "category": "person"
+    },
+    {
+      "term": "Samira Moreau",
+      "category": "person"
+    },
+    {
+      "term": "Samira Mensah",
+      "category": "person"
+    },
+    {
+      "term": "Gideon Petrov",
+      "category": "person"
+    },
+    {
+      "term": "Gideon Bauer",
+      "category": "person"
+    },
+    {
+      "term": "Leila Okafor",
+      "category": "person"
+    },
+    {
+      "term": "Leila Moreau",
+      "category": "person"
+    },
+    {
+      "term": "Jonas Kwon",
+      "category": "person"
+    },
+    {
+      "term": "Jonas Petrov",
+      "category": "person"
+    },
+    {
+      "term": "Zara Watanabe",
+      "category": "person"
+    },
+    {
+      "term": "Zara Okafor",
+      "category": "person"
+    },
+    {
+      "term": "Tobias Novak",
+      "category": "person"
+    },
+    {
+      "term": "Tobias Kwon",
+      "category": "person"
+    },
+    {
+      "term": "Nadia Darwish",
+      "category": "person"
+    },
+    {
+      "term": "Nadia Watanabe",
+      "category": "person"
+    },
+    {
+      "term": "Kofi Vance",
+      "category": "person"
+    },
+    {
+      "term": "Kofi Novak",
+      "category": "person"
+    },
+    {
+      "term": "Claire Farouk",
+      "category": "person"
+    },
+    {
+      "term": "Claire Darwish",
+      "category": "person"
+    },
+    {
+      "term": "AmberLeaf",
+      "category": "organization"
+    },
+    {
+      "term": "BorealCompute",
+      "category": "organization"
+    },
+    {
+      "term": "CinderCloud",
+      "category": "organization"
+    },
+    {
+      "term": "DeltaForge",
+      "category": "organization"
+    },
+    {
+      "term": "EmberStack",
+      "category": "organization"
+    },
+    {
+      "term": "FjordData",
+      "category": "organization"
+    },
+    {
+      "term": "GraniteAI",
+      "category": "organization"
+    },
+    {
+      "term": "HarborMesh",
+      "category": "organization"
+    },
+    {
+      "term": "IndigoVault",
+      "category": "organization"
+    },
+    {
+      "term": "JuniperSec",
+      "category": "organization"
+    },
+    {
+      "term": "CobaltSys",
+      "category": "organization"
+    },
+    {
+      "term": "LumenGraph",
+      "category": "organization"
+    },
+    {
+      "term": "MonarchOps",
+      "category": "organization"
+    },
+    {
+      "term": "NexusRail",
+      "category": "organization"
+    },
+    {
+      "term": "OnyxScale",
+      "category": "organization"
+    },
+    {
+      "term": "PebbleNet",
+      "category": "organization"
+    },
+    {
+      "term": "QuartzFlow",
+      "category": "organization"
+    },
+    {
+      "term": "RidgeLineBio",
+      "category": "organization"
+    },
+    {
+      "term": "SaffronHealth",
+      "category": "organization"
+    },
+    {
+      "term": "TalonMetrics",
+      "category": "organization"
+    },
+    {
+      "term": "UmberLogic",
+      "category": "organization"
+    },
+    {
+      "term": "VerveLabs",
+      "category": "organization"
+    },
+    {
+      "term": "WrenRobotics",
+      "category": "organization"
+    },
+    {
+      "term": "XenonStorage",
+      "category": "organization"
+    },
+    {
+      "term": "YarrowQuant",
+      "category": "organization"
+    },
+    {
+      "term": "ZephyrTelemetry",
+      "category": "organization"
+    },
+    {
+      "term": "AlderPulse",
+      "category": "organization"
+    },
+    {
+      "term": "BirchVector",
+      "category": "organization"
+    },
+    {
+      "term": "CedarSignal",
+      "category": "organization"
+    },
+    {
+      "term": "DuneLedger",
+      "category": "organization"
+    },
+    {
+      "term": "ElmCore",
+      "category": "organization"
+    },
+    {
+      "term": "FernCompute",
+      "category": "organization"
+    },
+    {
+      "term": "GaleStream",
+      "category": "organization"
+    },
+    {
+      "term": "HazelFabric",
+      "category": "organization"
+    },
+    {
+      "term": "IrisLedger",
+      "category": "organization"
+    },
+    {
+      "term": "KiloWorks",
+      "category": "organization"
+    },
+    {
+      "term": "LarchCloud",
+      "category": "organization"
+    },
+    {
+      "term": "MapleRelay",
+      "category": "organization"
+    },
+    {
+      "term": "HIPAA",
+      "category": "acronym"
+    },
+    {
+      "term": "GDPR",
+      "category": "acronym"
+    },
+    {
+      "term": "OLAP",
+      "category": "acronym"
+    },
+    {
+      "term": "OLTP",
+      "category": "acronym"
+    },
+    {
+      "term": "GRPC",
+      "category": "acronym"
+    },
+    {
+      "term": "SIMD",
+      "category": "acronym"
+    },
+    {
+      "term": "NVME",
+      "category": "acronym"
+    },
+    {
+      "term": "SAML",
+      "category": "acronym"
+    },
+    {
+      "term": "OIDC",
+      "category": "acronym"
+    },
+    {
+      "term": "RBAC",
+      "category": "acronym"
+    },
+    {
+      "term": "MTLS",
+      "category": "acronym"
+    },
+    {
+      "term": "JWKS",
+      "category": "acronym"
+    },
+    {
+      "term": "BSON",
+      "category": "acronym"
+    },
+    {
+      "term": "CBOR",
+      "category": "acronym"
+    },
+    {
+      "term": "YAML",
+      "category": "acronym"
+    },
+    {
+      "term": "TOML",
+      "category": "acronym"
+    },
+    {
+      "term": "HNSW",
+      "category": "acronym"
+    },
+    {
+      "term": "IVF",
+      "category": "acronym"
+    },
+    {
+      "term": "BM25",
+      "category": "acronym"
+    },
+    {
+      "term": "TFIDF",
+      "category": "acronym"
+    },
+    {
+      "term": "ROUGE",
+      "category": "acronym"
+    },
+    {
+      "term": "BLEU",
+      "category": "acronym"
+    },
+    {
+      "term": "WER",
+      "category": "acronym"
+    },
+    {
+      "term": "CER",
+      "category": "acronym"
+    },
+    {
+      "term": "RTF",
+      "category": "acronym"
+    },
+    {
+      "term": "TTFT",
+      "category": "acronym"
+    },
+    {
+      "term": "KV",
+      "category": "acronym"
+    },
+    {
+      "term": "GGUF",
+      "category": "acronym"
+    },
+    {
+      "term": "MLX",
+      "category": "acronym"
+    },
+    {
+      "term": "ANE",
+      "category": "acronym"
+    },
+    {
+      "term": "FP16",
+      "category": "acronym"
+    },
+    {
+      "term": "INT8",
+      "category": "acronym"
+    },
+    {
+      "term": "BF16",
+      "category": "acronym"
+    },
+    {
+      "term": "QAT",
+      "category": "acronym"
+    },
+    {
+      "term": "QLORA",
+      "category": "acronym"
+    },
+    {
+      "term": "DPO",
+      "category": "acronym"
+    },
+    {
+      "term": "RLHF",
+      "category": "acronym"
+    },
+    {
+      "term": "CAGR",
+      "category": "acronym"
+    },
+    {
+      "term": "NRR",
+      "category": "acronym"
+    },
+    {
+      "term": "CAC",
+      "category": "acronym"
+    },
+    {
+      "term": "MetalFX",
+      "category": "technical"
+    },
+    {
+      "term": "AppKit",
+      "category": "technical"
+    },
+    {
+      "term": "WebKit",
+      "category": "technical"
+    },
+    {
+      "term": "CoreData",
+      "category": "technical"
+    },
+    {
+      "term": "AVFoundation",
+      "category": "technical"
+    },
+    {
+      "term": "XCTest",
+      "category": "technical"
+    },
+    {
+      "term": "SwiftPM",
+      "category": "technical"
+    },
+    {
+      "term": "MachO",
+      "category": "technical"
+    },
+    {
+      "term": "Instruments",
+      "category": "technical"
+    },
+    {
+      "term": "TestFlight",
+      "category": "technical"
+    },
+    {
+      "term": "XcodeGen",
+      "category": "technical"
+    },
+    {
+      "term": "Tantivy",
+      "category": "technical"
+    },
+    {
+      "term": "DuckDB",
+      "category": "technical"
+    },
+    {
+      "term": "SQLite3",
+      "category": "technical"
+    },
+    {
+      "term": "ClickHouse",
+      "category": "technical"
+    },
+    {
+      "term": "ArrowFlight",
+      "category": "technical"
+    },
+    {
+      "term": "ProtoBuf",
+      "category": "technical"
+    },
+    {
+      "term": "FlatBuffers",
+      "category": "technical"
+    },
+    {
+      "term": "Zstandard",
+      "category": "technical"
+    },
+    {
+      "term": "SentencePiece",
+      "category": "technical"
+    },
+    {
+      "term": "TikToken",
+      "category": "technical"
+    },
+    {
+      "term": "WhisperKit",
+      "category": "technical"
+    },
+    {
+      "term": "LlamaCpp",
+      "category": "technical"
+    },
+    {
+      "term": "CoreGraphics",
+      "category": "technical"
+    },
+    {
+      "term": "CoreAudio",
+      "category": "technical"
+    },
+    {
+      "term": "NetworkExtension",
+      "category": "technical"
+    },
+    {
+      "term": "CloudKit",
+      "category": "technical"
+    },
+    {
+      "term": "MetricKit",
+      "category": "technical"
+    },
+    {
+      "term": "Signpost",
+      "category": "technical"
+    },
+    {
+      "term": "Combine",
+      "category": "technical"
+    },
+    {
+      "term": "SwiftData",
+      "category": "technical"
+    },
+    {
+      "term": "RealityKit",
+      "category": "technical"
+    },
+    {
+      "term": "VisionKit",
+      "category": "technical"
+    },
+    {
+      "term": "NaturalLanguage",
+      "category": "technical"
+    },
+    {
+      "term": "Accelerate",
+      "category": "technical"
+    },
+    {
+      "term": "vDSP",
+      "category": "technical"
+    },
+    {
+      "term": "BNNS",
+      "category": "technical"
+    },
+    {
+      "term": "MPSGraph",
+      "category": "technical"
+    },
+    {
+      "term": "MLCompute",
+      "category": "technical"
+    },
+    {
+      "term": "quantization",
+      "category": "domainWord"
+    },
+    {
+      "term": "diarization",
+      "category": "domainWord"
+    },
+    {
+      "term": "endpointing",
+      "category": "domainWord"
+    },
+    {
+      "term": "tokenization",
+      "category": "domainWord"
+    },
+    {
+      "term": "Compaction",
+      "category": "domainWord"
+    },
+    {
+      "term": "checkpointing",
+      "category": "domainWord"
+    },
+    {
+      "term": "backpressure",
+      "category": "domainWord"
+    },
+    {
+      "term": "idempotency",
+      "category": "domainWord"
+    },
+    {
+      "term": "deduplication",
+      "category": "domainWord"
+    },
+    {
+      "term": "federation",
+      "category": "domainWord"
+    },
+    {
+      "term": "observability",
+      "category": "domainWord"
+    },
+    {
+      "term": "vectorization",
+      "category": "domainWord"
+    },
+    {
+      "term": "memtable",
+      "category": "domainWord"
+    },
+    {
+      "term": "tombstone",
+      "category": "domainWord"
+    },
+    {
+      "term": "writeahead",
+      "category": "domainWord"
+    },
+    {
+      "term": "snapshotting",
+      "category": "domainWord"
+    },
+    {
+      "term": "preflight",
+      "category": "domainWord"
+    },
+    {
+      "term": "regression",
+      "category": "domainWord"
+    },
+    {
+      "term": "benchmarking",
+      "category": "domainWord"
+    },
+    {
+      "term": "telemetry",
+      "category": "domainWord"
+    },
+    {
+      "term": "transcoding",
+      "category": "domainWord"
+    },
+    {
+      "term": "resampling",
+      "category": "domainWord"
+    },
+    {
+      "term": "spectogram",
+      "category": "domainWord"
+    },
+    {
+      "term": "beamsearch",
+      "category": "domainWord"
+    },
+    {
+      "term": "phonetics",
+      "category": "domainWord"
+    },
+    {
+      "term": "lexicon",
+      "category": "domainWord"
+    },
+    {
+      "term": "vocabulary",
+      "category": "domainWord"
+    },
+    {
+      "term": "punctuation",
+      "category": "domainWord"
+    },
+    {
+      "term": "attribution",
+      "category": "domainWord"
+    },
+    {
+      "term": "transcript",
+      "category": "domainWord"
+    },
+    {
+      "term": "utterance",
+      "category": "domainWord"
+    },
+    {
+      "term": "embeddings",
+      "category": "domainWord"
+    },
+    {
+      "term": "shardmap",
+      "category": "domainWord"
+    },
+    {
+      "term": "failover",
+      "category": "domainWord"
+    },
+    {
+      "term": "throttling",
+      "category": "domainWord"
+    },
+    {
+      "term": "debounce",
+      "category": "domainWord"
+    },
+    {
+      "term": "coalescing",
+      "category": "domainWord"
+    },
+    {
+      "term": "hysteresis",
+      "category": "domainWord"
+    },
+    {
+      "term": "normalizer",
+      "category": "domainWord"
+    },
+    {
+      "term": "sanitizer",
+      "category": "domainWord"
+    },
+    {
+      "term": "Granite Roadmap",
+      "category": "phrase"
+    },
+    {
+      "term": "Cobalt Audit",
+      "category": "phrase"
+    },
+    {
+      "term": "Beacon Sprint",
+      "category": "phrase"
+    },
+    {
+      "term": "Summit Brief",
+      "category": "phrase"
+    },
+    {
+      "term": "Atlas Migration",
+      "category": "phrase"
+    },
+    {
+      "term": "Cascade Rollout",
+      "category": "phrase"
+    },
+    {
+      "term": "Pinnacle Review",
+      "category": "phrase"
+    },
+    {
+      "term": "Beacon Ledger",
+      "category": "phrase"
+    },
+    {
+      "term": "Veridian Launch",
+      "category": "phrase"
+    },
+    {
+      "term": "Keystone Spec",
+      "category": "phrase"
+    },
+    {
+      "term": "Vertex Pipeline",
+      "category": "phrase"
+    },
+    {
+      "term": "Beacon Plan",
+      "category": "phrase"
+    },
+    {
+      "term": "Signal Digest",
+      "category": "phrase"
+    },
+    {
+      "term": "Delta Briefing",
+      "category": "phrase"
+    },
+    {
+      "term": "Ember Postmortem",
+      "category": "phrase"
+    },
+    {
+      "term": "Fjord Architecture",
+      "category": "phrase"
+    },
+    {
+      "term": "Lattice Triage",
+      "category": "phrase"
+    },
+    {
+      "term": "Timber Retro",
+      "category": "phrase"
+    },
+    {
+      "term": "Zephyr Rollback",
+      "category": "phrase"
+    },
+    {
+      "term": "Orbit Planning",
+      "category": "phrase"
+    },
+    {
+      "term": "Vector Cadence",
+      "category": "phrase"
+    },
+    {
+      "term": "Quartz Budget",
+      "category": "phrase"
+    },
+    {
+      "term": "Ridge Forecast",
+      "category": "phrase"
+    },
+    {
+      "term": "Cedar Ops",
+      "category": "phrase"
+    },
+    {
+      "term": "Marble Scorecard",
+      "category": "phrase"
+    },
+    {
+      "term": "Falcon Readiness",
+      "category": "phrase"
+    },
+    {
+      "term": "Glacier Cutover",
+      "category": "phrase"
+    }
+  ],
+  "utterances": [
+    {
+      "id": "pos-meet-01",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Noor Haddad and Tarek Mansour reviewed the VeloxGrid EBITDA targets and third quarter OKR numbers before the Board Packet went out.",
+      "expected_terms": [
+        "Noor Haddad",
+        "Tarek Mansour",
+        "VeloxGrid",
+        "EBITDA",
+        "OKR",
+        "Board Packet"
+      ]
+    },
+    {
+      "id": "pos-meet-02",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Keiko Takahashi confirmed that HeliosBio passed SOC2 compliance audits during yesterday's Quarterly Sync.",
+      "expected_terms": [
+        "Keiko Takahashi",
+        "HeliosBio",
+        "SOC2",
+        "Quarterly Sync"
+      ]
+    },
+    {
+      "id": "pos-meet-03",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Soren Lindqvist benchmarked KestrelDB queries alongside GRDB indexes for Project Solstice.",
+      "expected_terms": [
+        "Soren Lindqvist",
+        "KestrelDB",
+        "GRDB",
+        "Project Solstice"
+      ]
+    },
+    {
+      "id": "pos-meet-04",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Priya Nair asked if TrellisPay latency dropped after our CoreML and FluidAudio diarizer upgrade.",
+      "expected_terms": [
+        "Priya Nair",
+        "TrellisPay",
+        "CoreML",
+        "FluidAudio",
+        "diarizer"
+      ]
+    },
+    {
+      "id": "pos-meet-05",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Please measure Parakeet rescoring accuracy against Project Horizon milestones and update the deployment runbook.",
+      "expected_terms": [
+        "Parakeet",
+        "rescoring",
+        "Project Horizon",
+        "runbook"
+      ]
+    },
+    {
+      "id": "pos-meet-06",
+      "kind": "meeting",
+      "positive": true,
+      "text": "Noor Haddad asked Soren Lindqvist why SwiftUI frame pacing stalled while updating KPI dashboards.",
+      "expected_terms": [
+        "Noor Haddad",
+        "Soren Lindqvist",
+        "SwiftUI",
+        "KPI"
+      ]
+    },
+    {
+      "id": "pos-dict-01",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Ask Tarek Mansour to send the VeloxGrid Board Packet before tomorrow morning.",
+      "expected_terms": [
+        "Tarek Mansour",
+        "VeloxGrid",
+        "Board Packet"
+      ]
+    },
+    {
+      "id": "pos-dict-02",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Tell Keiko Takahashi our CoreML FluidAudio diarizer tests on Parakeet passed cleanly.",
+      "expected_terms": [
+        "Keiko Takahashi",
+        "CoreML",
+        "FluidAudio",
+        "diarizer",
+        "Parakeet"
+      ]
+    },
+    {
+      "id": "pos-dict-03",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Remind Priya Nair about the HeliosBio SOC2 checklist and TrellisPay EBITDA summary.",
+      "expected_terms": [
+        "Priya Nair",
+        "HeliosBio",
+        "SOC2",
+        "TrellisPay",
+        "EBITDA"
+      ]
+    },
+    {
+      "id": "pos-dict-04",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Schedule a Quarterly Sync with Noor Haddad on Project Solstice and KestrelDB sharding.",
+      "expected_terms": [
+        "Quarterly Sync",
+        "Noor Haddad",
+        "Project Solstice",
+        "KestrelDB"
+      ]
+    },
+    {
+      "id": "pos-dict-05",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Open the GRDB runbook to check why KPI rescoring spiked on Project Horizon.",
+      "expected_terms": [
+        "GRDB",
+        "runbook",
+        "KPI",
+        "rescoring",
+        "Project Horizon"
+      ]
+    },
+    {
+      "id": "pos-dict-06",
+      "kind": "dictation",
+      "positive": true,
+      "text": "Add OKR tracking in SwiftUI before Soren Lindqvist reviews the release notes.",
+      "expected_terms": [
+        "OKR",
+        "SwiftUI",
+        "Soren Lindqvist"
+      ]
+    },
+    {
+      "id": "neg-meet-01",
+      "kind": "meeting",
+      "positive": false,
+      "text": "The winter solstice dinner stayed quiet, and nobody brought a pocket camera or extra paper.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-meet-02",
+      "kind": "meeting",
+      "positive": false,
+      "text": "Please pair a kit of clean brushes before checking whether the harbor gate is locked.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-meet-03",
+      "kind": "meeting",
+      "positive": false,
+      "text": "Check our mail index or run a quick table scan in east region before five.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-meet-04",
+      "kind": "meeting",
+      "positive": false,
+      "text": "A soaring bird flew past the green hill so bio sensors kept tracking the northern wind.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-meet-05",
+      "kind": "meeting",
+      "positive": false,
+      "text": "Every board member carried a brown jacket on the horizontal path toward the station.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-meet-06",
+      "kind": "meeting",
+      "positive": false,
+      "text": "Ask her to stir the soup slow and steady while reading the quarterly catalog aloud.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-01",
+      "kind": "dictation",
+      "positive": false,
+      "text": "Meet nor had a quiet coffee near the park gate at noon.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-02",
+      "kind": "dictation",
+      "positive": false,
+      "text": "Can we go for an easy run by the brook before dinner tomorrow night?",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-03",
+      "kind": "dictation",
+      "positive": false,
+      "text": "Okay, are all the lights off at the front door in unit two?",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-04",
+      "kind": "dictation",
+      "positive": false,
+      "text": "They will pay for the swift wheel alignment and a fresh fluid check on Friday.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-05",
+      "kind": "dictation",
+      "positive": false,
+      "text": "Keep an eye on the bitter weather outside and bring a warm sweater just in case.",
+      "expected_terms": []
+    },
+    {
+      "id": "neg-dict-06",
+      "kind": "dictation",
+      "positive": false,
+      "text": "We need a better dairy recipe and more scoring practice before the Sunday game.",
+      "expected_terms": []
+    }
+  ]
+}

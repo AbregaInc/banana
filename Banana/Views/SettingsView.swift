@@ -608,9 +608,7 @@ struct SettingsView: View {
         case .permissions:
             AnyView(Group {
                 permissionsSection
-                #if os(iOS)
                 DictationSettings()
-                #endif
             })
         case .about:
             AnyView(Group {

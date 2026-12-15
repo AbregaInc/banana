@@ -226,7 +226,7 @@ final class AssistantStore: ObservableObject {
     #if os(iOS)
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     #endif
-    private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String }
+    private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String; var spoken: Bool? }
     @Published private(set) var historyOwner: String?
     private let historyFiles: AssistantHistoryFiles
     private var historyGeneration: UInt64 = 0
@@ -445,6 +445,11 @@ final class AssistantStore: ObservableObject {
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
                 return try await AssistantCapabilities.readPodcasts(args)
+            }
+            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               value["name"] as? String == "read_podcast_transcript" {
+                let args = value["arguments"] as? [String: Any] ?? [:]
+                return try await AssistantCapabilities.readPodcastTranscript(args)
             }
             #if BANANA_MODULE_FOOD
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
@@ -719,6 +724,7 @@ final class AssistantStore: ObservableObject {
                         #if !BANANA_PUBLIC
                         Task {
                             await AssistantCapabilities.refreshPersonalContextIfNeeded()
+                            await PersonalVocabularyRefresher.shared.refreshIfNeeded()
                         }
                         #endif
                     }
@@ -824,7 +830,7 @@ final class AssistantStore: ObservableObject {
         return try await host.request(operation, payload: json)
     }
 
-    func send(_ text: String) async -> Bool {
+    func send(_ text: String, spoken: Bool = false) async -> Bool {
         guard active, available, !sending, !busy, !changingConversation, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -841,7 +847,7 @@ final class AssistantStore: ObservableObject {
                 try await retryPendingInput()
                 return false
             }
-            let input = PendingInput(conversation: selected, text: trimmed, requestId: UUID().uuidString)
+            let input = PendingInput(conversation: selected, text: trimmed, requestId: UUID().uuidString, spoken: spoken ? true : nil)
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
             try await retryPendingInput()
             return historyGeneration == generation
@@ -859,7 +865,9 @@ final class AssistantStore: ObservableObject {
         let input = try JSONDecoder().decode(PendingInput.self, from: Data(contentsOf: url))
         _ = try await call("select", ["id": input.conversation])
         guard historyGeneration == generation else { throw CancellationError() }
-        _ = try await call("send", ["text": input.text, "requestId": input.requestId])
+        var sendPayload: [String: Any] = ["text": input.text, "requestId": input.requestId]
+        if input.spoken == true { sendPayload["spoken"] = true }
+        _ = try await call("send", sendPayload)
         guard historyGeneration == generation else { throw CancellationError() }
         try FileManager.default.removeItem(at: url)
     }

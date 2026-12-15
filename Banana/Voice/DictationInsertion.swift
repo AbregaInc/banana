@@ -32,27 +32,14 @@ struct DictationInsertion: Equatable {
 
     func apply(_ text: String, to input: UIView & UITextInput) throws {
         guard Self(input) == self, let range = Range(selected, in: original) else { throw VoiceFailure.changed }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { throw VoiceFailure.empty }
         let before = original[..<range.lowerBound].last
         let after = original[range.upperBound...].first
-        let prefix = Self.space(between: before, and: trimmed.first)
-        let suffix = Self.space(between: trimmed.last, and: after)
-        input.insertText(prefix + trimmed + suffix)
-    }
-
-    private static func space(between left: Character?, and right: Character?) -> String {
-        guard let left, let right, !left.isWhitespace, !right.isWhitespace,
-              !"([{«“‘/@".contains(left), !".,!?;:)]}»”’/".contains(right),
-              !left.isIdeographic, !right.isIdeographic else { return "" }
-        return " "
-    }
-}
-
-private extension Character {
-    var isIdeographic: Bool {
-        unicodeScalars.contains { $0.properties.isIdeographic || (0x3040...0x30FF).contains($0.value) ||
-            (0x3000...0x303F).contains($0.value) || (0xFF01...0xFF60).contains($0.value) }
+        guard let formatted = DictationBoundarySpacing.format(
+            insertion: text,
+            precedingCharacter: before,
+            followingCharacter: after
+        ) else { throw VoiceFailure.empty }
+        input.insertText(formatted)
     }
 }
 #endif

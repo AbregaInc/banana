@@ -1,5 +1,9 @@
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
+import UIKit
+#elseif os(macOS)
+import AppKit
+#endif
 
 struct VoiceControls: View {
     @ObservedObject var voice: VoiceSession
@@ -40,7 +44,18 @@ struct VoiceControls: View {
                 mic
             case .listening(let seconds):
                 Image(systemName: "waveform").foregroundStyle(.red).accessibilityHidden(true)
-                Text("Listening").accessibilityIdentifier("voice.listening")
+                if let warning = voice.healthWarning {
+                    Text(warning)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("voice.listening.warning")
+                } else if voice.partialTranscript.isEmpty {
+                    Text("Listening").accessibilityIdentifier("voice.listening")
+                } else {
+                    Text(voice.partialTranscript)
+                        .lineLimit(1)
+                        .truncationMode(.head)
+                        .accessibilityIdentifier("voice.listening")
+                }
                 Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
                     .monospacedDigit().foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -60,11 +75,21 @@ struct VoiceControls: View {
             case .denied:
                 Text("Microphone off")
                 Spacer(minLength: 0)
+                #if os(iOS)
                 Link("Settings", destination: URL(string: UIApplication.openSettingsURLString)!)
+                #else
+                Link("System Settings", destination: URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")!)
+                #endif
             case .failed(let reason):
                 Text(reason).font(.footnote).accessibilityIdentifier("voice.failure")
                 Spacer(minLength: 0)
-                Button(action: start) {
+                Button(action: {
+                    if voice.lastRecoveryID != nil {
+                        voice.retryLastFailure()
+                    } else {
+                        start()
+                    }
+                }) {
                     Text("Retry").frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
                 }
             }
@@ -108,45 +133,258 @@ struct VoiceControls: View {
 
 struct DictationSettings: View {
     @StateObject private var voice = VoiceSession()
+    @ObservedObject private var vocabulary = VoiceVocabulary.shared
+    @ObservedObject private var recovery = DictationRecoveryStore.shared
     @State private var status: DictationModel.Status?
     @State private var failure: String?
     @State private var confirming = false
+    @State private var newTerm = ""
+    @State private var newShortcutPhrase = ""
+    @State private var newShortcutExpansion = ""
+    @State private var newAliasObserved = ""
+    @State private var newAliasTarget = ""
+    #if os(macOS)
+    @ObservedObject private var systemDictation = SystemDictationController.shared
+    @AppStorage(MacAudioDeviceManager.preferredMicUIDKey) private var preferredMicUID = ""
+    @AppStorage(MacAudioDeviceManager.avoidBluetoothMicKey) private var avoidBluetoothMic = true
+    @AppStorage(SystemDictationController.duckAudioDefaultsKey) private var duckAudio = true
+    @AppStorage("meetingDetectionEnabled") private var meetingDetectionEnabled = true
+    @AppStorage("meetingSystemAudioEnabled") private var meetingSystemAudioEnabled = true
+    @State private var inputDevices: [AudioInputDeviceInfo] = []
+    #endif
 
     var body: some View {
-        Section("Offline dictation") {
-            if case .ready = status {
-                Button("Remove dictation model", role: .destructive) { confirming = true }
-                    .confirmationDialog("Remove offline dictation?", isPresented: $confirming) {
-                        Button("Remove", role: .destructive) {
-                            Task {
-                                do {
-                                    try await DictationModel.shared.remove()
-                                    await refresh()
-                                } catch { failure = error.localizedDescription }
+        Group {
+            Section("Offline dictation") {
+                if case .ready = status {
+                    Button("Remove dictation model", role: .destructive) { confirming = true }
+                        .confirmationDialog("Remove offline dictation?", isPresented: $confirming) {
+                            Button("Remove", role: .destructive) {
+                                Task {
+                                    do {
+                                        try await DictationModel.shared.remove()
+                                        await refresh()
+                                    } catch { failure = error.localizedDescription }
+                                }
+                            }
+                        }
+                        .disabled(VoiceSession.inUse)
+                } else if case .missing(let bytes) = status {
+                    if voice.phase == .idle {
+                        Button("Download · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
+                            voice.install(bytes: bytes)
+                        }
+                        .accessibilityIdentifier("voice.settings.download")
+                    } else {
+                        VoiceControls(voice: voice, start: { voice.install(bytes: bytes) })
+                    }
+                }
+                #if os(macOS)
+                if MacVoiceCapabilities.supportsSystemWideDictation {
+                    Toggle(
+                        "System-wide dictation",
+                        isOn: Binding(
+                            get: { systemDictation.isEnabled },
+                            set: { systemDictation.setEnabled($0) }
+                        )
+                    )
+                    if systemDictation.isEnabled {
+                        Picker(
+                            "Shortcut",
+                            selection: Binding(
+                                get: { systemDictation.shortcutPreset },
+                                set: { systemDictation.updateShortcutPreset($0) }
+                            )
+                        ) {
+                            ForEach(DictationShortcutPreset.allCases) { preset in
+                                Text(preset.title).tag(preset)
+                            }
+                        }
+                        if !systemDictation.accessibilityGranted {
+                            HStack {
+                                Text("Accessibility access")
+                                Spacer()
+                                Button("Open Settings") {
+                                    NSWorkspace.shared.open(SystemSettingsLink.accessibility.url)
+                                }
                             }
                         }
                     }
-                    .disabled(VoiceSession.inUse)
-            } else if case .missing(let bytes) = status {
-                if voice.phase == .idle {
-                    Button("Download · \(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))") {
-                        voice.install(bytes: bytes)
+                }
+                Picker("Microphone", selection: $preferredMicUID) {
+                    Text("System default").tag("")
+                    ForEach(inputDevices) { device in
+                        Text(device.name).tag(device.uid)
                     }
-                    .accessibilityIdentifier("voice.settings.download")
-                } else {
-                    VoiceControls(voice: voice, start: { voice.install(bytes: bytes) })
+                }
+                Toggle("Avoid Bluetooth headset mic", isOn: $avoidBluetoothMic)
+                Toggle("Mute audio while dictating", isOn: $duckAudio)
+                #if BANANA_MODULE_NOTES
+                Toggle("Detect meetings", isOn: $meetingDetectionEnabled)
+                Toggle("Capture meeting audio", isOn: $meetingSystemAudioEnabled)
+                #endif
+                #endif
+                if !recovery.failedDictations.isEmpty {
+                    DisclosureGroup("Recoverable dictations (\(recovery.failedDictations.count))") {
+                        ForEach(recovery.failedDictations) { item in
+                            HStack {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.startedAt.formatted(date: .abbreviated, time: .shortened))
+                                    Text("\(Int(item.durationSeconds.rounded()))s")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                Spacer()
+                                Button("Retry") {
+                                    retryRecovered(item.id)
+                                }
+                                .buttonStyle(.borderless)
+                                Button("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))", systemImage: "xmark.circle.fill") {
+                                    recovery.discard(item.id)
+                                }
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                    }
+                }
+                if let failure { Text(failure) }
+            }
+            .task { await refresh() }
+            .onChange(of: voice.phase) { _, phase in
+                if phase == .installed { Task { await refresh() } }
+            }
+            .onDisappear { voice.cancel() }
+
+            Section("Personal vocabulary") {
+                HStack {
+                    TextField("Name or term", text: $newTerm)
+                        .onSubmit(addTerm)
+                        .accessibilityIdentifier("voice.vocab.input")
+                    Button("Add", action: addTerm)
+                        .disabled(newTerm.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+                        .accessibilityIdentifier("voice.vocab.add")
+                }
+                ForEach(vocabulary.customTerms, id: \.self) { term in
+                    HStack {
+                        Text(term)
+                        Spacer()
+                        Button("Remove \(term)", systemImage: "minus.circle.fill") {
+                            vocabulary.removeTerm(term)
+                        }
+                        .labelStyle(.iconOnly)
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("voice.vocab.remove.\(term)")
+                    }
+                }
+                .onDelete { vocabulary.removeTerms(at: $0) }
+                if !vocabulary.visibleDerivedEntries.isEmpty {
+                    DisclosureGroup("Learned (\(vocabulary.visibleDerivedEntries.count))") {
+                        ForEach(Array(vocabulary.visibleDerivedEntries.prefix(40)), id: \.term) { entry in
+                            HStack {
+                                Text(entry.term)
+                                Spacer()
+                                Button("Remove \(entry.term)", systemImage: "minus.circle.fill") {
+                                    vocabulary.suppressDerivedTerm(entry.term)
+                                }
+                                .labelStyle(.iconOnly)
+                                .foregroundStyle(.secondary)
+                                .buttonStyle(.borderless)
+                                .accessibilityIdentifier("voice.vocab.suppress.\(entry.term)")
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("voice.vocab.learned")
+                }
+                DisclosureGroup("Shortcuts & aliases (\(vocabulary.shortcuts.count + vocabulary.aliases.count))") {
+                    HStack {
+                        TextField("Spoken phrase", text: $newShortcutPhrase)
+                        TextField("Expansion", text: $newShortcutExpansion)
+                            .onSubmit(addShortcut)
+                        Button("Add", action: addShortcut)
+                            .disabled(newShortcutPhrase.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || newShortcutExpansion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                    ForEach(vocabulary.shortcuts) { shortcut in
+                        HStack {
+                            Text("\(shortcut.phrase) \u{2192} \(shortcut.expansion)")
+                                .lineLimit(1)
+                            Spacer()
+                            Button("Remove \(shortcut.phrase)", systemImage: "minus.circle.fill") {
+                                vocabulary.removeShortcut(shortcut.phrase)
+                            }
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(.borderless)
+                        }
+                    }
+                    HStack {
+                        TextField("Heard as", text: $newAliasObserved)
+                        TextField("Replace with", text: $newAliasTarget)
+                            .onSubmit(addAlias)
+                        Button("Add", action: addAlias)
+                            .disabled(newAliasObserved.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 || newAliasTarget.trimmingCharacters(in: .whitespacesAndNewlines).count < 2)
+                    }
+                    ForEach(vocabulary.aliases) { alias in
+                        HStack {
+                            Text("\(alias.observed) \u{2192} \(alias.target)")
+                                .lineLimit(1)
+                            Spacer()
+                            Button("Remove \(alias.observed)", systemImage: "minus.circle.fill") {
+                                vocabulary.removeAlias(alias.observed)
+                            }
+                            .labelStyle(.iconOnly)
+                            .foregroundStyle(.secondary)
+                            .buttonStyle(.borderless)
+                        }
+                    }
                 }
             }
-            if let failure { Text(failure) }
         }
-        .task { await refresh() }
-        .onChange(of: voice.phase) { _, phase in
-            if phase == .installed { Task { await refresh() } }
+    }
+
+    private func addTerm() {
+        let trimmed = newTerm.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2 else { return }
+        vocabulary.addTerm(trimmed)
+        newTerm = ""
+    }
+
+    private func addShortcut() {
+        vocabulary.addShortcut(phrase: newShortcutPhrase, expansion: newShortcutExpansion)
+        newShortcutPhrase = ""
+        newShortcutExpansion = ""
+    }
+
+    private func addAlias() {
+        vocabulary.addAlias(observed: newAliasObserved, target: newAliasTarget)
+        newAliasObserved = ""
+        newAliasTarget = ""
+    }
+
+    private func retryRecovered(_ id: UUID) {
+        Task {
+            do {
+                let text = try await recovery.retry(id)
+                #if os(macOS)
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(text, forType: .string)
+                #else
+                UIPasteboard.general.string = text
+                #endif
+                ToastCenter.shared.notify("Copied recovered dictation")
+            } catch {
+                failure = error.localizedDescription
+            }
         }
-        .onDisappear { voice.cancel() }
     }
 
     private func refresh() async {
+        #if os(macOS)
+        inputDevices = MacAudioDeviceManager.inputDevices()
+        systemDictation.refreshAccessibilityStatus()
+        #endif
         do {
             status = try await DictationModel.shared.status()
             failure = nil
@@ -154,4 +392,3 @@ struct DictationSettings: View {
         } catch { failure = error.localizedDescription }
     }
 }
-#endif

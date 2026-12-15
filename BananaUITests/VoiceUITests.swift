@@ -94,7 +94,9 @@ final class VoiceUITests: XCTestCase {
         reopened.terminate()
         let conversation = launch(nil, audio: audio)
         tap("assistant.voice", in: conversation)
-        tap("Start", in: conversation)
+        if conversation.buttons["Start"].waitForExistence(timeout: 5) {
+            tap("Start", in: conversation)
+        }
         tap("voice.finish", in: conversation)
         XCTAssertTrue(conversation.staticTexts["assistant.message.user"].waitForExistence(timeout: 45))
         XCTAssertTrue(conversation.staticTexts["voice.speaking"].waitForExistence(timeout: 10), conversation.debugDescription)
@@ -113,7 +115,7 @@ final class VoiceUITests: XCTestCase {
         app.launch()
         let remove = app.buttons["Remove dictation model"].firstMatch
         XCTAssertTrue(remove.waitForExistence(timeout: 20), app.debugDescription)
-        if !remove.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
         capture(app, "Dictation settings")
         remove.tap()
         tap("Remove", in: app)
@@ -143,5 +145,98 @@ final class VoiceUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["voice.speaking"].waitForExistence(timeout: 5), app.debugDescription)
         tap("voice.cancel", in: app)
         XCTAssertTrue(app.buttons["assistant.voice"].waitForExistence(timeout: 5))
+    }
+
+    func testPersonalVocabularyAddAndRemoveInSettings() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--settings", "--settings-page", "permissions", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.withoutSpaceSync()
+        app.launch()
+
+        let field = app.textFields["voice.vocab.input"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 20), app.debugDescription)
+        for _ in 0..<4 where !field.isHittable { app.swipeUp() }
+        field.tap()
+        field.typeText("Noor Haddad")
+
+        let add = app.buttons["voice.vocab.add"].firstMatch
+        XCTAssertTrue(add.waitForExistence(timeout: 10), app.debugDescription)
+        if !add.isHittable, app.buttons["voice.dismiss"].exists {
+            app.buttons["voice.dismiss"].tap()
+        }
+        for _ in 0..<4 where !add.isHittable { app.swipeUp() }
+        tap("voice.vocab.add", in: app)
+        XCTAssertTrue(app.staticTexts["Noor Haddad"].waitForExistence(timeout: 5), app.debugDescription)
+        capture(app, "Personal vocabulary added")
+
+        let remove = app.buttons["voice.vocab.remove.Noor Haddad"].firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), app.debugDescription)
+        for _ in 0..<4 where !remove.isHittable { app.swipeUp() }
+        tap("voice.vocab.remove.Noor Haddad", in: app)
+        XCTAssertTrue(app.staticTexts["Noor Haddad"].waitForNonExistence(timeout: 5), app.debugDescription)
+    }
+
+    func testMultiTurnAudioQueueConversationAndInterrupt() throws {
+        guard let queue = ProcessInfo.processInfo.environment["BANANA_TEST_AUDIO_QUEUE"] else {
+            throw XCTSkip("Supply BANANA_TEST_AUDIO_QUEUE JSON array of base64 WAV clips")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = ["--assistant-test", "--assistant-reset", "--ui-preview", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.launchEnvironment["BANANA_TEST_AUDIO_QUEUE"] = queue
+        app.launch()
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        XCTAssertTrue(input.waitForExistence(timeout: 25), app.debugDescription)
+        input.tap()
+
+        tap("assistant.voice", in: app)
+        if app.buttons["Start"].waitForExistence(timeout: 5) {
+            tap("Start", in: app)
+        }
+        if app.buttons["voice.download"].waitForExistence(timeout: 5) {
+            tap("voice.download", in: app)
+            XCTAssertTrue(app.staticTexts["Ready offline"].waitForExistence(timeout: 240), app.debugDescription)
+            tap("assistant.voice", in: app)
+        }
+
+        tap("voice.finish", in: app)
+        XCTAssertTrue(app.staticTexts["voice.speaking"].waitForExistence(timeout: 45), app.debugDescription)
+        tap("voice.interrupt", in: app)
+        XCTAssertTrue(app.staticTexts["voice.listening"].waitForExistence(timeout: 10), app.debugDescription)
+
+        tap("voice.finish", in: app)
+        XCTAssertTrue(waitUntil(timeout: 45) { app.staticTexts.matching(identifier: "assistant.message.user").count == 2 }, app.debugDescription)
+        XCTAssertTrue(app.staticTexts["voice.speaking"].waitForExistence(timeout: 15), app.debugDescription)
+        capture(app, "Multi-turn audio queue")
+        tap("voice.cancel", in: app)
+        XCTAssertTrue(app.buttons["assistant.voice"].waitForExistence(timeout: 5))
+    }
+
+    func testMeetingNoteDetailShowsPersonalNotesSummaryAndAskBanana() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-preview", "--tab", "notes", "--notes", "--modules", "notes", "--assistant-test-navigation", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.withoutSpaceSync()
+        app.launch()
+        if app.alerts.firstMatch.waitForExistence(timeout: 2),
+           app.alerts.buttons["Don’t Allow"].exists {
+            app.alerts.buttons["Don’t Allow"].tap()
+        }
+
+        let targetID = "99A5F6E1-9D7D-4D98-A8EA-610EF6E13B02"
+        let detail = app.descendants(matching: .any)["notes.detail.\(targetID)"].firstMatch
+        if !detail.waitForExistence(timeout: 5) {
+            let row = app.descendants(matching: .any)["notes.row.\(targetID)"].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 20), app.debugDescription)
+            row.tap()
+            XCTAssertTrue(detail.waitForExistence(timeout: 10), app.debugDescription)
+        }
+
+        XCTAssertTrue(app.textViews["note.userNotes"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["note.summarize"].waitForExistence(timeout: 5), app.debugDescription)
+        let ask = app.buttons["note.askBanana"].firstMatch
+        XCTAssertTrue(ask.waitForExistence(timeout: 10), app.debugDescription)
+        for _ in 0..<4 where !ask.isHittable { app.swipeUp() }
+        tap("note.askBanana", in: app)
+        XCTAssertTrue(app.descendants(matching: .any)["assistant.noteContext"].waitForExistence(timeout: 15), app.debugDescription)
+        capture(app, "Note Ask Banana sheet")
     }
 }

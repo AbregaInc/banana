@@ -10,6 +10,12 @@ struct MacEventInspectorView: View {
     @State private var details: GoogleCalendarEvent?
     @State private var notesText: AttributedString?
     @State private var editingGoogle = false
+    #if BANANA_MODULE_NOTES
+    @ObservedObject private var noteStore = VoiceNoteStore.shared
+    #endif
+    #if BANANA_AI && BANANA_MODULE_NOTES
+    @State private var askingMeetingNote: VoiceNote?
+    #endif
 
     @State private var reply: MeetingResponse?
 
@@ -115,6 +121,44 @@ struct MacEventInspectorView: View {
                             .textSelection(.enabled)
                     }
                 }
+                #if BANANA_MODULE_NOTES
+                section("Meeting notes") {
+                    let recording = noteStore.isRecording
+                    Button {
+                        if recording {
+                            noteStore.finishCapture()
+                        } else {
+                            let names = details?.attendees.map { $0.displayName ?? $0.email }
+                            noteStore.beginMeetingCapture(for: meeting, attendees: names)
+                        }
+                    } label: {
+                        Label(
+                            recording ? "Stop recording" : "Record meeting",
+                            systemImage: recording ? "stop.circle.fill" : "mic.circle.fill"
+                        )
+                        .foregroundStyle(recording ? .red : DS.Palette.accent)
+                    }
+                    .buttonStyle(.secondary)
+                    .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
+
+                    ForEach(noteStore.notes(forEventID: meeting.id)) { note in
+                        HStack {
+                            Button(note.displayTitle) {
+                                AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
+                            }
+                            .lineLimit(1)
+                            .buttonStyle(.inline)
+                            Spacer(minLength: DS.Space.xs)
+                            #if BANANA_AI
+                            Button { askingMeetingNote = note } label: {
+                                Label("Ask Banana", systemImage: "sparkle")
+                            }
+                            .buttonStyle(.borderless)
+                            #endif
+                        }
+                    }
+                }
+                #endif
                 HStack(spacing: DS.Space.m) {
                     if details?.canEditPersonal != false {
                         Button("Edit event") { editingGoogle = true }
@@ -143,6 +187,12 @@ struct MacEventInspectorView: View {
                 }
             }
         }
+        #if BANANA_AI && BANANA_MODULE_NOTES
+        .sheet(item: $askingMeetingNote) { note in
+            AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
+                .frame(minWidth: 460, minHeight: 520)
+        }
+        #endif
     }
 
     private var rsvpRow: some View {

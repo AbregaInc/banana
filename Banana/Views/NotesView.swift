@@ -430,6 +430,18 @@ struct NotesView: View {
             .pageNavigationTitle("Notes")
             .macToolbarStatus { syncIndicator }
             .macToolbarActions {
+                Button {
+                    if store.isRecording {
+                        store.finishCapture()
+                    } else {
+                        store.beginCapture(kind: .general)
+                    }
+                } label: {
+                    Label(store.isRecording ? "Stop" : "Record",
+                          systemImage: store.isRecording ? "stop.circle.fill" : "mic.fill")
+                }
+                .help(store.isRecording ? "Stop recording" : "Record a voice note")
+                .accessibilityIdentifier("notes.capture")
                 Button(action: writeNote) {
                     Label("New note", systemImage: "square.and.pencil")
                 }
@@ -555,11 +567,24 @@ private struct VoiceNoteRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(note.displayTitle)
+            Text(note.kind == .meeting ? note.displayHeader : note.displayTitle)
                 .font(.body.weight(.medium))
                 .foregroundStyle(note.status == .transcribed ? .primary : .secondary)
                 .lineLimit(3)
-            if let context = note.context {
+            if note.kind == .meeting {
+                HStack(spacing: DS.Space.xs) {
+                    Image(systemName: "calendar")
+                    Text(note.context?.eventTitle ?? "Meeting note")
+                        .lineLimit(1)
+                    if note.summary != nil {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(DS.Palette.accent)
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            } else if let context = note.context {
                 HStack(spacing: DS.Space.xs) {
                     Image(systemName: "headphones")
                     Text(context.episodeTitle ?? context.podcastTitle ?? "Podcast")
@@ -602,10 +627,19 @@ private struct VoiceNoteDetailView: View {
     @State private var audioPosition: TimeInterval = 0
     @State private var confirmDelete = false
     @State private var position: ScrollPosition
+    @State private var userNotesDraft = ""
+    @State private var renamingSpeakerID: Int?
+    @State private var speakerNameDraft = ""
+    #if BANANA_AI
+    @State private var summarizing = false
+    @State private var summaryError: String?
+    @State private var askingBanana = false
+    #endif
 
     init(noteID: UUID) {
         self.noteID = noteID
         _position = State(initialValue: ScrollPosition(y: NotesPresentation.shared.offsets[noteID] ?? 0))
+        _userNotesDraft = State(initialValue: VoiceNoteStore.shared.note(noteID)?.userNotes ?? "")
     }
     @State private var ticker: AnyCancellable?
 
@@ -617,8 +651,15 @@ private struct VoiceNoteDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         detailHeader(note)
+                        #if BANANA_AI
+                        summarySection(note)
+                        #endif
+                        personalNotesSection(note)
                         transcript(note)
-                        if let context = note.context { contextCard(context) }
+                        if let context = note.context,
+                           context.episodeID != nil || context.podcastTitle != nil || context.transcriptExcerpt != nil {
+                            contextCard(context)
+                        }
                     }
                     .padding(24)
                     .frame(maxWidth: 760, alignment: .leading)
@@ -638,6 +679,36 @@ private struct VoiceNoteDetailView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .automatic) { noteActions(note) }
+                }
+                #endif
+                .onAppear {
+                    userNotesDraft = note.userNotes ?? ""
+                }
+                .onChange(of: note.id) { _, _ in
+                    userNotesDraft = store.note(noteID)?.userNotes ?? ""
+                }
+                .alert(
+                    "Rename speaker",
+                    isPresented: Binding(
+                        get: { renamingSpeakerID != nil },
+                        set: { if !$0 { renamingSpeakerID = nil } }
+                    )
+                ) {
+                    TextField("Name", text: $speakerNameDraft)
+                    Button("Save") {
+                        if let speakerID = renamingSpeakerID {
+                            store.renameSpeaker(note.id, speaker: speakerID, name: speakerNameDraft)
+                        }
+                        renamingSpeakerID = nil
+                    }
+                    Button("Cancel", role: .cancel) { renamingSpeakerID = nil }
+                }
+                #if BANANA_AI
+                .sheet(isPresented: $askingBanana) {
+                    AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
+                    #if os(macOS)
+                        .frame(minWidth: 480, minHeight: 540)
+                    #endif
                 }
                 #endif
             } else {
@@ -695,8 +766,25 @@ private struct VoiceNoteDetailView: View {
         .accessibilityIdentifier("notes.more")
     }
 
-    private func detailHeader(_ note: VoiceNote) -> some View {
+    @ViewBuilder private func detailHeader(_ note: VoiceNote) -> some View {
         VStack(alignment: .leading, spacing: 12) {
+            if note.kind == .meeting {
+                HStack(spacing: 8) {
+                    Label(note.displayHeader, systemImage: "calendar")
+                        .font(.headline)
+                    Spacer(minLength: 0)
+                    if let eventStart = note.context?.eventStart {
+                        Text(eventStart.formatted(date: .abbreviated, time: .shortened))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                if let attendees = note.context?.attendees, !attendees.isEmpty {
+                    Text(attendees.joined(separator: ", "))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
             HStack {
                 Label("\(sourceLabel(note)) · \(note.createdAt.formatted(date: .abbreviated, time: .shortened))",
                       systemImage: sourceIcon(note))
@@ -712,14 +800,24 @@ private struct VoiceNoteDetailView: View {
                 #endif
             }
 
-            if !note.isWritten && store.hasAudio(for: note) {
-            Button { toggleAudio(note) } label: {
-                Label(playing ? "Pause recording" : "Play recording",
-                      systemImage: playing ? "pause.fill" : "play.fill")
+            HStack(spacing: DS.Space.m) {
+                if !note.isWritten && store.hasAudio(for: note) {
+                    Button { toggleAudio(note) } label: {
+                        Label(playing ? "Pause recording" : "Play recording",
+                              systemImage: playing ? "pause.fill" : "play.fill")
+                    }
+                    .buttonStyle(.primary)
+                }
+                #if BANANA_AI
+                Button { askingBanana = true } label: {
+                    Label("Ask Banana", systemImage: "sparkle")
+                }
+                .buttonStyle(.secondary)
+                .accessibilityIdentifier("note.askBanana")
+                #endif
             }
-            .buttonStyle(.primary)
 
-            if let audioPlayer, audioPlayer.duration > 0 {
+            if !note.isWritten && store.hasAudio(for: note), let audioPlayer, audioPlayer.duration > 0 {
                 VStack(spacing: 4) {
                     Slider(value: Binding(
                         get: { min(audioPosition, audioPlayer.duration) },
@@ -741,7 +839,111 @@ private struct VoiceNoteDetailView: View {
                 }
                 .frame(maxWidth: 360)
             }
+        }
+    }
+
+    #if BANANA_AI
+    @ViewBuilder private func summarySection(_ note: VoiceNote) -> some View {
+        let hasTranscript = !note.speakerTurns().isEmpty || !(note.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if note.summary != nil || hasTranscript {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Summary")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    if hasTranscript {
+                        Button {
+                            Task { await summarizeNote(note) }
+                        } label: {
+                            if summarizing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(note.summary == nil ? "Summarize" : "Refresh")
+                            }
+                        }
+                        .disabled(summarizing)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("note.summarize")
+                    }
+                }
+                if let summary = note.summary {
+                    Text(summary.overview)
+                        .font(.body)
+                        .textSelection(.enabled)
+                    groundedList(title: "Decisions", items: summary.decisions, note: note)
+                    groundedList(title: "Commitments", items: summary.commitments, note: note)
+                    groundedList(title: "Action items", items: summary.actionItems, note: note)
+                }
+                if let summaryError {
+                    Text(summaryError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                }
             }
+            .padding(DS.Space.l)
+            .dsCard()
+        }
+    }
+
+    @ViewBuilder private func groundedList(title: String, items: [GroundedItem], note: VoiceNote) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ForEach(items) { item in
+                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                        if let speaker = item.speaker, !speaker.isEmpty {
+                            Text(speaker)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.accent)
+                        }
+                        Text(item.text)
+                            .font(.subheadline)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 0)
+                        if let ts = item.timestamp {
+                            Button(VoiceNote.Context.clock(ts)) {
+                                playFromTimestamp(note, second: Int(ts.rounded(.down)))
+                            }
+                            .font(.caption.monospacedDigit())
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func summarizeNote(_ note: VoiceNote) async {
+        summarizing = true
+        summaryError = nil
+        defer { summarizing = false }
+        do {
+            let summary = try await MeetingIntelligenceRunner.summarize(note: note)
+            store.updateSummary(note.id, summary: summary)
+        } catch {
+            summaryError = error.localizedDescription
+        }
+    }
+    #endif
+
+    private func personalNotesSection(_ note: VoiceNote) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Personal notes")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            TextEditor(text: $userNotesDraft)
+                .font(.body)
+                .frame(minHeight: 88)
+                .scrollContentBackground(.hidden)
+                .padding(8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .onChange(of: userNotesDraft) { _, updated in
+                    store.updateUserNotes(note.id, to: updated)
+                }
+                .accessibilityIdentifier("note.userNotes")
         }
     }
 
@@ -751,13 +953,44 @@ private struct VoiceNoteDetailView: View {
     }
 
     @ViewBuilder private func transcript(_ note: VoiceNote) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(note.isWritten ? "Note" : "What you said")
+        let turns = note.speakerTurns()
+        VStack(alignment: .leading, spacing: 10) {
+            Text(note.isWritten ? "Note" : "Transcript")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            Text(note.displayTitle)
-                .font(.title2.weight(.medium))
-                .textSelection(.enabled)
+            if !turns.isEmpty {
+                ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
+                    HStack(alignment: .firstTextBaseline, spacing: 10) {
+                        Button(VoiceNote.Context.clock(TimeInterval(turn.second))) {
+                            playFromTimestamp(note, second: turn.second)
+                        }
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                        .disabled(!store.hasAudio(for: note))
+
+                        VStack(alignment: .leading, spacing: 2) {
+                            if let speakerID = turn.speakerID {
+                                Button(turn.speaker) {
+                                    speakerNameDraft = note.speakerNames?[speakerID] ?? turn.speaker
+                                    renamingSpeakerID = speakerID
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(DS.Palette.accent)
+                                .buttonStyle(.plain)
+                            }
+                            Text(turn.text)
+                                .font(.body)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                Text(note.displayTitle)
+                    .font(.title2.weight(.medium))
+                    .textSelection(.enabled)
+            }
             if note.status == .failed {
                 Button("Retry transcription") { store.retry(note.id) }
                     .buttonStyle(.secondary)
@@ -796,6 +1029,32 @@ private struct VoiceNoteDetailView: View {
         }
         .padding(DS.Space.l)
         .dsCard()
+    }
+
+    private func playFromTimestamp(_ note: VoiceNote, second: Int) {
+        let targetTime = TimeInterval(max(0, second))
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setCategory(.playback)
+        #endif
+        if audioPlayer == nil, let url = store.audioURL(for: note) {
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
+                Task { @MainActor in
+                    guard let fetched = await store.ensureAudio(for: note) else { return }
+                    audioPlayer = try? AVAudioPlayer(contentsOf: fetched)
+                    audioPlayer?.currentTime = targetTime
+                    audioPlayer?.play()
+                    audioPosition = targetTime
+                    playing = audioPlayer?.isPlaying == true
+                }
+                return
+            }
+            audioPlayer = try? AVAudioPlayer(contentsOf: url)
+        }
+        guard let audioPlayer else { return }
+        audioPlayer.currentTime = min(targetTime, max(0, audioPlayer.duration - 0.1))
+        audioPosition = audioPlayer.currentTime
+        audioPlayer.play()
+        playing = audioPlayer.isPlaying
     }
 
     private func toggleAudio(_ note: VoiceNote) {
@@ -850,6 +1109,7 @@ private struct VoiceNoteDetailView: View {
         return switch note.source {
         case .watch: "applewatch"
         case .iPhone: "iphone"
+        case .mac: "laptopcomputer"
         case nil: "waveform"
         }
     }

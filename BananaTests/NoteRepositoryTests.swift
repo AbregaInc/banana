@@ -1,3 +1,4 @@
+import GRDB
 import XCTest
 
 final class NoteRepositoryTests: XCTestCase {
@@ -208,5 +209,143 @@ final class NoteRepositoryTests: XCTestCase {
         let cache = NoteQueryCache()
         XCTAssertEqual(cache.matching([note], search: "needle\0", archived: false).map(\.id), [note.id])
         XCTAssertTrue(cache.matching([note], search: "missing\0", archived: false).isEmpty)
+    }
+
+    func testMeetingQueriesUseIndexesInExplainQueryPlan() throws {
+        let meeting = VoiceNote(
+            audioFilename: "meeting.m4a",
+            transcript: "Session confirmed for Cedar on May 12.",
+            kind: .meeting,
+            source: .mac,
+            context: .init(
+                eventID: "evt-q3",
+                eventTitle: "Q3 Planning",
+                eventStart: Date(),
+                attendees: ["Noor Haddad"]
+            ),
+            status: .transcribed,
+            timedWords: [
+                TranscriptWord(text: "Session", start: 39.0, end: 39.4, speaker: 0),
+                TranscriptWord(text: "confirmed", start: 39.5, end: 39.9, speaker: 0),
+                TranscriptWord(text: "for", start: 40.0, end: 40.2, speaker: 0),
+                TranscriptWord(text: "Cedar.", start: 40.3, end: 40.7, speaker: 0),
+                TranscriptWord(text: "What", start: 53.0, end: 53.2, speaker: 1),
+                TranscriptWord(text: "time?", start: 53.3, end: 53.6, speaker: 1),
+            ],
+            speakerNames: [0: "Noor Haddad"],
+            userNotes: "Draft venue was Quartz.",
+            summary: MeetingSummary(
+                overview: "Confirmed Cedar on May 12.",
+                decisions: [GroundedItem(text: "Hold session in Cedar on May 12", speaker: "Noor Haddad", timestamp: 39)],
+                commitments: [],
+                actionItems: []
+            )
+        )
+        let general = VoiceNote(audioFilename: "", transcript: "Buy coffee", kind: .general, status: .transcribed)
+        let (store, legacy) = try make([meeting, general])
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+
+        let eventPlan = try store.explainQueryPlan(sql: NoteRepository.eventNotesSQL, arguments: ["evt-q3"]).joined(separator: " ")
+        XCTAssertTrue(eventPlan.contains("notesEvent"), eventPlan)
+        XCTAssertFalse(eventPlan.contains("TEMP B-TREE"), eventPlan)
+
+        let kindPage = try XCTUnwrap(NoteRepository.pageClauseAndArguments(search: "", archived: false, kind: .meeting))
+        let kindPlan = try store.explainQueryPlan(
+            sql: "SELECT payload FROM notes WHERE \(kindPage.clause) ORDER BY created DESC, id LIMIT ? OFFSET ?",
+            arguments: kindPage.arguments + [10, 0]
+        ).joined(separator: " ")
+        XCTAssertTrue(kindPlan.contains("notesKind"), kindPlan)
+        XCTAssertFalse(kindPlan.contains("TEMP B-TREE"), kindPlan)
+
+        let byEvent = try store.notes(forEventID: "evt-q3")
+        XCTAssertEqual(byEvent, [meeting])
+        XCTAssertEqual(try store.page(search: "", archived: false, kind: .meeting).rows, [meeting])
+        XCTAssertEqual(try store.page(search: "Quartz", archived: false, kind: .meeting).rows, [meeting])
+        XCTAssertEqual(try store.page(search: "Planning", archived: false).rows, [meeting])
+
+        let turns = meeting.speakerTurns()
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns[0].speaker, "Noor Haddad")
+        XCTAssertEqual(turns[0].second, 39)
+        XCTAssertEqual(turns[1].speaker, "Speaker 2")
+        XCTAssertEqual(turns[1].second, 53)
+    }
+
+    func testMeetingMigrationBackfillsExistingRows() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteMigrationV2-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = root.appendingPathComponent("notes.json")
+        let database = root.appendingPathComponent("notes.sqlite")
+        let note = VoiceNote(
+            audioFilename: "m.m4a",
+            transcript: "Agreed to review budget Friday.",
+            kind: .meeting,
+            context: .init(eventID: "evt-legacy", eventTitle: "Budget Review"),
+            status: .transcribed,
+            userNotes: "Bring Q2 numbers"
+        )
+        let encoded = try JSONEncoder().encode(note)
+        let db = try DatabaseQueue(path: database.path)
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("paged-notes-v1") { db in
+            try db.execute(sql: """
+                CREATE TABLE noteState (key TEXT PRIMARY KEY);
+                CREATE TABLE notes (id TEXT PRIMARY KEY, created DOUBLE NOT NULL, archived INTEGER NOT NULL,
+                    updated DOUBLE NOT NULL, episode TEXT, pending INTEGER NOT NULL, missingExcerpt INTEGER NOT NULL,
+                    transcript TEXT, episodeTitle TEXT, podcastTitle TEXT, excerpt TEXT,
+                    searchASCII INTEGER NOT NULL, payload BLOB NOT NULL);
+                CREATE INDEX notesBrowse ON notes(archived, created DESC, id);
+                CREATE INDEX notesEpisode ON notes(episode, missingExcerpt);
+                CREATE INDEX notesPending ON notes(pending);
+                INSERT INTO noteState VALUES ('imported');
+                """)
+            try db.execute(
+                sql: "INSERT INTO notes VALUES (?, ?, 0, ?, NULL, 0, 1, ?, NULL, NULL, NULL, 1, ?)",
+                arguments: [
+                    note.id.uuidString,
+                    note.createdAt.timeIntervalSinceReferenceDate,
+                    note.syncDate.timeIntervalSinceReferenceDate,
+                    Data("Agreed to review budget Friday.".utf8),
+                    encoded,
+                ]
+            )
+        }
+        migrator.registerMigration("note-reminder-outbox-v1") { db in
+            try db.execute(sql: "CREATE TABLE noteReminderOutbox (id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE)")
+        }
+        try migrator.migrate(db)
+
+        let reopened = try NoteRepository(url: database, legacyURL: legacy)
+        XCTAssertEqual(try reopened.notes(forEventID: "evt-legacy"), [note])
+        XCTAssertEqual(try reopened.page(search: "Q2 numbers", archived: false, kind: .meeting).rows, [note])
+    }
+
+    func testMultiKeywordNoteSearchTokenHelpers() throws {
+        XCTAssertEqual(VoiceNote.searchTokens(from: "Noor Haddad and Parakeet"), ["noor", "haddad", "parakeet"])
+        XCTAssertEqual(VoiceNote.searchTokens(from: "and the"), [])
+
+        let matching = VoiceNote(
+            id: UUID(),
+            createdAt: .now,
+            audioFilename: "",
+            transcript: "Noor Haddad tested Parakeet transcription speed.",
+            kind: .meeting,
+            context: VoiceNote.Context(eventTitle: "Voice Agent Sync"),
+            userNotes: "Follow up on latency"
+        )
+        let partial = VoiceNote(
+            id: UUID(),
+            createdAt: .now,
+            audioFilename: "",
+            transcript: "Noor Haddad reviewed calendar triage.",
+            kind: .meeting,
+            context: VoiceNote.Context(eventTitle: "Calendar Sync")
+        )
+
+        XCTAssertTrue(matching.matchesAllSearchTokens(["noor", "haddad", "parakeet"]))
+        XCTAssertTrue(matching.matchesAllSearchTokens(["latency", "sync"]))
+        XCTAssertFalse(partial.matchesAllSearchTokens(["noor", "haddad", "parakeet"]))
+        XCTAssertTrue(partial.matchesAllSearchTokens([]))
     }
 }

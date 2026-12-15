@@ -284,3 +284,68 @@ introduce confident misattribution.
 Across both calls Nano sliding made 518 errors versus Parakeet's 936 over
 9,471 words. Decode time was 102.4 versus 15.3 seconds. Test more recordings
 and languages before generalizing, especially overlapping talk and quiet voices.
+
+## Custom vocabulary ASR benchmark
+
+To evaluate custom vocabulary extraction, dictation biasing, and decode-time vs
+post-decode correction, [run.sh](../../tools/voice/vocab/run.sh) benchmarks
+24 macOS `say` utterances (12 positive meeting and dictation prompts spanning
+25 targets across `person`, `organization`, `acronym`, `technical`,
+`domainWord`, and `phrase` categories; plus 12 negative controls with
+phonetic traps and zero target terms) across vocabulary sizes `V = 25`, `100`,
+and `250` (with 234 non-overlapping distractors from
+[corpus.json](../../tools/voice/vocab/corpus.json)). Runs are serialized on the
+shared Mac host using `FluidAudio`, `mlx-lm` (`Qwen3.5-4B-4bit`), and
+`mlx-audio` (`Qwen3-ASR-0.6B-6bit`), scored by
+[bench.py](../../tools/voice/vocab/bench.py). Raw JSON and Markdown outputs
+stay under gitignored `private/voice-evidence/vocab-bench/`.
+
+`VoiceVocabulary.correct` (`*-post` and downstream of CTC rescoring) keeps
+phrase terms unsplit, preserves mid-word uppercase vowels in phonetic/consonant
+skeletons (`SwiftUI`), restricts distance-2 matches to terms of length >= 8, and
+joins split CamelCase and letter-digit compounds (`CoreML`, `KestrelDB`,
+`HeliosBio`, `SOC2`, `FluidAudio`, `SwiftUI`). Before that fix, aggressive
+CTC defaults (`cbw = 4.5, minSimilarity = 0.50..0.60`) injected 3–5 false
+positives across 12 negative controls on Parakeet (`Neg WER 4.02% -> 7.47%`)
+and 6–7 false positives on Cohere Nano (`Neg WER 2.87% -> 8.05%`), while naive
+distance-2 matching overwrote ordinary words such as `"swift"`.
+
+| Configuration | V=25 Pos WER | V=25 Recall | V=250 Pos WER | V=250 Recall | V=250 Neg WER | V=250 FP | p50 ms (V=25 / 250) | Peak RSS MB |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `parakeet-base` | 29.19% | 36.5% | 29.19% | 36.5% | 4.02% | 0 | 104 / — | 522.5 |
+| `parakeet-post` | 13.04% | 75.0% | 13.04% | 75.0% | 4.02% | 0 | 105 / 112 | 522.5 |
+| `parakeet-ctc-dictation` (`cbw=0, sim=0.70`) | 6.83% | 88.5% | 6.83% | 88.5% | 4.02% | 0 | 123 / 161 | 522.5 |
+| `parakeet-ctc-meeting` (`cbw=1.5, sim=0.65`) | 6.21% | 90.4% | 6.21% | 90.4% | 4.02% | 0 | 122 / 157 | 522.5 |
+| `parakeet-ctc-default` (`cbw=4.5, sim=0.50..0.60`) | 3.73% | 94.2% | 4.97% | 94.2% | 7.47% | 5 | 130 / 180 | 522.5 |
+| `cohere-nano-base` | 25.47% | 44.2% | 25.47% | 44.2% | 2.87% | 0 | 255 / — | 430.9 |
+| `cohere-nano-post` | 8.07% | 86.5% | 8.07% | 86.5% | 2.87% | 0 | 255 / 261 | 430.9 |
+| `cohere-nano-ctc-c10-s65` (`cbw=1.0, sim=0.65`) | 3.73% | 96.2% | 3.73% | 96.2% | 2.87% | 0 | 278 / 308 | 430.9 |
+| `cohere-nano-ctc` (`cbw=4.5, sim=0.50..0.60`) | 3.73% | 96.2% | 4.97% | 96.2% | 7.47% | 6 | 280 / 322 | 430.9 |
+| `cohere-nano-qwen-repair` (`Qwen3.5-4B`) | 4.35% | 88.5% | 8.70% | 78.8% | 3.45% | 1 | 885 / 2,422 | 2,867.3 |
+| `qwen3-asr-base` (`0.6B-6bit`) | 32.92% | 23.1% | 32.92% | 23.1% | 2.87% | 0 | 149 / — | 1,676.6 |
+| `qwen3-asr-context` (`0.6B-6bit`, `hotwords`) | 17.39% | 63.5% | 23.60% | 57.7% | 1.72% | 0 | 211 / 463 | 1,676.6 |
+
+| Model (V=250) | Person | Organization | Acronym | Technical | Domain | Phrase |
+|---|---:|---:|---:|---:|---:|---:|
+| `parakeet-ctc-meeting` | 92% | 75% | 80% | 100% | 100% | 100% |
+| `parakeet-ctc-dictation` | 83% | 75% | 80% | 100% | 100% | 100% |
+| `cohere-nano-post` | 100% | 62% | 90% | 75% | 100% | 88% |
+| `cohere-nano-ctc-c10-s65` | 100% | 88% | 90% | 100% | 100% | 100% |
+| `qwen3-asr-context` | 67% | 0% | 70% | 62% | 83% | 62% |
+
+- **Model selection finding:** Cohere Transcribe 2 Nano has no native prompt or
+  vocabulary parameter, and Qwen3-ASR (`0.6B-6bit`) degrades as hotword count
+  grows (`63.5% -> 57.7%` canonical recall from `V = 25 -> 250` while latency
+  more than doubles from `211` ms to `463` ms at `1.68` GB RSS). By contrast,
+  pairing the primary ASR decoder with calibrated CTC acoustic rescoring
+  (`cbw = 1.0..1.5, minSimilarity = 0.65`, or `cbw = 0, minSimilarity = 0.70`
+  for dictation) plus compound-aware `VoiceVocabulary` post-correction scales
+  flatly to `V = 250` with **zero false positives** on all tested phonetic traps:
+  `parakeet-ctc-meeting` (`90.4%` recall, `3.45%` meeting WER, `122–157` ms p50)
+  for Mac/Parakeet paths, `cohere-nano-post` (`86.5%` recall, `8.07%` WER,
+  `255–261` ms p50, `0` extra weights) for iOS dictation today, and
+  `cohere-nano-ctc-c10-s65` (`96.2%` recall, `3.73%` WER, `0` FP) as a clear
+  future upgrade once upstream Cohere word-alignment heads ship in the pinned app
+  dependency. LLM repair with `Qwen3.5-4B` achieved strong recall at `V = 25`
+  (`0` FP, `4.35%` WER) but added `885–2,422` ms p50 latency, `2.87` GB RSS, and
+  introduced false positives once distractor lists reached `V = 100+`.

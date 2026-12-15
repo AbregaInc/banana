@@ -57,6 +57,8 @@
 	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Banana plays a playlist, album, or song from your Apple Music library when a routine starts.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Banana captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_banana-audio._tcp</string>
@@ -75,7 +77,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana uses your location for your local forecast.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Banana records quick voice notes when you ask it to.</string>
+	<string>Banana uses the microphone for on-device dictation, spoken questions and voice notes.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>

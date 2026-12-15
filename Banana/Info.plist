@@ -77,6 +77,8 @@
 	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Banana plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Banana captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_banana-audio._tcp</string>

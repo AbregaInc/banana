@@ -69,6 +69,8 @@
 	<string>Banana uses your local network to share this Mac’s AI model with your devices.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana uses your location for your local forecast.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Banana uses the microphone for on-device dictation and spoken questions.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Banana reads your reminders on-device so it can schedule tasks onto your day.</string>
 </dict>

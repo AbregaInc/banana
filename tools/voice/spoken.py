@@ -83,8 +83,11 @@ def main():
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--replay", type=Path)
+    parser.add_argument("--grounded", action="store_true")
     parser.set_defaults(mlx=None, structured=True, adapter=None)
     args = parser.parse_args()
+    if args.grounded:
+        args.structured = False
     out = args.output.resolve()
     out.mkdir(parents=True, mode=0o700)
     source = bench.FIXTURES.read_bytes()

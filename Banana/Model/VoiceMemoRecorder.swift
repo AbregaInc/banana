@@ -1,7 +1,11 @@
 #if BANANA_MODULE_NOTES
-#if os(iOS)
 import Foundation
-import AVFoundation
+import Accelerate
+@preconcurrency import AVFoundation
+#if os(macOS)
+import AudioToolbox
+import CoreAudio
+#endif
 
 struct VoiceCaptureResult {
     let reportedDuration: TimeInterval
@@ -57,9 +61,20 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     private var meter: Timer?
     private var startedAt: Date?
     private var diagnosticSpan: DiagnosticSpan?
+    #if os(macOS)
+    private var dualEngine: AVAudioEngine?
+    private var dualMicFile: AVAudioFile?
+    private var dualWriterQueue: DispatchQueue?
+    private var dualSystemRecorder: CoreAudioSystemAudioRecorder?
+    private var dualMicURL: URL?
+    private var dualSysURL: URL?
+    private var dualM4AURL: URL?
+    private var dualMeterBox: DualMeterBox?
+    #endif
 
     override init() {
         super.init()
+        #if os(iOS)
         NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification,
             object: AVAudioSession.sharedInstance(), queue: .main
@@ -77,6 +92,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 }
             }
         }
+        #endif
     }
 
     static var audioDir: URL {
@@ -94,6 +110,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             parent: parent,
             attributes: Self.audioRouteAttributes())
         diagnosticSpan = diagnostic
+        #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         do {
             try session.setCategory(.playAndRecord, mode: .spokenAudio,
@@ -113,9 +130,153 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             diagnostic,
             "audio_session_active",
             attributes: Self.audioRouteAttributes())
+        #endif
 
         let filename = "\(UUID().uuidString).m4a"
         let url = Self.audioDir.appendingPathComponent(filename)
+        return startMonoRecorder(url: url, filename: filename, diagnostic: diagnostic)
+    }
+
+    #if os(macOS)
+    @discardableResult
+    func startMeetingCapture(
+        parent: DiagnosticTraceContext? = nil,
+        captureSystemAudio: Bool = true,
+        preferredInputDeviceID: UInt32? = nil
+    ) -> String? {
+        guard !isRecording else { return nil }
+        let stem = UUID().uuidString
+        let filename = "\(stem).m4a"
+        let m4aURL = Self.audioDir.appendingPathComponent(filename)
+        let micURL = Self.audioDir.appendingPathComponent("\(stem)-mic.caf")
+        let sysURL = Self.audioDir.appendingPathComponent("\(stem)-sys.caf")
+
+        let diagnostic = DiagnosticJournal.shared.startSpan(
+            "voiceNote.audioRecord",
+            parent: parent,
+            attributes: ["dual_stream": captureSystemAudio ? "true" : "false"])
+        diagnosticSpan = diagnostic
+
+        do {
+            try? FileManager.default.removeItem(at: micURL)
+            let engine = AVAudioEngine()
+            let inputNode = engine.inputNode
+            if let preferredInputDeviceID,
+               preferredInputDeviceID != AudioDeviceID(kAudioObjectUnknown),
+               let audioUnit = inputNode.audioUnit {
+                var deviceID = AudioDeviceID(preferredInputDeviceID)
+                AudioUnitSetProperty(
+                    audioUnit,
+                    kAudioOutputUnitProperty_CurrentDevice,
+                    kAudioUnitScope_Global,
+                    0,
+                    &deviceID,
+                    UInt32(MemoryLayout<AudioDeviceID>.size)
+                )
+            }
+
+            let inputFormat = inputNode.outputFormat(forBus: 0)
+            guard inputFormat.channelCount > 0, inputFormat.sampleRate > 0,
+                  let targetFormat = AVAudioFormat(
+                      commonFormat: .pcmFormatFloat32,
+                      sampleRate: 16_000,
+                      channels: 1,
+                      interleaved: false
+                  ),
+                  let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
+                throw VoiceFailure.recording
+            }
+
+            let micFile = try AVAudioFile(
+                forWriting: micURL,
+                settings: [
+                    AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                    AVSampleRateKey: 16_000,
+                    AVNumberOfChannelsKey: 1,
+                    AVLinearPCMBitDepthKey: 16,
+                    AVLinearPCMIsFloatKey: false,
+                    AVLinearPCMIsBigEndianKey: false,
+                ],
+                commonFormat: .pcmFormatFloat32,
+                interleaved: false
+            )
+
+            let queue = DispatchQueue(label: "com.boris.banana.voicemeeting.micwriter")
+            let meterBox = DualMeterBox()
+            nonisolated(unsafe) let tapConverter = converter
+            nonisolated(unsafe) let tapMicFile = micFile
+
+            inputNode.removeTap(onBus: 0)
+            inputNode.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { buffer, _ in
+                let ratio = 16_000.0 / buffer.format.sampleRate
+                let estimated = AVAudioFrameCount(max(64, ceil(Double(buffer.frameLength) * ratio) + 64))
+                guard let outputBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: estimated) else {
+                    return
+                }
+                var error: NSError?
+                final class SupplyState: @unchecked Sendable { var supplied = false }
+                let state = SupplyState()
+                tapConverter.convert(to: outputBuffer, error: &error) { _, status in
+                    if state.supplied {
+                        status.pointee = .noDataNow
+                        return nil
+                    }
+                    state.supplied = true
+                    status.pointee = .haveData
+                    return buffer
+                }
+                guard error == nil, outputBuffer.frameLength > 0,
+                      let channelData = outputBuffer.floatChannelData?[0] else {
+                    return
+                }
+                var rms: Float = 0
+                vDSP_rmsqv(channelData, 1, &rms, vDSP_Length(outputBuffer.frameLength))
+                let db = rms > 1e-7 ? 20 * log10f(rms) : -90
+                meterBox.update(powerDB: db)
+                queue.async {
+                    try? tapMicFile.write(from: outputBuffer)
+                }
+            }
+
+            engine.prepare()
+            try engine.start()
+
+            var systemRecorder: CoreAudioSystemAudioRecorder?
+            if captureSystemAudio {
+                let candidate = CoreAudioSystemAudioRecorder()
+                if candidate.start(writingTo: sysURL) {
+                    systemRecorder = candidate
+                }
+            }
+
+            dualEngine = engine
+            dualMicFile = micFile
+            dualWriterQueue = queue
+            dualSystemRecorder = systemRecorder
+            dualMicURL = micURL
+            dualSysURL = systemRecorder != nil ? sysURL : nil
+            dualM4AURL = m4aURL
+            dualMeterBox = meterBox
+            startedAt = Date()
+            isRecording = true
+            startMeter()
+            PlaybackDiagnostics.shared.log("voice note: dual meeting recording", filename)
+            return filename
+        } catch {
+            try? FileManager.default.removeItem(at: micURL)
+            try? FileManager.default.removeItem(at: sysURL)
+            DiagnosticJournal.shared.finish(
+                diagnostic,
+                status: .failed,
+                reason: "dual_recorder_init_failed",
+                attributes: ["error": error.localizedDescription])
+            diagnosticSpan = nil
+            return startMonoRecorder(url: m4aURL, filename: filename, diagnostic: nil)
+        }
+    }
+    #endif
+
+    private func startMonoRecorder(url: URL, filename: String, diagnostic: DiagnosticSpan?) -> String? {
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
             AVSampleRateKey: 44_100,
@@ -130,11 +291,13 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
                 PlaybackDiagnostics.shared.log("voice note: record() returned false")
                 try? FileManager.default.removeItem(at: url)
                 Self.restorePlaybackSessionAfterFailedStart()
-                DiagnosticJournal.shared.finish(
-                    diagnostic,
-                    status: .failed,
-                    reason: "record_returned_false",
-                    attributes: Self.audioRouteAttributes())
+                if let diagnostic {
+                    DiagnosticJournal.shared.finish(
+                        diagnostic,
+                        status: .failed,
+                        reason: "record_returned_false",
+                        attributes: Self.audioRouteAttributes())
+                }
                 diagnosticSpan = nil
                 return nil
             }
@@ -148,11 +311,13 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
             PlaybackDiagnostics.shared.log("voice note: recorder init FAILED", "\(error)")
             try? FileManager.default.removeItem(at: url)
             Self.restorePlaybackSessionAfterFailedStart()
-            DiagnosticJournal.shared.finish(
-                diagnostic,
-                status: .failed,
-                reason: "recorder_initialization_failed",
-                attributes: ["error": error.localizedDescription])
+            if let diagnostic {
+                DiagnosticJournal.shared.finish(
+                    diagnostic,
+                    status: .failed,
+                    reason: "recorder_initialization_failed",
+                    attributes: ["error": error.localizedDescription])
+            }
             diagnosticSpan = nil
             return nil
         }
@@ -160,6 +325,47 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
 
     @discardableResult
     func stop() -> VoiceCaptureResult {
+        #if os(macOS)
+        if let engine = dualEngine, let m4aURL = dualM4AURL, let micURL = dualMicURL {
+            engine.inputNode.removeTap(onBus: 0)
+            engine.stop()
+            dualWriterQueue?.sync {}
+            dualMicFile = nil
+            dualEngine = nil
+            dualWriterQueue = nil
+
+            let writtenSysURL = dualSystemRecorder?.stop()
+            dualSystemRecorder = nil
+            if writtenSysURL == nil, let expectedSys = dualSysURL {
+                try? FileManager.default.removeItem(at: expectedSys)
+            }
+            dualSysURL = nil
+            dualMicURL = nil
+            dualM4AURL = nil
+            dualMeterBox = nil
+            meter?.invalidate(); meter = nil
+            isRecording = false
+            level = 0
+
+            let reportedDuration = startedAt.map { Date().timeIntervalSince($0) } ?? 0
+            startedAt = nil
+            try? MeetingNeuralAEC.writeMixedM4A(fromMonoCAF: micURL, to: m4aURL)
+
+            let result = VoiceCaptureResult.inspect(url: m4aURL, reportedDuration: reportedDuration)
+            PlaybackDiagnostics.shared.log(
+                "voice note: dual stopped",
+                "reported=\(Int(reportedDuration))s playable=\(String(format: "%.2f", result.playableDuration))s frames=\(result.audioFrames) sys=\(writtenSysURL != nil)")
+            if let diagnosticSpan {
+                DiagnosticJournal.shared.finish(
+                    diagnosticSpan,
+                    status: result.containsPlayableAudio ? .succeeded : .failed,
+                    reason: result.containsPlayableAudio ? "audio_validated" : "audio_validation_failed",
+                    attributes: result.diagnosticAttributes)
+            }
+            diagnosticSpan = nil
+            return result
+        }
+        #endif
         guard isRecording, let recorder else { return .empty }
         let reportedDuration = recorder.currentTime
         let url = recorder.url
@@ -169,7 +375,9 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         isRecording = false
         level = 0
 
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        #endif
         let result = VoiceCaptureResult.inspect(
             url: url,
             reportedDuration: reportedDuration)
@@ -191,7 +399,16 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     private func startMeter() {
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, let r = self.recorder else { return }
+                guard let self else { return }
+                #if os(macOS)
+                if let dualMeterBox = self.dualMeterBox {
+                    let db = dualMeterBox.currentDB()
+                    self.level = max(0, min(1, pow(10, db / 40)))
+                    if let s = self.startedAt { self.elapsed = Date().timeIntervalSince(s) }
+                    return
+                }
+                #endif
+                guard let r = self.recorder else { return }
                 r.updateMeters()
                 let db = r.averagePower(forChannel: 0)
                 self.level = max(0, min(1, pow(10, db / 40)))
@@ -201,15 +418,39 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     }
 
     private static func audioRouteAttributes() -> [String: String] {
+        #if os(iOS)
         let route = AVAudioSession.sharedInstance().currentRoute
         return [
             "audio_inputs": route.inputs.map(\.portType.rawValue).joined(separator: ","),
             "audio_outputs": route.outputs.map(\.portType.rawValue).joined(separator: ","),
         ]
+        #else
+        return [:]
+        #endif
     }
 
     private static func restorePlaybackSessionAfterFailedStart() {
+        #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
+        #endif
+    }
+}
+
+private final class DualMeterBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var db: Float = -90
+
+    func update(powerDB: Float) {
+        lock.lock()
+        db = powerDB
+        lock.unlock()
+    }
+
+    func currentDB() -> Float {
+        lock.lock()
+        let copy = db
+        lock.unlock()
+        return copy
     }
 }
 
@@ -239,5 +480,4 @@ extension VoiceMemoRecorder: AVAudioRecorderDelegate {
         }
     }
 }
-#endif
 #endif

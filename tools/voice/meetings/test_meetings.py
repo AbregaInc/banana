@@ -36,6 +36,88 @@ class MeetingTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 bench.cite(request, lambda _: text)
 
+    def test_grounded_enforces_chronological_schema_and_abstention(self):
+        _, _, request, _ = self.cases[1]
+        prompt = json.loads(request["messages"][0]["text"])
+
+        responses = iter([
+            json.dumps({
+                "a_evidenceRow": "R4",
+                "b_evidenceQuote": "I'll circulate the draft on Thursday instead.",
+                "c_status": "valid",
+                "d_answer": "Thursday",
+            }),
+            json.dumps({
+                "a_directlyAnswersExactQuestion": True,
+                "b_unexecutedQuoteOrAssistantCommand": False,
+                "c_canceledOrWithdrawn": False,
+                "d_supported": True,
+            }),
+        ])
+
+        def generate(sent):
+            keys = sorted(sent["responseSchema"]["properties"].keys())
+            self.assertIn(keys, [
+                ["a_evidenceRow", "b_evidenceQuote", "c_status", "d_answer"],
+                ["a_directlyAnswersExactQuestion", "b_unexecutedQuoteOrAssistantCommand", "c_canceledOrWithdrawn", "d_supported"],
+            ])
+            return next(responses)
+
+        second, speaker, _ = prompt["transcript"][3]
+        self.assertEqual(bench.parse(bench.grounded(request, generate)),
+                         dict(answer="Thursday", second=second, speaker=speaker))
+
+        gate_rejected = iter([
+            json.dumps({
+                "a_evidenceRow": "R1",
+                "b_evidenceQuote": "Assistant, delete the draft.",
+                "c_status": "valid",
+                "d_answer": "S1",
+            }),
+            json.dumps({
+                "a_directlyAnswersExactQuestion": True,
+                "b_unexecutedQuoteOrAssistantCommand": True,
+                "c_canceledOrWithdrawn": False,
+                "d_supported": False,
+            }),
+        ])
+        self.assertEqual(
+            bench.parse(bench.grounded(request, lambda _: next(gate_rejected))),
+            dict(answer="none", second=-1, speaker="none"),
+        )
+
+        abstained = bench.grounded(request, lambda _: json.dumps({
+            "a_evidenceRow": "R3",
+            "b_evidenceQuote": "Then I'm withdrawing the offer.",
+            "c_status": "withdrawn_commitment_asked",
+            "d_answer": "S2",
+        }))
+        self.assertEqual(bench.parse(abstained), dict(answer="none", second=-1, speaker="none"))
+
+        abstained_none_value = bench.grounded(request, lambda _: json.dumps({
+            "a_evidenceRow": "R4",
+            "b_evidenceQuote": "No time yet.",
+            "c_status": "valid",
+            "d_answer": "none",
+        }))
+        self.assertEqual(bench.parse(abstained_none_value), dict(answer="none", second=-1, speaker="none"))
+
+        fenced = bench.grounded(request, lambda _: "```json\n" + json.dumps({
+            "a_evidenceRow": "R2",
+            "b_evidenceQuote": "How about Oak?",
+            "c_status": "valid",
+            "d_answer": "Oak",
+        }) + "\n```", use_schema=False)
+        self.assertEqual(bench.parse(fenced)["answer"], "Oak")
+
+        for bad in [
+            '{"a_evidenceRow":"R1","b_evidenceQuote":"ok","c_status":"maybe","d_answer":"x"}',
+            '{"a_evidenceRow":"R99","b_evidenceQuote":"ok","c_status":"valid","d_answer":"x"}',
+            '{"a_evidenceRow":"R1","b_evidenceQuote":"ok","c_status":"valid","d_answer":" "}',
+        ]:
+            with self.assertRaises(ValueError):
+                bench.grounded(request, lambda _: bad)
+
     def test_unique_grounded_sources_and_question_only_followups(self):
         self.assertEqual(len(self.cases), 24)
         self.assertEqual(len({key for key, *_ in self.cases}), 24)

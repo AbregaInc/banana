@@ -9,6 +9,7 @@ final class KeyboardDictation: NSObject {
     private var controls: UIView?
     private var originalAccessory: UIView?
     private let voice = VoiceSession()
+    private let correctionTracker = InAppDictationCorrectionTracker()
     private var observing = false
 
     func observe() {
@@ -20,6 +21,9 @@ final class KeyboardDictation: NSObject {
         }
         for event in [UITextField.textDidEndEditingNotification, UITextView.textDidEndEditingNotification] {
             center.addObserver(self, selector: #selector(ended), name: event, object: nil)
+        }
+        for event in [UITextField.textDidChangeNotification, UITextView.textDidChangeNotification] {
+            center.addObserver(self, selector: #selector(changed), name: event, object: nil)
         }
         center.addObserver(self, selector: #selector(refresh), name: UIResponder.keyboardDidShowNotification, object: nil)
         center.addObserver(self, selector: #selector(unload), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
@@ -59,11 +63,20 @@ final class KeyboardDictation: NSObject {
         field.reloadInputViews()
     }
 
+    @objc private func changed(_ notification: Notification) {
+        guard let input = notification.object as? (UIView & UITextInput),
+              input === field,
+              let all = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument),
+              let fullText = input.text(in: all) else { return }
+        correctionTracker.textDidChange(to: fullText)
+    }
+
     @objc private func ended(_ notification: Notification) {
         if notification.object as? UIView === field { detach() }
     }
 
     private func detach() {
+        correctionTracker.cancel()
         voice.cancel()
         if let field, field.inputAccessoryView === controls {
             setAccessory(originalAccessory, for: field)
@@ -80,11 +93,34 @@ final class KeyboardDictation: NSObject {
 
     private func dictate() {
         guard let field, let insertion = DictationInsertion(field) else { return }
-        voice.start { [weak field] text in
-            guard let field, field.isFirstResponder else { throw VoiceFailure.changed }
+        correctionTracker.cancel()
+        let contextHints = extractContextHints(from: field)
+        voice.start(hints: contextHints) { [weak self, weak field] text in
+            guard let self, let field, field.isFirstResponder else { throw VoiceFailure.changed }
             try insertion.apply(text, to: field)
+            if let all = field.textRange(from: field.beginningOfDocument, to: field.endOfDocument),
+               let updated = field.text(in: all) {
+                self.correctionTracker.recordInsertion(updated)
+            }
             return nil
         }
+    }
+
+    private func extractContextHints(from field: UITextInput) -> [String] {
+        let anchor = field.selectedTextRange?.end ?? field.endOfDocument
+        let tailStart = field.position(from: anchor, offset: -2_000) ?? field.beginningOfDocument
+        if let range = field.textRange(from: tailStart, to: anchor),
+           let text = field.text(in: range),
+           !text.isEmpty {
+            return VoiceVocabulary.extractContextHints(from: text)
+        }
+        let headEnd = field.position(from: field.beginningOfDocument, offset: 2_000) ?? field.endOfDocument
+        guard let fallbackRange = field.textRange(from: field.beginningOfDocument, to: headEnd),
+              let fallbackText = field.text(in: fallbackRange),
+              !fallbackText.isEmpty else {
+            return []
+        }
+        return VoiceVocabulary.extractContextHints(from: fallbackText)
     }
 }
 #endif

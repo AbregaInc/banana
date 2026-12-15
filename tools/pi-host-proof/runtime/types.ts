@@ -65,6 +65,7 @@ export interface NativeModelRequest {
   temperature?: number;
   maxTokens?: number;
   contextWindow?: number;
+  responseSchema?: Record<string, any>;
   backend?: string;
   modelId?: string;
   sessionId?: string;

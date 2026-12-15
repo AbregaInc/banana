@@ -44,6 +44,7 @@ const PARALLEL_SAFE_READ_TOOLS = new Set([
   'read_routines',
   'read_weather',
   'read_podcasts',
+  'read_podcast_transcript',
   'read_nutrients',
 ]);
 
@@ -730,9 +731,9 @@ const READ_DOMAINS: ReadonlyArray<{
     suggested: 'read_routines',
   },
   {
-    tools: ['read_podcasts'],
-    retryTools: ['read_podcasts'],
-    noun: /\b(?:podcasts?|episodes?)\b/i,
+    tools: ['read_podcasts', 'read_podcast_transcript'],
+    retryTools: ['read_podcasts', 'read_podcast_transcript'],
+    noun: /\b(?:podcasts?|episodes?|transcripts?)\b/i,
     label: 'your podcasts',
     suggested: 'read_podcasts',
   },

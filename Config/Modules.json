@@ -29,8 +29,8 @@
       "condition": "BANANA_MODULE_NOTES",
       "privacy": ["NSPrivacyCollectedDataTypeAudioData"],
       "frameworks": ["Speech"],
-      "entitlements": ["com.apple.security.device.audio-input"],
-      "info": ["NSSpeechRecognitionUsageDescription"],
+      "entitlements": [],
+      "info": ["NSSpeechRecognitionUsageDescription", "NSAudioCaptureUsageDescription"],
       "rewords": [
         {"key": "NSMicrophoneUsageDescription", "when": "voice notes", "and": "dictation",
          "text": "Banana uses the microphone for on-device dictation and spoken questions."},
@@ -103,7 +103,7 @@
                      "keychain-access-groups", "com.apple.security.app-sandbox", "com.apple.security.network.client",
                      "com.apple.security.network.server",
                      "com.apple.security.personal-information.calendars", "com.apple.security.personal-information.addressbook",
-                     "com.apple.security.personal-information.location"],
+                     "com.apple.security.personal-information.location", "com.apple.security.device.audio-input"],
     "backgroundModes": ["fetch", "remote-notification"],
     "taskIdentifiers": ["com.boris.banana.calendar.refresh"],
     "urlSchemes": ["com.googleusercontent.apps.*"]
