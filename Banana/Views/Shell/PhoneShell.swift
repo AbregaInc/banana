@@ -795,11 +795,17 @@ extension ToolbarContent {
     }
 }
 
+struct SideBarEdgeShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        Path(SideBarEdge.clip(rect))
+    }
+}
+
 struct SideBarEdgeClip: ViewModifier {
     @Environment(\.verticalBarShell) private var verticalBar
     func body(content: Content) -> some View {
         if verticalBar {
-            content.clipped()
+            content.clipShape(SideBarEdgeShape())
         } else {
             content
         }

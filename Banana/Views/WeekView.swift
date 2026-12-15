@@ -2331,7 +2331,7 @@ struct CalendarColumnScrollConfiguration {
 }
 
 extension UIScrollView {
-    var calendarViewportHeight: CGFloat { max(0, bounds.height - contentInset.bottom) }
+    var calendarViewportHeight: CGFloat { max(0, bounds.height - adjustedContentInset.bottom) }
 }
 
 struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
@@ -4725,6 +4725,7 @@ struct WeekView: View {
             }.frame(width: timeWidth + CGFloat(days.count) * dayWidth, height: gridHeight, alignment: .topLeading)
         )
         .frame(maxWidth: .infinity, minHeight: 1, maxHeight: .infinity, alignment: .leading)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private struct MobileEventLayout {

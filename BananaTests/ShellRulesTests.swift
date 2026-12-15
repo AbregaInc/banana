@@ -449,4 +449,13 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: true, mailComposing: false, chatOpen: false))
         XCTAssertTrue(ShellBarPresence.shows(keyboardUp: true, fieldInUse: false, mailComposing: true, chatOpen: false))
     }
+
+    func testTheSideBarsClipTrimsTheSidesAndTheTopAndLeavesTheBottomOpen() {
+        let bounds = CGRect(x: 12, y: 40, width: 300, height: 500)
+        let clip = SideBarEdge.clip(bounds)
+        XCTAssertEqual(clip.minX, bounds.minX)
+        XCTAssertEqual(clip.maxX, bounds.maxX)
+        XCTAssertEqual(clip.minY, bounds.minY)
+        XCTAssertGreaterThan(clip.maxY, bounds.maxY)
+    }
 }
