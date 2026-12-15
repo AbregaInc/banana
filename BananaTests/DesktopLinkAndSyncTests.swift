@@ -539,6 +539,11 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertTrue(ReachabilityJournal.saysNothing(URLError(.cancelled)))
         XCTAssertFalse(ReachabilityJournal.saysNothing(URLError(.timedOut)))
         XCTAssertFalse(ReachabilityJournal.saysNothing(nil))
+        XCTAssertTrue(ReachabilityJournal.saysNothing(POSIXError(.ECANCELED)))
+        XCTAssertFalse(ReachabilityJournal.saysNothing(POSIXError(.ECONNREFUSED)))
+        XCTAssertTrue(ReachabilityJournal.settled(DesktopPeerLink.Failure.timeout, cancelled: true) is CancellationError)
+        XCTAssertTrue(ReachabilityJournal.settled(POSIXError(.ECANCELED), cancelled: false) is CancellationError)
+        XCTAssertFalse(ReachabilityJournal.settled(DesktopPeerLink.Failure.timeout, cancelled: false) is CancellationError)
     }
 
     func testReachabilityJournalSpeaksOnTheFirstFailureAndOnEveryChange() {

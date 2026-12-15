@@ -216,6 +216,17 @@ public struct WhatsAppNames: Equatable, Sendable {
         return value
     }
 
+    public static let directoryLife: TimeInterval = 300
+    public static let directoryRetry: TimeInterval = 10
+
+    public static func suggestion(stored: String, resolved: String) -> String {
+        human(stored) == nil && human(resolved) != nil ? resolved : (stored.isEmpty ? resolved : stored)
+    }
+
+    public static func directoryIsDue(read: Date, complete: Bool, now: Date) -> Bool {
+        now.timeIntervalSince(read) > (complete ? directoryLife : directoryRetry)
+    }
+
     public func title(_ chat: WhatsAppChat) -> String {
         if chat.kind == "group" { return groups[chat.jid] ?? Self.human(chat.name) ?? "Unnamed group" }
         return person(chat.jid, suggested: chat.name)

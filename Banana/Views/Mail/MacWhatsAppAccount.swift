@@ -202,7 +202,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var mediaLoads: [String: Task<URL, Error>] = [:]
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
-    private var directoryTask: (account: String, task: Task<WhatsAppNames?, Never>)?
+    private var directoryTask: (account: String, task: Task<(names: WhatsAppNames, complete: Bool), Never>)?
+    private var directoryComplete = false
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
     @Published private(set) var recovery = WhatsAppRecovery()
@@ -801,8 +802,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func resolveNames(_ ids: Set<String>, account: String) async {
-        if Date().timeIntervalSince(lastContactRead) > 300 {
-            let task: Task<WhatsAppNames?, Never>
+        if WhatsAppNames.directoryIsDue(read: lastContactRead, complete: directoryComplete, now: Date()) {
+            let task: Task<(names: WhatsAppNames, complete: Bool), Never>
             if let pending = directoryTask, pending.account == account {
                 task = pending.task
             } else {
@@ -818,7 +819,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                         if let groups { try? directory.replaceGroups(groups) }
                         if let linked { try? directory.setLinkedAccount(linked) }
                         directory.replaceStored(WhatsAppSessionContacts.directory(store: store, owner: directory.linkedJID))
-                        return directory
+                        return (directory, data != nil && groups != nil)
                     }.value
                 }
                 directoryTask = (account, task)
@@ -827,8 +828,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             guard accountID == account else { return }
             if directoryTask?.account == account {
                 directoryTask = nil
-                if let result, result != names { names = result }
+                if result.names != names { names = result.names }
                 checkedIdentities.removeAll()
+                directoryComplete = result.complete
                 lastContactRead = Date()
             }
         }

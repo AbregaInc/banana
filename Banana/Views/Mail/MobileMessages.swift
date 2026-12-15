@@ -68,14 +68,32 @@ private actor MobileWhatsAppTransport {
     private var hubArchiveGeneration = 0
     private var hubArchiveJournal = (started: false, caughtUp: false, pause: "")
     private var hubArchivePace: WhatsAppArchivePace?
+    private var hubRecentDeclinedUntil = Date.distantPast
+
+    private var hubRecentPlan: [String]? {
+        guard relayClient.liveStateAt != nil, hubRecentDeclinedUntil <= Date(), let chats = relayClient.state?.chats else { return nil }
+        return WhatsAppArchiveRecent.plan(chats.map { .init(jid: $0.jid, unread: $0.unread, lastMessageMS: $0.lastMessageMS) }, now: Date())
+    }
+
+    private var hubArchiveFailures = 0
+    private var hubArchiveMeasured = (messages: 0, seconds: 0.0)
+
+    private func showBackfill(_ progress: WhatsAppArchiveProgress?, paused: Bool) {
+        guard let progress else { return }
+        let rate = hubArchiveMeasured.seconds > 0 ? Double(hubArchiveMeasured.messages) / hubArchiveMeasured.seconds : nil
+        let line = WhatsAppArchiveStatus.line(left: progress.left, rate: rate, caughtUp: progress.caughtUp, paused: paused)
+        if MessagesBackfill.shared.line != line { MessagesBackfill.shared.line = line }
+    }
 
     func backfillPause(more: Bool) -> Int {
-        guard isUsingMacHub, let hubArchivePace else { return more ? 1 : 60 }
+        guard isUsingMacHub else { return more ? 1 : 60 }
+        if hubArchiveFailures > 0 { return WhatsAppArchivePace.retry(after: hubArchiveFailures) }
+        guard let hubArchivePace else { return more ? 1 : 60 }
         return hubArchivePace.pause(more: more)
     }
 
     private func backfillHubArchive() async -> Bool {
-        if relayClient.ownerJID == nil { await relayClient.refreshFromMac() }
+        if relayClient.ownerJID == nil || relayClient.liveStateAt == nil { await relayClient.refreshFromMac() }
         historyStatus = relayClient.statusLabel
         let link = DesktopAssistantLink.shared
         guard link.isPaired, isUsingMacHub else { return false }
@@ -83,6 +101,8 @@ private actor MobileWhatsAppTransport {
         let generation = hubArchiveGeneration
         let task = Task { @MainActor [weak self] () -> Bool in
             guard let self else { return false }
+            let time = AppBackgroundTask(named: "WhatsApp history") { [weak self] in self?.hubArchiveTask?.cancel() }
+            defer { time.end() }
             do {
                 guard let store = try await self.prepareHubArchive(), generation == self.hubArchiveGeneration else { return false }
                 if !self.hubArchiveJournal.started {
@@ -90,16 +110,26 @@ private actor MobileWhatsAppTransport {
                     let saved = WhatsAppArchiveProgress.load(Self.hubArchiveFile)
                     PlaybackDiagnostics.shared.log("💬 archive", "starting, \(saved?.delivered ?? 0) messages so far, \(saved?.caughtUp == true ? "caught up" : "walking")")
                 }
-                let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder) {
-                    generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
+                while true {
+                    let began = ContinuousClock.now
+                    let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder, recent: self.hubRecentPlan) {
+                        generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
+                    }
+                    self.hubArchiveFailures = 0
+                    self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
+                    guard walk.pass.more, UIApplication.shared.applicationState != .active else { return walk.pass.more }
+                    try await Task.sleep(for: .seconds(walk.pace.pause(more: true)))
+                    guard generation == self.hubArchiveGeneration else { return false }
                 }
-                self.noteHubArchive(walk.pass, pace: walk.pace)
-                return walk.pass.more
             } catch {
-                let reason = error is CancellationError ? "" : error.localizedDescription
-                if !reason.isEmpty, self.hubArchiveJournal.pause != reason {
-                    self.hubArchiveJournal.pause = reason
-                    PlaybackDiagnostics.shared.log("💬 archive", "paused: \(reason)")
+                let reason = error is CancellationError || Task.isCancelled ? "" : error.localizedDescription
+                if !reason.isEmpty {
+                    self.hubArchiveFailures += 1
+                    self.showBackfill(self.hubArchive ?? WhatsAppArchiveProgress.load(Self.hubArchiveFile), paused: true)
+                    if self.hubArchiveJournal.pause != reason {
+                        self.hubArchiveJournal.pause = reason
+                        PlaybackDiagnostics.shared.log("💬 archive", "paused: \(reason), next try in \(WhatsAppArchivePace.retry(after: self.hubArchiveFailures)) s")
+                    }
                 }
                 return false
             }
@@ -110,15 +140,37 @@ private actor MobileWhatsAppTransport {
         return more
     }
 
-    private func noteHubArchive(_ pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
+    private func noteHubArchive(_ pass: WhatsAppArchivePass, pace: WhatsAppArchivePace, duration: Duration) {
         hubArchive = pass.progress
         hubArchiveJournal.pause = ""
+        if pass.delivered > 0 {
+            hubArchiveMeasured.messages += pass.delivered
+            hubArchiveMeasured.seconds += Double(WhatsAppSyncJournal.milliseconds(duration)) / 1_000 + Double(pace.pause(more: true))
+        }
+        showBackfill(pass.progress, paused: false)
         if hubArchivePace != pace {
             hubArchivePace = pace
-            PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(pace.pause(more: true)) s between passes")
+            PlaybackDiagnostics.shared.log("💬 archive", "pace \(pace.rawValue): \(pace.requests) requests a pass, \(WhatsAppPeerArchive.rows(pace.rows)) rows a request, \(pace.pause(more: true)) s between passes")
         }
         if pass.delivered > 0 || pass.removed > 0 || pass.restarted || pass.switched {
-            PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")
+            PlaybackDiagnostics.shared.log("💬 archive", "pass: \(pass.delivered) messages and \(pass.removed) removals in \(pass.requests) requests, \(WhatsAppSyncJournal.pace(delivered: pass.delivered, duration: duration)), \(pass.progress.delivered) so far, \(pass.progress.sources.count) Mac archives\(pass.restarted ? ", position expired" : "")\(pass.switched ? ", another Mac answered" : "")")
+        }
+        if pass.recentDeclined {
+            hubRecentDeclinedUntil = Date().addingTimeInterval(WhatsAppArchiveRecent.declinedPause)
+            PlaybackDiagnostics.shared.log("💬 archive", "recent declined by this Mac's build, walking as before")
+        }
+        let planned = pass.progress.current.flatMap { pass.progress.sources[$0]?.recent }
+        if pass.recentRequests > 0 {
+            PlaybackDiagnostics.shared.log("💬 archive", WhatsAppSyncJournal.recentPass(
+                chats: pass.recentChats, messages: pass.recentDelivered, requests: pass.recentRequests,
+                left: planned?.pending.count ?? 0, duration: duration))
+        }
+        if pass.recentFinished, let planned {
+            let now = ContinuousClock.now
+            PlaybackDiagnostics.shared.log("💬 archive", WhatsAppSyncJournal.recentComplete(
+                chats: planned.chats, messages: planned.delivered,
+                sinceState: relayClient.liveStateAt.map { $0.duration(to: now) },
+                sinceStart: relayClient.startedAt.map { $0.duration(to: now) }))
         }
         if pass.progress.caughtUp != hubArchiveJournal.caughtUp {
             hubArchiveJournal.caughtUp = pass.progress.caughtUp
@@ -136,6 +188,7 @@ private actor MobileWhatsAppTransport {
         do {
             let more = try await link.backfillWhatsApp()
             historyStatus = more ? "Importing history" : "Up to date with paired Mac"
+            MessagesBackfill.shared.line = WhatsAppArchiveStatus.line(left: nil, rate: nil, caughtUp: !more, paused: false)
             return more
         } catch {
             if error.localizedDescription == WhatsAppPeerArchive.Failure.wrongAccount.localizedDescription {
@@ -275,6 +328,7 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path))
         try? FileManager.default.removeItem(at: Self.hubArchiveFile)
         hubArchive = nil
+        MessagesBackfill.shared.line = nil
         opened = false
         hasCheckedDirectStatus = false
     }
@@ -318,6 +372,7 @@ private actor MobileWhatsAppTransport {
               FileManager.default.fileExists(atPath: file.path) else { return }
         hubArchiveGeneration += 1
         hubArchive = nil
+        MessagesBackfill.shared.line = nil
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
         let kept = await Task.detached(priority: .utility) { () -> Bool? in
             guard let progress = WhatsAppArchiveProgress.load(file) else {

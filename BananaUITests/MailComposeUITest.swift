@@ -634,4 +634,34 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Contact"].exists)
     }
 
+    func testTheEndOfTheInboxSaysHistoryIsStillBackfilling() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud", "--messages-backfilling"]
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch.waitForExistence(timeout: 15))
+        let line = app.staticTexts["Backfilling, about 4 min left"]
+        for _ in 0..<12 where !line.exists { app.swipeUp(velocity: .fast) }
+        XCTAssertTrue(line.waitForExistence(timeout: 5))
+        for _ in 0..<2 { app.swipeUp() }
+        let search = app.textFields["shell.field"].firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let clearOfTheBar = NSPredicate { _, _ in line.frame.maxY <= search.frame.minY }
+        expectation(for: clearOfTheBar, evaluatedWith: line)
+        waitForExpectations(timeout: 5)
+        XCTAssertFalse(app.staticTexts["No more mail"].exists)
+        capture("Backfilling at the end of the inbox")
+    }
+
+    func testTheAccountsMenuSaysHistoryIsStillBackfilling() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud", "--mail-sync-progress-fixture", "older", "--messages-backfilling"]
+        app.launch()
+        tap(app.buttons[MailID.placeMenu].firstMatch)
+        let accounts = app.buttons["mail.accounts"].firstMatch
+        XCTAssertTrue(accounts.waitForExistence(timeout: 5))
+        accounts.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Backfilling, about 4 min left"].firstMatch.waitForExistence(timeout: 5))
+        capture("Backfilling in the accounts menu")
+    }
+
 }

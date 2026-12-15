@@ -50,7 +50,8 @@ struct MailPlaceTitleMenu: View {
     private var showsAccounts: Bool {
         if session.source.liveMailSource != nil { return true }
         #if DEBUG
-        return (session.source as? MailFixtureSource)?.syncFixture != nil
+        let mail = (session.source as? MessagesCompositeSource)?.email ?? session.source
+        return (mail as? MailFixtureSource)?.syncFixture != nil
         #else
         return false
         #endif
