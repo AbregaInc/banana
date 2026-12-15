@@ -15,8 +15,14 @@ import SwiftUI
 
 struct MailListStatusRow: View {
     @ObservedObject var feed: MailListFeed
+    @ObservedObject var navigation: MailNavigation
     @ObservedObject var backfill = MessagesBackfill.shared
     var retry: () -> Void
+
+    private var backfillLine: String? {
+        guard navigation.scope.place == .mailbox(.inbox), !feed.shown.hasMore, !feed.shown.rows.isEmpty else { return nil }
+        return backfill.line
+    }
 
     var body: some View {
         Group {
@@ -30,17 +36,17 @@ struct MailListStatusRow: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(MailID.searchOffline)
             case .hidden:
-                Color.clear
-                    .accessibilityHidden(true)
+                if let backfillLine {
+                    ending(backfillLine, spoken: backfillLine)
+                } else {
+                    Color.clear
+                        .accessibilityHidden(true)
+                }
             case .loading:
                 ProgressView()
                     .accessibilityLabel("Loading more mail")
             case .end:
-                let line = feed.shown.remote == nil ? backfill.line : nil
-                Text(line ?? "No more")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .accessibilityLabel(line ?? "No more mail")
+                ending(backfillLine ?? "No more", spoken: backfillLine ?? "No more mail")
             case .failed:
                 HStack(spacing: DS.Space.s) {
                     Text("Couldn’t load").foregroundStyle(.secondary)
@@ -54,6 +60,13 @@ struct MailListStatusRow: View {
         .accessibilityIdentifier(MailID.listStatus)
         .onAppear { recordStatus() }
         .onChange(of: feed.shown.paging) { _, _ in recordStatus() }
+    }
+
+    private func ending(_ text: String, spoken: String) -> some View {
+        Text(text)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+            .accessibilityLabel(spoken)
     }
 
     private var retryButton: some View {

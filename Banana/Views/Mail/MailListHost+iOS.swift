@@ -153,7 +153,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             elementKind: UICollectionView.elementKindSectionFooter) { [unowned self] cell, _, _ in
             let session = self.session
             cell.contentConfiguration = UIHostingConfiguration {
-                MailListStatusRow(feed: session.feed) { session.retryPaging() }
+                MailListStatusRow(feed: session.feed, navigation: session.navigation) { session.retryPaging() }
             }.margins(.all, 0)
             cell.backgroundConfiguration = .clear()
         }
