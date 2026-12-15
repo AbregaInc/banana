@@ -56,8 +56,11 @@ extension WhatsAppMention {
 
 public struct WhatsAppNames: Equatable, Sendable {
     public init() {}
+    private typealias Name = WhatsAppSessionContacts.Name
     private var names: [String: String] = [:]
+    private var contacts: [String: WhatsAppSessionContacts.Name] = [:]
     private var profiles: [String: WhatsAppSessionContacts.Name] = [:]
+    private var stored: [String: WhatsAppSessionContacts.Name] = [:]
     private var senderNames: [String: String] = [:]
     private var groups: [String: String] = [:]
     public private(set) var linkedJID: String?
@@ -72,10 +75,16 @@ public struct WhatsAppNames: Equatable, Sendable {
         let result = try JSONDecoder().decode(Result<Contact>.self, from: data)
         guard result.success else { throw WhatsAppInbox.Failure.invalidResponse }
         profiles.removeAll(keepingCapacity: true)
-        names.removeAll(keepingCapacity: true)
+        contacts.removeAll(keepingCapacity: true)
         for row in result.data ?? [] {
-            names[row.jid] = [row.alias, row.system_name, row.name].compactMap(Self.human).first
+            if let alias = Self.human(row.alias) { contacts[row.jid] = Name(text: alias, rank: Name.alias) }
+            else if let system = Self.human(row.system_name) { contacts[row.jid] = Name(text: system, rank: Name.system) }
+            else if let listed = Self.human(row.name) { contacts[row.jid] = Name(text: listed, rank: Name.listed) }
         }
+    }
+
+    mutating func replaceStored(_ values: [String: WhatsAppSessionContacts.Name]?) {
+        if let values { stored = values }
     }
 
     public mutating func setLinkedAccount(_ data: Data) throws {
@@ -105,7 +114,7 @@ public struct WhatsAppNames: Equatable, Sendable {
             canonical[lid] = jid
             portraitAliases[jid] = lid
             if senderNames[jid] == nil { senderNames[jid] = senderNames[lid] }
-            if names[jid] == nil { names[jid] = names[lid] ?? Self.human(row.name) }
+            if contacts[jid] == nil { contacts[jid] = contacts[lid] ?? Self.human(row.name).map { Name(text: $0, rank: Name.listed) } }
         }
         return verified
     }
@@ -155,7 +164,7 @@ public struct WhatsAppNames: Equatable, Sendable {
             let phone = digits + "@s.whatsapp.net"
             let candidates = [lid, phone].filter {
                 let id = key($0)
-                return canonical[$0] != nil || linkedJID == id || names[id] != nil || profiles[id] != nil || senderNames[id] != nil
+                return canonical[$0] != nil || linkedJID == id || names[id] != nil || held(id) != nil || senderNames[id] != nil
             }
             let verified = Set(candidates.map(key))
             guard verified.count == 1, let id = verified.first else { continue }
@@ -208,9 +217,20 @@ public struct WhatsAppNames: Equatable, Sendable {
         return person(chat.jid, suggested: chat.name)
     }
 
+    private func ranked(_ id: String) -> WhatsAppSessionContacts.Name? {
+        let read = Name.better(stored[id], profiles[id])
+        guard let listing = contacts[id], listing.rank != Name.listed || stored[id] == nil else { return read }
+        return Name.better(listing, read)
+    }
+
+    private func held(_ id: String) -> WhatsAppSessionContacts.Name? {
+        guard let alias = portraitAliases[id] else { return ranked(id) }
+        return Name.better(ranked(id), ranked(alias))
+    }
+
     public func person(_ jid: String, suggested: String) -> String {
         let id = key(jid)
-        if let name = names[id] ?? profiles[id]?.text ?? Self.human(suggested) ?? senderNames[id] { return name }
+        if let name = names[id] ?? held(id)?.text ?? Self.human(suggested) ?? senderNames[id] { return name }
         let address = id.components(separatedBy: "@")
         if address.count == 2, address[1] == "s.whatsapp.net", address[0].allSatisfy(\.isNumber) {
             return "+" + address[0]
@@ -218,12 +238,12 @@ public struct WhatsAppNames: Equatable, Sendable {
         return "Unknown contact"
     }
 
-    public func relayDirectory() -> (names: [String: String], groups: [String: String], aliases: [String: String]) {
+    public func relayDirectory(including shown: [String] = []) -> (names: [String: String], groups: [String: String], aliases: [String: String]) {
         var resolvedNames: [String: String] = [:]
-        let allIDs = Set(names.keys).union(profiles.keys).union(senderNames.keys)
+        let allIDs = Set(names.keys).union(contacts.keys).union(profiles.keys).union(senderNames.keys).union(shown)
         for rawID in allIDs {
             let id = key(rawID)
-            if let display = names[id] ?? profiles[id]?.text ?? senderNames[id] {
+            if let display = names[id] ?? held(id)?.text ?? senderNames[id] {
                 resolvedNames[id] = display
             }
         }

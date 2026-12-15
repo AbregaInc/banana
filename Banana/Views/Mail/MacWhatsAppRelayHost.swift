@@ -236,6 +236,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         if query.archivedChatsOnly == true {
             let chats = try await account.archivedChats(matching: query.query, limit: query.limit, account: accountID)
             let owner = await resolvedOwnerJID(accountID: accountID)
+            await account.resolveNames(Set(chats.map(\.jid)), account: accountID)
             guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
             let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: "") }
             return MessagingRelaySearchResponse(archivedChats: results, messages: [], nextCursor: nil, ownerJID: owner)
@@ -704,8 +705,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             return nil
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
+        let shown = account.chats.map(\.jid)
+        await account.resolveNames(Set(shown), account: accountID)
         guard account.accountID == accountID else { return nil }
-        let directory = account.names.relayDirectory()
+        let directory = account.names.relayDirectory(including: shown)
         let mappedChats = account.chats.map { chat in
             MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")
         }

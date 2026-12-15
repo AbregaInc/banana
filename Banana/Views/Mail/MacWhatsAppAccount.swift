@@ -807,15 +807,17 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 task = pending.task
             } else {
                 let snapshot = names
+                let store = root.appending(path: account)
                 task = Task {
-                    guard let data = try? await read(.contacts, account: account) else { return nil }
+                    let data = try? await read(.contacts, account: account)
                     let groups = try? await read(.groups, account: account)
                     let linked = try? await read(.linkedAccount, account: account)
                     return await Task.detached(priority: .utility) {
                         var directory = snapshot
-                        try? directory.replaceContacts(data)
+                        if let data { try? directory.replaceContacts(data) }
                         if let groups { try? directory.replaceGroups(groups) }
                         if let linked { try? directory.setLinkedAccount(linked) }
+                        directory.replaceStored(WhatsAppSessionContacts.directory(store: store, owner: directory.linkedJID))
                         return directory
                     }.value
                 }
