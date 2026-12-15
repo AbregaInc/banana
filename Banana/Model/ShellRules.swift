@@ -424,6 +424,15 @@ enum ShellToastInset {
     }
 }
 
+enum ShellComposerRoom {
+    static let topRow: Double = 52
+
+    static func height(window: Double, topInset: Double, keyboard: Double, bottomInset: Double, gap: Double) -> Double {
+        let covered = keyboard > 0 ? keyboard : max(0, bottomInset)
+        return max(0, window - max(0, topInset) - topRow - covered - max(0, gap))
+    }
+}
+
 enum MailKeyFocus {
     static func takes(inFront: Bool, typing: Bool, hardwareKeyboard: Bool) -> Bool {
         inFront && !typing && hardwareKeyboard

@@ -376,9 +376,9 @@ final class AgentInputUITest: XCTestCase {
 #endif
 
 final class AssistantUITest: XCTestCase {
-    private func launch(reset: Bool = true) -> XCUIApplication {
+    private func launch(reset: Bool = true, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["--assistant-test", "--ui-preview", "--disable-icloud", "-onboardingCompleted", "YES"]
+        app.launchArguments = ["--assistant-test", "--ui-preview", "--disable-icloud", "-onboardingCompleted", "YES"] + extra
         if reset { app.launchArguments.append("--assistant-reset") }
         app.launch()
         XCTAssertTrue(app.descendants(matching: .any)["assistant.input"].firstMatch.waitForExistence(timeout: 25), app.debugDescription)
@@ -400,6 +400,92 @@ final class AssistantUITest: XCTestCase {
         let menu = app.buttons["Sample data"]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
         menu.tap()
+    }
+    private func leads(_ first: XCUIElement, _ second: XCUIElement) -> Bool {
+        first.frame.minY < second.frame.minY - 1 || (abs(first.frame.minY - second.frame.minY) <= 1 && first.frame.minX > second.frame.maxX)
+    }
+    func testAnAwayMacOffersBothWaysToSendAndRemembersTheChoice() {
+        let away = ["--assistant-mac=unreachable"]
+        let app = launch(extra: away)
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let here = app.buttons["assistant.offline.answerHere"]
+        let later = app.buttons["assistant.offline.sendLater"]
+        let waiting = app.descendants(matching: .any)["assistant.offline.waiting"].firstMatch
+        let answered = app.descendants(matching: .any)["assistant.offline.answered"].firstMatch
+        let redo = app.buttons["assistant.offline.redo"]
+        XCTAssertFalse(here.exists || later.exists, "nothing is offered before there is something to send")
+
+        input.tap(); input.typeText("Plan my week")
+        XCTAssertTrue(here.waitForExistence(timeout: 10) && later.exists, app.debugDescription)
+        XCTAssertFalse(app.buttons["assistant.send"].exists, "the two ways replace the send control")
+        XCTAssertFalse(app.alerts.firstMatch.exists || app.sheets.firstMatch.exists)
+        XCTAssertTrue(here.isHittable && later.isHittable)
+        XCTAssertGreaterThanOrEqual(here.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(later.frame.height, 44)
+        XCTAssertTrue(leads(here, later), "an answer now leads until the person has chosen\n\(here.frame) \(later.frame)")
+        capture("Away Mac offers two ways to send", in: app)
+
+        later.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Waiting for Mac"].exists)
+        XCTAssertTrue(waitUntil { (input.value as? String) != "Plan my week" }, "a queued request leaves the composer")
+        XCTAssertFalse(app.staticTexts["Local reply: Plan my week"].exists, "a queued request is not answered on this device")
+        capture("Request waiting for the Mac", in: app)
+
+        input.tap(); input.typeText("Second question")
+        XCTAssertTrue(here.waitForExistence(timeout: 10) && later.exists, app.debugDescription)
+        XCTAssertTrue(leads(later, here), "the last choice leads next time\n\(here.frame) \(later.frame)")
+
+        app.buttons["assistant.offline.waiting.cancel"].firstMatch.tap()
+        XCTAssertTrue(waitUntil { !waiting.exists }, "Cancel removes the waiting request")
+
+        here.tap()
+        XCTAssertTrue(app.staticTexts["Local reply: Second question"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(answered.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(redo.exists)
+        capture("Answered on this device", in: app)
+
+        redo.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "with the Mac still away, the redo waits")
+        XCTAssertTrue(waitUntil { !redo.exists }, "a redo is asked for once")
+
+        app.terminate()
+        _ = launch(reset: false, extra: away)
+        XCTAssertTrue(waiting.waitForExistence(timeout: 15), "waiting requests survive a relaunch\n" + app.debugDescription)
+        XCTAssertTrue(answered.exists)
+
+        app.terminate()
+        _ = launch(reset: false, extra: ["--assistant-mac=reachable"])
+        let replies = app.staticTexts.matching(NSPredicate(format: "label == %@", "Local reply: Second question"))
+        XCTAssertTrue(waitUntil(timeout: 20) { !waiting.exists && replies.count == 2 },
+                      "the waiting request runs by itself once a Mac answers\n" + app.debugDescription)
+        XCTAssertFalse(here.exists || later.exists)
+        capture("Waiting request ran when the Mac came back", in: app)
+    }
+    func testAWaitingRequestCanBeAnsweredOnThisDevice() {
+        let app = launch(extra: ["--assistant-mac=unreachable"])
+        let input = app.descendants(matching: .any)["assistant.input"].firstMatch
+        let later = app.buttons["assistant.offline.sendLater"]
+        let waiting = app.descendants(matching: .any)["assistant.offline.waiting"].firstMatch
+        input.tap(); input.typeText("Summarise my notes")
+        XCTAssertTrue(later.waitForExistence(timeout: 10), app.debugDescription)
+        later.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), app.debugDescription)
+        let answerHere = app.buttons["assistant.offline.waiting.answerHere"].firstMatch
+        XCTAssertTrue(answerHere.isHittable)
+        XCTAssertGreaterThanOrEqual(answerHere.frame.height, 44)
+        answerHere.tap()
+        XCTAssertTrue(app.staticTexts["Local reply: Summarise my notes"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(waitUntil { !waiting.exists }, "an answered request stops waiting")
+        XCTAssertTrue(app.descendants(matching: .any)["assistant.offline.answered"].firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(app.staticTexts.matching(NSPredicate(format: "label == %@", "Local reply: Summarise my notes")).count, 1)
+    }
+    func testAReachableMacKeepsThePlainSendControl() {
+        let app = launch(extra: ["--assistant-mac=reachable"])
+        send("Hello Mac", in: app)
+        XCTAssertTrue(app.staticTexts["Local reply: Hello Mac"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertFalse(app.buttons["assistant.offline.answerHere"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["assistant.offline.answered"].firstMatch.exists)
     }
     func testConversationSurvivesRelaunchAndSelection() {
         let app = launch()

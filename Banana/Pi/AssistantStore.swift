@@ -228,6 +228,15 @@ final class AssistantStore: ObservableObject {
     }
     #if os(iOS)
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    @Published private(set) var offline = AssistantOfflineLedger()
+    @Published private(set) var rememberedOfflineChoice: AssistantOfflineChoice?
+    private var offlineChoiceKey: String { diagnostic ? "assistant.test.offlineChoice" : AssistantOfflineChoice.defaultsKey }
+    private var drainingOffline = false
+    private var macWatch: Task<Void, Never>?
+    #if DEBUG
+    private let simulatedMacReachable: Bool? = AssistantStore.simulatedMacReachability(ProcessInfo.processInfo.arguments)
+    #endif
+    private var offlineURL: URL { directory.appendingPathComponent("offline-requests.json") }
     #endif
     private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String }
     @Published private(set) var historyOwner: String?
@@ -265,6 +274,9 @@ final class AssistantStore: ObservableObject {
             UserDefaults.standard.removeObject(forKey: selectionKey)
             AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: defaults)
             UserDefaults.standard.removeObject(forKey: Self.savedNotesKey(diagnostic: true))
+            #if os(iOS)
+            UserDefaults.standard.removeObject(forKey: offlineChoiceKey)
+            #endif
         }
         #endif
         #if DEBUG
@@ -274,6 +286,8 @@ final class AssistantStore: ObservableObject {
             .mapValues { $0.compactMap { SavedNote($0) } }
         loadSyncMirrorFromDisk()
         #if os(iOS)
+        rememberedOfflineChoice = AssistantOfflineChoice.remembered(in: defaults, key: offlineChoiceKey)
+        loadOfflineLedger()
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.beginBackgroundCleanup() }
         })
@@ -284,17 +298,21 @@ final class AssistantStore: ObservableObject {
             MainActor.assumeIsolated {
                 self?.endBackgroundCleanup()
                 if self?.started == true { self?.setActive(true) }
+                self?.watchForMac()
             }
         })
         #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         observers.append(NotificationCenter.default.addObserver(forName: DesktopAssistantLink.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.started, self.active, !self.diagnostic else { return }
+                guard let self, !self.diagnostic else { return }
+                self.watchForMac()
+                guard self.started, self.active else { return }
                 self.refreshHostPending = true
                 self.refreshHostIfIdle()
             }
         })
         #endif
+        Task { @MainActor [weak self] in self?.watchForMac() }
         #elseif os(macOS)
         observers.append(NotificationCenter.default.addObserver(forName: MacLocalInference.memoryStopped,
                                                                 object: nil, queue: .main) { [weak self] _ in
@@ -720,6 +738,9 @@ final class AssistantStore: ObservableObject {
                     if let liveHost = self.host {
                         await self.applyPendingCloudSync(to: liveHost)
                     }
+                    #if os(iOS)
+                    self.drainOfflineQueue()
+                    #endif
                     #if DEBUG
                     self.verificationActivations += 1
                     self.verificationResumedBackgrounds = self.verificationBackgrounds
@@ -825,6 +846,12 @@ final class AssistantStore: ObservableObject {
             if active, !busy, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) {
                 Task { [weak self] in try? await self?.retryPendingInput() }
             }
+            #if os(iOS)
+            if !busy {
+                settleOfflineAnswers()
+                drainOfflineQueue()
+            }
+            #endif
         } else if let state = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let message = state["error"] as? String {
             error = message
         }
@@ -838,6 +865,10 @@ final class AssistantStore: ObservableObject {
     }
 
     func send(_ text: String) async -> Bool {
+        await send(text, requestID: UUID().uuidString)
+    }
+
+    private func send(_ text: String, requestID: String) async -> Bool {
         guard active, available, !sending, !busy, !changingConversation, let selected else { return false }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return false }
@@ -854,7 +885,7 @@ final class AssistantStore: ObservableObject {
                 try await retryPendingInput()
                 return false
             }
-            let input = PendingInput(conversation: selected, text: trimmed, requestId: UUID().uuidString)
+            let input = PendingInput(conversation: selected, text: trimmed, requestId: requestID)
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
             try await retryPendingInput()
             return historyGeneration == generation
@@ -1002,6 +1033,10 @@ final class AssistantStore: ObservableObject {
         available = false
         checkingAvailability = true
         error = nil
+        #if os(iOS)
+        drainingOffline = false
+        offline = AssistantOfflineLedger()
+        #endif
         #if BANANA_MODULE_FOOD
         surface = nil
         #endif
@@ -1014,6 +1049,10 @@ final class AssistantStore: ObservableObject {
         historyOwner = owner
         historyFiles.bind(owner)
         loadSyncMirrorFromDisk()
+        #if os(iOS)
+        loadOfflineLedger()
+        watchForMac()
+        #endif
         savedNotes = (UserDefaults.standard.dictionary(forKey: savedNotesKey) as? [String: [[String: String]]] ?? [:])
             .mapValues { $0.compactMap { SavedNote($0) } }
         if started { setActive(true) }
@@ -1065,12 +1104,199 @@ final class AssistantStore: ObservableObject {
     }
     #endif
 
+    #if os(iOS)
+    var selectionUsesMac: Bool {
+        #if DEBUG
+        if simulatedMacReachable != nil { return true }
+        #endif
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        return AssistantRoute.selectionUsesMac(isPaired: isDesktopPaired, isDiagnostic: diagnostic, keptOnDevice: peerLockedLocal)
+        #else
+        return false
+        #endif
+    }
+
+    var macReachable: Bool {
+        #if DEBUG
+        if let simulatedMacReachable { return simulatedMacReachable }
+        #endif
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        return desktopModel != nil
+        #else
+        return false
+        #endif
+    }
+
+    var offlineRoute: AssistantRoute {
+        AssistantRoute.resolve(selectionUsesMac: selectionUsesMac, macReachable: macReachable, remembered: rememberedOfflineChoice)
+    }
+
+    #if DEBUG
+    nonisolated static func simulatedMacReachability(_ arguments: [String]) -> Bool? {
+        guard let value = arguments.first(where: { $0.hasPrefix("--assistant-mac=") })?.dropFirst("--assistant-mac=".count) else { return nil }
+        return value == "reachable" ? true : value == "unreachable" ? false : nil
+    }
+    #endif
+
+    func chooseOffline(_ choice: AssistantOfflineChoice, text: String) async -> Bool {
+        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty, selected != nil else { return false }
+        if rememberedOfflineChoice != choice {
+            rememberedOfflineChoice = choice
+            choice.remember(in: .standard, key: offlineChoiceKey)
+        }
+        switch choice {
+        case .answerOnDevice: return await answerOnDevice(words, id: UUID().uuidString)
+        case .sendWhenMacIsBack: return waitForMac(words)
+        }
+    }
+
+    func cancelWaiting(_ id: String) {
+        guard offline.cancel(id) != nil else { return }
+        saveOfflineLedger()
+    }
+
+    func answerWaitingOnDevice(_ id: String) async {
+        guard let item = offline.waiting.first(where: { $0.id == id }), item.conversation == selected else { return }
+        _ = await answerOnDevice(item.text, id: item.id)
+    }
+
+    func redoOnMac(_ answer: String) {
+        guard offline.redoOnMac(answer, id: UUID().uuidString) != nil else { return }
+        saveOfflineLedger()
+        watchForMac()
+        drainOfflineQueue()
+    }
+
+    private func answerOnDevice(_ text: String, id: String) async -> Bool {
+        guard let conversation = selected else { return false }
+        guard offlineRoute.offersChoice else {
+            guard await send(text, requestID: id) else { return false }
+            offline.handedToMac(id)
+            saveOfflineLedger()
+            return true
+        }
+        let generation = historyGeneration, last = messages.last?.id
+        guard await send(text, requestID: id), generation == historyGeneration else { return false }
+        offline.answeringOnDevice(id: id, conversation: conversation, text: text, after: last)
+        if !busy { settleOfflineAnswers() }
+        saveOfflineLedger()
+        return true
+    }
+
+    private func waitForMac(_ text: String) -> Bool {
+        guard let conversation = selected, offline.enqueue(id: UUID().uuidString, conversation: conversation, text: text) != nil else { return false }
+        saveOfflineLedger()
+        watchForMac()
+        drainOfflineQueue()
+        return true
+    }
+
+    private func settleOfflineAnswers() {
+        guard let selected, !busy else { return }
+        let before = offline
+        offline.settle(conversation: selected,
+                       entries: messages.map { AssistantOfflineLedger.Entry(id: $0.id, role: $0.role, text: $0.text) })
+        if offline != before { saveOfflineLedger() }
+    }
+
+    private func drainOfflineQueue() {
+        guard !drainingOffline, active, available, !busy, !sending, !changingConversation, !retryingInput,
+              !FileManager.default.fileExists(atPath: pendingURL.path),
+              let item = offline.next(macReachable: macReachable) else { return }
+        drainingOffline = true
+        let generation = historyGeneration
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let handed = await self.handToMac(item, generation: generation)
+            guard self.historyGeneration == generation else { return }
+            self.drainingOffline = false
+            if handed { self.drainOfflineQueue() }
+        }
+    }
+
+    private func handToMac(_ item: AssistantOfflineLedger.Waiting, generation: UInt64) async -> Bool {
+        if item.conversation != selected {
+            do {
+                _ = try await call("select", ["id": item.conversation])
+            } catch {
+                guard historyGeneration == generation else { return false }
+                if Self.message(error).contains("Conversation not found") {
+                    offline.cancel(item.id)
+                    saveOfflineLedger()
+                    return true
+                }
+                return false
+            }
+        }
+        guard historyGeneration == generation, selected == item.conversation, macReachable,
+              offline.waiting.contains(item), await send(item.text, requestID: item.id),
+              historyGeneration == generation else { return false }
+        offline.handedToMac(item.id)
+        saveOfflineLedger()
+        return true
+    }
+
+    private func watchForMac() {
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        guard macWatch == nil, !diagnostic, !offline.waiting.isEmpty, isDesktopPaired,
+              UIApplication.shared.applicationState == .active else { return }
+        macWatch = Task { @MainActor [weak self] in
+            while let self, !Task.isCancelled, !self.offline.waiting.isEmpty, self.isDesktopPaired,
+                  UIApplication.shared.applicationState == .active {
+                let link = DesktopAssistantLink.shared
+                await link.probeAvailabilityIfNeeded()
+                if link.lastConnectedModel != nil { self.macAnswered() }
+                try? await Task.sleep(for: .seconds(DesktopAssistantLink.probeFreshness))
+            }
+            self?.macWatch = nil
+        }
+        #endif
+    }
+
+    private func macAnswered() {
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        guard !offline.waiting.isEmpty else { return }
+        if !started {
+            activate()
+        } else if desktopModel == nil {
+            guard active else { return }
+            refreshHostPending = true
+            refreshHostIfIdle()
+        } else {
+            drainOfflineQueue()
+        }
+        #endif
+    }
+
+    private func loadOfflineLedger() {
+        offline = AssistantOfflineLedger.decoded(try? Data(contentsOf: offlineURL))
+    }
+
+    private func saveOfflineLedger() {
+        do {
+            if offline.isEmpty {
+                if FileManager.default.fileExists(atPath: offlineURL.path) { try FileManager.default.removeItem(at: offlineURL) }
+                return
+            }
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try offline.encoded().write(to: offlineURL, options: .atomic)
+        } catch {}
+    }
+    #endif
+
     func deleteConversation(_ id: String) async {
         let draftKey = AssistantHistoryFiles.draftKey(legacyDraftKey, conversation: id)
         let generation = historyGeneration
         AssistantStreamingState.shared.clear()
         await perform("deleteConversation", ["id": id])
         if generation == historyGeneration, error == nil { UserDefaults.standard.removeObject(forKey: draftKey) }
+        #if os(iOS)
+        if generation == historyGeneration, error == nil {
+            offline.forget(conversation: id)
+            saveOfflineLedger()
+        }
+        #endif
         if !diagnostic {
             await postTurnSync()
         }
@@ -1105,6 +1331,9 @@ final class AssistantStore: ObservableObject {
                 }
                 self.savedNotes = [:]
                 self.selected = nil; self.messages = []; self.conversations = []; self.workspace = nil; self.busy = false
+                #if os(iOS)
+                self.offline = AssistantOfflineLedger()
+                #endif
                 #if BANANA_MODULE_FOOD
                 self.surface = nil
                 #endif

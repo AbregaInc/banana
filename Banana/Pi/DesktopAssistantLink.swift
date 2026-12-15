@@ -1507,7 +1507,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return reply.route
     }
 
-    func probeAvailabilityIfNeeded(maxAge: TimeInterval = 30) async {
+    nonisolated static let probeFreshness: TimeInterval = 30
+
+    func probeAvailabilityIfNeeded(maxAge: TimeInterval = DesktopAssistantLink.probeFreshness) async {
         guard isPaired, !storeCaptureInjected, targetHost?.target != nil else { return }
         if let activeModelProbe {
             _ = await activeModelProbe.value
