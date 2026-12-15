@@ -50,6 +50,16 @@ enum WhatsAppSyncJournal {
         "portrait request: \(outcome) in \(milliseconds(duration)) ms, \(saved) saved"
     }
 
+    static func recentPass(chats: Int, messages: Int, requests: Int, left: Int, duration: Duration) -> String {
+        "recent: \(messages) messages for \(chats) chats in \(requests) requests, \(left) chats left, \(pace(delivered: messages, duration: duration))"
+    }
+
+    static func recentComplete(chats: Int, messages: Int, sinceState: Duration?, sinceStart: Duration?) -> String {
+        "recent complete: \(chats) chats, \(messages) messages"
+            + (sinceState.map { ", \(milliseconds($0)) ms since state" } ?? "")
+            + (sinceStart.map { ", \(milliseconds($0)) ms since start" } ?? "")
+    }
+
     static func pace(delivered: Int, duration: Duration) -> String {
         "\(rate(delivered, over: duration)) messages/s over \(milliseconds(duration)) ms"
     }

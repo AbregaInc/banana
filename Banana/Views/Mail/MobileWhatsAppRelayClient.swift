@@ -40,6 +40,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     private var reachabilityJournal = ReachabilityJournal()
     private var journaledCensus: WhatsAppSyncJournal.Census?
+    private(set) var startedAt: ContinuousClock.Instant?
+    private(set) var liveStateAt: ContinuousClock.Instant?
 
     private func setReachability(_ reachable: Bool, error: Error? = nil) {
         if ReachabilityJournal.saysNothing(error) { return }
@@ -94,6 +96,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         state = nil
         latestStateMS = 0
         journaledCensus = nil
+        liveStateAt = nil
         cache = MessagingRelayThreadCache()
         actions = [:]
         threadRevisions = [:]
@@ -169,6 +172,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         wantsStarted = true
         guard isAccessAllowed, !started else { return }
         started = true
+        startedAt = .now
         PlaybackDiagnostics.shared.log("💬 relay", "starting, paired \(isPairedToMac)")
 
         NotificationCenter.default.publisher(for: AppSettings.whatsAppCloudSyncDidChange)
@@ -264,6 +268,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 guard self.isAccessAllowed, !Task.isCancelled else { return }
                 self.setReachability(true)
                 self.adoptState(remote)
+                if self.liveStateAt == nil { self.liveStateAt = .now }
                 if AppSettings.currentWhatsAppCloudSyncEnabled
                     && (self.needsSyncKey || !self.syncedKeyFromMacThisSession || !MessagingSyncCrypto.shared.hasExistingKey()) {
                     _ = await self.syncKeyFromMac()
@@ -675,6 +680,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         state = nil
         latestStateMS = 0
         journaledCensus = nil
+        liveStateAt = nil
         cache = MessagingRelayThreadCache()
         actions = [:]
         threadRevisions = [:]
