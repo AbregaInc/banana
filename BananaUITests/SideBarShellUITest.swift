@@ -139,6 +139,28 @@ final class SideBarShellUITest: XCTestCase {
         }
     }
 
+    func testAnOpenEmailKeepsBackArchiveAndReplyInOneSideBarGroup() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3",
+                                  "-UIPreferredContentSizeCategoryName", size])
+            let back = app.buttons[MailID.back], archive = app.buttons["mail.reader.archive"]
+            let reply = app.buttons["mail.reader.reply"]
+            XCTAssertTrue(back.waitForExistence(timeout: 15), app.debugDescription)
+            keep("reader-side-bar-\(size)")
+            for control in [back, archive, reply] {
+                XCTAssertTrue(control.exists && control.isHittable,
+                              "\(control.identifier) belongs in the side bar, not its overflow\n" + app.debugDescription)
+                XCTAssertEqual(control.frame.midX, back.frame.midX, accuracy: 2, "one column")
+            }
+            XCTAssertLessThan(back.frame.midY, archive.frame.midY)
+            XCTAssertLessThan(archive.frame.midY, reply.frame.midY)
+            reply.tap()
+            XCTAssertTrue(app.descendants(matching: .any)[MailID.composerBody].firstMatch.waitForExistence(timeout: 5),
+                          "Reply opens the composer\n" + app.debugDescription)
+            app.terminate()
+        }
+    }
+
     func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
         let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         let plan = try launch(["--tab", "plan"] + large)

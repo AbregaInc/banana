@@ -483,7 +483,7 @@ private struct MailConversationHeader: View {
     private var barRow: some View {
         let state = commands.snapshot
         return Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
