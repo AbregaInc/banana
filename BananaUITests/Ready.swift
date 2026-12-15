@@ -9,6 +9,13 @@ extension XCTestCase {
     }
 }
 
+enum TouchTarget {
+    static let minimum: CGFloat = 44
+    static let measurementError: CGFloat = 0.001
+
+    static func reaches(_ length: CGFloat) -> Bool { length >= minimum - measurementError }
+}
+
 extension XCUIApplication {
     func pointAtCenter(of element: XCUIElement) -> XCUICoordinate {
         let target = element.frame, origin = frame.origin
