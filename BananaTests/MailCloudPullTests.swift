@@ -743,7 +743,7 @@ final class MailCloudPullTests: XCTestCase {
 
     func testAPushThatFillsUntilItsTimeIsUpKeepsWhatItPulledAndIsNotAFailure() async throws {
         let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
-        let count = 400
+        let count = 2000
         let ids = (0..<count).map { "f\($0)" }
         await cloud.set(ids.enumerated().map { index, id in
             Entry(id: id, thread: "t-" + id, history: "100", date: Int64(5000 + index), labels: ["INBOX"], deleted: nil, content: true)
@@ -754,7 +754,7 @@ final class MailCloudPullTests: XCTestCase {
         source.reportReadFailure = { failures.append($0) }
         source.reportPushPull = { journal.append($0) }
         await cloud.slowContents(.milliseconds(300))
-        let first = await source.catchUpFromPush(budget: .seconds(2))
+        let first = await source.catchUpFromPush(budget: .seconds(5))
         let pull = try XCTUnwrap(source.lastPushPull)
         XCTAssertTrue(first, "the feed was read, so the push reached the mailbox")
         XCTAssertEqual(pull.stop, .budget)
@@ -767,7 +767,7 @@ final class MailCloudPullTests: XCTestCase {
         }
         let afterFirst = try await held()
         XCTAssertEqual(afterFirst, pull.stored, "everything fetched in the window is kept")
-        _ = await source.catchUpFromPush(budget: .seconds(2))
+        _ = await source.catchUpFromPush(budget: .seconds(5))
         let afterSecond = try await held()
         XCTAssertGreaterThan(afterSecond, afterFirst, "the next push continues")
         let asked = await cloud.asked.flatMap { $0 }
