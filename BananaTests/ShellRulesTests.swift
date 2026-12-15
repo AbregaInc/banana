@@ -28,6 +28,27 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellPage.shortcuts([.plan, .notes, .library, .settings]), [.notes, .plan])
     }
 
+    func testThePageSwitcherHidesWhenOnlyOnePageCanBeSwitchedTo() {
+        for mask in 0..<64 {
+            let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
+                                               food: mask & 4 != 0, notes: mask & 8 != 0,
+                                               library: mask & 16 != 0, review: mask & 32 != 0))
+            let switchable = pages.filter { !$0.opensOver }
+            XCTAssertEqual(ShellPage.switches(pages), switchable.count > 1)
+            XCTAssertEqual(ShellPage.shortcutsShown(pages), switchable.count > 1 ? ShellPage.shortcuts(pages) : [])
+            for bottomBar in [false, true] {
+                for verticalBar in [false, true] {
+                    XCTAssertEqual(ShellPage.sideBarSwitcherShown(bottomBar: bottomBar, verticalBar: verticalBar, pages: pages),
+                                   bottomBar && verticalBar && switchable.count > 1)
+                }
+            }
+        }
+        XCTAssertFalse(ShellPage.switches([.plan, .review, .settings]))
+        XCTAssertEqual(ShellPage.shortcutsShown([.plan, .settings]), [])
+        XCTAssertEqual(ShellPage.shortcutsShown([.plan, .notes, .settings]), [.notes, .plan])
+        XCTAssertFalse(ShellPage.sideBarSwitcherShown(bottomBar: true, verticalBar: true, pages: []))
+    }
+
     func testRecentSearchesTrimDeduplicateAndBoundExplicitSelections() {
         let previous = ["Lunch", "Tomorrow", "Run"]
         XCTAssertEqual(ShellSearchRules.record("  lunch \n", in: previous), ["lunch", "Tomorrow", "Run"])

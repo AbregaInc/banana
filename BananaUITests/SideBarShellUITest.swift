@@ -6,17 +6,25 @@ final class SideBarShellUITest: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ extra: [String]) throws -> XCUIApplication {
+    private func launch(_ extra: [String], modules: String = "everything") throws -> XCUIApplication {
         let named = ProcessInfo.processInfo.environment["SIDE_BAR_APP"] ?? ""
         let app = named.isEmpty ? XCUIApplication() : XCUIApplication(bundleIdentifier: named)
         app.launchArguments += ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health",
-                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
+                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", modules,
                                 "--no-hardware-keyboard"] + extra
         app.withoutSpaceSync()
         app.launch()
         XCTAssertTrue(waitUntil(timeout: 30) { app.textFields["shell.field"].exists || app.buttons["shell.reply"].exists }, app.debugDescription)
         try XCTSkipIf(app.buttons["shell.switcher"].exists, "this display has no system side bar")
         return app
+    }
+
+    private func switcherButton(_ app: XCUIApplication, _ page: String) -> XCUIElement? {
+        let field = app.textFields["shell.field"]
+        guard field.exists else { return nil }
+        let sideBar = field.frame.maxX
+        return app.buttons.matching(NSPredicate(format: "label == %@", page)).allElementsBoundByIndex
+            .first { $0.frame.minX >= sideBar && $0.isHittable }
     }
 
     private func keep(_ name: String) {
@@ -181,6 +189,19 @@ final class SideBarShellUITest: XCTestCase {
                       "the steps never sit on a message")
         older.tap()
         XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
+    }
+
+    func testTheSideBarSwitcherHidesWhenOnlyOnePageIsOn() throws {
+        let lone = try launch(["--tab", "plan"], modules: "none")
+        let more = lone.buttons["mobile.week.more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15), lone.debugDescription)
+        keep("lone-page")
+        XCTAssertNil(switcherButton(lone, "Plan"), "a lone page needs no switcher\n" + lone.debugDescription)
+        more.tap()
+        XCTAssertTrue(lone.buttons["page.more.settings"].waitForExistence(timeout: 5), "Settings stays reachable from Plan's options")
+        lone.terminate()
+        let many = try launch(["--tab", "plan"])
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(many, "Plan") != nil }, "several pages keep the switcher\n" + many.debugDescription)
     }
 
     func testPlanOptionsOpenFromTheSideBar() throws {

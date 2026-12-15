@@ -776,6 +776,7 @@ struct RootView: View {
     private var browseTabs: some View {
         tabs
         .environment(\.addOpensList, addOpensList)
+        .environment(\.shellPages, shellPages)
         .onChange(of: shell.state.tab) { _, tab in
             if BodyPage.holds(tab.tabBarHome), tab.tabBarHome.isShown(with: modules.effectiveChoice) { lastBody = tab.tabBarHome }
         }

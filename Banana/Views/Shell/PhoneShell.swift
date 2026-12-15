@@ -213,6 +213,7 @@ struct ShellBottomBar: View {
                                                 hidden: chrome.playerHidden,
                                                 fieldInUse: mode.hidesSideButtons || composing)
         let shortcuts = composing ? [] : ShellPage.shortcuts(pages)
+        let shownShortcuts = composing ? [] : ShellPage.shortcutsShown(pages)
         let remaining = pages.filter { !shortcuts.contains($0) }
         let waiting = ShellBadge.total(remaining, badges.counts, mail: badges.mailInbox)
         let switcherShown = !verticalBar && !mode.hidesSideButtons && !(composing && chrome.mailBoxOpen && widthClass != .regular)
@@ -233,8 +234,8 @@ struct ShellBottomBar: View {
                         switcherButton(waiting: waiting, selected: remaining.contains { $0 == ShellPage.showing(section) })
                     }
                     ShellFieldRow(section: section, search: ShellSearch.shared, showsChip: placement == .chip)
-                    if switcherShown && !shortcuts.isEmpty && !(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad) {
-                        shortcutBar(shortcuts)
+                    if switcherShown && !shownShortcuts.isEmpty && !(chrome.switcherOpen && UIDevice.current.userInterfaceIdiom == .pad) {
+                        shortcutBar(shownShortcuts)
                     }
                 }
             }
@@ -843,14 +844,16 @@ private struct VerticalBarEdgeReader: ViewModifier {
 private struct ShellPageModifier: ViewModifier {
     let bottomBar: Bool
     @Environment(\.verticalBarShell) private var verticalBar
+    @Environment(\.shellPages) private var pages
     func body(content: Content) -> some View {
+        let switcher = ShellPage.sideBarSwitcherShown(bottomBar: bottomBar, verticalBar: verticalBar, pages: pages)
         content
             .environment(\.bottomBarShell, bottomBar)
             .environment(\.wideShell, !bottomBar)
             .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
-            .toolbarVisibility(bottomBar && verticalBar ? .automatic : .hidden, for: .tabBar)
-            .background(TabBarHider(shows: bottomBar && verticalBar))
+            .toolbarVisibility(switcher ? .automatic : .hidden, for: .tabBar)
+            .background(TabBarHider(shows: switcher))
     }
 }
 

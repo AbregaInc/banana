@@ -76,6 +76,18 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         return [secondary, .plan].compactMap { $0 }
     }
 
+    static func switches(_ pages: [ShellPage]) -> Bool {
+        pages.filter { !$0.opensOver }.count > 1
+    }
+
+    static func shortcutsShown(_ pages: [ShellPage]) -> [ShellPage] {
+        switches(pages) ? shortcuts(pages) : []
+    }
+
+    static func sideBarSwitcherShown(bottomBar: Bool, verticalBar: Bool, pages: [ShellPage]) -> Bool {
+        bottomBar && verticalBar && switches(pages)
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 

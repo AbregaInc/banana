@@ -6,11 +6,11 @@ final class BottomBarShellUITest: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ extra: [String] = []) throws -> XCUIApplication {
+    private func launch(_ extra: [String] = [], modules: String = "everything") throws -> XCUIApplication {
         try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad, "the iPad has the rail")
         let app = XCUIApplication()
         app.launchArguments += ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health",
-                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything"] + extra
+                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", modules] + extra
         app.withoutSpaceSync()
         app.launch()
         XCTAssertTrue(app.buttons["shell.switcher"].waitForExistence(timeout: 30), app.debugDescription)
@@ -364,6 +364,17 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
         day.tap()
         XCTAssertTrue(any(app, "calendar.day.items.list").waitForExistence(timeout: 5), "the day's list")
+    }
+
+    func testALonePageHasNoShortcutButKeepsSettingsOneTapAway() throws {
+        let app = try launch(["--tab", "plan"], modules: "none")
+        XCTAssertFalse(app.buttons["shell.page.plan"].exists, "a lone page needs no button to reach itself")
+        shot("lone-page")
+        app.buttons["shell.switcher"].tap()
+        let settings = app.buttons["shell.page.settings"]
+        XCTAssertTrue(settings.waitForExistence(timeout: 3), app.debugDescription)
+        settings.tap()
+        XCTAssertTrue(app.buttons["sheet.close"].firstMatch.waitForExistence(timeout: 5), "Settings didn't open")
     }
 
     func testTheSwitcherOpensUpwardsClosesAndOpensEachPage() throws {
