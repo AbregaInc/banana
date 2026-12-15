@@ -75,8 +75,12 @@ private actor MobileWhatsAppTransport {
         return WhatsAppArchiveRecent.plan(chats.map { .init(jid: $0.jid, unread: $0.unread, lastMessageMS: $0.lastMessageMS) }, now: Date())
     }
 
+    private var hubArchiveFailures = 0
+
     func backfillPause(more: Bool) -> Int {
-        guard isUsingMacHub, let hubArchivePace else { return more ? 1 : 60 }
+        guard isUsingMacHub else { return more ? 1 : 60 }
+        if hubArchiveFailures > 0 { return WhatsAppArchivePace.retry(after: hubArchiveFailures) }
+        guard let hubArchivePace else { return more ? 1 : 60 }
         return hubArchivePace.pause(more: more)
     }
 
@@ -89,6 +93,8 @@ private actor MobileWhatsAppTransport {
         let generation = hubArchiveGeneration
         let task = Task { @MainActor [weak self] () -> Bool in
             guard let self else { return false }
+            let time = AppBackgroundTask(named: "WhatsApp history") { [weak self] in self?.hubArchiveTask?.cancel() }
+            defer { time.end() }
             do {
                 guard let store = try await self.prepareHubArchive(), generation == self.hubArchiveGeneration else { return false }
                 if !self.hubArchiveJournal.started {
@@ -96,17 +102,25 @@ private actor MobileWhatsAppTransport {
                     let saved = WhatsAppArchiveProgress.load(Self.hubArchiveFile)
                     PlaybackDiagnostics.shared.log("💬 archive", "starting, \(saved?.delivered ?? 0) messages so far, \(saved?.caughtUp == true ? "caught up" : "walking")")
                 }
-                let began = ContinuousClock.now
-                let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder, recent: self.hubRecentPlan) {
-                    generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
+                while true {
+                    let began = ContinuousClock.now
+                    let walk = try await link.walkWhatsAppArchive(owner: store.owner, directory: store.folder, recent: self.hubRecentPlan) {
+                        generation == self.hubArchiveGeneration && self.hubArchiveOwner == store.owner
+                    }
+                    self.hubArchiveFailures = 0
+                    self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
+                    guard walk.pass.more, UIApplication.shared.applicationState != .active else { return walk.pass.more }
+                    try await Task.sleep(for: .seconds(walk.pace.pause(more: true)))
+                    guard generation == self.hubArchiveGeneration else { return false }
                 }
-                self.noteHubArchive(walk.pass, pace: walk.pace, duration: began.duration(to: .now))
-                return walk.pass.more
             } catch {
-                let reason = error is CancellationError ? "" : error.localizedDescription
-                if !reason.isEmpty, self.hubArchiveJournal.pause != reason {
-                    self.hubArchiveJournal.pause = reason
-                    PlaybackDiagnostics.shared.log("💬 archive", "paused: \(reason)")
+                let reason = error is CancellationError || Task.isCancelled ? "" : error.localizedDescription
+                if !reason.isEmpty {
+                    self.hubArchiveFailures += 1
+                    if self.hubArchiveJournal.pause != reason {
+                        self.hubArchiveJournal.pause = reason
+                        PlaybackDiagnostics.shared.log("💬 archive", "paused: \(reason), next try in \(WhatsAppArchivePace.retry(after: self.hubArchiveFailures)) s")
+                    }
                 }
                 return false
             }

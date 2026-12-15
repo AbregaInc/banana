@@ -690,6 +690,12 @@ final class WhatsAppArchiveTests: XCTestCase {
         XCTAssertEqual(Archive.rows(0), 1)
     }
 
+    func testAFailedPassIsTriedAgainSoonThenEverLessOftenUpToTheIdlePause() {
+        XCTAssertEqual((1...7).map(WhatsAppArchivePace.retry), [5, 10, 20, 40, 60, 60, 60])
+        XCTAssertEqual(WhatsAppArchivePace.retry(after: 0), 5)
+        XCTAssertEqual(WhatsAppArchivePace.retry(after: .max), WhatsAppArchivePace.idle)
+    }
+
     func testReceivingTheSamePageTwiceKeepsOneCopy() throws {
         let mac = try store("desktop")
         let phone = try store("phone", receiver: owner)

@@ -462,6 +462,10 @@ enum WhatsAppArchivePace: String, Equatable {
         guard more else { return Self.idle }
         return self == .fast ? 0 : 5
     }
+
+    static func retry(after failures: Int) -> Int {
+        min(idle, 5 << min(max(failures, 1) - 1, 4))
+    }
 }
 
 enum WhatsAppArchiveRecent {
