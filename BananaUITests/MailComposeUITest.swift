@@ -1,3 +1,4 @@
+import Contacts
 import XCTest
 
 final class MailComposeUITest: MailUITestCase {
@@ -580,6 +581,144 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
         capture("WhatsApp sender card")
         tap(app.buttons["sheet.close"].firstMatch)
+    }
+
+    private static let busyGroup = "2@g.us"
+    private static let busyLatest = "busy-095"
+
+    private func bubble(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)["whatsapp.bubble." + id].firstMatch
+    }
+
+    private func reader(_ app: XCUIApplication, holding id: String) -> XCUIElement {
+        app.scrollViews.containing(.any, identifier: "whatsapp.bubble." + id).firstMatch
+    }
+
+    private func waitForFixturePhotos(_ app: XCUIApplication) {
+        let waiting = app.buttons.matching(NSPredicate(format: "label ENDSWITH '.jpg' OR label == 'Retry attachment'"))
+        XCTAssertTrue(waitUntil(timeout: 30) { waiting.count == 0 }, "the fixture photos never loaded")
+    }
+
+    private func assertStaysShown(_ message: XCUIElement, in reader: XCUIElement, atBottom: Bool, while seconds: TimeInterval, _ name: String) {
+        let end = Date().addingTimeInterval(seconds)
+        repeat {
+            let shown = message.frame, view = reader.frame
+            XCTAssertGreaterThanOrEqual(shown.minY, view.minY - 1, "\(name) scrolled above the reader: \(shown) in \(view)")
+            XCTAssertLessThanOrEqual(shown.maxY, view.maxY + 1, "\(name) slid below the reader: \(shown) in \(view)")
+            if atBottom { XCTAssertLessThan(view.maxY - shown.maxY, 40, "\(name) is not the last thing shown: \(shown) in \(view)") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        } while Date() < end
+    }
+
+    func testABusyGroupOpensAtItsLatestMessageAndStaysThereWhileItSettles() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        let latest = bubble(app, Self.busyLatest)
+        XCTAssertTrue(latest.waitForExistence(timeout: 15))
+        let view = reader(app, holding: Self.busyLatest)
+        XCTAssertTrue(view.exists)
+        waitForFixturePhotos(app)
+        assertStaysShown(latest, in: view, atBottom: true, while: 3, "The latest message")
+        capture("Busy group after its photos and portraits settle")
+    }
+
+    func testAChatOpenedAtAMessageStaysThereWhileTheChatSettles() throws {
+        let app = try reviewApp()
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud",
+                               "--messages-open-chat", Self.busyGroup, "--messages-open-message", "busy-041"]
+        app.launch()
+        let found = bubble(app, "busy-041")
+        XCTAssertTrue(found.waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["Jump to latest"].waitForExistence(timeout: 5))
+        let view = reader(app, holding: "busy-041")
+        waitForFixturePhotos(app)
+        assertStaysShown(found, in: view, atBottom: false, while: 3, "The message the chat opened at")
+        capture("A chat opened at a message")
+        tap(app.buttons["Jump to latest"])
+        assertStaysShown(bubble(app, Self.busyLatest), in: view, atBottom: true, while: 2, "The latest message after Jump to latest")
+    }
+
+    func testEarlierMessagesKeepTheFirstShownMessageInPlace() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        XCTAssertTrue(bubble(app, Self.busyLatest).waitForExistence(timeout: 15))
+        waitForFixturePhotos(app)
+        let view = reader(app, holding: Self.busyLatest)
+        let earlier = app.buttons["Earlier messages"]
+        for _ in 0..<40 where !(earlier.exists && earlier.isHittable) { view.swipeDown(velocity: .fast) }
+        XCTAssertTrue(earlier.isHittable)
+        let first = bubble(app, "busy-021")
+        XCTAssertTrue(first.exists)
+        let before = first.frame.minY
+        earlier.tap()
+        XCTAssertTrue(bubble(app, "busy-000").waitForExistence(timeout: 10))
+        assertStaysShown(first, in: view, atBottom: false, while: 2, "The first message shown before Earlier messages")
+        XCTAssertLessThan(abs(first.frame.minY - before), 80, "The first message moved from \(before) to \(first.frame.minY)")
+        capture("Earlier messages loaded above the first shown message")
+    }
+
+    func testAGroupMemberCardMessagesThemAndOffersToSaveTheirNumber() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        tap(app.buttons["whatsapp.sender." + Self.busyLatest])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["+15550100106"].exists)
+        tap(app.buttons["contact.card.addToContacts"])
+        let create = app.descendants(matching: .any)["Create New Contact"].firstMatch
+        let existing = app.descendants(matching: .any)["Add to Existing Contact"].firstMatch
+        XCTAssertTrue(create.waitForExistence(timeout: 10) && create.isHittable, app.debugDescription)
+        XCTAssertTrue(existing.waitForExistence(timeout: 5) && existing.isHittable, app.debugDescription)
+        capture("Adding a group member to Contacts")
+        tap(app.navigationBars["Add to Contacts"].buttons.firstMatch)
+        capture("Group member card")
+        tap(app.buttons["contact.card.message"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Tariq Bell"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.bubble(app, Self.busyLatest).exists })
+        capture("A new chat with a group member")
+    }
+
+    func testSavingAGroupMemberReturnsToTheirCard() throws {
+        let store = CNContactStore()
+        try XCTSkipUnless(CNContactStore.authorizationStatus(for: .contacts) == .authorized,
+                          "Grant the test runner Contacts access: this test deletes the contact it saves")
+        func removeSaved() throws {
+            let keys = [CNContactPhoneNumbersKey] as [CNKeyDescriptor]
+            let saved = try store.unifiedContacts(matching: CNContact.predicateForContacts(matchingName: "Tariq Bell"), keysToFetch: keys)
+                .filter { $0.phoneNumbers.contains { $0.value.stringValue.filter(\.isNumber).hasSuffix("15550100106") } }
+            guard !saved.isEmpty else { return }
+            let request = CNSaveRequest()
+            for contact in saved { request.delete(contact.mutableCopy() as! CNMutableContact) }
+            try store.execute(request)
+        }
+        try removeSaved()
+        addTeardownBlock { try? removeSaved() }
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        tap(app.buttons["whatsapp.sender." + Self.busyLatest])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        tap(app.buttons["contact.card.addToContacts"])
+        tap(app.descendants(matching: .any)["Create New Contact"].firstMatch)
+        tap(app.buttons["Done"].firstMatch)
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.buttons["contact.card.message"].exists)
+        XCTAssertFalse(app.buttons["contact.card.addToContacts"].exists)
+        capture("A group member's card after saving them")
+    }
+
+    func testAGroupMemberKnownOnlyByALinkedIdentityCanBeMessagedButNotSaved() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.busyGroup)
+        tap(app.buttons["whatsapp.sender.busy-093"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["contact.card.message"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["contact.card.addToContacts"].exists)
+        capture("Group member known only by a linked identity")
+        tap(app.buttons["contact.card.message"])
+        XCTAssertTrue(app.navigationBars["Contact"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Omar Aziz"].waitForExistence(timeout: 10))
+        XCTAssertTrue(waitUntil(timeout: 10) { !self.bubble(app, Self.busyLatest).exists })
+        capture("A new chat with a member known by a linked identity")
     }
 
     func testAChatsMoreMenuReportsAProblemWithTheConversation() throws {

@@ -152,6 +152,60 @@ import Testing
     #expect(begin("newest", at: now + .seconds(19)))
 }
 
+@Test func aReaderHoldsTheLatestMessageUntilThePersonScrollsAway() {
+    var hold = WhatsAppInbox.ReadingHold(anchor: nil)
+    #expect(hold.target == .latest)
+    hold.userStopped(atLatest: false)
+    #expect(hold.target == .latest)
+    hold.userMoved()
+    #expect(hold.target == nil)
+    hold.userStopped(atLatest: false)
+    #expect(hold.target == nil)
+    hold.userStopped(atLatest: true)
+    #expect(hold.target == .latest)
+}
+
+@Test func aReaderOpenedAtAMessageHoldsItUntilThePersonScrollsOrAsksForTheLatest() {
+    var hold = WhatsAppInbox.ReadingHold(anchor: "found")
+    #expect(hold.target == .message("found"))
+    hold.userStopped(atLatest: true)
+    #expect(hold.target == .message("found"))
+    hold.show(anchor: nil)
+    #expect(hold.target == .latest)
+    hold.show(anchor: "other")
+    hold.userMoved()
+    hold.userStopped(atLatest: false)
+    #expect(hold.target == nil)
+}
+
+@Test func earlierMessagesKeepTheFirstShownMessageInPlace() {
+    var hold = WhatsAppInbox.ReadingHold(anchor: nil)
+    hold.userMoved()
+    hold.keepAtTop(nil)
+    #expect(hold.target == nil)
+    hold.keepAtTop("first")
+    #expect(hold.target == .top("first"))
+    hold.userStopped(atLatest: false)
+    #expect(hold.target == .top("first"))
+}
+
+@Test func aTopUpAddsMessagesAboveTheLatestWithoutChangingIt() throws {
+    func row(_ id: String, minute: Int) -> [String: Any] {
+        ["ChatJID": "1@g.us", "MsgID": id, "SenderName": "Noor Haddad", "SenderJID": "15550100101@s.whatsapp.net",
+         "FromMe": false, "Text": id, "DisplayText": id, "MediaType": "", "Revoked": false, "DeletedForMe": false,
+         "Timestamp": String(format: "2026-12-16T07:%02d:00Z", minute)]
+    }
+    func timeline(_ rows: [[String: Any]]) throws -> WhatsAppInbox.Timeline {
+        let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": Array(rows.reversed())]])
+        return WhatsAppInbox.timeline(records: try WhatsAppInbox.records(data), cursor: nil, in: "1@g.us", names: WhatsAppNames())
+    }
+    let held = try timeline([row("a", minute: 1), row("d", minute: 4)])
+    let fetched = try timeline([row("b", minute: 2), row("c", minute: 3), row("d", minute: 4)])
+    let merged = WhatsAppInbox.merged(archive: held, live: fetched, complete: false)
+    #expect(held.messages.map(\.id) == ["a", "d"])
+    #expect(merged.messages.map(\.id) == ["a", "b", "c", "d"])
+}
+
 @Test func transcriptIsOrderedAndScoped() throws {
     let rows = ["new", "deleted", "foreign", "old"].map {
         ["ChatJID": $0 == "foreign" ? "other" : "selected", "MsgID": $0, "SenderName": "",

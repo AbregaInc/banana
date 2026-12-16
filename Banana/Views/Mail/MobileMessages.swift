@@ -58,7 +58,7 @@ private actor MobileWhatsAppTransport {
 @MainActor final class MobileWhatsApp: ObservableObject {
     static let shared = MobileWhatsApp()
     enum Destination: Equatable {
-        case chat(WhatsAppChat, String), mail(MailConversationID), mailResults(String)
+        case chat(WhatsAppChat, String?), mail(MailConversationID), mailResults(String)
     }
     @Published var destination: Destination?
     let relayClient = MobileWhatsAppRelayClient.shared
@@ -507,6 +507,30 @@ private actor MobileWhatsAppTransport {
             chatsSubject.send()
         }
         objectWillChange.send()
+    }
+
+    private var startedChats: [String: WhatsAppChat] = [:]
+
+    func startedChat(_ jid: String, owner: String?) -> WhatsAppChat? {
+        guard let owner, owner == ownerAccount else { return nil }
+        return startedChats[owner + ":" + names.key(jid)]
+    }
+
+    func openDirectChat(for jid: String, name: String, besides open: String?) -> (() -> Void)? {
+        let canonical = names.key(jid)
+        guard isAccessAllowed, let owner = ownerAccount, EntityReference.isWhatsAppPerson(canonical),
+              open.map(names.key) != canonical else { return nil }
+        let existing = chats.first { $0.kind == "dm" && names.key($0.jid) == canonical }
+        let peer = existing ?? WhatsAppChat(jid: canonical, name: names.person(canonical, suggested: name), kind: "dm",
+                                            last_message_ts: Date(), archived: false, unread: false)
+        return { [weak self] in
+            guard let self, self.isAccessAllowed, self.ownerAccount == owner else { return }
+            if existing == nil { self.startedChats[owner + ":" + canonical] = peer }
+            if MessagesInboxController.shared.accountScope == .email {
+                MessagesInboxController.shared.accountScope = .all
+            }
+            self.destination = .chat(peer, nil)
+        }
     }
 
     var isUsingMacHub: Bool { !hasSavedSession }
@@ -1312,6 +1336,7 @@ struct MobileWhatsAppReader: View {
     @State private var limit = 75
     @State private var hasEarlier = false
     @State private var atBottom = false
+    @State private var hold: WhatsAppInbox.ReadingHold
     @State private var readBoundary = WhatsAppInbox.ReadBoundary()
     @State private var checkRevision = 0
     @State private var error: String?
@@ -1336,6 +1361,7 @@ struct MobileWhatsAppReader: View {
         self.onReading = onReading
         self.onMarkRead = onMarkRead
         self.chat = chat
+        _hold = State(initialValue: WhatsAppInbox.ReadingHold(anchor: anchor.wrappedValue))
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
         let thread = MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat.id)
         _draft = AppStorage(wrappedValue: initial, "whatsappMobileDraft:" + thread)
@@ -1355,7 +1381,12 @@ struct MobileWhatsAppReader: View {
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 6) {
-                    if hasEarlier { Button("Earlier messages") { limit += 75 } }
+                    if hasEarlier {
+                        Button("Earlier messages") {
+                            hold.keepAtTop(items.first?.id)
+                            limit += 75
+                        }
+                    }
                     ForEach(items) { item in
                         let message = item.message
                         VStack(spacing: 6) {
@@ -1491,32 +1522,31 @@ struct MobileWhatsAppReader: View {
                             }
                         }
                     }
+                    Color.clear.frame(height: 0).id(Self.end)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal)
             }
+            .defaultScrollAnchor(hold.target == .latest ? .bottom : nil, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
-            .onChange(of: items, initial: true) { oldItems, newItems in
-                if let target = anchor,
-                   let match = newItems.first(where: { $0.id == target || $0.photos.contains(where: { $0.id == target }) }) {
-                    proxy.scrollTo(match.id, anchor: .center)
-                } else if anchor == nil, let latest = newItems.last?.id,
-                          oldItems.isEmpty || (atBottom && oldItems.last?.id != latest) {
-                    proxy.scrollTo(latest, anchor: .bottom)
+            .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, _ in
+                follow(proxy)
+            }
+            .onScrollPhaseChange { _, phase in
+                switch phase {
+                case .interacting, .animating: hold.userMoved()
+                case .idle: hold.userStopped(atLatest: atBottom)
+                default: break
                 }
             }
+            .onChange(of: items, initial: true) { _, _ in follow(proxy) }
+            .onChange(of: hold) { _, _ in follow(proxy) }
             .onChange(of: account.pendingMessages(in: chat.id).last?.id) { _, last in
-                guard anchor == nil, let last else { return }
-                proxy.scrollTo(last, anchor: .bottom)
+                guard anchor == nil, last != nil else { return }
+                hold.show(anchor: nil)
+                follow(proxy)
             }
-            .onChange(of: anchor) { _, target in
-                if let target,
-                   let match = items.first(where: { $0.id == target || $0.photos.contains(where: { $0.id == target }) }) {
-                    proxy.scrollTo(match.id, anchor: .center)
-                } else if target == nil, let latest = items.last?.id {
-                    proxy.scrollTo(latest, anchor: .bottom)
-                }
-            }
+            .onChange(of: anchor) { _, target in hold.show(anchor: target) }
             }
             if let error { Text(error).font(.caption) }
             HStack(alignment: .bottom, spacing: DS.Space.xs) {
@@ -1545,6 +1575,7 @@ struct MobileWhatsAppReader: View {
             .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
         .modifier(MobileWhatsAppPhotos())
+        .environment(\.whatsAppChatOnScreen, chat.id)
         .modifier(ProvidesConversationReport(page: .mail) {
             ReportedConversation(service: "whatsapp", kind: chat.kind, transport: account.isUsingMacHub ? "mac" : "direct",
                                  online: account.status.Online, messageIDs: messages.map(\.id), waiting: account.reportedWaiting(in: chat.id))
@@ -1559,6 +1590,26 @@ struct MobileWhatsAppReader: View {
                 let interval = account.isUsingMacHub ? 8 : 3
                 do { try await Task.sleep(for: .seconds(interval), tolerance: .milliseconds(300)) } catch { return }
             }
+        }
+    }
+
+    private static let end = "whatsapp.reader.end"
+
+    private struct Extent: Equatable {
+        let content: CGFloat
+        let shown: CGFloat
+    }
+
+    private func follow(_ proxy: ScrollViewProxy) {
+        switch hold.target {
+        case .latest: proxy.scrollTo(Self.end, anchor: .bottom)
+        case let .message(id):
+            if let match = items.first(where: { $0.id == id || $0.photos.contains(where: { $0.id == id }) }) {
+                proxy.scrollTo(match.id, anchor: .center)
+            }
+        case let .top(id):
+            if items.first?.id != id, items.contains(where: { $0.id == id }) { proxy.scrollTo(id, anchor: .top) }
+        case nil: break
         }
     }
 
@@ -1617,6 +1668,7 @@ struct MobileWhatsAppReader: View {
 private struct MobileWhatsAppBody: View {
     let message: WhatsAppText
     @Environment(\.openEntityCard) private var openEntityCard
+    @Environment(\.whatsAppChatOnScreen) private var chatOnScreen
     @State private var formatted: AttributedString?
     @State private var contact: WhatsAppMention?
     var body: some View {
@@ -1629,7 +1681,7 @@ private struct MobileWhatsAppBody: View {
                 if url.scheme == "banana-mention", let index = Int(url.lastPathComponent), let mentions = message.mentions, mentions.indices.contains(index) {
                     let mention = mentions[index]
                     if let openEntityCard {
-                        openEntityCard(EntityCardRequest(reference: EntityReference(endpoint: .whatsApp(mention.jid), name: mention.name, context: "WhatsApp", phone: mention.phone)))
+                        openEntityCard(EntityCardRequest(reference: EntityReference(endpoint: .whatsApp(mention.jid), name: mention.name, context: "WhatsApp", phone: mention.phone), chatOnScreen: chatOnScreen))
                     } else {
                         contact = mention
                     }
@@ -1639,7 +1691,7 @@ private struct MobileWhatsAppBody: View {
             })
             .sheet(isPresented: Binding(get: { contact != nil }, set: { if !$0 { contact = nil } })) {
                 if let contact {
-                    MobileEntityCard(reference: EntityReference(endpoint: .whatsApp(contact.jid), name: contact.name, context: "WhatsApp", phone: contact.phone))
+                    MobileEntityCard(reference: EntityReference(endpoint: .whatsApp(contact.jid), name: contact.name, context: "WhatsApp", phone: contact.phone), chatOnScreen: chatOnScreen)
                 }
             }
     }

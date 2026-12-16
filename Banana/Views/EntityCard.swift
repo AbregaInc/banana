@@ -106,8 +106,29 @@ struct EntityCard: View {
     @State private var expanded = false
     @State private var portrait = false
     @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
+    @State private var resolved = false
+    @State private var contactsFailed = false
 
     private var profile: EntityProfile { EntityProfile(reference: reference, contact: entity) }
+
+    private func addToContacts(_ draft: EntityContactDraft) {
+        contactsFailed = false
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let title = (draft.name ?? draft.phone).components(separatedBy: CharacterSet(charactersIn: "/:\\")).joined(separator: " ")
+        let file = folder.appending(path: title + ".vcf")
+        guard let card = draft.vCard,
+              let contacts = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.AddressBook"),
+              (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
+              (try? card.write(to: file, options: .atomic)) != nil else {
+            contactsFailed = true
+            return
+        }
+        NSWorkspace.shared.open([file], withApplicationAt: contacts, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            Task { @MainActor in
+                if error == nil { close() } else { contactsFailed = true }
+            }
+        }
+    }
 
     private var usesSavedPhoto: Bool {
         if case .whatsApp = reference.endpoint { return false }
@@ -117,6 +138,7 @@ struct EntityCard: View {
     private func changeLink(_ id: String?) {
         UserDefaults.standard.set(id, forKey: EntityContacts.preference(reference.endpoint))
         entity = nil
+        resolved = false
         revision += 1
     }
 
@@ -203,7 +225,11 @@ struct EntityCard: View {
                 if case let .whatsApp(jid) = reference.endpoint { return directory?.openDirectChat(for: jid) }
                 return nil
             }()
-            if let chatAction { Button { close(); chatAction() } label: { Label("Open chat", systemImage: "bubble.left") } }
+            if let chatAction { Button { close(); chatAction() } label: { Label("Message", systemImage: "bubble.left") } }
+            if resolved, let draft = profile.unsavedContact {
+                Button { addToContacts(draft) } label: { Label("Add to Contacts", systemImage: "person.crop.circle.badge.plus") }
+                if contactsFailed { Text("Contacts couldn’t open this card.").font(.caption).foregroundStyle(.red) }
+            }
             if let showDetails {
                 Button("Message details") {
                     close()
@@ -241,11 +267,12 @@ struct EntityCard: View {
         .padding(16).frame(width: 288, alignment: .leading)
         .task(id: revision) {
             let match = await EntityContacts.resolve(reference, override: UserDefaults.standard.string(forKey: EntityContacts.preference(reference.endpoint)))
-            if !Task.isCancelled { entity = match }
+            if !Task.isCancelled { entity = match; resolved = true }
         }
         .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in
             permission = CNContactStore.authorizationStatus(for: .contacts)
             entity = nil
+            resolved = false
             revision += 1
         }
     }
@@ -280,6 +307,11 @@ struct EntityCardRequest: Identifiable {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
     var showDetails: (() -> Void)? = nil
+    var chatOnScreen: String? = nil
+}
+
+extension EnvironmentValues {
+    @Entry var whatsAppChatOnScreen: String?
 }
 
 private struct OpenEntityCardKey: EnvironmentKey {
@@ -299,11 +331,12 @@ struct EntityNameButton<Title: View>: View {
     var showDetails: (() -> Void)? = nil
     @ViewBuilder var title: () -> Title
     @Environment(\.openEntityCard) private var openEntityCard
+    @Environment(\.whatsAppChatOnScreen) private var chatOnScreen
     @State private var showing = false
 
     var body: some View {
         Button {
-            let request = EntityCardRequest(reference: reference, email: email, showDetails: showDetails)
+            let request = EntityCardRequest(reference: reference, email: email, showDetails: showDetails, chatOnScreen: chatOnScreen)
             if let openEntityCard {
                 openEntityCard(request)
             } else {
@@ -314,7 +347,7 @@ struct EntityNameButton<Title: View>: View {
             .tint(.primary)
             .accessibilityLabel(reference.name)
             .accessibilityHint("Shows contact card")
-            .sheet(isPresented: $showing) { MobileEntityCard(reference: reference, email: email, showDetails: showDetails) }
+            .sheet(isPresented: $showing) { MobileEntityCard(reference: reference, email: email, showDetails: showDetails, chatOnScreen: chatOnScreen) }
     }
 }
 
@@ -322,12 +355,18 @@ struct MobileEntityCard: View {
     let reference: EntityReference
     var email: ((String) -> Void)? = nil
     var showDetails: (() -> Void)? = nil
+    var chatOnScreen: String? = nil
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var whatsApp = MobileWhatsApp.shared
     @State private var entity: ContactEntity?
     @State private var saved: CNContact?
     @State private var revision = 0
     @State private var permission = CNContactStore.authorizationStatus(for: .contacts)
     @State private var showsPhoto = false
+    @State private var resolved = false
+    @State private var adding: EntityContactDraft?
+    @State private var added = false
+    @State private var detent = PresentationDetent.medium
 
     private static let portrait: CGFloat = 48
 
@@ -370,6 +409,17 @@ struct MobileEntityCard: View {
                         }
                     }
                 }
+                if let message = profile.whatsAppPerson.flatMap({
+                    whatsApp.openDirectChat(for: $0, name: profile.name, besides: chatOnScreen)
+                }) {
+                    Section {
+                        Button {
+                            dismiss()
+                            Task { @MainActor in message() }
+                        } label: { Label("Message", systemImage: "bubble.left") }
+                        .accessibilityIdentifier("contact.card.message")
+                    }
+                }
                 ForEach(profile.methods, id: \.endpoint.key) { method in
                     VStack(alignment: .leading) {
                         Text(method.label).font(.caption).foregroundStyle(.secondary)
@@ -382,11 +432,20 @@ struct MobileEntityCard: View {
                 }
                 if let saved {
                     NavigationLink("All contact details") { SavedContactView(contact: saved) }
-                } else if reference.allowsMatching && permission == .notDetermined {
-                    Button("Look up in Contacts") {
-                        Task {
-                            _ = try? await CNContactStore().requestAccess(for: .contacts)
-                            refresh()
+                } else {
+                    if resolved && !added && profile.unsavedContact != nil {
+                        Button {
+                            detent = .large
+                            adding = profile.unsavedContact
+                        } label: { Label("Add to Contacts", systemImage: "person.crop.circle.badge.plus") }
+                            .accessibilityIdentifier("contact.card.addToContacts")
+                    }
+                    if reference.allowsMatching && permission == .notDetermined {
+                        Button("Look up in Contacts") {
+                            Task {
+                                _ = try? await CNContactStore().requestAccess(for: .contacts)
+                                refresh()
+                            }
                         }
                     }
                 }
@@ -402,6 +461,14 @@ struct MobileEntityCard: View {
             }
             .navigationTitle("Contact").navigationBarTitleDisplayMode(.inline)
             .toolbar { SheetClose { dismiss() } }
+            .navigationDestination(item: $adding) { draft in
+                UnknownContactView(draft: draft) {
+                    added = true
+                    adding = nil
+                    refresh()
+                }
+                .navigationTitle("Add to Contacts").navigationBarTitleDisplayMode(.inline)
+            }
             .navigationDestination(isPresented: $showsPhoto) {
                 if let jid = profile.portraitJID {
                     WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {
@@ -414,7 +481,7 @@ struct MobileEntityCard: View {
             }
         }
         .modifier(MobileWhatsAppPhotos())
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .large], selection: $detent)
         .presentationDragIndicator(.visible)
         .onReceive(NotificationCenter.default.publisher(for: .CNContactStoreDidChange)) { _ in refresh() }
         .task(id: revision) {
@@ -424,7 +491,7 @@ struct MobileEntityCard: View {
                 guard let match else { return nil as CNContact? }
                 return try? CNContactStore().unifiedContact(withIdentifier: match.id, keysToFetch: [descriptor])
             }.value
-            if !Task.isCancelled { entity = match; saved = contact }
+            if !Task.isCancelled { entity = match; saved = contact; resolved = true }
         }
     }
 
@@ -432,7 +499,35 @@ struct MobileEntityCard: View {
         permission = CNContactStore.authorizationStatus(for: .contacts)
         entity = nil
         saved = nil
+        resolved = false
         revision += 1
+    }
+}
+
+private struct UnknownContactView: UIViewControllerRepresentable {
+    let draft: EntityContactDraft
+    let finish: () -> Void
+
+    final class Coordinator: NSObject, CNContactViewControllerDelegate {
+        var finish: () -> Void
+        init(_ finish: @escaping () -> Void) { self.finish = finish }
+        func contactViewController(_ viewController: CNContactViewController, didCompleteWith contact: CNContact?) {
+            if contact != nil { finish() }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish) }
+
+    func makeUIViewController(context: Context) -> CNContactViewController {
+        let controller = CNContactViewController(forUnknownContact: draft.contact)
+        controller.contactStore = CNContactStore()
+        controller.allowsActions = false
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ controller: CNContactViewController, context: Context) {
+        context.coordinator.finish = finish
     }
 }
 

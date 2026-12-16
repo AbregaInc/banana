@@ -491,6 +491,25 @@ public enum WhatsAppInbox {
         }
     }
 
+    struct ReadingHold: Equatable, Sendable {
+        enum Target: Equatable, Sendable { case latest, message(String), top(String) }
+        private(set) var target: Target?
+
+        init(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+
+        mutating func show(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+
+        mutating func keepAtTop(_ id: String?) {
+            if let id { target = .top(id) }
+        }
+
+        mutating func userMoved() { target = nil }
+
+        mutating func userStopped(atLatest: Bool) {
+            if target == nil && atLatest { target = .latest }
+        }
+    }
+
     public struct ChatItem: Identifiable, Equatable, Sendable {
         public let message: WhatsAppText
         public var photos: [WhatsAppText] = []
