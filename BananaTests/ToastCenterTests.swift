@@ -189,4 +189,17 @@ final class ToastCenterTests: XCTestCase {
         await center.commitPending()
         XCTAssertEqual(written, ["a"], "and the second was undone")
     }
+
+    func testHeldRemovalsStayHiddenPastTheUndoWindow() async {
+        let center = ToastCenter()
+        center.holdHidden(["event-a"], for: "calendar")
+        await center.deferRemoval(id: "note-1", message: "Deleted note", failure: { $0 }) { nil }
+        XCTAssertEqual(center.hiddenIDs, ["event-a", "note-1"])
+        await center.commitPending()
+        XCTAssertEqual(center.hiddenIDs, ["event-a"], "the calendar's pending delete outlives the toast")
+        center.holdHidden(["event-b"], for: "calendar")
+        XCTAssertEqual(center.hiddenIDs, ["event-b"])
+        center.holdHidden([], for: "calendar")
+        XCTAssertEqual(center.hiddenIDs, [])
+    }
 }
