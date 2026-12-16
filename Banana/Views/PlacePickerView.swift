@@ -85,9 +85,7 @@ struct PlacePickerView: View {
             .searchable(text: $query, prompt: "Business name or address")
             .onSubmit(of: .search) { startSearch() }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                SheetCancel { dismiss() }
             }
             .task {
                 query = locationText

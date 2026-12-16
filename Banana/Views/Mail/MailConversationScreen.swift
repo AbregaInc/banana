@@ -483,28 +483,28 @@ private struct MailConversationHeader: View {
     private var barRow: some View {
         let state = commands.snapshot
         return Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.act(.done) } label: { Image(systemName: "archivebox") }
                     .disabled(!state.canArchive)
                     .accessibilityLabel("Archive")
                     .accessibilityIdentifier("mail.reader.archive")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.reply(.replyAll) } label: { Image(systemName: "arrowshape.turn.up.left") }
                     .disabled(!session.allowsComposing)
                     .accessibilityLabel("Reply")
                     .accessibilityIdentifier("mail.reader.reply")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
         .sideBarOverflowMenu { shellMenuItems(state) }
     }

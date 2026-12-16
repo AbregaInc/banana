@@ -1114,7 +1114,7 @@ struct MobileWhatsAppSetup: View {
                 }
                 if let error = account.error { Text(error) }
             }.navigationTitle("Link WhatsApp")
-                .toolbar { Button("Done") { dismiss() } }
+                .toolbar { SheetClose { dismiss() } }
         }
         .onDisappear { Task { await account.cancelLink() } }
         .task(id: account.directLinking || account.hasSavedSession) {

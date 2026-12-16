@@ -102,10 +102,8 @@ struct AvailabilitySheet: View {
             .navigationTitle("Share availability")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") {
-                        if let close { close() } else { dismiss() }
-                    }
+                SheetCancel {
+                    if let close { close() } else { dismiss() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     #if os(iOS)

@@ -50,7 +50,7 @@ struct DemoEventEditor: View {
             }
             .navigationTitle(readOnly ? "Availability" : existed ? "Edit event" : "New event")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button(readOnly ? "Done" : "Cancel") { dismiss() } }
+                if readOnly { SheetClose { dismiss() } } else { SheetCancel { dismiss() } }
                 if !readOnly {
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Save") { Task { if await session.perform(.saveEvent(event)) { dismiss() } } }
@@ -124,7 +124,7 @@ struct DemoMealEditor: View {
             }
             .navigationTitle(existed ? "Edit meal" : "Log a meal")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { Task { if await session.perform(.saveMeal(meal)) { dismiss() } } }
                         .sheetConfirm()
@@ -183,7 +183,7 @@ struct DemoNoteEditor: View {
             }.padding()
             .navigationTitle(existed ? "Edit note" : "New note")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { draft?.cancel(); dismiss() } }
+                SheetCancel { draft?.cancel(); dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") {
                         draft?.cancel()
@@ -267,7 +267,7 @@ struct DemoWorkoutRecorder: View {
                 DemoSaveError(session: session)
             }.padding().frame(maxWidth: .infinity, maxHeight: .infinity)
                 .navigationTitle("Sample workout")
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+                .toolbar { SheetCancel { dismiss() } }
         }.frame(minWidth: 320, minHeight: 400)
     }
 

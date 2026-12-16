@@ -83,7 +83,7 @@ final class DemoModeUITest: XCTestCase {
         busy.tap()
         XCTAssertTrue(app.staticTexts["This calendar shares availability only."].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["demo.event.save"].exists)
-        app.buttons["Done"].tap()
+        app.buttons["sheet.close"].tap()
         let task = app.buttons["demo.task.D3A00000-0000-4000-8000-000000000010"]
         XCTAssertTrue(task.exists); task.tap()
         XCTAssertTrue(waitUntil { task.value as? String == "Completed" })

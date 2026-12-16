@@ -197,7 +197,7 @@ struct CueTemplatePicker: View {
             .navigationTitle("New routine")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
             }
         }
     }

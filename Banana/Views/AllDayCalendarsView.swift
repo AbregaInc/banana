@@ -25,11 +25,6 @@ struct IndividualCalendarsView: View {
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("calendars.control")
-            } footer: {
-                Text(control == .visibility
-                     ? "Choose which calendars appear in Banana."
-                     : control == .blocking ? "Choose whose events make you unavailable and can be copied as Busy events. Shared calendars are off by default. Hidden calendars do not block your time."
-                     : "Choose which calendars can notify you. Hidden calendars do not send notifications.")
             }
             if calendars.isEmpty {
                 Section {
@@ -50,16 +45,11 @@ struct IndividualCalendarsView: View {
                                     else { smart.settings.hiddenSharedAvailabilityCalendarIDs.insert(calendar.id) }
                                 }))
                             .font(.subheadline)
-                            Text("Hides opaque Busy entries on this calendar, including genuine private appointments. Detailed events remain visible. Availability is unchanged.")
-                                .font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 } header: {
                     Text(verbatim: account.isEmpty ? "Calendars" : account)
                 }
-            }
-            Section {} footer: {
-                Text("These choices sync across your devices. Other calendar apps keep their own notification settings.")
             }
             if google.isConnected {
                 Section {

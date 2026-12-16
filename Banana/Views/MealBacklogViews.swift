@@ -358,7 +358,7 @@ struct MealDayReviewView: View {
             .frame(minWidth: 520, idealWidth: 580, minHeight: 560, idealHeight: 680)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(proposed.isEmpty ? "Log" : "Log \(MealInboxText.meals(proposed.count))") {
                         inbox.log(proposed.map(\.id), into: wellness)
@@ -632,7 +632,7 @@ struct MealDumpView: View {
             .frame(minWidth: 480, idealWidth: 540, minHeight: 520, idealHeight: 640)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Add", action: add)
                         .sheetConfirm()

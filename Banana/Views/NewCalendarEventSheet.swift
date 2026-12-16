@@ -230,9 +230,7 @@ struct NewCalendarEventSheet: View {
                         .navigationTitle("New event")
                         .navigationBarTitleDisplayMode(.inline)
                         .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Cancel") { dismiss() }
-                            }
+                            SheetCancel { dismiss() }
                             ToolbarItem(placement: .confirmationAction) {
                                 Button(saveTitle) { save() }
                                     .sheetConfirm()

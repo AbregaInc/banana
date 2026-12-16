@@ -159,7 +159,7 @@ struct RoutineEditorView: View {
             .navigationTitle(isNew ? "New routine" : draft.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm() }
             }
         }
@@ -377,7 +377,7 @@ private struct CueMusicPicker: View {
         }
         .navigationTitle("Apple Music")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        .toolbar { SheetCancel { dismiss() } }
         .overlay {
             if music.playlists.isEmpty && music.albums.isEmpty && music.songs.isEmpty {
                 if music.isLoading { ProgressView() }

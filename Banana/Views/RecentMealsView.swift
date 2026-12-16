@@ -85,7 +85,7 @@ struct RecentMealsView: View {
             .frame(minWidth: 460, idealWidth: 540, minHeight: 480, idealHeight: 640)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.disabled(saving) }
+                SheetCancel(disabled: saving) { dismiss() }
             }
             .interactiveDismissDisabled(saving)
             .task(id: Search(query: query, revision: revision)) {

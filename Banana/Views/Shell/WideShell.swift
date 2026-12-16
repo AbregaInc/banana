@@ -473,38 +473,29 @@ struct ShellField: View {
     private let logoSize: CGFloat = 22
     #endif
 
-    private var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
-    private var hasQuery: Bool { search.mode == .results }
+    private var prompt: String { search.page?.prompt ?? (ShellAssistant.isAvailable ? "Search or ask" : "Search") }
+    private var hasQuery: Bool { search.mode.asks }
     private var isChatOpen: Bool { chatOpen || workspaceChat }
 
     var body: some View {
         HStack(spacing: 0) {
-            #if os(iOS) && BANANA_MODULE_PODCASTS
-            if showsChip {
-                ShellPlayerChip().padding(.leading, 5)
-            }
-            #endif
             HStack(spacing: 6) {
-                if !showsChip {
-                    Image(systemName: "magnifyingglass")
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "magnifyingglass")
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .accessibilityHidden(true)
                 TextField(prompt, text: $search.text, prompt: Text(""))
                     .textFieldStyle(.plain)
                     .focused($focused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
+                    .accessibilityLabel(prompt)
                     .accessibilityIdentifier("shell.field")
                     .overlay(alignment: .leading) {
                         if search.text.isEmpty {
                             ViewThatFits(in: .horizontal) {
                                 Text(prompt).font(.footnote).fixedSize()
                                 Text("Search").font(.subheadline).fixedSize()
-                                if showsChip {
-                                    Image(systemName: "magnifyingglass").font(.body).fixedSize()
-                                }
                                 Color.clear.frame(width: 0, height: 1)
                             }
                             .foregroundStyle(.secondary)
@@ -517,7 +508,7 @@ struct ShellField: View {
                     .onExitCommand { search.clear() }
                     #endif
             }
-            .padding(.leading, showsChip ? 5 : 12)
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { focused = true }
@@ -532,8 +523,13 @@ struct ShellField: View {
                 .accessibilityLabel(search.text.isEmpty ? "Close search" : "Clear")
                 .accessibilityIdentifier("shell.field.clear")
             }
+            #if os(iOS) && BANANA_MODULE_PODCASTS
+            if showsChip {
+                ShellPlayerChip().padding(.trailing, 2)
+            }
+            #endif
             if ShellAssistant.isAvailable {
-                if search.mode != .idle {
+                if search.mode.hidesSideButtons {
                     ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)
                 }
                 assistantButton
@@ -626,7 +622,7 @@ struct ShellWideResults: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if field.mode != .idle {
+        if field.mode.showsResults {
             ZStack(alignment: .top) {
                 Color.black.opacity(0.0001)
                     .onTapGesture { ShellSearch.shared.clear() }

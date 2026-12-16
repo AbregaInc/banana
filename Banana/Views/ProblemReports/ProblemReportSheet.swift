@@ -53,10 +53,7 @@ struct ProblemReportSheet: View {
             .navigationTitle("Report a Problem")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel", action: cancel)
-                        .accessibilityIdentifier("report.cancel")
-                }
+                SheetCancel(id: "report.cancel", cancel)
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Send") { send(draft) }
                         .sheetConfirm()

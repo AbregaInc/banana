@@ -841,21 +841,21 @@ struct MailWhatsAppConversationScreen: View {
     #if os(iOS)
     private var barRow: some View {
         Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .principal) { titleView }
+                .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
-            ToolbarItem(placement: .principal) { titleView }
-                .horizontalBarOnly()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
                 Menu { menuItems } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
     }
     #endif

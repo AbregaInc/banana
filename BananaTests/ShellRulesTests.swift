@@ -28,6 +28,36 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(ShellPage.shortcuts([.plan, .notes, .library, .settings]), [.notes, .plan])
     }
 
+    func testBackAndCloseSitInTheSideBarAndOnlyTheMainActionOnTheTopRow() {
+        for role in SideBarControls.Role.allCases {
+            XCTAssertEqual(SideBarControls.place(of: role), role == .main ? .topRow : .sideBar, "\(role)")
+        }
+        XCTAssertEqual(SideBarControls.place(of: .back), .sideBar)
+        XCTAssertEqual(SideBarControls.place(of: .dismiss), .sideBar)
+        XCTAssertEqual(SideBarControls.place(of: .main), .topRow)
+    }
+
+    func testThePageSwitcherHidesWhenOnlyOnePageCanBeSwitchedTo() {
+        for mask in 0..<64 {
+            let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
+                                               food: mask & 4 != 0, notes: mask & 8 != 0,
+                                               library: mask & 16 != 0, review: mask & 32 != 0))
+            let switchable = pages.filter { !$0.opensOver }
+            XCTAssertEqual(ShellPage.switches(pages), switchable.count > 1)
+            XCTAssertEqual(ShellPage.shortcutsShown(pages), switchable.count > 1 ? ShellPage.shortcuts(pages) : [])
+            for bottomBar in [false, true] {
+                for verticalBar in [false, true] {
+                    XCTAssertEqual(ShellPage.sideBarSwitcherShown(bottomBar: bottomBar, verticalBar: verticalBar, pages: pages),
+                                   bottomBar && verticalBar && switchable.count > 1)
+                }
+            }
+        }
+        XCTAssertFalse(ShellPage.switches([.plan, .review, .settings]))
+        XCTAssertEqual(ShellPage.shortcutsShown([.plan, .settings]), [])
+        XCTAssertEqual(ShellPage.shortcutsShown([.plan, .notes, .settings]), [.notes, .plan])
+        XCTAssertFalse(ShellPage.sideBarSwitcherShown(bottomBar: true, verticalBar: true, pages: []))
+    }
+
     func testRecentSearchesTrimDeduplicateAndBoundExplicitSelections() {
         let previous = ["Lunch", "Tomorrow", "Run"]
         XCTAssertEqual(ShellSearchRules.record("  lunch \n", in: previous), ["lunch", "Tomorrow", "Run"])
@@ -105,6 +135,43 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(ShellFieldMode.results.hidesSideButtons)
     }
 
+    func testNotesAndWorkoutsSearchThemselvesFromTheShellField() {
+        XCTAssertEqual(ShellPageSearch.of(.notes), ShellPageSearch(scope: "notes", prompt: "Search notes"))
+        XCTAssertEqual(ShellPageSearch.of(.workouts), ShellPageSearch(scope: "workouts", prompt: "Search workouts"))
+        for section in AppSection.allCases where section != .notes && section != .workouts {
+            XCTAssertNil(ShellPageSearch.of(section), "\(section) keeps the search across pages")
+        }
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: true, searchesPage: true), .page)
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: false, searchesPage: true), .filtered)
+        XCTAssertEqual(ShellFieldMode.of(text: "", focused: true, searchesPage: true), .add, "focus still offers Add")
+        XCTAssertEqual(ShellFieldMode.of(text: "Add dentist Friday at 4 pm", focused: true, searchesPage: true), .results,
+                       "a command still drafts what it asks for")
+        XCTAssertEqual(ShellFieldMode.of(text: "standup", focused: true, searchesPage: false), .results)
+        for mode in [ShellFieldMode.page, .filtered] {
+            XCTAssertFalse(mode.showsResults, "the page itself shows what was found")
+            XCTAssertTrue(mode.asks, "the words can still go to Banana")
+        }
+        XCTAssertTrue(ShellFieldMode.page.hidesSideButtons)
+        XCTAssertFalse(ShellFieldMode.filtered.hidesSideButtons, "a kept filter leaves the pages one tap away")
+        XCTAssertTrue(ShellFieldMode.add.showsResults)
+        XCTAssertTrue(ShellFieldMode.results.showsResults)
+        XCTAssertFalse(ShellFieldMode.add.asks)
+    }
+
+    func testEachPageKeepsItsOwnSearchWords() {
+        var words = ShellPageWords()
+        let notes = ShellPageSearch.of(.notes), workouts = ShellPageSearch.of(.workouts)
+        XCTAssertEqual(words.text(on: notes), "")
+        words.set("standup", for: "notes")
+        words.set("runs this week", for: "workouts")
+        XCTAssertEqual(words.text(on: notes), "standup")
+        XCTAssertEqual(words.text(on: workouts), "runs this week")
+        XCTAssertEqual(words.text(on: nil), "", "other pages start empty")
+        words.set("", for: "notes")
+        XCTAssertEqual(words["notes"], "")
+        XCTAssertEqual(words, { var kept = ShellPageWords(); kept.set("runs this week", for: "workouts"); return kept }())
+    }
+
     func testAnOpenAddPickerSurvivesKeyboardFocusLossUntilDismissed() {
         XCTAssertEqual(ShellFieldMode.of(text: "", focused: true, presented: true), .add)
         XCTAssertEqual(ShellFieldMode.of(text: "", focused: false, presented: true), .add,
@@ -129,18 +196,20 @@ final class ShellRulesTests: XCTestCase {
     }
 
     func testThePlayerSitsAboveTheBarFoldsIntoTheFieldAndGivesWayToTyping() {
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: false, hidden: false, fieldInUse: false), .none)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: false, fieldInUse: false), .capsule)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: true, fieldInUse: false), .chip)
-        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, hidden: false, fieldInUse: true), .none)
+        for expanded in [false, true] {
+            XCTAssertEqual(ShellPlayerPlacement.of(loaded: false, expanded: expanded, fieldInUse: false), .none)
+            XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: expanded, fieldInUse: true), .none)
+        }
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: true, fieldInUse: false), .capsule)
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: false, fieldInUse: false), .chip)
     }
 
-    func testANewEpisodeShowsTheCapsuleAgain() {
-        XCTAssertTrue(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "a", hidden: true))
-        XCTAssertFalse(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "b", hidden: true))
-        XCTAssertFalse(ShellPlayerPlacement.hiddenAfterLoad(previous: "a", current: "a", hidden: false))
-        XCTAssertTrue(ShellPlayerPlacement.hiddenAfterLoad(previous: nil, current: "a", hidden: true),
-                      "the first episode seen keeps what is set")
+    func testThePlayerStartsFoldedAndKeepsThePersonsChoice() {
+        XCTAssertFalse(ShellPlayerPlacement.expanded(stored: nil), "folded into the field until someone opens it")
+        XCTAssertTrue(ShellPlayerPlacement.expanded(stored: true))
+        XCTAssertFalse(ShellPlayerPlacement.expanded(stored: false))
+        XCTAssertEqual(ShellPlayerPlacement.of(loaded: true, expanded: ShellPlayerPlacement.expanded(stored: nil),
+                                               fieldInUse: false), .chip)
     }
 
     func testResultGroupsKeepTheFieldsOrderAndSkipEmptyOnes() {
