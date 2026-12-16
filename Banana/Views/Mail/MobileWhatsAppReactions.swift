@@ -42,6 +42,7 @@ struct MobileWhatsAppReactions: ViewModifier {
                     }
                     .accessibilityElement(children: readsAsOne ? .combine : .contain)
                     .accessibilityActions { actions(summary) }
+                    .accessibilityIdentifier("whatsapp.bubble." + message.id)
                 if !summary.isEmpty {
                     MobileWhatsAppReactionPill(summary: summary, pending: pending) { showsReactors = true }
                         .padding(.horizontal, DS.Space.s)
@@ -62,16 +63,17 @@ struct MobileWhatsAppReactions: ViewModifier {
     @ViewBuilder private func menu(_ summary: WhatsAppReactionSummary) -> some View {
         if message.canInteract {
             ControlGroup {
-                ForEach(MobileWhatsAppReactionBar.choices(mine: summary.mine), id: \.self) { emoji in
+                ForEach(WhatsAppReactionSummary.choices(mine: summary.mine, room: WhatsAppReactionSummary.quick.count), id: \.self) { emoji in
                     Toggle(isOn: Binding(get: { summary.mine == emoji }, set: { react($0 ? emoji : "") })) {
                         Text(emoji)
                     }
                     .accessibilityIdentifier("whatsapp.react." + emoji)
                 }
-                Button { choosingEmoji = true } label: { Label("More reactions", systemImage: "plus") }
-                    .accessibilityIdentifier("whatsapp.react.more")
             }
             .controlGroupStyle(.palette)
+            .menuActionDismissBehavior(.enabled)
+            Button { choosingEmoji = true } label: { Label("More Reactions", systemImage: "face.smiling") }
+                .accessibilityIdentifier("whatsapp.react.more")
         }
         if let copyText {
             Button { UIPasteboard.general.string = copyText } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -130,11 +132,6 @@ struct MobileWhatsAppReactionBar: View {
     let more: () -> Void
     @ScaledMetric(relativeTo: .title2) private var size: CGFloat = 44
 
-    static func choices(mine: String?) -> [String] {
-        guard let mine, !WhatsAppReactionSummary.quick.contains(mine) else { return WhatsAppReactionSummary.quick }
-        return WhatsAppReactionSummary.quick + [mine]
-    }
-
     var body: some View {
         ViewThatFits(in: .horizontal) {
             row
@@ -147,7 +144,7 @@ struct MobileWhatsAppReactionBar: View {
 
     private var row: some View {
         HStack(spacing: DS.Space.xs) {
-            ForEach(Self.choices(mine: mine), id: \.self) { emoji in
+            ForEach(WhatsAppReactionSummary.choices(mine: mine), id: \.self) { emoji in
                 let chosen = mine == emoji
                 Button { choose(chosen ? "" : emoji) } label: {
                     Text(emoji)

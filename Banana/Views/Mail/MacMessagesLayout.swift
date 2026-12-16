@@ -219,20 +219,16 @@ struct MacMessageBubble: View {
     @ViewBuilder private var choices: some View {
         let mine = summary.mine
         ControlGroup {
-            ForEach(Self.choices(mine: mine), id: \.self) { emoji in
+            ForEach(WhatsAppReactionSummary.choices(mine: mine), id: \.self) { emoji in
                 Toggle(isOn: Binding(get: { mine == emoji }, set: { react($0 ? emoji : "") })) { Text(emoji) }
             }
         }
         .controlGroupStyle(.palette)
+        .menuActionDismissBehavior(.enabled)
         Button("Choose Emoji…") { customEmoji = ""; choosingEmoji = true }
         if mine != nil {
             Button("Remove Reaction") { react("") }
         }
-    }
-
-    static func choices(mine: String?) -> [String] {
-        guard let mine, !WhatsAppReactionSummary.quick.contains(mine) else { return WhatsAppReactionSummary.quick }
-        return WhatsAppReactionSummary.quick + [mine]
     }
 
     private var hasReactions: Bool { !message.Revoked && !summary.isEmpty }

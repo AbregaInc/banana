@@ -620,7 +620,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         let heart = reactionChoice(app, "❤️")
         XCTAssertTrue(heart.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(reactionChoice(app, "👍").exists)
-        XCTAssertTrue(app.buttons["whatsapp.react.more"].firstMatch.exists || app.buttons["More reactions"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["whatsapp.react.more"].firstMatch.exists || app.buttons["More Reactions"].firstMatch.exists)
         XCTAssertTrue(app.buttons["whatsapp.copy"].firstMatch.exists)
         capture("Holding a WhatsApp message")
         heart.tap()

@@ -882,6 +882,11 @@ public struct WhatsAppReactionSummary: Equatable, Sendable {
     public static let quick = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
     public static let mine = "me"
 
+    public static func choices(mine: String?, room: Int = .max) -> [String] {
+        guard let mine, !mine.isEmpty, !quick.contains(mine) else { return Array(quick.prefix(room)) }
+        return Array(quick.prefix(max(room - 1, 0))) + [mine]
+    }
+
     public struct Group: Equatable, Sendable {
         public let emoji: String
         public let count: Int

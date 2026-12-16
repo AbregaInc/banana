@@ -826,3 +826,12 @@ private func reactionRow(_ id: String, to target: String, emoji: String, fromMe:
     #expect(WhatsAppReactionSummary(["me": ""]).isEmpty)
     #expect(WhatsAppReactionSummary.quick.allSatisfy(WhatsAppInbox.isReactionEmoji))
 }
+
+@Test func aReactionOfYourOwnJoinsTheChoicesWithinTheRoomThereIs() {
+    let quick = WhatsAppReactionSummary.quick
+    #expect(WhatsAppReactionSummary.choices(mine: nil) == quick)
+    #expect(WhatsAppReactionSummary.choices(mine: "❤️", room: 6) == quick)
+    #expect(WhatsAppReactionSummary.choices(mine: "🎉") == quick + ["🎉"])
+    #expect(WhatsAppReactionSummary.choices(mine: "🎉", room: 6) == Array(quick.prefix(5)) + ["🎉"])
+    #expect(WhatsAppReactionSummary.choices(mine: "", room: 6) == quick)
+}

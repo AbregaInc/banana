@@ -1374,7 +1374,6 @@ struct MobileWhatsAppReader: View {
                                             retry: { account.retryReaction(id: $0.id) },
                                             dismiss: { account.dismissReaction(id: $0.id) }
                                         ))
-                                        .accessibilityIdentifier("whatsapp.bubble." + message.id)
                                     }
                                     if !message.FromMe { Spacer(minLength: 32) }
                                 }
