@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (230)</title>
-      <description>WhatsApp loads unread and recent chats first, with names and photos, then fills in older history in the background.</description>
+      <title>Banana Beta 1.0.9 (231)</title>
+      <description>Away from home, your phone reaches this Mac through Banana Cloud.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-230/Banana.dmg" length="398772843" type="application/octet-stream" sparkle:version="230" sparkle:shortVersionString="1.0.9" sparkle:edSignature="Y4K/f0lSmSiaDNehYJmqZIre6O4MJa+deWjJ44GtYpTFR/qrhvEY8WlgopEYG33UrYg4eq4ihG/XsmO/ieCVAQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-231/Banana.dmg" length="398869268" type="application/octet-stream" sparkle:version="231" sparkle:shortVersionString="1.0.9" sparkle:edSignature="ZxZ4YbTowPTYG2R24+kvTvyeGOJ6yAh3WDwvCeu4SIqtryD8KTx5ITUDdwrWpWA+WkH1CYWaUZOQJ4ZEyCwjDw==" />
     </item>
   </channel>
 </rss>
