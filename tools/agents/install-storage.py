@@ -22,6 +22,8 @@ def install():
     plist.parent.mkdir(parents=True, exist_ok=True)
     log = home / "Library/Logs/Banana/storage.log"
     log.parent.mkdir(parents=True, exist_ok=True)
+    log.touch(mode=0o600)
+    log.chmod(0o600)
     config = {
         "Label": label,
         "ProgramArguments": [str(dest / "xcode-lock.sh"), "-l", "build", "/usr/bin/python3",

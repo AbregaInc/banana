@@ -86,7 +86,11 @@ while :; do
     owner=$(cut -d' ' -f1 "$dir/owner" 2>/dev/null)
     if [ -n "$owner" ] && ancestor "$owner"; then held="$held$n:"; continue; fi
     if stale "$dir"; then rm -rf "$dir"; blocked=retry; break; fi
-    blocked="$n ($(cat "$dir/owner" 2>/dev/null))"
+    if [[ "${2:-}" == *storage.py ]]; then
+      blocked="$n"
+    else
+      blocked="$n ($(cat "$dir/owner" 2>/dev/null))"
+    fi
     break
   done
   [ -z "$blocked" ] && break
