@@ -86,7 +86,11 @@ while :; do
     owner=$(cut -d' ' -f1 "$dir/owner" 2>/dev/null)
     if [ -n "$owner" ] && ancestor "$owner"; then held="$held$n:"; continue; fi
     if stale "$dir"; then rm -rf "$dir"; blocked=retry; break; fi
-    blocked="$n ($(cat "$dir/owner" 2>/dev/null))"
+    if [[ "${2:-}" == *storage.py ]]; then
+      blocked="$n"
+    else
+      blocked="$n ($(cat "$dir/owner" 2>/dev/null))"
+    fi
     break
   done
   [ -z "$blocked" ] && break
@@ -103,6 +107,13 @@ export BANANA_LOCKS_HELD="$held"
 child=""
 trap 'release; exit 130' INT
 trap 'release; exit 143' TERM HUP
+storage="${0:A:h}/storage.py"
+if (( ${mine[(I)build]} )) && [[ -f "$storage" && "${2:-}" != *storage.py && "${1:t}" != clean-builds.sh ]]; then
+  available=$(df -k . | awk 'END {print $4}')
+  if [[ "$available" == <-> ]] && (( available < 50 * 1048576 )); then
+    python3 "$storage" --preflight --root "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || { release; exit 1; }
+  fi
+fi
 "$@" <&0 &
 child=$!
 for n in "${mine[@]}"; do print -r -- "$child $(started $child)" > "$(lock_dir "$n")/child"; done

@@ -2,16 +2,35 @@
 
 Read the section for what you are about to do. `AGENTS.md` holds the rules; this holds the how.
 
-## Worktree pool
+## Workspaces
 
-A new worktree starts with an empty `.build` (15–25 min of cold builds). Reuse the pool
-`Banana-work-1` … `Banana-work-4`, beside the other worktrees.
+Use the assigned workspace for development, builds and tests. Keep it after finishing unless the owner asks to remove it.
 
-- Idle = no `.agent-owner` file. Claim one: `echo "$$ <task> $(date)" > .agent-owner`, then
-  `git switch -c <branch> origin/<base>`. If all are taken and fewer than four exist,
-  `git worktree add --detach ../Banana-work-N`. Outside the pool only when all four are taken; say so.
-- Commit before leaving; remove `.agent-owner` when done; leave `.build` in place.
-- `Banana-release` and `Banana-stable` are not pool worktrees.
+Create additional worktrees only for isolation such as a conflicting branch or independent release.
+Record the task and why it needs isolation in the new checkout with
+`python3 tools/agents/storage.py --claim "task and reason"`. The record lives in Git worktree metadata.
+The review log lists branches, duplicate tips, merges into the local origin/main reference and
+possible inactivity after seven days. Review local changes and ignored files before requesting removal.
+
+## Storage
+
+Run `tools/clean-builds.sh --nightly --dry-run` to preview automatic retention across registered worktrees.
+Run `python3 tools/agents/install-storage.py` to install or update the user LaunchAgent on the shared Mac.
+It copies the tools into ~/.config/banana-agents and uses the primary checkout for discovery.
+Check ~/Library/Logs/Banana/storage.log for activity and free space. Stop scheduling with
+`launchctl bootout gui/$(id -u)/local.banana.storage` and remove ~/Library/LaunchAgents/local.banana.storage.plist.
+
+- At 03:15 local time, expire idle compilation output after 24 hours, .build/test-scratch after
+  48 hours, and finalized research scratch and builds after seven days. Put .keep-build in a build
+  folder to retain it. Active worktrees, ownership markers and Git locks defer automated deletion.
+- Use private/research/<study>/{datasets,scripts,results,reports,scratch,builds}. Verify inputs,
+  final results and reports before touching <study>/.finalized. Remove the marker before reopening.
+- The compiler cache budget is 15 GiB. Keep two timestamped rollback apps per channel.
+- Target 150 GiB free. Hourly checks at :15 below 100 GiB notify and shorten idle compilation
+  retention to six hours. Below 50 GiB the build lock runs cleanup first and clears the compiler
+  cache. Below 20 GiB after cleanup the build stops. Notifications repeat at most twice daily per tier.
+- The nightly job only removes generated directories and expired scratch. Keep release packages,
+  debug symbols, datasets, model weights, VMs and conversation history outside disposable paths.
 
 ## Builds and locks
 
