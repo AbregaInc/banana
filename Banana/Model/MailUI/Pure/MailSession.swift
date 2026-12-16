@@ -486,11 +486,11 @@ final class MailSession {
             if var original = pendingUndos.removeValue(forKey: receipt) {
                 original.rowsBefore.removeAll { $0.id.isWhatsApp == failedMail }
                 undoStack.restoreFailedUndo(original)
-                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable, chats: !failedMail))
                 return
             }
             guard var failed = undoStack.remove(receipt: receipt) else {
-                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable))
+                showToast(MailToastText.notSaved(on: deviceName, problem: .unavailable, chats: !failedMail))
                 return
             }
             if remaining > 0 {
@@ -507,7 +507,8 @@ final class MailSession {
             pendingDeliveryReceipts = pendingDeliveryReceipts.filter { $0.value != receipt }
             if let original = pendingUndos.removeValue(forKey: receipt) {
                 undoStack.restoreFailedUndo(original)
-                showToast(MailToastText.notSaved(on: deviceName, problem: problem))
+                showToast(MailToastText.notSaved(on: deviceName, problem: problem,
+                                                 chats: MailToastText.onlyChats(original.rowsBefore)))
                 return
             }
             pendingUndos = pendingUndos.filter { $0.value.receipt != receipt }
