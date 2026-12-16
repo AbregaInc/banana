@@ -134,6 +134,7 @@ final class MailCloudPullTests: XCTestCase {
 
     private func setup(_ cloud: Cloud, gmail: Gmail = Gmail(), clock: Clock = Clock(), accounts: [String] = [account],
                        pace: @escaping @Sendable () -> MailWorkPace = { .full },
+                       sleep: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in },
                        stored: @escaping @Sendable (String, Int) -> Void = { _, _ in }) async throws -> (MailStores, MailCloudPull) {
         let stores = try await stores()
         let writer = MailWriter(stores: stores, sink: nil)
@@ -143,7 +144,7 @@ final class MailCloudPullTests: XCTestCase {
             while progress?.hasMore == true { progress = try await feed.pass(account: account, nowMS: 1) }
         }
         let loader = GmailConversationLoader(stores: stores, writer: writer, api: gmail, token: { _ in "fixture" })
-        return (stores, MailCloudPull(stores: stores, loader: loader, source: cloud, clock: { clock.now }, pace: pace, sleep: { _ in }, stored: stored))
+        return (stores, MailCloudPull(stores: stores, loader: loader, source: cloud, clock: { clock.now }, pace: pace, sleep: sleep, stored: stored))
     }
 
     static func tooComplex(_ id: String, date: Int64, labels: [String] = ["INBOX"]) -> GmailMessage {
@@ -185,6 +186,30 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertNil(MailCloudPull.plan(opened: [], screen: [], fill: [], inFlight: [], blocked: []))
         let many = (1...60).map { id("f\($0)") }
         XCTAssertEqual(MailCloudPull.plan(opened: [], screen: [], fill: many, inFlight: [], blocked: [])?.ids.count, MailCloudPull.batch)
+    }
+
+    func testAStepWhoseWindowClosesWhileItPacesKeepsAndReportsWhatItStored() async throws {
+        let cloud = Cloud()
+        await cloud.set([entry("m1", date: 1000, text: true), entry("m2", date: 2000)])
+        await cloud.hold([Self.full("m1", date: 1000), Self.full("m2", date: 2000)])
+        await cloud.holdText("m1", [.init(partId: "1", name: "lease.pdf", text: "monthly rent 2400")])
+        final class Pausing: @unchecked Sendable { let lock = NSLock(); var started = false }
+        let pausing = Pausing()
+        let (stores, pull) = try await setup(cloud, pace: { .paced(share: 0.2) }, sleep: { _ in
+            pausing.lock.withLock { pausing.started = true }
+            try await Task.sleep(for: .seconds(60))
+        })
+        let running = Task { try await pull.step(fill: true) }
+        while !pausing.lock.withLock({ pausing.started }) { try await Task.sleep(for: .milliseconds(5)) }
+        running.cancel()
+        let step = try await running.value
+        XCTAssertEqual(Set(step.stored.map(\.message)), ["m1", "m2"], "closing the window cuts the pause, not the stored step")
+        let text = try await stores.blobs.read { try MailCloudText.text(account: Self.account, gmailID: "m1", in: $0) }
+        XCTAssertTrue(text.contains("monthly rent 2400"))
+        let held = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT COUNT(*) FROM message WHERE fetch_state=2") }
+        XCTAssertEqual(held, step.stored.count)
+        let next = try await pull.step(fill: true)
+        XCTAssertFalse(next.worked, "nothing stored is asked for again")
     }
 
     func testAttachmentTextComesWithTheMessageOrAloneWithoutPreparingTheBodyAgain() async throws {
