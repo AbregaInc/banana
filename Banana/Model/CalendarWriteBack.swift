@@ -42,6 +42,14 @@ final class CalendarWriteBack: ObservableObject {
 
     private var approveHeldRemovalsOnNextPass = false
     private var refusals = BusyCopyRefusals()
+    private(set) var ownedReads = OwnedReadCount()
+    private var readMemory: OwnedBlockReadMemory {
+        get {
+            defaults.data(forKey: DefaultsKey.readMemory)
+                .flatMap { try? JSONDecoder().decode(OwnedBlockReadMemory.self, from: $0) } ?? OwnedBlockReadMemory()
+        }
+        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: DefaultsKey.readMemory) }
+    }
     private var passInFlight = false
     private var passRequestedWhileBusy = false
     private var removalGate: BlockRemovalGate {
@@ -126,6 +134,7 @@ final class CalendarWriteBack: ObservableObject {
         static let questionAnswered = "calendarWriteBack.questionAnswered"
         static let excludedCalendarIdentities = "calendarWriteBack.excludedCalendarIdentities"
         static let removalGate = "calendarWriteBack.removalGate.v1"
+        static let readMemory = "calendarWriteBack.ownedReadMemory.v1"
         static let sweepRemovalGate = "calendarWriteBack.sweepRemovalGate.v1"
         static let lastSweep = "calendarWriteBack.lastSweep.v1"
         static let lastVariantSweep = "calendarWriteBack.lastVariantSweep.v1"
@@ -304,6 +313,7 @@ final class CalendarWriteBack: ObservableObject {
         let removed = await removeEveryOwnedBlock(reason: "rebuild")
         ledger = ledger.filter { !GoogleCalendarIDs.isCalendarInfoID($0.value.calendarID) }
         removalGate = BlockRemovalGate()
+        defaults.removeObject(forKey: DefaultsKey.readMemory)
         heldRemovalCount = 0
         saveLedger()
         return removed
@@ -478,6 +488,7 @@ final class CalendarWriteBack: ObservableObject {
         sourceExcluding sourceExcludedCalendarIDs: Set<String>? = nil
     ) async -> Int {
         self.reserveTaskTime = reserveTaskTime
+        ownedReads = OwnedReadCount()
         capture(PlanInputs(occurrences: occurrences, existingBusyIntervals: existingBusyIntervals,
                            excluded: excludedCalendarIDs, includedShared: includedSharedCalendarIDs,
                            reserveTaskTime: reserveTaskTime, sourcesHealthy: sourcesHealthy))
@@ -722,27 +733,55 @@ final class CalendarWriteBack: ObservableObject {
         var ownedTotal = 0
         var heldTravel = 0
         let now = Date()
-
+        var memory = readMemory
+        defer { if memory != readMemory { readMemory = memory } }
+        var toRead: [String] = []
         for calendarID in calendarIDs.sorted() {
             guard let raw = GoogleCalendarIDs.rawCalendarID(from: calendarID) else { continue }
+            let shared = google.ownedBusyBlocksInSharedRead(
+                calendarID: raw, variant: variant, from: windowStart, to: windowEnd, now: now)
+                .map { ours($0, on: calendarID) }
+            if let shared, OwnedBlockReads.sharedReadSettles(
+                calendarID: calendarID, desired: Self.planned(byCalendar[calendarID] ?? []),
+                shared: Self.planned(shared), recorded: recordedWrites(on: calendarID), memory: memory, now: now) {
+                ownedTotal += Self.upcoming(shared, after: now)
+            } else {
+                toRead.append(calendarID)
+            }
+        }
+        ownedReads = OwnedReadCount(read: toRead.count, of: calendarIDs.count)
+        let readOwned: @MainActor (String) async throws -> [String: [GoogleCalendarService.OwnedBlock]] = { calendarID in
+            try await google.ownedBusyBlockDetails(
+                calendarID: GoogleCalendarIDs.rawCalendarID(from: calendarID) ?? calendarID,
+                variant: variant, from: windowStart, to: windowEnd)
+        }
+        let readAt = Date()
+        var answers = await OwnedBlockReads.together(toRead, read: readOwned)
+
+        for calendarID in toRead {
+            if Date().timeIntervalSince(readAt) > OwnedBlockReads.answerTrustAge {
+                answers[calendarID] = await OwnedBlockReads.together([calendarID], read: readOwned)[calendarID]
+            }
+            guard let raw = GoogleCalendarIDs.rawCalendarID(from: calendarID), let answer = answers[calendarID] else { continue }
             let ownedDetails: [String: [GoogleCalendarService.OwnedBlock]]
             do {
-                ownedDetails = try await ours(google.ownedBusyBlockDetails(
-                    calendarID: raw, variant: variant, from: windowStart, to: windowEnd), on: calendarID)
+                ownedDetails = ours(try answer.get(), on: calendarID)
             } catch where GoogleCalendarService.isCalendarGone(error) {
                 google.noteCalendarGone()
                 ledger = ledger.filter { $0.value.calendarID != calendarID }
                 continue
             } catch {
                 everyOwnedReadSucceeded = false
+                memory.disturbed(calendarID)
                 lastError = "Couldn’t read Banana’s blocks on a Google calendar: \(error.localizedDescription)"
                 continue
             }
-            ownedTotal += ownedDetails.values.reduce(0) { $0 + $1.filter { $0.end > now }.count }
+            ownedTotal += Self.upcoming(ownedDetails, after: now)
 
             let wanted = byCalendar[calendarID] ?? []
             let plan = Self.plan(wanted, owned: ownedDetails, recorded: recordedWrites(on: calendarID), now: now)
             heldTravel += plan.held.count
+            if plan.leavesGoogleAsItIs { memory.liveReadNeededNothing(calendarID, at: now) } else { memory.disturbed(calendarID) }
             for extra in plan.duplicates {
                 do {
                     try await google.deleteBusyBlock(calendarID: raw, eventID: extra.eventID, expectedETag: extra.etag)
@@ -831,6 +870,7 @@ final class CalendarWriteBack: ObservableObject {
         for key in confirmed.sorted() {
             guard let target = unwanted[key],
                   let raw = GoogleCalendarIDs.rawCalendarID(from: target.calendarID) else { continue }
+            memory.disturbed(target.calendarID)
             var allGone = true
             for block in target.blocks {
                 do {
@@ -872,23 +912,31 @@ final class CalendarWriteBack: ObservableObject {
         }
     }
 
+    private static func upcoming(_ owned: [String: [GoogleCalendarService.OwnedBlock]], after now: Date) -> Int {
+        owned.values.reduce(0) { $0 + $1.filter { $0.end > now }.count }
+    }
+
+    private static func planned(_ wanted: [DesiredBlock]) -> [BusyCopyPlanner.Desired] {
+        wanted.map {
+            BusyCopyPlanner.Desired(appItemID: $0.appItemID, ledgerKey: $0.ledgerKey, fingerprint: hash($0),
+                                    content: GoogleBusyBlocks.content(title: $0.title, start: $0.start,
+                                                                      end: $0.end, isAllDay: $0.isAllDay),
+                                    sources: Set($0.sources), inputs: $0.inputs,
+                                    refreshable: $0.refreshable, start: $0.start, end: $0.end)
+        }
+    }
+
+    private static func planned(_ owned: [String: [GoogleCalendarService.OwnedBlock]]) -> [String: [BusyCopyPlanner.Owned]] {
+        owned.mapValues {
+            $0.map { BusyCopyPlanner.Owned(eventID: $0.eventID, etag: $0.etag, end: $0.end, content: $0.content,
+                                           start: $0.start, blocksTime: $0.blocksTime, sources: $0.sources,
+                                           inputs: $0.inputs, updated: $0.updated) }
+        }
+    }
+
     private static func plan(_ wanted: [DesiredBlock], owned: [String: [GoogleCalendarService.OwnedBlock]],
                              recorded: [String: BusyCopyPlanner.Recorded], now: Date) -> BusyCopyPlanner.CalendarPlan {
-        BusyCopyPlanner.plan(
-            desired: wanted.map {
-                BusyCopyPlanner.Desired(appItemID: $0.appItemID, ledgerKey: $0.ledgerKey, fingerprint: hash($0),
-                                        content: GoogleBusyBlocks.content(title: $0.title, start: $0.start,
-                                                                          end: $0.end, isAllDay: $0.isAllDay),
-                                        sources: Set($0.sources), inputs: $0.inputs,
-                                        refreshable: $0.refreshable, start: $0.start, end: $0.end)
-            },
-            owned: owned.mapValues {
-                $0.map { BusyCopyPlanner.Owned(eventID: $0.eventID, etag: $0.etag, end: $0.end, content: $0.content,
-                                               start: $0.start, blocksTime: $0.blocksTime, sources: $0.sources,
-                                               inputs: $0.inputs, updated: $0.updated) }
-            },
-            recorded: recorded,
-            now: now)
+        BusyCopyPlanner.plan(desired: planned(wanted), owned: planned(owned), recorded: recorded, now: now)
     }
 
     private static func hash(_ block: DesiredBlock) -> Int {

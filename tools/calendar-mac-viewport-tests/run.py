@@ -11,7 +11,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--out', type=Path, required=True)
 args = parser.parse_args()
 args.out.mkdir(parents=True, exist_ok=False)
-sources = [root / 'Banana/Views/CalendarViewportEnvironment.swift', root / 'Banana/Views/CalendarMacCollectionView.swift', Path(__file__).with_name('main.swift')]
+sources = [root / 'Banana/Views/CalendarViewportEnvironment.swift', root / 'Banana/Views/CalendarMacCollectionView.swift', root / 'Banana/Model/RenderStats.swift', Path(__file__).with_name('main.swift')]
 result = {'sources': {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}}
 command = ['swiftc', '-O', *map(str, sources), '-o', str(args.out / 'checks')]
 result['command'] = command

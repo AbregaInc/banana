@@ -158,6 +158,9 @@ private struct TravelBand: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderStats.note("TravelBand.\(isReturn ? "home" : "there").\(detail?.mode.rawValue ?? "none").\(detail?.placeName ?? "")")
+        #endif
         HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(DS.Typeface.small(.semibold))
@@ -354,11 +357,12 @@ struct MacWeekView: View {
                 Divider()
                 GeometryReader { geometry in
                     let viewportWidth = geometry.size.width
-                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    TimelineView(.everyMinute) { timeline in
+                        let now = CalendarNowLine.minute(of: timeline.date)
                         CalendarMacCollectionViewport(
-                            items: macViewportItems(width: geometry.size.width, now: timeline.date),
+                            items: macViewportItems(width: geometry.size.width, now: now),
                             contentSize: CGSize(width: geometry.size.width, height: gridHeight),
-                            background: AnyView(timeGrid(now: timeline.date)),
+                            background: AnyView(timeGrid(now: now)),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
@@ -630,6 +634,11 @@ struct MacWeekView: View {
             visibleSmartInputChanged()
         }
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
+            visibleSmartInputChanged()
+        }
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            let shown = planningWindowRange(visibleStart: visibleWeekStart)
+            guard next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
             visibleSmartInputChanged()
         }
         .onReceive(NotificationCenter.default.publisher(for: .macNewEventRequested)) { _ in
@@ -3591,7 +3600,7 @@ struct WeekView: View {
         }
         return store
     }
-    @EnvironmentObject var weather: WeatherStore
+    private var weather: WeatherStore { .shared }
     @ObservedObject private var signals = CalendarSignals.shared
 
     private let dayMode: Bool
@@ -4047,6 +4056,11 @@ struct WeekView: View {
             smartChangedWhileMobile()
         }
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
+            smartChangedWhileMobile()
+        }
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            guard let shown = mobileWindowRange,
+                  next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
             smartChangedWhileMobile()
         }
         .onReceive(smart.$flightLegs.removeDuplicates().dropFirst()) { _ in
@@ -5335,13 +5349,18 @@ struct WeekView: View {
         Task { await refreshMobileWeek() }
     }
 
-    private func mobileWindowOccurrences() -> [Occurrence] {
+    private var mobileWindowRange: DateInterval? {
         let calendar = Calendar.current
         let start = dayMode
             ? (calendar.date(byAdding: .day, value: -1, to: mobileVisibleWeekStart) ?? mobileVisibleWeekStart)
             : mobileVisibleWeekStart
-        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart)
-        else { return occurrences.occurrences }
+        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart) else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    private func mobileWindowOccurrences() -> [Occurrence] {
+        guard let range = mobileWindowRange else { return occurrences.occurrences }
+        let start = range.start, end = range.end
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if VisualAuditRoute.matches(arguments)

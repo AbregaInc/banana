@@ -531,11 +531,13 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
         if previewFinishing || (previewID != nil && !next.contains(where: { $0.id == previewID })) {
             cancelMovePreview()
         }
+        RenderStats.note("Grid.push")
         let membershipChanged = !items.elementsEqual(next) { $0.id == $1.id }
         meetingEnvironment.values = environment
         let activeItem = next.firstIndex { $0.id == previewID || $0.retainsActiveGesture }
         func updateLayout() {
             let changedFrames = calendarLayout.replaceItems(next)
+            if changedFrames { RenderStats.note("Grid.relayout") }
             if changedFrames || calendarLayout.height != height || calendarLayout.contentWidth != width ||
                 calendarLayout.activeItem != activeItem {
                 calendarLayout.height = height
@@ -561,6 +563,7 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
                 #if DEBUG
                 if Self.viewportAuditEnabled { membershipReloads += 1 }
                 #endif
+                RenderStats.note("Grid.reload")
                 reloadData()
             }
         }
@@ -649,6 +652,9 @@ final class CalendarDayCollectionView: UICollectionView, UICollectionViewDataSou
             prepareOpeningPosition(self)
         }
         preserveRulerWhenResized()
+        #if DEBUG
+        if window != nil { RenderStats.noteGridFrame(convert(bounds, to: nil), offset: contentOffset.y) }
+        #endif
         if deferredCells.count > 0 {
             for cell in deferredCells.allObjects {
                 guard let path = indexPath(for: cell), items.indices.contains(path.item),
