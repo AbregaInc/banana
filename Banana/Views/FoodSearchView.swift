@@ -69,7 +69,7 @@ struct FoodSearchView: View {
                 FoodAmountView(result: result, startGrams: replacingGrams) { item in pick(item, from: result) }
             }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
             }
             .task(id: trimmed) { await search(trimmed) }
             .onAppear {
@@ -276,7 +276,7 @@ struct FoodAmountControl<Focus: Hashable>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             HStack(spacing: DS.Space.s) {
-                if let title { Text(title) }
+                if let title { Text(title).lineLimit(1).fixedSize() }
                 TextField("Amount", value: $amount.count, format: .number.precision(.fractionLength(0...2)))
                     .multilineTextAlignment(.leading)
                     .font(.body.monospacedDigit())

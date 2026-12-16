@@ -17,6 +17,44 @@ struct MailArchiveCommand: Equatable {
     var icon: String { archived ? "tray.and.arrow.down" : "archivebox" }
 }
 
+struct MailSpamCommand: Equatable {
+    let inSpam: Bool
+
+    var action: MailAction { inSpam ? .notSpam : .spam }
+    var title: String { inSpam ? "Not spam" : "Mark as spam" }
+    var icon: String { inSpam ? "tray" : "exclamationmark.shield" }
+    var help: String { "\(title) (\(action.key))" }
+    var menuIdentifier: String { inSpam ? "mail.action.notSpam" : "mail.action.spam" }
+    var quickIdentifier: String { inSpam ? "mail.quick.notSpam" : "mail.quick.spam" }
+}
+
+struct MailSenderBlockCommand: Equatable {
+    enum Step: Equatable { case confirm, change(blocked: Bool) }
+
+    let isDomain: Bool
+    let label: String
+    let blocked: Bool
+    let pending: Bool
+    let desiredBlocked: Bool
+    let failed: Bool
+
+    private var wantsBlocked: Bool { failed ? desiredBlocked : !(pending ? desiredBlocked : blocked) }
+    private var target: String { isDomain ? label : "sender" }
+
+    var step: Step { wantsBlocked && !pending ? .confirm : .change(blocked: wantsBlocked) }
+    var title: String {
+        if pending { return desiredBlocked ? "Cancel blocking \(target)" : "Cancel unblocking \(target)" }
+        if failed { return desiredBlocked ? "Retry blocking \(target)" : "Retry unblocking \(target)" }
+        return blocked ? "Unblock \(target)" : "Block \(target)"
+    }
+    var icon: String { blocked ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark" }
+    var menuIdentifier: String {
+        isDomain ? (wantsBlocked ? "mail.domain.block" : "mail.domain.unblock")
+            : (wantsBlocked ? "mail.sender.block" : "mail.sender.unblock")
+    }
+    var quickIdentifier: String { wantsBlocked ? "mail.quick.block" : "mail.quick.unblock" }
+}
+
 enum MailActionKind: Equatable, Sendable {
     case disposing
     case marking

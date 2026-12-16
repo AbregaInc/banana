@@ -23,41 +23,10 @@ struct ShellBadgeMark: View {
     }
 }
 
-@MainActor @Observable
-final class ShellCalendarScope {
-    static let shared = ShellCalendarScope()
-
-    struct Account: Equatable, Identifiable {
-        let id: String
-        let calendarIDs: Set<String>
-    }
-
-    private(set) var accounts: [Account] = []
-    private(set) var selected: String?
-    private(set) var calendarIDs: Set<String>?
-    @ObservationIgnored private var observation: AnyCancellable?
-
-    private init() {
-        observation = GoogleCalendarService.shared.$calendars.sink { [weak self] calendars in
-            guard let self else { return }
-            let groups = Dictionary(grouping: calendars.filter { !$0.isDeleted && !$0.isHidden }) {
-                $0.accountEmail.lowercased()
-            }
-            let next = groups.keys.filter { !$0.isEmpty }.sorted().map { account in
-                Account(id: account, calendarIDs: Set(groups[account, default: []].map {
-                    GoogleCalendarService.calendarInfoID($0.id)
-                }))
-            }
-            if accounts != next { accounts = next }
-            select(selected)
-        }
-    }
-
-    func select(_ id: String?) {
-        let account = accounts.first { $0.id == id }
-        if selected != account?.id { selected = account?.id }
-        if calendarIDs != account?.calendarIDs { calendarIDs = account?.calendarIDs }
-    }
+extension ShellCalendarScope {
+    static let shared = ShellCalendarScope(
+        calendars: GoogleCalendarService.shared.calendars,
+        changes: GoogleCalendarService.shared.$calendars.dropFirst())
 
     static func visible(_ occurrences: [Occurrence], in calendarIDs: Set<String>?) -> [Occurrence] {
         guard let calendarIDs else { return occurrences }
@@ -473,38 +442,29 @@ struct ShellField: View {
     private let logoSize: CGFloat = 22
     #endif
 
-    private var prompt: String { ShellAssistant.isAvailable ? "Search or ask" : "Search" }
-    private var hasQuery: Bool { search.mode == .results }
+    private var prompt: String { search.page?.prompt ?? (ShellAssistant.isAvailable ? "Search or ask" : "Search") }
+    private var hasQuery: Bool { search.mode.asks }
     private var isChatOpen: Bool { chatOpen || workspaceChat }
 
     var body: some View {
         HStack(spacing: 0) {
-            #if os(iOS) && BANANA_MODULE_PODCASTS
-            if showsChip {
-                ShellPlayerChip().padding(.leading, 5)
-            }
-            #endif
             HStack(spacing: 6) {
-                if !showsChip {
-                    Image(systemName: "magnifyingglass")
-                        .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-                        .foregroundStyle(Color.primary.opacity(0.6))
-                        .accessibilityHidden(true)
-                }
+                Image(systemName: "magnifyingglass")
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .foregroundStyle(Color.primary.opacity(0.6))
+                    .accessibilityHidden(true)
                 TextField(prompt, text: $search.text, prompt: Text(""))
                     .textFieldStyle(.plain)
                     .focused($focused)
                     .submitLabel(.search)
                     .autocorrectionDisabled()
+                    .accessibilityLabel(prompt)
                     .accessibilityIdentifier("shell.field")
                     .overlay(alignment: .leading) {
                         if search.text.isEmpty {
                             ViewThatFits(in: .horizontal) {
                                 Text(prompt).font(.footnote).fixedSize()
                                 Text("Search").font(.subheadline).fixedSize()
-                                if showsChip {
-                                    Image(systemName: "magnifyingglass").font(.body).fixedSize()
-                                }
                                 Color.clear.frame(width: 0, height: 1)
                             }
                             .foregroundStyle(.secondary)
@@ -517,7 +477,7 @@ struct ShellField: View {
                     .onExitCommand { search.clear() }
                     #endif
             }
-            .padding(.leading, showsChip ? 5 : 12)
+            .padding(.leading, 12)
             .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { focused = true }
@@ -532,8 +492,13 @@ struct ShellField: View {
                 .accessibilityLabel(search.text.isEmpty ? "Close search" : "Clear")
                 .accessibilityIdentifier("shell.field.clear")
             }
+            #if os(iOS) && BANANA_MODULE_PODCASTS
+            if showsChip {
+                ShellPlayerChip().padding(.trailing, 2)
+            }
+            #endif
             if ShellAssistant.isAvailable {
-                if search.mode != .idle {
+                if search.mode.hidesSideButtons {
                     ShellDesktopLinkIndicator(font: .footnote, trailingPadding: 4, triggersProbe: true)
                 }
                 assistantButton
@@ -626,7 +591,7 @@ struct ShellWideResults: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
 
     var body: some View {
-        if field.mode != .idle {
+        if field.mode.showsResults {
             ZStack(alignment: .top) {
                 Color.black.opacity(0.0001)
                     .onTapGesture { ShellSearch.shared.clear() }

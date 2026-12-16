@@ -16,6 +16,22 @@ enum MailQuoteFolding {
     }
 }
 
+enum MailBodyLayout: Equatable, Sendable {
+    case simplified, original
+
+    static func preferred(for body: MailBody?) -> MailBodyLayout? {
+        switch body {
+        case .text(_, _, let notices)?:
+            if notices.contains(.designedLayout) { return .original }
+            return notices.contains(.shownAsText) ? .simplified : nil
+        case .designed?: return .original
+        case .notOnDevice?, nil: return nil
+        }
+    }
+
+    var toggled: MailBodyLayout { self == .original ? .simplified : .original }
+}
+
 @MainActor
 final class MailReaderModel: ObservableObject {
     let id: MailConversationID
@@ -24,6 +40,15 @@ final class MailReaderModel: ObservableObject {
     @Published private(set) var opening: (id: MailMessageID, body: MailBody, generation: UInt64)?
     func displayedBody(_ id: MailMessageID) -> MailBody? {
         opening?.id == id ? opening?.body : bodies[id]
+    }
+    @Published private(set) var chosenLayouts: [MailMessageID: MailBodyLayout] = [:]
+    func bodyLayout(_ id: MailMessageID) -> MailBodyLayout? {
+        guard let preferred = MailBodyLayout.preferred(for: displayedBody(id)) else { return nil }
+        return chosenLayouts[id] ?? preferred
+    }
+    func toggleBodyLayout(_ id: MailMessageID) {
+        guard let current = bodyLayout(id) else { return }
+        chosenLayouts[id] = current.toggled
     }
 
     private(set) var styled: [MailMessageID: [AttributedString?]] = [:]
@@ -156,10 +181,12 @@ final class MailReaderModel: ObservableObject {
         if let conversation {
             let calendar = Calendar.current, locale = Locale.current, now = Date()
             let dates = MailDateText.fullFormatter(calendar: calendar, locale: locale)
+            let days = MailDateText.Rows(now: now, calendar: calendar, locale: locale)
             facts = MailConversationFacts(conversation, formatDate: dates.string(from:))
             messages = visible.map {
                 MailMessageDisplay($0, now: now, calendar: calendar, locale: locale,
-                                   formattedDate: dates.string(from: $0.date))
+                                   formattedDate: dates.string(from: $0.date),
+                                   formattedDay: days.day(for: $0.date))
             }
         } else {
             facts = nil
@@ -303,6 +330,32 @@ enum MailReadingOrder {
         messages.enumerated()
             .sorted { $0.element.date != $1.element.date ? $0.element.date > $1.element.date : $0.offset > $1.offset }
             .map(\.element)
+    }
+}
+
+enum MailThreadSteps {
+    struct Position: Equatable, Sendable {
+        let current: Int
+        let count: Int
+
+        var newer: Int? { current > 0 ? current - 1 : nil }
+        var older: Int? { current < count - 1 ? current + 1 : nil }
+    }
+
+    enum Place: Equatable, Sendable {
+        case replyRow
+        case topRow
+        case overPage
+    }
+
+    static func position(focused: Int, messages: Int) -> Position? {
+        guard messages > 1 else { return nil }
+        return Position(current: min(max(focused, 0), messages - 1), count: messages)
+    }
+
+    static func place(bottomBar: Bool, bottomRowCarriesPages: Bool) -> Place {
+        guard bottomBar else { return .overPage }
+        return bottomRowCarriesPages ? .topRow : .replyRow
     }
 }
 

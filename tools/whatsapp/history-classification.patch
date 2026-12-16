@@ -3,7 +3,7 @@
 @@ -101,0 +102 @@
 +	PayloadKind      string
 @@ -123,0 +125,4 @@
-+	msg.PayloadKind = msg.bananaPayloadKind()
++	msg.PayloadKind = msg.bananaRecordKind(msg.bananaPayloadKind(), "", evt.Message)
 +	if evt.IsViewOnce {
 +		msg.PayloadKind = "viewOnce"
 +	}
@@ -13,8 +13,8 @@
 +			pm.PayloadKind = "viewOnce"
 +		}
 +	}
-+	if pm.PayloadKind != "viewOnce" && !pm.HasContent() && hist.GetMessageStubType() != 0 {
-+		pm.PayloadKind = "stub:" + hist.GetMessageStubType().String()
++	if pm.PayloadKind != "viewOnce" {
++		pm.PayloadKind = pm.bananaRecordKind(pm.PayloadKind, bananaStubKind(hist), hist.GetMessage())
 @@ -277,0 +289 @@
 +	extractBananaCards(m, pm)
 --- a/internal/app/sync.go
@@ -68,7 +68,7 @@
 @@ -171,0 +180,5 @@
 +	}
 +	if p.PayloadKind != "" {
-+		if _, err := tx.ExecContext(storeCtx(), "UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", p.PayloadKind, p.ChatJID, p.MsgID); err != nil {
++		if _, err := tx.ExecContext(storeCtx(), bananaKindWrite, p.PayloadKind, p.ChatJID, p.MsgID); err != nil {
 +			return err
 +		}
 @@ -701 +714 @@
@@ -103,7 +103,7 @@
 +	}
 +	var id, parent, unused int
 +	var plan string
-+	err = db.sql.QueryRow("EXPLAIN QUERY PLAN UPDATE messages SET banana_payload_kind=? WHERE chat_jid=? AND msg_id=?", "test", row.ChatJID, row.MsgID).Scan(&id, &parent, &unused, &plan)
++	err = db.sql.QueryRow("EXPLAIN QUERY PLAN "+bananaKindWrite, "test", row.ChatJID, row.MsgID).Scan(&id, &parent, &unused, &plan)
 +	if err != nil || !strings.Contains(plan, "SEARCH messages USING INDEX") {
 +		t.Fatalf("Unindexed classification write: %s %v", plan, err)
 +	}
@@ -215,8 +215,12 @@
 +}
 --- /dev/null
 +++ b/internal/wa/banana_poll_kind.go
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,61 @@
 +package wa
++
++import (
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++)
 +
 +func (pm ParsedMessage) bananaPayloadKind() string {
 +	if pm.Poll != nil {
@@ -229,6 +233,49 @@
 +		return "pollOption"
 +	}
 +	return pm.UnhandledPayload
++}
++
++func bananaStubKind(hist *waProto.WebMessageInfo) string {
++	if hist.GetMessageStubType() == 0 {
++		return ""
++	}
++	return "stub:" + hist.GetMessageStubType().String()
++}
++
++func bananaCarriesContext(m *waProto.Message) bool {
++	if m == nil {
++		return false
++	}
++	if m.GetMessageContextInfo() != nil {
++		return true
++	}
++	for _, inner := range []*waProto.Message{
++		m.GetDeviceSentMessage().GetMessage(), m.GetEphemeralMessage().GetMessage(),
++		m.GetViewOnceMessage().GetMessage(), m.GetViewOnceMessageV2().GetMessage(),
++		m.GetViewOnceMessageV2Extension().GetMessage(), m.GetDocumentWithCaptionMessage().GetMessage(),
++		m.GetEditedMessage().GetMessage(),
++	} {
++		if bananaCarriesContext(inner) {
++			return true
++		}
++	}
++	return false
++}
++
++func (pm ParsedMessage) bananaRecordKind(kind, stub string, payload *waProto.Message) string {
++	if pm.HasContent() {
++		return kind
++	}
++	if stub != "" {
++		return stub
++	}
++	if kind != "" {
++		return kind
++	}
++	if bananaCarriesContext(payload) {
++		return "messageContextInfo"
++	}
++	return "empty"
 +}
 --- /dev/null
 +++ b/internal/wa/banana_cards.go

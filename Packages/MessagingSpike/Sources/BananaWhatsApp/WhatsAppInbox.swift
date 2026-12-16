@@ -74,10 +74,20 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
             (Filename ?? "").isEmpty && (ReactionToID ?? "").isEmpty && (DisplayText.isEmpty || DisplayText == "(message)")
     }
 
-    private var missingPayloadKind: String? { hasMissingPayload ? PayloadKind : nil }
+    static let unclassifiedKinds: Set<String> = ["", "empty", "messageContextInfo"]
+
+    public var isUnclassifiedBlank: Bool {
+        hasMissingPayload && BananaArchiveNotice == nil && BananaPoll == nil && BananaLocation == nil &&
+            (Buttons ?? []).isEmpty && Self.unclassifiedKinds.contains(PayloadKind ?? "")
+    }
+
+    private var missingPayloadKind: String? {
+        guard hasMissingPayload, let kind = PayloadKind, !Self.unclassifiedKinds.contains(kind) else { return nil }
+        return kind
+    }
 
     public var isProtocolOnly: Bool {
-        if PayloadKind == "pollUpdateApplied" { return true }
+        if PayloadKind == "pollUpdateApplied" || isUnclassifiedBlank { return true }
         guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
         return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION", "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"].contains(kind)
     }
@@ -365,7 +375,7 @@ public enum WhatsAppInbox {
         for message in records where !message.DeletedForMe && !message.isProtocolOnly && result[names.key(message.ChatJID)] == nil {
             let direct = message.ChatJID.hasSuffix("@lid") || message.ChatJID.hasSuffix("@s.whatsapp.net")
             let suggestion = WhatsAppNames.human(message.SenderName) ?? (direct ? message.ChatName : nil) ?? ""
-            let outgoing = names.isOutgoing(chat: message.ChatJID, sender: message.SenderJID, reported: message.FromMe)
+            let outgoing = names.isOutgoing(message)
             let sender = outgoing ? "You" : names.person(direct ? message.ChatJID : message.SenderJID, suggested: suggestion)
             if let notice = message.BananaNotice {
                 result[names.key(message.ChatJID)] = notice
@@ -481,6 +491,25 @@ public enum WhatsAppInbox {
         }
     }
 
+    struct ReadingHold: Equatable, Sendable {
+        enum Target: Equatable, Sendable { case latest, message(String), top(String) }
+        private(set) var target: Target?
+
+        init(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+
+        mutating func show(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+
+        mutating func keepAtTop(_ id: String?) {
+            if let id { target = .top(id) }
+        }
+
+        mutating func userMoved() { target = nil }
+
+        mutating func userStopped(atLatest: Bool) {
+            if target == nil && atLatest { target = .latest }
+        }
+    }
+
     public struct ChatItem: Identifiable, Equatable, Sendable {
         public let message: WhatsAppText
         public var photos: [WhatsAppText] = []
@@ -542,7 +571,7 @@ public enum WhatsAppInbox {
         let rows = records.compactMap { record -> WhatsAppText? in
             guard names.key(record.ChatJID) == names.key(chat), seen.insert(record.id).inserted else { return nil }
             var row = record
-            row.FromMe = names.isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+            row.FromMe = names.isOutgoing(row)
             return row
         }
         let originals = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -662,6 +691,77 @@ public enum WhatsAppInbox {
               let message = envelope.error?.trimmingCharacters(in: .whitespacesAndNewlines),
               !message.isEmpty else { return nil }
         return message
+    }
+}
+
+public struct WhatsAppReadReport: Equatable, Sendable {
+    public enum Receipts: Equatable, Sendable {
+        case sent(Int, hidden: Bool)
+        case failed(String)
+    }
+
+    public let receipts: Receipts
+    public let chatStateFailure: String?
+    public let milliseconds: Int
+
+    public init(receipts: Receipts, chatStateFailure: String?, milliseconds: Int) {
+        self.receipts = receipts
+        self.chatStateFailure = chatStateFailure
+        self.milliseconds = milliseconds
+    }
+
+    public var reachedWhatsApp: Bool {
+        if case .sent = receipts { return true }
+        return chatStateFailure == nil
+    }
+
+    public var failure: String {
+        var parts: [String] = []
+        if case .failed(let message) = receipts { parts.append(message) }
+        if let chatStateFailure { parts.append(chatStateFailure) }
+        return parts.joined(separator: "; ")
+    }
+
+    public var journal: String {
+        let sent: String
+        switch receipts {
+        case .sent(let count, let hidden): sent = "receipts \(count)" + (count == 0 ? "" : hidden ? " read-self" : " read")
+        case .failed(let message): sent = "receipts failed (\(Self.withoutIdentities(message)))"
+        }
+        let chat = chatStateFailure.map { "chat not marked (\(Self.withoutIdentities($0)))" } ?? "chat marked read"
+        return (reachedWhatsApp ? "" : "not taken: ") + sent + ", " + chat + ", \(milliseconds) ms"
+    }
+
+    public static func withoutIdentities(_ message: String) -> String {
+        message.replacingOccurrences(of: #"[0-9][0-9:.\-]*@(s\.whatsapp\.net|lid|g\.us|newsletter|broadcast)"#,
+                                     with: "<jid>", options: .regularExpression)
+    }
+}
+
+public enum WhatsAppRead {
+    public static func perform(chat: String, names: WhatsAppNames,
+                               receipts: () async throws -> Data,
+                               chatState: () async throws -> Void) async -> WhatsAppReadReport {
+        let clock = ContinuousClock()
+        let started = clock.now
+        let sent: WhatsAppReadReport.Receipts
+        do { sent = try receiptsSent(await receipts(), in: chat, names: names) }
+        catch { sent = .failed(error.localizedDescription) }
+        var chatStateFailure: String?
+        do { try await chatState() } catch { chatStateFailure = error.localizedDescription }
+        let elapsed = started.duration(to: clock.now).components
+        let milliseconds = Int(elapsed.seconds) * 1_000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+        return WhatsAppReadReport(receipts: sent, chatStateFailure: chatStateFailure, milliseconds: max(0, milliseconds))
+    }
+
+    public static func receiptsSent(_ data: Data, in chat: String, names: WhatsAppNames) throws -> WhatsAppReadReport.Receipts {
+        struct Result: Decodable { let ok: Bool; let action: String; let chat: String; let receipts: Int?; let receipt: String? }
+        struct Envelope: Decodable { let success: Bool; let data: Result? }
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.success,
+              let result = envelope.data, result.ok, result.action == "mark-read",
+              result.chat == chat || names.key(result.chat) == names.key(chat),
+              let count = result.receipts, count >= 0 else { throw WhatsAppInbox.Failure.invalidResponse }
+        return .sent(count, hidden: result.receipt == "read-self")
     }
 }
 
@@ -818,11 +918,198 @@ public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable
     }
 }
 
+public struct WhatsAppPendingReaction: Identifiable, Equatable, Codable, Sendable {
+    public static let confirmationWindow: TimeInterval = 300
+
+    public let id: String
+    public let account: String
+    public let chatJID: String
+    public let messageID: String
+    public let senderJID: String
+    public let emoji: String
+    public let createdAt: Date
+    public var status: WhatsAppPendingMessage.Status
+    public var sentAt: Date?
+    public var errorMessage: String?
+    public var relayActionID: String?
+
+    public init(
+        id: String = "reaction:" + UUID().uuidString.lowercased(),
+        account: String,
+        chatJID: String,
+        messageID: String,
+        senderJID: String,
+        emoji: String,
+        createdAt: Date = Date(),
+        status: WhatsAppPendingMessage.Status = .sending,
+        sentAt: Date? = nil,
+        errorMessage: String? = nil,
+        relayActionID: String? = nil
+    ) {
+        self.id = id
+        self.account = account
+        self.chatJID = chatJID
+        self.messageID = messageID
+        self.senderJID = senderJID
+        self.emoji = emoji
+        self.createdAt = createdAt
+        self.status = status
+        self.sentAt = sentAt
+        self.errorMessage = errorMessage
+        self.relayActionID = relayActionID
+    }
+
+    public var canRetry: Bool { status == .failed || status == .unconfirmed }
+    public var isQueued: Bool { status == .sent && sentAt == nil && relayActionID != nil }
+
+    public func isShown(at now: Date) -> Bool {
+        guard status == .sent, let sentAt else { return true }
+        return now.timeIntervalSince(sentAt) < Self.confirmationWindow
+    }
+}
+
+public struct WhatsAppReactionSummary: Equatable, Sendable {
+    public static let quick = ["👍", "❤️", "😂", "😮", "😢", "🙏"]
+    public static let mine = "me"
+
+    public static func choices(mine: String?, room: Int = .max) -> [String] {
+        guard let mine, !mine.isEmpty, !quick.contains(mine) else { return Array(quick.prefix(room)) }
+        return Array(quick.prefix(max(room - 1, 0))) + [mine]
+    }
+
+    public struct Group: Equatable, Sendable {
+        public let emoji: String
+        public let count: Int
+        public let includesMine: Bool
+    }
+
+    public struct Reactor: Equatable, Sendable {
+        public let actor: String
+        public let emoji: String
+        public var isMine: Bool { actor == WhatsAppReactionSummary.mine }
+    }
+
+    public let groups: [Group]
+    public let reactors: [Reactor]
+
+    public init(_ reactions: [String: String]) {
+        let given = reactions.filter { !$0.value.isEmpty }
+        var counts: [String: Int] = [:]
+        for emoji in given.values { counts[emoji, default: 0] += 1 }
+        let mine = given[Self.mine]
+        groups = counts.map { Group(emoji: $0.key, count: $0.value, includesMine: $0.key == mine) }
+            .sorted { $0.count != $1.count ? $0.count > $1.count : $0.emoji < $1.emoji }
+        reactors = given.map { Reactor(actor: $0.key, emoji: $0.value) }
+            .sorted { $0.isMine != $1.isMine ? $0.isMine : $0.actor < $1.actor }
+    }
+
+    public var isEmpty: Bool { groups.isEmpty }
+    public var total: Int { reactors.count }
+    public var mine: String? { reactors.first(where: \.isMine)?.emoji }
+    public var shown: [String] { groups.prefix(3).map(\.emoji) }
+
+    public var spoken: String {
+        let parts = groups.map { "\($0.emoji) \($0.count)" }
+        guard let mine else { return parts.joined(separator: ", ") }
+        return (parts + ["yours \(mine)"]).joined(separator: ", ")
+    }
+}
+
 public struct WhatsAppOutbox: Equatable, Codable, Sendable {
     public private(set) var items: [WhatsAppPendingMessage]
+    public private(set) var reactions: [WhatsAppPendingReaction]
 
-    public init(items: [WhatsAppPendingMessage] = []) {
+    private enum CodingKeys: String, CodingKey { case items, reactions }
+
+    public init(items: [WhatsAppPendingMessage] = [], reactions: [WhatsAppPendingReaction] = []) {
         self.items = items
+        self.reactions = reactions
+    }
+
+    public var isEmpty: Bool { items.isEmpty && reactions.isEmpty }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        items = try container.decode([WhatsAppPendingMessage].self, forKey: .items)
+        reactions = try container.decodeIfPresent([WhatsAppPendingReaction].self, forKey: .reactions) ?? []
+    }
+
+    @discardableResult
+    public mutating func react(_ emoji: String, to messageID: String, sender: String, in chatJID: String,
+                               account: String, names: WhatsAppNames, at now: Date = Date()) -> WhatsAppPendingReaction {
+        let canonical = names.key(chatJID)
+        reactions.removeAll { $0.account == account && $0.messageID == messageID && names.key($0.chatJID) == canonical }
+        let item = WhatsAppPendingReaction(account: account, chatJID: chatJID, messageID: messageID,
+                                           senderJID: sender, emoji: emoji, createdAt: now)
+        reactions.append(item)
+        return item
+    }
+
+    public func reactions(in chatJID: String, account: String, names: WhatsAppNames) -> [WhatsAppPendingReaction] {
+        let canonical = names.key(chatJID)
+        return reactions.filter { $0.account == account && names.key($0.chatJID) == canonical }
+    }
+
+    public func reaction(to messageID: String, in chatJID: String, account: String, names: WhatsAppNames,
+                         at now: Date = Date()) -> WhatsAppPendingReaction? {
+        reactions(in: chatJID, account: account, names: names).last { $0.messageID == messageID && $0.isShown(at: now) }
+    }
+
+    public func showing(_ confirmed: [String: [String: String]], in chatJID: String, account: String,
+                        names: WhatsAppNames, at now: Date = Date()) -> [String: [String: String]] {
+        var shown = confirmed
+        for item in reactions(in: chatJID, account: account, names: names) where item.isShown(at: now) {
+            shown[item.messageID, default: [:]][WhatsAppReactionSummary.mine] = item.emoji
+        }
+        return shown
+    }
+
+    public var resumableReactions: [WhatsAppPendingReaction] { reactions.filter { $0.status == .sending } }
+
+    public mutating func markReactionSending(id: String) {
+        guard let index = reactions.firstIndex(where: { $0.id == id }) else { return }
+        reactions[index].status = .sending
+        reactions[index].errorMessage = nil
+        reactions[index].relayActionID = nil
+    }
+
+    public mutating func markReactionSent(id: String, at now: Date = Date(), relayActionID: String? = nil) {
+        guard let index = reactions.firstIndex(where: { $0.id == id }) else { return }
+        reactions[index].status = .sent
+        reactions[index].sentAt = now
+        reactions[index].errorMessage = nil
+        reactions[index].relayActionID = relayActionID
+    }
+
+    public mutating func markReactionQueued(id: String, relayActionID: String) {
+        guard let index = reactions.firstIndex(where: { $0.id == id }) else { return }
+        reactions[index].status = .sent
+        reactions[index].sentAt = nil
+        reactions[index].errorMessage = nil
+        reactions[index].relayActionID = relayActionID
+    }
+
+    public mutating func markReactionFailed(id: String, message: String?) {
+        guard let index = reactions.firstIndex(where: { $0.id == id }) else { return }
+        reactions[index].status = .failed
+        reactions[index].errorMessage = message
+    }
+
+    public mutating func removeReaction(id: String) {
+        reactions.removeAll { $0.id == id }
+    }
+
+    @discardableResult
+    public mutating func reconcileReactions(with confirmed: [String: [String: String]], in chatJID: String,
+                                            account: String, names: WhatsAppNames, at now: Date = Date()) -> Bool {
+        let canonical = names.key(chatJID)
+        let before = reactions.count
+        reactions.removeAll { item in
+            guard item.status == .sent, item.account == account, names.key(item.chatJID) == canonical else { return false }
+            let held = confirmed[item.messageID]?[WhatsAppReactionSummary.mine] ?? ""
+            return held == item.emoji || !item.isShown(at: now)
+        }
+        return reactions.count != before
     }
 
     public mutating func markInterruptedAsUnconfirmed() {

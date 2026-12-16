@@ -50,7 +50,8 @@ struct MailPlaceTitleMenu: View {
     private var showsAccounts: Bool {
         if session.source.liveMailSource != nil { return true }
         #if DEBUG
-        return (session.source as? MailFixtureSource)?.syncFixture != nil
+        let mail = (session.source as? MessagesCompositeSource)?.email ?? session.source
+        return (mail as? MailFixtureSource)?.syncFixture != nil
         #else
         return false
         #endif
@@ -140,7 +141,7 @@ struct MailActionsMenu: View {
 
     var body: some View {
         let state = commands.snapshot
-        Menu {
+        PageMenu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 if !state.targetIsWhatsApp {
@@ -176,7 +177,6 @@ struct MailActionsMenu: View {
                 #endif
                 MailDiscardDraftItem(session: session)
             }
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 #if os(iOS)

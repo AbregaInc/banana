@@ -18,7 +18,7 @@ extension MessagingRelayChat {
     var whatsAppChat: WhatsAppChat {
         WhatsAppChat(
             jid: jid,
-            name: name.isEmpty ? title : name,
+            name: WhatsAppNames.suggestion(stored: name, resolved: title),
             kind: kind,
             last_message_ts: Date(timeIntervalSince1970: Double(lastMessageMS) / 1_000),
             archived: archived,

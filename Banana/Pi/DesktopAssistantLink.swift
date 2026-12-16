@@ -1197,6 +1197,15 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 let slice = try archive.slice(wanted, source: archive.identity())
                 return String(decoding: try JSONEncoder().encode(slice), as: UTF8.self)
             }.value
+        case WhatsAppPeerArchive.RecentRequest.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let account = MacWhatsAppAccount.shared.accountID else { throw DesktopPeerLink.Failure.unavailable }
+            let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp").appending(path: account))
+            return try await Task.detached(priority: .userInitiated) {
+                let wanted = try JSONDecoder().decode(WhatsAppPeerArchive.RecentRequest.self, from: Data((request.payload ?? "").utf8))
+                let slice = try archive.recent(wanted, source: archive.identity())
+                return String(decoding: try JSONEncoder().encode(slice), as: UTF8.self)
+            }.value
         case "whatsapp.hub.key.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             return try MacWhatsAppRelayHost.shared.exportSyncKeyBase64()
@@ -1237,6 +1246,16 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             }
             let portrait = try await MacWhatsAppRelayHost.shared.livePortrait(query)
             return String(decoding: try JSONEncoder().encode(portrait), as: UTF8.self)
+        case WhatsAppPortraitBatch.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let payload = request.payload,
+                  let query = try? JSONDecoder().decode(WhatsAppPortraitBatch.Request.self, from: Data(payload.utf8)) else {
+                throw DesktopPeerLink.Failure.invalidMessage
+            }
+            let portraits = try await MacWhatsAppRelayHost.shared.livePortraits(query)
+            return try await Task.detached(priority: .utility) {
+                String(decoding: try JSONEncoder().encode(portraits), as: UTF8.self)
+            }.value
         case "whatsapp.hub.action.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
@@ -1623,6 +1642,8 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     func backfillWhatsApp() async throws -> Bool {
         guard FeatureAccessStore.shared.whatsAppAvailable else { return false }
         guard let target = targetHost?.target else { return false }
+        let work = PowerTrace.begin("whatsappHistory")
+        defer { PowerTrace.end(work) }
         let archive = WhatsAppPeerArchive(directory: URL.applicationSupportDirectory.appending(path: "WhatsApp"))
         let local = try await Task.detached(priority: .utility) { try archive.identity() }.value
         let peerReply = try await call(.init("whatsapp.identity.v1", payload: local.owner), target: target, tailscaleAddress: awayAddress, timeout: .seconds(15), allowCloud: false)
@@ -1651,22 +1672,55 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         return true
     }
 
-    func walkWhatsAppArchive(owner: String, directory: URL,
+    func walkWhatsAppArchive(owner: String, directory: URL, recent plan: [String]? = nil,
                              proceed: @MainActor () -> Bool) async throws -> (pass: WhatsAppArchivePass, pace: WhatsAppArchivePace) {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        let work = PowerTrace.begin("whatsappArchive")
+        defer { PowerTrace.end(work) }
         let archive = WhatsAppPeerArchive(directory: directory, receiver: owner)
         let file = WhatsAppArchiveProgress.file(in: directory)
         let begun = try await Task.detached(priority: .utility) { () -> (WhatsAppPeerArchive.Identity, WhatsAppArchivePass) in
             let local = try archive.identity()
             let saved = WhatsAppArchiveProgress.load(file)
             guard saved.map({ $0.owner == owner }) ?? true else { throw WhatsAppPeerArchive.Failure.wrongAccount }
-            return (local, WhatsAppArchivePass(resuming: saved ?? WhatsAppArchiveProgress(owner: owner)))
+            return (local, WhatsAppArchivePass(resuming: saved ?? WhatsAppArchiveProgress(owner: owner), recent: plan))
         }.value
         let local = begun.0
         var pass = begun.1
         var pace = WhatsAppArchivePace.gentle
-        while let request = pass.next {
+        while true {
             try Task.checkCancellation()
+            if let request = pass.recent {
+                let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
+                let reply: (payload: String, route: DesktopPeerLink.Route)
+                do {
+                    reply = try await firstAnswer(for: .whatsApp) { host, target in
+                        try await self.call(.init(WhatsAppPeerArchive.RecentRequest.operation, payload: payload), target: target,
+                                            tailscaleAddress: self.awayAddress(for: host), timeout: .seconds(20))
+                    }
+                } catch {
+                    guard WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) else { throw error }
+                    pass.declineRecent()
+                    continue
+                }
+                guard proceed() else { throw CancellationError() }
+                pace = WhatsAppArchivePace(local: reply.route == .local)
+                let before = pass
+                let body = reply.payload
+                pass = try await Task.detached(priority: .userInitiated) {
+                    let slice = try JSONDecoder().decode(WhatsAppPeerArchive.RecentSlice.self, from: Data(body.utf8))
+                    var advanced = before
+                    let change = try advanced.adopt(slice, answering: request)
+                    try archive.receive(change.records, removing: change.removed, from: slice.source, into: local,
+                                        limit: WhatsAppArchiveRecent.recordsPerReply)
+                    try advanced.progress.save(file)
+                    return advanced
+                }.value
+                if pass.recentFinished { break }
+                continue
+            }
+            pass.rows = pace.rows
+            guard pass.requests < pace.requests, let request = pass.next else { break }
             let payload = String(decoding: try JSONEncoder().encode(request), as: UTF8.self)
             let reply = try await firstAnswer(for: .whatsApp) { host, target in
                 try await self.call(.init(WhatsAppPeerArchive.Request.operation, payload: payload), target: target,
@@ -1680,11 +1734,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 let slice = try JSONDecoder().decode(WhatsAppPeerArchive.Slice.self, from: Data(body.utf8))
                 var advanced = before
                 let change = try advanced.adopt(slice, answering: request)
-                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local)
+                try archive.receive(change.records, removing: change.removed, from: slice.source, into: local,
+                                    limit: WhatsAppPeerArchive.rows(request.rows))
                 try advanced.progress.save(file)
                 return advanced
             }.value
-            if pass.requests >= pace.requests { break }
+            if pass.recentFinished { break }
         }
         return (pass, pace)
     }
@@ -1723,6 +1778,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
         do {
             return try await callJSON(WhatsAppPortrait.operation, body: query, as: WhatsAppPortrait.Reply.self, timeout: .seconds(20))
+        } catch {
+            if WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) {
+                throw WhatsAppPortrait.Failure.declined
+            }
+            throw error
+        }
+    }
+
+    func fetchWhatsAppPortraits(_ query: WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        do {
+            return try await callJSON(WhatsAppPortraitBatch.operation, body: query, as: WhatsAppPortraitBatch.Reply.self, timeout: .seconds(20))
         } catch {
             if WhatsAppPortrait.declined(error, incompatible: DesktopPeerLink.Failure.incompatible.localizedDescription) {
                 throw WhatsAppPortrait.Failure.declined
@@ -1806,7 +1873,11 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     private func call(_ request: DesktopPeerLink.Request, target: DesktopPeerLink.HostTarget,
                       tailscaleAddress: String?, timeout: Duration, allowCloud: Bool = true) async throws -> (payload: String, route: DesktopPeerLink.Route) {
-        try await callStream(request, target: target, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud) { _ in }
+        do {
+            return try await callStream(request, target: target, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud) { _ in }
+        } catch {
+            throw ReachabilityJournal.settled(error, cancelled: Task.isCancelled)
+        }
     }
 
     private func callStream(_ request: DesktopPeerLink.Request, target: DesktopPeerLink.HostTarget,

@@ -310,7 +310,7 @@ export function mailExtension(
         description: "Read the owner's existing scheduled calendar events across a day, week, month, or date range (with overlaps, RSVP status, video join links, and calendar filter) when the email asks about existing appointments or schedule details.",
         parameters: Type.Object(
           {
-            period: Type.Optional(Type.String({ enum: ['thisWeek', 'nextWeek', 'lastWeek', 'next7days', 'next14days', 'next30days', 'thisMonth', 'nextMonth', 'lastMonth', 'upcoming'] })),
+            period: Type.Optional(Type.String({ enum: ['thisWeek', 'nextWeek', 'lastWeek', 'next7days', 'next14days', 'next30days', 'thisMonth', 'nextMonth', 'lastMonth', 'pastYear', 'upcoming'] })),
             startDate: Type.Optional(dayWord),
             endDate: Type.Optional(dayWord),
             query: Type.Optional(Type.String()),

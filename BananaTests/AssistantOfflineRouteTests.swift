@@ -69,7 +69,18 @@ final class AssistantOfflineRouteTests: XCTestCase {
         XCTAssertEqual(AssistantOfflineCopy.answered(deviceName: "iPad"), "Answered on this iPad")
         XCTAssertEqual(AssistantOfflineCopy.waiting, "Waiting for Mac")
         XCTAssertEqual(AssistantOfflineCopy.redo, "Redo on Mac")
+        XCTAssertEqual(AssistantOfflineCopy.unavailable, "Mac unavailable")
         XCTAssertNotEqual(AssistantOfflineChoice.answerOnDevice.identifier, AssistantOfflineChoice.sendWhenMacIsBack.identifier)
+    }
+
+    func testAnAnswerFromThisDeviceOffersARedoOnlyWhileTheMacAnswers() {
+        let answer = AssistantOfflineLedger.PhoneAnswer(id: "a", conversation: "1", text: "How many times have I met Noor?")
+        XCTAssertEqual(AssistantPhoneAnswerFollowUp.of(answer, macReachable: true), .redoOnMac)
+        XCTAssertEqual(AssistantPhoneAnswerFollowUp.of(answer, macReachable: false), .macUnavailable)
+        var redone = answer
+        redone.redone = true
+        XCTAssertEqual(AssistantPhoneAnswerFollowUp.of(redone, macReachable: true), .none)
+        XCTAssertEqual(AssistantPhoneAnswerFollowUp.of(redone, macReachable: false), .none)
     }
 
     func testRequestsQueueInOrderPerConversation() {

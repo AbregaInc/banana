@@ -62,6 +62,12 @@ enum TaskTicks {
         return completed ? "Completed \u{201C}\(shown)\u{201D}" : "\u{201C}\(shown)\u{201D} is not done"
     }
 
+    static let notSaved = "Apple Reminders didn\u{2019}t take the change."
+
+    static func completedDialog(title: String, failure: String?) -> String {
+        failure.map { failureMessage(title: title, reason: $0) } ?? "Done \u{2014} \u{201C}\(title)\u{201D}."
+    }
+
     static func failureMessage(title: String, reason: String) -> String {
         "Couldn\u{2019}t update \u{201C}\(shortened(title))\u{201D}: \(reason)"
     }

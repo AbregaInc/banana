@@ -98,6 +98,29 @@ final class MailReaderUITest: MailUITestCase {
         snap("unknown-sender-fallback")
     }
 
+    func testAMessagesDateIsNeverCutShortAtAnyTextSize() {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            launch(open: "q3", extra: ["-UIPreferredContentSizeCategoryName", size])
+            let any = app.descendants(matching: .any)
+            let date = any.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.message.date.")).firstMatch
+            let sender = any.matching(NSPredicate(format: "identifier BEGINSWITH %@", "mail.sender.")).firstMatch
+            XCTAssertTrue(date.waitForExistence(timeout: 10), app.debugDescription)
+            XCTAssertTrue(sender.exists, app.debugDescription)
+            snap("reader-date-\(size)")
+            XCTAssertTrue(date.label.contains("Oct") && date.label.contains(":"), "the spoken date stays the full one: \(date.label)")
+            let visible = shownFrame(ofDate: date)
+            XCTAssertFalse(visible.intersects(sender.frame), "\(size): the date keeps clear of the sender")
+            XCTAssertGreaterThanOrEqual(visible.minX, app.frame.minX, size)
+            XCTAssertLessThanOrEqual(visible.maxX, app.frame.maxX, size)
+            let shown = date.value as? String ?? date.label
+            XCTAssertFalse(shown.hasSuffix("\u{2026}"), "\(size): \(shown)")
+            if abs(date.frame.midY - sender.frame.midY) > sender.frame.height / 2 {
+                XCTAssertGreaterThanOrEqual(date.frame.minY, sender.frame.minY, "\(size): a date that leaves the sender's line moves below it")
+            }
+            app.terminate()
+        }
+    }
+
     func testOriginalLayoutOpensAndReturnsToReader() {
         verifyOriginalLayout(readOnly: false)
     }
@@ -108,19 +131,149 @@ final class MailReaderUITest: MailUITestCase {
 
     private func verifyOriginalLayout(readOnly: Bool) {
         launch(open: "newsletter", extra: readOnly ? ["--mail-read-only"] : [])
-        let original = app.buttons["mail.body.original.newsletter~1"]
-        XCTAssertTrue(original.waitForExistence(timeout: 10))
+        let original = element("mail.body.original.newsletter~1")
+        XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertEqual(original.label, "View original")
         XCTAssertTrue(original.isHittable)
+        XCTAssertEqual(original.value as? String, "0", "the control says the original is off")
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        let title = element(MailID.conversationTitle)
+        XCTAssertTrue(title.exists)
         if readOnly { XCTAssertFalse(element("mail.message.reply.newsletter~1").exists) }
         original.tap()
-        XCTAssertTrue(app.webViews.firstMatch.waitForExistence(timeout: 10))
-        XCTAssertTrue(app.webViews.staticTexts["Dispatch"].waitForExistence(timeout: 10))
-        XCTAssertTrue(app.webViews.links["View event"].exists)
-        snap("original-layout")
-        app.buttons["sheet.close"].firstMatch.tap()
-        XCTAssertTrue(original.waitForExistence(timeout: 5))
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.waitForExistence(timeout: 10))
+        XCTAssertTrue(web.staticTexts["Dispatch"].waitForExistence(timeout: 10))
+        XCTAssertTrue(web.links["View event"].exists)
+        XCTAssertTrue(waitUntil { self.isOn(original) }, "the control shows that the original is on")
+        XCTAssertFalse(app.buttons["sheet.close"].exists, "the original replaces the message in place, not in a sheet")
+        XCTAssertTrue(title.isHittable, "the conversation stays where it was")
+        XCTAssertGreaterThan(web.frame.minY, original.frame.maxY - 1, "the original sits where the message was")
+        snap("original-in-place")
+        original.tap()
+        XCTAssertTrue(waitUntil { !self.app.webViews.firstMatch.exists }, "the same control returns to the message")
+        XCTAssertFalse(isOn(original))
         snap("reader-return")
+    }
+
+    func testWideOriginalScalesToTheReadingWidth() {
+        launch(open: "receipt", landscape: false, extra: ["--mail-wide-html"])
+        let web = app.webViews.firstMatch
+        let track = web.links["Track parcel"]
+        XCTAssertTrue(track.waitForExistence(timeout: 10), app.debugDescription)
+        let left = web.staticTexts["Order shipped"]
+        XCTAssertTrue(left.waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { track.frame.maxX <= web.frame.maxX + 1 },
+                      "the right edge of a 640-point email shows inside a \(web.frame.width)-point reader: \(track.frame)")
+        XCTAssertGreaterThanOrEqual(left.frame.minX, web.frame.minX - 1)
+        XCTAssertLessThanOrEqual(web.frame.maxX, app.frame.maxX)
+        XCTAssertTrue(track.isHittable)
+        snap("wide-original-fits")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(waitUntil(timeout: 10) { track.frame.maxX <= web.frame.maxX + 1 && track.isHittable },
+                      "the email fits again after the width changes")
+        snap("wide-original-fits-landscape")
+        XCUIDevice.shared.orientation = .portrait
+    }
+
+    func testAMissingOriginalSaysSoWithoutOfferingARetry() {
+        launch(open: "receipt", extra: ["--mail-original-missing"])
+        let original = element("mail.body.original.receipt~1")
+        XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(isOn(original), "a designed message starts with its original on")
+        XCTAssertTrue(app.staticTexts["Original unavailable"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["mail.body.original.retry.receipt~1"].exists, "there is nothing to retry")
+        XCTAssertFalse(app.webViews.firstMatch.exists)
+        snap("original-missing")
+        original.tap()
+        XCTAssertTrue(waitUntil { !self.app.staticTexts["Original unavailable"].exists })
+        XCTAssertFalse(isOn(original))
+        XCTAssertTrue(app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Your parcel left the warehouse")).firstMatch.exists,
+                      "the simplified message takes its place")
+    }
+
+    func testQuickSpamAndBlockSitAtTheTopOfTheConversation() {
+        for blocking in [false, true] {
+            openInShell("q3")
+            let title = element(MailID.conversationTitle)
+            XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
+            XCTAssertEqual(title.label, "Q3 numbers before Thursday")
+            let spam = button("mail.quick.spam"), block = button("mail.quick.block")
+            XCTAssertTrue(spam.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertTrue(block.exists)
+            XCTAssertEqual(spam.label, "Mark as spam")
+            XCTAssertEqual(block.label, "Block sender")
+            for control in [spam, block] {
+                XCTAssertTrue(control.isHittable, "\(control.label) is one tap away")
+                XCTAssertLessThanOrEqual(control.frame.midY, title.frame.maxY, "\(control.label) sits at the top of the conversation")
+                XCTAssertGreaterThanOrEqual(min(control.frame.width, control.frame.height), 43.5)
+            }
+            snap(blocking ? "quick-block" : "quick-spam")
+            if blocking {
+                block.tap()
+                let confirm = confirmation("Block sender")
+                XCTAssertTrue(confirm.waitForExistence(timeout: 5), "blocking still asks first")
+                confirm.tap()
+            } else {
+                spam.tap()
+                XCTAssertTrue(waitForToast(containing: "spam"), "spam keeps its undo")
+            }
+            XCTAssertTrue(waitUntil(timeout: 5) {
+                let next = self.element(MailID.conversationTitle)
+                return next.exists && next.label != "Q3 numbers before Thursday"
+            }, "both quick actions continue to the next conversation\n\(app.debugDescription)")
+            app.terminate()
+        }
+    }
+
+    func testANarrowHeaderPutsTheDateUnderTheSender() {
+        launch(open: "no-name", landscape: false)
+        let sender = element("mail.sender.no-name~1")
+        let date = element("mail.message.date.no-name~1")
+        let recipients = element("mail.message.recipients.no-name~1")
+        XCTAssertTrue(sender.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(date.exists)
+        snap("narrow-header")
+        let shown = date.value as? String ?? date.label
+        XCTAssertFalse(shown.hasSuffix("\u{2026}"), shown)
+        guard abs(date.frame.midY - sender.frame.midY) > sender.frame.height / 2 else { return }
+        let visible = shownFrame(ofDate: date)
+        XCTAssertGreaterThanOrEqual(visible.minY, sender.frame.maxY - 2, "the date sits under the sender")
+        XCTAssertLessThan(abs(visible.minX - sender.frame.minX), 2, "the date lines up with the sender")
+        if recipients.exists {
+            XCTAssertGreaterThanOrEqual(recipients.frame.minY, visible.maxY - 2, "the recipients follow the date")
+        }
+    }
+
+    private func shownFrame(ofDate date: XCUIElement) -> CGRect {
+        let message = String(date.identifier.dropFirst("mail.message.date.".count))
+        let line = element("mail.message.recipients." + message)
+        guard line.exists, line.frame.height > 0, date.frame.height > line.frame.height else { return date.frame }
+        let inset = (date.frame.height - line.frame.height) / 2
+        return date.frame.insetBy(dx: inset, dy: inset)
+    }
+
+    private func isOn(_ toggle: XCUIElement) -> Bool {
+        if let value = toggle.value as? String, value == "0" || value == "1" { return value == "1" }
+        return toggle.isSelected
+    }
+
+    private func openInShell(_ conversation: String) {
+        app = XCUIApplication()
+        app.launchArguments = ["--ui-preview", "--disable-icloud", "--dummy-health", "-finishSetupDismissed", "YES",
+                               "-onboardingCompleted", "YES", "--modules", "everything", "--no-hardware-keyboard",
+                               "--tab", "mail", "--mail-fresh", "--mail-open", conversation]
+        app.withoutSpaceSync()
+        app.launch()
+    }
+
+    private func menuAction(_ identifier: String, _ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "(identifier == %@ OR label == %@) AND NOT (identifier BEGINSWITH 'mail.quick.')",
+                                         identifier, title)).firstMatch
+    }
+
+    private func confirmation(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(format: "label == %@ AND NOT (identifier BEGINSWITH 'mail.quick.')", title)).firstMatch
     }
 
     private func openDisposalMenu() {
@@ -138,11 +291,11 @@ final class MailReaderUITest: MailUITestCase {
             openDisposalMenu()
             let identifier = blocking ? "mail.sender.block" : "mail.action.spam"
             let title = blocking ? "Block sender" : "Mark as spam"
-            let action = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, title)).firstMatch
+            let action = menuAction(identifier, title)
             XCTAssertTrue(action.waitForExistence(timeout: 5))
             action.tap()
             if blocking {
-                let confirm = app.buttons["Block sender"].firstMatch
+                let confirm = confirmation("Block sender")
                 XCTAssertTrue(confirm.waitForExistence(timeout: 5))
                 confirm.tap()
             }
@@ -156,9 +309,9 @@ final class MailReaderUITest: MailUITestCase {
     func testReaderExposesSpamAndSenderBlocking() {
         launch(open: "newsletter")
         openDisposalMenu()
-        let spam = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.action.spam", "Mark as spam")).firstMatch
+        let spam = menuAction("mail.action.spam", "Mark as spam")
         XCTAssertTrue(spam.waitForExistence(timeout: 5))
-        let block = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.sender.block", "Block sender")).firstMatch
+        let block = menuAction("mail.sender.block", "Block sender")
         XCTAssertTrue(block.waitForExistence(timeout: 5))
         let domain = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
                                                      "mail.domain.block", "Block dispatch.example")).firstMatch
@@ -171,21 +324,21 @@ final class MailReaderUITest: MailUITestCase {
         if domainDismiss.exists { domainDismiss.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
         openDisposalMenu()
         block.tap()
-        let confirm = app.buttons["Block sender"].firstMatch
+        let confirm = confirmation("Block sender")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "will go to Spam")).firstMatch.exists)
         let dismiss = app.otherElements["PopoverDismissRegion"]
         if dismiss.exists { dismiss.tap() } else { app.buttons["Cancel"].firstMatch.tap() }
         openDisposalMenu()
-        app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.action.spam", "Mark as spam")).firstMatch.tap()
+        menuAction("mail.action.spam", "Mark as spam").tap()
         XCTAssertTrue(waitForToast(containing: "spam"))
     }
 
     func testSenderCanBeUnblockedAndSpamCanReturnToInbox() {
         launch(open: "newsletter")
         openDisposalMenu()
-        app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.sender.block", "Block sender")).firstMatch.tap()
-        let confirm = app.buttons["Block sender"].firstMatch
+        menuAction("mail.sender.block", "Block sender").tap()
+        let confirm = confirmation("Block sender")
         XCTAssertTrue(confirm.waitForExistence(timeout: 5))
         confirm.tap()
         show(place: "Spam")
@@ -193,12 +346,12 @@ final class MailReaderUITest: MailUITestCase {
         guard row("newsletter").exists else { return }
         row("newsletter").tap()
         openDisposalMenu()
-        let unblock = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.sender.unblock", "Unblock sender")).firstMatch
+        let unblock = menuAction("mail.sender.unblock", "Unblock sender")
         XCTAssertTrue(unblock.waitForExistence(timeout: 5))
         unblock.tap()
         openDisposalMenu()
-        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.sender.block", "Block sender")).firstMatch.waitForExistence(timeout: 5))
-        let restore = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "mail.action.notSpam", "Not spam")).firstMatch
+        XCTAssertTrue(menuAction("mail.sender.block", "Block sender").waitForExistence(timeout: 5))
+        let restore = menuAction("mail.action.notSpam", "Not spam")
         XCTAssertTrue(restore.exists)
         restore.tap()
         XCTAssertTrue(waitForToast(containing: "back in the inbox"))
@@ -220,11 +373,12 @@ final class MailReaderUITest: MailUITestCase {
         XCTAssertTrue(app.webViews.staticTexts["Notebook"].exists)
         XCTAssertTrue(app.webViews.staticTexts["$12"].exists)
         snap("formatted-complex-table")
-        app.buttons["mail.body.simplify.receipt~1"].tap()
+        let original = element("mail.body.original.receipt~1")
+        XCTAssertTrue(isOn(original), "a formatted message starts with its original on")
+        original.tap()
         XCTAssertTrue(waitUntil { self.app.webViews.count == 0 })
-        let formatted = app.buttons["mail.body.format.receipt~1"]
-        XCTAssertTrue(formatted.exists)
-        formatted.tap()
+        XCTAssertFalse(isOn(original))
+        original.tap()
         XCTAssertTrue(app.webViews.links["Request refund"].waitForExistence(timeout: 10))
     }
 
@@ -250,7 +404,7 @@ final class MailReaderUITest: MailUITestCase {
         XCTAssertLessThan(newest.frame.minY, app.buttons["mail.sender.q3~2"].frame.minY)
         XCTAssertLessThan(app.buttons["mail.sender.q3~2"].frame.minY, oldest.frame.minY)
         let title = app.descendants(matching: .any)["mail.conversation.title"].firstMatch
-        XCTAssertTrue(title.exists && title.frame.maxY < newest.frame.minY, "it opens at the top")
+        XCTAssertTrue(title.exists && title.frame.maxY <= newest.frame.minY, "it opens at the top")
         XCTAssertTrue(newest.isHittable, "the newest is in view on opening")
         snap("newest-first")
     }

@@ -95,6 +95,9 @@ private struct AssistantSnapshot: Decodable {
     var surface: AssistantNutritionSurface?
     #endif
     var workspace: AssistantWorkspaceState?
+    #if DEBUG
+    var summaries: Int?
+    #endif
 }
 
 @MainActor
@@ -157,6 +160,7 @@ final class AssistantStore: ObservableObject {
     var isDiagnostic: Bool { diagnostic }
     #if DEBUG
     @Published private(set) var fixtureNoteCount = 0
+    @Published private(set) var summaryCount = 0
     private(set) var verificationBackgrounds = 0
     private(set) var verificationActivations = 0
     private(set) var verificationResumedBackgrounds = 0
@@ -841,6 +845,7 @@ final class AssistantStore: ObservableObject {
             UserDefaults.standard.set(state.selected, forKey: selectionKey)
             #if DEBUG
             if diagnostic { updateFixtureCount() }
+            if summaryCount != state.summaries ?? 0 { summaryCount = state.summaries ?? 0 }
             writeVerificationState()
             #endif
             refreshHostIfIdle()
@@ -1041,6 +1046,9 @@ final class AssistantStore: ObservableObject {
         available = false
         checkingAvailability = true
         error = nil
+        #if DEBUG
+        summaryCount = 0
+        #endif
         #if os(iOS)
         drainingOffline = false
         offline = AssistantOfflineLedger()

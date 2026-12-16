@@ -1,14 +1,5 @@
 import Foundation
 
-struct PendingEventEdit: Equatable {
-    let eventID: String
-    var title: String
-    var start: Date
-    var end: Date
-    var location: String
-    var isWritten: Bool = false
-}
-
 @MainActor
 final class PendingEventEditStore {
     private(set) var edits: [String: PendingEventEdit] = [:]
@@ -18,7 +9,10 @@ final class PendingEventEditStore {
     func end(_ eventID: String) { edits[eventID] = nil }
 
     var signature: String {
-        edits.keys.sorted().map { "\($0)|\(edits[$0]?.isWritten == true ? "1" : "0")" }.joined(separator: ",")
+        edits.keys.sorted().map { key in
+            let edit = edits[key]
+            return "\(key)|\(edit?.isWritten == true ? "1" : "0")\(edit?.isFailed == true ? "!" : "")\(edit?.response?.rawValue ?? "")"
+        }.joined(separator: ",")
     }
 
     func applied(to occurrences: [Occurrence]) -> [Occurrence] {
@@ -30,15 +24,16 @@ final class PendingEventEditStore {
         return occurrences.map { occurrence in
             guard let id = occurrence.externalEventID, let edit = edits[id] else { return occurrence }
             var edited = occurrence
-            edited.title = edit.title
-            edited.start = edit.start
-            edited.end = edit.end
-            if !edit.isWritten { edited.syncState = .syncing }
+            if let title = edit.title { edited.title = title }
+            if let start = edit.start { edited.start = start }
+            if let end = edit.end { edited.end = end }
+            if edit.isFailed { edited.syncState = .failed } else if !edit.isWritten { edited.syncState = .syncing }
             if var meeting = edited.meeting {
-                meeting.title = edit.title
-                meeting.start = edit.start
-                meeting.end = edit.end
-                meeting.address = edit.location.isEmpty ? nil : edit.location
+                if let title = edit.title { meeting.title = title }
+                if let start = edit.start { meeting.start = start }
+                if let end = edit.end { meeting.end = end }
+                if let location = edit.location { meeting.address = location.isEmpty ? nil : location }
+                if let response = edit.response { meeting.myResponse = response }
                 edited.meeting = meeting
             }
             return edited

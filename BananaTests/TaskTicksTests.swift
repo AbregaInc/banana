@@ -109,6 +109,24 @@ final class TaskTicksTests: XCTestCase {
         XCTAssertLessThan(long.count, 80)
     }
 
+    func testCompletingFromShortcutsSaysDoneOnlyWhenRemindersTookIt() {
+        XCTAssertEqual(
+            TaskTicks.completedDialog(title: "Call the plumber", failure: nil),
+            "Done \u{2014} \u{201C}Call the plumber\u{201D}."
+        )
+        XCTAssertEqual(
+            TaskTicks.completedDialog(title: "Call the plumber", failure: "This reminder list is read-only."),
+            "Couldn\u{2019}t update \u{201C}Call the plumber\u{201D}: This reminder list is read-only."
+        )
+    }
+
+    func testARefusedMoveSaysRemindersKeptTheOldDate() {
+        XCTAssertEqual(
+            TaskTicks.failureMessage(title: "Water the plants", reason: TaskTicks.notSaved),
+            "Couldn\u{2019}t update \u{201C}Water the plants\u{201D}: Apple Reminders didn\u{2019}t take the change."
+        )
+    }
+
     func testANarrowBlockOpensAsAWhole() {
         XCTAssertFalse(TaskTicks.blockHasTickTarget(width: 50))
         XCTAssertTrue(TaskTicks.blockHasTickTarget(width: 360))

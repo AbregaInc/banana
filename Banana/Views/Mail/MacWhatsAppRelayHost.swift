@@ -165,7 +165,56 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             account.requestMoreChats(limit: MessagingRelayState.maxChats, unreadOnly: false)
             await account.refresh(account: id, force: true)
         }
-        return await buildState()
+        let state = await buildState(including: await unreadBeyondTheList())
+        if let state { warmPortraits(state.chats.map(\.jid), account: state.accountID) }
+        return state
+    }
+
+    private static let portraitWarmth: TimeInterval = 3_600
+    private var warmedPortraits: (account: String, at: [String: Date]) = ("", [:])
+
+    private func warmPortraits(_ jids: [String], account accountID: String) {
+        if warmedPortraits.account != accountID { warmedPortraits = (accountID, [:]) }
+        let now = Date()
+        let due = jids.filter { warmedPortraits.at[$0].map { now.timeIntervalSince($0) >= Self.portraitWarmth } ?? true }
+        guard !due.isEmpty else { return }
+        for jid in due { warmedPortraits.at[jid] = now }
+        Task { @MainActor in
+            let account = MacWhatsAppAccount.shared
+            for jid in due {
+                guard account.accountID == accountID, account.connection == .online else {
+                    if self.warmedPortraits.account == accountID { self.warmedPortraits.at[jid] = nil }
+                    continue
+                }
+                _ = await account.profilePhoto(for: jid, full: false)
+            }
+        }
+    }
+
+    func livePortraits(_ query: WhatsAppPortraitBatch.Request) async throws -> WhatsAppPortraitBatch.Reply {
+        guard isAccessAllowed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let account = MacWhatsAppAccount.shared
+        guard let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let asks = query.people.prefix(WhatsAppPortraitBatch.maxPeople).filter { !$0.jid.isEmpty && $0.jid.utf8.count <= 256 }
+        guard !asks.isEmpty else { throw WhatsAppRelayHostError.invalidMessage }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        var found: [String: WhatsAppPortraitBatch.Saved] = [:]
+        for ask in asks where found[ask.jid] == nil {
+            if let saved = await account.savedPortrait(for: ask.jid, full: false) {
+                found[ask.jid] = .init(identity: saved.identity, bytes: saved.bytes, modified: saved.modified)
+            }
+        }
+        guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
+        warmPortraits(asks.map(\.jid), account: accountID)
+        let held = found
+        return await Task.detached(priority: .utility) {
+            WhatsAppPortraitBatch.reply(owner: owner, asks: Array(asks)) { held[$0] }
+        }.value
     }
 
     func liveHistory(_ query: MessagingRelayHistoryRequest) async throws -> MessagingRelayThread {
@@ -397,20 +446,14 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     throw WhatsAppRelayHostError.actionFailed("Vote failed")
                 }
             case .read:
-                if let messageID = action.messageID, !messageID.isEmpty {
-                    let ok = await account.markRead(chat: action.chatJID, through: messageID, account: accountID)
-                    if !ok {
-                        try await account.changeChat(action.chatJID, action: .read, account: accountID)
-                    }
-                } else {
-                    try await account.changeChat(action.chatJID, action: .read, account: accountID)
-                }
+                let through = action.messageID.flatMap { $0.isEmpty ? nil : $0 }
+                try await account.applyRead(chat: action.chatJID, through: through, account: accountID, read: true)
             case .archive:
                 try await account.changeChat(action.chatJID, action: .archive, account: accountID)
             case .unarchive:
                 try await account.changeChat(action.chatJID, action: .unarchive, account: accountID)
             case .markUnread:
-                try await account.changeChat(action.chatJID, action: .unread, account: accountID)
+                try await account.applyRead(chat: action.chatJID, through: nil, account: accountID, read: false)
             }
             receipt.status = .done
             receipt.error = nil
@@ -726,7 +769,17 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         SpaceSyncLaunch.sync(reason: reason)
     }
 
-    private func buildState() async -> MessagingRelayState? {
+    private func unreadBeyondTheList() async -> [WhatsAppChat] {
+        let account = MacWhatsAppAccount.shared
+        let limit = MessagingRelayState.maxChats + MessagingRelayState.maxUnreadBeyond
+        guard isAccessAllowed, account.hasMoreChats, let accountID = account.accountID, !accountID.isEmpty,
+              let data = try? await account.read(.inboxChats(limit + 1, unreadOnly: true), account: accountID),
+              let page = try? WhatsAppInbox.chatPage(data, limit: limit), account.accountID == accountID else { return [] }
+        let listed = Set(account.chats.map(\.jid))
+        return page.chats.filter { !listed.contains($0.jid) }
+    }
+
+    private func buildState(including unread: [WhatsAppChat]? = nil) async -> MessagingRelayState? {
         guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
         guard let accountID = account.accountID, !accountID.isEmpty,
@@ -734,11 +787,13 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             return nil
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
-        let shown = account.chats.map(\.jid)
+        let listed = Set(account.chats.map(\.jid))
+        let chats = account.chats + (unread ?? []).filter { !listed.contains($0.jid) }
+        let shown = chats.map(\.jid)
         await account.resolveNames(Set(shown), account: accountID)
         guard account.accountID == accountID else { return nil }
         let directory = account.names.relayDirectory(including: shown)
-        let mappedChats = account.chats.map { chat in
+        let mappedChats = chats.map { chat in
             MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")
         }
         return MessagingRelayState(
@@ -750,7 +805,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             names: directory.names,
             groups: directory.groups,
             aliases: directory.aliases
-        ).capped()
+        ).capped(maxUnreadBeyond: unread == nil ? 0 : MessagingRelayState.maxUnreadBeyond)
     }
 
     private func resolvedOwnerJID(accountID: String) async -> String {

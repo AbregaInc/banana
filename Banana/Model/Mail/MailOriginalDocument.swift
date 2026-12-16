@@ -53,6 +53,18 @@ enum MailOriginalDocument {
         """
     }
 
+    static let heightMessage = "mailHeight"
+
+    static let fitToWidth = """
+    (()=>{const root=document.documentElement,body=document.body;let width=-1;\
+    const fit=()=>{root.style.zoom='';width=root.clientWidth;const natural=root.scrollWidth;\
+    if(natural>width+1)root.style.zoom=String(width/natural)};\
+    const report=()=>{if(root.clientWidth!==width||root.scrollWidth>root.clientWidth+1)fit();\
+    const bottom=body.getBoundingClientRect().bottom+window.scrollY+(parseFloat(getComputedStyle(body).marginBottom)||0);\
+    window.webkit.messageHandlers.\(heightMessage).postMessage(Math.ceil(bottom))};\
+    new ResizeObserver(report).observe(body);report()})();
+    """
+
     static func load(stores: MailStores, id: MailMessageID) async throws -> String? {
         guard let html = try await MailBlobStore(stores: stores).content(account: id.account, messageID: id.message)?.html else { return nil }
         try Task.checkCancellation()

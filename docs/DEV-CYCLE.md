@@ -33,6 +33,7 @@ tools/ios-install.sh beta      # default; safe
 tools/mac-install.sh beta
 
 tools/ios-install.sh prod      # prompts for confirmation
+tools/ios-install.sh owner     # production identity with the optional modules; prompts for confirmation
 tools/mac-install.sh prod
 ```
 

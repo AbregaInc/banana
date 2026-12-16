@@ -82,7 +82,7 @@ brought to what the app now does, or the app fixed where it had broken its own r
 message lists which.
 
 Size: 1.4–2.9 GB per commit and configuration. `tools/clean-builds.sh` deletes the cache when it
-passes 30 GB (`BANANA_CACHE_LIMIT_GB`); Xcode is also given the same limit
+passes 15 GB (`BANANA_CACHE_LIMIT_GB`); Xcode is also given the same limit
 (`COMPILATION_CACHE_LIMIT_SIZE`).
 
 ## Preflight and the rollout
@@ -184,7 +184,7 @@ fixes either:
   where the uncached one names `.pcm` files, its paths read `/^src`, `/^sdk` and `/^toolchain`, and
   it gains `CASConfigs.json`, which names this Mac's cache folder. `atos` gives the same functions
   and lines, but the file differs, and its module type information lives in a cache that
-  `tools/clean-builds.sh` deletes at 30 GB.
+  `tools/clean-builds.sh` deletes at 15 GB.
 
 The one-file change (a button title in `PodcastsView.swift`, committed in the second worktree,
 built from the warm cache) differed from the uncached build of that commit in exactly the same 19

@@ -208,6 +208,8 @@ actor MailCloudPull {
         let account = plan.ids[0].account
         inFlight.formUnion(plan.ids)
         defer { inFlight.subtract(plan.ids) }
+        let span = PowerTrace.begin("mailBodyPull")
+        defer { PowerTrace.end(span) }
         var step = Step(tier: plan.tier)
         func urgentFallback(_ ids: [MailMessageID]) -> [Fallback] {
             guard plan.tier <= .arrivals else { return [] }
@@ -277,23 +279,6 @@ actor MailCloudPull {
         }
         let held = Set(result.stored).union(whole)
         let answered = messages.compactMap(\.id).filter { held.contains($0) }
-        if !answered.isEmpty {
-            try await stores.blobs.write { db in
-                try MailCloudText.store(answered.compactMap { id in texts[id].map { (account, id, $0) } }, in: db)
-            }
-            try await stores.index.write { db in
-                for id in answered {
-                    try db.execute(sql: """
-                        UPDATE message SET cloud_text=? WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
-                        """, arguments: [texts[id] == nil ? 0 : 2, id, account])
-                }
-            }
-        }
-        if plan.tier >= .screen {
-            let work = started.duration(to: .now).components
-            let seconds = max(0, Double(work.seconds) + Double(work.attoseconds) / 1e18)
-            if let wait = pause(seconds), wait > 0 { try await sleep(wait) }
-        }
         let stored = result.stored.map { MailMessageID(account: account, message: $0) }
         let headed = Set(result.headersOnly.map { MailMessageID(account: account, message: $0) })
         step.stored = stored
@@ -304,6 +289,7 @@ actor MailCloudPull {
         let unstored = messages.compactMap(\.id).map { MailMessageID(account: account, message: $0) }.filter { !done.contains($0) }
         missing += unstored; done.formUnion(unstored)
         _ = take(Array(done), tier: plan.tier)
+        var cleared: [String] = []
         switch plan.tier {
         case .opened, .screen:
             step.fallback = missing.map { Fallback(id: $0, urgent: plan.tier == .opened) }
@@ -314,15 +300,39 @@ actor MailCloudPull {
             deferArrivals(owed + gone, now: now)
             step.fallback = owed.map { Fallback(id: $0, urgent: true) }
         case .fill:
-            let cleared = (missing + gone).map(\.message)
-            if !cleared.isEmpty {
-                try await stores.index.write { db in
-                    for id in cleared {
-                        try db.execute(sql: "UPDATE message SET cloud_content=0, cloud_text=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
-                                       arguments: [id, account])
+            cleared = (missing + gone).map(\.message)
+        }
+        do {
+            if !answered.isEmpty || !cleared.isEmpty {
+                try await Task { [stores, cleared] in
+                    if !answered.isEmpty {
+                        try await stores.blobs.write { db in
+                            try MailCloudText.store(answered.compactMap { id in texts[id].map { (account, id, $0) } }, in: db)
+                        }
+                        try await stores.index.write { db in
+                            for id in answered {
+                                try db.execute(sql: """
+                                    UPDATE message SET cloud_text=? WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)
+                                    """, arguments: [texts[id] == nil ? 0 : 2, id, account])
+                            }
+                        }
                     }
-                }
+                    if !cleared.isEmpty {
+                        try await stores.index.write { db in
+                            for id in cleared {
+                                try db.execute(sql: "UPDATE message SET cloud_content=0, cloud_text=0 WHERE gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)",
+                                               arguments: [id, account])
+                            }
+                        }
+                    }
+                }.value
             }
+            if plan.tier >= .screen {
+                let work = started.duration(to: .now).components
+                let seconds = max(0, Double(work.seconds) + Double(work.attoseconds) / 1e18)
+                if let wait = pause(seconds), wait > 0 { try await sleep(wait) }
+            }
+        } catch where Task.isCancelled {
         }
         return step
     }

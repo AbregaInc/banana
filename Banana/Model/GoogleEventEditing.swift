@@ -1,12 +1,12 @@
 import Foundation
 
-enum GoogleCalendarReminderSelection: Equatable {
+enum GoogleCalendarReminderSelection: Equatable, Codable, Sendable {
     case calendarDefault
     case none
     case custom([Int])
 }
 
-enum GoogleEventEditAccess: Equatable {
+enum GoogleEventEditAccess: String, Equatable, Codable, Sendable {
     case full
     case personalOnly
     case readOnly
@@ -62,7 +62,7 @@ enum GoogleEventEditScope {
     }
 }
 
-enum GoogleRecurrenceChange: Equatable {
+enum GoogleRecurrenceChange: Equatable, Codable, Sendable {
     case unchanged
     case setRule(String)
     case restore([String])
@@ -80,6 +80,14 @@ enum GoogleEventPatch {
         var availability: CalendarEventAvailability
         var reminders: GoogleCalendarReminderSelection?
         var timeZoneID: String?
+
+        func landed(in current: Fields) -> Bool {
+            func trimmed(_ text: String) -> String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            return trimmed(title) == trimmed(current.title) && start == current.start && end == current.end
+                && isAllDay == current.isAllDay && trimmed(location) == trimmed(current.location)
+                && trimmed(notes) == trimmed(current.notes) && availability == current.availability
+                && (reminders == nil || reminders == current.reminders)
+        }
     }
 
     static func body(_ fields: Fields, access: GoogleEventEditAccess, recurrence: [String]?,
@@ -142,7 +150,7 @@ enum GoogleEventPatch {
     }
 }
 
-struct GoogleGuestChange: Equatable, Sendable {
+struct GoogleGuestChange: Equatable, Codable, Sendable {
     var adding: [String] = []
     var removing: [String] = []
 

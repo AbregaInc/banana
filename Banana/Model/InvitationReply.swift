@@ -2,28 +2,21 @@ import Foundation
 
 @MainActor
 enum InvitationReply {
+    enum Failure: LocalizedError {
+        case notInCalendar
+        var errorDescription: String? { "That event is no longer in your calendar." }
+    }
+
     static func send(_ response: GoogleCalendarRSVP, to meeting: MeetingInfo, accountEmail: String? = nil) async throws {
-        try await GoogleCalendarService.shared.respond(to: meeting, with: response, accountEmail: accountEmail)
-        await SmartScheduleStore.shared.refreshAgenda()
-        await OccurrenceStore.shared.recompute(reason: "replied to an invitation")
+        guard let id = meeting.eventID else { throw Failure.notInCalendar }
+        try CalendarChanges.shared.reply(response, eventID: id, title: meeting.title, account: accountEmail)
     }
 
     static func decline(_ meeting: MeetingInfo, accountEmail: String? = nil) async {
         guard let id = meeting.eventID else {
-            try? await send(.declined, to: meeting, accountEmail: accountEmail)
+            ToastCenter.shared.notify(Failure.notInCalendar.localizedDescription)
             return
         }
-        await ToastCenter.shared.deferRemoval(
-            id: id,
-            message: GoogleCalendarRSVP.declined.confirmation(title: meeting.title),
-            failure: { "Couldn\u{2019}t decline: \($0)" }
-        ) {
-            do {
-                try await send(.declined, to: meeting, accountEmail: accountEmail)
-                return nil
-            } catch {
-                return error.localizedDescription
-            }
-        }
+        CalendarChanges.shared.decline(eventID: id, title: meeting.title, account: accountEmail)
     }
 }

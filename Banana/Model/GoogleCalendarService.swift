@@ -9,7 +9,7 @@ import UIKit
 import AppKit
 #endif
 
-struct GoogleCalendarEvent: Identifiable {
+struct GoogleCalendarEvent: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let calendarInfoID: String
     let calendarTitle: String
@@ -94,7 +94,7 @@ struct GoogleEventEditOutcome {
     var seriesLinesBefore: [String]?
 }
 
-struct GoogleCalendarAttendee: Identifiable {
+struct GoogleCalendarAttendee: Identifiable, Codable, Equatable, Sendable {
     let email: String
     let displayName: String?
     let responseStatus: String?
@@ -290,12 +290,19 @@ final class GoogleCalendarService: ObservableObject {
             GIDSignIn.sharedInstance.configuration = GIDConfiguration(
                 clientID: clientID,
                 serverClientID: BananaService.isAvailable ? BananaService.googleServerClientID : nil)
-            accounts = GoogleAccountStore.load()
+            accounts = Self.storedAccounts()
         }
         observeAccountHint()
         Task { @MainActor [weak self] in
             await self?.restoreIfNeeded()
         }
+    }
+
+    private static func storedAccounts() -> [GoogleAccountCredential] {
+        #if DEBUG
+        if CalendarRig.isRequested { return CalendarRig.accounts }
+        #endif
+        return GoogleAccountStore.load()
     }
 
     func restoreIfNeeded() async {
@@ -535,7 +542,7 @@ final class GoogleCalendarService: ObservableObject {
 
     @discardableResult
     func adoptAccountsFromStore() -> Bool {
-        let stored = GoogleAccountStore.load()
+        let stored = Self.storedAccounts()
         let known = Set(accounts.map(\.id))
         let added = stored.filter { !known.contains($0.id) }
         let retired = Set(stored.filter { $0.cloudOnly == true }.map(\.id))
@@ -2022,17 +2029,14 @@ final class GoogleCalendarService: ObservableObject {
             .mapValues { $0.map(\.eventID) }
     }
 
-    struct OwnedBlock: Equatable {
-        let etag: String
-        let eventID: String
-        let start: Date
-        let end: Date
-        var content: String? = nil
-        var creatorEmail: String? = nil
-        var blocksTime = true
-        var sources: Set<String> = []
-        var inputs: String? = nil
-        var updated: Date? = nil
+    typealias OwnedBlock = OwnedBusyBlock
+
+    func ownedBusyBlocksInSharedRead(calendarID: String, variant: String,
+                                     from start: Date, to end: Date, now: Date = Date()) -> [String: [OwnedBlock]]? {
+        guard coreFailures[calendarID] == nil, !coreFreshness.dirtyCalendarIDs.contains(calendarID),
+              coreFreshness.coveredCalendarIDs.contains(calendarID),
+              let snapshot = eventCache[calendarID] else { return nil }
+        return OwnedBusyBlocks.inSharedRead(snapshot, variant: variant, from: start, to: end, now: now)
     }
 
     func ownedBusyBlockDetails(calendarID: String, variant: String,
@@ -2057,23 +2061,10 @@ final class GoogleCalendarService: ObservableObject {
             if let pageToken { query.append(URLQueryItem(name: "pageToken", value: pageToken)) }
             components.queryItems = query
             let page: GoogleEventsResponse = try await request(url: components.url!)
-            for event in page.items ?? [] where event.status != "cancelled" {
-                guard let id = event.id,
-                      let itemID = GoogleBusyBlocks.appItemID(
-                        fromPrivateProperties: event.extendedProperties?.private, variant: variant),
-                      let span = GoogleCalendarDates.range(of: event)
-                else { continue }
-                guard let etag = event.etag, !etag.isEmpty else { throw GoogleCalendarError.malformedResponse }
-                found[itemID, default: []].append(OwnedBlock(
-                    etag: etag, eventID: id, start: span.start, end: span.end,
-                    content: event.summary.map {
-                        GoogleBusyBlocks.content(title: $0, start: span.start, end: span.end, isAllDay: span.isAllDay)
-                    },
-                    creatorEmail: event.creator?.email,
-                    blocksTime: event.transparency != "transparent",
-                    sources: GoogleBusyBlocks.sources(of: event.extendedProperties),
-                    inputs: event.extendedProperties?.private?[GoogleBusyBlocks.inputsKey],
-                    updated: event.updated.flatMap(GoogleCalendarDates.parseRFC3339)))
+            do {
+                try OwnedBusyBlocks.collect(page.items ?? [], variant: variant, into: &found)
+            } catch {
+                throw GoogleCalendarError.malformedResponse
             }
             pageToken = page.nextPageToken
         } while pageToken != nil
@@ -2090,7 +2081,7 @@ final class GoogleCalendarService: ObservableObject {
         #if DEBUG
         if SmartScheduleStore.isStoreCapture { return }
         #endif
-        accounts = GoogleAccountStore.load()
+        accounts = Self.storedAccounts()
 
         if AppVariant.mayMigrateGoogleSDKSession, accounts.isEmpty, GIDSignIn.sharedInstance.hasPreviousSignIn() {
             do {
@@ -2903,3 +2894,19 @@ extension GoogleCalendarService {
     }
 }
 #endif
+
+extension GoogleCalendarService {
+    nonisolated static func pendingResult(of error: Error, goneMeansDone: Bool = false) -> PendingChangeResult {
+        if let failure = error as? GoogleCalendarError, case .api(let status, let message) = failure {
+            if goneMeansDone, status == 404 || status == 410 { return .done }
+            let rateLimited = status == 403 && (message ?? "").localizedCaseInsensitiveContains("rate limit")
+            if status == 408 || status == 429 || status >= 500 || rateLimited {
+                return .temporary(error.localizedDescription)
+            }
+        }
+        if let failure = error as? CloudCalendarSnapshot.Failure, failure == .unavailable {
+            return .temporary(error.localizedDescription)
+        }
+        return PendingChangeRules.result(of: error)
+    }
+}

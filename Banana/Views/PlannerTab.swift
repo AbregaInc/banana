@@ -18,7 +18,7 @@ enum MacWeekSpan: Int, CaseIterable, Identifiable {
 
 struct PlannerTab: View, Equatable {
     @AppStorage("planMode") private var mode: PlanMode = .day
-    @ObservedObject private var visibility = AppVisibility.shared
+    @State private var rendersContent = AppVisibility.shared.rendersContent
     @AppStorage(PlannerTab.legacyLayoutKey) private var legacyLayout = "calendar"
     #if os(macOS)
     private static let legacyLayoutKey = "macWeekLayout"
@@ -32,7 +32,7 @@ struct PlannerTab: View, Equatable {
         let _ = RenderStats.note("PlannerTab")
 
         Group {
-        if visibility.rendersContent {
+        if rendersContent {
             switch mode.retiringAgendaLayout(legacyLayout == "agenda") {
             case .day:
                 #if os(macOS)
@@ -51,6 +51,7 @@ struct PlannerTab: View, Equatable {
             Color.clear
         }
         }
+        .onReceive(AppVisibility.shared.$rendersContent.removeDuplicates()) { rendersContent = $0 }
         .onAppear {
             guard legacyLayout == "agenda" else { return }
             mode = mode.retiringAgendaLayout(true)
@@ -261,19 +262,23 @@ struct PlanPeriodShortcut: View {
     let toCurrent: () -> Void
 
     private static let size = CGSize(width: 76, height: 44)
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
+        let grows = typeSize.isAccessibilitySize
         ZStack {
             Color.clear.allowsHitTesting(false).accessibilityHidden(true)
             if isCurrent {
-                WeatherChip(day: day, buttonSize: Self.size, glass: glass)
+                WeatherChip(day: day, buttonSize: Self.size, grows: grows, glass: glass)
             } else {
-                PlanTodayButton(framed: true, width: Self.size.width, toCurrent: toCurrent)
+                PlanTodayButton(framed: true, width: grows ? nil : Self.size.width, toCurrent: toCurrent)
                     .glassEffect(glass ? .regular.interactive() : .identity, in: .capsule)
             }
         }
         .buttonStyle(.plain)
-        .frame(width: Self.size.width, height: Self.size.height)
+        .frame(width: grows ? nil : Self.size.width, height: grows ? nil : Self.size.height)
+        .frame(minWidth: Self.size.width, minHeight: Self.size.height)
+        .fixedSize(horizontal: grows, vertical: grows)
     }
 }
 #endif

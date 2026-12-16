@@ -866,6 +866,7 @@ struct SettingsView: View {
         HStack(spacing: DS.Space.m) {
             IconTile(systemImage: symbol, tint: tint)
             Text(title)
+                .layoutPriority(1)
             Spacer(minLength: DS.Space.s)
             if let value {
                 Text(value)
@@ -1434,8 +1435,6 @@ struct SettingsView: View {
     @ViewBuilder private var diagnosticsSection: some View {
             Section {
                 NavigationLink("Diagnostics") { PlaybackLogView() }
-            } footer: {
-                Text("If audio stops on its own, open this straight after.")
             }
     }
     @ViewBuilder private var privacySection: some View {
@@ -1447,10 +1446,6 @@ struct SettingsView: View {
             }
             Link("Privacy Policy", destination: Telemetry.privacyURL)
             Link("Terms", destination: Telemetry.termsURL)
-        } footer: {
-            if Telemetry.shared.canSend {
-                Text("Counts of what's used, never what's in it.")
-            }
         }
     }
 
@@ -1496,8 +1491,6 @@ struct SettingsView: View {
             #endif
         } header: {
             Text("Versions")
-        } footer: {
-            Text("The Watch reports its build when its app next opens.")
         }
     }
 

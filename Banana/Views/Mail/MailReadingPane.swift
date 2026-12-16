@@ -142,6 +142,8 @@ private struct MailPaneHeader: View {
                     .disabled(!hasConversation)
                 button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
                     .disabled(!state.canArchive)
+                MailQuickSpamButton(session: session, look: .header)
+                MailQuickBlockButton(session: session, look: .header)
                 button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
                     .disabled(!state.canToggleStar)
             }
@@ -198,6 +200,8 @@ struct MailPaneTitleActions: View {
                 .disabled(!session.allowsComposing)
             button("archivebox", "Archive", MailID.done) { session.act(.done) }
                 .disabled(!state.canArchive)
+            MailQuickSpamButton(session: session, look: .square)
+            MailQuickBlockButton(session: session, look: .square)
         }
     }
 
@@ -225,7 +229,7 @@ struct MailPaneMoreMenu: View {
 
     var body: some View {
         let state = commands.snapshot
-        Menu {
+        PageMenu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
@@ -256,7 +260,6 @@ struct MailPaneMoreMenu: View {
                 .accessibilityIdentifier("mail.more.details")
                 MailDiscardDraftItem(session: session)
             }
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
@@ -279,17 +282,17 @@ struct MailSpamItems: View {
         _commands = ObservedObject(wrappedValue: session.commands)
     }
 
-    private var inSpam: Bool { commands.snapshot.scope.place == .mailbox(.spam) }
     private var inTrash: Bool { commands.snapshot.scope.place == .mailbox(.trash) }
     var body: some View {
         let state = commands.snapshot
+        let spam = MailSpamCommand(inSpam: state.scope.place == .mailbox(.spam))
         Button {
-            session.act(inSpam ? .notSpam : .spam)
+            session.act(spam.action)
         } label: {
-            Label(inSpam ? "Not spam" : "Mark as spam", systemImage: inSpam ? "tray" : "exclamationmark.shield")
+            Label(spam.title, systemImage: spam.icon)
         }
         .disabled(!state.canSpam)
-        .accessibilityIdentifier(inSpam ? "mail.action.notSpam" : "mail.action.spam")
+        .accessibilityIdentifier(spam.menuIdentifier)
         Button {
             session.act(inTrash ? .restore : .trash)
         } label: {
@@ -340,25 +343,147 @@ struct MailBlockSenderItem: View {
         ask = MailSenderBlockAsk(message: message, sender: sender)
         _status = ObservedObject(wrappedValue: session.source.senderPolicyStatus(account: message.id.account, sender: sender))
     }
-    private var want: Bool { status.failed ? status.desiredBlocked : !(status.pending ? status.desiredBlocked : status.blocked) }
-    private var title: String {
-        let target = ask.isDomain ? ask.label : "sender"
-        if status.pending { return status.desiredBlocked ? "Cancel blocking \(target)" : "Cancel unblocking \(target)" }
-        if status.failed { return status.desiredBlocked ? "Retry blocking \(target)" : "Retry unblocking \(target)" }
-        return status.blocked ? "Unblock \(target)" : "Block \(target)"
-    }
     var body: some View {
-        Button {
-            if want && !status.pending {
-                session.askToBlockSender(ask.message, sender: ask.sender)
+        let command = ask.command(status)
+        Button { session.block(command, for: ask) } label: { Label(command.title, systemImage: command.icon) }
+            .disabled(status.loading || !session.canPerform(.spam))
+            .accessibilityIdentifier(command.menuIdentifier)
+    }
+}
+
+extension MailSenderBlockAsk {
+    @MainActor func command(_ status: MailSenderPolicyStatus) -> MailSenderBlockCommand {
+        MailSenderBlockCommand(isDomain: isDomain, label: label, blocked: status.blocked, pending: status.pending,
+                               desiredBlocked: status.desiredBlocked, failed: status.failed)
+    }
+}
+
+extension MailSession {
+    func block(_ command: MailSenderBlockCommand, for ask: MailSenderBlockAsk) {
+        switch command.step {
+        case .confirm: askToBlockSender(ask.message, sender: ask.sender)
+        case .change(let blocked): changeSenderBlock(blocked, message: ask.message, sender: ask.sender)
+        }
+    }
+}
+
+enum MailQuickLook {
+    case header, square
+}
+
+struct MailQuickLabel: View {
+    let symbol: String
+    let look: MailQuickLook
+
+    var body: some View {
+        switch look {
+        case .header:
+            Image(systemName: symbol)
+                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                .contentShape(Rectangle())
+        case .square:
+            Image(systemName: symbol)
+                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                .contentShape(Rectangle())
+        }
+    }
+}
+
+struct MailQuickSpamButton: View {
+    let session: MailSession
+    let look: MailQuickLook
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession, look: MailQuickLook) {
+        self.session = session
+        self.look = look
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    var body: some View {
+        let state = commands.snapshot
+        let spam = MailSpamCommand(inSpam: state.scope.place == .mailbox(.spam))
+        Button { session.act(spam.action) } label: { MailQuickLabel(symbol: spam.icon, look: look) }
+            .buttonStyle(.borderless)
+            .disabled(!state.canSpam)
+            .accessibilityLabel(spam.title)
+            .accessibilityIdentifier(spam.quickIdentifier)
+            .help(spam.help)
+    }
+}
+
+struct MailQuickBlockButton: View {
+    let session: MailSession
+    let look: MailQuickLook
+    @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var pane: MailPaneModel
+
+    init(session: MailSession, look: MailQuickLook) {
+        self.session = session
+        self.look = look
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+        _pane = ObservedObject(wrappedValue: session.pane)
+    }
+
+    var body: some View {
+        if session.source.supportsSenderBlocking {
+            if let reader = navigation.reader ?? pane.reader {
+                MailQuickBlockReader(session: session, reader: reader, look: look)
             } else {
-                session.changeSenderBlock(want, message: ask.message, sender: ask.sender)
+                MailQuickBlockControl.unavailable(look)
             }
-        } label: { Label(title, systemImage: status.blocked ? "person.crop.circle.badge.checkmark" : "person.crop.circle.badge.xmark") }
-        .disabled(status.loading || !session.canPerform(.spam))
-        .accessibilityIdentifier(ask.isDomain
-            ? (want ? "mail.domain.block" : "mail.domain.unblock")
-            : (want ? "mail.sender.block" : "mail.sender.unblock"))
+        }
+    }
+}
+
+private struct MailQuickBlockReader: View {
+    let session: MailSession
+    @ObservedObject var reader: MailReaderModel
+    let look: MailQuickLook
+
+    var body: some View {
+        if let message = reader.messages.first(where: { !$0.senderIsMe }),
+           MailSenderPolicyTarget.isValid(message.senderAddress) {
+            MailQuickBlockControl(session: session, message: message, look: look)
+                .id(message.id.account + "\0" + message.senderAddress.lowercased())
+        } else {
+            MailQuickBlockControl.unavailable(look)
+        }
+    }
+}
+
+private struct MailQuickBlockControl: View {
+    let session: MailSession
+    let ask: MailSenderBlockAsk
+    let look: MailQuickLook
+    @ObservedObject private var status: MailSenderPolicyStatus
+
+    init(session: MailSession, message: MailMessageDisplay, look: MailQuickLook) {
+        self.session = session
+        self.look = look
+        ask = MailSenderBlockAsk(message: message, sender: message.senderAddress)
+        _status = ObservedObject(wrappedValue: session.source.senderPolicyStatus(account: message.id.account,
+                                                                                 sender: message.senderAddress))
+    }
+
+    static func unavailable(_ look: MailQuickLook) -> some View {
+        let command = MailSenderBlockCommand(isDomain: false, label: "", blocked: false, pending: false,
+                                             desiredBlocked: false, failed: false)
+        return Button {} label: { MailQuickLabel(symbol: command.icon, look: look) }
+            .buttonStyle(.borderless)
+            .disabled(true)
+            .accessibilityLabel(command.title)
+            .accessibilityIdentifier(command.quickIdentifier)
+    }
+
+    var body: some View {
+        let command = ask.command(status)
+        Button { session.block(command, for: ask) } label: { MailQuickLabel(symbol: command.icon, look: look) }
+            .buttonStyle(.borderless)
+            .disabled(status.loading || !session.canPerform(.spam))
+            .accessibilityLabel(command.title)
+            .accessibilityIdentifier(command.quickIdentifier)
+            .help(command.title)
     }
 }
 

@@ -10,7 +10,7 @@ They replace the per-build scripts that were copied with `sed` from the previous
 | Command | What it does |
 |---|---|
 | `tools/preflight.sh --channel stable --build N --version V` | Check the App Store archives, Mac launch evidence, direct Mac build and tests. Use `--channel appstore` to check only the Apple distribution. |
-| `tools/preflight.sh --channel beta --testflight --build N --version V` | Check device and direct Mac Beta builds, both Beta TestFlight archives and tests. Omit `--testflight` for a direct Beta rollout. |
+| `tools/preflight.sh --channel beta --build N --version V` | Check the direct Mac Beta build and tests. Add `--ios` for the device build, `--testflight` for both Beta TestFlight archives. A full pass is recorded for its source, and `ship-beta.sh` accepts that record in place of running the checks again. |
 | `tools/release/ship-beta.sh N --version V --notes-file F [--testflight]` | Publish direct Mac Beta. Add `--testflight` to upload the two Beta archives or `--public-beta --what-to-test F --review-notes F` to also submit for external testing. |
 | `tools/release/ship-stable.sh N --version V --notes-file F` | Upload both App Store builds and publish the direct Stable Mac download. App Review submission is a separate step. |
 | `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
@@ -138,7 +138,7 @@ with `altool --wait`, so successful delivery alone is not reported as successful
 ```sh
 git switch main && git pull
 python3 tools/release/status.py                          # what is live, and the next build number
-tools/preflight.sh --build 116 --version 1.0.4        # optional: ship-beta runs it first
+tools/preflight.sh --build 116 --version 1.0.4        # after a merge: ship-beta reuses the recorded pass
 $EDITOR private/releases/notes-116.md                  # what changed, for GitHub and the feed
 tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --dry-run
 tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --install-mac

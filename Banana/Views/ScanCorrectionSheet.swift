@@ -64,7 +64,7 @@ struct ScanCorrectionSheet: View {
                 .frame(minWidth: 440, idealWidth: 480, minHeight: 460, idealHeight: 560)
                 #endif
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { finished = true; dismiss() } }
+                    SheetCancel { finished = true; dismiss() }
                     if isReviewing {
                         ToolbarItem(placement: .confirmationAction) {
                             Button("Save") { save() }

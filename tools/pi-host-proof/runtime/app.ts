@@ -357,12 +357,12 @@ registry.install(
       ),
       tool(
         'list_calendar_events',
-        'List/verify events across days/window (returns eventKey, attendees, overlaps, myResponse, othersAllDeclined, isRecurring, joinURL). Pass period: "upcoming" without dates for bare day numbers or misplaced checks.',
+        'List/verify events across days/window (returns eventKey, attendees, overlaps, myResponse, othersAllDeclined, isRecurring, joinURL). Pass period: "upcoming" without dates for bare day numbers or misplaced checks; period: "pastYear" with query for past meetings with a person or keyword.',
         Type.Object(
           {
             period: Type.Optional(
               Type.String({
-                enum: ['thisWeek', 'nextWeek', 'lastWeek', 'next7days', 'next14days', 'next30days', 'thisMonth', 'nextMonth', 'lastMonth', 'upcoming'],
+                enum: ['thisWeek', 'nextWeek', 'lastWeek', 'next7days', 'next14days', 'next30days', 'thisMonth', 'nextMonth', 'lastMonth', 'pastYear', 'upcoming'],
               }),
             ),
             startDate: Type.Optional(Type.String({ description: 'Inclusive start day or YYYY-MM-DD.' })),
@@ -823,7 +823,7 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): Dis
   if (legacyResult && !busy) legacyAnswers.add(legacyResult);
   return entries.flatMap((entry) =>
     entry.kind === CompactionEntry.kind
-      ? [{ id: String(entry.id) + ':summary', role: 'activity', text: 'Summarized earlier context' }]
+      ? []
       : (entry.model ?? []).flatMap((message, index): DisplayMessage[] => {
           const id = `${entry.id}:${index}`;
           if (message.role === 'user') {
@@ -948,6 +948,7 @@ async function publish() {
             ? { revision: workspace.revision, action: workspace.action, actions: workspaceActions }
             : { revision: 0, action: null, actions: [] },
           busy,
+          summaries: page.items.filter((entry) => entry.kind === CompactionEntry.kind).length,
           hasEarlier: page.next !== undefined,
           hasMoreConversations: catalog.next !== undefined,
           availability: faux ? { available: true, reason: 'diagnostic', contextWindow: 4096 } : availability,

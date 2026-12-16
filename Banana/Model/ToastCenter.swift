@@ -27,6 +27,8 @@ final class ToastCenter: ObservableObject {
         set { if current.toast != newValue { current.toast = newValue } }
     }
     @Published private(set) var hiddenIDs: Set<String> = []
+    private var undoHidden: Set<String> = []
+    private var heldHidden: [String: Set<String>] = [:]
 
     private var undoAction: (() async -> String?)?
     private var pendingCommit: (() async -> Void)?
@@ -48,18 +50,31 @@ final class ToastCenter: ObservableObject {
                       failure: @escaping (String) -> String,
                       commit: @escaping () async -> String?) async {
         let previous = takePending()
-        hiddenIDs.insert(id)
+        undoHidden.insert(id)
+        publishHidden()
         pendingCommit = { [weak self] in
             let error = await commit()
             guard let self else { return }
-            self.hiddenIDs.remove(id)
+            self.undoHidden.remove(id)
+            self.publishHidden()
             if let error { self.show(failure(error), undo: nil) }
         }
         show(message) { [weak self] in
-            self?.hiddenIDs.remove(id)
+            self?.undoHidden.remove(id)
+            self?.publishHidden()
             return nil
         }
         await previous?()
+    }
+
+    func holdHidden(_ ids: Set<String>, for owner: String) {
+        heldHidden[owner] = ids.isEmpty ? nil : ids
+        publishHidden()
+    }
+
+    private func publishHidden() {
+        let all = heldHidden.values.reduce(undoHidden) { $0.union($1) }
+        if all != hiddenIDs { hiddenIDs = all }
     }
 
     func deferCommit(message: String, undo: @escaping () async -> Void, commit: @escaping () async -> Void) async {
@@ -164,17 +179,6 @@ final class ToastCenter: ObservableObject {
 }
 
 extension ToastCenter {
-    func deferDelete(eventID: String, hiding: String? = nil, title: String, span: CalendarEditSpan,
-                     delete: @escaping () async -> String?) async {
-        await deferRemoval(
-            id: hiding ?? eventID,
-            message: span == .futureEvents
-                ? "Deleted \u{201C}\(title)\u{201D} and what follows"
-                : "Deleted \u{201C}\(title)\u{201D}",
-            failure: { "Couldn\u{2019}t delete \u{201C}\(title)\u{201D}: \($0)" },
-            commit: delete)
-    }
-
     func offerMoveUndo(title: String, to newStart: Date, span: CalendarEditSpan,
                        moveBack: @escaping () async -> String?) async {
         let when = newStart.formatted(.dateTime.weekday(.abbreviated).hour().minute())

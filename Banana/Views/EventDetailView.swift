@@ -12,6 +12,7 @@ struct EventDetailView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var details: GoogleCalendarEvent?
     @State private var notesText: AttributedString?
@@ -50,17 +51,23 @@ struct EventDetailView: View {
                 .background(DS.Palette.card)
             } else {
                 NavigationStack {
-                    page
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            SheetClose { finish() }
-                            if canEdit {
-                                ToolbarItem(placement: .primaryAction) {
-                                    Button("Edit") { editing = true }
-                                        .accessibilityIdentifier("eventDetail.edit")
+                    VerticalBarAware { verticalBar in
+                        let titleInBar = SideBarControls.titleRowInBar(verticalBar: verticalBar,
+                                                                       accessibilityText: typeSize.isAccessibilitySize)
+                        page(titleInBar: titleInBar)
+                            .navigationTitle(titleInBar ? meeting.title : "")
+                            .navigationBarTitleDisplayMode(.inline)
+                            .toolbar {
+                                SheetClose { finish() }
+                                if canEdit {
+                                    ToolbarItem(placement: .primaryAction) {
+                                        Button("Edit") { editing = true }
+                                            .accessibilityIdentifier("eventDetail.edit")
+                                    }
+                                    .sideBarRole(.main)
                                 }
                             }
-                        }
+                    }
                 }
             }
         }
@@ -92,11 +99,11 @@ struct EventDetailView: View {
 
     private var canEdit: Bool { details?.canEditPersonal != false }
 
-    private var page: some View {
+    private func page(titleInBar: Bool) -> some View {
         List {
-            Section { header }
+            Section { header(titleInBar: titleInBar) }
                 .listRowBackground(Color.clear)
-                .listRowInsets(EdgeInsets(top: 0, leading: DS.Space.xs, bottom: DS.Space.s, trailing: DS.Space.xs))
+                .listRowInsets(EdgeInsets(top: DS.Space.s, leading: DS.Space.xs, bottom: DS.Space.s, trailing: DS.Space.xs))
             if meeting.joinURL != nil || meeting.hasPhysicalLocation {
                 Section { primaryAction }
                     .listRowBackground(Color.clear)
@@ -222,7 +229,7 @@ struct EventDetailView: View {
         .accessibilityIdentifier("eventDetail.edit")
     }
 
-    private var header: some View {
+    private func header(titleInBar: Bool) -> some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
             if let calendar = details?.calendarTitle {
                 HStack(spacing: DS.Space.xs + 2) {
@@ -233,9 +240,11 @@ struct EventDetailView: View {
                         .lineLimit(1)
                 }
             }
-            Text(meeting.title)
-                .font(.title2.bold())
-                .textSelection(.enabled)
+            if !titleInBar {
+                Text(meeting.title)
+                    .font(.title2.bold())
+                    .textSelection(.enabled)
+            }
             eventTime.font(.body)
         }
     }

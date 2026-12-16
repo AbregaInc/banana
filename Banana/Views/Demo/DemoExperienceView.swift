@@ -162,7 +162,7 @@ struct DemoExperienceView: View {
                     Button("Exit demo") { audio.stop(); dismiss() }.disabled(session.saving > 0).accessibilityIdentifier("demo.exit")
                 }
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
+                    PageMenu {
                         Button("Reset sample data", systemImage: "arrow.counterclockwise") { resetting = true }
                         Text(AppModule.workouts.isAvailable
                              ? "No Google account or native permissions are needed. Demo actions never send invitations, schedule notifications or change Apple Health."

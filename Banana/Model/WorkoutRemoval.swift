@@ -8,17 +8,21 @@ enum WorkoutRemoval {
     }
 
     static func remove(_ entry: WorkoutEntry, fitness: FitnessStore, health: HealthKitStore) {
-        guard let summary = entry.summary else { return }
-        let start = entry.start
+        guard let removal = entry.removal else { return }
         Task {
             await ToastCenter.shared.deferRemoval(
                 id: entry.removalID,
                 message: "Deleted \(entry.activity)",
                 failure: { "Couldn\u{2019}t delete: \($0)" }
             ) {
-                await health.removeHealthHalf(ofWorkoutStarting: start)
-                fitness.delete(summary.id)
-                return nil
+                switch removal {
+                case .healthOnly(let id):
+                    return await health.remove(workoutID: id).failure
+                case .recorded(let id, let start):
+                    if let failure = await health.removeHealthHalf(ofWorkoutStarting: start) { return failure }
+                    fitness.delete(id)
+                    return nil
+                }
             }
         }
     }

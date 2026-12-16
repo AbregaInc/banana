@@ -7,7 +7,7 @@
 # 1. Verify: checksum against the package's release.json, Gatekeeper and the notarization ticket on
 #    the DMG, and the app inside (signature, Gatekeeper, bundle id, build number).
 # 2. Quit the running app (politely, then by force after 20 s).
-# 3. Back up the installed app to ~/Library/Caches/banana-app-backups (the newest three are kept).
+# 3. Back up the installed app to ~/Library/Caches/banana-app-backups (the newest two are kept).
 # 4. Copy the new app into place with ditto, swapping the whole bundle (never merging into it).
 # 5. Relaunch it and check the installed build number.
 set -euo pipefail
@@ -53,7 +53,7 @@ if [ -d "$target" ]; then
   old=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist" 2>/dev/null || echo unknown)
   mkdir -p "$backups"
   ditto "$target" "$backups/${name%.app}-$old-$(date +%Y%m%d-%H%M%S).app"
-  ls -dt "$backups/${name%.app}-"*.app 2>/dev/null | tail -n +4 | while read -r b; do rm -rf "$b"; done
+  ls -dt "$backups/${name%.app}-"*.app 2>/dev/null | tail -n +3 | while read -r b; do rm -rf "$b"; done
   echo "backed up build $old to $backups"
 fi
 

@@ -54,7 +54,7 @@ export BUILD_JOBS
 
 BANANA_XCODE_CAS="${BANANA_XCODE_CAS:-$HOME/Library/Caches/banana-xcode-cas}"
 BANANA_CACHE_CONFIGS="${BANANA_CACHE_CONFIGS:-Debug PiDevelopment}"
-BANANA_CACHE_LIMIT_GB="${BANANA_CACHE_LIMIT_GB:-30}"
+BANANA_CACHE_LIMIT_GB="${BANANA_CACHE_LIMIT_GB:-15}"
 _banana_root=$(pwd -P)
 
 banana_xcode() {

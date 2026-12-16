@@ -4,6 +4,7 @@ configs:
   Release: release
   PiDevelopment: debug
   DevelopmentCloud: release
+  OwnerDevice: release
   TestFlight: release
   AppStore: release
 options:
@@ -131,6 +132,14 @@ schemes:
       config: AppStore
     archive:
       config: AppStore
+  BananaOwnerDevice:
+    build:
+      targets:
+        Banana: all
+    run:
+      config: OwnerDevice
+    archive:
+      config: OwnerDevice
   BananaMacAppStore:
     build:
       targets:
@@ -191,6 +200,7 @@ configFiles:
   Release: Config/Base.xcconfig
   PiDevelopment: Config/Base.xcconfig
   DevelopmentCloud: Config/Base.xcconfig
+  OwnerDevice: Config/Base.xcconfig
   TestFlight: Config/Base.xcconfig
   AppStore: Config/Base.xcconfig
 
@@ -353,6 +363,12 @@ targets:
           BANANA_LOCAL_EMAIL: NO
           BANANA_LOCAL_AI: YES
           INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
+        OwnerDevice:
+          BANANA_RELEASE_CHANNEL: owner
+          BANANA_UNRELEASED: NO
+          BANANA_OWNER_MAIL: YES
+          BANANA_LOCAL_EMAIL: $(BANANA_OWNER_MAIL)
+          BANANA_LOCAL_AI: YES
         Release:
           BANANA_UNRELEASED: NO
           BANANA_LOCAL_EMAIL: NO
@@ -632,12 +648,24 @@ targets:
       - path: Banana/Model/ControlsCloudRecords.swift
       - path: Banana/Model/OneOffAlarm.swift
       - path: Banana/Model/PlanningWindowSlice.swift
+      - path: Banana/Model/CarriedTravel.swift
+      - path: Banana/Model/TravelBands.swift
+      - path: Banana/Model/LatestWorkLane.swift
+      - path: Banana/Model/OwnedBusyBlocks.swift
+      - path: Banana/Model/CalendarNowLine.swift
+      - path: Banana/Model/PlanningWindow.swift
+      - path: Banana/Model/LocalHostName.swift
+      - path: Banana/Model/ChangedValueAssignment.swift
+      - path: Banana/Model/ShellCalendarScope.swift
       - path: Banana/Model/CalendarBlockHeight.swift
       - path: Banana/Model/CalendarDayClockGeometry.swift
       - path: Banana/Model/CalendarMobileFrames.swift
       - path: Banana/Model/CalendarWeekEdge.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
+      - path: Banana/Model/PendingChanges.swift
+      - path: Banana/Model/WhatsAppReadChanges.swift
+      - path: Banana/Model/CalendarChangeRules.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
@@ -814,6 +842,7 @@ targets:
       - path: Banana/Model/DiagnosticReports.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
+      - path: Banana/Model/ProblemReports/ReportedConversation.swift
       - path: Banana/Model/ProblemReports/ProblemReportOutbox.swift
       - path: Banana/Model/ProblemReports/MainThreadSampler.swift
       - path: Banana/Model/MyFoodsStore.swift
@@ -870,6 +899,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
       - path: Banana/Model/WhatsAppPeerArchive.swift
       - path: Banana/Model/WhatsAppPortraits.swift
+      - path: Banana/Model/WhatsAppSyncJournal.swift
       - path: Banana/Model/Sync/Adapters/DesktopPeerSync.swift
       - path: Banana/Model/NotificationRoute.swift
       - path: Banana/Model/PlanOpenRequests.swift
@@ -891,6 +921,7 @@ targets:
       - path: Banana/Model/Mail
         includes:
           - "**/*.swift"
+      - path: Banana/Model/PowerTrace.swift
       - path: Banana/Model/PersonalContextProfile.swift
       - path: Banana/Model/MailApp/MailOvernightDraftWindow.swift
       - path: Banana/Views/Mail/MailDraftPrompt.swift

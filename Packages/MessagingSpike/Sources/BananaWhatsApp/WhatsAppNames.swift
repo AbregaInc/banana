@@ -186,6 +186,10 @@ public struct WhatsAppNames: Equatable, Sendable {
         return key(sender) == key(linkedJID)
     }
 
+    public func isOutgoing(_ row: WhatsAppText) -> Bool {
+        row.hasMissingPayload ? row.FromMe : isOutgoing(chat: row.ChatJID, sender: row.SenderJID, reported: row.FromMe)
+    }
+
     public static func userIdentity(_ jid: String) -> String {
         guard let colon = jid.firstIndex(of: ":"), let at = jid.lastIndex(of: "@"), colon < at,
               jid.hasSuffix("@s.whatsapp.net") || jid.hasSuffix("@lid") else { return jid }
@@ -210,6 +214,17 @@ public struct WhatsAppNames: Equatable, Sendable {
               !["lid", "g.us", "s.whatsapp.net", "c.us"].contains(value.components(separatedBy: "@").last ?? ""),
               value.unicodeScalars.contains(where: { CharacterSet.letters.contains($0) || $0.properties.isEmojiPresentation }) else { return nil }
         return value
+    }
+
+    public static let directoryLife: TimeInterval = 300
+    public static let directoryRetry: TimeInterval = 10
+
+    public static func suggestion(stored: String, resolved: String) -> String {
+        human(stored) == nil && human(resolved) != nil ? resolved : (stored.isEmpty ? resolved : stored)
+    }
+
+    public static func directoryIsDue(read: Date, complete: Bool, now: Date) -> Bool {
+        now.timeIntervalSince(read) > (complete ? directoryLife : directoryRetry)
     }
 
     public func title(_ chat: WhatsAppChat) -> String {

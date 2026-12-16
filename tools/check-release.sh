@@ -8,6 +8,12 @@ email_allowed=0
 whatsapp_allowed=0
 primary_apps=()
 while IFS= read -r -d '' app; do primary_apps+=("$app"); done < <(find "$target" -type d -name '*.app' -prune -print0)
+while IFS= read -r -d '' info; do
+  if [ "$(/usr/libexec/PlistBuddy -c 'Print :BananaReleaseChannel' "$info" 2>/dev/null || true)" = owner ]; then
+    echo "Not for Apple: owner device build in ${info%/Info.plist}"
+    exit 1
+  fi
+done < <(find "$target" -name Info.plist -print0)
 if [ "${#primary_apps[@]}" -eq 1 ]; then
   info="${primary_apps[0]}/Info.plist"
   [ -f "$info" ] || info="${primary_apps[0]}/Contents/Info.plist"

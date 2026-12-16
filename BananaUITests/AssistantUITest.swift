@@ -271,6 +271,27 @@ final class UnifiedAssistantEntryUITest: XCTestCase {
         XCTAssertTrue(app.textFields["event.title"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.buttons["event.save"].exists)
     }
+
+    func testSearchResultsStayStillWhileAConversationShows() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--ui-preview", "--ui-audit", "--assistant-reset", "--disable-icloud", "--store-capture",
+                               "--tab", "plan", "--plan", "-onboardingCompleted", "YES", "-finishSetupDismissed", "YES",
+                               "--search-text", "Dentist", "--assistant-canned", "--search-redraw-probe", "20"]
+        app.withoutSpaceSync()
+        app.launch()
+        let redraws = app.descendants(matching: .any)["assistant.test.redraws"].firstMatch
+        XCTAssertTrue(redraws.waitForExistence(timeout: 60), app.debugDescription)
+        let summary = redraws.label
+        print("SEARCH_REDRAW_PROBE \(summary)")
+        XCTAssertTrue(summary.hasPrefix("searchMode=results updates=20 "), summary)
+        XCTAssertTrue(summary.hasSuffix(" ShellSearchResults=0"), summary)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Conversation over search results"; shot.lifetime = .keepAlways; add(shot)
+        app.buttons["sheet.close"].firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["shell.results"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        let back = XCTAttachment(screenshot: app.screenshot())
+        back.name = "Search results after the conversation closes"; back.lifetime = .keepAlways; add(back)
+    }
 }
 
 #if PI_DEVELOPMENT
@@ -413,6 +434,7 @@ final class AssistantUITest: XCTestCase {
         let waiting = app.descendants(matching: .any)["assistant.offline.waiting"].firstMatch
         let answered = app.descendants(matching: .any)["assistant.offline.answered"].firstMatch
         let redo = app.buttons["assistant.offline.redo"]
+        let unavailable = app.staticTexts["assistant.offline.unavailable"]
         XCTAssertFalse(here.exists || later.exists, "nothing is offered before there is something to send")
 
         input.tap(); input.typeText("Plan my week")
@@ -444,25 +466,33 @@ final class AssistantUITest: XCTestCase {
         here.tap()
         XCTAssertTrue(app.staticTexts["Local reply: Second question"].waitForExistence(timeout: 15), app.debugDescription)
         XCTAssertTrue(answered.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(redo.exists)
-        capture("Answered on this device", in: app)
+        XCTAssertTrue(unavailable.exists, "an away Mac is named where the redo would be\n" + app.debugDescription)
+        XCTAssertEqual(unavailable.label, "Mac unavailable")
+        XCTAssertFalse(redo.exists, "a redo is not offered while the Mac is away")
+        XCTAssertEqual(unavailable.frame.midY, answered.frame.midY, accuracy: 2, "the state shares the answered row")
+        capture("Answered on this device while the Mac is away", in: app)
 
-        redo.tap()
-        XCTAssertTrue(waiting.waitForExistence(timeout: 10), "with the Mac still away, the redo waits")
-        XCTAssertTrue(waitUntil { !redo.exists }, "a redo is asked for once")
+        input.tap(); input.typeText("Third question")
+        XCTAssertTrue(later.waitForExistence(timeout: 10), app.debugDescription)
+        later.tap()
+        XCTAssertTrue(waiting.waitForExistence(timeout: 10), app.debugDescription)
 
         app.terminate()
         _ = launch(reset: false, extra: away)
         XCTAssertTrue(waiting.waitForExistence(timeout: 15), "waiting requests survive a relaunch\n" + app.debugDescription)
-        XCTAssertTrue(answered.exists)
+        XCTAssertTrue(answered.exists && unavailable.exists)
 
         app.terminate()
         _ = launch(reset: false, extra: ["--assistant-mac=reachable"])
-        let replies = app.staticTexts.matching(NSPredicate(format: "label == %@", "Local reply: Second question"))
-        XCTAssertTrue(waitUntil(timeout: 20) { !waiting.exists && replies.count == 2 },
+        XCTAssertTrue(waitUntil(timeout: 20) { !waiting.exists && app.staticTexts["Local reply: Third question"].exists },
                       "the waiting request runs by itself once a Mac answers\n" + app.debugDescription)
         XCTAssertFalse(here.exists || later.exists)
-        capture("Waiting request ran when the Mac came back", in: app)
+        XCTAssertTrue(redo.waitForExistence(timeout: 10), "a reachable Mac offers the redo\n" + app.debugDescription)
+        XCTAssertFalse(unavailable.exists)
+        capture("Answered on this device with the Mac back", in: app)
+        let replies = app.staticTexts.matching(NSPredicate(format: "label == %@", "Local reply: Second question"))
+        redo.tap()
+        XCTAssertTrue(waitUntil(timeout: 20) { !redo.exists && replies.count == 2 }, "a redo runs on the Mac once\n" + app.debugDescription)
     }
     func testAWaitingRequestCanBeAnsweredOnThisDevice() {
         let app = launch(extra: ["--assistant-mac=unreachable"])
@@ -629,14 +659,20 @@ final class AssistantUITest: XCTestCase {
     }
     func testContextSummaryAllowsFurtherMessages() {
         let app = launch()
-        send("First message", in: app)
-        XCTAssertTrue(app.staticTexts["Local reply: First message"].waitForExistence(timeout: 15))
+        for message in ["First message", "Second message", "Third message"] {
+            send(message, in: app)
+            XCTAssertTrue(app.staticTexts["Local reply: \(message)"].waitForExistence(timeout: 15), app.debugDescription)
+        }
         app.buttons["assistant.options"].tap()
         app.buttons["Summarize context"].tap()
-        XCTAssertTrue(app.staticTexts["Summarized earlier context"].waitForExistence(timeout: 15), app.debugDescription)
+        let summaries = app.staticTexts["assistant.test.summaries"]
+        XCTAssertTrue(waitUntil(timeout: 15) { summaries.label == "1 summarized" }, app.debugDescription)
         XCTAssertTrue(waitUntil(timeout: 15) { !app.buttons["assistant.stop"].exists })
+        XCTAssertFalse(app.staticTexts["Summarized earlier context"].exists, "a summary leaves no row in the conversation")
         send("After summary", in: app)
         XCTAssertTrue(app.staticTexts["Local reply: After summary"].waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["Local reply: First message"].exists, "the summarized messages stay on screen")
+        capture("A long conversation after a summary", in: app)
     }
 
     func testNutritionWorkspaceUpdatesAndRestores() {

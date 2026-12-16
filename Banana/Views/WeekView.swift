@@ -158,6 +158,9 @@ private struct TravelBand: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderStats.note("TravelBand.\(isReturn ? "home" : "there").\(detail?.mode.rawValue ?? "none").\(detail?.placeName ?? "")")
+        #endif
         HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(DS.Typeface.small(.semibold))
@@ -354,11 +357,12 @@ struct MacWeekView: View {
                 Divider()
                 GeometryReader { geometry in
                     let viewportWidth = geometry.size.width
-                    TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                    TimelineView(.everyMinute) { timeline in
+                        let now = CalendarNowLine.minute(of: timeline.date)
                         CalendarMacCollectionViewport(
-                            items: macViewportItems(width: geometry.size.width, now: timeline.date),
+                            items: macViewportItems(width: geometry.size.width, now: now),
                             contentSize: CGSize(width: geometry.size.width, height: gridHeight),
-                            background: AnyView(timeGrid(now: timeline.date)),
+                            background: AnyView(timeGrid(now: now)),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
@@ -630,6 +634,11 @@ struct MacWeekView: View {
             visibleSmartInputChanged()
         }
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
+            visibleSmartInputChanged()
+        }
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            let shown = planningWindowRange(visibleStart: visibleWeekStart)
+            guard next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
             visibleSmartInputChanged()
         }
         .onReceive(NotificationCenter.default.publisher(for: .macNewEventRequested)) { _ in
@@ -2331,7 +2340,7 @@ struct CalendarColumnScrollConfiguration {
 }
 
 extension UIScrollView {
-    var calendarViewportHeight: CGFloat { max(0, bounds.height - contentInset.bottom) }
+    var calendarViewportHeight: CGFloat { max(0, bounds.height - adjustedContentInset.bottom) }
 }
 
 struct DirectionalDayScrollView<Content: View>: UIViewRepresentable {
@@ -3591,7 +3600,7 @@ struct WeekView: View {
         }
         return store
     }
-    @EnvironmentObject var weather: WeatherStore
+    private var weather: WeatherStore { .shared }
     @ObservedObject private var signals = CalendarSignals.shared
 
     private let dayMode: Bool
@@ -3783,7 +3792,13 @@ struct WeekView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
-                if bottomBarShell && !verticalBarShell { mobileTopRow }
+                if bottomBarShell {
+                    VStack(spacing: 0) {
+                        if !titleRowInBar { mobileTopRow }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
+                }
             }
             .toolbar {
                 if wideShell {
@@ -3812,9 +3827,11 @@ struct WeekView: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else if verticalBarShell {
-                    ToolbarItem(placement: .topBarLeading) { mobileTopRow }
-                        .sharedBackgroundVisibility(.hidden)
-                        .horizontalBarOnly()
+                    if titleRowInBar {
+                        ToolbarItem(placement: .topBarLeading) { mobileTopRow }
+                            .sharedBackgroundVisibility(.hidden)
+                            .horizontalBarOnly()
+                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
@@ -4041,6 +4058,11 @@ struct WeekView: View {
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
             smartChangedWhileMobile()
         }
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            guard let shown = mobileWindowRange,
+                  next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
+            smartChangedWhileMobile()
+        }
         .onReceive(smart.$flightLegs.removeDuplicates().dropFirst()) { _ in
             smartChangedWhileMobile()
             DispatchQueue.main.async { updateMobileSecondaryZone() }
@@ -4095,29 +4117,57 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
+    private var titleRowInBar: Bool {
+        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: typeSize.isAccessibilitySize)
+    }
+
     private var mobileTopRow: some View {
-        HStack(spacing: DS.Space.s) {
-            let days = dayMode ? 1 : 7
-            let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
-            PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-                PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
-                    .frame(maxWidth: .infinity)
-            }
-            PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
-                               glass: true, toCurrent: moveMobileWeekToCurrent)
-            if dayMode { mobileDayOverflowSlot }
-            if !verticalBarShell {
-                MoreMenu(identifier: "mobile.week.more") {
-                    if booking.canShare { BookingShareButton() }
-                    planMoreItems
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.s) {
+                        mobilePagingRow
+                        mobileTopRowControls(spread: false)
+                    }
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        mobilePagingRow
+                        HStack(spacing: DS.Space.s) { mobileTopRowControls(spread: true) }
+                    }
                 }
-                .font(.title3)
-                .frame(width: 44, height: 44)
-                .glassEffect(.regular.interactive(), in: .circle)
+            } else {
+                HStack(spacing: DS.Space.s) {
+                    mobilePagingRow
+                    mobileTopRowControls(spread: false)
+                }
             }
         }
-        .padding(.horizontal, verticalBarShell ? 0 : DS.Space.l)
+        .padding(.horizontal, titleRowInBar ? 0 : DS.Space.l)
         .padding(.vertical, DS.Space.xs)
+    }
+
+    private var mobilePagingRow: some View {
+        let days = dayMode ? 1 : 7
+        let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
+        return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
+            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+                .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder private func mobileTopRowControls(spread: Bool) -> some View {
+        PlanPeriodShortcut(day: dayMode ? mobileVisibleWeekStart : Date(), isCurrent: mobileWeekOffset == 0,
+                           glass: true, toCurrent: moveMobileWeekToCurrent)
+        if dayMode { mobileDayOverflowSlot }
+        if !verticalBarShell {
+            if spread { Spacer(minLength: 0) }
+            MoreMenu(identifier: "mobile.week.more") {
+                if booking.canShare { BookingShareButton() }
+                planMoreItems
+            }
+            .font(.title3)
+            .frame(width: 44, height: 44)
+            .glassEffect(.regular.interactive(), in: .circle)
+        }
     }
 
     private var mobilePlanner: some View {
@@ -4409,6 +4459,7 @@ struct WeekView: View {
                             onShowItems: openMobileDayList,
                             offset: headerOffset
                         )
+                        .modifier(SideBarEdgeClip())
                 }
                 Divider()
                 if calendarDays.contains(where: { $0.items.contains {
@@ -4428,6 +4479,7 @@ struct WeekView: View {
                             onBlock: { occurrence, busy in
                                 if let meeting = occurrence.meeting { AllDayBlocking.set(meeting, busy: busy) }
                             })
+                            .modifier(SideBarEdgeClip())
                     }
                     .fixedSize(horizontal: false, vertical: true)
                     Divider()
@@ -4687,6 +4739,7 @@ struct WeekView: View {
             }.frame(width: timeWidth + CGFloat(days.count) * dayWidth, height: gridHeight, alignment: .topLeading)
         )
         .frame(maxWidth: .infinity, minHeight: 1, maxHeight: .infinity, alignment: .leading)
+        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private struct MobileEventLayout {
@@ -5296,13 +5349,18 @@ struct WeekView: View {
         Task { await refreshMobileWeek() }
     }
 
-    private func mobileWindowOccurrences() -> [Occurrence] {
+    private var mobileWindowRange: DateInterval? {
         let calendar = Calendar.current
         let start = dayMode
             ? (calendar.date(byAdding: .day, value: -1, to: mobileVisibleWeekStart) ?? mobileVisibleWeekStart)
             : mobileVisibleWeekStart
-        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart)
-        else { return occurrences.occurrences }
+        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart) else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    private func mobileWindowOccurrences() -> [Occurrence] {
+        guard let range = mobileWindowRange else { return occurrences.occurrences }
+        let start = range.start, end = range.end
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if VisualAuditRoute.matches(arguments)

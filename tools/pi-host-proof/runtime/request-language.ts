@@ -99,3 +99,112 @@ export function directConversationCommand(value: string): 'new' | null {
   if (!kind || !['new', 'fresh'].includes(kind) || !target || !['chat', 'conversation', 'thread'].includes(target)) return null;
   return tail.every((w) => suffix.has(w)) ? 'new' : null;
 }
+
+const subjectDomains: ReadonlyArray<readonly [string, RegExp]> = [
+  ['plan', /\b(?:calendars?|schedul\w*|meet|meets|met|meetings?|events?|agenda|appointments?|invites?|availability)\b/i],
+  ['mail', /\b(?:e-?mails?|e-?mailed|mail|mailbox|inbox|gmail|threads?|attachments?|messages?)\b/i],
+  ['notes', /\bnotes?\b/i],
+  ['nutrition', /\b(?:meals?|food|calories|protein|carbs|macros|nutrients?|ate|eaten)\b/i],
+  ['workouts', /\b(?:workouts?|exercis\w*|training)\b/i],
+  ['review', /\b(?:sleep|slept|hrv|recovery|heart rate)\b/i],
+  ['routines', /\b(?:routines?|habits?|supplements?)\b/i],
+  ['library', /\b(?:podcasts?|episodes?)\b/i],
+  ['tasks', /\b(?:tasks?|to-?dos?|reminders?)\b/i],
+  ['weather', /\b(?:weather|forecast)\b/i],
+];
+
+const toolDomains: ReadonlyArray<readonly [string, RegExp]> = [
+  ['plan', /calendar|day_plan|free_time|_event|booking/],
+  ['mail', /mail|thread|attachment/],
+  ['notes', /note/],
+  ['nutrition', /nutri|meal|food/],
+  ['workouts', /workout/],
+  ['review', /sleep|health/],
+  ['routines', /routine/],
+  ['library', /podcast/],
+  ['tasks', /task/],
+  ['weather', /weather/],
+];
+
+const pointsBack =
+  /\b(?:it|its|it['’]s|that|this|these|those|they|them|their|he|him|his|she|her|hers|there|then|same|also|too|again|instead|else|another|other|others|both|either|neither|one|ones|former|latter|above|previous|earlier)\b/i;
+const continues = /^(?:and|but|or|so|plus|what about|how about|ok(?:ay)?|yes|yeah|yep|no|nope|sure|thanks|thank you)\b/i;
+const calendarFrame =
+  /\b(?:this|next|last)\s+(?:week(?:end)?|month|year|morning|afternoon|evening|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/gi;
+const asksSomethingNew =
+  /^(?:show|find|list|open|check|create|add|log|make|what|how|when|where|why|who|which|is|are|do|does|did|can|could|would|will|should|cancel|draft|send|tell|summari[sz]e|prepare|search|look|read|move|delete|book|schedule|remind)\b/i;
+const commonWords = new Set([
+  'the', 'and', 'for', 'with', 'from', 'about', 'any', 'all', 'some', 'are', 'was', 'were', 'been', 'have', 'has', 'had',
+  'did', 'does', 'what', 'when', 'where', 'which', 'who', 'whom', 'why', 'how', 'many', 'much', 'times', 'time', 'can',
+  'could', 'would', 'should', 'will', 'please', 'show', 'find', 'tell', 'list', 'give', 'get', 'check', 'open', 'search',
+  'look', 'see', 'need', 'want', 'like', 'just', 'now', 'today', 'tomorrow', 'yesterday', 'day', 'days', 'week', 'weeks',
+  'month', 'months', 'year', 'years', 'last', 'next', 'first', 'ago', 'since', 'until', 'before', 'after', 'not', 'yes',
+  'than', 'more', 'most', 'less', 'every', 'each', 'into', 'over', 'under', 'still', 'very', 'really', 'your', 'you',
+  'our', 'mine', 'there', 'here', 'nothing', 'something', 'anything', 'ever', 'often', 'number', 'count', 'total',
+  'recent', 'latest', 'let', 'know', 'sure', 'okay', 'thanks', 'thank',
+]);
+
+function domainsOf(value: string, toolNames: ReadonlyArray<string>): Set<string> {
+  const found = new Set<string>();
+  for (const [domain, pattern] of subjectDomains) if (pattern.test(value)) found.add(domain);
+  for (const name of toolNames) for (const [domain, pattern] of toolDomains) if (pattern.test(name)) found.add(domain);
+  return found;
+}
+
+function contentWords(value: string): Set<string> {
+  const words = value.toLowerCase().match(/[\p{L}][\p{L}\p{M}'’-]*/gu) ?? [];
+  return new Set(
+    words
+      .map((word) => word.replace(/['’]s$/, ''))
+      .filter((word) => word.length >= 3 && !commonWords.has(word) && !subjectDomains.some(([, pattern]) => pattern.test(word))),
+  );
+}
+
+export interface EarlierExchange {
+  userText: string;
+  replyText: string;
+  toolNames: ReadonlyArray<string>;
+  history: string;
+}
+
+export function startsNewSubject(latest: string, earlier: EarlierExchange): boolean {
+  const words = hideQuotedData(latest).trim();
+  if (!words) return false;
+  const framed = words.replace(calendarFrame, ' ');
+  if (continues.test(framed) || pointsBack.test(framed)) return false;
+  const reply = earlier.replyText.trim();
+  const answersAQuestion = /\?\s*$/.test(reply) && !asksSomethingNew.test(words) && !words.includes('?') && words.split(/\s+/).length <= 12;
+  if (answersAQuestion) return false;
+  const asked = domainsOf(words, []);
+  const before = domainsOf(earlier.userText + '\n' + reply, earlier.toolNames);
+  if (!asked.size || !before.size || [...asked].some((domain) => before.has(domain))) return false;
+  const mentioned = contentWords(earlier.history);
+  return ![...contentWords(words)].some((word) => mentioned.has(word));
+}
+
+const meetingHistoryForms: ReadonlyArray<readonly ['count' | 'last', RegExp]> = [
+  ['count', /^how (?:many times|often) (?:have|did|do) i (?:met|meet|seen|see|had (?:a )?(?:meeting|call)s?) (?:up )?(?:with )?(.+)$/i],
+  ['count', /^how many (?:meetings|calls) (?:have|did|do) i (?:had|have) with (.+)$/i],
+  ['last', /^when (?:did|have) i last (?:met|meet|see|saw|seen) (?:up )?(?:with )?(.+)$/i],
+  ['last', /^when was (?:my|the) last (?:meeting|call) with (.+)$/i],
+];
+const historyQualifier =
+  /\b(?:this|last|next|past|in|since|during|before|after|on|at|about|for|today|yesterday|week|month|year|and|or|not|20\d{2}|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
+
+export function meetingHistoryQuery(value: string): { query: string; asks: 'count' | 'last' } | null {
+  const words = value.trim().replace(/[?.!\s]+$/, '');
+  for (const [asks, form] of meetingHistoryForms) {
+    const match = words.match(form);
+    if (!match) continue;
+    const query = match[1].replace(/["“”]/g, '').trim();
+    if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
+    return { query, asks };
+  }
+  return null;
+}
+
+export function asksAboutPastMeetings(value: string): boolean {
+  const words = hideQuotedData(value);
+  return /\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|how (?:many times|often)|ever|previously|so far|in the past)\b/i.test(words)
+    && !/\b(?:upcoming|next|will|coming|future|tomorrow|later)\b/i.test(words);
+}

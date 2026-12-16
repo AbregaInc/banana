@@ -51,7 +51,7 @@ struct PlaybackLogView: View {
                     copied = true
                 }
                 .disabled(loading || fullText.isEmpty)
-                Menu {
+                PageMenu {
                     ShareLink(item: fullText) {
                         Label("Share diagnostics", systemImage: "square.and.arrow.up")
                     }

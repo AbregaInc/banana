@@ -16,6 +16,8 @@ struct AppButtonStyle: PrimitiveButtonStyle {
         let button = Button(role: configuration.role, action: configuration.trigger) {
             configuration.label
                 .multilineTextAlignment(.center)
+                .lineLimit(size == .small ? 1 : nil)
+                .fixedSize(horizontal: size == .small, vertical: false)
                 .frame(maxWidth: size == .page ? .infinity : nil)
                 .frame(minHeight: labelHeight)
         }

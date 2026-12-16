@@ -59,6 +59,8 @@ fi
 
 if [ "$preflight" = 1 ]; then
   if [ "$testflight" = 1 ]; then unit=(--testflight ${unit[@]+"${unit[@]}"}); fi
+  if [ "$ios" = 1 ]; then unit=(--ios ${unit[@]+"${unit[@]}"}); fi
+  unit=(--reuse ${unit[@]+"${unit[@]}"})
   release_preflight beta "$build" "$version" ${unit[@]+"${unit[@]}"}
 else
   [ "$DRY_RUN" = 1 ] || require_clean_tree || die "commit or remove these first"

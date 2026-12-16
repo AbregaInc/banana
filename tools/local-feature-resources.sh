@@ -11,7 +11,9 @@ case " ${BANANA_MODULES:-} " in
   *" BANANA_FEATURE_WHATSAPP "*) whatsapp_enabled=YES ;;
 esac
 if [ "${ACTION:-}" = install ]; then
-  if [ "${BANANA_RELEASE_CHANNEL:-}" = testflight ]; then
+  if [ "${BANANA_RELEASE_CHANNEL:-}" = owner ]; then
+    echo "error: The owner device build is never archived."; exit 1
+  elif [ "${BANANA_RELEASE_CHANNEL:-}" = testflight ]; then
     python3 "$SRCROOT/tools/modules/modules.py" testflight-target "${TARGET_NAME:-}"
   elif [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ] || [ "$whatsapp_enabled" = YES ]; then
     if [ -z "${BANANA_BUNDLE_ID:-}" ] || [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" != "$BANANA_BUNDLE_ID.beta" ] ||

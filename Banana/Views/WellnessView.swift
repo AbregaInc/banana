@@ -664,7 +664,7 @@ private struct SupplementEditor: View {
             .navigationTitle(isNew ? "Add" : "Edit")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { lookupTask?.cancel(); dismiss() } }
+                SheetCancel { lookupTask?.cancel(); dismiss() }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm().disabled(name.trimmingCharacters(in: .whitespaces).isEmpty) }
             }
             .onDisappear { lookupTask?.cancel() }

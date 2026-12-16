@@ -236,6 +236,12 @@ enum AssistantCalendarQuery {
                     }
                     start = prevMonth.start
                     end = last
+                case "pastYear":
+                    guard let first = calendar.date(byAdding: .day, value: -365, to: today) else {
+                        throw AssistantFailure(message: "The calendar date couldn’t be resolved.")
+                    }
+                    start = first
+                    end = today
                 case "upcoming":
                     let span = max(horizonDays - 1, 29)
                     guard let last = calendar.date(byAdding: .day, value: span, to: today) else {

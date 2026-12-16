@@ -32,7 +32,7 @@ struct RootView: View {
     @State private var showMorningBriefing = false
     @State private var foregroundCascade = ForegroundCascadeRules()
 
-    @ObservedObject private var visibility = AppVisibility.shared
+    @State private var rendersContent = AppVisibility.shared.rendersContent
     @ObservedObject private var shell = ShellNavigation.shared
     @ObservedObject private var modules = ModuleStore.shared
     private let chrome = PageChrome.shared
@@ -64,7 +64,7 @@ struct RootView: View {
                 AssistantCardAlignmentPreview()
                 #endif
             } else if ProcessInfo.processInfo.arguments.contains("--ui-preview") {
-                if visibility.rendersContent {
+                if rendersContent {
                     mainTabs
                         .modifier(PreviewNewItemSheet(showing: PreviewNewItemSheet.requested))
                         .task {
@@ -89,7 +89,7 @@ struct RootView: View {
                                     player.duration = max(player.duration, 2_400)
                                     player.currentTime = player.duration * 0.42
                                 }
-                                if args.contains("--player-hidden") { ShellChrome.shared.playerHidden = true }
+                                ShellChrome.shared.playerExpanded = args.contains("--player-expanded")
                                 if args.contains("--skip-notice-preview") { player.showSkipNoticeForPreview() }
                             }
                             #endif
@@ -184,7 +184,7 @@ struct RootView: View {
             } else if ProcessInfo.processInfo.arguments.contains("--routines") {
                 RoutinesView().toastHost()
             } else if ProcessInfo.processInfo.arguments.contains("--mail") {
-                if visibility.rendersContent {
+                if rendersContent {
                     #if !BANANA_PUBLIC
                     mobileMailSection
                         .measuresLayoutClass()
@@ -287,7 +287,8 @@ struct RootView: View {
             gatedContent
             #endif
         }
-        .background { AppSwitcherPreview(rendersContent: visibility.rendersContent) }
+        .background { AppSwitcherPreview(rendersContent: rendersContent) }
+        .onReceive(AppVisibility.shared.$rendersContent.removeDuplicates()) { rendersContent = $0 }
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if ProcessInfo.processInfo.arguments.contains("--library-publish-regression")
@@ -462,7 +463,7 @@ struct RootView: View {
     }
 
     @ViewBuilder private var gatedContent: some View {
-        if !visibility.rendersContent {
+        if !rendersContent {
             Color.black.ignoresSafeArea()
         } else if Self.isOnboardingPreview && !onboarding.completed {
             OnboardingView()
@@ -776,6 +777,7 @@ struct RootView: View {
     private var browseTabs: some View {
         tabs
         .environment(\.addOpensList, addOpensList)
+        .environment(\.shellPages, shellPages)
         .onChange(of: shell.state.tab) { _, tab in
             if BodyPage.holds(tab.tabBarHome), tab.tabBarHome.isShown(with: modules.effectiveChoice) { lastBody = tab.tabBarHome }
         }
@@ -810,8 +812,11 @@ struct RootView: View {
         .overlayPreferenceValue(ShellPageHeaderBounds.self) { headers in
             if bottomBarShell {
                 GeometryReader { proxy in
-                    ShellResultsOverlay(section: shell.state.tab.tabBarHome,
-                        headerBottom: headers[shell.state.tab.tabBarHome].map { proxy[$0].maxY })
+                    let headerBottom = headers[shell.state.tab.tabBarHome].map { proxy[$0].maxY }
+                    ShellResultsOverlay(section: shell.state.tab.tabBarHome, headerBottom: headerBottom)
+                        .onChange(of: headerBottom.map { ($0 + proxy.frame(in: .global).minY).rounded() }, initial: true) { _, bottom in
+                            ShellChrome.shared.setTitleRowBottom(bottom)
+                        }
                 }
             }
         }
@@ -848,6 +853,7 @@ struct RootView: View {
         }
         #if BANANA_MODULE_PODCASTS
         .sheet(isPresented: $showNowPlaying) { NowPlayingView() }
+        .onReceive(ShellChrome.shared.fullPlayerRequests) { showNowPlaying = true }
         #endif
         #if BANANA_MODULE_NOTES
         .modifier(VoiceCaptureHost(playerOpen: showNowPlaying))

@@ -58,7 +58,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var displayDay: Date?
     private lazy var statusCell: NSView = {
         let session = self.session
-        let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed) { session.retryPaging() })
+        let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed, navigation: session.navigation) { session.retryPaging() })
         view.sizingOptions = []
         view.identifier = Self.statusID
         return view

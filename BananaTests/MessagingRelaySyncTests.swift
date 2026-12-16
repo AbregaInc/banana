@@ -144,6 +144,59 @@ final class MessagingRelaySyncTests: XCTestCase {
     private let contactJID = "15550100002@s.whatsapp.net"
     private let groupJID = "120363000000000001@g.us"
 
+    private func listing(_ count: Int, unread: Set<Int> = [], preview: Int = 10) -> [MessagingRelayChat] {
+        (0..<count).map { index in
+            MessagingRelayChat(jid: "1555010\(String(format: "%04d", index))@s.whatsapp.net", name: "", title: "Contact \(index)", kind: "dm",
+                               lastMessageMS: Int64(1_760_000_000_000 + index), archived: false, unread: unread.contains(index),
+                               preview: String(repeating: "x", count: preview))
+        }
+    }
+
+    private func relayState(_ chats: [MessagingRelayChat], names: [String: String] = [:]) -> MessagingRelayState {
+        MessagingRelayState(ownerJID: "15550001111@s.whatsapp.net", accountID: "acct", macOnline: true, updatedAtMS: 1,
+                            chats: chats, names: names, groups: [:], aliases: [:])
+    }
+
+    func testAnUnreadChatStaysListedHoweverOldItIs() {
+        let state = relayState(listing(300, unread: [0, 7, 250]))
+        let capped = state.capped(maxChats: 200, maxUnreadBeyond: 200)
+        XCTAssertEqual(capped.chats.count, 202)
+        XCTAssertEqual(capped.chats.first?.title, "Contact 299")
+        XCTAssertEqual(capped.chats.suffix(2).map(\.title), ["Contact 7", "Contact 0"])
+        XCTAssertEqual(capped.chats.prefix(200).map(\.title), (100..<300).reversed().map { "Contact \($0)" })
+
+        let bounded = relayState(listing(300, unread: Set(0..<100))).capped(maxChats: 200, maxUnreadBeyond: 30)
+        XCTAssertEqual(bounded.chats.count, 230)
+        XCTAssertEqual(bounded.chats.last?.title, "Contact 70")
+        XCTAssertEqual(relayState(listing(50, unread: [3])).capped().chats.count, 50)
+    }
+
+    func testTheByteCapGivesUpUnlistedNamesThenTheOldestReadChatsBeforeAnUnreadOne() throws {
+        let chats = listing(60, unread: [0, 1], preview: 200)
+        var names: [String: String] = [:]
+        for index in 0..<2_000 { names["2\(index)@lid"] = "Person \(index)" }
+        for chat in chats { names[chat.jid] = chat.title }
+        let whole = relayState(chats, names: names)
+        let limit = try JSONEncoder().encode(relayState(chats, names: names.filter { key, _ in chats.contains { $0.jid == key } })).count
+        let trimmed = whole.capped(maxBytes: limit)
+        XCTAssertEqual(trimmed.chats.count, 60)
+        XCTAssertEqual(trimmed.names.count, 60)
+        XCTAssertEqual(trimmed.names[chats[0].jid], "Contact 0")
+
+        let tight = whole.capped(maxBytes: limit / 2)
+        XCTAssertLessThan(tight.chats.count, 60)
+        XCTAssertLessThanOrEqual(try JSONEncoder().encode(tight).count, limit / 2)
+        XCTAssertEqual(tight.chats.suffix(2).map(\.title), ["Contact 1", "Contact 0"])
+        XCTAssertEqual(tight.chats.first?.title, "Contact 59")
+        XCTAssertEqual(whole.capped(), whole.capped(maxBytes: MessagingRelayState.maxPlaintextBytes))
+    }
+
+    func testACloudCopyWaitsWhileTheMacAnswersDirectly() {
+        XCTAssertTrue(MessagingRelayState.cloudCopyApplies(sinceLive: nil))
+        XCTAssertFalse(MessagingRelayState.cloudCopyApplies(sinceLive: .seconds(5)))
+        XCTAssertTrue(MessagingRelayState.cloudCopyApplies(sinceLive: .seconds(30)))
+    }
+
     func testCryptoRoundTripTamperResistanceAndKeyImport() throws {
         let keyA = SymmetricKey(size: .bits256)
         let keyB = SymmetricKey(size: .bits256)

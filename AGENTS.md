@@ -23,8 +23,12 @@ WhatsApp changes follow the [message coverage and regression workflow](docs/desi
 
 - Compile only through `banana_xcode` (`tools/config.sh`) or `tools/agents/xcode-lock.sh`; never a bare
   `xcodebuild` build or test.
-- Reuse a pool worktree (`Banana-work-1…4`, claim with `.agent-owner`); reuse the two test simulators
-  by UDID; never create either per task.
+- Work, build and test in the assigned workspace. Create another only for necessary isolation.
+  Record its task and reason with `python3 tools/agents/storage.py --claim "task and reason"`.
+- Put disposable test data in `.build/test-scratch/`. Use `private/research/<study>/` for research.
+  Keep inputs, scripts, results and reports outside `scratch/` and `builds/`. Mark a study
+  `.finalized` only after verifying the retained data. See the retention rules in OPERATIONS.md.
+- Reuse the two test simulators by UDID. Never create a simulator per task.
 - Delete what you built to answer a question; run `tools/clean-builds.sh` before a final report.
 - Keep workspaces and worktrees after finishing unless the owner asks to remove them.
 - While the owner works on the Mac: no Simulator or app windows, no focus changes, no synthetic input.

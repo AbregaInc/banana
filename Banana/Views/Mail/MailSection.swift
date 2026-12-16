@@ -141,6 +141,7 @@ final class MailAccountActions: ObservableObject {
 struct MailAccountsMenuItems: View {
     let source: any MailSource
     let accounts: [MailAccount]
+    @ObservedObject var backfill = MessagesBackfill.shared
 
     var body: some View {
         let live = source.liveMailSource
@@ -166,6 +167,9 @@ struct MailAccountsMenuItems: View {
                     #endif
                 }
             }
+        }
+        if let line = backfill.line {
+            Section("WhatsApp") { Text(line) }
         }
         if let live {
             #if os(macOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -506,7 +510,7 @@ private struct MailScreen: View {
             .background {
                 Color.clear
                     .sheet(item: $contactCard) { request in
-                        MobileEntityCard(reference: request.reference, email: request.email, showDetails: request.showDetails)
+                        MobileEntityCard(reference: request.reference, email: request.email, showDetails: request.showDetails, chatOnScreen: request.chatOnScreen)
                     }
             }
             #endif
@@ -737,7 +741,7 @@ extension MailSession {
         #endif
         let jid = id.whatsAppChatJID ?? id.thread
         #if os(iOS)
-        if let found = account.chats.first(where: { $0.id == jid }) { return found }
+        if let found = account.chats.first(where: { $0.id == jid }) ?? account.startedChat(jid, owner: id.whatsAppOwner) { return found }
         #elseif os(macOS)
         if let found = account.chats.first(where: { $0.id == jid })
             ?? account.unreadChats.first(where: { $0.id == jid })
@@ -792,6 +796,7 @@ struct MailWhatsAppConversationScreen: View {
         }
         if let ref = EntityReference.whatsAppChat(jid, name: chatTitle) {
             EntityNameButton(reference: ref) { label }
+                .environment(\.whatsAppChatOnScreen, chat.id)
         } else {
             label
         }
@@ -822,7 +827,7 @@ struct MailWhatsAppConversationScreen: View {
             Spacer(minLength: 0)
             titleView
             Spacer(minLength: 0)
-            Menu { menuItems } label: {
+            PageMenu { menuItems } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                     .contentShape(Rectangle())
@@ -837,21 +842,21 @@ struct MailWhatsAppConversationScreen: View {
     #if os(iOS)
     private var barRow: some View {
         Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .principal) { titleView }
+                .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
-            ToolbarItem(placement: .principal) { titleView }
-                .horizontalBarOnly()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
-                Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                PageMenu { menuItems } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
     }
     #endif

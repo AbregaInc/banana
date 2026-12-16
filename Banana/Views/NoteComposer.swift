@@ -69,9 +69,7 @@ struct NoteComposer: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { close() }
-                }
+                SheetCancel { close() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
                         .sheetConfirm()

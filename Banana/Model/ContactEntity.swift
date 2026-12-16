@@ -36,12 +36,16 @@ struct EntityReference: Hashable, Sendable, Identifiable {
 
     var lookup: EntityEndpoint { phone.map(EntityEndpoint.phone) ?? endpoint }
 
-    static func whatsAppParticipant(_ jid: String, name: String) -> Self? {
+    static func isWhatsAppPerson(_ jid: String) -> Bool {
         let parts = jid.components(separatedBy: "@")
-        guard parts.count == 2, ["s.whatsapp.net", "lid"].contains(parts[1]),
-              !parts[0].isEmpty, parts[0].utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        return parts.count == 2 && ["s.whatsapp.net", "lid"].contains(parts[1])
+            && !parts[0].isEmpty && parts[0].utf8.allSatisfy({ (48...57).contains($0) })
+    }
+
+    static func whatsAppParticipant(_ jid: String, name: String) -> Self? {
+        guard isWhatsAppPerson(jid) else { return nil }
         return Self(endpoint: .whatsApp(jid), name: name, context: "WhatsApp",
-                    phone: parts[1] == "s.whatsapp.net" ? "+" + parts[0] : nil)
+                    phone: jid.hasSuffix("@s.whatsapp.net") ? "+" + jid.dropLast("@s.whatsapp.net".count) : nil)
     }
 
     static func whatsAppChat(_ jid: String, name: String) -> Self? {
@@ -106,6 +110,23 @@ struct EntityProfile: Identifiable {
         return String(number.dropFirst()) + "@s.whatsapp.net"
     }
 
+    var whatsAppPerson: String? {
+        guard case let .whatsApp(jid) = reference.endpoint, EntityReference.isWhatsAppPerson(jid) else { return nil }
+        return jid
+    }
+
+    var unsavedContact: EntityContactDraft? {
+        guard contact == nil, kind == .person else { return nil }
+        let known: String?
+        switch reference.endpoint {
+        case let .phone(value): known = value
+        case .whatsApp: known = reference.phone
+        case .email: known = nil
+        }
+        guard let phone = known.flatMap(EntityEndpoint.normalizedPhone) else { return nil }
+        return EntityContactDraft(name: EntityContactDraft.personName(reference.name), phone: phone)
+    }
+
     var methods: [ContactEntity.Method] {
         var fields = [ContactEntity.Method]()
         switch reference.endpoint {
@@ -118,6 +139,35 @@ struct EntityProfile: Identifiable {
         for field in contact?.methods ?? [] where seen.insert(field.endpoint.key).inserted { fields.append(field) }
         return fields
     }
+}
+
+struct EntityContactDraft: Hashable, Sendable {
+    let name: String?
+    let phone: String
+
+    static func personName(_ text: String) -> String? {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard EntityEndpoint.normalizedPhone(name) == nil,
+              name.unicodeScalars.contains(where: CharacterSet.letters.contains) else { return nil }
+        return name
+    }
+
+    var contact: CNMutableContact {
+        let contact = CNMutableContact()
+        if let name {
+            let parts = PersonNameComponentsFormatter().personNameComponents(from: name)
+            contact.namePrefix = parts?.namePrefix ?? ""
+            contact.givenName = parts?.givenName ?? ""
+            contact.middleName = parts?.middleName ?? ""
+            contact.familyName = parts?.familyName ?? ""
+            contact.nameSuffix = parts?.nameSuffix ?? ""
+            if contact.givenName.isEmpty && contact.familyName.isEmpty { contact.givenName = name }
+        }
+        contact.phoneNumbers = [CNLabeledValue(label: CNLabelPhoneNumberMobile, value: CNPhoneNumber(stringValue: phone))]
+        return contact
+    }
+
+    var vCard: Data? { try? CNContactVCardSerialization.data(with: [contact]) }
 }
 
 enum EntityContacts {

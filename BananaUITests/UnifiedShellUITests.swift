@@ -263,10 +263,11 @@ final class UnifiedShellUITests: XCTestCase {
     }
 
     func testShortcutsStayReachableWithLargeTextAndFoldedPlayer() {
-        let app = launch(["--sample-episode", "--player-hidden", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let app = launch(["--sample-episode", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
         let player = app.descendants(matching: .any)["shell.player.chip"].firstMatch
         XCTAssertTrue(player.waitForExistence(timeout: 10))
-        let targets = [app.buttons["shell.switcher"], player, app.buttons["shell.ai"], app.buttons["shell.page.mail"], app.buttons["shell.page.plan"]]
+        let targets = [app.buttons["shell.switcher"], player, app.buttons["shell.player.chip.play"], app.buttons["shell.ai"],
+                       app.buttons["shell.page.mail"], app.buttons["shell.page.plan"]]
         for target in targets {
             XCTAssertTrue(target.isHittable)
             XCTAssertTrue(app.windows.firstMatch.frame.contains(target.frame))

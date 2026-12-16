@@ -2,7 +2,14 @@
 set -eu
 cd "$(dirname "$0")/.."
 
-KEEP="ios-prod ios-prod-watch dsyms ios-testflight mac-testflight ios-appstore mac-appstore ios-appstore-check mac-appstore-check site-fonts"
+case "${1:-}" in
+    --nightly)
+        shift
+        exec tools/agents/xcode-lock.sh -l build python3 tools/agents/storage.py "$@"
+        ;;
+esac
+
+KEEP="ios-prod ios-prod-watch dsyms ios-testflight mac-testflight ios-appstore mac-appstore ios-appstore-check mac-appstore-check site-fonts test-scratch"
 free() { df -k . | awk 'NR==2 { print $4 }'; }
 before=$(free)
 
@@ -64,12 +71,12 @@ fi
 cas="${BANANA_XCODE_CAS:-$HOME/Library/Caches/banana-xcode-cas}"
 if [ -d "$cas" ]; then
     cas_gb=$(( $(du -sk "$cas" | cut -f1) / 1048576 ))
-    if [ "$cas_gb" -lt "${BANANA_CACHE_LIMIT_GB:-30}" ]; then
-        echo "kept    $cas (${cas_gb} GB, cap ${BANANA_CACHE_LIMIT_GB:-30} GB)"
+    if [ "$cas_gb" -lt "${BANANA_CACHE_LIMIT_GB:-15}" ]; then
+        echo "kept    $cas (${cas_gb} GB, cap ${BANANA_CACHE_LIMIT_GB:-15} GB)"
     elif pgrep -x xcodebuild >/dev/null 2>&1; then
         echo "in use  $cas (${cas_gb} GB, over its cap; a build is running)"
     else
-        echo "$verb $cas (${cas_gb} GB, over its ${BANANA_CACHE_LIMIT_GB:-30} GB cap)"
+        echo "$verb $cas (${cas_gb} GB, over its ${BANANA_CACHE_LIMIT_GB:-15} GB cap)"
         [ "$dry" = 1 ] || rm -rf "$cas"
     fi
 fi

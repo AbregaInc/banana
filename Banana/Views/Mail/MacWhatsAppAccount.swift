@@ -160,7 +160,14 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if draftChats != oldValue { chatsSubject.send() } }
     }
     @Published private(set) var connection: Connection = .idle {
-        didSet { if connection != oldValue { chatsSubject.send() } }
+        didSet {
+            guard connection != oldValue else { return }
+            chatsSubject.send()
+            if connection == .online {
+                resumeReactions()
+                readChanges.retryWaiting()
+            }
+        }
     }
     @Published private(set) var chats: [WhatsAppChat] = [] {
         didSet { if chats != oldValue { chatsSubject.send() } }
@@ -197,12 +204,15 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if names != oldValue { chatsSubject.send() } }
     }
     private let chatsSubject = PassthroughSubject<Void, Never>()
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+                                                  journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private var accessObservation: AnyCancellable?
     private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
     private var mediaLoads: [String: Task<URL, Error>] = [:]
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
-    private var directoryTask: (account: String, task: Task<WhatsAppNames?, Never>)?
+    private var directoryTask: (account: String, task: Task<(names: WhatsAppNames, complete: Bool), Never>)?
+    private var directoryComplete = false
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
     @Published private(set) var recovery = WhatsAppRecovery()
@@ -216,6 +226,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return decoded
     }()
     private var sendQueues: [String: Task<Void, Never>] = [:]
+    private var reactionDeliveries = Set<String>()
     private var lastCheckpoint: String?
     @Published private(set) var desktopAccessNeeded = false
     private var desktopFolder: URL?
@@ -274,6 +285,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             .sink { [weak self] allowed in
                 self?.handleFeatureAccessChanged(allowed)
             }
+        readChanges.onRefused = { [weak self] _ in self?.chatsSubject.send() }
+        readChanges.start { [weak self] change in
+            guard let self else { throw WhatsAppReadDelivery.waiting("Banana closed before WhatsApp answered.") }
+            try await deliverRead(change)
+        }
     }
 
     private func handleFeatureAccessChanged(_ allowed: Bool) {
@@ -345,6 +361,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         stop()
         sendQueues.values.forEach { $0.cancel() }
         sendQueues.removeAll()
+        reactionDeliveries.removeAll()
         directoryTask?.task.cancel()
         directoryTask = nil
         mediaLoads.values.forEach { $0.cancel() }
@@ -475,7 +492,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     private func saveOutbox() {
-        if outbox.items.isEmpty {
+        if outbox.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.outboxKey)
         } else if let data = try? JSONEncoder().encode(outbox) {
             UserDefaults.standard.set(data, forKey: Self.outboxKey)
@@ -580,6 +597,88 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if outbox.reconcile(with: messages, in: chatJID, account: account, names: names) {
             saveOutbox()
         }
+    }
+
+    func reportedWaiting(in chatJID: String, account: String) -> [String] {
+        pendingMessages(in: chatJID, account: account).map { ReportedConversation.waiting("message", status: $0.status.rawValue, error: $0.errorMessage) }
+            + outbox.reactions(in: chatJID, account: account, names: names).map {
+                ReportedConversation.waiting("reaction", status: $0.status.rawValue, error: $0.errorMessage)
+            }
+    }
+
+    func pendingReaction(to messageID: String, in chatJID: String, account: String) -> WhatsAppPendingReaction? {
+        outbox.reaction(to: messageID, in: chatJID, account: account, names: names)
+    }
+
+    @discardableResult
+    func enqueueReaction(_ emoji: String, to message: WhatsAppText, sender: String, account: String) -> WhatsAppPendingReaction? {
+        guard isAccessAllowed, accountID == account, message.canInteract else { return nil }
+        let item = outbox.react(emoji, to: message.id, sender: sender, in: message.ChatJID, account: account, names: names)
+        saveOutbox()
+        scheduleReaction(item)
+        return item
+    }
+
+    func retryReaction(id: String) {
+        guard isAccessAllowed, let item = outbox.reactions.first(where: { $0.id == id }), item.account == accountID, item.canRetry else { return }
+        outbox.markReactionSending(id: id)
+        saveOutbox()
+        scheduleReaction(item)
+    }
+
+    func dismissReaction(id: String) {
+        outbox.removeReaction(id: id)
+        saveOutbox()
+    }
+
+    func reconcileReactions(_ confirmed: [String: [String: String]], in chatJID: String, account: String) {
+        guard !outbox.reactions.isEmpty else { return }
+        if outbox.reconcileReactions(with: confirmed, in: chatJID, account: account, names: names) {
+            saveOutbox()
+        }
+    }
+
+    private func resumeReactions() {
+        guard isAccessAllowed, let accountID else { return }
+        for item in outbox.resumableReactions where item.account == accountID && !reactionDeliveries.contains(item.id) {
+            scheduleReaction(item)
+        }
+    }
+
+    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
+        reactionDeliveries.insert(item.id)
+        let queueKey = item.account + ":" + names.key(item.chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await self?.deliverReaction(id: item.id)
+            self?.reactionDeliveries.remove(item.id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    private func deliverReaction(id: String) async {
+        guard let item = outbox.reactions.first(where: { $0.id == id }), item.status == .sending,
+              isAccessAllowed, accountID == item.account, !Task.isCancelled else { return }
+        guard connection == .online else {
+            outbox.markReactionFailed(id: id, message: "WhatsApp is offline")
+            saveOutbox()
+            return
+        }
+        do {
+            let data = try await read(.react(chat: item.chatJID, message: item.messageID, sender: item.senderJID, emoji: item.emoji),
+                                      account: item.account)
+            await resolveReceiptIdentity(data, target: item.chatJID, account: item.account)
+            guard try WhatsAppInbox.acceptedReaction(data, in: item.chatJID, target: item.messageID, emoji: item.emoji, names: names) else {
+                throw WhatsAppInbox.Failure.invalidResponse
+            }
+            outbox.markReactionSent(id: id)
+        } catch let rejected as WhatsAppRejectedError {
+            outbox.markReactionFailed(id: id, message: rejected.message)
+        } catch {
+            outbox.markReactionFailed(id: id, message: "Reaction couldn’t be sent")
+        }
+        saveOutbox()
     }
 
     private func scheduleSend(_ pending: WhatsAppPendingMessage) {
@@ -801,8 +900,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }
 
     func resolveNames(_ ids: Set<String>, account: String) async {
-        if Date().timeIntervalSince(lastContactRead) > 300 {
-            let task: Task<WhatsAppNames?, Never>
+        if WhatsAppNames.directoryIsDue(read: lastContactRead, complete: directoryComplete, now: Date()) {
+            let task: Task<(names: WhatsAppNames, complete: Bool), Never>
             if let pending = directoryTask, pending.account == account {
                 task = pending.task
             } else {
@@ -818,7 +917,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                         if let groups { try? directory.replaceGroups(groups) }
                         if let linked { try? directory.setLinkedAccount(linked) }
                         directory.replaceStored(WhatsAppSessionContacts.directory(store: store, owner: directory.linkedJID))
-                        return directory
+                        return (directory, data != nil && groups != nil)
                     }.value
                 }
                 directoryTask = (account, task)
@@ -827,8 +926,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             guard accountID == account else { return }
             if directoryTask?.account == account {
                 directoryTask = nil
-                if let result, result != names { names = result }
+                if result.names != names { names = result.names }
                 checkedIdentities.removeAll()
+                directoryComplete = result.complete
                 lastContactRead = Date()
             }
         }
@@ -882,19 +982,64 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         readRevision += 1
     }
 
-    func markRead(chat: String, through message: String, account: String) async -> Bool {
-        do {
-            let data = try await read(.markRead(chat: chat, through: message), account: account)
+    func markRead(chat: String, through message: String?, account: String) async -> WhatsAppReadReport {
+        let report = await WhatsAppRead.perform(chat: chat, names: names, receipts: { [self] in
+            let data = try await read(.readReceipts(chat: chat, through: message), account: account)
             await resolveReceiptIdentity(data, target: chat, account: account)
-            guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let result = envelope["data"] as? [String: Any], envelope["success"] as? Bool == true,
-                  result["ok"] as? Bool == true, result["action"] as? String == "mark-read",
-                  let receiptChat = result["chat"] as? String,
-                  receiptChat == chat || names.key(receiptChat) == names.key(chat),
-                  accountID == account else { return false }
-            readRevision += 1
-            return true
-        } catch { return false }
+            guard accountID == account else { throw WhatsAppInbox.Failure.invalidResponse }
+            return data
+        }, chatState: { [self] in
+            if let message {
+                try await markChatStateRead(chat: chat, through: message, account: account)
+            } else {
+                try await changeChat(chat, action: .read, account: account)
+            }
+        })
+        PlaybackDiagnostics.shared.log("💬 read", report.journal)
+        if report.reachedWhatsApp, accountID == account { readRevision += 1 }
+        return report
+    }
+
+    private func markChatStateRead(chat: String, through message: String, account: String) async throws {
+        let data = try await read(.markRead(chat: chat, through: message), account: account)
+        await resolveReceiptIdentity(data, target: chat, account: account)
+        guard let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let result = envelope["data"] as? [String: Any], envelope["success"] as? Bool == true,
+              result["ok"] as? Bool == true, result["action"] as? String == "mark-read",
+              let receiptChat = result["chat"] as? String,
+              receiptChat == chat || names.key(receiptChat) == names.key(chat),
+              accountID == account else { throw WhatsAppInbox.Failure.invalidResponse }
+    }
+
+    @discardableResult
+    func recordRead(chat: String, through message: String?, account: String, read isRead: Bool = true) -> UUID? {
+        guard isAccessAllowed, accountID == account,
+              let id = try? readChanges.record(WhatsAppReadChange(account: account, chat: chat, through: message, read: isRead)) else { return nil }
+        chatsSubject.send()
+        return id
+    }
+
+    func applyRead(chat: String, through message: String?, account: String, read isRead: Bool) async throws {
+        guard let id = recordRead(chat: chat, through: message, account: account, read: isRead) else { throw WhatsAppInbox.Failure.invalidResponse }
+        if case .refused(let reason) = await readChanges.settle(id) { throw WhatsAppRejectedError(message: reason) }
+    }
+
+    private func deliverRead(_ change: WhatsAppReadChange) async throws {
+        guard isAccessAllowed else { throw WhatsAppReadDelivery.waiting("WhatsApp is turned off on this Mac.") }
+        guard let accountID, accountID == change.account else { throw WhatsAppReadDelivery.refused("The linked WhatsApp account changed.") }
+        guard connection == .online, activeConnector?.account == accountID else { throw WhatsAppReadDelivery.waiting("WhatsApp is offline.") }
+        if change.read {
+            let report = await markRead(chat: change.chat, through: change.through, account: accountID)
+            guard report.reachedWhatsApp else {
+                let reason = WhatsAppReadReport.withoutIdentities(report.failure)
+                throw connection == .online ? WhatsAppReadDelivery.refused(reason) : WhatsAppReadDelivery.waiting(reason)
+            }
+        } else {
+            do { try await changeChat(change.chat, action: .unread, account: accountID) } catch {
+                let reason = WhatsAppReadReport.withoutIdentities(error.localizedDescription)
+                throw connection == .online ? WhatsAppReadDelivery.refused(reason) : WhatsAppReadDelivery.waiting(reason)
+            }
+        }
     }
 
     func reconcileRecovery(_ records: [WhatsAppText]) {
@@ -1011,12 +1156,12 @@ extension MacWhatsAppAccount: MessagesChatFeed {
 
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
-        return chats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+        return chats.map { readChanges.applying(to: summary(for: $0, isDraft: draftChats[$0.jid] != nil), account: accountID) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
         guard isAccessAllowed, !unreadChats.isEmpty else { return nil }
-        return unreadChats.map { summary(for: $0, isDraft: draftChats[$0.jid] != nil) }
+        return unreadChats.map { readChanges.applying(to: summary(for: $0, isDraft: draftChats[$0.jid] != nil), account: accountID) }
     }
 
     var draftChatSummaries: [MessagesChatSummary] {
@@ -1036,7 +1181,7 @@ extension MacWhatsAppAccount: MessagesChatFeed {
 
     func setRead(_ isRead: Bool, chatJID: String) async throws {
         guard isAccessAllowed, let account = accountID else { throw WhatsAppInbox.Failure.invalidResponse }
-        try await changeChat(chatJID, action: isRead ? .read : .unread, account: account)
+        try await applyRead(chat: chatJID, through: nil, account: account, read: isRead)
         await refresh(account: account)
     }
 

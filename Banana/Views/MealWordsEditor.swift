@@ -58,7 +58,7 @@ struct MealWordsEditor: View {
             .frame(minWidth: 420, minHeight: 240)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Estimate again", action: save)
                         .sheetConfirm()

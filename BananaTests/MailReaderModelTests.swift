@@ -37,6 +37,44 @@ import Combine
         XCTAssertEqual(text.runs.compactMap { $0.link.flatMap(MailAttributedText.mailbox(for:)) }, ["Noor+Work@plan.example"])
     }
 
+    func testEachMessageTogglesBetweenItsOriginalAndSimplifiedLayoutInPlace() async {
+        let designed = MailMessageID(account: id.account, message: "designed")
+        let html = MailMessageID(account: id.account, message: "html")
+        let plain = MailMessageID(account: id.account, message: "plain")
+        let source = Source()
+        source.values = [
+            designed: .text(MailText(blocks: []), quoteStartsAt: nil, notices: [.shownAsText, .designedLayout]),
+            html: .text(MailText(blocks: []), quoteStartsAt: nil, notices: [.shownAsText]),
+            plain: text
+        ]
+        let reader = MailReaderModel(id: id, source: source)
+        var thread = conversation(body: .text)
+        let template = thread.messages[0]
+        thread.messages = [designed, html, plain].map { messageID in
+            MailMessage(id: messageID, from: template.from, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil,
+                        listName: nil, date: template.date, isUnread: false, isMine: false, firstLine: "Preview",
+                        body: .text, attachments: [], delivery: nil, draft: nil)
+        }
+        source.onChange?(thread)
+        await reader.waitForBodies()
+
+        XCTAssertEqual(reader.bodyLayout(designed), .original)
+        XCTAssertEqual(reader.bodyLayout(html), .simplified)
+        XCTAssertNil(reader.bodyLayout(plain), "a message with no HTML has no original to show")
+
+        reader.toggleBodyLayout(html)
+        XCTAssertEqual(reader.bodyLayout(html), .original)
+        XCTAssertEqual(reader.bodyLayout(designed), .original, "one message's choice leaves the others alone")
+        reader.toggleBodyLayout(html)
+        XCTAssertEqual(reader.bodyLayout(html), .simplified, "the same control returns to the simplified layout")
+
+        reader.toggleBodyLayout(designed)
+        XCTAssertEqual(reader.bodyLayout(designed), .simplified)
+        reader.toggleBodyLayout(plain)
+        XCTAssertNil(reader.bodyLayout(plain))
+        XCTAssertEqual(MailBodyLayout.preferred(for: .notOnDevice), nil)
+    }
+
     func testQuoteFoldingKeepsFollowingContentAndOriginalIndices() {
         let blocks = [MailTextBlock(kind: .paragraph, runs: []),
                       MailTextBlock(kind: .quote(depth: 1), runs: []),
@@ -137,6 +175,23 @@ import Combine
         XCTAssertFalse(MailMessageDisplay(message).senderIsMe)
         message.from = MailPerson(name: "Noor", address: id.account, isMe: true, isKnown: true, fromTheirMail: false)
         XCTAssertTrue(MailMessageDisplay(message).senderIsMe)
+    }
+
+    func testAMessageCarriesBothItsFullAndItsShortDate() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let locale = Locale(identifier: "en_US")
+        let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 9, minute: 41))!
+        var message = conversation(body: .text).messages[0]
+        message.date = calendar.date(from: DateComponents(year: 2026, month: 10, day: 5, hour: 9, minute: 12))!
+        let display = MailMessageDisplay(message, now: now, calendar: calendar, locale: locale)
+        XCTAssertEqual(display.shortDate, "Oct 5")
+        XCTAssertTrue(display.date.contains("Mon") && display.date.contains("9:12"), display.date)
+        message.date = calendar.date(from: DateComponents(year: 2025, month: 12, day: 2, hour: 9, minute: 12))!
+        XCTAssertEqual(MailMessageDisplay(message, now: now, calendar: calendar, locale: locale).shortDate, "Dec 2, 2025")
+        let given = MailMessageDisplay(message, now: now, calendar: calendar, locale: locale,
+                                       formattedDate: "full", formattedDay: "short")
+        XCTAssertEqual([given.date, given.shortDate], ["full", "short"])
     }
 
     func testBlankSenderNameFallsBackToAddress() {
@@ -541,6 +596,27 @@ import Combine
         let order = MailReadingOrder.newestFirst([at("a", 10), at("b", 30), at("c", 20), at("d", 30)])
         XCTAssertEqual(order.map(\.id.message), ["d", "b", "c", "a"])
         XCTAssertTrue(MailReadingOrder.newestFirst([]).isEmpty)
+    }
+
+    func testThreadStepsShowOnlyWhenThereIsAnotherMessageToStepTo() {
+        XCTAssertNil(MailThreadSteps.position(focused: 0, messages: 0))
+        XCTAssertNil(MailThreadSteps.position(focused: 0, messages: 1))
+        let first = MailThreadSteps.position(focused: 0, messages: 3)
+        XCTAssertEqual(first, .init(current: 0, count: 3))
+        XCTAssertNil(first?.newer)
+        XCTAssertEqual(first?.older, 1)
+        let last = MailThreadSteps.position(focused: 9, messages: 3)
+        XCTAssertEqual(last, .init(current: 2, count: 3))
+        XCTAssertEqual(last?.newer, 1)
+        XCTAssertNil(last?.older)
+        XCTAssertEqual(MailThreadSteps.position(focused: -4, messages: 2)?.current, 0)
+    }
+
+    func testThreadStepsShareARowThatHasRoomAndNeverTakeTheirOwn() {
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: false), .replyRow)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: true, bottomRowCarriesPages: true), .topRow)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: false, bottomRowCarriesPages: false), .overPage)
+        XCTAssertEqual(MailThreadSteps.place(bottomBar: false, bottomRowCarriesPages: true), .overPage)
     }
 
     func testRemoteLoadStateDrivesWaitingContentRetryAndNotFound() async {

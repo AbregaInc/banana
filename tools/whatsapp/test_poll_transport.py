@@ -50,6 +50,27 @@ def verify_chat_state(helper, store, listener):
             assert receipt["ok"] and receipt["chat"] == chat and receipt["action"] == action
 
 
+def verify_read_receipts(helper, store, listener):
+    chat = "1@g.us"
+    for through, kind, hidden in (("visible", "mark_read_through", False), ("", "mark_read_receipts", True)):
+        bound = ["--through-message-id", through] if through else []
+        command = [helper, "--store", str(store), "--json", "--timeout", "4s", "chats", "mark-read", "--chat", chat, *bound, "--receipts"]
+        with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            conn, _ = listener.accept()
+            with conn, conn.makefile("rb") as reader:
+                request = json.loads(reader.readline())
+                assert request["kind"] == kind and request["to"] == chat and request["receipts"] is True, request
+                assert request.get("through_message_id", "") == through, request
+                answer = dict(ok=True, to=chat, chat=chat, action="mark-read", receipts=2,
+                              receipt_type="read-self" if hidden else "unknown")
+                conn.sendall(json.dumps(answer).encode() + b"\n")
+            output, error = process.communicate(timeout=5)
+            assert process.returncode == 0, error.decode()
+            receipt = json.loads(output)["data"]
+            assert receipt["ok"] and receipt["chat"] == chat and receipt["action"] == "mark-read"
+            assert receipt["receipts"] == 2 and receipt["receipt"] == ("read-self" if hidden else "unknown")
+
+
 def verify_composer(helper, store, listener):
     chat, sender = "1@g.us", "2@lid"
     media = store / "sample.ogg"
@@ -111,8 +132,9 @@ def main():
             for options in [["Tuesday"], ["Tuesday", "Friday"], ["Friday"], []]:
                 verify(helper, store, listener, options)
             verify_chat_state(helper, store, listener)
+            verify_read_receipts(helper, store, listener)
             verify_composer(helper, store, listener)
-    print("Single, multiple, changed and retracted ballots passed alongside poll creation, quoted replies, attachments, editing, forwarding, deletion, list selections, poll options, RSVPs and group invitations.")
+    print("Single, multiple, changed and retracted ballots passed alongside poll creation, quoted replies, attachments, editing, forwarding, deletion, list selections, poll options, RSVPs, group invitations and read receipts.")
 
 
 if __name__ == "__main__":

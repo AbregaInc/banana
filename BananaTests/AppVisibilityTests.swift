@@ -22,6 +22,50 @@ final class AppVisibilityTests: XCTestCase {
         XCTAssertFalse(visibility.isActive, "write-back and re-planning must not run in a pocket")
     }
 
+    #if os(iOS)
+    func testALaunchNoSceneComesForwardForLeavesTheFront() async {
+        var noted = 0
+        let visibility = AppVisibility()
+        await visibility.noteLaunch(notifications: NotificationCenter(), settle: .zero, state: { .background },
+                                    inBackground: { noted += 1 }).value
+        XCTAssertFalse(visibility.isActive, "a push or refresh launch must not run the work of an app on screen")
+        XCTAssertEqual(noted, 1, "the journal says the launch was in the background")
+    }
+
+    func testALaunchTheOwnerOpensStaysInFront() async {
+        for state in [UIApplication.State.inactive, .active] {
+            var noted = 0
+            let visibility = AppVisibility()
+            await visibility.noteLaunch(notifications: NotificationCenter(), settle: .zero, state: { state },
+                                        inBackground: { noted += 1 }).value
+            XCTAssertTrue(visibility.isActive)
+            XCTAssertTrue(visibility.rendersContent)
+            XCTAssertEqual(noted, 0)
+        }
+    }
+
+    func testALaunchThatLeftTheFrontBeforeTheCheckIsNotNotedAgain() async {
+        var noted = 0
+        let visibility = AppVisibility()
+        visibility.set(active: false)
+        await visibility.noteLaunch(notifications: NotificationCenter(), settle: .zero, state: { .background },
+                                    inBackground: { noted += 1 }).value
+        XCTAssertFalse(visibility.isActive)
+        XCTAssertEqual(noted, 0)
+    }
+
+    func testOpeningAfterABackgroundLaunchComesToTheFront() async {
+        for arrival in [UIScene.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            let notifications = NotificationCenter()
+            let visibility = AppVisibility()
+            await visibility.noteLaunch(notifications: notifications, settle: .zero, state: { .background }).value
+            notifications.post(name: arrival, object: nil)
+            XCTAssertTrue(visibility.isActive, "\(arrival.rawValue) must bring the app to the front")
+            XCTAssertTrue(visibility.rendersContent)
+        }
+    }
+    #endif
+
     func testDrawingContinuesBrieflyAfterBackgrounding() {
         let visibility = AppVisibility()
         visibility.set(active: false)

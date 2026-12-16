@@ -50,6 +50,15 @@ final class AssistantCalendarQueryTests: XCTestCase {
         XCTAssertEqual(lastMonth.window.startKey, "2026-10-01")
         XCTAssertEqual(lastMonth.window.endKey, "2026-10-31")
 
+        let pastYear = try AssistantCalendarQuery.Request.parse(["period": "pastYear", "query": "Noor"], now: now, horizonDays: 90, calendar: calendar)
+        XCTAssertEqual(pastYear.window.startKey, "2025-11-28")
+        XCTAssertEqual(pastYear.window.endKey, "2026-11-28")
+        XCTAssertEqual(calendar.dateComponents([.day], from: pastYear.window.start, to: pastYear.window.endExclusive).day, 366)
+
+        let leapPastYear = try AssistantCalendarQuery.Request.parse(["period": "pastYear"], now: try date(2028, 3, 1, 8), horizonDays: 90, calendar: calendar)
+        XCTAssertEqual(leapPastYear.window.startKey, "2027-03-02")
+        XCTAssertEqual(leapPastYear.window.endKey, "2028-03-01")
+
         let upcoming = try AssistantCalendarQuery.Request.parse(["period": "upcoming"], now: now, horizonDays: 90, calendar: calendar)
         XCTAssertEqual(upcoming.window.startKey, "2026-11-28")
         XCTAssertEqual(upcoming.window.endKey, "2027-02-25")
