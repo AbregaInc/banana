@@ -15,7 +15,7 @@ enum MailAutomaticReplyEligibility {
 
     private static func screen(_ conversation: MailConversation, ownerAddresses: Set<String>, body: MailBody?,
                                for messageID: MailMessageID?) -> Screening {
-        guard conversation.inInbox, conversation.system == nil, !conversation.isMuted, conversation.snoozedUntil == nil,
+        guard conversation.system == nil, !conversation.isMuted, conversation.snoozedUntil == nil,
               conversation.draft == nil, !conversation.messages.contains(where: { $0.draft != nil || $0.isUnsentDraft || !$0.canReply })
         else { return .final(.skip) }
         guard let message = conversation.messages.last, message.id.account == conversation.id.account else { return .final(.abstain) }
@@ -27,7 +27,7 @@ enum MailAutomaticReplyEligibility {
               !["no-reply", "noreply", "do-not-reply", "donotreply", "mailer-daemon", "postmaster"]
                 .contains(mailbox.components(separatedBy: "+")[0]) else { return .final(.skip) }
         guard message.isAutoSubmitted == false, !mailbox.isEmpty, message.from.address.contains("@"), !message.to.isEmpty,
-              message.to.allSatisfy({ owners.contains($0.address.lowercased()) }) else { return .final(.abstain) }
+              message.to.contains(where: { owners.contains($0.address.lowercased()) }) else { return .final(.abstain) }
         guard messageID == message.id, let body, let authored = authoredText(body), !authored.isEmpty else { return .final(.abstain) }
         let established = conversation.messages.dropLast().contains { prior in
             (prior.isMine || owners.contains(prior.from.address.lowercased()))

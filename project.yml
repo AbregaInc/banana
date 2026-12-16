@@ -917,6 +917,7 @@ targets:
       - path: Banana/Model/PowerTrace.swift
       - path: Banana/Model/PersonalContextProfile.swift
       - path: Banana/Model/MailApp/MailOvernightDraftWindow.swift
+      - path: Banana/Model/MailApp/MailOvernightPass.swift
       - path: Banana/Views/Mail/MailDraftPrompt.swift
       - path: Banana/Views/Mail/MailDraftWorkflow.swift
       - path: Banana/Views/Mail/MailReplyPicker.swift

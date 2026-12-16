@@ -368,6 +368,13 @@ final class MailComposerTests: XCTestCase {
         thread.messages[0].cc = [owner]
         XCTAssertEqual(check(request), .abstain)
         thread.messages[0] = incoming
+        thread.messages[0].to = [owner, MailPerson(name: "Noor Haddad", address: "noor@plan.example", isMe: false, isKnown: true, fromTheirMail: false)]
+        XCTAssertEqual(check(request), .candidate(incoming.id), "one of several people asked")
+        thread.messages[0] = incoming
+        thread.inInbox = false
+        XCTAssertEqual(check(request), .candidate(incoming.id), "archived after reading, still unanswered")
+        thread.inInbox = true
+        thread.messages[0] = incoming
         thread.draft = .init(raw: "someone-is-editing")
         XCTAssertEqual(check(request), .skip)
         thread.draft = nil
