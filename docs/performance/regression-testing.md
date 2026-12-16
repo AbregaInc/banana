@@ -1462,15 +1462,18 @@ no launch is averaged away, and a missing phase, a wrong, missing or stray busy 
 | Unchanged pass: requests for our own copies, writes, window publications, grid layouts | 0 |
 | A change made while a pass is writing is on screen within | 3 s |
 | A copy moved by another device | read again and put back |
-| Travel rows still showing the carried answer after a place changes and its recheck lands | 0 |
+| Travel rows still holding the carried answer after a place changes and its recheck lands | 0 |
+| Travel bands still drawn with the carried answer after that recheck lands | 0 |
 
 The one evaluation allowed after the first frame is the travel times worked out after launch; it moves
 nothing on screen and is still open. On the Mac the first launch frame can come from a second build of
 the Plan: the split view builds its detail column twice before anything is drawn.
 
 A pass shows the travel worked out last time until its own recheck lands. The recheck phase gives one
-sample place a different way to get there and then takes it away; each time the travel rows must change
-over to the rechecked answer. Each screenshot is marked in the timeline (`rig.capture.*`).
+sample place a different way to get there and then takes it away; each time both the travel rows and the
+band the Plan draws for them must change over to the rechecked answer. The band is judged where it is
+on screen (the phone's day view); `recheck.png` shows it. Each screenshot is marked in the timeline
+(`rig.capture.*`).
 
 Requests take a fixed 0.4 s, so milliseconds compare two builds on one Mac and are not device latency.
 The counts do not depend on the machine. Nothing here proves 120 Hz or input latency.

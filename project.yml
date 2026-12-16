@@ -642,6 +642,7 @@ targets:
       - path: Banana/Model/OneOffAlarm.swift
       - path: Banana/Model/PlanningWindowSlice.swift
       - path: Banana/Model/CarriedTravel.swift
+      - path: Banana/Model/TravelBands.swift
       - path: Banana/Model/LatestWorkLane.swift
       - path: Banana/Model/OwnedBusyBlocks.swift
       - path: Banana/Model/CalendarNowLine.swift

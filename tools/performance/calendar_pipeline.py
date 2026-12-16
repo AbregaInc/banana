@@ -30,6 +30,7 @@ LIMITS = {
     'launchPlanEvaluationsAfterFirstFrame': 1,
     'unseenEvaluations': 0,
     'recheckCarriedRows': 0,
+    'recheckDrawnCarried': 0,
 }
 PHASES = ('launch', 'unchanged', 'unchangedAgain', 'unseen', 'changeWhileBusy', 'otherDevice', 'recheck', 'leftovers')
 UNSEEN = ('RootView', 'PlannerTab', 'WeekView', 'MacWeekView')
@@ -186,6 +187,7 @@ def verdict(summary):
         limit(number, 'launchPlanEvaluationsAfterFirstFrame', phases['launch']['planAfterFirstFrame'])
         limit(number, 'unseenEvaluations', sum(phases['unseen'][name] for name in UNSEEN))
         limit(number, 'recheckCarriedRows', phases['recheck']['carriedLeft'])
+        limit(number, 'recheckDrawnCarried', phases['recheck']['drawnCarried'])
         if phases['otherDevice']['request.write'] < 1 or phases['otherDevice']['request.owned'] < 1:
             failures.append(f'run {number}: the block another device moved was not read again and put back')
     return failures
@@ -197,7 +199,7 @@ def show(summary):
         if not rows:
             continue
         print(phase)
-        for name in ('milliseconds', 'callerWaited', 'shownAfter', 'planAfterFirstFrame', 'carriedLeft', *COUNTS):
+        for name in ('milliseconds', 'callerWaited', 'shownAfter', 'planAfterFirstFrame', 'carriedLeft', 'drawnCarried', 'bandOnScreen', *COUNTS):
             values = [row[name] for row in rows if name in row]
             if values and any(values):
                 print(f'  {name:24} {statistics.median(values):>8g}   {values}')

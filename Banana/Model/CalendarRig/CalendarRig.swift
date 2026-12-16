@@ -229,18 +229,33 @@ final class CalendarRigDriver {
 
     private func replaceWhatWasCarried() async {
         let place = "48 Mill Lane"
+        let names: Set<String> = [place, "Studio"]
         let smart = SmartScheduleStore.shared
         let from = Date()
+        let onScreen = drawnMode(to: names) != nil
         smart.setMode(.walk, forPlace: place, fallbackName: "Studio", coordinate: CalendarRig.place)
         await wait(30) { self.travel(to: place, other: .walk) == 0 }
         let shown = since(from)
         await settle()
+        capture("recheck")
         var carriedLeft = carried(to: place, other: .walk)
+        var drawnCarried = onScreen && drawnMode(to: names) != .walk ? 1 : 0
         smart.settings.savedPlaces.removeAll { $0.query == SavedPlace.key(place) }
         await wait(30) { self.travel(to: place, other: .drive) == 0 }
         await settle()
         carriedLeft += carried(to: place, other: .drive)
-        await close("recheck", since: from, values: ["shownAfter": shown, "carriedLeft": carriedLeft])
+        drawnCarried += onScreen && drawnMode(to: names) != .drive ? 1 : 0
+        await close("recheck", since: from, values: ["shownAfter": shown, "carriedLeft": carriedLeft,
+                                                    "drawnCarried": drawnCarried, "bandOnScreen": onScreen ? 1 : 0])
+    }
+
+    private func drawnMode(to places: Set<String>) -> TransitMode? {
+        for event in recorder.all.reversed() where event.name.hasPrefix("TravelBand.there.") {
+            let parts = event.name.split(separator: ".", maxSplits: 3, omittingEmptySubsequences: false)
+            guard parts.count == 4, places.contains(String(parts[3])) else { continue }
+            return TransitMode(rawValue: String(parts[2]))
+        }
+        return nil
     }
 
     private func travel(to place: String, other mode: TransitMode) -> Int? {
@@ -324,7 +339,7 @@ final class CalendarRigDriver {
         let slice = all[closedAt...]
         closedAt = all.count
         report.phases.append(Phase(
-            name: name, milliseconds: slice.last { !$0.name.hasPrefix("rig.") }.map { Int(($0.at - start.timeIntervalSinceReferenceDate) * 1000) } ?? 0,
+            name: name, milliseconds: slice.last { !$0.name.hasPrefix("rig.") && !$0.name.hasPrefix("TravelBand.") }.map { Int(($0.at - start.timeIntervalSinceReferenceDate) * 1000) } ?? 0,
             counts: Dictionary(slice.filter { !$0.name.hasPrefix("Grid.frame") }.map { ($0.name, 1) }, uniquingKeysWith: +),
             frames: slice.filter { $0.name.hasPrefix("Grid.frame") }.map(\.name), values: values))
     }

@@ -19,7 +19,7 @@ def report():
         phase('unseen'),
         phase('changeWhileBusy', {'request.write': 4}, shownAfter=900, callerWaited=950),
         phase('otherDevice', {'request.owned': 1, 'request.write': 1}),
-        phase('recheck', shownAfter=700, carriedLeft=0),
+        phase('recheck', shownAfter=700, carriedLeft=0, drawnCarried=0, bandOnScreen=1),
         phase('leftovers', {'request.write': 2})]}
 
 
@@ -53,6 +53,7 @@ class CalendarPipelineVerdictTests(unittest.TestCase):
             'launchPlanEvaluationsAfterFirstFrame': self.changed('launch', planAfterFirstFrame=2),
             'unseenEvaluations': self.changed('unseen', {'PlannerTab': 1}),
             'recheckCarriedRows': self.changed('recheck', carriedLeft=1),
+            'recheckDrawnCarried': self.changed('recheck', drawnCarried=1),
         }
         self.assertEqual(set(cases), set(pipeline.LIMITS))
         for name, measured in cases.items():

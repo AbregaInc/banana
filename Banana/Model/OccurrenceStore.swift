@@ -17,16 +17,14 @@ final class OccurrenceStore: ObservableObject {
             rangeIndex = nil
             cachedPlanAttentionIndex = nil
             occurrencesRevision &+= 1
-            var outbound: [(date: Date, value: Occurrence)] = []
-            var inbound: [(date: Date, value: Occurrence)] = []
-            for item in occurrences where item.behavior == .block {
-                if item.title.hasPrefix("Travel to ") { outbound.append((item.resolvedEnd, item)) }
-                if item.title == "Travel home" { inbound.append((item.start, item)) }
-            }
-            outboundTravelIndex = MinuteMatchIndex(outbound)
-            returnTravelIndex = MinuteMatchIndex(inbound)
+            let bands = TravelBands(occurrences,
+                                    isOutbound: { $0.behavior == .block && $0.title.hasPrefix("Travel to ") },
+                                    isReturn: { $0.behavior == .block && $0.title == "Travel home" },
+                                    span: { ($0.start, $0.resolvedEnd) })
+            if bands != travelBands { travelBands = bands }
         }
     }
+    @Published private(set) var travelBands = TravelBands<Occurrence>()
     private var rangeIndex: TimeRangeIndex<Int>?
     private var occurrencesRevision = 0
     private var cachedPlanAttentionIndex: PlanAttentionIndex?
@@ -38,11 +36,8 @@ final class OccurrenceStore: ObservableObject {
     }
 
     private var alertCandidateCache = AlertCandidateCache()
-    private var outboundTravelIndex = MinuteMatchIndex<Occurrence>()
-    private var returnTravelIndex = MinuteMatchIndex<Occurrence>()
-
-    func outboundTravel(endingAt date: Date) -> Occurrence? { outboundTravelIndex.first(near: date) }
-    func returnTravel(startingAt date: Date) -> Occurrence? { returnTravelIndex.first(near: date) }
+    func outboundTravel(endingAt date: Date) -> Occurrence? { travelBands.outbound(endingAt: date) }
+    func returnTravel(startingAt date: Date) -> Occurrence? { travelBands.returning(startingAt: date) }
 
     private var timelineIndex: TimeRangeIndex<Int> {
         if let rangeIndex { return rangeIndex }

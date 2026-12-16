@@ -158,6 +158,9 @@ private struct TravelBand: View {
     }
 
     var body: some View {
+        #if DEBUG
+        let _ = RenderStats.note("TravelBand.\(isReturn ? "home" : "there").\(detail?.mode.rawValue ?? "none").\(detail?.placeName ?? "")")
+        #endif
         HStack(spacing: 3) {
             Image(systemName: icon)
                 .font(DS.Typeface.small(.semibold))
@@ -631,6 +634,9 @@ struct MacWeekView: View {
             visibleSmartInputChanged()
         }
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
+            visibleSmartInputChanged()
+        }
+        .onReceive(occurrences.$travelBands.dropFirst()) { _ in
             visibleSmartInputChanged()
         }
         .onReceive(NotificationCenter.default.publisher(for: .macNewEventRequested)) { _ in
@@ -4048,6 +4054,9 @@ struct WeekView: View {
             smartChangedWhileMobile()
         }
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
+            smartChangedWhileMobile()
+        }
+        .onReceive(occurrences.$travelBands.dropFirst()) { _ in
             smartChangedWhileMobile()
         }
         .onReceive(smart.$flightLegs.removeDuplicates().dropFirst()) { _ in
