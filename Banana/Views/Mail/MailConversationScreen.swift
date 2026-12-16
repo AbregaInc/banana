@@ -139,6 +139,7 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.verticalBarShell) private var verticalBarShell
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -148,6 +149,37 @@ struct MailConversationContent: View {
         self.titleMenu = titleMenu
         self.isShown = isShown
         _position = State(initialValue: ScrollPosition(y: reader.scrollOffset))
+    }
+
+    @ScaledMetric(relativeTo: .title3) private var titleRoom: CGFloat = 160
+
+    private var conversationTitle: some View {
+        Text(reader.title)
+            .font(.title3.weight(.semibold))
+            .textSelection(.enabled)
+            .accessibilityIdentifier(MailID.conversationTitle)
+    }
+
+    @ViewBuilder private var titleActions: some View {
+        if case .oneClick(let url) = reader.conversation?.unsubscribe, let host = url.host {
+            MailUnsubscribeButton(source: session.source, conversation: reader.id, url: url, host: host)
+                .id(url)
+        } else if case .openPage(let url) = reader.conversation?.unsubscribe {
+            Link(destination: url) {
+                Label("Unsubscribe…", systemImage: "envelope.badge.minus")
+                    .labelStyle(.iconOnly)
+                    .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("mail.unsubscribe")
+        }
+        if titleMenu {
+            MailPaneTitleActions(session: session)
+            MailPaneMoreMenu(session: session)
+        } else if bottomBarShell && verticalBarShell {
+            MailQuickSpamButton(session: session, look: .square)
+            MailQuickBlockButton(session: session, look: .square)
+        }
     }
 
     var body: some View {
@@ -160,27 +192,16 @@ struct MailConversationContent: View {
                         .accessibilityIdentifier("mail.conversation.loading")
                 } else if reader.conversation != nil {
                     VStack(alignment: .leading, spacing: DS.Space.m) {
-                        HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
-                            Text(reader.title)
-                                .font(.title3.weight(.semibold))
-                                .textSelection(.enabled)
-                                .accessibilityIdentifier(MailID.conversationTitle)
-                            Spacer(minLength: 0)
-                            if case .oneClick(let url) = reader.conversation?.unsubscribe, let host = url.host {
-                                MailUnsubscribeButton(source: session.source, conversation: reader.id, url: url, host: host)
-                                    .id(url)
-                            } else if case .openPage(let url) = reader.conversation?.unsubscribe {
-                                Link(destination: url) {
-                                    Label("Unsubscribe…", systemImage: "envelope.badge.minus")
-                                        .labelStyle(.iconOnly)
-                                        .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
-                                        .contentShape(Rectangle())
-                                }
-                                .accessibilityIdentifier("mail.unsubscribe")
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
+                                conversationTitle
+                                    .frame(minWidth: titleRoom, idealWidth: titleRoom, maxWidth: .infinity, alignment: .leading)
+                                titleActions
                             }
-                            if titleMenu {
-                                MailPaneTitleActions(session: session)
-                                MailPaneMoreMenu(session: session)
+                            VStack(alignment: .trailing, spacing: DS.Space.xs) {
+                                HStack(spacing: DS.Space.s) { titleActions }
+                                conversationTitle
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                         .padding(.bottom, DS.Space.xs)
@@ -207,14 +228,19 @@ struct MailConversationContent: View {
                         .id(Self.replySlot)
                         LazyVStack(alignment: .leading, spacing: DS.Space.m) {
                             ForEach(reader.messages) { message in
-                                MailMessageCard(message: message, text: reader.displayedBody(message.id), styled: reader.styled[message.id],
-                                                timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
-                                                load: { reader.fetchBody(message.id) },
-                                                reply: { session.reply($0, to: message.id, in: reader.id) })
-                                    .onChange(of: isShown, initial: true) { _, visible in
-                                        if visible { reader.revealBody(message.id) }
-                                    }
-                                    .id(message.id)
+                                VStack(alignment: .leading, spacing: DS.Space.m) {
+                                    if message.id != reader.messages.first?.id { MailDivider(axis: .horizontal) }
+                                    MailMessageCard(message: message, text: reader.displayedBody(message.id), styled: reader.styled[message.id],
+                                                    timeNotes: reader.timeNotes[message.id] ?? [:], opener: reader.opener,
+                                                    layout: reader.bodyLayout(message.id),
+                                                    toggleLayout: { reader.toggleBodyLayout(message.id) },
+                                                    load: { reader.fetchBody(message.id) },
+                                                    reply: { session.reply($0, to: message.id, in: reader.id) })
+                                }
+                                .onChange(of: isShown, initial: true) { _, visible in
+                                    if visible { reader.revealBody(message.id) }
+                                }
+                                .id(message.id)
                             }
                         }
                     }
@@ -562,6 +588,12 @@ private struct MailConversationHeader: View {
             if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
                 MailThreadStepSlot().padding(.trailing, DS.Space.s)
             }
+            HStack(spacing: 0) {
+                MailQuickSpamButton(session: session, look: .square)
+                MailQuickBlockButton(session: session, look: .square)
+            }
+            .glassEffect(.regular.interactive(), in: .capsule)
+            .padding(.trailing, DS.Space.s)
             PageMenu {
                 shellMenuItems(state)
             } label: {
@@ -590,6 +622,18 @@ private struct MailConversationHeader: View {
             .accessibilityIdentifier(MailID.back)
             .help("Back (Esc)")
             Spacer(minLength: DS.Space.s)
+            ViewThatFits(in: .horizontal) {
+                classicButtons(state, quick: true)
+                classicButtons(state, quick: false)
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.horizontal, DS.Space.l)
+        .frame(height: DS.Mail.header)
+    }
+
+    private func classicButtons(_ state: MailCommandState.Snapshot, quick: Bool) -> some View {
+        HStack(spacing: 0) {
             button("chevron.up", "Newer (K)", MailID.newer, enabled: state.canStepNewer) {
                 session.step(.newer)
             }
@@ -598,12 +642,13 @@ private struct MailConversationHeader: View {
             }
             MailReplyMenu(session: session)
             button("archivebox", "Archive (E)", MailID.done, enabled: state.canArchive) { session.act(.done) }
+            if quick {
+                MailQuickSpamButton(session: session, look: .header)
+                MailQuickBlockButton(session: session, look: .header)
+            }
             MailPaneMoreMenu(session: session)
             button("envelope.badge", "Mark unread (U)", MailID.unread, enabled: state.canToggleRead) { session.act(.toggleRead) }
         }
-        .buttonStyle(.borderless)
-        .padding(.horizontal, DS.Space.l)
-        .frame(height: DS.Mail.header)
     }
 
     private func button(_ symbol: String, _ label: String, _ identifier: String, enabled: Bool,
@@ -620,7 +665,7 @@ private struct MailConversationHeader: View {
     }
 }
 
-private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, recipientLine, ownLine }
+private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, underSender }
 
 #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
 private struct MailRecipientScroller<Names: View>: View {
@@ -670,25 +715,16 @@ struct MailMessageCard: View {
     var styled: [AttributedString?]? = nil
     var timeNotes: [Int: [MailReaderTime.Note]] = [:]
     let opener: MailAttachmentOpener
+    var layout: MailBodyLayout? = nil
+    var toggleLayout: () -> Void = {}
 
     var load: () -> Void = {}
     var reply: ((MailReplyStyle) -> Void)? = nil
     @Environment(\.mailSession) private var session
-    @State private var showsOriginal = false
-
-    private var hasOriginal: Bool {
-        switch text {
-        case .text(_, _, let notices)?: return notices.contains(.shownAsText)
-        case .designed?: return true
-        default: return false
-        }
-    }
 
     private var canReply: Bool {
         message.canReply && reply != nil && session?.allowsComposing == true
     }
-
-    @ScaledMetric(relativeTo: .caption) private var recipientRoom: CGFloat = 72
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -729,16 +765,7 @@ struct MailMessageCard: View {
                 .accessibilityIdentifier("mail.inline-images")
             }
         }
-        .padding(DS.Space.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.primary.opacity(DS.Tint.wash),
-                    in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
-        .sheet(isPresented: $showsOriginal) {
-            MailOriginalSheet {
-                try await session?.source.originalHTML(message.id)
-            }
-            .modifier(MailReaderAddressActions())
-        }
     }
 
     private var senderLabel: some View {
@@ -764,15 +791,13 @@ struct MailMessageCard: View {
             ViewThatFits(in: .horizontal) {
                 headerLines(.senderLineFull)
                 headerLines(.senderLineShort)
-                headerLines(.recipientLine)
-                headerLines(.ownLine)
+                headerLines(.underSender)
             }
-            if hasOriginal || canReply {
+            if layout != nil || canReply {
                 HStack(spacing: DS.Space.hair) {
-                    if hasOriginal {
-                        MailMessageOriginalButton(messageID: message.id.message) {
-                            showsOriginal = true
-                        }
+                    if let layout {
+                        MailMessageOriginalButton(messageID: message.id.message, showsOriginal: layout == .original,
+                                                  toggle: toggleLayout)
                     }
                     if canReply, let reply {
                         MailMessageReplyMenu(messageID: message.id.message, reply: reply)
@@ -786,18 +811,20 @@ struct MailMessageCard: View {
         VStack(alignment: .leading, spacing: DS.Space.hair) {
             HStack(alignment: .firstTextBaseline) {
                 senderControl
-                if place == .senderLineFull || place == .senderLineShort {
+                if place != .underSender {
                     Spacer(minLength: DS.Space.s)
                     dateLabel(place == .senderLineFull ? message.date : message.shortDate)
                 }
             }
             .zIndex(1)
-            HStack(spacing: DS.Space.s) {
-                recipientLine
-                    .frame(idealWidth: place == .recipientLine ? recipientRoom : 0, maxWidth: .infinity, alignment: .leading)
-                if place == .recipientLine { dateLabel(message.shortDate) }
+            if place == .underSender {
+                ViewThatFits(in: .horizontal) {
+                    dateLabel(message.date)
+                    dateLabel(message.shortDate)
+                }
             }
-            if place == .ownLine { dateLabel(message.shortDate) }
+            recipientLine
+                .frame(idealWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 
@@ -870,6 +897,7 @@ struct MailMessageCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { session?.askForDetails(toggles: false) }
+            .accessibilityIdentifier("mail.message.recipients." + message.id.message)
         #endif
     }
 
@@ -931,9 +959,9 @@ struct MailMessageCard: View {
 
     @ViewBuilder private var content: some View {
         switch text {
-        case .text(let content, let quoteStart, let notices)?:
-            if notices.contains(.designedLayout), let session {
-                MailFormattedBody(id: message.id, source: session.source) {
+        case .text(let content, let quoteStart, _)?:
+            if layout == .original, let session {
+                MailOriginalBody(id: message.id, source: session.source) {
                     MailTextView(text: content, styled: styled, foldFrom: quoteStart, timeNotes: timeNotes)
                         .environment(\.mailPictureContext, pictureContext)
                 }
@@ -943,8 +971,8 @@ struct MailMessageCard: View {
                     .environment(\.mailPictureContext, pictureContext)
             }
         case .designed(_, _, _, let plain, _)?:
-            if let session {
-                MailFormattedBody(id: message.id, source: session.source) {
+            if layout == .original, let session {
+                MailOriginalBody(id: message.id, source: session.source) {
                     MailTextView(text: plain, styled: styled, timeNotes: timeNotes)
                 }
             } else { MailTextView(text: plain, styled: styled, timeNotes: timeNotes) }
@@ -961,6 +989,7 @@ struct MailMessageCard: View {
 private struct MailMessageHeaderActionLabel: View {
     let symbol: String
     let hovering: Bool
+    var selected = false
 
     private var target: CGFloat {
         #if os(macOS)
@@ -970,16 +999,23 @@ private struct MailMessageHeaderActionLabel: View {
         #endif
     }
 
+    private var fill: Color {
+        if selected { return DS.Palette.accent.opacity(DS.Tint.soft) }
+        return hovering ? Color.primary.opacity(DS.Tint.subtle) : Color.clear
+    }
+
     var body: some View {
         Image(systemName: symbol)
+            .symbolVariant(selected ? .fill : .none)
             #if os(macOS)
-            .foregroundStyle(hovering ? Color.primary : Color.secondary)
+            .foregroundStyle(selected ? DS.Palette.accent : hovering ? Color.primary : Color.secondary)
             .frame(width: target, height: target)
-            .background(hovering ? Color.primary.opacity(DS.Tint.subtle) : Color.clear,
-                        in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
+            .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             #else
-            .foregroundStyle(.secondary)
+            .foregroundStyle(selected ? AnyShapeStyle(DS.Palette.accent) : AnyShapeStyle(.secondary))
+            .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
+            .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
             .frame(width: target, height: target)
             .contentShape(Rectangle())
             #endif
@@ -988,18 +1024,20 @@ private struct MailMessageHeaderActionLabel: View {
 
 private struct MailMessageOriginalButton: View {
     let messageID: String
-    let action: () -> Void
+    let showsOriginal: Bool
+    let toggle: () -> Void
     @State private var hovering = false
 
     var body: some View {
-        Button(action: action) {
-            MailMessageHeaderActionLabel(symbol: "doc.richtext", hovering: hovering)
+        Button(action: toggle) {
+            MailMessageHeaderActionLabel(symbol: "doc.richtext", hovering: hovering, selected: showsOriginal)
         }
         .buttonStyle(.borderless)
         .onHover { hovering = $0 }
         .accessibilityLabel("View original")
+        .accessibilityAddTraits(showsOriginal ? [.isToggle, .isSelected] : .isToggle)
         .accessibilityIdentifier("mail.body.original." + messageID)
-        .help("View original email")
+        .help(showsOriginal ? "Show the simplified message" : "View the original email")
     }
 }
 

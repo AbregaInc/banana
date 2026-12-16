@@ -16,6 +16,22 @@ enum MailQuoteFolding {
     }
 }
 
+enum MailBodyLayout: Equatable, Sendable {
+    case simplified, original
+
+    static func preferred(for body: MailBody?) -> MailBodyLayout? {
+        switch body {
+        case .text(_, _, let notices)?:
+            if notices.contains(.designedLayout) { return .original }
+            return notices.contains(.shownAsText) ? .simplified : nil
+        case .designed?: return .original
+        case .notOnDevice?, nil: return nil
+        }
+    }
+
+    var toggled: MailBodyLayout { self == .original ? .simplified : .original }
+}
+
 @MainActor
 final class MailReaderModel: ObservableObject {
     let id: MailConversationID
@@ -24,6 +40,15 @@ final class MailReaderModel: ObservableObject {
     @Published private(set) var opening: (id: MailMessageID, body: MailBody, generation: UInt64)?
     func displayedBody(_ id: MailMessageID) -> MailBody? {
         opening?.id == id ? opening?.body : bodies[id]
+    }
+    @Published private(set) var chosenLayouts: [MailMessageID: MailBodyLayout] = [:]
+    func bodyLayout(_ id: MailMessageID) -> MailBodyLayout? {
+        guard let preferred = MailBodyLayout.preferred(for: displayedBody(id)) else { return nil }
+        return chosenLayouts[id] ?? preferred
+    }
+    func toggleBodyLayout(_ id: MailMessageID) {
+        guard let current = bodyLayout(id) else { return }
+        chosenLayouts[id] = current.toggled
     }
 
     private(set) var styled: [MailMessageID: [AttributedString?]] = [:]

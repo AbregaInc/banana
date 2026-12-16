@@ -85,6 +85,7 @@ final class MailFixtureSource: MailSource {
     private var searchDefinitions: [String: LiveFilter?] = [:]
     var bodies: [MailMessageID: MailBody] = [:]
     var originalFragments: [MailMessageID: String] = [:]
+    var missingOriginals: Set<MailMessageID> = []
     var sequence: UInt64 = 0
     var before: [UInt64: [Stored]] = [:]
 
@@ -167,6 +168,25 @@ final class MailFixtureSource: MailSource {
             let body = Self.text(from: ["I could call after 3pm CT on Mon, Dec 21.", "Noor+Work@plan.example"])
             bodies[stored.conversation.messages[first].id] = .text(body, quoteStartsAt: nil, notices: [])
             threads[id] = stored
+        }
+        if args.contains("--mail-wide-html") {
+            let html = """
+            <table width="640" style="width:640px;background:#eef1f4" cellpadding="0"><tr><td>
+            <table width="600" style="width:600px;margin:20px;background:#ffffff"><tr>
+            <td width="300" valign="top"><h2>Order shipped</h2><p>Noor, your parcel left the warehouse.</p></td>
+            <td width="300" valign="top" align="right"><a href="https://shop.example/track">Track parcel</a></td>
+            </tr><tr><td rowspan="2">Notebook</td><td>$12</td></tr><tr><td>$4</td></tr></table>
+            </td></tr></table>
+            """
+            let id = MailMessageID(account: MailFixtureConversations.account, message: "receipt~1")
+            bodies[id] = try? MailHTMLPreparer.prepare(plain: nil, html: html).body
+            originalFragments[id] = try? MailOriginalDocument.prepare(html)
+        }
+        if args.contains("--mail-original-missing") {
+            let id = MailMessageID(account: MailFixtureConversations.account, message: "receipt~1")
+            bodies[id] = .text(Self.text(from: ["Order shipped", "Your parcel left the warehouse."]), quoteStartsAt: nil,
+                               notices: [.shownAsText, .designedLayout])
+            missingOriginals.insert(id)
         }
         if args.contains("--mail-unknown-sender"),
            let id = threads.keys.first(where: { $0.thread == "newsletter" }), var stored = threads[id] {
@@ -295,6 +315,7 @@ final class MailFixtureSource: MailSource {
     func onScreen(_ ids: [MailConversationID]) {}
 
     func originalHTML(_ id: MailMessageID) async throws -> String? {
+        if missingOriginals.contains(id) { return nil }
         if let fragment = originalFragments[id] { return fragment }
         guard case .text(let text, _, let notices)? = bodies[id], notices.contains(.shownAsText) else { return nil }
         return "<style>.newsletter{max-width:600px;margin:auto;background:#fff7c2;padding:24px;font:18px Georgia}</style><article class='newsletter'><h1>Dispatch</h1>"
