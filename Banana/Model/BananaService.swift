@@ -419,12 +419,7 @@ enum BananaService {
                 return ("GET", "/v1/booking/upcoming", nil)
             }
         }()
-        #if DEBUG
-        let base = host.hasPrefix("http://") ? host : "https://\(host)"
-        #else
-        let base = "https://\(host)"
-        #endif
-        var request = URLRequest(url: URL(string: "\(base)\(path)")!)
+        var request = URLRequest(url: URL(string: "\(base(host))\(path)")!)
         request.httpMethod = method
         request.timeoutInterval = 20
         if let body {
@@ -436,6 +431,25 @@ enum BananaService {
             request.setValue(email, forHTTPHeaderField: "X-Banana-Mail-Account")
         }
         if let session { request.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization") }
+        return request
+    }
+
+    static func base(_ host: String) -> String {
+        #if DEBUG
+        host.hasPrefix("http://") ? host : "https://\(host)"
+        #else
+        "https://\(host)"
+        #endif
+    }
+
+    static func desktopRelayRequest(host: String, session: String, link: String, hostChallenge: String?) -> URLRequest? {
+        guard var url = URLComponents(string: base(host)) else { return nil }
+        url.scheme = url.scheme == "http" ? "ws" : "wss"
+        url.path = "/v1/desktop/" + link + (hostChallenge == nil ? "/client" : "/host")
+        url.queryItems = hostChallenge.map { [URLQueryItem(name: "nonce", value: $0)] }
+        guard let endpoint = url.url else { return nil }
+        var request = URLRequest(url: endpoint)
+        request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
         return request
     }
 

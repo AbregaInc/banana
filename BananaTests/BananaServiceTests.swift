@@ -23,6 +23,36 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(sent["pushEnv"] as? String, "development")
     }
 
+    func testTheMacHostsTheDesktopRelayOnTheConfiguredServiceHost() throws {
+        let request = try XCTUnwrap(BananaService.desktopRelayRequest(host: "service.example", session: "abc",
+                                                                      link: "link-1", hostChallenge: "n0nce"))
+        XCTAssertEqual(request.url?.absoluteString, "wss://service.example/v1/desktop/link-1/host?nonce=n0nce")
+        XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer abc")
+    }
+
+    func testAPhoneJoinsTheDesktopRelayWithoutANonce() throws {
+        let request = try XCTUnwrap(BananaService.desktopRelayRequest(host: "service.example", session: "abc",
+                                                                      link: "link-1", hostChallenge: nil))
+        XCTAssertEqual(request.url?.absoluteString, "wss://service.example/v1/desktop/link-1/client")
+    }
+
+    func testTheDesktopRelayReachesTheSameServiceAsEveryOtherCall() throws {
+        let call = BananaService.request(.account, host: "service.example", session: "abc")
+        let relay = try XCTUnwrap(BananaService.desktopRelayRequest(host: "service.example", session: "abc",
+                                                                    link: "link-1", hostChallenge: nil))
+        XCTAssertEqual(relay.url?.host, call.url?.host)
+        XCTAssertEqual(call.url?.scheme, "https")
+        XCTAssertEqual(relay.url?.scheme, "wss")
+    }
+
+    #if DEBUG
+    func testALocalServiceRelaysOverPlainWebSockets() throws {
+        let request = try XCTUnwrap(BananaService.desktopRelayRequest(host: "http://127.0.0.1:8787", session: "abc",
+                                                                      link: "link-1", hostChallenge: nil))
+        XCTAssertEqual(request.url?.absoluteString, "ws://127.0.0.1:8787/v1/desktop/link-1/client")
+    }
+    #endif
+
     func testSignedInCallsCarryTheSession() throws {
         let request = BananaService.request(.account, host: "service.example", session: "abc")
         XCTAssertEqual(request.httpMethod, "GET")

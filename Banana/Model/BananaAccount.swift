@@ -878,15 +878,8 @@ final class BananaAccount: ObservableObject {
 
     #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
     func desktopRelaySocket(link: String, hostChallenge: String? = nil) -> URLRequest? {
-        guard let session, let host = BananaService.host,
-              var url = URLComponents(string: host), url.scheme == "https" else { return nil }
-        url.scheme = "wss"
-        url.path = "/v1/desktop/" + link + (hostChallenge == nil ? "/client" : "/host")
-        url.queryItems = hostChallenge.map { [URLQueryItem(name: "nonce", value: $0)] }
-        guard let endpoint = url.url else { return nil }
-        var request = URLRequest(url: endpoint)
-        request.setValue("Bearer " + session, forHTTPHeaderField: "Authorization")
-        return request
+        guard let session, let host = BananaService.host else { return nil }
+        return BananaService.desktopRelayRequest(host: host, session: session, link: link, hostChallenge: hostChallenge)
     }
     #endif
 
