@@ -62,6 +62,7 @@ final class HealthRemovalInbox {
                 case .remove(let id):
                     let done = await health.remove(workoutID: id)
                     Log.sync.info("health removal asked by another device: \(String(describing: done), privacy: .public)")
+                    if done.failure != nil { continue }
                 case .expect(let start):
                     health.expectRemoval(near: start)
                 case .drop:

@@ -43,6 +43,20 @@ enum HealthWorkoutRemoval: Sendable, Equatable {
     case deletedFromHealth
     case hiddenInBanana
     case notFound
+    case failed(String)
+
+    var failure: String? {
+        if case .failed(let reason) = self { return reason }
+        return nil
+    }
+
+    static func cleanupResult(_ outcomes: [HealthWorkoutRemoval]) -> String {
+        let removed = outcomes.filter { $0 == .deletedFromHealth }.count
+        let failed = outcomes.filter { $0.failure != nil }.count
+        let done = "Removed \(removed) extra \(removed == 1 ? "copy" : "copies") from Apple Health."
+        guard failed > 0 else { return done }
+        return done + " Couldn\u{2019}t remove \(failed)."
+    }
 }
 
 struct PendingRemoval: Codable, Hashable, Sendable {
