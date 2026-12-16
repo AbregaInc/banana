@@ -160,7 +160,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if draftChats != oldValue { chatsSubject.send() } }
     }
     @Published private(set) var connection: Connection = .idle {
-        didSet { if connection != oldValue { chatsSubject.send() } }
+        didSet {
+            guard connection != oldValue else { return }
+            chatsSubject.send()
+            if connection == .online { resumeReactions() }
+        }
     }
     @Published private(set) var chats: [WhatsAppChat] = [] {
         didSet { if chats != oldValue { chatsSubject.send() } }
@@ -217,6 +221,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         return decoded
     }()
     private var sendQueues: [String: Task<Void, Never>] = [:]
+    private var reactionDeliveries = Set<String>()
     private var lastCheckpoint: String?
     @Published private(set) var desktopAccessNeeded = false
     private var desktopFolder: URL?
@@ -346,6 +351,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         stop()
         sendQueues.values.forEach { $0.cancel() }
         sendQueues.removeAll()
+        reactionDeliveries.removeAll()
         directoryTask?.task.cancel()
         directoryTask = nil
         mediaLoads.values.forEach { $0.cancel() }
@@ -581,6 +587,88 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if outbox.reconcile(with: messages, in: chatJID, account: account, names: names) {
             saveOutbox()
         }
+    }
+
+    func reportedWaiting(in chatJID: String, account: String) -> [String] {
+        pendingMessages(in: chatJID, account: account).map { ReportedConversation.waiting("message", status: $0.status.rawValue, error: $0.errorMessage) }
+            + outbox.reactions(in: chatJID, account: account, names: names).map {
+                ReportedConversation.waiting("reaction", status: $0.status.rawValue, error: $0.errorMessage)
+            }
+    }
+
+    func pendingReaction(to messageID: String, in chatJID: String, account: String) -> WhatsAppPendingReaction? {
+        outbox.reaction(to: messageID, in: chatJID, account: account, names: names)
+    }
+
+    @discardableResult
+    func enqueueReaction(_ emoji: String, to message: WhatsAppText, sender: String, account: String) -> WhatsAppPendingReaction? {
+        guard isAccessAllowed, accountID == account, message.canInteract else { return nil }
+        let item = outbox.react(emoji, to: message.id, sender: sender, in: message.ChatJID, account: account, names: names)
+        saveOutbox()
+        scheduleReaction(item)
+        return item
+    }
+
+    func retryReaction(id: String) {
+        guard isAccessAllowed, let item = outbox.reactions.first(where: { $0.id == id }), item.account == accountID, item.canRetry else { return }
+        outbox.markReactionSending(id: id)
+        saveOutbox()
+        scheduleReaction(item)
+    }
+
+    func dismissReaction(id: String) {
+        outbox.removeReaction(id: id)
+        saveOutbox()
+    }
+
+    func reconcileReactions(_ confirmed: [String: [String: String]], in chatJID: String, account: String) {
+        guard !outbox.reactions.isEmpty else { return }
+        if outbox.reconcileReactions(with: confirmed, in: chatJID, account: account, names: names) {
+            saveOutbox()
+        }
+    }
+
+    private func resumeReactions() {
+        guard isAccessAllowed, let accountID else { return }
+        for item in outbox.resumableReactions where item.account == accountID && !reactionDeliveries.contains(item.id) {
+            scheduleReaction(item)
+        }
+    }
+
+    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
+        reactionDeliveries.insert(item.id)
+        let queueKey = item.account + ":" + names.key(item.chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await self?.deliverReaction(id: item.id)
+            self?.reactionDeliveries.remove(item.id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    private func deliverReaction(id: String) async {
+        guard let item = outbox.reactions.first(where: { $0.id == id }), item.status == .sending,
+              isAccessAllowed, accountID == item.account, !Task.isCancelled else { return }
+        guard connection == .online else {
+            outbox.markReactionFailed(id: id, message: "WhatsApp is offline")
+            saveOutbox()
+            return
+        }
+        do {
+            let data = try await read(.react(chat: item.chatJID, message: item.messageID, sender: item.senderJID, emoji: item.emoji),
+                                      account: item.account)
+            await resolveReceiptIdentity(data, target: item.chatJID, account: item.account)
+            guard try WhatsAppInbox.acceptedReaction(data, in: item.chatJID, target: item.messageID, emoji: item.emoji, names: names) else {
+                throw WhatsAppInbox.Failure.invalidResponse
+            }
+            outbox.markReactionSent(id: id)
+        } catch let rejected as WhatsAppRejectedError {
+            outbox.markReactionFailed(id: id, message: rejected.message)
+        } catch {
+            outbox.markReactionFailed(id: id, message: "Reaction couldn’t be sent")
+        }
+        saveOutbox()
     }
 
     private func scheduleSend(_ pending: WhatsAppPendingMessage) {
