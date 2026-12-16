@@ -181,6 +181,22 @@ final class PendingChangeQueueTests: XCTestCase {
         XCTAssertEqual(kept.count, 1, "the unreadable file is kept for recovery")
     }
 
+    func testEachAnswerIsReportedOnceItIsSaved() async throws {
+        answers = [.temporary("offline"), .refused("no")]
+        let queue = queue()
+        var settled: [(String, PendingChangeResult, PendingChangeState?)] = []
+        queue.onSettled = { entry, result in settled.append((entry.change.key, result, queue.entry(entry.id)?.state)) }
+        try queue.enqueue(Note(key: "a", text: "Read"))
+        await queue.drain()
+        clock.now = clock.now.addingTimeInterval(10)
+        await queue.drain()
+        try queue.enqueue(Note(key: "b", text: "Read"))
+        await queue.drain()
+        XCTAssertEqual(settled.map(\.0), ["a", "a", "b"])
+        XCTAssertEqual(settled.map(\.1), [.temporary("offline"), .refused("no"), .done])
+        XCTAssertEqual(settled.map(\.2), [.waiting, .failed, nil])
+    }
+
     func testOnlyConnectionProblemsCountAsTemporary() {
         XCTAssertTrue(PendingChangeRules.isTemporary(URLError(.notConnectedToInternet)))
         XCTAssertTrue(PendingChangeRules.isTemporary(URLError(.timedOut)))

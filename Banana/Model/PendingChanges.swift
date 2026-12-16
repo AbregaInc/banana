@@ -83,6 +83,7 @@ final class PendingChangeQueue<Change: Codable & Sendable & Equatable>: Observab
 
     @Published private(set) var changes: [PendingChange<Change>] = []
     private(set) var restoreProblem: String?
+    var onSettled: (@MainActor (PendingChange<Change>, PendingChangeResult) -> Void)?
 
     private let url: URL
     private let now: () -> Date
@@ -174,6 +175,7 @@ final class PendingChangeQueue<Change: Codable & Sendable & Equatable>: Observab
             } else {
                 save(changes.filter { $0.id != current.id })
             }
+            onSettled?(settled ?? current, result)
         }
     }
 

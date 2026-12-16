@@ -446,20 +446,14 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     throw WhatsAppRelayHostError.actionFailed("Vote failed")
                 }
             case .read:
-                if let messageID = action.messageID, !messageID.isEmpty {
-                    let ok = await account.markRead(chat: action.chatJID, through: messageID, account: accountID)
-                    if !ok {
-                        try await account.changeChat(action.chatJID, action: .read, account: accountID)
-                    }
-                } else {
-                    try await account.changeChat(action.chatJID, action: .read, account: accountID)
-                }
+                let through = action.messageID.flatMap { $0.isEmpty ? nil : $0 }
+                try await account.applyRead(chat: action.chatJID, through: through, account: accountID, read: true)
             case .archive:
                 try await account.changeChat(action.chatJID, action: .archive, account: accountID)
             case .unarchive:
                 try await account.changeChat(action.chatJID, action: .unarchive, account: accountID)
             case .markUnread:
-                try await account.changeChat(action.chatJID, action: .unread, account: accountID)
+                try await account.applyRead(chat: action.chatJID, through: nil, account: accountID, read: false)
             }
             receipt.status = .done
             receipt.error = nil

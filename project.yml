@@ -648,6 +648,7 @@ targets:
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
       - path: Banana/Model/PendingChanges.swift
+      - path: Banana/Model/WhatsAppReadChanges.swift
       - path: Banana/Model/CalendarChangeRules.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
