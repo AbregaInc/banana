@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -9,10 +11,11 @@ import (
 
 	"github.com/openclaw/wacli/internal/store"
 	wastore "go.mau.fi/whatsmeow/store"
+	"go.mau.fi/whatsmeow/types"
 )
 
 func TestReaderAndSenderRequireTheLinkedOwner(t *testing.T) {
-	for _, op := range []string{"send", "read"} {
+	for _, op := range []string{"send", "read", "read-receipts"} {
 		r := request{Op: op, Owner: "100@s.whatsapp.net"}
 		if !r.allowsLinkedAccount("100:1@s.whatsapp.net") || r.allowsLinkedAccount("200@s.whatsapp.net") || r.allowsLinkedAccount("") {
 			t.Fatal("wrong account scope", op)
@@ -91,7 +94,7 @@ func TestOfflineArchive(t *testing.T) {
 	if err != nil || len(matches.([]store.Chat)) != 1 || !matches.([]store.Chat)[0].Archived {
 		t.Fatal("archived chat missing from search", err)
 	}
-	for _, op := range []string{"send", "read", "vote", "react", "mark-unread", "mark-read", "archive", "unarchive"} {
+	for _, op := range []string{"send", "read", "read-receipts", "vote", "react", "mark-unread", "mark-read", "archive", "unarchive"} {
 		if _, err = call(request{Op: op, Chat: group, Text: "example", Message: "later"}); err == nil {
 			t.Fatal("accepted offline action", op)
 		}
@@ -248,5 +251,67 @@ func TestAFreshDirectoryOpensAnUnlinkedStoreWithIdentityAndAChangeJournal(t *tes
 	}
 	if count("wacli.db", "SELECT count(*) FROM message_changes WHERE chat_jid='1@g.us' AND msg_id='one' AND operation='upsert'") != 2 {
 		t.Fatal("a rewritten message left no change record")
+	}
+}
+
+type receiptCall struct {
+	chat    string
+	through string
+}
+
+type fakeReceipts struct {
+	calls []receiptCall
+	count int
+	kind  types.ReceiptType
+	err   error
+}
+
+func (f *fakeReceipts) MarkChatReadWithReceipts(_ context.Context, chat types.JID) (int, types.ReceiptType, error) {
+	f.calls = append(f.calls, receiptCall{chat: chat.String()})
+	return f.count, f.kind, f.err
+}
+
+func (f *fakeReceipts) MarkChatReadWithReceiptsThrough(_ context.Context, chat types.JID, through string) (int, types.ReceiptType, error) {
+	f.calls = append(f.calls, receiptCall{chat: chat.String(), through: through})
+	return f.count, f.kind, f.err
+}
+
+func TestReadReceiptsAcknowledgeWhatWasShownAndReportIt(t *testing.T) {
+	group := types.NewJID("120363000000000001", types.GroupServer)
+	fake := &fakeReceipts{count: 2, kind: "unknown"}
+	result, err := readReceipts(context.Background(), fake, group, "3EB0VISIBLE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0] != (receiptCall{chat: group.String(), through: "3EB0VISIBLE"}) {
+		t.Fatalf("calls = %+v, want receipts through the shown message", fake.calls)
+	}
+	if result["ok"] != true || result["action"] != "mark-read" || result["chat"] != group.String() || result["receipts"] != 2 || result["receipt"] != "unknown" {
+		t.Fatalf("result = %+v", result)
+	}
+}
+
+func TestMarkReadReceiptsCoverEveryUnreadMessage(t *testing.T) {
+	chat := types.NewJID("15550001111", types.DefaultUserServer)
+	fake := &fakeReceipts{count: 0}
+	result, err := readReceipts(context.Background(), fake, chat, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.calls) != 1 || fake.calls[0] != (receiptCall{chat: chat.String()}) {
+		t.Fatalf("calls = %+v, want receipts for the whole chat", fake.calls)
+	}
+	if result["receipts"] != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if _, named := result["receipt"]; named {
+		t.Fatalf("result = %+v, want no receipt kind when nothing was sent", result)
+	}
+}
+
+func TestReadReceiptsPassTheFailureBack(t *testing.T) {
+	fake := &fakeReceipts{err: errors.New("not connected")}
+	if _, err := readReceipts(context.Background(), fake, types.NewJID("15550001111", types.DefaultUserServer), "3EB0VISIBLE"); err == nil || err.Error() != "not connected" {
+		t.Fatalf("error = %v", err)
 	}
 }
