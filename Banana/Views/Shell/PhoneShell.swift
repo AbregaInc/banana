@@ -619,9 +619,10 @@ struct ShellResultsOverlay: View {
     private static let topRow: CGFloat = 54
     @ObservedObject private var field = ShellSearch.shared.fieldMode
     @ObservedObject private var chrome = ShellChrome.shared
+    @ObservedObject private var page = PageChrome.shared
 
     var body: some View {
-        if field.mode.showsResults {
+        if field.mode.showsResults && page.workspacePanel == nil {
             ShellSearchResults(search: ShellSearch.shared, section: section)
                 .background(Color(.systemBackground))
                 .padding(.top, max(0, headerBottom ?? Self.topRow))
