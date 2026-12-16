@@ -1,4 +1,24 @@
 
+struct PageMenu<Items: View, MenuLabel: View>: View {
+    @ViewBuilder var items: Items
+    @ViewBuilder var label: MenuLabel
+    var body: some View { Menu { items } label: { label } }
+}
+
+enum AppSection { case mail }
+
+struct ReportedConversation {
+    var service, kind, transport: String
+    var online: Bool
+    var messageIDs, waiting: [String]
+}
+
+struct ProvidesConversationReport: ViewModifier {
+    let page: AppSection
+    let reported: () -> ReportedConversation
+    func body(content: Content) -> some View { content }
+}
+
 @MainActor final class MacWhatsAppActivity: ObservableObject {
     var labels = [String: String]()
 }
@@ -48,6 +68,15 @@
         attachmentPath: String?, attachmentName: String?, mentionJIDs: [String], mentions: [WhatsAppMention]
     ) -> WhatsAppPendingMessage? { preconditionFailure() }
     func recordDraft(_ chat: WhatsAppChat, account: String, hasText: Bool) {}
+    var outbox = WhatsAppOutbox()
+    func reportedWaiting(in chat: String, account: String) -> [String] { [] }
+    func pendingReaction(to message: String, in chat: String, account: String) -> WhatsAppPendingReaction? {
+        outbox.reaction(to: message, in: chat, account: account, names: names)
+    }
+    func enqueueReaction(_ emoji: String, to message: WhatsAppText, sender: String, account: String) -> WhatsAppPendingReaction? { preconditionFailure() }
+    func retryReaction(id: String) { preconditionFailure() }
+    func dismissReaction(id: String) { preconditionFailure() }
+    func reconcileReactions(_ confirmed: [String: [String: String]], in chat: String, account: String) {}
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         guard let file = message.BananaMediaFile else { throw CocoaError(.fileNoSuchFile) }
         return URL(filePath: CommandLine.arguments[2]).appending(path: file)
@@ -128,7 +157,8 @@ private extension WhatsAppConversationView {
             ("group-events",["GROUP_CREATE","GROUP_PARTICIPANT_LEAVE","GROUP_PARTICIPANT_ADD"].map { row("",["PayloadKind":"stub:" + $0]) }),
             ("restricted",["requestPhoneNumberMessage","statusMentionMessage","keepInChatMessage","newsletterAdminInviteMessage"].map { row("",["PayloadKind":$0]) }),
             ("additional-content",["orderMessage","invoiceMessage","scheduledCallCreationMessage","stickerPackMessage","pollResultSnapshotMessage"].map { row("",["PayloadKind":$0]) }),
-            ("missing-media",[media("image","unavailable.jpg")]),("full-profile",chat),("hidden-profile",chat),("direct",chat),("offline",chat)
+            ("missing-media",[media("image","unavailable.jpg")]),("full-profile",chat),("hidden-profile",chat),("direct",chat),("offline",chat),
+            ("reaction-pending",chat),("reaction-failed",chat)
         ]
         screens += added
         let delivery: [String: WhatsAppPendingMessage.Status] = [
@@ -161,6 +191,11 @@ private extension WhatsAppConversationView {
             account.pending = delivery[mode].map {
                 [WhatsAppPendingMessage(account: "gallery", chatJID: account.chats[0].id, text: "See you on Friday.", status: $0)]
             } ?? []
+            account.outbox = WhatsAppOutbox()
+            if mode.hasPrefix("reaction-") {
+                let reaction = account.outbox.react("❤️", to: "first", sender: "456@lid", in: "1@g.us", account: "gallery", names: account.names)
+                if mode == "reaction-failed" { account.outbox.markReactionFailed(id: reaction.id, message: "WhatsApp is offline") }
+            }
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
 

@@ -304,6 +304,7 @@ extension EnvironmentValues {
     @Entry var bottomBarShell = false
     @Entry var wideShell = false
     @Entry var verticalBarShell = false
+    @Entry var shellPages: [ShellPage] = []
     @Entry var shellFieldInDetail = false
 }
 
@@ -529,6 +530,21 @@ struct SideBarReviewItem: ToolbarContent {
     }
 }
 
+struct PageMenu<Items: View, MenuLabel: View>: View {
+    @ViewBuilder var items: Items
+    @ViewBuilder var label: MenuLabel
+
+    var body: some View {
+        Menu {
+            items
+            Divider()
+            ReportProblemMenuItem()
+        } label: {
+            label
+        }
+    }
+}
+
 struct MoreMenu<Items: View>: View {
     var identifier = "page.more"
     var accessibilityName: LocalizedStringKey = "More"
@@ -539,7 +555,7 @@ struct MoreMenu<Items: View>: View {
     @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
-        Menu {
+        PageMenu {
             items
             #if os(iOS)
             Divider()
@@ -564,8 +580,6 @@ struct MoreMenu<Items: View>: View {
                 .accessibilityIdentifier("page.more.routines")
             }
             #endif
-            Divider()
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
         }

@@ -241,9 +241,7 @@ struct FoodTextCaptureView: View {
                         #if os(iOS)
                         keyboardControls
                         #endif
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button("Cancel") { Drafts.foodPhrase = ""; closeScanToast(); dismiss() }
-                        }
+                        SheetCancel { Drafts.foodPhrase = ""; closeScanToast(); dismiss() }
                         ToolbarItem(placement: .confirmationAction) {
                             if needsEstimate {
                                 Button("Estimate") { Task { await parse() } }

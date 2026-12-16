@@ -579,7 +579,83 @@ final class MobileMessagesInteractionTests: XCTestCase {
         tap(app.buttons["whatsapp.sender.0"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
         capture("WhatsApp sender card")
-        tap(app.buttons["Done"])
+        tap(app.buttons["sheet.close"].firstMatch)
+    }
+
+    func testAChatsMoreMenuReportsAProblemWithTheConversation() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", "1@g.us")
+        XCTAssertTrue(app.buttons["whatsapp.sender.0"].waitForExistence(timeout: 15))
+        tap(app.buttons.matching(NSPredicate(format: "label == 'More'")).firstMatch)
+        capture("WhatsApp chat More menu")
+        tap(app.buttons["report.problem"].firstMatch)
+        XCTAssertTrue(app.staticTexts["Conversation details"].waitForExistence(timeout: 6), app.debugDescription)
+        capture("Report a Problem from a WhatsApp chat")
+        tap(app.buttons["report.cancel"])
+    }
+
+    private func reactionChoice(_ app: XCUIApplication, _ emoji: String) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ OR label == %@", "whatsapp.react." + emoji, emoji))
+            .firstMatch
+    }
+
+    private func clearReaction(_ app: XCUIApplication, on bubble: XCUIElement) {
+        let pill = app.buttons["whatsapp.reactions"].firstMatch
+        guard pill.waitForExistence(timeout: 2) else { return }
+        tap(pill)
+        tap(app.buttons["whatsapp.reactors.mine"].firstMatch)
+        XCTAssertTrue(waitUntil(timeout: 5) { !pill.exists })
+        let dismiss = app.buttons["Dismiss"].firstMatch
+        if dismiss.waitForExistence(timeout: 20) { dismiss.tap() }
+    }
+
+    func testHoldingAMessageReactsAtOnceAndAFailedReactionOffersRetry() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", "1@g.us")
+        let bubble = app.descendants(matching: .any)["whatsapp.bubble.0"].firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15))
+        clearReaction(app, on: bubble)
+        bubble.press(forDuration: 1.0)
+        let heart = reactionChoice(app, "❤️")
+        XCTAssertTrue(heart.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(reactionChoice(app, "👍").exists)
+        XCTAssertTrue(app.buttons["whatsapp.react.more"].firstMatch.exists || app.buttons["More Reactions"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["whatsapp.copy"].firstMatch.exists)
+        capture("Holding a WhatsApp message")
+        heart.tap()
+        let pill = app.buttons["whatsapp.reactions"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 2), "the reaction didn't show at once")
+        XCTAssertTrue(pill.label.contains("yours ❤️"), pill.label)
+        capture("A reaction shown before WhatsApp confirms it")
+        let retry = app.buttons["whatsapp.reaction.retry"].firstMatch
+        XCTAssertTrue(retry.waitForExistence(timeout: 30), "an undelivered reaction offers no Retry: \(app.debugDescription)")
+        XCTAssertTrue(pill.exists, "a failed reaction stops showing")
+        capture("A reaction WhatsApp didn't take")
+        tap(retry)
+        XCTAssertTrue(pill.label.contains("yours ❤️"))
+        app.terminate()
+        open(app, "--messages-open-chat", "1@g.us")
+        XCTAssertTrue(app.buttons["whatsapp.reactions"].firstMatch.waitForExistence(timeout: 15), "the reaction didn't outlive a relaunch")
+        clearReaction(app, on: bubble)
+    }
+
+    func testDoubleTappingAMessageOffersTheReactionBar() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", "1@g.us")
+        let bubble = app.descendants(matching: .any)["whatsapp.bubble.0"].firstMatch
+        XCTAssertTrue(bubble.waitForExistence(timeout: 15))
+        clearReaction(app, on: bubble)
+        bubble.doubleTap()
+        let bar = app.descendants(matching: .any)["whatsapp.reactionBar"].firstMatch
+        XCTAssertTrue(bar.waitForExistence(timeout: 5), app.debugDescription)
+        capture("Double-tapping a WhatsApp message")
+        tap(app.buttons["whatsapp.bar.👍"].firstMatch)
+        let pill = app.buttons["whatsapp.reactions"].firstMatch
+        XCTAssertTrue(pill.waitForExistence(timeout: 2))
+        XCTAssertTrue(pill.label.contains("yours 👍"), pill.label)
+        clearReaction(app, on: bubble)
+        XCTAssertFalse(pill.exists)
     }
 
     func testSendAndDoneAdvancesMixedInbox() throws {
@@ -625,7 +701,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(app.navigationBars["Contact"].exists)
         tap(app.buttons["mail.avatar.q3~3"])
         XCTAssertTrue(app.navigationBars["Contact"].waitForExistence(timeout: 5))
-        tap(app.buttons["Done"])
+        tap(app.buttons["sheet.close"].firstMatch)
         if app.buttons[MailID.back].exists { tap(app.buttons[MailID.back]) }
         let whatsAppRow = app.descendants(matching: .any)[MailID.row("1@g.us")].firstMatch
         XCTAssertTrue(whatsAppRow.waitForExistence(timeout: 10))

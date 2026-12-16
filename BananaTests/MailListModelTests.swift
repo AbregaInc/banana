@@ -1593,6 +1593,17 @@ final class MailListModelTests: XCTestCase {
         XCTAssertEqual(effects, [.toast(MailToast(text: "Couldn't save that: this iPhone is full.", action: nil))])
         XCTAssertNotNil(h.row("C"))
     }
+
+    func testT36_aChatChangeWhatsAppDidNotTakeSaysWhatsAppNotMail() {
+        let h = TriageHarness()
+        h.send(.place(h.id("C")))
+        h.done()
+        var entry = h.stack.remove(receipt: h.stack.top!.receipt)!
+        entry.rowsBefore = [TriageHarness.row("W", rank: 2, account: MailConversationID.whatsAppAccountPrefix + "noor")]
+        let effects = h.model.handle(.reverted(entry, .notSaved(.unavailable)))
+        XCTAssertTrue(effects.contains(.toast(MailToastText.chatNotChanged)), "\(effects)")
+        XCTAssertFalse(effects.contains(.toast(MailToastText.notSaved(on: "iPhone", problem: .unavailable))))
+    }
 }
 
 struct MailSeededGenerator: RandomNumberGenerator {

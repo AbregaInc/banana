@@ -56,7 +56,7 @@ struct TrimWorkoutView: View {
             .navigationTitle("Trim workout")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { apply() }
                         .sheetConfirm()

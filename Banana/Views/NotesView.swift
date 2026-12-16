@@ -13,7 +13,13 @@ struct NotesView: View {
     @ObservedObject private var presentation = NotesPresentation.shared
     private var search: String { presentation.filter.text }
     private var filter: LiveFilter { presentation.filter }
-    private var filterBar: some View { LiveFilterSearch(scope: "notes", filter: $presentation.filter).padding(.horizontal).padding(.vertical, 8).background(.background) }
+    private var filterBar: some View {
+        PageFilterSearch(scope: "notes", filter: $presentation.filter,
+                         insets: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)) {
+            if layoutClass != .regular { shell.state.notes = [] }
+        }
+        .background(.background)
+    }
 
     private var selection: UUID? {
         get { shell.state.notes.last }
@@ -540,6 +546,7 @@ struct NotesView: View {
 extension NotesView {
     @MainActor static func search(_ words: String) {
         NotesPresentation.shared.filter = words.isEmpty ? LiveFilter(scope: "notes") : LiveFilterParser.parse(words, scope: "notes")
+        ShellSearch.shared.setWords(words, for: "notes")
     }
 }
 
@@ -673,7 +680,7 @@ private struct VoiceNoteDetailView: View {
     }
 
     private func noteActions(_ note: VoiceNote) -> some View {
-        Menu {
+        PageMenu {
             Button { ShellNavigation.shared.state.noteComposer = note.id.uuidString } label: {
                 Label(note.isWritten ? "Edit note" : "Edit text", systemImage: "pencil")
             }

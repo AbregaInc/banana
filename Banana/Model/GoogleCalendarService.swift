@@ -9,7 +9,7 @@ import UIKit
 import AppKit
 #endif
 
-struct GoogleCalendarEvent: Identifiable {
+struct GoogleCalendarEvent: Identifiable, Codable, Equatable, Sendable {
     let id: String
     let calendarInfoID: String
     let calendarTitle: String
@@ -94,7 +94,7 @@ struct GoogleEventEditOutcome {
     var seriesLinesBefore: [String]?
 }
 
-struct GoogleCalendarAttendee: Identifiable {
+struct GoogleCalendarAttendee: Identifiable, Codable, Equatable, Sendable {
     let email: String
     let displayName: String?
     let responseStatus: String?
@@ -2894,3 +2894,19 @@ extension GoogleCalendarService {
     }
 }
 #endif
+
+extension GoogleCalendarService {
+    nonisolated static func pendingResult(of error: Error, goneMeansDone: Bool = false) -> PendingChangeResult {
+        if let failure = error as? GoogleCalendarError, case .api(let status, let message) = failure {
+            if goneMeansDone, status == 404 || status == 410 { return .done }
+            let rateLimited = status == 403 && (message ?? "").localizedCaseInsensitiveContains("rate limit")
+            if status == 408 || status == 429 || status >= 500 || rateLimited {
+                return .temporary(error.localizedDescription)
+            }
+        }
+        if let failure = error as? CloudCalendarSnapshot.Failure, failure == .unavailable {
+            return .temporary(error.localizedDescription)
+        }
+        return PendingChangeRules.result(of: error)
+    }
+}

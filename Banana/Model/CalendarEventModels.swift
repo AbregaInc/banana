@@ -366,7 +366,7 @@ struct CalendarEventTemplate: Identifiable, Codable, Hashable, Sendable {
     }
 }
 
-enum CalendarEditSpan: Equatable {
+enum CalendarEditSpan: String, Codable, Sendable, Equatable {
     case thisEvent
     case futureEvents
     case allEvents

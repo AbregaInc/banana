@@ -144,7 +144,10 @@ struct WideWorkoutsView: View {
                     #endif
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: WorkoutMetrics.listRowSpacing) {
-                            LiveFilterSearch(scope: "workouts", filter: $filter).padding(.horizontal, navInset).padding(.top, DS.Space.s)
+                            PageFilterSearch(scope: "workouts", filter: $filter,
+                                             insets: EdgeInsets(top: DS.Space.s, leading: navInset, bottom: 0, trailing: navInset)) {
+                                shell.state.workouts = []
+                            }
                             if rows != nil && (showAll || data.workoutCount == 0) {
                                 summaryStrip(data)
                                     .padding(.vertical, DS.Space.m)
@@ -324,7 +327,7 @@ struct WideWorkoutsView: View {
                 .contextMenu {
                     if health.canDeleteFromHealth(workout) {
                         Button(role: .destructive) {
-                            Task { await health.remove(workoutID: workout.id) }
+                            WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                         } label: {
                             Label("Delete workout", systemImage: "trash")
                         }

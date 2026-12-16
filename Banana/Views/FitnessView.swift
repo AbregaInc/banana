@@ -36,7 +36,13 @@ struct FitnessView: View {
             }
             .shellBottomBarClearance()
         }
-        .safeAreaInset(edge: .top) { LiveFilterSearch(scope: "workouts", filter: $filter).padding(.horizontal).padding(.vertical, 8).background(.background) }
+        .safeAreaInset(edge: .top) {
+            PageFilterSearch(scope: "workouts", filter: $filter,
+                             insets: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)) {
+                ShellNavigation.shared.state.workouts = []
+            }
+            .background(.background)
+        }
         .pageNavigationTitle("Workouts")
         .navigationDestination(for: ShellState.WorkoutsRoute.self) { destination($0) }
         .navigationBarTitleDisplayMode(.inline)
@@ -178,7 +184,7 @@ struct FitnessView: View {
                             } else if let hw = entry.health {
                                 if health.canDeleteFromHealth(hw) {
                                     Button(role: .destructive) {
-                                        Task { await health.remove(workoutID: hw.id) }
+                                        WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                                     } label: { Label("Delete", systemImage: "trash") }
                                 } else {
                                     Button {

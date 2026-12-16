@@ -74,6 +74,25 @@ final class WorkoutEntryTests: XCTestCase {
         XCTAssertEqual(WorkoutEntry.visible([paired], hiding: [alone.removalID]), [])
     }
 
+    func testDeletingAHealthOnlyWorkoutRemovesItFromHealthLikeARecordedOne() {
+        let health = healthWorkout(date(0))
+        let recorded = summary(date(0))
+        XCTAssertEqual(WorkoutEntry(health: health, summary: nil).removal, .healthOnly(health.id))
+        XCTAssertEqual(WorkoutEntry(health: health, summary: recorded).removal, .recorded(recorded.id, start: health.start))
+        XCTAssertEqual(WorkoutEntry(health: nil, summary: recorded).removal, .recorded(recorded.id, start: recorded.start))
+        XCTAssertNil(WorkoutEntry(health: nil, summary: nil).removal)
+    }
+
+    func testAHealthDeleteThatFailedIsReportedAndNotCounted() {
+        XCTAssertEqual(HealthWorkoutRemoval.failed("Not authorized").failure, "Not authorized")
+        XCTAssertNil(HealthWorkoutRemoval.deletedFromHealth.failure)
+        XCTAssertNil(HealthWorkoutRemoval.hiddenInBanana.failure)
+        XCTAssertEqual(HealthWorkoutRemoval.cleanupResult([.deletedFromHealth, .deletedFromHealth]),
+                       "Removed 2 extra copies from Apple Health.")
+        XCTAssertEqual(HealthWorkoutRemoval.cleanupResult([.deletedFromHealth, .failed("Not authorized"), .notFound]),
+                       "Removed 1 extra copy from Apple Health. Couldn\u{2019}t remove 1.")
+    }
+
     func testPendingRemovalMatchesWithinWindow() {
         let start = date(0)
         let tombstone = PendingRemoval(start: start, now: start)

@@ -2337,7 +2337,7 @@ final class ScaleStressUITests: XCTestCase {
             let discardID = savedID.replacingOccurrences(of: "calendar.moveRetry.", with: "calendar.moveDiscard.")
             app.buttons[discardID].tap()
             app.buttons["Discard move"].tap()
-            XCTAssertTrue(app.staticTexts["No pending calendar moves."].waitForExistence(timeout: 5))
+            XCTAssertTrue(app.staticTexts["No pending calendar changes."].waitForExistence(timeout: 5))
             app.buttons["sheet.close"].tap()
             XCTAssertFalse(recover.exists)
             app.terminate()

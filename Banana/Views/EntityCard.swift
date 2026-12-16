@@ -401,7 +401,7 @@ struct MobileEntityCard: View {
                 }
             }
             .navigationTitle("Contact").navigationBarTitleDisplayMode(.inline)
-            .toolbar { Button("Done") { dismiss() } }
+            .toolbar { SheetClose { dismiss() } }
             .navigationDestination(isPresented: $showsPhoto) {
                 if let jid = profile.portraitJID {
                     WhatsAppProfilePhoto(jid: jid, full: true, savedOnly: usesSavedPhoto) {

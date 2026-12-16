@@ -572,7 +572,7 @@ struct MacSupplementEditor: View {
             .editingFormStyle()
             .navigationTitle(isNew ? "Add" : "Edit")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm().disabled(!canSave) }
             }
             .sheet(isPresented: $searching) {

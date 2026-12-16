@@ -55,37 +55,19 @@ struct AssistantView: View {
                     #endif
             } else {
                 NavigationStack {
-                    assistantContent
-                        .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : (searchOrigin == nil ? "Banana" : ""))
-                        #if os(iOS)
-                        .navigationBarTitleDisplayMode(.inline)
-                        #endif
+                    #if os(iOS)
+                    VerticalBarAware { verticalBar in
+                        titledContent.toolbar { phoneToolbar(verticalBar: verticalBar) }
+                    }
+                    #else
+                    titledContent
                         .toolbar {
-                            #if os(iOS)
-                            if showsDoneButton {
-                                SheetClose { dismiss() }
-                            }
-                            if let searchOrigin {
-                                ToolbarItem(placement: .topBarLeading) { resultsButton(searchOrigin) }
-                            }
-                            ToolbarItem(placement: .topBarTrailing) {
-                                conversationNavigation
-                            }
-                            .sharedBackgroundVisibility(.hidden)
-                            ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                            #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                            if showsDesktopStatus {
-                                ToolbarItem(placement: .topBarTrailing) { desktopStatusMenu }
-                            }
-                            #endif
-                            ToolbarItem(placement: .topBarTrailing) { conversationOptions }
-                            #else
                             ToolbarItem(placement: .primaryAction) { desktopConversationControls }
                             if showsDoneButton {
                                 SheetClose { dismiss() }
                             }
-                            #endif
                         }
+                    #endif
                 }
             }
         }
@@ -212,20 +194,65 @@ struct AssistantView: View {
         restoreDraft()
     }
 
+    private var titledContent: some View {
+        assistantContent
+            .navigationTitle(AppSupport.isPiVerification ? "Assistant verification" : (searchOrigin == nil ? "Banana" : ""))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder private func phoneToolbar(verticalBar: Bool) -> some ToolbarContent {
+        if showsDoneButton {
+            SheetClose { dismiss() }
+        }
+        if let searchOrigin {
+            ToolbarItem(placement: .topBarLeading) { resultsButton(searchOrigin) }
+        }
+        if verticalBar {
+            ToolbarItem(placement: .topBarTrailing) { newButton(labelled: false) }
+                .sideBarRole(.main)
+            #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if showsDesktopStatus {
+                ToolbarItem(placement: .topBarTrailing) { desktopStatusMenu }
+                    .sideBarRole(.other)
+            }
+            #endif
+            ToolbarItem(placement: .topBarTrailing) { historyButton(labelled: false) }
+                .sideBarRole(.other)
+            ToolbarItem(placement: .topBarTrailing) { conversationOptions }
+                .sideBarRole(.other)
+        } else {
+            ToolbarItem(placement: .topBarTrailing) {
+                conversationNavigation
+            }
+            .sharedBackgroundVisibility(.hidden)
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+            #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            if showsDesktopStatus {
+                ToolbarItem(placement: .topBarTrailing) { desktopStatusMenu }
+            }
+            #endif
+            ToolbarItem(placement: .topBarTrailing) { conversationOptions }
+        }
+    }
+    #endif
+
     private var conversationActionsDisabled: Bool {
         assistant.busy || assistant.sending || assistant.changingConversation
     }
 
-    private var historyButton: some View {
+    private func historyButton(labelled: Bool = true) -> some View {
         Button { showingConversations = true } label: {
-            conversationLabel("History", icon: "clock.arrow.circlepath")
+            conversationLabel("History", icon: "clock.arrow.circlepath", labelled: labelled)
         }
         .disabled(conversationActionsDisabled)
         .accessibilityLabel("History")
         .accessibilityIdentifier("assistant.conversations")
     }
 
-    private var newButton: some View {
+    private func newButton(labelled: Bool = true) -> some View {
         Button {
             guard !assistant.messages.isEmpty || hasObject || eventContext != nil || !composerText.wrappedValue.isEmpty else {
                 composerFocused = true
@@ -235,7 +262,7 @@ struct AssistantView: View {
                 if await assistant.newConversation() { composerFocused = true }
             }
         } label: {
-            conversationLabel("New", icon: "square.and.pencil")
+            conversationLabel("New", icon: "square.and.pencil", labelled: labelled)
         }
         .disabled(conversationActionsDisabled)
         .foregroundStyle(.primary)
@@ -251,11 +278,11 @@ struct AssistantView: View {
         #endif
     }
 
-    private func conversationLabel(_ title: LocalizedStringKey, icon: String) -> some View {
+    private func conversationLabel(_ title: LocalizedStringKey, icon: String, labelled: Bool) -> some View {
         HStack(spacing: DS.Space.xs) {
             Image(systemName: icon)
             #if os(iOS)
-            if searchOrigin == nil && !showsDesktopStatus { Text(title) }
+            if labelled && searchOrigin == nil && !showsDesktopStatus { Text(title) }
             #else
             Text(title)
             #endif
@@ -272,8 +299,8 @@ struct AssistantView: View {
 
     private var conversationNavigation: some View {
         HStack(spacing: 0) {
-            historyButton
-            newButton
+            historyButton()
+            newButton()
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -348,10 +375,9 @@ struct AssistantView: View {
         #else
         let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
         #endif
-        return Menu {
+        return PageMenu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 .frame(width: controlSize, height: controlSize)

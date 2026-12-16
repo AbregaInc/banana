@@ -127,9 +127,7 @@ struct GoogleCalendarEventView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(addedGuests.isEmpty ? "Save" : "Save & Invite") { requestSave() }
                         .sheetConfirm()
@@ -649,13 +647,18 @@ struct GoogleCalendarEventView: View {
             .filter { removedGuests.contains($0.email.lowercased()) }
             .map { $0.displayName ?? $0.email }
         message += GoogleGuestChange.savedSuffix(invited: addedGuests.map(\.displayName), removed: removedNames)
-        smart.saveEventEdit(.init(
-            original: source, edited: edited,
-            destinationCalendarID: canEdit ? destinationCalendarInfoID : source.calendarInfoID,
-            scope: scope, recurrence: change,
-            fieldsChanged: edited.patchFields != source.patchFields || destinationCalendarInfoID != source.calendarInfoID,
-            guests: guests,
-            message: message))
+        do {
+            try smart.saveEventEdit(.init(
+                original: source, edited: edited,
+                destinationCalendarID: canEdit ? destinationCalendarInfoID : source.calendarInfoID,
+                scope: scope, recurrence: change,
+                fieldsChanged: edited.patchFields != source.patchFields || destinationCalendarInfoID != source.calendarInfoID,
+                guests: guests,
+                message: message))
+        } catch {
+            errorMessage = "Couldn\u{2019}t keep your changes on this device: \(error.localizedDescription)"
+            return
+        }
         onComplete?()
         dismiss()
     }
@@ -676,23 +679,10 @@ struct GoogleCalendarEventView: View {
         case .thisAndFollowing: span = .futureEvents
         case .series: span = .allEvents
         }
-        let google = google
-        let smart = smart
+        guard CalendarChanges.shared.delete(eventID: source.id, title: source.title, start: source.start,
+                                            span: span) != nil else { return }
         onComplete?()
         dismiss()
-        Task {
-            await ToastCenter.shared.deferDelete(eventID: source.id, hiding: span.hiding(source.id, start: source.start),
-                                                 title: source.title, span: span) {
-                do {
-                    try await google.deleteEvent(eventInfoID: source.id, scope: scope)
-                } catch {
-                    return error.localizedDescription
-                }
-                await smart.refreshAgenda()
-                await OccurrenceStore.shared.recompute(reason: "Google Calendar event deleted")
-                return nil
-            }
-        }
     }
 
     private func responseLabel(_ status: String) -> String {

@@ -483,28 +483,28 @@ private struct MailConversationHeader: View {
     private var barRow: some View {
         let state = commands.snapshot
         return Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: state.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.act(.done) } label: { Image(systemName: "archivebox") }
                     .disabled(!state.canArchive)
                     .accessibilityLabel("Archive")
                     .accessibilityIdentifier("mail.reader.archive")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
             ToolbarItem(placement: .topBarTrailing) {
                 Button { session.reply(.replyAll) } label: { Image(systemName: "arrowshape.turn.up.left") }
                     .disabled(!session.allowsComposing)
                     .accessibilityLabel("Reply")
                     .accessibilityIdentifier("mail.reader.reply")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
         .sideBarOverflowMenu { shellMenuItems(state) }
     }
@@ -541,8 +541,6 @@ private struct MailConversationHeader: View {
         Section { MailSpamItems(session: session) }
         Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
             .accessibilityIdentifier("mail.more.details")
-        Divider()
-        ReportProblemMenuItem()
     }
 
     private var shellRow: some View {
@@ -564,7 +562,7 @@ private struct MailConversationHeader: View {
             if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
                 MailThreadStepSlot().padding(.trailing, DS.Space.s)
             }
-            Menu {
+            PageMenu {
                 shellMenuItems(state)
             } label: {
                 Image(systemName: "ellipsis")

@@ -826,7 +826,7 @@ struct MailWhatsAppConversationScreen: View {
             Spacer(minLength: 0)
             titleView
             Spacer(minLength: 0)
-            Menu { menuItems } label: {
+            PageMenu { menuItems } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                     .contentShape(Rectangle())
@@ -841,21 +841,21 @@ struct MailWhatsAppConversationScreen: View {
     #if os(iOS)
     private var barRow: some View {
         Color.clear.frame(height: 0).toolbar {
-            ToolbarItem(placement: .topBarLeading) {
+            ToolbarItem(placement: .principal) { titleView }
+                .horizontalBarOnly()
+            ToolbarItem(placement: .topBarTrailing) {
                 Button { session.close() } label: {
                     Label(MailPlacesModel.title(of: session.scope), systemImage: "chevron.backward")
                         .labelStyle(.iconOnly)
                 }
                 .accessibilityIdentifier(MailID.back)
             }
-            .verticalBarPreferred()
-            ToolbarItem(placement: .principal) { titleView }
-                .horizontalBarOnly()
+            .sideBarRole(.back)
             ToolbarItem(placement: .topBarTrailing) {
-                Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                PageMenu { menuItems } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
-            .verticalBarPreferred()
+            .sideBarRole(.other)
         }
     }
     #endif

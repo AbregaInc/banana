@@ -656,6 +656,8 @@ targets:
       - path: Banana/Model/CalendarWeekEdge.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
+      - path: Banana/Model/PendingChanges.swift
+      - path: Banana/Model/CalendarChangeRules.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
@@ -832,6 +834,7 @@ targets:
       - path: Banana/Model/DiagnosticReports.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
+      - path: Banana/Model/ProblemReports/ReportedConversation.swift
       - path: Banana/Model/ProblemReports/ProblemReportOutbox.swift
       - path: Banana/Model/ProblemReports/MainThreadSampler.swift
       - path: Banana/Model/MyFoodsStore.swift

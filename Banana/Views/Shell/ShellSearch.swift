@@ -29,9 +29,35 @@ final class ShellSearch: ObservableObject {
     @Published var text = "" {
         didSet {
             guard oldValue != text else { return }
+            if let page { pageQuery.set(text, for: page.scope) }
             updateFieldMode()
             textChanged()
         }
+    }
+    @Published private(set) var page: ShellPageSearch? { didSet { updateFieldMode() } }
+
+    final class PageQuery: ObservableObject {
+        @Published private(set) var words = ShellPageWords()
+
+        fileprivate func set(_ text: String, for scope: String) {
+            guard words[scope] != text else { return }
+            words.set(text, for: scope)
+        }
+    }
+    let pageQuery = PageQuery()
+
+    func show(page next: ShellPageSearch?) {
+        guard next != page else { return }
+        let restored = pageQuery.words.text(on: next)
+        if focused { focusRequests.send(false) }
+        presented = false
+        page = next
+        text = restored
+    }
+
+    func setWords(_ words: String, for scope: String) {
+        pageQuery.set(words, for: scope)
+        if page?.scope == scope, text != words { text = words }
     }
     @Published var focused = false {
         didSet {
@@ -74,6 +100,10 @@ final class ShellSearch: ObservableObject {
     }
 
     func submitSearch() {
+        if mode == .page || mode == .filtered {
+            focusRequests.send(false)
+            return
+        }
         guard let query = ShellSearchRules.query(text) else { return }
         rememberSearch()
         if answered != query {
@@ -100,7 +130,7 @@ final class ShellSearch: ObservableObject {
     private var mailObservation: MailObservation?
     #endif
 
-    var mode: ShellFieldMode { .of(text: text, focused: focused, presented: presented) }
+    var mode: ShellFieldMode { .of(text: text, focused: focused, presented: presented, searchesPage: page != nil) }
 
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     private var whatsAppCursor: String?
@@ -168,7 +198,7 @@ final class ShellSearch: ObservableObject {
     #endif
     private func textChanged() {
         pending?.cancel()
-        guard let query = ShellSearchRules.query(text) else {
+        guard !(mode == .page || mode == .filtered), let query = ShellSearchRules.query(text) else {
             stopMail()
             if !groups.isEmpty { groups = ShellSearchGroups() }
             answered = nil
@@ -547,7 +577,7 @@ struct ShellSearchResults: View {
         VStack(spacing: 0) {
             List {
                 switch mode {
-                case .idle:
+                case .idle, .page, .filtered:
                     EmptyView()
                 case .add:
                     addRows
