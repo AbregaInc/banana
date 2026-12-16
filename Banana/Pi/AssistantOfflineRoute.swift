@@ -35,6 +35,7 @@ enum AssistantOfflineCopy {
     static let waiting = "Waiting for Mac"
     static let cancel = "Cancel"
     static let redo = "Redo on Mac"
+    static let unavailable = "Mac unavailable"
 
     static func device(_ deviceName: String) -> String {
         deviceName.caseInsensitiveCompare("iPhone") == .orderedSame ? "phone" : deviceName
@@ -42,6 +43,17 @@ enum AssistantOfflineCopy {
 
     static func answered(deviceName: String) -> String {
         "Answered on this \(device(deviceName))"
+    }
+}
+
+enum AssistantPhoneAnswerFollowUp: Equatable, Sendable {
+    case redoOnMac
+    case macUnavailable
+    case none
+
+    static func of(_ answer: AssistantOfflineLedger.PhoneAnswer, macReachable: Bool) -> Self {
+        guard !answer.redone else { return .none }
+        return macReachable ? .redoOnMac : .macUnavailable
     }
 }
 

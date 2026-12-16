@@ -154,7 +154,7 @@ final class ShellSearch: ObservableObject {
         guard !more || cursor != nil else { return }
         let request = UUID()
         whatsAppRequest = request
-        if more { groups.more.remove(.whatsApp) }
+        if more { setMore(.whatsApp, false) }
         do {
             let rows: [WhatsAppText]
             let nextCursor: String?
@@ -185,7 +185,7 @@ final class ShellSearch: ObservableObject {
             let seen = more ? Set(groups.whatsApp.map(\.id)) : []
             groups.whatsApp = (more ? groups.whatsApp : []) + hits.filter { !seen.contains($0.id) }
             whatsAppCursor = nextCursor
-            if whatsAppCursor != nil { groups.more.insert(.whatsApp) }
+            if whatsAppCursor != nil { setMore(.whatsApp, true) }
         } catch {
             guard whatsAppRequest == request, answered == query, ShellSearchRules.query(text) == query else { return }
             if more {
@@ -255,7 +255,7 @@ final class ShellSearch: ObservableObject {
         guard !Task.isCancelled, answered == query, ShellSearchRules.query(text) == query else { return }
         let listed = Array(notes.prefix(shown))
         if groups.notes != listed { groups.notes = listed }
-        if notes.count > shown { groups.more.insert(.notes) } else { groups.more.remove(.notes) }
+        setMore(.notes, notes.count > shown)
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if FeatureAccessStore.shared.whatsAppAvailable {
             await searchWhatsApp(query)
@@ -378,19 +378,30 @@ final class ShellSearch: ObservableObject {
         let observation = session.source.observeList(scope, limit: shown + 1) {
             [weak self] snapshot in
             guard let self, self.answered == query else { return }
-            if snapshot.rows.count > shown || snapshot.hasMore { self.groups.more.insert(.mail) } else { self.groups.more.remove(.mail) }
-            let hits = snapshot.rows.prefix(shown).map { row in
-                ShellSearchHit(id: "mail:\(row.id)", title: row.subject.isEmpty ? "(No subject)" : row.subject,
-                               detail: ShellSearchRules.mailDetail(subject: row.subject, snippet: row.snippet,
-                                                                   people: Self.people(row), date: Self.mailDate(row.date),
-                                                                   searched: searched),
-                               target: .mail(row.id))
-            }
-            if self.groups.mail != hits { self.groups.mail = hits }
+            self.show(mail: snapshot, searched: searched)
         }
         stopMail()
         mailObservation = observation
         #endif
+    }
+
+    #if BANANA_UNRELEASED
+    func show(mail snapshot: MailListSnapshot, searched: String) {
+        let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
+        setMore(.mail, snapshot.rows.count > shown || snapshot.hasMore)
+        let hits = snapshot.rows.prefix(shown).map { row in
+            ShellSearchHit(id: "mail:\(row.id)", title: row.subject.isEmpty ? "(No subject)" : row.subject,
+                           detail: ShellSearchRules.mailDetail(subject: row.subject, snippet: row.snippet,
+                                                               people: Self.people(row), date: Self.mailDate(row.date),
+                                                               searched: searched),
+                           target: .mail(row.id))
+        }
+        if groups.mail != hits { groups.mail = hits }
+    }
+    #endif
+
+    private func setMore(_ group: ShellSearchGroups<ShellSearchHit>.Group, _ more: Bool) {
+        if let next = groups.settingMore(group, more) { groups = next }
     }
 
     private func stopMail() {

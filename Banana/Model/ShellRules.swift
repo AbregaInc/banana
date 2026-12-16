@@ -218,6 +218,13 @@ struct ShellSearchGroups<Item: Identifiable> {
 
     var more: Set<Group> = []
 
+    func settingMore(_ group: Group, _ shown: Bool) -> Self? {
+        guard more.contains(group) != shown else { return nil }
+        var next = self
+        if shown { next.more.insert(group) } else { next.more.remove(group) }
+        return next
+    }
+
     func ordered(from section: AppSection, including offered: Set<Group> = []) -> [Group] {
         let groups = Group.allCases.filter { offered.contains($0) || more.contains($0) || !items($0).isEmpty }
         guard let first = Group.of(section), groups.contains(first) else { return groups }

@@ -236,6 +236,17 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(groups.ordered(from: .mail), [.plan, .notes], "an empty group is not listed first")
     }
 
+    func testARefreshThatFindsTheSameMoreRowChangesNothing() {
+        struct Hit: Identifiable { let id: String }
+        var groups = ShellSearchGroups<Hit>()
+        XCTAssertNil(groups.settingMore(.mail, false), "no more row, none asked for")
+        groups = groups.settingMore(.mail, true) ?? groups
+        XCTAssertEqual(groups.more, [.mail])
+        XCTAssertNil(groups.settingMore(.mail, true), "the same more row again")
+        XCTAssertEqual(groups.settingMore(.notes, true)?.more, [.mail, .notes])
+        XCTAssertEqual(groups.settingMore(.mail, false)?.more, [])
+    }
+
     func testTheRailIsForALandscapeIPadsRoomAndEverythingNarrowerHasTheBar() {
         XCTAssertEqual(ShellLayout.of(width: 402), .bottomBar, "a phone")
         XCTAssertEqual(ShellLayout.of(width: 956), .bottomBar, "a phone on its side")

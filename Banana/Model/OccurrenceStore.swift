@@ -2192,6 +2192,14 @@ final class OccurrenceStore: ObservableObject {
     }
     #endif
 
+    func publishProbeCalendarChange(_ step: Int) {
+        var changed = occurrences
+        guard let index = changed.lastIndex(where: { $0.meeting != nil }) else { return }
+        changed[index].end = changed[index].resolvedEnd.addingTimeInterval(step.isMultiple(of: 2) ? 60 : -60)
+        occurrences = changed
+        planningWindowRevision &+= 1
+    }
+
     private(set) var previewPinned = false
     #endif
 }

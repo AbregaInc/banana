@@ -17690,14 +17690,14 @@ ${diagnostics.map((diagnostic) => `[${diagnostic.severity}] ${diagnostic.message
   async function concludeAnswer(tx, runtime, live, boundary, answer2, continuation, afterRun) {
     const conversationId = runtime.conversationId;
     const result = { status: "terminal", outcome: { status: "completed", result: { entryId: answer2 } } };
-    const continues = takesContinuation(continuation, boundary) ? continuation : void 0;
-    if (continues === void 0 && afterRun) {
+    const continues2 = takesContinuation(continuation, boundary) ? continuation : void 0;
+    if (continues2 === void 0 && afterRun) {
       const held = holdRun(tx, live, runtime, { reason: "answer", answer: answer2, last: answer2 });
       if (held !== void 0) return held;
     }
     const { users, first } = await applyBoundary(tx, boundary, "final", runtime.now());
-    if (continues !== void 0) {
-      const user = { role: "user", content: continues, timestamp: runtime.now() };
+    if (continues2 !== void 0) {
+      const user = { role: "user", content: continues2, timestamp: runtime.now() };
       await tx.appendEntry(UserEntry, conversationId, { model: [user] });
       if (live.run?.taskId === runtime.taskId) live.run.turns = 0;
       handOver(live, runtime.taskId, await createGeneration(tx, conversationId));
@@ -24161,6 +24161,191 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     if (!kind || !["new", "fresh"].includes(kind) || !target || !["chat", "conversation", "thread"].includes(target)) return null;
     return tail.every((w) => suffix.has(w)) ? "new" : null;
   }
+  var subjectDomains = [
+    ["plan", /\b(?:calendars?|schedul\w*|meet|meets|met|meetings?|events?|agenda|appointments?|invites?|availability)\b/i],
+    ["mail", /\b(?:e-?mails?|e-?mailed|mail|mailbox|inbox|gmail|threads?|attachments?|messages?)\b/i],
+    ["notes", /\bnotes?\b/i],
+    ["nutrition", /\b(?:meals?|food|calories|protein|carbs|macros|nutrients?|ate|eaten)\b/i],
+    ["workouts", /\b(?:workouts?|exercis\w*|training)\b/i],
+    ["review", /\b(?:sleep|slept|hrv|recovery|heart rate)\b/i],
+    ["routines", /\b(?:routines?|habits?|supplements?)\b/i],
+    ["library", /\b(?:podcasts?|episodes?)\b/i],
+    ["tasks", /\b(?:tasks?|to-?dos?|reminders?)\b/i],
+    ["weather", /\b(?:weather|forecast)\b/i]
+  ];
+  var toolDomains = [
+    ["plan", /calendar|day_plan|free_time|_event|booking/],
+    ["mail", /mail|thread|attachment/],
+    ["notes", /note/],
+    ["nutrition", /nutri|meal|food/],
+    ["workouts", /workout/],
+    ["review", /sleep|health/],
+    ["routines", /routine/],
+    ["library", /podcast/],
+    ["tasks", /task/],
+    ["weather", /weather/]
+  ];
+  var pointsBack = /\b(?:it|its|it['’]s|that|this|these|those|they|them|their|he|him|his|she|her|hers|there|then|same|also|too|again|instead|else|another|other|others|both|either|neither|one|ones|former|latter|above|previous|earlier)\b/i;
+  var continues = /^(?:and|but|or|so|plus|what about|how about|ok(?:ay)?|yes|yeah|yep|no|nope|sure|thanks|thank you)\b/i;
+  var calendarFrame = /\b(?:this|next|last)\s+(?:week(?:end)?|month|year|morning|afternoon|evening|night|(?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/gi;
+  var asksSomethingNew = /^(?:show|find|list|open|check|create|add|log|make|what|how|when|where|why|who|which|is|are|do|does|did|can|could|would|will|should|cancel|draft|send|tell|summari[sz]e|prepare|search|look|read|move|delete|book|schedule|remind)\b/i;
+  var commonWords = /* @__PURE__ */ new Set([
+    "the",
+    "and",
+    "for",
+    "with",
+    "from",
+    "about",
+    "any",
+    "all",
+    "some",
+    "are",
+    "was",
+    "were",
+    "been",
+    "have",
+    "has",
+    "had",
+    "did",
+    "does",
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "why",
+    "how",
+    "many",
+    "much",
+    "times",
+    "time",
+    "can",
+    "could",
+    "would",
+    "should",
+    "will",
+    "please",
+    "show",
+    "find",
+    "tell",
+    "list",
+    "give",
+    "get",
+    "check",
+    "open",
+    "search",
+    "look",
+    "see",
+    "need",
+    "want",
+    "like",
+    "just",
+    "now",
+    "today",
+    "tomorrow",
+    "yesterday",
+    "day",
+    "days",
+    "week",
+    "weeks",
+    "month",
+    "months",
+    "year",
+    "years",
+    "last",
+    "next",
+    "first",
+    "ago",
+    "since",
+    "until",
+    "before",
+    "after",
+    "not",
+    "yes",
+    "than",
+    "more",
+    "most",
+    "less",
+    "every",
+    "each",
+    "into",
+    "over",
+    "under",
+    "still",
+    "very",
+    "really",
+    "your",
+    "you",
+    "our",
+    "mine",
+    "there",
+    "here",
+    "nothing",
+    "something",
+    "anything",
+    "ever",
+    "often",
+    "number",
+    "count",
+    "total",
+    "recent",
+    "latest",
+    "let",
+    "know",
+    "sure",
+    "okay",
+    "thanks",
+    "thank"
+  ]);
+  function domainsOf(value2, toolNames) {
+    const found = /* @__PURE__ */ new Set();
+    for (const [domain, pattern] of subjectDomains) if (pattern.test(value2)) found.add(domain);
+    for (const name of toolNames) for (const [domain, pattern] of toolDomains) if (pattern.test(name)) found.add(domain);
+    return found;
+  }
+  function contentWords(value2) {
+    const words = value2.toLowerCase().match(/[\p{L}][\p{L}\p{M}'’-]*/gu) ?? [];
+    return new Set(
+      words.map((word) => word.replace(/['’]s$/, "")).filter((word) => word.length >= 3 && !commonWords.has(word) && !subjectDomains.some(([, pattern]) => pattern.test(word)))
+    );
+  }
+  function startsNewSubject(latest, earlier) {
+    const words = hideQuotedData(latest).trim();
+    if (!words) return false;
+    const framed = words.replace(calendarFrame, " ");
+    if (continues.test(framed) || pointsBack.test(framed)) return false;
+    const reply = earlier.replyText.trim();
+    const answersAQuestion = /\?\s*$/.test(reply) && !asksSomethingNew.test(words) && !words.includes("?") && words.split(/\s+/).length <= 12;
+    if (answersAQuestion) return false;
+    const asked = domainsOf(words, []);
+    const before = domainsOf(earlier.userText + "\n" + reply, earlier.toolNames);
+    if (!asked.size || !before.size || [...asked].some((domain) => before.has(domain))) return false;
+    const mentioned = contentWords(earlier.history);
+    return ![...contentWords(words)].some((word) => mentioned.has(word));
+  }
+  var meetingHistoryForms = [
+    ["count", /^how (?:many times|often) (?:have|did|do) i (?:met|meet|seen|see|had (?:a )?(?:meeting|call)s?) (?:up )?(?:with )?(.+)$/i],
+    ["count", /^how many (?:meetings|calls) (?:have|did|do) i (?:had|have) with (.+)$/i],
+    ["last", /^when (?:did|have) i last (?:met|meet|see|saw|seen) (?:up )?(?:with )?(.+)$/i],
+    ["last", /^when was (?:my|the) last (?:meeting|call) with (.+)$/i]
+  ];
+  var historyQualifier = /\b(?:this|last|next|past|in|since|during|before|after|on|at|about|for|today|yesterday|week|month|year|and|or|not|20\d{2}|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
+  function meetingHistoryQuery(value2) {
+    const words = value2.trim().replace(/[?.!\s]+$/, "");
+    for (const [asks, form] of meetingHistoryForms) {
+      const match = words.match(form);
+      if (!match) continue;
+      const query = match[1].replace(/["“”]/g, "").trim();
+      if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
+      return { query, asks };
+    }
+    return null;
+  }
+  function asksAboutPastMeetings(value2) {
+    const words = hideQuotedData(value2);
+    return /\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|how (?:many times|often)|ever|previously|so far|in the past)\b/i.test(words) && !/\b(?:upcoming|next|will|coming|future|tomorrow|later)\b/i.test(words);
+  }
 
   // tools/pi-host-proof/runtime/day-plan.ts
   function isRecord4(value2) {
@@ -25180,7 +25365,7 @@ First write a one-sentence requestSummary ignoring greetings/politeness. Set nee
 Supported operations:
 - open_page: navigate to calendar=plan; exercise=workouts; food=nutrition; notes=notes; routine=routines; podcasts=library; sleep/health=review; preferences=settings; email=mail; assistant=assistant.
 - day_plan: plain schedule/agenda card for ONE single day (today, tomorrow, yesterday, or one date) when no overlap, attendee/RSVP, recurring, join link, keyword, or calendar filter is requested.
-- list_calendar_events: multi-day calendar lists/ranges/audits, OR single-day analytical checks (overlaps, checking whether a specific time window is free or busy, attendees, RSVP/myResponse, othersAllDeclined, recurring, joinURL, calendar/keyword filters).
+- list_calendar_events: multi-day calendar lists/ranges/audits, OR single-day analytical checks (overlaps, checking whether a specific time window is free or busy, attendees, RSVP/myResponse, othersAllDeclined, recurring, joinURL, calendar/keyword filters), OR past meetings with a person or keyword (how many times, when last).
 - find_free_time: user's free calendar openings. search_contacts: look up contact email addresses (plan or mail). read_booking_link: user's booking link & types (plan or settings). read_personal_context: inspectable local personal context profile \u2014 working hours, calendar habits, frequent contacts, recurring workflows, saved preferences (plan, settings, or assistant).
 - prepare_event: NEW calendar event (one-off or recurring, guests, target calendar; missing time -> clarify/time).
 - prepare_event_update / prepare_event_cancel / prepare_event_rsvp: confirmable edits/moves, cancellations, or RSVP replies on existing Google Calendar events (plan).
@@ -25330,7 +25515,7 @@ ${match[1].trim()}
         unquoted
       );
       parts.push(
-        "For calendar events, state the checked date range and time zone. Use the provided local time field as written. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings." + (conflictOnlyQuery ? " If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts." : " When verifying expected dates and times, check BOTH directions: (1) check each requested date, start time, and event title/subject against items[] (Confirmed ONLY if a matching event title/subject exists on that date at that start time \u2014 an unrelated event at the same time means the expected event is Missing; Wrong time if the matching event is on that date at a different time; Missing if absent), AND (2) check EVERY item in items[] \u2014 any returned matching event on an unrequested date or duplicate slot MUST be listed under Extra.") + (asksCalendarCategories ? " When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim." : "") + " Never claim an event is missing if hasMore is true or window.isComplete is false."
+        "For calendar events, state the checked date range and time zone. Use the provided local time field as written. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings." + (conflictOnlyQuery ? " If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts." : " When verifying expected dates and times, check BOTH directions: (1) check each requested date, start time, and event title/subject against items[] (Confirmed ONLY if a matching event title/subject exists on that date at that start time \u2014 an unrelated event at the same time means the expected event is Missing; Wrong time if the matching event is on that date at a different time; Missing if absent), AND (2) check EVERY item in items[] \u2014 any returned matching event on an unrequested date or duplicate slot MUST be listed under Extra.") + (asksCalendarCategories ? " When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim." : "") + " Never claim an event is missing if hasMore is true or window.isComplete is false." + (/\bhow (?:many|often)\b/i.test(unquoted) ? " For how many or how often, the number is totalCount (every matching event in the window, not only the returned items); state it with the checked range." : "")
       );
     }
     if (turnToolNames.has("list_tasks")) {
@@ -25463,7 +25648,7 @@ ${match[1].trim()}
     return /<\|?tool_call>|<tool_call\|>|<\/tool_call>|<\|call:/.test(value2);
   }
   var MAIL_SOURCE_PATTERN = /\b(?:e-?mails?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
-  var NON_MAIL_DOMAIN_PATTERN = /\b(?:calendar|schedule|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
+  var NON_MAIL_DOMAIN_PATTERN = /\b(?:calendar|schedule|meet|meets|met|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
   function mailConversationUserText(messages) {
     const userTexts = messages.filter(isUser).map((m) => m.text).filter((t) => t.trim().length > 0);
     return userTexts.slice(-4).join("\n");
@@ -26365,7 +26550,102 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
       secondaryOperations: [...extraOps, ...declaredSecondary]
     };
   }
+  var historyCallPrefix = "calendar-history-";
+  var meetingHistoryArguments = { period: "pastYear", includeAllDay: false, limit: 50 };
+  function localNow(clockText) {
+    const clock = clockText.match(/<current-clock>([\s\S]*?)<\/current-clock>/)?.[1];
+    if (!clock) return null;
+    try {
+      const parsed = JSON.parse(clock);
+      if (typeof parsed.date !== "string") return null;
+      const instant = typeof parsed.instant === "string" ? Date.parse(parsed.instant) : NaN;
+      if (!Number.isFinite(instant) || typeof parsed.utcOffsetSeconds !== "number") return { date: parsed.date, minutes: 24 * 60 };
+      const local2 = new Date(instant + parsed.utcOffsetSeconds * 1e3);
+      return { date: parsed.date, minutes: local2.getUTCHours() * 60 + local2.getUTCMinutes() };
+    } catch {
+      return null;
+    }
+  }
+  function shortDay(date, today) {
+    const day = /* @__PURE__ */ new Date(date + "T12:00:00Z");
+    if (!Number.isFinite(day.getTime())) return date;
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone: "UTC",
+      weekday: "short",
+      month: "short",
+      day: "numeric",
+      ...date.slice(0, 4) === today.slice(0, 4) ? {} : { year: "numeric" }
+    }).format(day);
+  }
+  function meetingHistoryAnswer(request2) {
+    const userIndex = request2.messages.findLastIndex(isRequest);
+    const latest = userIndex >= 0 ? request2.messages[userIndex].text : "";
+    const history = meetingHistoryQuery(latest);
+    const pages = request2.messages.slice(userIndex + 1).filter((m) => isToolResult(m) && m.toolName === "list_calendar_events" && !!m.toolCallId?.startsWith(historyCallPrefix));
+    const last = pages.at(-1);
+    if (!history || !last || last.isError) return text("I couldn\u2019t read your calendar for that.");
+    let data;
+    try {
+      data = toolData(last);
+    } catch {
+      return text("I couldn\u2019t read your calendar for that.");
+    }
+    if (data?.hasMore === true && typeof data.nextCursor === "string" && pages.length < MAX_PAGINATION_CALLS) {
+      return call(
+        "list_calendar_events",
+        { ...meetingHistoryArguments, query: history.query, cursor: data.nextCursor },
+        historyCallPrefix + Date.now() + "-" + ++navigationSequence
+      );
+    }
+    const now = localNow(requestClock(request2));
+    const items = pages.flatMap((page2) => {
+      try {
+        const value2 = toolData(page2);
+        return Array.isArray(value2?.items) ? value2.items : [];
+      } catch {
+        return [];
+      }
+    });
+    const minutes = (clock) => {
+      const match = typeof clock === "string" ? clock.match(/^(\d{2}):(\d{2})/) : null;
+      return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+    };
+    const met = items.filter(
+      (item) => item.myResponse !== "declined" && typeof item.date === "string" && (!now || item.date < now.date || item.date === now.date && minutes(item.start) <= now.minutes)
+    );
+    const more = data?.hasMore === true;
+    const count = `${more ? "At least " : ""}${met.length} ${met.length === 1 ? "time" : "times"} in the past year`;
+    const complete2 = data?.window?.isComplete === false ? " Some calendars couldn\u2019t be checked." : "";
+    const recent = met.at(-1);
+    if (!recent) return text(`No meetings with ${history.query} in the past year.${complete2}`);
+    const when = shortDay(recent.date, now?.date ?? recent.date);
+    const title = typeof recent.title === "string" && recent.title.trim() ? recent.title.trim() : "Untitled event";
+    return text(
+      history.asks === "last" ? `${when}: ${title}. ${count}.${complete2}` : `${count}. Most recent: ${title}, ${when}.${complete2}`
+    );
+  }
+  var isRequest = (m) => isUser(m) && !COMPACTION_PREFIX.test(m.text);
+  function earlierExchange(messages, index) {
+    const before = messages.slice(0, index);
+    const previous = before.findLastIndex(isRequest);
+    const exchange = before.slice(Math.max(previous >= 0 ? previous : before.findLastIndex(isUser), 0));
+    const replyText = exchange.filter(isAssistant).flatMap((m) => m.content.filter((p) => p.type === "text").map((p) => p.text)).join("\n");
+    const toolNames = exchange.flatMap(
+      (m) => isToolResult(m) ? [m.toolName] : isAssistant(m) ? m.content.filter((p) => p.type === "toolCall").map((p) => p.name) : []
+    );
+    const summary = previous < 0 && !replyText && !toolNames.length ? before.findLast(isUser)?.text ?? "" : "";
+    const history = before.flatMap((m) => isUser(m) ? [m.text] : isAssistant(m) ? m.content.filter((p) => p.type === "text").map((p) => p.text) : []).join("\n");
+    return { userText: previous >= 0 ? before[previous].text : summary, replyText, toolNames, history };
+  }
+  function currentSubjectMessages(messages) {
+    let start = 0;
+    messages.forEach((message, index) => {
+      if (index > 0 && isRequest(message) && startsNewSubject(message.text, earlierExchange(messages, index))) start = index;
+    });
+    return start > 0 ? messages.slice(start) : messages;
+  }
   async function routeGeneration(request2, rawGenerate, signal) {
+    request2 = { ...request2, messages: currentSubjectMessages(request2.messages) };
     const generate = async (next, abort) => {
       const result2 = await rawGenerate(next, abort);
       const calls2 = result2.content?.filter((p) => p.type === "toolCall") ?? [];
@@ -26394,7 +26674,14 @@ The previous list_calendar_events call with ${filterReason || "filters"} returne
       }
       return call("search_app", { query: calendarQuery, section: "plan" }, "calendar-search-" + Date.now() + "-" + ++navigationSequence);
     }
+    const history = turn && isUser(turn) ? meetingHistoryQuery(turn.text) : null;
+    if (history && request2.tools.some((tool3) => tool3.name === "list_calendar_events")) {
+      return call("list_calendar_events", { ...meetingHistoryArguments, query: history.query }, historyCallPrefix + Date.now() + "-" + ++navigationSequence);
+    }
     const last = request2.messages.at(-1);
+    if (last && isToolResult(last) && last.toolName === "list_calendar_events" && last.toolCallId?.startsWith(historyCallPrefix)) {
+      return meetingHistoryAnswer(request2);
+    }
     if (last && isToolResult(last) && last.toolName === "check_calendar_interval") {
       if (!last.isError) {
         try {
@@ -26867,7 +27154,7 @@ Your previous reply omitted one or more matching items already returned by list_
       search_contacts: "Look up contact names and email addresses matching the person named in the request.",
       read_booking_link: "Read the user\u2019s Banana booking link and booking types.",
       read_personal_context: 'Read the active account\u2019s inspectable local personal context profile (pass section: "all", "working_hours", "calendar_habits", "contacts", "workflows", or "preferences" when asked, or omit section for all).',
-      list_calendar_events: 'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (for single day set startDate and omit endDate). Use period: "upcoming" (omit startDate/endDate) for "upcoming", extra/misplaced checks, or bare day numbers without a month name. Use calendar only when a specific calendar name is stated. Omit cursor on the first call.',
+      list_calendar_events: 'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (for single day set startDate and omit endDate). Use period: "upcoming" (omit startDate/endDate) for "upcoming", extra/misplaced checks, or bare day numbers without a month name. Use period: "pastYear" with query for past meetings with a person or keyword. Use calendar only when a specific calendar name is stated. Omit cursor on the first call.',
       find_free_time: 'Check free openings on included calendars. Use 24-hour HH:mm for after/before (morning: after "09:00", before "12:00"; afternoon: after "12:00", before "17:00"; evening: after "17:00", before "21:00"). Omit after/before if no time-of-day window was stated.',
       prepare_event: "The activity is its title. Quote the supplied day phrase in dayEvidence or leave it empty for a time-only request. Extract calendar, guests (emails), and recurrence fields (recurrence, recurrenceInterval, recurrenceWeekdays, recurrenceUntil, recurrenceCount) when requested. Call search_contacts first if a guest email is not supplied.",
       prepare_event_update: "Prepare a confirmation draft to edit/move/reschedule an existing event (never saves). Pass eventKey from prior calendar results when available, or eventTitle + eventDay, plus only the changed new* / addGuests / removeGuests / recurrence / scope fields.",
@@ -27063,6 +27350,8 @@ Your previous reply omitted one or more matching items already returned by list_
             if (day && !/\b(?:week|month|upcoming|days?)\b/i.test(unquoted)) {
               delete action.arguments.period;
               action.arguments.startDate = day;
+            } else if (typeof action.arguments.query === "string" && action.arguments.query.trim() && (action.arguments.period === void 0 || action.arguments.period === "upcoming") && asksAboutPastMeetings(latest)) {
+              action.arguments.period = "pastYear";
             } else if (singleDate && !asksUpcomingOrExtras && !/\b(?:today|tomorrow|tmrw|yesterday|week|month|upcoming|days?|through|thru|between|onward)\b/i.test(unquoted)) {
               delete action.arguments.period;
               action.arguments.startDate = singleDate;
@@ -32276,12 +32565,12 @@ ${personalContextPrompt}
         ),
         tool(
           "list_calendar_events",
-          'List/verify events across days/window (returns eventKey, attendees, overlaps, myResponse, othersAllDeclined, isRecurring, joinURL). Pass period: "upcoming" without dates for bare day numbers or misplaced checks.',
+          'List/verify events across days/window (returns eventKey, attendees, overlaps, myResponse, othersAllDeclined, isRecurring, joinURL). Pass period: "upcoming" without dates for bare day numbers or misplaced checks; period: "pastYear" with query for past meetings with a person or keyword.',
           typebox_exports.Object(
             {
               period: typebox_exports.Optional(
                 typebox_exports.String({
-                  enum: ["thisWeek", "nextWeek", "lastWeek", "next7days", "next14days", "next30days", "thisMonth", "nextMonth", "lastMonth", "upcoming"]
+                  enum: ["thisWeek", "nextWeek", "lastWeek", "next7days", "next14days", "next30days", "thisMonth", "nextMonth", "lastMonth", "pastYear", "upcoming"]
                 })
               ),
               startDate: typebox_exports.Optional(typebox_exports.String({ description: "Inclusive start day or YYYY-MM-DD." })),
@@ -32694,7 +32983,7 @@ ${personalContextPrompt}
     }
     if (legacyResult && !busy) legacyAnswers.add(legacyResult);
     return entries2.flatMap(
-      (entry2) => entry2.kind === CompactionEntry.kind ? [{ id: String(entry2.id) + ":summary", role: "activity", text: "Summarized earlier context" }] : (entry2.model ?? []).flatMap((message, index) => {
+      (entry2) => entry2.kind === CompactionEntry.kind ? [] : (entry2.model ?? []).flatMap((message, index) => {
         const id = `${entry2.id}:${index}`;
         if (message.role === "user") {
           const text2 = typeof message.content === "string" ? message.content : message.content.filter((part) => part.type === "text").map((part) => part.text).join("\n");
@@ -32788,6 +33077,7 @@ ${personalContextPrompt}
             surface: nutritionForInput(nutrition, nutritionInputId(page2.items)),
             workspace: workspace ? { revision: workspace.revision, action: workspace.action, actions: workspaceActions } : { revision: 0, action: null, actions: [] },
             busy,
+            summaries: page2.items.filter((entry2) => entry2.kind === CompactionEntry.kind).length,
             hasEarlier: page2.next !== void 0,
             hasMoreConversations: catalog.next !== void 0,
             availability: faux ? { available: true, reason: "diagnostic", contextWindow: 4096 } : availability,

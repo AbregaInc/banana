@@ -121,17 +121,17 @@ enum AssistantVerification {
             if largeLocalContext {
                 await assistant.compact()
                 try await wait {
-                    !assistant.busy && assistant.messages.contains(where: { $0.text == "Summarized earlier context" })
+                    !assistant.busy && assistant.summaryCount > 0
                 }
                 report["compactionVerificationKeepRecentTokens"] = 0
             } else {
                 for index in 0..<7 {
-                    if assistant.messages.contains(where: { $0.text == "Summarized earlier context" }) { break }
+                    if assistant.summaryCount > 0 { break }
                     let background = String(repeating: "The orchard has apples, pears and plums. ", count: 70)
                     try await sendAndWait("Checkpoint \(index). Background reference only; do not create a note. Reply only OK. " + background, assistant)
                 }
             }
-            guard assistant.messages.contains(where: { $0.text == "Summarized earlier context" }) else {
+            guard assistant.summaryCount > 0 else {
                 throw AssistantFailure(message: "The conversation did not compact")
             }
             try await sendAndWait("What was the secret word? Answer only that word.", assistant)

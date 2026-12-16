@@ -96,6 +96,19 @@ refresh replays. With the unused subscriptions removed, both replays recorded ze
 Notes redraws. The deterministic run delivered all 50 library publications over
 five seconds and also recorded zero Notes redraws.
 
+Search results stay still while a conversation covers them. The probe opens a conversation over
+live results, then delivers 20 calendar changes and 20 mail refreshes of the live search, 250 ms
+apart. Nine refreshes change the results and 11 find the same results. It counts search
+publications and `ShellSearchResults` renders.
+
+```sh
+tools/ui-tests.sh pad UnifiedAssistantEntryUITest/testSearchResultsStayStillWhileAConversationShows
+```
+
+Before the fix, the run recorded 20 search publications and 20 renders. Calendar changes alone
+caused none. After the fix, it recorded 9 publications, one per changed result, and zero renders.
+The receipt is `Documents/search-redraw-probe.json` in the app container.
+
 The runner only installs on the selected Simulator. Use a dedicated fixture Simulator: installation
 replaces its Banana binary. Fixture data is isolated; the normal service graph stays disabled.
 Prerequisites: Xcode, xcodegen, Python 3 and the runtime specified in
