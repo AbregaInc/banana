@@ -897,7 +897,7 @@ private actor MobileWhatsAppTransport {
     private var outboxAccountKey: String { ownerAccount ?? "mobile" }
 
     private func saveOutbox() {
-        if outbox.items.isEmpty {
+        if outbox.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.outboxKey)
         } else if let data = try? JSONEncoder().encode(outbox) {
             UserDefaults.standard.set(data, forKey: Self.outboxKey)

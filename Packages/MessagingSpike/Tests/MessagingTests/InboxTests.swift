@@ -751,6 +751,13 @@ private func reactionRow(_ id: String, to target: String, emoji: String, fromMe:
     #expect(restored.reactions.last?.errorMessage == nil)
     restored.removeReaction(id: failed.id)
     #expect(restored.showing([:], in: "1@g.us", account: "acct-1", names: names, at: now) == ["m1": ["me": "👍"]])
+
+    var reactionOnly = WhatsAppOutbox()
+    #expect(reactionOnly.isEmpty)
+    let only = reactionOnly.react("👍", to: "m1", sender: "2@lid", in: "1@g.us", account: "acct-1", names: names, at: now)
+    #expect(!reactionOnly.isEmpty)
+    reactionOnly.removeReaction(id: only.id)
+    #expect(reactionOnly.isEmpty)
 }
 
 @Test func theRealReactionReplacesThePendingOneWithoutAFlicker() throws {

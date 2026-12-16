@@ -936,6 +936,8 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
         self.reactions = reactions
     }
 
+    public var isEmpty: Bool { items.isEmpty && reactions.isEmpty }
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         items = try container.decode([WhatsAppPendingMessage].self, forKey: .items)
