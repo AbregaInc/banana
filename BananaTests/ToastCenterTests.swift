@@ -16,9 +16,9 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertNil(center.toast)
     }
 
-    private func deferDelete(_ center: ToastCenter, _ id: String,
-                             span: CalendarEditSpan = .thisEvent, failure: String? = nil) async {
-        await center.deferDelete(eventID: id, title: "Event \(id)", span: span) { [weak self] in
+    private func deferDelete(_ center: ToastCenter, _ id: String, failure: String? = nil) async {
+        await center.deferRemoval(id: id, message: "Deleted Event \(id)",
+                                  failure: { "Couldn\u{2019}t delete Event \(id): \($0)" }) { [weak self] in
             self?.deletes.append(id)
             return failure
         }
@@ -188,5 +188,18 @@ final class ToastCenterTests: XCTestCase {
         await center.performUndo()
         await center.commitPending()
         XCTAssertEqual(written, ["a"], "and the second was undone")
+    }
+
+    func testHeldRemovalsStayHiddenPastTheUndoWindow() async {
+        let center = ToastCenter()
+        center.holdHidden(["event-a"], for: "calendar")
+        await center.deferRemoval(id: "note-1", message: "Deleted note", failure: { $0 }) { nil }
+        XCTAssertEqual(center.hiddenIDs, ["event-a", "note-1"])
+        await center.commitPending()
+        XCTAssertEqual(center.hiddenIDs, ["event-a"], "the calendar's pending delete outlives the toast")
+        center.holdHidden(["event-b"], for: "calendar")
+        XCTAssertEqual(center.hiddenIDs, ["event-b"])
+        center.holdHidden([], for: "calendar")
+        XCTAssertEqual(center.hiddenIDs, [])
     }
 }

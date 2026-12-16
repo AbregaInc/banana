@@ -582,10 +582,17 @@ final class RemindersService {
         }
     }
 
-    func reschedule(_ id: String, to newDue: Date) {
-        guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return }
+    func reschedule(_ id: String, to newDue: Date) -> Bool {
+        guard let r = store.calendarItem(withIdentifier: id) as? EKReminder else { return false }
+        let old = r.dueDateComponents
         r.dueDateComponents = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: newDue)
-        try? save(r, commit: true)
+        do {
+            try save(r, commit: true)
+            return true
+        } catch {
+            r.dueDateComponents = old
+            return false
+        }
     }
 }
 

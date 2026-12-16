@@ -327,7 +327,7 @@ struct WideWorkoutsView: View {
                 .contextMenu {
                     if health.canDeleteFromHealth(workout) {
                         Button(role: .destructive) {
-                            Task { await health.remove(workoutID: workout.id) }
+                            WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                         } label: {
                             Label("Delete workout", systemImage: "trash")
                         }

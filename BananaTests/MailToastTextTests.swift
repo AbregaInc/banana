@@ -14,6 +14,18 @@ final class MailToastTextTests: XCTestCase {
         MailToastText.toast(for: action, change: change, subjects: subjects, count: count, time: time)
     }
 
+    @MainActor func testAChatChangeThatDidNotGoThroughNamesWhatsAppNotMail() {
+        let chat = TriageHarness.row("W", rank: 1, account: MailConversationID.whatsAppAccountPrefix + "noor")
+        let mail = TriageHarness.row("M", rank: 2)
+        XCTAssertTrue(MailToastText.onlyChats([chat]))
+        XCTAssertFalse(MailToastText.onlyChats([chat, mail]))
+        XCTAssertFalse(MailToastText.onlyChats([]))
+        XCTAssertEqual(MailToastText.notSaved(on: "iPhone", problem: .unavailable, chats: true).text,
+                       "WhatsApp didn't take that change.")
+        XCTAssertEqual(MailToastText.notSaved(on: "iPhone", problem: .diskFull, chats: false).text,
+                       "Couldn't save that: this iPhone is full.")
+    }
+
     func testDoneNamesTheConversationOrCountsThem() {
         XCTAssertEqual(toast(.done, .done, ["Q3 numbers"], 1),
                        MailToast(text: "Archived \(q("Q3 numbers"))", action: .undo))

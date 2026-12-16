@@ -163,6 +163,25 @@ final class GoogleEventPatchTests: XCTestCase {
         XCTAssertEqual(body["recurrence"] as? [String], ["RRULE:FREQ=WEEKLY;BYDAY=TU"])
         XCTAssertEqual((body["start"] as? [String: String])?["timeZone"], "Europe/London")
     }
+
+    func testARetriedEditCountsAsLandedOnlyWhenEveryVisibleFieldMatches() {
+        let start = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let wanted = GoogleEventPatch.Fields(title: "Standup ", start: start, end: start.addingTimeInterval(1_800),
+                                             isAllDay: false, location: "Room 2", notes: "", availability: .busy,
+                                             reminders: .custom([10]), timeZoneID: nil)
+        var current = wanted
+        current.title = "Standup"
+        current.timeZoneID = "Europe/London"
+        XCTAssertTrue(wanted.landed(in: current))
+        current.start = start.addingTimeInterval(60)
+        XCTAssertFalse(wanted.landed(in: current))
+        current = wanted
+        current.reminders = .calendarDefault
+        XCTAssertFalse(wanted.landed(in: current))
+        var noReminderChange = wanted
+        noReminderChange.reminders = nil
+        XCTAssertTrue(noReminderChange.landed(in: current))
+    }
 }
 
 final class GoogleOwnWritesTests: XCTestCase {

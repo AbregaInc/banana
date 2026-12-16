@@ -1591,7 +1591,8 @@ final class MailListModel {
                                                    count: entry.count ?? entry.rowsBefore.count,
                                                    failure: failure)))
         case (.notSaved(let problem), _):
-            fx.append(.toast(MailToastText.notSaved(on: deviceName, problem: problem)))
+            fx.append(.toast(MailToastText.notSaved(on: deviceName, problem: problem,
+                                                    chats: MailToastText.onlyChats(entry.rowsBefore))))
         default:
             break
         }
