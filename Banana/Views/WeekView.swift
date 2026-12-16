@@ -636,7 +636,9 @@ struct MacWeekView: View {
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
             visibleSmartInputChanged()
         }
-        .onReceive(occurrences.$travelBands.dropFirst()) { _ in
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            let shown = planningWindowRange(visibleStart: visibleWeekStart)
+            guard next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
             visibleSmartInputChanged()
         }
         .onReceive(NotificationCenter.default.publisher(for: .macNewEventRequested)) { _ in
@@ -4056,7 +4058,9 @@ struct WeekView: View {
         .onReceive(smart.$commuteLegs.removeDuplicates().dropFirst()) { _ in
             smartChangedWhileMobile()
         }
-        .onReceive(occurrences.$travelBands.dropFirst()) { _ in
+        .onReceive(occurrences.$travelBands.dropFirst()) { next in
+            guard let shown = mobileWindowRange,
+                  next.differs(from: occurrences.travelBands, from: shown.start, to: shown.end) else { return }
             smartChangedWhileMobile()
         }
         .onReceive(smart.$flightLegs.removeDuplicates().dropFirst()) { _ in
@@ -5345,13 +5349,18 @@ struct WeekView: View {
         Task { await refreshMobileWeek() }
     }
 
-    private func mobileWindowOccurrences() -> [Occurrence] {
+    private var mobileWindowRange: DateInterval? {
         let calendar = Calendar.current
         let start = dayMode
             ? (calendar.date(byAdding: .day, value: -1, to: mobileVisibleWeekStart) ?? mobileVisibleWeekStart)
             : mobileVisibleWeekStart
-        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart)
-        else { return occurrences.occurrences }
+        guard let end = calendar.date(byAdding: .day, value: dayMode ? 3 : 7, to: mobileVisibleWeekStart) else { return nil }
+        return DateInterval(start: start, end: end)
+    }
+
+    private func mobileWindowOccurrences() -> [Occurrence] {
+        guard let range = mobileWindowRange else { return occurrences.occurrences }
+        let start = range.start, end = range.end
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if VisualAuditRoute.matches(arguments)

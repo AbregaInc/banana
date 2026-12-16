@@ -43,4 +43,18 @@ final class TravelBandsTests: XCTestCase {
         XCTAssertEqual(bands(day), bands(day))
         XCTAssertEqual(TravelBands<Row>(), bands([day[1]]))
     }
+
+    func testOnlyTravelInTheShownDaysCounts() {
+        let farAway = Row(id: "far", kind: .there, start: at(30 * 24 * 60), end: at(30 * 24 * 60 + 10), answer: "car")
+        var moved = farAway
+        moved.answer = "walk"
+        let shown = (start: at(-60), end: at(24 * 60))
+        XCTAssertEqual(bands(day + [farAway]).rows(from: shown.start, to: shown.end).map(\.id), ["there", "home"])
+        XCTAssertFalse(bands(day + [moved]).differs(from: bands(day + [farAway]), from: shown.start, to: shown.end))
+
+        var rechecked = day
+        rechecked[2].answer = "walk · home"
+        XCTAssertTrue(bands(rechecked).differs(from: bands(day), from: shown.start, to: shown.end))
+        XCTAssertFalse(bands(rechecked).differs(from: bands(day), from: at(200), to: at(300)))
+    }
 }
