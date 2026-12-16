@@ -195,9 +195,7 @@ struct MobileWhatsAppReactors: View {
             }
             .navigationTitle(summary.total == 1 ? "1 reaction" : "\(summary.total) reactions")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-            }
+            .toolbar { SheetClose { dismiss() } }
         }
         .presentationDetents([.medium, .large])
     }
