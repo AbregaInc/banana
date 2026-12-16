@@ -16,7 +16,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         let arguments = ProcessInfo.processInfo.arguments
         if MailKeyDriver.requested || arguments.contains("--ui-audit") || arguments.contains("--snapshot-app-store") { return }
         #endif
-        MainActor.assumeIsolated { AppNotificationDelegate.register() }
+        MainActor.assumeIsolated {
+            AppNotificationDelegate.register()
+            CalendarChanges.shared.start()
+        }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         MainActor.assumeIsolated {
             MacWhatsAppAccount.shared.resume()

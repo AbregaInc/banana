@@ -16,9 +16,9 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertNil(center.toast)
     }
 
-    private func deferDelete(_ center: ToastCenter, _ id: String,
-                             span: CalendarEditSpan = .thisEvent, failure: String? = nil) async {
-        await center.deferDelete(eventID: id, title: "Event \(id)", span: span) { [weak self] in
+    private func deferDelete(_ center: ToastCenter, _ id: String, failure: String? = nil) async {
+        await center.deferRemoval(id: id, message: "Deleted Event \(id)",
+                                  failure: { "Couldn\u{2019}t delete Event \(id): \($0)" }) { [weak self] in
             self?.deletes.append(id)
             return failure
         }

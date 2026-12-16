@@ -35,11 +35,14 @@ enum EventAlerts {
         case acceptAction, declineAction:
             let reply: GoogleCalendarRSVP = response.actionIdentifier == acceptAction ? .accepted : .declined
             if let route = route(of: id) {
+                let eventID = GoogleCalendarIDs.eventInfoID(calendarID: route.calendarID, eventID: route.eventID)
                 do {
-                    try await GoogleCalendarService.shared.respondToInvite(calendarID: route.calendarID, eventID: route.eventID, with: reply)
-                    PlaybackDiagnostics.shared.log("🔔 alert", "replied \(reply.rawValue) from the notification")
+                    try CalendarChanges.shared.reply(reply, eventID: eventID,
+                                                     title: response.notification.request.content.title, account: nil)
+                    PlaybackDiagnostics.shared.log("🔔 alert", "kept reply \(reply.rawValue) from the notification")
+                    await CalendarChanges.shared.sendDue()
                 } catch {
-                    PlaybackDiagnostics.shared.log("🔔 alert", "reply failed: \(error.localizedDescription)")
+                    PlaybackDiagnostics.shared.log("🔔 alert", "reply not kept: \(error.localizedDescription)")
                 }
             }
         case UNNotificationDefaultActionIdentifier:

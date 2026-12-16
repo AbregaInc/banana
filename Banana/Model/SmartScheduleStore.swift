@@ -214,22 +214,7 @@ final class SmartScheduleStore: ObservableObject {
         await OccurrenceStore.shared.recompute(reason: "pending calendar move recovered")
     }
 
-    @discardableResult
-    func deleteMeeting(_ meeting: MeetingInfo, span: CalendarEditSpan = .thisEvent) async -> String? {
-        guard let eventID = meeting.eventID, GoogleCalendarService.isGoogleEventInfoID(eventID) else {
-            return "That event is no longer in your calendar."
-        }
-        do {
-            try await GoogleCalendarService.shared.deleteEvent(eventInfoID: eventID, scope: span.googleScope)
-        } catch {
-            return error.localizedDescription
-        }
-        await refreshAgenda()
-        await OccurrenceStore.shared.recompute(reason: "Google Calendar event deleted")
-        return nil
-    }
-
-    struct EventEdit {
+    struct EventEdit: Codable, Equatable, Sendable {
         var original: GoogleCalendarEvent
         var edited: GoogleCalendarEvent
         var destinationCalendarID: String
@@ -240,37 +225,47 @@ final class SmartScheduleStore: ObservableObject {
         var message: String
     }
 
-    func saveEventEdit(_ edit: EventEdit) {
+    func saveEventEdit(_ edit: EventEdit) throws {
+        try CalendarChanges.shared.edit(edit)
         Telemetry.shared.record(.feature(.eventEdited))
-        let occurrences = OccurrenceStore.shared
-        occurrences.beginEventEdit(PendingEventEdit(
-            eventID: edit.edited.id, title: edit.edited.title, start: edit.edited.start,
-            end: edit.edited.end, location: edit.edited.location))
-        Task { @MainActor in
+    }
+
+    func sendEventEdit(_ edit: EventEdit, firstAttempt: Bool, written: () -> Void) async -> PendingChangeResult {
+        let google = GoogleCalendarService.shared
+        var outcome: GoogleEventEditOutcome?
+        let landed = firstAttempt ? false : await hasLanded(edit)
+        if !landed {
             do {
-                let outcome = try await GoogleCalendarService.shared.updateEvent(
+                outcome = try await google.updateEvent(
                     edit.edited,
                     destinationCalendarInfoID: edit.destinationCalendarID,
                     scope: edit.scope,
                     recurrence: edit.recurrence,
                     fieldsChanged: edit.fieldsChanged,
                     guests: edit.guests)
-                occurrences.markEventEditWritten(edit.edited.id)
-                if !edit.guests.isEmpty { GoogleCalendarService.shared.invalidateEventCache() }
-                await refreshAgenda()
-                await occurrences.recompute(reason: "calendar event edited")
-                await occurrences.refreshOverlappingPlanningWindows(from: edit.edited.start, to: edit.edited.end)
-                occurrences.endEventEdit(edit.edited.id)
-                await ToastCenter.shared.offerUndo(edit.message, undo: undo(edit, outcome: outcome))
             } catch {
-                occurrences.endEventEdit(edit.edited.id)
-                let title = edit.edited.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                await ToastCenter.shared.offerRetry(
-                    "Couldn\u{2019}t save \u{201C}\(title)\u{201D}: \(error.localizedDescription)") {
-                    self.saveEventEdit(edit)
-                }
+                return GoogleCalendarService.pendingResult(of: error)
             }
         }
+        written()
+        if !edit.guests.isEmpty { google.invalidateEventCache() }
+        let occurrences = OccurrenceStore.shared
+        await refreshAgenda()
+        await occurrences.recompute(reason: "calendar event edited")
+        await occurrences.refreshOverlappingPlanningWindows(from: edit.edited.start, to: edit.edited.end)
+        if let outcome { await ToastCenter.shared.offerUndo(edit.message, undo: undo(edit, outcome: outcome)) }
+        return .done
+    }
+
+    private func hasLanded(_ edit: EventEdit) async -> Bool {
+        guard edit.recurrence == .unchanged, edit.guests.isEmpty,
+              edit.destinationCalendarID == edit.original.calendarInfoID,
+              let current = try? await GoogleCalendarService.shared.event(infoID: edit.edited.id) else { return false }
+        var wanted = edit.edited.patchFields
+        wanted.reminders = edit.edited.reminders
+        var seen = current.patchFields
+        seen.reminders = current.reminders
+        return wanted.landed(in: seen)
     }
 
     private func undo(_ edit: EventEdit, outcome: GoogleEventEditOutcome) -> (() async -> String?)? {
@@ -1834,13 +1829,11 @@ final class SmartScheduleStore: ObservableObject {
 
 extension ToastCenter {
     func deferDelete(_ meeting: MeetingInfo, span: CalendarEditSpan, smart: SmartScheduleStore) {
-        guard let eventID = meeting.eventID else { return }
-        Task {
-            await deferDelete(eventID: eventID, hiding: span.hiding(eventID, start: meeting.start),
-                              title: meeting.title, span: span) {
-                await smart.deleteMeeting(meeting, span: span)
-            }
+        guard let eventID = meeting.eventID, GoogleCalendarService.isGoogleEventInfoID(eventID) else {
+            notify("That event is no longer in your calendar.")
+            return
         }
+        CalendarChanges.shared.delete(eventID: eventID, title: meeting.title, start: meeting.start, span: span)
     }
 
     func offerMoveUndo(_ meeting: MeetingInfo, from oldStart: Date, to newStart: Date,

@@ -714,7 +714,7 @@ enum AssistantWorkspace {
             invited: action.addedGuests ?? [],
             removed: action.removedGuests ?? []
         )
-        SmartScheduleStore.shared.saveEventEdit(.init(
+        try SmartScheduleStore.shared.saveEventEdit(.init(
             original: source,
             edited: edited,
             destinationCalendarID: source.canEdit ? destCalID : source.calendarInfoID,

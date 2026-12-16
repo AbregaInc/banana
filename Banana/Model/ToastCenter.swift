@@ -179,17 +179,6 @@ final class ToastCenter: ObservableObject {
 }
 
 extension ToastCenter {
-    func deferDelete(eventID: String, hiding: String? = nil, title: String, span: CalendarEditSpan,
-                     delete: @escaping () async -> String?) async {
-        await deferRemoval(
-            id: hiding ?? eventID,
-            message: span == .futureEvents
-                ? "Deleted \u{201C}\(title)\u{201D} and what follows"
-                : "Deleted \u{201C}\(title)\u{201D}",
-            failure: { "Couldn\u{2019}t delete \u{201C}\(title)\u{201D}: \($0)" },
-            commit: delete)
-    }
-
     func offerMoveUndo(title: String, to newStart: Date, span: CalendarEditSpan,
                        moveBack: @escaping () async -> String?) async {
         let when = newStart.formatted(.dateTime.weekday(.abbreviated).hour().minute())
