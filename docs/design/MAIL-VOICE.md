@@ -30,9 +30,15 @@ December 2026. Writes email drafts in the owner's own voice locally, with zero c
    - `MailDraftPrompt.stripInstructionMetadata` strips `Owner voice` guidance, style adjustments, working draft data, and selected email sections before extracting expectations.
    - `suppliedText` and `authorInstruction` passed into `MailDraftPrompt.checkGroundingDetailed` never include voice guidance or Sent exemplars. Facts, dates, quantities, and links inside style exemplars can never silently authorize ungrounded claims in a new reply.
 
-5. **Overnight Best-of-N Reranking (`Banana/Model/Mail/MailVoiceCandidateSelector.swift` & `Banana/Model/MailApp/MailOvernightDraftScheduler.swift`):**
+5. **Overnight Best-of-N Reranking (`Banana/Model/Mail/MailVoiceCandidateSelector.swift` & `Banana/Model/MailApp/MailOvernightPass.swift`):**
    - Evaluates attempt 0 with `MailVoiceGate.evaluate`. Clean drafts (`passedHardChecks && score >= 0.92 && violations.isEmpty`) return immediately with zero extra inference.
    - Drafts with soft tells or hard failures retry up to 3 attempts total using `MailVoiceGate.retryHint`, returning the highest-scoring grounded draft and surfacing rejected candidates via `onRejected`.
+
+6. **Which mail gets an overnight draft (`MailOvernightPass`, `MailOvernightDrafts`, `MailAutomaticReplyEligibility`):**
+   - From 10 pm to 6 am the Mac looks at every thread from the previous day whose newest message is from a person and still unanswered, in the inbox or archived. Spam, trash, promotions, social and forum mail, lists and automated senders are left out.
+   - The owner must be on the To line; other people may be too, and the draft replies to all of them.
+   - An email that fails is tried at most three times a night and never stops the rest of the account.
+   - Each account writes one line to `playback.log` per pass that did something, for example `noor@plan.example: drafted 1 · no reply needed 9 · failed 1 · gemma-4-26b-a4b-it-4bit`.
 
 ## Example (Noor Haddad, `noor@plan.example`)
 

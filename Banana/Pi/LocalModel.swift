@@ -247,6 +247,7 @@ final class LocalModel: ObservableObject {
         } else {
             completedBytes = LocalModelDownloadPolicy.completedBytes(manifest, in: folder)
             if wasReady { state = .missing }
+            if state == .missing, completedBytes == manifest.totalBytes { startDownload() }
         }
     }
 

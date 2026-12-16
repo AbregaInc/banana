@@ -14,6 +14,9 @@ Banana Pi on the Mac runs Qwen3.5 4B (4-bit, `mlx-community/Qwen3.5-4B-4bit` pin
   (`Banana/Pi/Resources/pi-local-model.json`: every file's size and SHA-256, plus the serving
   profile) is downloaded into `~/Library/Application Support/Banana Pi/Models/<name>@<revision>/`,
   each file checked, the folder stamped so later launches don't re-hash 3 GB.
+  A folder whose files are all present but never stamped (a download that ended before its
+  check) is checked and stamped on the next status refresh, without fetching anything.
+  `tools/pi-mac-inference/local-model-tests/run.sh` covers this.
 - **The worker is started by the app** (`MacLocalInference`) when Pi activates, on loopback, with
   the bundled Python in isolated mode; it stops when the app quits (and on a crash, via the
   worker's parent watch).
