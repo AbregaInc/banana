@@ -103,6 +103,13 @@ export BANANA_LOCKS_HELD="$held"
 child=""
 trap 'release; exit 130' INT
 trap 'release; exit 143' TERM HUP
+storage="${0:A:h}/storage.py"
+if (( ${mine[(I)build]} )) && [[ -f "$storage" && "${2:-}" != *storage.py && "${1:t}" != clean-builds.sh ]]; then
+  available=$(df -k . | awk 'END {print $4}')
+  if [[ "$available" == <-> ]] && (( available < 50 * 1048576 )); then
+    python3 "$storage" --preflight --root "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || { release; exit 1; }
+  fi
+fi
 "$@" <&0 &
 child=$!
 for n in "${mine[@]}"; do print -r -- "$child $(started $child)" > "$(lock_dir "$n")/child"; done
