@@ -125,7 +125,7 @@ final class WhatsAppReadChanges {
             taken[Chat(account: change.account, chat: change.chat)] = Taken(read: change.read, madeAt: entry.createdAt, takenAt: now())
             if awaited.contains(entry.id) { outcomes[entry.id] = .done }
         case .temporary(let reason):
-            journal("waiting: \(reason), try \(entry.attempts)")
+            journal("waiting, try \(entry.attempts): \(reason)")
         case .refused(let reason):
             queue.discard(entry.id)
             journal("given up: \(reason)")

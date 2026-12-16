@@ -57,13 +57,13 @@ final class WhatsAppReadChangesTests: XCTestCase {
     }
 
     func testAReadWaitsWhileWhatsAppIsOutOfReachAndGoesWhenItIsBack() async throws {
-        answers = [.waiting("Mac is offline"), nil]
+        answers = [.waiting("WhatsApp is offline."), nil]
         let changes = changes()
         let id = try changes.record(read())
         let first = await changes.settle(id)
         XCTAssertEqual(first, .waiting)
         XCTAssertEqual(changes.queue.entry(id)?.lastError, "Mac is offline")
-        XCTAssertEqual(journal, ["waiting: Mac is offline, try 1"])
+        XCTAssertEqual(journal, ["waiting, try 1: WhatsApp is offline."])
         XCTAssertEqual(changes.shownRead(account: owner, chat: group, lastMessage: clock.now.addingTimeInterval(-60)), true)
 
         changes.retryWaiting()
