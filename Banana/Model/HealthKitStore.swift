@@ -422,11 +422,10 @@ final class HealthKitStore: ObservableObject {
             hideHere(workoutID)
             return .hiddenInBanana
         }
-        let descriptor = HKSampleQueryDescriptor(
-            predicates: [.workout(HKQuery.predicateForObjects(with: [workoutID]))], sortDescriptors: [], limit: 1)
-        if let hkWorkout = (try? await descriptor.result(for: store))?.first,
-           hkWorkout.sourceRevision.source.bundleIdentifier == Bundle.main.bundleIdentifier {
-            try? await store.delete(hkWorkout)
+        do {
+            try await deleteOwnCopy(workoutID)
+        } catch {
+            return .failed(error.localizedDescription)
         }
         allWorkouts.removeAll { $0.id == workoutID }
         hiddenWorkoutIDs.remove(workoutID)
@@ -435,14 +434,31 @@ final class HealthKitStore: ObservableObject {
         return .deletedFromHealth
     }
 
-    func removeHealthHalf(ofWorkoutStarting start: Date) async {
+    private func deleteOwnCopy(_ workoutID: UUID) async throws {
+        #if DEBUG
+        if dummyMode { return }
+        #endif
+        let descriptor = HKSampleQueryDescriptor(
+            predicates: [.workout(HKQuery.predicateForObjects(with: [workoutID]))], sortDescriptors: [], limit: 1)
+        if let hkWorkout = try await descriptor.result(for: store).first,
+           hkWorkout.sourceRevision.source.bundleIdentifier == Bundle.main.bundleIdentifier {
+            try await store.delete(hkWorkout)
+        }
+    }
+
+    @discardableResult
+    func removeHealthHalf(ofWorkoutStarting start: Date) async -> String? {
         let paired = workouts.first { abs($0.start.timeIntervalSince(start)) < WorkoutEntry.matchTolerance }
         guard DeviceRole.current.isHub else {
             if let paired { hideHere(paired.id) } else { expectRemoval(near: start) }
             HealthRemovalInbox.shared.ask(.pairedWith(start: start))
-            return
+            return nil
         }
-        if let paired { await remove(workoutID: paired.id) } else { expectRemoval(near: start) }
+        guard let paired else {
+            expectRemoval(near: start)
+            return nil
+        }
+        return await remove(workoutID: paired.id).failure
     }
 
     func expectRemoval(near start: Date) {

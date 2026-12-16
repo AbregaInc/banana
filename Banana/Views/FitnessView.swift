@@ -184,7 +184,7 @@ struct FitnessView: View {
                             } else if let hw = entry.health {
                                 if health.canDeleteFromHealth(hw) {
                                     Button(role: .destructive) {
-                                        Task { await health.remove(workoutID: hw.id) }
+                                        WorkoutRemoval.remove(entry, fitness: fitness, health: health)
                                     } label: { Label("Delete", systemImage: "trash") }
                                 } else {
                                     Button {

@@ -11,6 +11,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         #else
         MainActor.assumeIsolated {
             AppNotificationDelegate.register()
+            CalendarChanges.shared.start()
             #if BANANA_FEATURE_TRIP_LEARNING
             TripLearningService.shared.startIfEnabled()
             #endif

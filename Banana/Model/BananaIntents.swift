@@ -160,8 +160,8 @@ struct CompleteTaskIntent: AppIntent {
             actionName: .do,
             dialog: IntentDialog(stringLiteral: "Mark “\(task.title)” done?")
         )
-        OccurrenceStore.shared.completeTask(reminderID: task.id)
-        return .result(dialog: "Done — “\(task.title)”.")
+        let failure = OccurrenceStore.shared.completeTaskNow(reminderID: task.id)
+        return .result(dialog: IntentDialog(stringLiteral: TaskTicks.completedDialog(title: task.title, failure: failure)))
     }
 }
 

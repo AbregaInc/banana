@@ -1,7 +1,7 @@
 import Foundation
 import CoreLocation
 
-enum GoogleCalendarEventScope: Equatable {
+enum GoogleCalendarEventScope: String, Codable, Sendable, Equatable {
     case occurrence
     case series
     case thisAndFollowing
@@ -160,7 +160,7 @@ struct GoogleAPIErrorEnvelope: Decodable {
     let error: APIError
 }
 
-enum GoogleCalendarRSVP: String, Equatable {
+enum GoogleCalendarRSVP: String, Codable, Sendable, Equatable {
     case accepted, declined, tentative
 
     func confirmation(title: String) -> String {

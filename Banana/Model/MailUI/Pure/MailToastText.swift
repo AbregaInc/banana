@@ -208,6 +208,16 @@ enum MailToastText {
         return MailToast(text: "Couldn't save that: \(reason)", action: nil)
     }
 
+    static let chatNotChanged = MailToast(text: "WhatsApp didn't take that change.", action: nil)
+
+    static func notSaved(on device: String, problem: MailStoreProblem, chats: Bool) -> MailToast {
+        chats ? chatNotChanged : notSaved(on: device, problem: problem)
+    }
+
+    static func onlyChats(_ rows: [MailRow]) -> Bool {
+        !rows.isEmpty && rows.allSatisfy(\.id.isWhatsApp)
+    }
+
     static func sending(thenDone: Bool) -> MailToast {
         MailToast(text: thenDone ? "Sending · archived" : "Sending", action: .undo)
     }

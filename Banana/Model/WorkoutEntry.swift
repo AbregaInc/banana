@@ -72,6 +72,16 @@ extension WorkoutEntry {
 
     var removalID: String { "workout:" + (summary?.id.uuidString ?? id) }
 
+    enum Removal: Equatable {
+        case recorded(UUID, start: Date)
+        case healthOnly(UUID)
+    }
+
+    var removal: Removal? {
+        if let summary { return .recorded(summary.id, start: start) }
+        return health.map { .healthOnly($0.id) }
+    }
+
     static func visible(_ entries: [WorkoutEntry], hiding hidden: Set<String>) -> [WorkoutEntry] {
         hidden.isEmpty ? entries : entries.filter { !hidden.contains($0.removalID) }
     }

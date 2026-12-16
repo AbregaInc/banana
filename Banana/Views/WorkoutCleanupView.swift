@@ -160,12 +160,12 @@ struct WorkoutCleanupView: View {
     private func removeDuplicates() async {
         let targets = duplicateGroups.flatMap(\.remove)
         working = "Removing \(targets.count) copies…"
-        var removed = 0
+        var outcomes: [HealthWorkoutRemoval] = []
         for workout in targets where health.canDeleteFromHealth(workout) {
-            if await health.remove(workoutID: workout.id) == .deletedFromHealth { removed += 1 }
+            outcomes.append(await health.remove(workoutID: workout.id))
         }
         working = nil
-        result = "Removed \(removed) extra \(removed == 1 ? "copy" : "copies") from Apple Health."
+        result = HealthWorkoutRemoval.cleanupResult(outcomes)
     }
 
     private func correctSwims() async {
