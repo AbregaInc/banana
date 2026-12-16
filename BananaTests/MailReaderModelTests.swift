@@ -37,6 +37,44 @@ import Combine
         XCTAssertEqual(text.runs.compactMap { $0.link.flatMap(MailAttributedText.mailbox(for:)) }, ["Noor+Work@plan.example"])
     }
 
+    func testEachMessageTogglesBetweenItsOriginalAndSimplifiedLayoutInPlace() async {
+        let designed = MailMessageID(account: id.account, message: "designed")
+        let html = MailMessageID(account: id.account, message: "html")
+        let plain = MailMessageID(account: id.account, message: "plain")
+        let source = Source()
+        source.values = [
+            designed: .text(MailText(blocks: []), quoteStartsAt: nil, notices: [.shownAsText, .designedLayout]),
+            html: .text(MailText(blocks: []), quoteStartsAt: nil, notices: [.shownAsText]),
+            plain: text
+        ]
+        let reader = MailReaderModel(id: id, source: source)
+        var thread = conversation(body: .text)
+        let template = thread.messages[0]
+        thread.messages = [designed, html, plain].map { messageID in
+            MailMessage(id: messageID, from: template.from, to: [], cc: [], bcc: [], replyTo: [], deliveredTo: nil,
+                        listName: nil, date: template.date, isUnread: false, isMine: false, firstLine: "Preview",
+                        body: .text, attachments: [], delivery: nil, draft: nil)
+        }
+        source.onChange?(thread)
+        await reader.waitForBodies()
+
+        XCTAssertEqual(reader.bodyLayout(designed), .original)
+        XCTAssertEqual(reader.bodyLayout(html), .simplified)
+        XCTAssertNil(reader.bodyLayout(plain), "a message with no HTML has no original to show")
+
+        reader.toggleBodyLayout(html)
+        XCTAssertEqual(reader.bodyLayout(html), .original)
+        XCTAssertEqual(reader.bodyLayout(designed), .original, "one message's choice leaves the others alone")
+        reader.toggleBodyLayout(html)
+        XCTAssertEqual(reader.bodyLayout(html), .simplified, "the same control returns to the simplified layout")
+
+        reader.toggleBodyLayout(designed)
+        XCTAssertEqual(reader.bodyLayout(designed), .simplified)
+        reader.toggleBodyLayout(plain)
+        XCTAssertNil(reader.bodyLayout(plain))
+        XCTAssertEqual(MailBodyLayout.preferred(for: .notOnDevice), nil)
+    }
+
     func testQuoteFoldingKeepsFollowingContentAndOriginalIndices() {
         let blocks = [MailTextBlock(kind: .paragraph, runs: []),
                       MailTextBlock(kind: .quote(depth: 1), runs: []),

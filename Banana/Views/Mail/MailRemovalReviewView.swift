@@ -156,6 +156,7 @@ private struct MailRemovalPreview: View {
                     if reader.isLoading { ProgressView("Opening saved mail…") }
                     Text(reader.title).font(.headline)
                     ForEach(reader.messages) { message in
+                        if message.id != reader.messages.first?.id { MailDivider(axis: .horizontal) }
                         MailMessageCard(message: message, text: reader.bodies[message.id], opener: reader.opener,
                             load: { reader.fetchBody(message.id) })
                     }

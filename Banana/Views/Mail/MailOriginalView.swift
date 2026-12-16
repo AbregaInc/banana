@@ -2,52 +2,6 @@
 import SwiftUI
 import WebKit
 
-struct MailOriginalSheet: View {
-    let load: () async throws -> String?
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-    @State private var fragment: String?
-    @State private var failed = false
-    @State private var remoteImages = false
-    @State private var attempt = 0
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if let fragment {
-                    MailHTMLWebView(document: MailOriginalDocument.page(fragment, remoteImages: remoteImages), open: { url in
-                        openURL(url)
-                    })
-                } else if failed {
-                    ContentUnavailableView {
-                        Label("Original unavailable", systemImage: "envelope.badge")
-                    } actions: {
-                        Button("Retry") { attempt += 1 }
-                    }
-                } else { ProgressView() }
-            }
-            .navigationTitle("Original")
-            .toolbar {
-                SheetClose { dismiss() }
-                ToolbarItem(placement: .automatic) {
-                    if fragment != nil && !remoteImages {
-                        Button("Load images") { remoteImages = true }
-                    }
-                }
-            }
-        }
-        .frame(minWidth: 300, minHeight: 400)
-        .task(id: attempt) {
-            failed = false
-            do {
-                let value = try await load()
-                guard !Task.isCancelled else { return }
-                fragment = value; failed = value == nil
-            } catch { if !Task.isCancelled { failed = true } }
-        }
-    }
-}
-
 @MainActor private final class MailOriginalNavigation: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
     var open: (URL) -> Void
     var document: String?
@@ -82,12 +36,9 @@ struct MailOriginalSheet: View {
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         if height != nil {
-            let script = """
-            (()=>{const body=document.body;const report=()=>{const bottom=body.getBoundingClientRect().bottom+window.scrollY+(parseFloat(getComputedStyle(body).marginBottom)||0);window.webkit.messageHandlers.mailHeight.postMessage(Math.ceil(bottom))};new ResizeObserver(report).observe(body);report()})();
-            """
-            config.userContentController.add(coordinator, contentWorld: .defaultClient, name: "mailHeight")
-            config.userContentController.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentEnd,
-                forMainFrameOnly: true, in: .defaultClient))
+            config.userContentController.add(coordinator, contentWorld: .defaultClient, name: MailOriginalDocument.heightMessage)
+            config.userContentController.addUserScript(WKUserScript(source: MailOriginalDocument.fitToWidth,
+                injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         }
         let images = MailHTMLImages()
         images.resolve = { [weak coordinator] url in await coordinator?.resource?(url) }
@@ -158,7 +109,7 @@ extension MailHTMLWebView: NSViewRepresentable {
     }
 }
 
-struct MailFormattedBody<Fallback: View>: View {
+struct MailOriginalBody<Fallback: View>: View {
     let id: MailMessageID
     let source: any MailSource
     @ViewBuilder var fallback: () -> Fallback
@@ -168,10 +119,10 @@ struct MailFormattedBody<Fallback: View>: View {
     @State private var height: CGFloat = 160
     @State private var remoteImages = false
     @State private var visible = false
-    @State private var simplified = false
     @State private var failed = false
+    @State private var missing = false
     @State private var attempt = 0
-    private var active: Bool { visible && !simplified && slots.messages.contains(id) }
+    private var active: Bool { visible && slots.messages.contains(id) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -194,25 +145,33 @@ struct MailFormattedBody<Fallback: View>: View {
                     .background(.white)
                     .clipShape(RoundedRectangle(cornerRadius: DS.Radius.card))
                     .accessibilityIdentifier("mail.body.html." + id.message)
-                Button("Simplify message") { simplified = true; slots.hide(id) }
-                    .accessibilityIdentifier("mail.body.simplify." + id.message)
             } else {
                 fallback()
-                if visible && (!active || failed) {
-                    Button("Show formatted message") { simplified = false; slots.show(id); attempt += 1 }
+                if visible && (failed || missing) {
+                    HStack(spacing: DS.Space.s) {
+                        Text("Original unavailable").foregroundStyle(.secondary)
+                        if failed {
+                            Button("Retry") { attempt += 1 }
+                                .accessibilityIdentifier("mail.body.original.retry." + id.message)
+                        }
+                    }
+                    .font(.callout)
+                } else if visible && !active {
+                    Button("Show original") { slots.show(id); attempt += 1 }
                         .accessibilityIdentifier("mail.body.format." + id.message)
                 }
             }
         }
-        .onAppear { visible = true; if !simplified { slots.show(id) } }
+        .onAppear { visible = true; slots.show(id) }
         .onDisappear { visible = false; slots.hide(id); fragment = nil }
         .task(id: active ? attempt : nil) {
             guard active else { fragment = nil; return }
             failed = false
+            missing = false
             do {
                 let value = try await source.originalHTML(id)
                 guard !Task.isCancelled else { return }
-                fragment = value; failed = value == nil
+                fragment = value; missing = value == nil
             } catch { if !Task.isCancelled { fragment = nil; failed = true } }
         }
     }
