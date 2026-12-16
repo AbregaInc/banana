@@ -207,7 +207,9 @@ private actor MobileWhatsAppTransport {
         var Online = false
         var Linked = false
     }
-    @Published private(set) var status = Status()
+    @Published private(set) var status = Status() {
+        didSet { if status.Online && !oldValue.Online { readChanges.retryWaiting() } }
+    }
     @Published private(set) var directStatus = Status()
     @Published var error: String?
     @Published var setup = false
@@ -267,6 +269,8 @@ private actor MobileWhatsAppTransport {
     private var sendQueues: [String: Task<Void, Never>] = [:]
     private var reactionDeliveries = Set<String>()
     private let chatsSubject = PassthroughSubject<Void, Never>()
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+                                                  journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
     private var accessObservation: AnyCancellable?
@@ -449,6 +453,12 @@ private actor MobileWhatsAppTransport {
             .sink { [weak self] allowed in
                 self?.handleFeatureAccessChanged(allowed)
             }
+
+        readChanges.onRefused = { [weak self] _ in self?.chatsSubject.send() }
+        readChanges.start { [weak self] change in
+            guard let self else { throw WhatsAppReadDelivery.waiting("Banana closed before WhatsApp answered.") }
+            try await deliverRead(change)
+        }
 
         if isAccessAllowed {
             if !hasSavedSession {
@@ -855,8 +865,6 @@ private actor MobileWhatsAppTransport {
             switch action {
             case "archive": try await relayClient.perform(kind: .archive, chatJID: chat)
             case "unarchive": try await relayClient.perform(kind: .unarchive, chatJID: chat)
-            case "mark-read": try await relayClient.perform(kind: .read, chatJID: chat)
-            case "mark-unread": try await relayClient.perform(kind: .markUnread, chatJID: chat)
             default: throw MobileWhatsAppRelayError.unavailable
             }
             return
@@ -864,13 +872,58 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: action, chat: chat))
     }
 
-    func read(_ chat: String, through message: String, owner: String) async throws {
-        guard ownerAccount == owner else { throw MobileWhatsAppRelayError.unavailable }
+    @discardableResult
+    func read(_ chat: String, through message: String?, owner: String, read isRead: Bool = true) throws -> UUID {
+        guard isAccessAllowed, ownerAccount == owner else { throw MobileWhatsAppRelayError.unavailable }
+        let id = try readChanges.record(WhatsAppReadChange(account: owner, chat: chat, through: message, read: isRead))
+        chatsSubject.send()
+        return id
+    }
+
+    private func deliverRead(_ change: WhatsAppReadChange) async throws {
+        guard isAccessAllowed, let owner = ownerAccount else { throw WhatsAppReadDelivery.waiting("WhatsApp is not linked here yet.") }
+        guard owner == change.account else { throw WhatsAppReadDelivery.refused("The linked WhatsApp account changed.") }
+        let started = ContinuousClock.now
         if isUsingMacHub {
-            try await relayClient.perform(kind: .read, chatJID: chat, messageID: message)
+            do {
+                let delivery = try await relayClient.perform(kind: change.read ? .read : .markUnread, chatJID: change.chat,
+                                                             messageID: change.read ? change.through : nil)
+                let elapsed = WhatsAppSyncJournal.milliseconds(started.duration(to: .now))
+                switch delivery {
+                case .sent: PlaybackDiagnostics.shared.log("💬 read", "\(change.read ? "read" : "unread") taken by Mac in \(elapsed) ms")
+                case .queued: PlaybackDiagnostics.shared.log("💬 read", "\(change.read ? "read" : "unread") queued for Mac in \(elapsed) ms")
+                }
+            } catch MobileWhatsAppRelayError.actionFailed(let reason) {
+                throw WhatsAppReadDelivery.refused(WhatsAppReadReport.withoutIdentities(reason))
+            } catch {
+                throw WhatsAppReadDelivery.waiting(error.localizedDescription)
+            }
             return
         }
-        _ = try await transport.run(.init(op: "read", owner: WhatsAppNames.userIdentity(owner), chat: chat, message: message))
+        guard status.Online else { throw WhatsAppReadDelivery.waiting("WhatsApp is offline.") }
+        let identity = WhatsAppNames.userIdentity(owner)
+        if change.read {
+            let transport = transport
+            let report = await WhatsAppRead.perform(chat: change.chat, names: names, receipts: {
+                try await transport.run(.init(op: "read-receipts", owner: identity, chat: change.chat, message: change.through ?? ""))
+            }, chatState: {
+                if let through = change.through {
+                    _ = try await transport.run(.init(op: "read", owner: identity, chat: change.chat, message: through))
+                } else {
+                    _ = try await transport.run(.init(op: "mark-read", chat: change.chat))
+                }
+            })
+            PlaybackDiagnostics.shared.log("💬 read", report.journal)
+            guard report.reachedWhatsApp else {
+                let reason = WhatsAppReadReport.withoutIdentities(report.failure)
+                throw status.Online ? WhatsAppReadDelivery.refused(reason) : WhatsAppReadDelivery.waiting(reason)
+            }
+        } else {
+            do { _ = try await transport.run(.init(op: "mark-unread", chat: change.chat)) } catch {
+                let reason = WhatsAppReadReport.withoutIdentities(error.localizedDescription)
+                throw status.Online ? WhatsAppReadDelivery.refused(reason) : WhatsAppReadDelivery.waiting(reason)
+            }
+        }
     }
 
     @discardableResult
@@ -1541,13 +1594,13 @@ struct MobileWhatsAppReader: View {
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
-            guard marksRead, anchor == nil, atBottom, account.canSendNow,
+            guard marksRead, anchor == nil, atBottom,
                   let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
             onReading?()
             do {
-                try await account.read(chat.id, through: id, owner: owner)
+                try account.read(chat.id, through: id, owner: owner)
                 readBoundary.finish(id, accepted: true)
-                if !Task.isCancelled, owner == account.ownerAccount { onMarkRead?() }
+                onMarkRead?()
             } catch { readBoundary.finish(id, accepted: false) }
         } catch {
             guard !Task.isCancelled, owner == account.ownerAccount else { return }
@@ -1649,13 +1702,13 @@ extension MobileWhatsApp: MessagesChatFeed {
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
         let current = activeInbox
-        return current.chats.map(current.summary)
+        return current.chats.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
         guard isAccessAllowed, !isUsingMacHub else { return nil }
         let current = activeInbox
-        return current.unreadChats?.map(current.summary)
+        return current.unreadChats?.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
     }
 
     var draftChatSummaries: [MessagesChatSummary] { [] }
@@ -1671,8 +1724,9 @@ extension MobileWhatsApp: MessagesChatFeed {
     }
 
     func setRead(_ isRead: Bool, chatJID: String) async throws {
-        guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
-        try await changeChat(chatJID, action: isRead ? "mark-read" : "mark-unread")
+        guard isAccessAllowed, let owner = ownerAccount else { throw MobileWhatsAppRelayError.unavailable }
+        let id = try read(chatJID, through: nil, owner: owner, read: isRead)
+        if case .refused(let reason) = await readChanges.settle(id) { throw MobileWhatsAppRelayError.actionFailed(reason) }
         try? await refresh(unread: false, limit: max(50, chats.count))
     }
 

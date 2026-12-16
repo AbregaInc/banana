@@ -25,7 +25,7 @@ type request struct {
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
-	if r.Op != "read" && r.Op != "send" {
+	if r.Op != "read" && r.Op != "read-receipts" && r.Op != "send" {
 		return true
 	}
 	linked, err := types.ParseJID(jid)
@@ -42,6 +42,30 @@ type status struct {
 type sendReceipt struct {
 	ServerID       string `json:"serverID"`
 	LocalCopySaved bool   `json:"localCopySaved"`
+}
+
+type readReceiptApp interface {
+	MarkChatReadWithReceipts(context.Context, types.JID) (int, types.ReceiptType, error)
+	MarkChatReadWithReceiptsThrough(context.Context, types.JID, string) (int, types.ReceiptType, error)
+}
+
+func readReceipts(ctx context.Context, a readReceiptApp, jid types.JID, through string) (map[string]any, error) {
+	var count int
+	var kind types.ReceiptType
+	var err error
+	if through != "" {
+		count, kind, err = a.MarkChatReadWithReceiptsThrough(ctx, jid, through)
+	} else {
+		count, kind, err = a.MarkChatReadWithReceipts(ctx, jid)
+	}
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]any{"ok": true, "action": "mark-read", "chat": jid.String(), "receipts": count}
+	if kind != "" {
+		result["receipt"] = string(kind)
+	}
+	return result, nil
 }
 
 type messageStore interface {
@@ -312,7 +336,7 @@ func call(r request) (any, error) {
 			return nil, err
 		}
 		return path, a.DB().MarkMediaDownloaded(r.Chat, r.Message, path, time.Now())
-	case "archive", "unarchive", "mark-read", "mark-unread", "read", "send", "vote", "react":
+	case "archive", "unarchive", "mark-read", "mark-unread", "read", "read-receipts", "send", "vote", "react":
 		jid, err := types.ParseJID(r.Chat)
 		if err != nil || jid.IsEmpty() {
 			return nil, errors.New("Invalid chat")
@@ -334,6 +358,9 @@ func call(r request) (any, error) {
 		}
 		if r.Op == "read" {
 			return true, a.MarkChatReadThrough(ctx, jid, r.Message)
+		}
+		if r.Op == "read-receipts" {
+			return readReceipts(ctx, a, jid, r.Message)
 		}
 		if r.Op == "vote" || r.Op == "react" {
 			msg, err := a.DB().GetMessage(r.Chat, r.Message)

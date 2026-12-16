@@ -675,6 +675,77 @@ public enum WhatsAppInbox {
     }
 }
 
+public struct WhatsAppReadReport: Equatable, Sendable {
+    public enum Receipts: Equatable, Sendable {
+        case sent(Int, hidden: Bool)
+        case failed(String)
+    }
+
+    public let receipts: Receipts
+    public let chatStateFailure: String?
+    public let milliseconds: Int
+
+    public init(receipts: Receipts, chatStateFailure: String?, milliseconds: Int) {
+        self.receipts = receipts
+        self.chatStateFailure = chatStateFailure
+        self.milliseconds = milliseconds
+    }
+
+    public var reachedWhatsApp: Bool {
+        if case .sent = receipts { return true }
+        return chatStateFailure == nil
+    }
+
+    public var failure: String {
+        var parts: [String] = []
+        if case .failed(let message) = receipts { parts.append(message) }
+        if let chatStateFailure { parts.append(chatStateFailure) }
+        return parts.joined(separator: "; ")
+    }
+
+    public var journal: String {
+        let sent: String
+        switch receipts {
+        case .sent(let count, let hidden): sent = "receipts \(count)" + (count == 0 ? "" : hidden ? " read-self" : " read")
+        case .failed(let message): sent = "receipts failed (\(Self.withoutIdentities(message)))"
+        }
+        let chat = chatStateFailure.map { "chat not marked (\(Self.withoutIdentities($0)))" } ?? "chat marked read"
+        return (reachedWhatsApp ? "" : "not taken: ") + sent + ", " + chat + ", \(milliseconds) ms"
+    }
+
+    public static func withoutIdentities(_ message: String) -> String {
+        message.replacingOccurrences(of: #"[0-9][0-9:.\-]*@(s\.whatsapp\.net|lid|g\.us|newsletter|broadcast)"#,
+                                     with: "<jid>", options: .regularExpression)
+    }
+}
+
+public enum WhatsAppRead {
+    public static func perform(chat: String, names: WhatsAppNames,
+                               receipts: () async throws -> Data,
+                               chatState: () async throws -> Void) async -> WhatsAppReadReport {
+        let clock = ContinuousClock()
+        let started = clock.now
+        let sent: WhatsAppReadReport.Receipts
+        do { sent = try receiptsSent(await receipts(), in: chat, names: names) }
+        catch { sent = .failed(error.localizedDescription) }
+        var chatStateFailure: String?
+        do { try await chatState() } catch { chatStateFailure = error.localizedDescription }
+        let elapsed = started.duration(to: clock.now).components
+        let milliseconds = Int(elapsed.seconds) * 1_000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+        return WhatsAppReadReport(receipts: sent, chatStateFailure: chatStateFailure, milliseconds: max(0, milliseconds))
+    }
+
+    public static func receiptsSent(_ data: Data, in chat: String, names: WhatsAppNames) throws -> WhatsAppReadReport.Receipts {
+        struct Result: Decodable { let ok: Bool; let action: String; let chat: String; let receipts: Int?; let receipt: String? }
+        struct Envelope: Decodable { let success: Bool; let data: Result? }
+        guard let envelope = try? JSONDecoder().decode(Envelope.self, from: data), envelope.success,
+              let result = envelope.data, result.ok, result.action == "mark-read",
+              result.chat == chat || names.key(result.chat) == names.key(chat),
+              let count = result.receipts, count >= 0 else { throw WhatsAppInbox.Failure.invalidResponse }
+        return .sent(count, hidden: result.receipt == "read-self")
+    }
+}
+
 public struct WhatsAppReply {
     public let draftKey: String
     public let pendingKey: String

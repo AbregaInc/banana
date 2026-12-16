@@ -221,7 +221,7 @@ struct WhatsAppConversationView: View {
     @State private var lastScrollMetrics = ScrollMetrics(bottomGap: 0, topInsetOffset: 0, contentHeight: 0)
     private var readBoundary: String? {
         guard marksRead, windowActivity == .key, atLatest, earlierPage == nil, sheet == nil,
-              account.connection == .online, account.selected?.id == chat.id,
+              account.selected?.id == chat.id,
               account.chats.contains(where: { $0.id == chat.id && $0.unread }) ||
                 account.unreadChats.contains(where: { $0.id == chat.id && $0.unread }) else { return nil }
         return messages.last(where: \.isInboundReadBoundary)?.id
@@ -581,14 +581,8 @@ struct WhatsAppConversationView: View {
         }
         .task(id: readBoundary) {
             guard let boundary = readBoundary else { return }
-            while !Task.isCancelled {
-                onReading?()
-                if await account.markRead(chat: chat.id, through: boundary, account: accountID) {
-                    onMarkRead?()
-                    return
-                }
-                do { try await Task.sleep(for: .seconds(10)) } catch { return }
-            }
+            onReading?()
+            if account.recordRead(chat: chat.id, through: boundary, account: accountID) != nil { onMarkRead?() }
         }
         .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage)) { await load(page: earlierPage) }
     }
