@@ -10,6 +10,10 @@ final class LatestWorkLaneTests: XCTestCase {
 
     private func turn() async { for _ in 0..<10 { await Task.yield() } }
 
+    private func until(_ condition: @autoclosure () -> Bool) async {
+        for _ in 0..<100_000 where !condition() { await Task.yield() }
+    }
+
     func testSubmittingDoesNotWaitAndOnlyTheNewestWaitingWorkRuns() async {
         let gate = Gate()
         var started: [Int] = [], finished: [Int] = [], dropped: [Int] = []
@@ -19,7 +23,7 @@ final class LatestWorkLaneTests: XCTestCase {
             finished.append(work)
         }, superseded: { dropped.append($0) })
         lane.submit(1)
-        await turn()
+        await until(started == [1])
         XCTAssertEqual(started, [1])
         lane.submit(2)
         lane.submit(3)
@@ -28,7 +32,7 @@ final class LatestWorkLaneTests: XCTestCase {
         XCTAssertEqual(started, [1], "started work is never overlapped")
         XCTAssertEqual(dropped, [2, 3])
         gate.open()
-        await turn()
+        await until(started == [1, 4])
         XCTAssertEqual(finished, [1])
         XCTAssertEqual(started, [1, 4], "the newest work always runs")
         gate.open()
