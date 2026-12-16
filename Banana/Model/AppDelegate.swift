@@ -10,6 +10,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         return true
         #else
         MainActor.assumeIsolated {
+            AppVisibility.shared.noteLaunch(in: application.applicationState)
             AppNotificationDelegate.register()
             CalendarChanges.shared.start()
             #if BANANA_FEATURE_TRIP_LEARNING

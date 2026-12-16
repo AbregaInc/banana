@@ -22,6 +22,34 @@ final class AppVisibilityTests: XCTestCase {
         XCTAssertFalse(visibility.isActive, "write-back and re-planning must not run in a pocket")
     }
 
+    #if os(iOS)
+    func testALaunchInTheBackgroundStartsOutOfFront() {
+        let visibility = AppVisibility()
+        visibility.noteLaunch(in: .background, notifications: NotificationCenter())
+        XCTAssertFalse(visibility.isActive, "a push or refresh launch must not run the work of an app on screen")
+    }
+
+    func testALaunchTheOwnerOpensStartsInFront() {
+        for state in [UIApplication.State.inactive, .active] {
+            let visibility = AppVisibility()
+            visibility.noteLaunch(in: state, notifications: NotificationCenter())
+            XCTAssertTrue(visibility.isActive)
+            XCTAssertTrue(visibility.rendersContent)
+        }
+    }
+
+    func testOpeningAfterABackgroundLaunchComesToTheFront() {
+        for arrival in [UIScene.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification] {
+            let notifications = NotificationCenter()
+            let visibility = AppVisibility()
+            visibility.noteLaunch(in: .background, notifications: notifications)
+            notifications.post(name: arrival, object: nil)
+            XCTAssertTrue(visibility.isActive, "\(arrival.rawValue) must bring the app to the front")
+            XCTAssertTrue(visibility.rendersContent)
+        }
+    }
+    #endif
+
     func testDrawingContinuesBrieflyAfterBackgrounding() {
         let visibility = AppVisibility()
         visibility.set(active: false)

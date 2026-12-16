@@ -32,6 +32,20 @@ final class AppVisibility: ObservableObject {
         }
     }
 
+    #if os(iOS)
+    private var foregroundObservers: [NSObjectProtocol] = []
+
+    func noteLaunch(in state: UIApplication.State, notifications: NotificationCenter = .default) {
+        foregroundObservers.forEach(notifications.removeObserver)
+        foregroundObservers = [UIScene.willEnterForegroundNotification, UIApplication.didBecomeActiveNotification].map {
+            notifications.addObserver(forName: $0, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.set(active: true) }
+            }
+        }
+        set(active: state != .background)
+    }
+    #endif
+
     func blankNowForTesting() {
         blankTask?.cancel()
         blankTask = nil
