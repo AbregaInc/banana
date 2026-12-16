@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import os
 import pathlib
 import plistlib
@@ -11,6 +12,19 @@ import time
 BUNDLE = "org.example.banana.messages.panelreview"
 GROUP = "1@g.us"
 OWNER = "1@s.whatsapp.net"
+BUSY_GROUP = "2@g.us"
+BUSY_MESSAGES = 96
+BUSY_LAST = "See you at the north gate at seven."
+BUSY_FOUND = (41, "The gate code for the lower lot is 4417.")
+BUSY_PEOPLE = [
+    ("15550100101@s.whatsapp.net", "Noor Haddad"),
+    ("15550100102@s.whatsapp.net", "Sam Rivera"),
+    ("301@lid", "Lena Park"),
+    ("302@lid", "Omar Aziz"),
+    ("15550100105@s.whatsapp.net", "Mia Chen"),
+    ("15550100106@s.whatsapp.net", "Tariq Bell"),
+]
+BUSY_PHOTOS = {12: (1200, 900), 31: (900, 1200), 52: (1200, 900), 70: (1000, 1000), 85: (900, 1200), 92: (1200, 800)}
 
 
 def run(*args):
@@ -56,7 +70,48 @@ def seed(device):
             db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,ts,from_me,"
                        "display_text,banana_payload_kind) VALUES (?,?,?,?,?,0,?,?)",
                        (GROUP, "Study group", name, OWNER, stamp, "(message)", kind))
+        seed_busy_group(db, whatsapp, now - 600)
     (whatsapp / "linked").write_text(OWNER)
+
+
+def busy_photo(folder, index, size):
+    path = folder / f"busy-{index:03}.jpg"
+    width, height = size
+    run("magick", "-size", f"{width}x{height}", "plasma:fractal", "-seed", str(index), "-quality", "70", str(path))
+    data = path.read_bytes()
+    return path, hashlib.sha256(data).digest(), len(data)
+
+
+def seed_busy_group(db, whatsapp, latest):
+    db.execute("INSERT OR REPLACE INTO chats(jid,name,kind,last_message_ts,unread,unread_count) "
+               "VALUES (?,?,?,?,0,0)", (BUSY_GROUP, "Trail club", "group", latest))
+    media = whatsapp / "fixture-media"
+    media.mkdir(exist_ok=True)
+    lines = ["Who is bringing the map?", "I can drive two people from the station.",
+             "The forecast says dry until noon, then a chance of showers on the ridge, so pack a light shell.",
+             "Count me in.", "Parking fills up early on weekends.",
+             "Does anyone have a spare headlamp? Mine died on the last night run and I have not replaced it yet."]
+    for index in range(BUSY_MESSAGES):
+        msg_id = f"busy-{index:03}"
+        stamp = latest - 120 * (BUSY_MESSAGES - 1 - index)
+        outgoing = index % 9 == 4
+        sender, name = ("", "") if outgoing else BUSY_PEOPLE[index % len(BUSY_PEOPLE)]
+        body = BUSY_LAST if index == BUSY_MESSAGES - 1 else lines[index % len(lines)]
+        if index == BUSY_FOUND[0]:
+            body = BUSY_FOUND[1]
+        if index in BUSY_PHOTOS:
+            path, digest, length = busy_photo(media, index, BUSY_PHOTOS[index])
+            db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,"
+                       "media_type,mime_type,filename,file_sha256,file_length,local_path,downloaded_at) "
+                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, "image", "image/jpeg",
+                        path.name, digest, length, str(path), stamp))
+            continue
+        db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,"
+                   "sender_name,ts,from_me,text,display_text) VALUES (?,?,?,?,?,?,?,?,?)",
+                   (BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, body, body))
+
+
 
 
 def capture(device, name, output, accessibility):

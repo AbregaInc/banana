@@ -191,7 +191,10 @@ extension MailSession {
         if let key = value(after: "--mail-cursor") { send(.place(conversation(key))) }
         if let key = value(after: "--mail-open") { send(.open(conversation(key))) }
         #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if let chatJID = value(after: "--messages-open-chat") {
+        if let chatJID = value(after: "--messages-open-chat"), let message = value(after: "--messages-open-message") {
+            MobileWhatsApp.shared.destination = .chat(WhatsAppChat(jid: chatJID, name: "", kind: chatJID.hasSuffix("@g.us") ? "group" : "dm",
+                                                                   last_message_ts: .distantPast, archived: false, unread: false), message)
+        } else if let chatJID = value(after: "--messages-open-chat") {
             let owner = MobileWhatsApp.shared.ownerAccount ?? "mobile"
             let targetID = MailConversationID.whatsApp(account: owner, chat: chatJID)
             send(.openExternal(targetID))

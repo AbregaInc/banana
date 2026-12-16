@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import Contacts
 import SwiftUI
 import Vision
 
@@ -104,6 +105,7 @@ struct Fixture: View {
         let group = EntityReference.whatsAppChat("123@g.us",name: "Design group")!
         let groupProfile = EntityProfile(reference: group, contact: nil)
         precondition(!group.allowsMatching && groupProfile.kind == .group && groupProfile.portraitJID == "123@g.us")
+        checkParticipantActions(person: person, saved: record, group: groupProfile)
         let profiles = [guest, mentioned].map { EntityProfile(reference: $0, contact: record) }
         precondition(profiles[1].portraitJID == person.jid)
         precondition(profiles[0].portraitJID == EntityEndpoint.normalizedPhone(number.value).map { String($0.dropFirst()) + "@s.whatsapp.net" })
@@ -137,7 +139,7 @@ struct Fixture: View {
         try checkLayout()
         try await checkScrollPinning()
         try await checkPendingBubbles()
-        try checkCard()
+        try await checkCard()
         try checkPoll()
         try await checkMedia()
         try await checkPhotoReconnect()
@@ -279,22 +281,59 @@ struct Fixture: View {
         }
     }
 
-    @MainActor static func checkCard() throws {
+    static func checkParticipantActions(person: WhatsAppMention, saved: ContactEntity, group: EntityProfile) {
+        let byNumber = EntityProfile(reference: EntityReference.whatsAppParticipant("15550100123@s.whatsapp.net", name: person.name)!, contact: nil)
+        let byLinkedNumber = EntityProfile(reference: EntityReference.whatsAppParticipant("15550100124@s.whatsapp.net", name: "+15550100124")!, contact: nil)
+        let byIdentity = EntityProfile(reference: EntityReference.whatsAppParticipant("456@lid", name: person.name)!, contact: nil)
+        precondition(byNumber.whatsAppPerson == "15550100123@s.whatsapp.net" && byIdentity.whatsAppPerson == "456@lid")
+        precondition(group.whatsAppPerson == nil && group.unsavedContact == nil)
+        precondition(byNumber.unsavedContact == EntityContactDraft(name: person.name, phone: "+15550100123"))
+        precondition(byLinkedNumber.unsavedContact == EntityContactDraft(name: nil, phone: "+15550100124"))
+        precondition(byIdentity.unsavedContact == nil, "A participant with no known number offers to save one")
+        var names = WhatsAppNames()
+        try! names.mergePairs(Data(#"{"success":true,"data":[{"input":"456@lid","jid":"15550100126@s.whatsapp.net","lid":"456@lid","resolved":true}]}"#.utf8))
+        let byMappedIdentity = EntityProfile(reference: EntityReference.whatsAppParticipant(names.key("456@lid"), name: person.name)!, contact: nil)
+        precondition(byMappedIdentity.whatsAppPerson == "15550100126@s.whatsapp.net")
+        precondition(byMappedIdentity.unsavedContact == EntityContactDraft(name: person.name, phone: "+15550100126"), "A linked identity with a known number cannot be saved")
+        precondition(EntityProfile(reference: byNumber.reference, contact: saved).unsavedContact == nil, "A saved person offers to be saved again")
+        let caller = EntityProfile(reference: EntityReference(endpoint: .phone("+1 (555) 010-0125"), name: "Unknown caller", context: "Phone"), contact: nil)
+        precondition(caller.unsavedContact == EntityContactDraft(name: "Unknown caller", phone: "+15550100125") && caller.whatsAppPerson == nil)
+        precondition(EntityProfile(reference: EntityReference(endpoint: .email("noor@plan.example"), name: person.name, context: "Guest"), contact: nil).unsavedContact == nil)
+        precondition(EntityContactDraft.personName("  +1 555 010 0123 ") == nil && EntityContactDraft.personName("🌿") == nil)
+        let draft = byNumber.unsavedContact!
+        let contact = draft.contact
+        precondition(contact.givenName == "Noor" && contact.familyName == "Haddad")
+        precondition(contact.phoneNumbers.map(\.value.stringValue) == ["+15550100123"] && contact.phoneNumbers.first?.label == CNLabelPhoneNumberMobile)
+        let card = try! CNContactVCardSerialization.contacts(with: draft.vCard!)
+        precondition(card.count == 1 && card[0].givenName == "Noor" && card[0].familyName == "Haddad")
+        precondition(card[0].phoneNumbers.map(\.value.stringValue) == ["+15550100123"])
+        let unnamed = EntityContactDraft(name: nil, phone: "+15550100124").contact
+        precondition(unnamed.givenName.isEmpty && unnamed.familyName.isEmpty && unnamed.phoneNumbers.count == 1)
+    }
+
+    @MainActor static func checkCard() async throws {
         let person = WhatsAppMention(range: .init(location: 0, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
         let mention = EntityReference(endpoint: .whatsApp(person.jid), name: person.name, context: "WhatsApp", phone: person.phone, allowsMatching: false)
         let guest = EntityReference(endpoint: .email("noor@plan.example"), name: person.name, context: "Guest · Accepted", allowsMatching: false)
-        try renderCard(mention, appearance: .darkAqua, filename: "contact-card", labels: [person.name, "Open chat", "5550100123"], openChat: {})
-        try renderCard(guest, appearance: .aqua, filename: "guest-card", labels: [person.name, "Accepted", "noor@plan.example"])
+        let identity = EntityReference(endpoint: .whatsApp("456@lid"), name: person.name, context: "WhatsApp", allowsMatching: false)
+        try await renderCard(mention, appearance: .darkAqua, filename: "contact-card", labels: [person.name, "Message", "Add to Contacts", "5550100123"], openChat: {})
+        try await renderCard(identity, appearance: .aqua, filename: "identity-card", labels: [person.name, "Message"], missing: ["Add to Contacts"], openChat: {})
+        try await renderCard(guest, appearance: .aqua, filename: "guest-card", labels: [person.name, "Accepted", "noor@plan.example"], missing: ["Add to Contacts"])
     }
 
     @MainActor static func renderCard(_ reference: EntityReference, appearance: NSAppearance.Name, filename: String,
-                                      labels expected: [String], openChat: (() -> Void)? = nil) throws {
+                                      labels expected: [String], missing: [String] = [], openChat: (() -> Void)? = nil) async throws {
         let host = NSHostingView(rootView: EntityCard(reference: reference, openChat: openChat).background(Color(nsColor: .windowBackgroundColor)))
-        let size = host.fittingSize
-        precondition(size.width == 288 && (70...320).contains(size.height))
-        let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: appearance)
         window.contentView = host
+        for _ in 0..<15 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let size = host.fittingSize
+        precondition(size.width == 288 && (70...320).contains(size.height))
+        window.setContentSize(size)
         window.layoutIfNeeded()
         host.layoutSubtreeIfNeeded()
         let bitmap = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
@@ -302,7 +341,8 @@ struct Fixture: View {
         let recognition = VNRecognizeTextRequest()
         try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
         let labels = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-        precondition(expected.allSatisfy { labels.contains($0) }, "Contact card contents missing")
+        precondition(expected.allSatisfy { labels.contains($0) }, "Contact card contents missing: \(labels)")
+        precondition(!missing.contains { labels.contains($0) }, "Contact card shows \(missing): \(labels)")
         if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
             try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: filename + ".png"))
         }

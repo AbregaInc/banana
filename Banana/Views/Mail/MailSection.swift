@@ -510,7 +510,7 @@ private struct MailScreen: View {
             .background {
                 Color.clear
                     .sheet(item: $contactCard) { request in
-                        MobileEntityCard(reference: request.reference, email: request.email, showDetails: request.showDetails)
+                        MobileEntityCard(reference: request.reference, email: request.email, showDetails: request.showDetails, chatOnScreen: request.chatOnScreen)
                     }
             }
             #endif
@@ -741,7 +741,7 @@ extension MailSession {
         #endif
         let jid = id.whatsAppChatJID ?? id.thread
         #if os(iOS)
-        if let found = account.chats.first(where: { $0.id == jid }) { return found }
+        if let found = account.chats.first(where: { $0.id == jid }) ?? account.startedChat(jid, owner: id.whatsAppOwner) { return found }
         #elseif os(macOS)
         if let found = account.chats.first(where: { $0.id == jid })
             ?? account.unreadChats.first(where: { $0.id == jid })
@@ -796,6 +796,7 @@ struct MailWhatsAppConversationScreen: View {
         }
         if let ref = EntityReference.whatsAppChat(jid, name: chatTitle) {
             EntityNameButton(reference: ref) { label }
+                .environment(\.whatsAppChatOnScreen, chat.id)
         } else {
             label
         }
