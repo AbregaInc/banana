@@ -1,5 +1,5 @@
 """Source rules that need no prose: no code comments, compiles take the build lock, dot-free
-@AppStorage keys, agent docs link to real files.
+@AppStorage keys, agent docs link to real files, a page's … menu is a PageMenu.
 
   python3 tools/source_rules.py --staged   # what is about to be committed (the pre-commit hook)
   python3 tools/source_rules.py --all      # every tracked file in the working tree
@@ -253,9 +253,50 @@ def doc_link_findings(rel, text, exists):
     return missing
 
 
+APP_SOURCES = ('Banana/', 'BananaMac/', 'Shared/')
+ROW_MENUS = ('.accessibilityLabel("Actions for', '"mealInbox.more"', '"mealReview.more"', '"foodText.itemMenu"')
+
+
+def closing_brace(text, start):
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == '{':
+            depth += 1
+        elif text[i] == '}':
+            depth -= 1
+            if depth == 0:
+                return i
+    return len(text)
+
+
+def page_menu_findings(rel, text):
+    if not rel.endswith('.swift') or not rel.startswith(APP_SOURCES):
+        return []
+    found = []
+    for menu in re.finditer(r'(?<![\w.])Menu\s*\{', text):
+        items_end = closing_brace(text, menu.end() - 1)
+        label = re.match(r'\s*label:\s*\{', text[items_end + 1:])
+        if not label:
+            continue
+        label_start = items_end + 1 + label.end() - 1
+        label_end = closing_brace(text, label_start)
+        if 'systemName: "ellipsis' not in text[label_start:label_end]:
+            continue
+        modifiers = []
+        for line in text[label_end + 1:].splitlines()[1:]:
+            if not line.strip().startswith(('.', '#')):
+                break
+            modifiers.append(line)
+        if any(marker in '\n'.join(modifiers) for marker in ROW_MENUS):
+            continue
+        found.append(f'{rel}:{text.count(chr(10), 0, menu.start()) + 1}: a page\'s … menu is a PageMenu, '
+                     'so it ends with Report a Problem')
+    return found
+
+
 def findings(rel, text, exists):
     return comment_findings(rel, text) + lock_findings(rel, text) + app_storage_findings(rel, text) \
-        + doc_link_findings(rel, text, exists)
+        + doc_link_findings(rel, text, exists) + page_menu_findings(rel, text)
 
 
 def git(*args):

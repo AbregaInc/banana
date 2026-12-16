@@ -375,10 +375,9 @@ struct AssistantView: View {
         #else
         let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
         #endif
-        return Menu {
+        return PageMenu {
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 .frame(width: controlSize, height: controlSize)

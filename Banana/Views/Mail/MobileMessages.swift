@@ -265,6 +265,7 @@ private actor MobileWhatsAppTransport {
     }()
     @Published private(set) var sendCompletionRevision = 0
     private var sendQueues: [String: Task<Void, Never>] = [:]
+    private var reactionDeliveries = Set<String>()
     private let chatsSubject = PassthroughSubject<Void, Never>()
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
@@ -416,6 +417,7 @@ private actor MobileWhatsAppTransport {
             .dropFirst()
             .sink { [weak self] _ in
                 guard let self, self.isUsingMacHub else { return }
+                self.followRelayedReactions()
                 self.objectWillChange.send()
             }
             .store(in: &cancellables)
@@ -456,6 +458,7 @@ private actor MobileWhatsAppTransport {
             if defaults.string(forKey: Self.legacyOwnerKey) == nil {
                 defaults.set(ownerAccount ?? "", forKey: Self.legacyOwnerKey)
             }
+            resumeReactions()
         }
     }
 
@@ -475,6 +478,7 @@ private actor MobileWhatsAppTransport {
         } else {
             sendQueues.values.forEach { $0.cancel() }
             sendQueues.removeAll()
+            reactionDeliveries.removeAll()
             endLinkTime()
             directLinking = false
             hasCheckedDirectStatus = false
@@ -827,13 +831,13 @@ private actor MobileWhatsAppTransport {
         return URL(filePath: try JSONDecoder().decode(Result.self, from: data).data)
     }
 
-    func react(_ emoji: String, to row: WhatsAppText) async throws {
+    private func react(_ emoji: String, to messageID: String, sender: String, in chat: String) async throws -> MobileWhatsAppDelivery {
         guard isAccessAllowed else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
-            try await relayClient.perform(kind: .react, chatJID: row.ChatJID, text: emoji, messageID: row.id, senderJID: row.SenderJID)
-            return
+            return try await relayClient.perform(kind: .react, chatJID: chat, text: emoji, messageID: messageID, senderJID: sender)
         }
-        _ = try await transport.run(.init(op: "react", chat: row.ChatJID, text: emoji, message: row.id))
+        _ = try await transport.run(.init(op: "react", chat: chat, text: emoji, message: messageID))
+        return .sent(serverID: nil)
     }
 
     func vote(_ options: [String], on row: WhatsAppText) async throws {
@@ -893,7 +897,7 @@ private actor MobileWhatsAppTransport {
     private var outboxAccountKey: String { ownerAccount ?? "mobile" }
 
     private func saveOutbox() {
-        if outbox.items.isEmpty {
+        if outbox.isEmpty {
             UserDefaults.standard.removeObject(forKey: Self.outboxKey)
         } else if let data = try? JSONEncoder().encode(outbox) {
             UserDefaults.standard.set(data, forKey: Self.outboxKey)
@@ -965,6 +969,103 @@ private actor MobileWhatsAppTransport {
         }
     }
 
+    func reportedWaiting(in chatJID: String) -> [String] {
+        pendingMessages(in: chatJID).map { ReportedConversation.waiting("message", status: $0.status.rawValue, error: $0.errorMessage) }
+            + outbox.reactions(in: chatJID, account: outboxAccountKey, names: names).map {
+                ReportedConversation.waiting("reaction", status: $0.isQueued ? "queued" : $0.status.rawValue, error: $0.errorMessage)
+            }
+    }
+
+    func shownReactions(_ confirmed: [String: [String: String]], in chatJID: String) -> [String: [String: String]] {
+        outbox.showing(confirmed, in: chatJID, account: outboxAccountKey, names: names)
+    }
+
+    func pendingReaction(to messageID: String, in chatJID: String) -> WhatsAppPendingReaction? {
+        outbox.reaction(to: messageID, in: chatJID, account: outboxAccountKey, names: names)
+    }
+
+    @discardableResult
+    func enqueueReaction(_ emoji: String, to row: WhatsAppText) -> WhatsAppPendingReaction? {
+        guard isAccessAllowed, let owner = ownerAccount, row.canInteract else { return nil }
+        let item = outbox.react(emoji, to: row.id, sender: row.SenderJID, in: row.ChatJID, account: owner, names: names)
+        saveOutbox()
+        scheduleReaction(item)
+        return item
+    }
+
+    func retryReaction(id: String) {
+        guard isAccessAllowed, let item = outbox.reactions.first(where: { $0.id == id }), item.account == ownerAccount, item.canRetry else { return }
+        if let action = item.relayActionID { relayClient.cancelAction(id: action) }
+        outbox.markReactionSending(id: id)
+        saveOutbox()
+        scheduleReaction(item)
+    }
+
+    func dismissReaction(id: String) {
+        if let action = outbox.reactions.first(where: { $0.id == id })?.relayActionID { relayClient.cancelAction(id: action) }
+        outbox.removeReaction(id: id)
+        saveOutbox()
+    }
+
+    func reconcileReactions(_ confirmed: [String: [String: String]], in chatJID: String) {
+        guard !outbox.reactions.isEmpty else { return }
+        var next = outbox
+        if next.reconcileReactions(with: confirmed, in: chatJID, account: outboxAccountKey, names: names) {
+            outbox = next
+            saveOutbox()
+        }
+        resumeReactions()
+    }
+
+    func resumeReactions() {
+        guard isAccessAllowed, let owner = ownerAccount else { return }
+        for item in outbox.resumableReactions where item.account == owner && !reactionDeliveries.contains(item.id) {
+            scheduleReaction(item)
+        }
+    }
+
+    private func followRelayedReactions() {
+        var next = outbox
+        for item in outbox.reactions where item.isQueued {
+            guard let actionID = item.relayActionID else { continue }
+            if let action = relayClient.actions[actionID] {
+                if action.status == .failed { next.markReactionFailed(id: item.id, message: action.error) }
+            } else {
+                next.markReactionSent(id: item.id, relayActionID: actionID)
+            }
+        }
+        if next != outbox {
+            outbox = next
+            saveOutbox()
+        }
+    }
+
+    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
+        reactionDeliveries.insert(item.id)
+        let queueKey = item.account + ":" + names.key(item.chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await self?.deliverReaction(id: item.id)
+            self?.reactionDeliveries.remove(item.id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    private func deliverReaction(id: String) async {
+        guard let item = outbox.reactions.first(where: { $0.id == id }), item.status == .sending,
+              isAccessAllowed, item.account == ownerAccount, !Task.isCancelled else { return }
+        do {
+            switch try await react(item.emoji, to: item.messageID, sender: item.senderJID, in: item.chatJID) {
+            case .queued(let actionID): outbox.markReactionQueued(id: id, relayActionID: actionID)
+            case .sent: outbox.markReactionSent(id: id)
+            }
+        } catch {
+            outbox.markReactionFailed(id: id, message: error.localizedDescription)
+        }
+        saveOutbox()
+    }
+
     private func scheduleSend(_ pending: WhatsAppPendingMessage) {
         let queueKey = pending.account + ":" + names.key(pending.chatJID)
         let previous = sendQueues[queueKey]
@@ -1004,6 +1105,7 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: "unlink", directory: folder.path))
         sendQueues.values.forEach { $0.cancel() }
         sendQueues.removeAll()
+        reactionDeliveries.removeAll()
         outbox = WhatsAppOutbox()
         saveOutbox()
         listLimit = 50
@@ -1194,7 +1296,8 @@ struct MobileWhatsAppReader: View {
     }
 
     private var conversation: some View {
-        VStack {
+        let shownReactions = account.shownReactions(reactions, in: chat.id)
+        return VStack {
             if anchor != nil { Button("Jump to latest") { anchor = nil } }
             ScrollViewReader { proxy in
             ScrollView {
@@ -1257,23 +1360,20 @@ struct MobileWhatsAppReader: View {
                                                 MobileWhatsAppMedia(row: message, preview: $preview)
                                                 if let caption = message.MediaCaption, !caption.isEmpty { Text(caption) }
                                             } else { MobileWhatsAppBody(message: message) }
-                                            if let votes = reactions[message.id] {
-                                                let emoji = votes.values.filter { !$0.isEmpty }.sorted().joined(separator: " ")
-                                                if !emoji.isEmpty { Text(emoji).font(.caption) }
-                                            }
                                             if let stamp = message.Timestamp { Text(stamp, style: .time).font(.caption2).foregroundStyle(.secondary) }
                                         }
                                         .padding(10)
                                         .background(message.FromMe ? Color.accentColor.opacity(0.18) : Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 14))
-                                        .contextMenu {
-                                            if message.canInteract {
-                                                Menu("React") {
-                                                    ForEach(["👍","❤️","😂","😮","😢","🙏"], id: \.self) { emoji in
-                                                        Button(emoji) { Task { do { try await account.react(emoji, to: message) } catch { self.error = error.localizedDescription } } }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                        .modifier(MobileWhatsAppReactions(
+                                            message: message,
+                                            reactions: shownReactions[message.id] ?? [:],
+                                            pending: account.pendingReaction(to: message.id, in: chat.id),
+                                            readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
+                                            name: { account.names.person($0, suggested: "") },
+                                            react: { account.enqueueReaction($0, to: message) },
+                                            retry: { account.retryReaction(id: $0.id) },
+                                            dismiss: { account.dismissReaction(id: $0.id) }
+                                        ))
                                     }
                                     if !message.FromMe { Spacer(minLength: 32) }
                                 }
@@ -1392,6 +1492,10 @@ struct MobileWhatsAppReader: View {
             .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
         .modifier(MobileWhatsAppPhotos())
+        .modifier(ProvidesConversationReport(page: .mail) {
+            ReportedConversation(service: "whatsapp", kind: chat.kind, transport: account.isUsingMacHub ? "mac" : "direct",
+                                 online: account.status.Online, messageIDs: messages.map(\.id), waiting: account.reportedWaiting(in: chat.id))
+        })
         .quickLookPreview($preview)
         .task(id: refreshRequest) {
             guard inFront, phase == .active else { return }
@@ -1433,6 +1537,7 @@ struct MobileWhatsAppReader: View {
                 if hasEarlier != (page.cursor != nil) { hasEarlier = page.cursor != nil }
                 if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
                 account.reconcileOutbox(with: messages, in: chat.id)
+                account.reconcileReactions(page.reactions, in: chat.id)
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
@@ -1462,7 +1567,7 @@ private struct MobileWhatsAppBody: View {
     @State private var formatted: AttributedString?
     @State private var contact: WhatsAppMention?
     var body: some View {
-        Text(formatted ?? AttributedString(message.body)).textSelection(.enabled)
+        Text(formatted ?? AttributedString(message.body))
             .task(id: message) {
                 let value = await Task.detached { MacWhatsAppText.formatted(message.body, mentions: message.mentions ?? []) }.value
                 if !Task.isCancelled { formatted = value }

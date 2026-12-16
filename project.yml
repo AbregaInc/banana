@@ -825,6 +825,7 @@ targets:
       - path: Banana/Model/DiagnosticReports.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
+      - path: Banana/Model/ProblemReports/ReportedConversation.swift
       - path: Banana/Model/ProblemReports/ProblemReportOutbox.swift
       - path: Banana/Model/ProblemReports/MainThreadSampler.swift
       - path: Banana/Model/MyFoodsStore.swift

@@ -141,7 +141,7 @@ struct MailActionsMenu: View {
 
     var body: some View {
         let state = commands.snapshot
-        Menu {
+        PageMenu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 if !state.targetIsWhatsApp {
@@ -177,7 +177,6 @@ struct MailActionsMenu: View {
                 #endif
                 MailDiscardDraftItem(session: session)
             }
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 #if os(iOS)
