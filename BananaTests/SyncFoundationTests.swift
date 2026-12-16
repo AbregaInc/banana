@@ -349,6 +349,31 @@ final class SyncFoundationTests: XCTestCase {
         }
     }
 
+    func testRefusalQueriesReadTheirTablesByKey() throws {
+        let mirror = try RecordMirror()
+        let key = RecordKey(type: "plan.extra", id: "a")
+        try mirror.write { tx in
+            try tx.addSeedPending(key)
+            try tx.rejectSeed(key)
+            try tx.refuse(key, reason: "bad", at: 1)
+        }
+        XCTAssertEqual(try mirror.read { try $0.refusedKeys() }, [key])
+        try mirror.write { try $0.clearRefusals(key) }
+        try mirror.read { tx in
+            XCTAssertEqual(try tx.refusedKeys(), [])
+            XCTAssertEqual(try tx.seedCounts().waiting, 1)
+            XCTAssertEqual(try tx.seedCounts().rejected, 0)
+            let scan = try Row.fetchAll(tx.db, sql: "EXPLAIN QUERY PLAN " + MirrorTransaction.refusedKeysSQL)
+                .map { $0["detail"] as String }.joined(separator: "\n")
+            XCTAssertTrue(scan.contains("SCAN refused"), scan)
+            XCTAssertFalse(scan.contains("TEMP B-TREE"), scan)
+            let retry = try Row.fetchAll(tx.db, sql: "EXPLAIN QUERY PLAN " + MirrorTransaction.retrySeedSQL,
+                                         arguments: [key.type, key.id])
+                .map { $0["detail"] as String }.joined(separator: "\n")
+            XCTAssertTrue(retry.contains("SEARCH seedPending USING PRIMARY KEY (type=? AND id=?)"), retry)
+        }
+    }
+
     func testAFieldIsDoneOnlyWhenTheAnswerHoldsItsClockOrALaterOne() throws {
         let mirror = try RecordMirror()
         let key = RecordKey(type: "plan.extra", id: "x")

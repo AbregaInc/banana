@@ -202,6 +202,7 @@ actor SpaceSync {
     }
 
     private var seedsWithoutHub: Set<String> = []
+    private var refusalsRechecked: Set<String> = []
 
     func seed(types: [String], waitsForHub: Bool = true) async {
         if !waitsForHub { seedsWithoutHub.formUnion(types) }
@@ -301,6 +302,7 @@ actor SpaceSync {
         }
         await seedWaitingTypes()
         await seedArrivals()
+        await resendRefusalsTheAppNowEncodesDifferently()
         await collectLocalEdits()
         for type in adapters.keys.sorted() where seeded.contains(type) {
             await replayWaiting(type: type, only: .redeliver)
@@ -837,6 +839,27 @@ actor SpaceSync {
         } catch {
             log("\(key.type) \(key.id) didn't encode: \(error)")
             return nil
+        }
+    }
+
+    private func resendRefusalsTheAppNowEncodesDifferently() async {
+        let unchecked = seeded.filter { !refusalsRechecked.contains($0) && mayWrite($0) && adapters[$0] != nil }
+        guard !unchecked.isEmpty else { return }
+        refusalsRechecked.formUnion(unchecked)
+        let refused = (read { try $0.refusedKeys() } ?? []).filter { unchecked.contains($0.type) }
+        for type in Set(refused.map(\.type)).sorted() {
+            guard let adapter = adapters[type] else { continue }
+            let ids = Set(refused.filter { $0.type == type }.map(\.id))
+            let items = await MainActor.run { adapter.adapter.items(type, ids: ids) }
+            let moved = items.keys.sorted().filter { id in
+                let key = RecordKey(type: type, id: id)
+                guard let item = items[id], let encoding = encode(item, key) else { return false }
+                let refusedEncoding = read { try $0.record(key)?.localEncoding } ?? nil
+                return refusedEncoding != encoding
+            }
+            guard !moved.isEmpty else { continue }
+            _ = intents.note(type, moved, .changed)
+            log("\(type): \(moved.count) refused record(s) read differently now, sent again")
         }
     }
 
