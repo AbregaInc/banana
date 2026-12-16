@@ -127,9 +127,7 @@ struct GoogleCalendarEventView: View {
             .navigationBarTitleDisplayMode(.inline)
             #endif
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                SheetCancel { dismiss() }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(addedGuests.isEmpty ? "Save" : "Save & Invite") { requestSave() }
                         .sheetConfirm()

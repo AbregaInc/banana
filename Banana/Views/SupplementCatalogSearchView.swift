@@ -46,9 +46,7 @@ struct SupplementCatalogSearchView: View {
             .navigationTitle("Search supplements")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { searchTask?.cancel(); dismiss() }
-                }
+                SheetCancel { searchTask?.cancel(); dismiss() }
             }
             .overlay {
                 if results.isEmpty && !searching && note.isEmpty {

@@ -76,6 +76,18 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         return [secondary, .plan].compactMap { $0 }
     }
 
+    static func switches(_ pages: [ShellPage]) -> Bool {
+        pages.filter { !$0.opensOver }.count > 1
+    }
+
+    static func shortcutsShown(_ pages: [ShellPage]) -> [ShellPage] {
+        switches(pages) ? shortcuts(pages) : []
+    }
+
+    static func sideBarSwitcherShown(bottomBar: Bool, verticalBar: Bool, pages: [ShellPage]) -> Bool {
+        bottomBar && verticalBar && switches(pages)
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 
@@ -130,13 +142,47 @@ enum ShellFieldMode: Equatable, Sendable {
     case idle
     case add
     case results
+    case page
+    case filtered
 
-    static func of(text: String, focused: Bool, presented: Bool = false) -> Self {
-        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return .results }
+    static func of(text: String, focused: Bool, presented: Bool = false, searchesPage: Bool = false) -> Self {
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            guard searchesPage, ShellSearchRules.creation(text) == nil else { return .results }
+            return focused ? .page : .filtered
+        }
         return focused || presented ? .add : .idle
     }
 
-    var hidesSideButtons: Bool { self != .idle }
+    var hidesSideButtons: Bool { self == .add || self == .results || self == .page }
+    var showsResults: Bool { self == .add || self == .results }
+    var asks: Bool { self == .results || self == .page || self == .filtered }
+}
+
+struct ShellPageSearch: Equatable, Sendable {
+    let scope: String
+    let prompt: String
+
+    static func of(_ section: AppSection) -> Self? {
+        switch section {
+        case .notes: Self(scope: "notes", prompt: "Search notes")
+        case .workouts: Self(scope: "workouts", prompt: "Search workouts")
+        default: nil
+        }
+    }
+}
+
+struct ShellPageWords: Equatable, Sendable {
+    private var saved: [String: String] = [:]
+
+    subscript(scope: String) -> String { saved[scope] ?? "" }
+
+    mutating func set(_ words: String, for scope: String) {
+        saved[scope] = words.isEmpty ? nil : words
+    }
+
+    func text(on page: ShellPageSearch?) -> String {
+        page.map { self[$0.scope] } ?? ""
+    }
 }
 
 struct ShellSearchGroups<Item: Identifiable> {
@@ -336,15 +382,15 @@ enum ShellSearchRules {
 enum ShellPlayerPlacement: Equatable, Sendable {
     case none, capsule, chip
 
-    static func of(loaded: Bool, hidden: Bool, fieldInUse: Bool) -> Self {
-        guard loaded else { return .none }
-        if fieldInUse { return .none }
-        return hidden ? .chip : .capsule
+    static let expandedKey = "shellPlayerExpanded"
+
+    static func of(loaded: Bool, expanded: Bool, fieldInUse: Bool) -> Self {
+        guard loaded, !fieldInUse else { return .none }
+        return expanded ? .capsule : .chip
     }
 
-    static func hiddenAfterLoad(previous: String?, current: String?, hidden: Bool) -> Bool {
-        guard let previous else { return hidden }
-        return previous == current ? hidden : false
+    static func expanded(stored: Bool?) -> Bool {
+        stored ?? false
     }
 }
 
@@ -467,6 +513,13 @@ enum SideBarControls {
 
     static func titleRowInBar(verticalBar: Bool, accessibilityText: Bool) -> Bool {
         verticalBar && !accessibilityText
+    }
+
+    enum Role: Equatable, Sendable, CaseIterable { case back, dismiss, main, other }
+    enum Place: Equatable, Sendable { case sideBar, topRow }
+
+    static func place(of role: Role) -> Place {
+        role == .main ? .topRow : .sideBar
     }
 }
 

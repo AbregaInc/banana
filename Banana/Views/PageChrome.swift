@@ -304,6 +304,7 @@ extension EnvironmentValues {
     @Entry var bottomBarShell = false
     @Entry var wideShell = false
     @Entry var verticalBarShell = false
+    @Entry var shellPages: [ShellPage] = []
     @Entry var shellFieldInDetail = false
 }
 

@@ -6,17 +6,25 @@ final class SideBarShellUITest: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch(_ extra: [String]) throws -> XCUIApplication {
+    private func launch(_ extra: [String], modules: String = "everything") throws -> XCUIApplication {
         let named = ProcessInfo.processInfo.environment["SIDE_BAR_APP"] ?? ""
         let app = named.isEmpty ? XCUIApplication() : XCUIApplication(bundleIdentifier: named)
         app.launchArguments += ["--ui-preview", "--ui-audit", "--disable-icloud", "--dummy-health",
-                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
+                                "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", modules,
                                 "--no-hardware-keyboard"] + extra
         app.withoutSpaceSync()
         app.launch()
         XCTAssertTrue(waitUntil(timeout: 30) { app.textFields["shell.field"].exists || app.buttons["shell.reply"].exists }, app.debugDescription)
         try XCTSkipIf(app.buttons["shell.switcher"].exists, "this display has no system side bar")
         return app
+    }
+
+    private func switcherButton(_ app: XCUIApplication, _ page: String) -> XCUIElement? {
+        let field = app.textFields["shell.field"]
+        guard field.exists else { return nil }
+        let sideBar = field.frame.maxX
+        return app.buttons.matching(NSPredicate(format: "label == %@", page)).allElementsBoundByIndex
+            .first { $0.frame.minX >= sideBar && $0.isHittable }
     }
 
     private func keep(_ name: String) {
@@ -131,6 +139,94 @@ final class SideBarShellUITest: XCTestCase {
         }
     }
 
+    func testAnOpenEmailKeepsBackArchiveAndReplyInOneSideBarGroup() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3",
+                                  "-UIPreferredContentSizeCategoryName", size])
+            let back = app.buttons[MailID.back], archive = app.buttons["mail.reader.archive"]
+            let reply = app.buttons["mail.reader.reply"]
+            XCTAssertTrue(back.waitForExistence(timeout: 15), app.debugDescription)
+            keep("reader-side-bar-\(size)")
+            for control in [back, archive, reply] {
+                XCTAssertTrue(control.exists && control.isHittable,
+                              "\(control.identifier) belongs in the side bar, not its overflow\n" + app.debugDescription)
+                XCTAssertEqual(control.frame.midX, back.frame.midX, accuracy: 2, "one column")
+            }
+            XCTAssertLessThan(back.frame.midY, archive.frame.midY)
+            XCTAssertLessThan(archive.frame.midY, reply.frame.midY)
+            reply.tap()
+            XCTAssertTrue(app.descendants(matching: .any)[MailID.composerBody].firstMatch.waitForExistence(timeout: 5),
+                          "Reply opens the composer\n" + app.debugDescription)
+            app.terminate()
+        }
+    }
+
+    func testCloseAndCancelSitInTheSideBarAndTheMainActionOnTheTopRow() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let text = ["-UIPreferredContentSizeCategoryName", size]
+            let event = try launch(["--tab", "plan", "--open-event"] + text)
+            let edit = event.buttons["eventDetail.edit"], close = event.buttons["sheet.close"]
+            XCTAssertTrue(edit.waitForExistence(timeout: 15), event.debugDescription)
+            keep("event-\(size)")
+            XCTAssertTrue(close.isHittable, event.debugDescription)
+            XCTAssertGreaterThan(close.frame.minX, edit.frame.maxX, "Close sits in the side bar, Edit on the top row")
+            let title = event.staticTexts["Design review with Sam"].firstMatch
+            XCTAssertTrue(title.exists, event.debugDescription)
+            if size.contains("Accessibility") {
+                XCTAssertGreaterThan(title.frame.minY, edit.frame.maxY, "at accessibility sizes the title stays in the page")
+            } else {
+                XCTAssertEqual(title.frame.midY, edit.frame.midY, accuracy: 8, "the title joins Edit on the top row")
+            }
+            event.terminate()
+            let meal = try launch(["--wellness", "--tab", "nutrition", "--meal-editor-preview"] + text)
+            let cancel = meal.buttons["sheet.cancel"], save = meal.buttons["Save"].firstMatch
+            XCTAssertTrue(cancel.waitForExistence(timeout: 15), meal.debugDescription)
+            keep("meal-\(size)")
+            XCTAssertEqual(cancel.label, "Cancel")
+            XCTAssertTrue(save.exists, meal.debugDescription)
+            XCTAssertGreaterThan(cancel.frame.minX, save.frame.maxX, "Cancel sits in the side bar, Save on the top row")
+            cancel.tap()
+            XCTAssertTrue(cancel.waitForNonExistence(timeout: 5), "Cancel closes the editor")
+            meal.terminate()
+        }
+    }
+
+    func testTheAssistantsHistorySitsInTheSideBarAndNewOnTheTopRow() throws {
+        let app = try launch(["--store-capture", "--assistant-canned", "--tab", "plan"])
+        let new = app.buttons["assistant.new"], history = app.buttons["assistant.conversations"]
+        XCTAssertTrue(new.waitForExistence(timeout: 20), app.debugDescription)
+        keep("assistant")
+        XCTAssertTrue(history.isHittable, app.debugDescription)
+        XCTAssertGreaterThan(history.frame.minX, new.frame.maxX, "History sits in the side bar, New on the top row")
+        XCTAssertGreaterThan(history.frame.minY, new.frame.maxY)
+        XCTAssertGreaterThan(app.buttons["sheet.close"].frame.minX, new.frame.maxX)
+    }
+
+    func testThePlayerStartsFoldedIntoTheFieldAndOpensFromIt() throws {
+        for size in ["UICTContentSizeCategoryL", "UICTContentSizeCategoryAccessibilityXXXL"] {
+            let app = try launch(["--tab", "plan", "--sample-episode", "--sample-playing",
+                                  "-UIPreferredContentSizeCategoryName", size])
+            let chip = app.buttons["shell.player.chip"], play = app.buttons["shell.player.chip.play"]
+            let capsule = app.descendants(matching: .any)["shell.player"].firstMatch
+            XCTAssertTrue(chip.waitForExistence(timeout: 15), app.debugDescription)
+            keep("player-folded-\(size)")
+            XCTAssertFalse(capsule.exists, "the player starts folded into the field")
+            let field = app.textFields["shell.field"], ai = app.buttons["shell.ai"]
+            XCTAssertGreaterThan(chip.frame.minX, field.frame.minX)
+            XCTAssertLessThanOrEqual(play.frame.maxX, ai.frame.minX + 1)
+            for target in [chip, play, ai] {
+                XCTAssertTrue(target.isHittable, "\(target.identifier) \(target.frame)")
+                XCTAssertGreaterThanOrEqual(target.frame.height, 44)
+            }
+            chip.tap()
+            XCTAssertTrue(capsule.waitForExistence(timeout: 5), "a tap opens the mini player\n" + app.debugDescription)
+            keep("player-open-\(size)")
+            app.buttons["shell.player.hide"].tap()
+            XCTAssertTrue(chip.waitForExistence(timeout: 5), "the mini player folds back into the field")
+            app.terminate()
+        }
+    }
+
     func testTheTitleRowStaysOnScreenAtAccessibilityTextSizes() throws {
         let large = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
         let plan = try launch(["--tab", "plan"] + large)
@@ -181,6 +277,39 @@ final class SideBarShellUITest: XCTestCase {
                       "the steps never sit on a message")
         older.tap()
         XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
+    }
+
+    func testTheSideBarSwitcherHidesWhenOnlyOnePageIsOn() throws {
+        let lone = try launch(["--tab", "plan"], modules: "none")
+        let more = lone.buttons["mobile.week.more"]
+        XCTAssertTrue(more.waitForExistence(timeout: 15), lone.debugDescription)
+        keep("lone-page")
+        XCTAssertNil(switcherButton(lone, "Plan"), "a lone page needs no switcher\n" + lone.debugDescription)
+        more.tap()
+        XCTAssertTrue(lone.buttons["page.more.settings"].waitForExistence(timeout: 5), "Settings stays reachable from Plan's options")
+        lone.terminate()
+        let many = try launch(["--tab", "plan"])
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(many, "Plan") != nil }, "several pages keep the switcher\n" + many.debugDescription)
+    }
+
+    func testNotesSearchFromTheFieldAndKeepTheirWordsAcrossPages() throws {
+        let app = try launch(["--notes", "--tab", "notes"])
+        let field = app.textFields["shell.field"]
+        XCTAssertTrue(waitUntil(timeout: 15) { field.label == "Search notes" }, app.debugDescription)
+        XCTAssertFalse(app.textFields["filters.notes.query"].exists, "the page has one search field")
+        field.tap(); field.typeText("standup")
+        let match = app.descendants(matching: .any)["notes.row.99A5F6E1-9D7D-4D98-A8EA-610EF6E13B03"].firstMatch
+        XCTAssertTrue(match.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertFalse(app.descendants(matching: .any)["shell.results"].exists, "the page itself shows what was found")
+        keep("notes-search")
+        field.typeText("\n")
+        XCTAssertTrue(app.keyboards.element.waitForNonExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(match.exists, "Search keeps the page filtered")
+        XCTAssertFalse(app.descendants(matching: .any)["shell.results"].exists)
+        try XCTUnwrap(switcherButton(app, "Plan"), app.debugDescription).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { field.label == "Search or ask" && (field.value as? String ?? "").isEmpty }, app.debugDescription)
+        try XCTUnwrap(switcherButton(app, "Notes"), app.debugDescription).tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "standup" }, "Notes keeps its words\n" + app.debugDescription)
     }
 
     func testPlanOptionsOpenFromTheSideBar() throws {

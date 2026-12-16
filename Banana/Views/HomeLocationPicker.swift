@@ -284,7 +284,7 @@ struct HomeLocationPicker: View {
             .navigationTitle(kind == .work ? "Work location" : "Home location")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                SheetCancel { dismiss() }
             }
             .overlay {
                 if working { ProgressView().controlSize(.large) }

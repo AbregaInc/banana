@@ -345,9 +345,7 @@ struct AddPodcastSheet: View {
             .onChange(of: query) { _, newValue in scheduleSearch(newValue) }
             .onAppear { if query.isEmpty && !initialQuery.isEmpty { query = initialQuery } }
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                SheetCancel { dismiss() }
             }
             .interactiveDismissDisabled(subscribing)
         }
