@@ -265,9 +265,9 @@ final class CalendarRigDriver {
 
     private static func laterToday(_ now: Date) -> Date? {
         let calendar = Calendar.current
-        let soon = now.addingTimeInterval(2 * 3600)
+        let soon = now.addingTimeInterval(3600)
         let start = Date(timeIntervalSinceReferenceDate: (soon.timeIntervalSinceReferenceDate / 300).rounded(.up) * 300)
-        guard let latest = calendar.date(bySettingHour: 23, minute: 0, second: 0, of: now), start <= latest else { return nil }
+        guard let latest = calendar.date(bySettingHour: 23, minute: 10, second: 0, of: now), start <= latest else { return nil }
         return start
     }
 
