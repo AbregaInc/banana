@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (232)</title>
-      <description>Overnight reply drafts cover unanswered mail you've archived.</description>
+      <title>Banana Beta 1.0.9 (233)</title>
+      <description>Assistant chats that never synced reach your other devices.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-232/Banana.dmg" length="398870094" type="application/octet-stream" sparkle:version="232" sparkle:shortVersionString="1.0.9" sparkle:edSignature="JFr0a+Dm7knsdqIz3S+aRoRvM1hHYuNkhmtJ5Nm8VQf1u5RvGQYtPEhaktQG/tZp9wgtmIB/24iwm02b20ChCw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-233/Banana.dmg" length="398822270" type="application/octet-stream" sparkle:version="233" sparkle:shortVersionString="1.0.9" sparkle:edSignature="8xKnlJS5yCtSvpgnTCV4/9WVOTW23u+G9SWyXZ65hom5QD8Hbtk734G8zE9MFtMgZD6zg3qYgOW+E5c+PtQ+CA==" />
     </item>
   </channel>
 </rss>
