@@ -1702,13 +1702,13 @@ extension MobileWhatsApp: MessagesChatFeed {
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
         let current = activeInbox
-        return current.chats.map { readChanges.applying(to: current.summary($0), account: ownerAccount) }
+        return current.chats.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
         guard isAccessAllowed, !isUsingMacHub else { return nil }
         let current = activeInbox
-        return current.unreadChats?.map { readChanges.applying(to: current.summary($0), account: ownerAccount) }
+        return current.unreadChats?.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
     }
 
     var draftChatSummaries: [MessagesChatSummary] { [] }

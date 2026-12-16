@@ -62,7 +62,7 @@ final class WhatsAppReadChangesTests: XCTestCase {
         let id = try changes.record(read())
         let first = await changes.settle(id)
         XCTAssertEqual(first, .waiting)
-        XCTAssertEqual(changes.queue.entry(id)?.lastError, "Mac is offline")
+        XCTAssertEqual(changes.queue.entry(id)?.lastError, "WhatsApp is offline.")
         XCTAssertEqual(journal, ["waiting, try 1: WhatsApp is offline."])
         XCTAssertEqual(changes.shownRead(account: owner, chat: group, lastMessage: clock.now.addingTimeInterval(-60)), true)
 
