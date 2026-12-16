@@ -56,6 +56,27 @@ final class ProblemReportTests: XCTestCase {
     }
 
 
+    func testAConversationReportSaysWhatIsShownAndWhatIsStillWaiting() {
+        let ids = (1...60).map { "m\($0)" }
+        let waiting = [
+            ReportedConversation.waiting("message", status: "failed", error: "WhatsApp is offline"),
+            ReportedConversation.waiting("reaction", status: "sending", error: nil),
+            ReportedConversation.waiting("reaction", status: "sent", error: ""),
+        ]
+        let reported = ReportedConversation(service: "whatsapp", kind: "group", transport: "mac", online: false,
+                                            messageIDs: ids, waiting: waiting)
+        let context = reported.context
+
+        XCTAssertEqual(context["conversation"], .text("whatsapp"))
+        XCTAssertEqual(context["chatKind"], .text("group"))
+        XCTAssertEqual(context["transport"], .text("mac"))
+        XCTAssertEqual(context["online"], .flag(false))
+        XCTAssertEqual(context["messagesShown"], .number(60))
+        XCTAssertEqual(context["messageIds"], .list(Array(ids.suffix(ReportedConversation.mostMessageIDs))))
+        XCTAssertEqual(context["waiting"], .list(["message failed: WhatsApp is offline", "reaction sending", "reaction sent"]))
+    }
+
+
     func testAKindGoesThreeTimesADay() {
         var allowance = ProblemReportAllowance()
         var calendar = Calendar(identifier: .gregorian)

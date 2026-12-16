@@ -815,7 +815,11 @@ struct SideBarEdgeClip: ViewModifier {
 extension View {
     @ViewBuilder func sideBarOverflowMenu<Items: View>(@ViewBuilder _ items: () -> Items) -> some View {
         if #available(iOS 27.0, *) {
-            toolbarOverflowMenu(content: items)
+            toolbarOverflowMenu {
+                items()
+                Divider()
+                ReportProblemMenuItem()
+            }
         } else {
             self
         }

@@ -826,7 +826,7 @@ struct MailWhatsAppConversationScreen: View {
             Spacer(minLength: 0)
             titleView
             Spacer(minLength: 0)
-            Menu { menuItems } label: {
+            PageMenu { menuItems } label: {
                 Image(systemName: "ellipsis")
                     .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
                     .contentShape(Rectangle())
@@ -852,7 +852,7 @@ struct MailWhatsAppConversationScreen: View {
             ToolbarItem(placement: .principal) { titleView }
                 .horizontalBarOnly()
             ToolbarItem(placement: .topBarTrailing) {
-                Menu { menuItems } label: { Image(systemName: "ellipsis") }
+                PageMenu { menuItems } label: { Image(systemName: "ellipsis") }
                     .accessibilityLabel("More")
             }
             .verticalBarPreferred()

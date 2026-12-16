@@ -673,7 +673,7 @@ private struct VoiceNoteDetailView: View {
     }
 
     private func noteActions(_ note: VoiceNote) -> some View {
-        Menu {
+        PageMenu {
             Button { ShellNavigation.shared.state.noteComposer = note.id.uuidString } label: {
                 Label(note.isWritten ? "Edit note" : "Edit text", systemImage: "pencil")
             }

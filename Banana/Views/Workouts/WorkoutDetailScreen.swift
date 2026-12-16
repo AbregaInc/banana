@@ -61,7 +61,7 @@ struct WorkoutDetailScreen: View {
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
         ToolbarItem(placement: .primaryAction) {
-            Menu {
+            PageMenu {
                 Button { showReview = true } label: { Label("Review", systemImage: "checkmark.seal") }
                     .accessibilityIdentifier("workout.review")
                 if canTrim {

@@ -52,6 +52,19 @@ class SourceRulesTests(unittest.TestCase):
         self.assertEqual(len(rules.app_storage_findings('A.swift', '@AppStorage("a.b") var x = 1\n')), 1)
         self.assertEqual(rules.app_storage_findings('A.swift', '@AppStorage("ab") var x = 1\n'), [])
 
+    def test_a_pages_ellipsis_menu_is_a_page_menu_and_a_rows_own_menu_says_what_it_acts_on(self):
+        page = 'Menu {\n    Button("Archive") {}\n} label: {\n    Image(systemName: "ellipsis")\n}\n.accessibilityLabel("More")\n'
+        self.assertEqual(rules.page_menu_findings('Banana/Views/A.swift', page),
+                         ["Banana/Views/A.swift:1: a page's … menu is a PageMenu, so it ends with Report a Problem"])
+        self.assertEqual(rules.page_menu_findings('Banana/Views/A.swift', 'Page' + page), [])
+        circle = 'x\n        Menu { items } label: { Image(systemName: "ellipsis.circle") }\n'
+        self.assertEqual(len(rules.page_menu_findings('BananaMac/B.swift', circle)), 1)
+        row = 'Menu { actions } label: { Image(systemName: "ellipsis.circle") }\n    .fixedSize()\n    .accessibilityIdentifier("mealInbox.more")\n'
+        self.assertEqual(rules.page_menu_findings('Banana/Views/A.swift', row), [])
+        other = 'Menu { items } label: { Image(systemName: "line.3.horizontal") }\n.contextMenu { Button("Copy") {} }\n'
+        self.assertEqual(rules.page_menu_findings('Banana/Views/A.swift', other), [])
+        self.assertEqual(rules.page_menu_findings('tools/x/main.swift', page), [])
+
     def test_agent_doc_links_must_resolve(self):
         exists = {'docs/agents/OPERATIONS.md', 'tools/config.sh'}.__contains__
         good = 'See [ops](docs/agents/OPERATIONS.md) and `tools/config.sh`.'

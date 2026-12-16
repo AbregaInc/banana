@@ -541,8 +541,6 @@ private struct MailConversationHeader: View {
         Section { MailSpamItems(session: session) }
         Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
             .accessibilityIdentifier("mail.more.details")
-        Divider()
-        ReportProblemMenuItem()
     }
 
     private var shellRow: some View {
@@ -564,7 +562,7 @@ private struct MailConversationHeader: View {
             if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
                 MailThreadStepSlot().padding(.trailing, DS.Space.s)
             }
-            Menu {
+            PageMenu {
                 shellMenuItems(state)
             } label: {
                 Image(systemName: "ellipsis")

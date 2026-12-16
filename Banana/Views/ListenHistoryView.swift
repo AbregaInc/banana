@@ -65,7 +65,7 @@ struct ListenHistoryView: View {
         .toolbar {
             if !history.events.isEmpty, !toasts.hiddenIDs.contains(DeleteUndo.listeningHistoryID) {
                 ToolbarItem(placement: .automatic) {
-                    Menu {
+                    PageMenu {
                         Button("Clear history", systemImage: "trash", role: .destructive) { DeleteUndo.listeningHistory(history) }
                     } label: { Image(systemName: "ellipsis") }
                 }
