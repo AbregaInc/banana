@@ -1471,9 +1471,10 @@ the Plan: the split view builds its detail column twice before anything is drawn
 
 A pass shows the travel worked out last time until its own recheck lands. The recheck phase gives one
 sample place a different way to get there and then takes it away; each time both the travel rows and the
-band the Plan draws for them must change over to the rechecked answer. The band is judged where it is
-on screen (the phone's day view); `recheck.png` shows it. Each screenshot is marked in the timeline
-(`rig.capture.*`).
+band the Plan draws for them must change over to the rechecked answer. So that a band is on screen,
+the phase adds a visit to that place two hours ahead (up to 23:00) and cancels it afterwards. The band is
+judged on the phone's day view, where `recheck.png` shows it; the Mac's grid draws only the hours in view,
+so there it is not judged (`bandOnScreen` 0). Each screenshot is marked in the timeline (`rig.capture.*`).
 
 Requests take a fixed 0.4 s, so milliseconds compare two builds on one Mac and are not device latency.
 The counts do not depend on the machine. Nothing here proves 120 Hz or input latency.

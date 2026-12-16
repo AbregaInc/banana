@@ -52,6 +52,22 @@ final class CalendarRigServer: @unchecked Sendable {
         save()
     }
 
+    func add(_ id: String, _ title: String, in calendar: String, at start: Date, minutes: Int, place: String) {
+        lock.lock(); defer { lock.unlock() }
+        put(["id": id, "iCalUID": id + "@plan.example", "status": "confirmed", "summary": title, "location": place,
+             "start": ["dateTime": GoogleCalendarDates.rfc3339(start)],
+             "end": ["dateTime": GoogleCalendarDates.rfc3339(start.addingTimeInterval(Double(minutes) * 60))]], in: calendar)
+        save()
+    }
+
+    func cancel(_ id: String, in calendar: String) {
+        lock.lock(); defer { lock.unlock() }
+        guard var event = decoded(calendar).first(where: { $0["id"] as? String == id }) else { return }
+        event["status"] = "cancelled"
+        put(event, in: calendar)
+        save()
+    }
+
     private func seed() {
         let today = Calendar.current.startOfDay(for: Date())
         func add(_ id: String, _ title: String, _ calendar: String, day: Int, hour: Double, minutes: Int, place: String? = nil) {

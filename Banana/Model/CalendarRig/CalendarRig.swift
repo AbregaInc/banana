@@ -232,10 +232,18 @@ final class CalendarRigDriver {
         let names: Set<String> = [place, "Studio"]
         let smart = SmartScheduleStore.shared
         let from = Date()
+        let visit = Self.laterToday(from)
+        if let visit {
+            server.add("visit", "Studio visit", in: CalendarRigServer.personal, at: visit, minutes: 45, place: place)
+            GoogleCalendarService.shared.invalidateEventCache()
+            await occurrences.recompute(reason: "rig visit")
+            await settle()
+        }
         let onScreen = drawnMode(to: names) != nil
+        let changed = Date()
         smart.setMode(.walk, forPlace: place, fallbackName: "Studio", coordinate: CalendarRig.place)
         await wait(30) { self.travel(to: place, other: .walk) == 0 }
-        let shown = since(from)
+        let shown = since(changed)
         await settle()
         capture("recheck")
         var carriedLeft = carried(to: place, other: .walk)
@@ -245,8 +253,22 @@ final class CalendarRigDriver {
         await settle()
         carriedLeft += carried(to: place, other: .drive)
         drawnCarried += onScreen && drawnMode(to: names) != .drive ? 1 : 0
+        if visit != nil {
+            server.cancel("visit", in: CalendarRigServer.personal)
+            GoogleCalendarService.shared.invalidateEventCache()
+            await occurrences.recompute(reason: "rig visit gone")
+            await settle()
+        }
         await close("recheck", since: from, values: ["shownAfter": shown, "carriedLeft": carriedLeft,
                                                     "drawnCarried": drawnCarried, "bandOnScreen": onScreen ? 1 : 0])
+    }
+
+    private static func laterToday(_ now: Date) -> Date? {
+        let calendar = Calendar.current
+        let soon = now.addingTimeInterval(2 * 3600)
+        let start = Date(timeIntervalSinceReferenceDate: (soon.timeIntervalSinceReferenceDate / 300).rounded(.up) * 300)
+        guard let latest = calendar.date(bySettingHour: 23, minute: 0, second: 0, of: now), start <= latest else { return nil }
+        return start
     }
 
     private func drawnMode(to places: Set<String>) -> TransitMode? {
