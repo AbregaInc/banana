@@ -4,15 +4,19 @@ import { compactPriorToolResults } from './context-archive.ts';
 import { availabilityCommand, availabilityPeriod, explicitTimedEvent, nutritionCommand, requestsUnsupportedAction } from './command-contracts.ts';
 import { currentInterval, intervalCandidate, suppliedInterval } from './mail-interval.ts';
 import {
+  asksAboutPastMeetings,
   asksForMailAnalysis,
   asksToFindMail,
   directConversationCommand,
   directPageCommand,
   explicitOneOffCalendarDraft,
   hideQuotedData,
+  meetingHistoryQuery,
   namedCalendarLookup,
   referencesMailbox,
   searchWithoutCourtesy,
+  startsNewSubject,
+  type EarlierExchange,
 } from './request-language.ts';
 import type {
   MailAttachmentEvidence,
@@ -22,6 +26,7 @@ import type {
   NativeMessage,
   NativeModelRequest,
   NativeModelResult,
+  NativeTextPart,
   NativeToolCallPart,
   NativeToolDefinition,
   NativeToolResultMessage,
@@ -246,7 +251,7 @@ First write a one-sentence requestSummary ignoring greetings/politeness. Set nee
 Supported operations:
 - open_page: navigate to calendar=plan; exercise=workouts; food=nutrition; notes=notes; routine=routines; podcasts=library; sleep/health=review; preferences=settings; email=mail; assistant=assistant.
 - day_plan: plain schedule/agenda card for ONE single day (today, tomorrow, yesterday, or one date) when no overlap, attendee/RSVP, recurring, join link, keyword, or calendar filter is requested.
-- list_calendar_events: multi-day calendar lists/ranges/audits, OR single-day analytical checks (overlaps, checking whether a specific time window is free or busy, attendees, RSVP/myResponse, othersAllDeclined, recurring, joinURL, calendar/keyword filters).
+- list_calendar_events: multi-day calendar lists/ranges/audits, OR single-day analytical checks (overlaps, checking whether a specific time window is free or busy, attendees, RSVP/myResponse, othersAllDeclined, recurring, joinURL, calendar/keyword filters), OR past meetings with a person or keyword (how many times, when last).
 - find_free_time: user's free calendar openings. search_contacts: look up contact email addresses (plan or mail). read_booking_link: user's booking link & types (plan or settings). read_personal_context: inspectable local personal context profile — working hours, calendar habits, frequent contacts, recurring workflows, saved preferences (plan, settings, or assistant).
 - prepare_event: NEW calendar event (one-off or recurring, guests, target calendar; missing time -> clarify/time).
 - prepare_event_update / prepare_event_cancel / prepare_event_rsvp: confirmable edits/moves, cancellations, or RSVP replies on existing Google Calendar events (plan).
@@ -422,7 +427,10 @@ export function synthesisRulesForTools(turnToolNames: ReadonlySet<string>, rawLa
         (asksCalendarCategories
           ? ' When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim.'
           : '') +
-        ' Never claim an event is missing if hasMore is true or window.isComplete is false.',
+        ' Never claim an event is missing if hasMore is true or window.isComplete is false.' +
+        (/\bhow (?:many|often)\b/i.test(unquoted)
+          ? ' For how many or how often, the number is totalCount (every matching event in the window, not only the returned items); state it with the checked range.'
+          : ''),
     );
   }
   if (turnToolNames.has('list_tasks')) {
@@ -597,7 +605,7 @@ const MAIL_SOURCE_PATTERN =
   /\b(?:e-?mails?|mail|mailbox|inbox|sent|starred|drafts|(?:email|mail|gmail|my) draft|attachments?|pdf|csv|gmail|threads?|messages?|conversation with)\b/i;
 
 const NON_MAIL_DOMAIN_PATTERN =
-  /\b(?:calendar|schedule|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
+  /\b(?:calendar|schedule|meet|meets|met|meetings?|events?|agenda|reminders?|tasks?|to-?dos?|weather|forecast|workouts?|exercise|sleep|hrv|recovery|calories|protein|carbs|macros|meals?|podcasts?|episodes?|routines?|notes?)\b/i;
 
 function mailConversationUserText(messages: ReadonlyArray<NativeMessage>): string {
   const userTexts = messages.filter(isUser).map((m) => m.text).filter((t) => t.trim().length > 0);
@@ -1750,11 +1758,125 @@ function foldMultiSelectCalls(calls: NativeToolCallPart[], availableOperations: 
   };
 }
 
+const historyCallPrefix = 'calendar-history-';
+const meetingHistoryArguments = { period: 'pastYear', includeAllDay: false, limit: 50 };
+
+function localNow(clockText: string): { date: string; minutes: number } | null {
+  const clock = clockText.match(/<current-clock>([\s\S]*?)<\/current-clock>/)?.[1];
+  if (!clock) return null;
+  try {
+    const parsed = JSON.parse(clock) as { date?: string; instant?: string; utcOffsetSeconds?: number };
+    if (typeof parsed.date !== 'string') return null;
+    const instant = typeof parsed.instant === 'string' ? Date.parse(parsed.instant) : NaN;
+    if (!Number.isFinite(instant) || typeof parsed.utcOffsetSeconds !== 'number') return { date: parsed.date, minutes: 24 * 60 };
+    const local = new Date(instant + parsed.utcOffsetSeconds * 1000);
+    return { date: parsed.date, minutes: local.getUTCHours() * 60 + local.getUTCMinutes() };
+  } catch {
+    return null;
+  }
+}
+
+function shortDay(date: string, today: string): string {
+  const day = new Date(date + 'T12:00:00Z');
+  if (!Number.isFinite(day.getTime())) return date;
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: 'UTC',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    ...(date.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' as const }),
+  }).format(day);
+}
+
+function meetingHistoryAnswer(request: NativeModelRequest): NativeModelResult {
+  const userIndex = request.messages.findLastIndex(isRequest);
+  const latest = userIndex >= 0 ? (request.messages[userIndex] as NativeUserMessage).text : '';
+  const history = meetingHistoryQuery(latest);
+  const pages = request.messages
+    .slice(userIndex + 1)
+    .filter((m): m is NativeToolResultMessage => isToolResult(m) && m.toolName === 'list_calendar_events' && !!m.toolCallId?.startsWith(historyCallPrefix));
+  const last = pages.at(-1);
+  if (!history || !last || last.isError) return text('I couldn’t read your calendar for that.');
+  let data: any;
+  try {
+    data = toolData(last);
+  } catch {
+    return text('I couldn’t read your calendar for that.');
+  }
+  if (data?.hasMore === true && typeof data.nextCursor === 'string' && pages.length < MAX_PAGINATION_CALLS) {
+    return call(
+      'list_calendar_events',
+      { ...meetingHistoryArguments, query: history.query, cursor: data.nextCursor },
+      historyCallPrefix + Date.now() + '-' + (++navigationSequence),
+    );
+  }
+  const now = localNow(requestClock(request));
+  const items = pages.flatMap((page) => {
+    try {
+      const value = toolData(page);
+      return Array.isArray(value?.items) ? (value.items as Array<Record<string, any>>) : [];
+    } catch {
+      return [];
+    }
+  });
+  const minutes = (clock: unknown) => {
+    const match = typeof clock === 'string' ? clock.match(/^(\d{2}):(\d{2})/) : null;
+    return match ? Number(match[1]) * 60 + Number(match[2]) : 0;
+  };
+  const met = items.filter(
+    (item) =>
+      item.myResponse !== 'declined' &&
+      typeof item.date === 'string' &&
+      (!now || item.date < now.date || (item.date === now.date && minutes(item.start) <= now.minutes)),
+  );
+  const more = data?.hasMore === true;
+  const count = `${more ? 'At least ' : ''}${met.length} ${met.length === 1 ? 'time' : 'times'} in the past year`;
+  const complete = data?.window?.isComplete === false ? ' Some calendars couldn’t be checked.' : '';
+  const recent = met.at(-1);
+  if (!recent) return text(`No meetings with ${history.query} in the past year.${complete}`);
+  const when = shortDay(recent.date, now?.date ?? recent.date);
+  const title = typeof recent.title === 'string' && recent.title.trim() ? recent.title.trim() : 'Untitled event';
+  return text(
+    history.asks === 'last'
+      ? `${when}: ${title}. ${count}.${complete}`
+      : `${count}. Most recent: ${title}, ${when}.${complete}`,
+  );
+}
+
+const isRequest = (m: NativeMessage): m is NativeUserMessage => isUser(m) && !COMPACTION_PREFIX.test(m.text);
+
+function earlierExchange(messages: ReadonlyArray<NativeMessage>, index: number): EarlierExchange {
+  const before = messages.slice(0, index);
+  const previous = before.findLastIndex(isRequest);
+  const exchange = before.slice(Math.max(previous >= 0 ? previous : before.findLastIndex(isUser), 0));
+  const replyText = exchange
+    .filter(isAssistant)
+    .flatMap((m) => m.content.filter((p): p is NativeTextPart => p.type === 'text').map((p) => p.text))
+    .join('\n');
+  const toolNames = exchange.flatMap((m) =>
+    isToolResult(m) ? [m.toolName] : isAssistant(m) ? m.content.filter((p): p is NativeToolCallPart => p.type === 'toolCall').map((p) => p.name) : [],
+  );
+  const summary = previous < 0 && !replyText && !toolNames.length ? before.findLast(isUser)?.text ?? '' : '';
+  const history = before
+    .flatMap((m) => (isUser(m) ? [m.text] : isAssistant(m) ? m.content.filter((p): p is NativeTextPart => p.type === 'text').map((p) => p.text) : []))
+    .join('\n');
+  return { userText: previous >= 0 ? (before[previous] as NativeUserMessage).text : summary, replyText, toolNames, history };
+}
+
+export function currentSubjectMessages(messages: NativeMessage[]): NativeMessage[] {
+  let start = 0;
+  messages.forEach((message, index) => {
+    if (index > 0 && isRequest(message) && startsNewSubject(message.text, earlierExchange(messages, index))) start = index;
+  });
+  return start > 0 ? messages.slice(start) : messages;
+}
+
 export async function routeGeneration(
   request: NativeModelRequest,
   rawGenerate: NativeGenerateFn,
   signal?: AbortSignal,
 ): Promise<NativeModelResult> {
+  request = { ...request, messages: currentSubjectMessages(request.messages) };
   const generate: NativeGenerateFn = async (next, abort) => {
     const result = await rawGenerate(next, abort);
     const calls = result.content?.filter((p): p is NativeToolCallPart => p.type === 'toolCall') ?? [];
@@ -1795,7 +1917,14 @@ export async function routeGeneration(
     }
     return call('search_app', { query: calendarQuery, section: 'plan' }, 'calendar-search-' + Date.now() + '-' + (++navigationSequence));
   }
+  const history = turn && isUser(turn) ? meetingHistoryQuery(turn.text) : null;
+  if (history && request.tools.some((tool) => tool.name === 'list_calendar_events')) {
+    return call('list_calendar_events', { ...meetingHistoryArguments, query: history.query }, historyCallPrefix + Date.now() + '-' + (++navigationSequence));
+  }
   const last = request.messages.at(-1);
+  if (last && isToolResult(last) && last.toolName === 'list_calendar_events' && last.toolCallId?.startsWith(historyCallPrefix)) {
+    return meetingHistoryAnswer(request);
+  }
   if (last && isToolResult(last) && last.toolName === 'check_calendar_interval') {
     if (!last.isError) {
       try {
@@ -2401,7 +2530,7 @@ export async function routeGeneration(
     read_personal_context:
       'Read the active account’s inspectable local personal context profile (pass section: "all", "working_hours", "calendar_habits", "contacts", "workflows", or "preferences" when asked, or omit section for all).',
     list_calendar_events:
-      'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (for single day set startDate and omit endDate). Use period: "upcoming" (omit startDate/endDate) for "upcoming", extra/misplaced checks, or bare day numbers without a month name. Use calendar only when a specific calendar name is stated. Omit cursor on the first call.',
+      'Read calendar events for the requested window without modifying anything. Make ONE call spanning ALL requested dates (for single day set startDate and omit endDate). Use period: "upcoming" (omit startDate/endDate) for "upcoming", extra/misplaced checks, or bare day numbers without a month name. Use period: "pastYear" with query for past meetings with a person or keyword. Use calendar only when a specific calendar name is stated. Omit cursor on the first call.',
     find_free_time:
       'Check free openings on included calendars. Use 24-hour HH:mm for after/before (morning: after "09:00", before "12:00"; afternoon: after "12:00", before "17:00"; evening: after "17:00", before "21:00"). Omit after/before if no time-of-day window was stated.',
     prepare_event:
@@ -2637,6 +2766,13 @@ export async function routeGeneration(
           if (day && !/\b(?:week|month|upcoming|days?)\b/i.test(unquoted)) {
             delete action.arguments.period;
             action.arguments.startDate = day;
+          } else if (
+            typeof action.arguments.query === 'string' &&
+            action.arguments.query.trim() &&
+            (action.arguments.period === undefined || action.arguments.period === 'upcoming') &&
+            asksAboutPastMeetings(latest)
+          ) {
+            action.arguments.period = 'pastYear';
           } else if (
             singleDate &&
             !asksUpcomingOrExtras &&

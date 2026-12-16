@@ -378,20 +378,27 @@ final class ShellSearch: ObservableObject {
         let observation = session.source.observeList(scope, limit: shown + 1) {
             [weak self] snapshot in
             guard let self, self.answered == query else { return }
-            if snapshot.rows.count > shown || snapshot.hasMore { self.groups.more.insert(.mail) } else { self.groups.more.remove(.mail) }
-            let hits = snapshot.rows.prefix(shown).map { row in
-                ShellSearchHit(id: "mail:\(row.id)", title: row.subject.isEmpty ? "(No subject)" : row.subject,
-                               detail: ShellSearchRules.mailDetail(subject: row.subject, snippet: row.snippet,
-                                                                   people: Self.people(row), date: Self.mailDate(row.date),
-                                                                   searched: searched),
-                               target: .mail(row.id))
-            }
-            if self.groups.mail != hits { self.groups.mail = hits }
+            self.show(mail: snapshot, searched: searched)
         }
         stopMail()
         mailObservation = observation
         #endif
     }
+
+    #if BANANA_UNRELEASED
+    func show(mail snapshot: MailListSnapshot, searched: String) {
+        let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
+        if snapshot.rows.count > shown || snapshot.hasMore { groups.more.insert(.mail) } else { groups.more.remove(.mail) }
+        let hits = snapshot.rows.prefix(shown).map { row in
+            ShellSearchHit(id: "mail:\(row.id)", title: row.subject.isEmpty ? "(No subject)" : row.subject,
+                           detail: ShellSearchRules.mailDetail(subject: row.subject, snippet: row.snippet,
+                                                               people: Self.people(row), date: Self.mailDate(row.date),
+                                                               searched: searched),
+                           target: .mail(row.id))
+        }
+        if groups.mail != hits { groups.mail = hits }
+    }
+    #endif
 
     private func stopMail() {
         #if !BANANA_PUBLIC

@@ -153,6 +153,9 @@ struct AssistantView: View {
             #if DEBUG
             await AssistantVerification.runIfRequested(assistant)
             await AssistantLifecycleVerification.runIfRequested(assistant)
+            #if os(iOS)
+            await SearchRedrawProbe.shared.runWhileConversationShows()
+            #endif
             #endif
         }
         .onReceive(NotificationCenter.default.publisher(for: .shellOpenAssistant)) { _ in
@@ -541,7 +544,12 @@ struct AssistantView: View {
             if assistant.isDiagnostic && !AppSupport.isDesignCapture {
                 Text("\(assistant.fixtureNoteCount) saved note\(assistant.fixtureNoteCount == 1 ? "" : "s")")
                     .font(.caption).accessibilityIdentifier("assistant.test.notes")
+                Text("\(assistant.summaryCount) summarized")
+                    .font(.caption).accessibilityIdentifier("assistant.test.summaries")
             }
+            #if os(iOS)
+            SearchRedrawProbeLabel()
+            #endif
             #endif
             if let eventContext {
                 HStack {
@@ -722,12 +730,20 @@ struct AssistantView: View {
                   systemImage: DeviceRole.current == .pad ? "ipad" : "iphone")
                 .font(.caption).foregroundStyle(.secondary)
                 .accessibilityIdentifier("assistant.offline.answered")
-            if !answer.redone {
+            switch AssistantPhoneAnswerFollowUp.of(answer, macReachable: assistant.macReachable) {
+            case .redoOnMac:
                 Button { assistant.redoOnMac(answer.id) } label: {
                     Text(AssistantOfflineCopy.redo).frame(minHeight: DS.Row.minHeight).contentShape(Rectangle())
                 }
                 .buttonStyle(.inline)
                 .accessibilityIdentifier("assistant.offline.redo")
+            case .macUnavailable:
+                Text(AssistantOfflineCopy.unavailable)
+                    .font(.caption).foregroundStyle(.secondary)
+                    .frame(minHeight: DS.Row.minHeight)
+                    .accessibilityIdentifier("assistant.offline.unavailable")
+            case .none:
+                EmptyView()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -2717,3 +2717,161 @@ test('routeGeneration handles noisy Stage-1 flags, disjunctive queries, parallel
   assert.equal(flightStage, 2);
   assert.equal(callPart(flightReadOut).name, 'read_mail_thread');
 });
+
+const pendingSubjectQuestion = 'I found no matching thread on this device.\nWhat is the subject of the email thread?';
+const decemberClock =
+  'Context\n<current-clock>{"date":"2026-12-16","instant":"2026-12-16T17:00:00Z","timeZone":"America/Toronto","utcOffsetSeconds":-18000}</current-clock>';
+const compactedMailTurns =
+  'The conversation history before this point was compacted into the following summary:\n\n<summary>\n## User Requests\n- When did I last email Omar from the climbing club?\n## Recent Decisions & Answers\n- ' +
+  pendingSubjectQuestion +
+  '\n</summary>';
+const afterUnansweredMailQuestion = (latest: string): NativeModelRequest => ({
+  instructions: decemberClock,
+  tools: ['read_mail_thread', 'search_mail', 'read_mail_inbox', 'list_calendar_events', 'day_plan', 'find_free_time', 'search_contacts'].map(tool),
+  messages: [
+    { role: 'user', text: compactedMailTurns },
+    { role: 'assistant', content: [{ type: 'text', text: pendingSubjectQuestion }] },
+    { role: 'user', text: latest },
+  ],
+});
+const historyPage = (id: string, data: Record<string, unknown>): NativeModelRequest['messages'] => [
+  { role: 'assistant', content: [{ type: 'toolCall', id, name: 'list_calendar_events', arguments: { query: 'Noor', period: 'pastYear' } }] },
+  { role: 'toolResult', toolCallId: id, toolName: 'list_calendar_events', text: JSON.stringify(data) },
+];
+const pastYearWindow = { start: '2025-12-16', end: '2026-12-16', timeZone: 'America/Toronto', source: 'googleLive', isComplete: true };
+
+test('a meeting count after an unanswered email question searches the past year of the calendar', async () => {
+  const out = await routeGeneration(afterUnansweredMailQuestion('How many times have I met with Noor?'), async () => {
+    throw new Error('the calendar search needs no classification');
+  });
+  assert.equal(callPart(out).name, 'list_calendar_events');
+  assert.deepEqual(callPart(out).arguments, { period: 'pastYear', includeAllDay: false, limit: 50, query: 'Noor' });
+  assert.match(callPart(out).id, /^calendar-history-/);
+});
+
+test('a question on a new subject reaches the model without the earlier turns or their pending question', async () => {
+  const seen: NativeModelRequest[] = [];
+  const out = await routeGeneration(afterUnansweredMailQuestion('Was Noor at any of my meetings last month?'), async (r) => {
+    seen.push(r);
+    return seen.length === 1 ? pick('list_calendar_events') : response('list_calendar_events', { query: 'Noor', period: 'lastMonth' });
+  });
+  assert.equal(seen.length, 2);
+  for (const r of seen) {
+    assert.deepEqual(r.messages, [{ role: 'user', text: 'Was Noor at any of my meetings last month?' }]);
+    assert.doesNotMatch(JSON.stringify(r.messages), /email thread|climbing club/);
+  }
+  const offered = seen[0].tools[0].parameters.properties!.operation.enum as string[];
+  for (const mail of deviceOnlyMailTools) assert.ok(!offered.includes(mail), mail);
+  assert.equal(callPart(out).name, 'list_calendar_events');
+  assert.deepEqual(callPart(out).arguments, { query: 'Noor', period: 'lastMonth' });
+});
+
+test('a follow-up and an answer to a pending question keep the conversation they continue', async () => {
+  const followUp: NativeModelRequest = {
+    instructions: decemberClock,
+    tools: ['list_calendar_events', 'day_plan', 'read_mail_thread'].map(tool),
+    messages: [
+      { role: 'user', text: 'Which meetings do I have with Noor this week?' },
+      { role: 'assistant', content: [{ type: 'text', text: 'You meet Noor Haddad on Thursday at 10:00.' }] },
+      { role: 'user', text: 'What about next week?' },
+    ],
+  };
+  let classified: NativeModelRequest | undefined;
+  await routeGeneration(followUp, async (r) => {
+    if (!classified) {
+      classified = r;
+      return pick('list_calendar_events');
+    }
+    return response('list_calendar_events', { query: 'Noor', period: 'nextWeek' });
+  });
+  assert.equal(classified!.messages.length, 3);
+
+  const answer = afterUnansweredMailQuestion('climbing club invoice');
+  const resumed = await routeGeneration(answer, async () => {
+    throw new Error('an answer to the subject question resumes without the model');
+  });
+  assert.equal(callPart(resumed).name, 'read_mail_thread');
+  assert.equal(callPart(resumed).arguments.query, 'climbing club invoice');
+});
+
+test('meeting words keep mail reads out of the choice even when earlier turns were about email', async () => {
+  const r: NativeModelRequest = {
+    instructions: decemberClock,
+    tools: ['read_mail_thread', 'search_mail', 'list_calendar_events', 'day_plan'].map(tool),
+    messages: [
+      { role: 'user', text: 'Find the email from Omar about Monday' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Omar asked to move the review to Monday.' }] },
+      { role: 'user', text: 'Who did I meet on Monday?' },
+    ],
+  };
+  let offered: string[] = [];
+  await routeGeneration(r, async (q) => {
+    if (!offered.length) {
+      offered = q.tools[0].parameters.properties!.operation.enum as string[];
+      return pick('list_calendar_events');
+    }
+    return response('list_calendar_events', { startDate: 'Monday' });
+  });
+  assert.ok(offered.includes('list_calendar_events'));
+  assert.ok(!offered.includes('read_mail_thread'));
+});
+
+test('meeting history answers count the meetings that happened and name the latest', async () => {
+  const items = [
+    { title: 'Coffee with Noor', date: '2026-02-03', weekday: 'Tuesday', start: '09:00', end: '09:30', isAllDay: false },
+    { title: 'Venue walkthrough', date: '2026-06-11', weekday: 'Thursday', start: '14:00', end: '15:00', isAllDay: false, myResponse: 'declined' },
+    { title: 'Lunch with Noor Haddad', date: '2026-12-02', weekday: 'Wednesday', start: '12:30', end: '13:30', isAllDay: false },
+    { title: 'Planning with Noor', date: '2026-12-16', weekday: 'Wednesday', start: '16:00', end: '16:30', isAllDay: false },
+  ];
+  const turn = (latest: string, ...pages: NativeModelRequest['messages'][]): NativeModelRequest => ({
+    instructions: decemberClock,
+    tools: ['list_calendar_events'].map(tool),
+    messages: [{ role: 'user', text: latest }, ...pages.flat()],
+  });
+  const never = async (): Promise<NativeModelResult> => {
+    throw new Error('the answer is read from the calendar result');
+  };
+  const page = historyPage('calendar-history-1', { window: pastYearWindow, items, totalCount: 4, returnedCount: 4, hasMore: false, query: 'Noor' });
+
+  const count = await routeGeneration(turn('How many times have I met with Noor?', page), never);
+  assert.equal(textPart(count).text, '2 times in the past year. Most recent: Lunch with Noor Haddad, Wed, Dec 2.');
+
+  const last = await routeGeneration(turn('When did I last meet Noor?', page), never);
+  assert.equal(textPart(last).text, 'Wed, Dec 2: Lunch with Noor Haddad. 2 times in the past year.');
+
+  const none = await routeGeneration(
+    turn('How many times have I met with Noor?', historyPage('calendar-history-2', { window: { ...pastYearWindow, isComplete: false }, items: [], totalCount: 0, returnedCount: 0, hasMore: false })),
+    never,
+  );
+  assert.equal(textPart(none).text, 'No meetings with Noor in the past year. Some calendars couldn’t be checked.');
+
+  const first = historyPage('calendar-history-3', { window: pastYearWindow, items: items.slice(0, 1), totalCount: 3, returnedCount: 1, hasMore: true, nextCursor: '1', query: 'Noor' });
+  const next = await routeGeneration(turn('How often do I meet Noor?', first), never);
+  assert.equal(callPart(next).name, 'list_calendar_events');
+  assert.deepEqual(callPart(next).arguments, { period: 'pastYear', includeAllDay: false, limit: 50, query: 'Noor', cursor: '1' });
+  const second = historyPage('calendar-history-4', { window: pastYearWindow, items: items.slice(1, 3), totalCount: 3, returnedCount: 2, hasMore: false, query: 'Noor' });
+  const combined = await routeGeneration(turn('How often do I meet Noor?', first, second), never);
+  assert.equal(textPart(combined).text, '2 times in the past year. Most recent: Lunch with Noor Haddad, Wed, Dec 2.');
+});
+
+test('a past keyword search chosen by the model covers the past year', async () => {
+  let calls = 0;
+  const out = await routeGeneration(
+    { ...request('Have I ever had a meeting with Noor Haddad?', ['list_calendar_events', 'day_plan']), instructions: decemberClock },
+    async () => (calls++ === 0 ? pick('list_calendar_events') : response('list_calendar_events', { query: 'Noor Haddad' })),
+  );
+  assert.deepEqual(callPart(out).arguments, { query: 'Noor Haddad', period: 'pastYear' });
+
+  let upcomingCalls = 0;
+  const upcoming = await routeGeneration(
+    { ...request('When is my next meeting with Noor Haddad?', ['list_calendar_events', 'day_plan']), instructions: decemberClock },
+    async () => (upcomingCalls++ === 0 ? pick('list_calendar_events') : response('list_calendar_events', { query: 'Noor Haddad', period: 'upcoming' })),
+  );
+  assert.deepEqual(callPart(upcoming).arguments, { query: 'Noor Haddad', period: 'upcoming' });
+});
+
+test('count questions answer from totalCount with the checked range', () => {
+  const rules = synthesisRulesForTools(new Set(['list_calendar_events']), 'How often did I have lunch with Noor this year?');
+  assert.match(rules, /totalCount/);
+  assert.doesNotMatch(synthesisRulesForTools(new Set(['list_calendar_events']), 'List my meetings with Noor'), /number is totalCount/);
+});
