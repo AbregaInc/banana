@@ -1027,14 +1027,22 @@ final class OccurrenceStore: ObservableObject {
         }
     }
 
-    private func flushTaskCompletions() {
-        guard !pendingTaskCompletions.isEmpty else { return }
+    func completeTaskNow(reminderID: String) -> String? {
+        completeTask(reminderID: reminderID)
+        taskCompletionFlush?.cancel()
+        taskCompletionFlush = nil
+        return flushTaskCompletions()[reminderID]
+    }
+
+    @discardableResult
+    private func flushTaskCompletions() -> [String: String] {
+        guard !pendingTaskCompletions.isEmpty else { return [:] }
         let changes = pendingTaskCompletions
         let dueMoves = pendingTaskDueMoves
         pendingTaskCompletions.removeAll(keepingCapacity: true)
         pendingTaskDueMoves.removeAll()
         let failures = reminders.applyCompleted(changes, dueMoves: dueMoves)
-        guard !failures.isEmpty else { return }
+        guard !failures.isEmpty else { return [:] }
         let attention = planAttentionIndex
         var toastMessage: String?
         for id in failures.keys.sorted() {
@@ -1048,6 +1056,7 @@ final class OccurrenceStore: ObservableObject {
         if let toastMessage {
             ToastCenter.shared.notify(toastMessage)
         }
+        return failures
     }
 
     func taskCompletionIsSettling(_ reminderID: String?) -> Bool {
@@ -1055,8 +1064,12 @@ final class OccurrenceStore: ObservableObject {
     }
 
     func markMissed(_ occurrence: Occurrence) async {
-        guard occurrence.canBeMarkedMissed, let id = occurrence.reminderID, let instance = occurrence.instanceDue,
-              let moved = reminders.moveOn(id, past: instance) else { return }
+        guard occurrence.canBeMarkedMissed, let id = occurrence.reminderID, let instance = occurrence.instanceDue
+        else { return }
+        guard let moved = reminders.moveOn(id, past: instance) else {
+            ToastCenter.shared.notify(TaskTicks.failureMessage(title: occurrence.title, reason: TaskTicks.notSaved))
+            return
+        }
         let ledger = MissedRepeats.shared
         let title = occurrence.title, externalID = occurrence.reminderExternalID
         let earlier = occurrence.missed?.count
@@ -1074,7 +1087,11 @@ final class OccurrenceStore: ObservableObject {
     }
 
     func rescheduleTask(reminderID: String, to newDue: Date) async {
-        reminders.reschedule(reminderID, to: newDue)
+        guard reminders.reschedule(reminderID, to: newDue) else {
+            let title = planAttentionIndex.reminderOffsets[reminderID]?.first.map { occurrences[$0].title }
+            ToastCenter.shared.notify(TaskTicks.failureMessage(title: title ?? "Reminder", reason: TaskTicks.notSaved))
+            return
+        }
         await recompute()
     }
 
@@ -1148,7 +1165,7 @@ final class OccurrenceStore: ObservableObject {
             externalID: updated.externalID,
             minutes: durationMinutes
         )
-        await recompute()
+        requestRecompute(reason: "task edited")
     }
 
     func eventAuthoringTemplates() async -> [CalendarEventTemplate] {
