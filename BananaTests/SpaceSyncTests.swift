@@ -928,6 +928,79 @@ final class SpaceSyncTests: XCTestCase {
         XCTAssertEqual(left, 0)
     }
 
+    private func mirrorFile() throws -> (root: URL, url: URL) {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return (root, root.appendingPathComponent("mirror.sqlite"))
+    }
+
+    func testARecordRefusedForItsShapeGoesUpOnceAnUpdatedAppReadsItDifferently() async throws {
+        let conversation = "assistant.conversation"
+        let (root, url) = try mirrorFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TestStore(types: [conversation])
+        let sealed: [String: JSONValue] = ["kid": .string("k1"), "sealed": .string("s1")]
+        store.items[conversation] = ["c": sealed]
+        server.refuse = [conversation: "bad"]
+        let before = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await before.seed(types: [conversation])
+        var seeded = await before.isSeeded
+        XCTAssertFalse(seeded)
+        await before.stop()
+
+        server.refuse = [:]
+        store.items[conversation] = ["c": ["v": .object(sealed)]]
+        let updated = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await updated.syncNow(reason: "test")
+        XCTAssertEqual(server.visible(type: conversation)["c"], ["v": .object(sealed)])
+        let status = await updated.status()
+        XCTAssertEqual(status.refused, 0)
+        XCTAssertEqual(status.pendingRecords, 0)
+        seeded = await updated.isSeeded
+        XCTAssertTrue(seeded, "the move off iCloud no longer waits on it")
+        XCTAssertEqual(store.items[conversation]?["c"], ["v": .object(sealed)])
+        await updated.stop()
+    }
+
+    func testARefusedRecordTheAppStillReadsTheSameWayStaysHereOnLaunch() async throws {
+        let (root, url) = try mirrorFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TestStore(types: [extra])
+        store.items[extra] = ["a": ["title": .string("A")]]
+        server.refuse = [extra: "bad"]
+        let before = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await before.seed(types: [extra])
+        await before.stop()
+
+        let sentBefore = server.requests.count
+        let again = try await engine("phone", hub: true, store: store, mirror: RecordMirror(url: url))
+        await again.syncNow(reason: "test")
+        let resent = server.requests.dropFirst(sentBefore).flatMap(\.changes).filter { $0.id == "a" }
+        XCTAssertTrue(resent.isEmpty)
+        let refused = await again.status().refused
+        XCTAssertEqual(refused, 1)
+        await again.stop()
+    }
+
+    func testARefusedSeedEditedAgainWaitsForTheAnswerInsteadOfStayingRefused() async throws {
+        let store = TestStore(types: [extra])
+        store.items[extra] = ["a": ["title": .string("A")]]
+        server.refuse = [extra: "bad"]
+        let phone = try await engine("phone", hub: true, store: store)
+        await phone.seed(types: [extra])
+        server.offline = ["phone"]
+        server.refuse = [:]
+        store.set(extra, "a", ["title": .string("B")])
+        await phone.syncNow(reason: "test")
+        let counts = try phone.mirror.read { try $0.seedCounts() }
+        XCTAssertEqual(counts.waiting, 1)
+        XCTAssertEqual(counts.rejected, 0)
+        server.offline = []
+        await phone.syncNow(reason: "test")
+        let seeded = await phone.isSeeded
+        XCTAssertTrue(seeded)
+    }
+
     func testAnItemMadeAgainOverATombstoneComesBackExactlyAsTheStoreHasIt() async throws {
         let store = TestStore(types: [extra])
         let phone = try await engine("phone", hub: true, store: store)

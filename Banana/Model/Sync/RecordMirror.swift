@@ -367,6 +367,12 @@ struct MirrorTransaction {
 
     func refusedCount() throws -> Int { try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM refused") ?? 0 }
 
+    static let refusedKeysSQL = "SELECT type, id FROM refused"
+
+    func refusedKeys() throws -> [RecordKey] {
+        try Row.fetchAll(db, sql: Self.refusedKeysSQL).map { RecordKey(type: $0["type"], id: $0["id"]) }
+    }
+
     func refusedSeedTypes() throws -> Set<String> {
         Set(try String.fetchAll(db, sql: "SELECT DISTINCT type FROM seedPending WHERE rejected = 1"))
     }
@@ -383,8 +389,11 @@ struct MirrorTransaction {
                          arguments: [key.type, key.id, field, sha]) != nil
     }
 
+    static let retrySeedSQL = "UPDATE seedPending SET rejected = 0 WHERE type = ? AND id = ? AND rejected = 1"
+
     func clearRefusals(_ key: RecordKey) throws {
         try db.execute(sql: "DELETE FROM refused WHERE type = ? AND id = ?", arguments: [key.type, key.id])
+        try db.execute(sql: Self.retrySeedSQL, arguments: [key.type, key.id])
         try db.execute(sql: "DELETE FROM blobRefused WHERE type = ? AND id = ?", arguments: [key.type, key.id])
     }
 
