@@ -321,7 +321,7 @@ final class OnboardingWalkUITest: XCTestCase {
         let google = app.buttons["google.continue"]
         XCTAssertTrue(google.waitForExistence(timeout: 6), "the calendar step did not come")
         XCTAssertTrue(text(containing: "Bring in your calendar and email", in: app).exists)
-        XCTAssertEqual(app.switches["onboarding.email"].value as? String, "1", "Email doesn't start on")
+        XCTAssertFalse(app.switches["onboarding.email"].exists, "Mail has its own switch again")
         pause(0.6)
         keep(app, "calendar-step")
         assertFullSize(google, "Continue with Google")
