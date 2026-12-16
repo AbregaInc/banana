@@ -190,60 +190,84 @@ struct MacMessageBubble: View {
     var statusFooter: AnyView? = nil
     var tile = false
     var loadMedia: ((Bool) async throws -> URL)? = nil
+    var pendingReaction: WhatsAppPendingReaction? = nil
+    var reactorName: (String) -> String = { $0 == WhatsAppReactionSummary.mine ? "You" : $0 }
+    var onReply: (() -> Void)? = nil
+    var onRetryReaction: (() -> Void)? = nil
+    var onDismissReaction: (() -> Void)? = nil
     let react: (String) -> Void
     @State private var hovering = false
     @FocusState private var reactionFocused: Bool
     @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
     @State private var choosingEmoji = false
     @State private var customEmoji = ""
+    @State private var showsReactors = false
 
-    private var choices: some View {
-        Group {
-            ForEach(["👍", "❤️", "😂", "😮", "😢", "🙏"], id: \.self) { emoji in
-                Button(emoji) { react(emoji) }
+    private var summary: WhatsAppReactionSummary { WhatsAppReactionSummary(reactions) }
+
+    private var copyText: String? {
+        guard let text = message.content?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return text
+    }
+
+    private func copy() {
+        guard let copyText else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(copyText, forType: .string)
+    }
+
+    @ViewBuilder private var choices: some View {
+        let mine = summary.mine
+        ControlGroup {
+            ForEach(WhatsAppReactionSummary.choices(mine: mine), id: \.self) { emoji in
+                Toggle(isOn: Binding(get: { mine == emoji }, set: { react($0 ? emoji : "") })) { Text(emoji) }
             }
-            Button("Choose emoji…") { customEmoji = ""; choosingEmoji = true }
-            if let mine = reactions["me"], !mine.isEmpty {
-                Divider()
-                Button("Remove my reaction") { react("") }
-            }
+        }
+        .controlGroupStyle(.palette)
+        .menuActionDismissBehavior(.enabled)
+        Button("Choose Emoji…") { customEmoji = ""; choosingEmoji = true }
+        if mine != nil {
+            Button("Remove Reaction") { react("") }
         }
     }
 
-    private var counts: [String: Int] {
-        reactions.values.filter { !$0.isEmpty }.reduce(into: [:]) { $0[$1, default: 0] += 1 }
-    }
-
-    private var hasReactions: Bool { !message.Revoked && reactions.values.contains { !$0.isEmpty } }
+    private var hasReactions: Bool { !message.Revoked && !summary.isEmpty }
 
     private var reactionBadge: some View {
-        let totals = counts
-        let emojis = totals.keys.sorted()
-        let count = totals.values.reduce(0, +)
-        let label = HStack(spacing: 2) {
-            Text(emojis.prefix(3).joined())
-            if count > 1 { Text("\(count)").monospacedDigit() }
-        }
-        .font(.caption).padding(.horizontal, 5).padding(.vertical, 1)
-        .background(.background, in: Capsule())
-        .overlay { Capsule().strokeBorder(Color.secondary.opacity(0.4), lineWidth: 0.5) }
-
-        return Group {
-            if emojis.count == 1, let emoji = emojis.first {
-                Button { react(reactions["me"] == emoji ? "" : emoji) } label: { label }
-                    .buttonStyle(.plain)
-            } else {
-                Menu {
-                    ForEach(emojis, id: \.self) { emoji in
-                        Button("\(emoji)  \(totals[emoji] ?? 0)") { react(reactions["me"] == emoji ? "" : emoji) }
-                    }
-                } label: { label }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden)
+        let summary = summary
+        return Button { showsReactors = true } label: {
+            HStack(spacing: 2) {
+                Text(summary.shown.joined())
+                if summary.total > 1 { Text("\(summary.total)").monospacedDigit() }
+                if let pendingReaction { WhatsAppReactionProgress(pending: pendingReaction) }
+            }
+            .font(.caption).padding(.horizontal, 5).padding(.vertical, 1)
+            .background(.background, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(summary.mine == nil ? Color.secondary.opacity(0.4) : Color.accentColor.opacity(0.7), lineWidth: summary.mine == nil ? 0.5 : 1)
             }
         }
+        .buttonStyle(.plain)
         .fixedSize()
-        .accessibilityLabel(totals.keys.sorted().map { "\($0), \(totals[$0] ?? 0) reactions" }.joined(separator: ", "))
-        .disabled(!canReact)
+        .help("Show who reacted")
+        .accessibilityLabel("Reactions: " + summary.spoken)
+        .accessibilityValue(pendingReaction.map(WhatsAppReactionProgress.spoken) ?? "")
+        .popover(isPresented: $showsReactors, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(summary.reactors, id: \.actor) { reactor in
+                    HStack(spacing: 8) {
+                        Text(reactor.emoji)
+                        Text(verbatim: reactorName(reactor.actor))
+                        Spacer(minLength: 12)
+                        if reactor.isMine && canReact {
+                            Button("Remove") { react(""); showsReactors = false }
+                        }
+                    }
+                }
+            }
+            .padding()
+            .frame(minWidth: 200, alignment: .leading)
+        }
     }
 
     @ViewBuilder private var reactionMenu: some View {
@@ -254,7 +278,7 @@ struct MacMessageBubble: View {
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .focused($reactionFocused)
             .opacity(hovering || reactionFocused || voiceOver || choosingEmoji ? 1 : 0)
-            .accessibilityLabel("React to message").help("React to message").disabled(!canReact)
+            .accessibilityLabel("React").help("React").disabled(!canReact)
             .popover(isPresented: $choosingEmoji) {
                 VStack {
                     TextField("Emoji", text: $customEmoji).frame(width: 110)
@@ -351,10 +375,29 @@ struct MacMessageBubble: View {
                 }
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(sender)
+                .accessibilityActions {
+                    if statusFooter == nil && canReact && message.content != nil { Button("React") { choosingEmoji = true } }
+                    if let onReply { Button("Reply", action: onReply) }
+                    if copyText != nil { Button("Copy", action: copy) }
+                    if hasReactions { Button("Show reactions") { showsReactors = true } }
+                }
                 .help(message.Timestamp?.formatted() ?? sender)
                 .contentShape(Rectangle())
                 .onHover { hovering = $0 }
-                .contextMenu { if statusFooter == nil { if let actions { actions }; if canReact && !message.Revoked && message.content != nil { choices } } }
+                .contextMenu {
+                    if statusFooter == nil {
+                        if canReact && !message.Revoked && message.content != nil {
+                            choices
+                            Divider()
+                        }
+                        if let onReply { Button("Reply", action: onReply) }
+                        if copyText != nil { Button("Copy", action: copy) }
+                        if let actions { actions }
+                    }
+                }
+                if !tile, let pendingReaction, pendingReaction.canRetry {
+                    WhatsAppReactionFooter(pending: pendingReaction, onRetry: { onRetryReaction?() }, onDismiss: { onDismissReaction?() })
+                }
 
             }
             if !tile && !message.FromMe { Spacer(minLength: 8) }

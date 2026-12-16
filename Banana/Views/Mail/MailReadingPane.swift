@@ -225,7 +225,7 @@ struct MailPaneMoreMenu: View {
 
     var body: some View {
         let state = commands.snapshot
-        Menu {
+        PageMenu {
             Section {
                 Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
@@ -256,7 +256,6 @@ struct MailPaneMoreMenu: View {
                 .accessibilityIdentifier("mail.more.details")
                 MailDiscardDraftItem(session: session)
             }
-            ReportProblemMenuItem()
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))

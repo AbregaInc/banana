@@ -291,6 +291,29 @@ extension View {
     func problemReporting() -> some View { modifier(ProblemReporting()) }
 }
 
+extension ProblemReportPageContext {
+    static func conversation(_ reported: ReportedConversation) -> ProblemReportPageContext {
+        ProblemReportPageContext(row: .fixed("Conversation details"), context: reported.context)
+    }
+}
+
+struct ProvidesConversationReport: ViewModifier {
+    let page: AppSection
+    let reported: () -> ReportedConversation
+    @State private var owner = Owner()
+
+    final class Owner {}
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                let reported = reported
+                ProblemReportCenter.shared.provide(page, owner: ObjectIdentifier(owner)) { .conversation(reported()) }
+            }
+            .onDisappear { ProblemReportCenter.shared.withdraw(page, owner: ObjectIdentifier(owner)) }
+    }
+}
+
 struct ReportProblemMenuItem: View {
     var body: some View {
         Button { ProblemReportCenter.shared.open() } label: {

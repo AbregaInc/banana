@@ -200,8 +200,6 @@ struct WhatsAppConversationView: View {
     @State private var messages: [WhatsAppText] = []
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
     @State private var reactions: [String: [String: String]] = [:]
-    @State private var reacting = Set<String>()
-    @State private var reactionNotice: String?
     @State private var cursor: String?
     @State private var earlierPage: String?
     private struct PageRequest: Hashable { let refresh: Int; let cursor: String? }
@@ -326,7 +324,7 @@ struct WhatsAppConversationView: View {
                 } else { header }
                 Spacer()
                 WhatsAppActivityLabel(activity: account.activity)
-                Menu {
+                PageMenu {
                     Button("Open WhatsApp for calls…") { openNativeChat() }
                     Button("Disappearing messages…") { timerSeconds = nil; sheet = .timer }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -496,7 +494,6 @@ struct WhatsAppConversationView: View {
                 .defaultScrollAnchor(.bottom)
                 .defaultScrollAnchor(.top, for: .alignment)
             }
-            if let reactionNotice { Text(reactionNotice).font(.callout) }
             if let notice { Text(notice).font(.callout) }
             if unconfirmed && !sending {
                 HStack(spacing: 10) {
@@ -533,6 +530,10 @@ struct WhatsAppConversationView: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10).frame(minWidth: 260)
+        .modifier(ProvidesConversationReport(page: .mail) {
+            ReportedConversation(service: "whatsapp", kind: chat.kind, transport: "connector", online: account.connection == .online,
+                                 messageIDs: messages.map(\.id), waiting: account.reportedWaiting(in: chat.id, account: accountID))
+        })
         .quickLookPreview($albumSelection, in: albumURLs)
         .onReceive(replyRequests) { draftController.requestFocus() }
         .onAppear {
@@ -847,6 +848,7 @@ struct WhatsAppConversationView: View {
             if items != grouped { items = grouped }
             if page == nil {
                 account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
+                account.reconcileReactions(history.reactions, in: chat.id, account: accountID)
             }
         } catch { if !Task.isCancelled && page == earlierPage { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
     }
@@ -855,9 +857,12 @@ struct WhatsAppConversationView: View {
         let sender = message.FromMe ? "You" : (chat.kind == "dm" ? account.names.person(chat.jid, suggested: WhatsAppNames.human(chat.name) ?? message.SenderName) : account.names.person(message.SenderJID, suggested: message.SenderName))
         let participant = message.FromMe ? account.names.linkedJID : (chat.kind == "dm" ? chat.jid : message.SenderJID)
         let reference = participant.flatMap { EntityReference.whatsAppParticipant(account.names.key($0), name: sender) }
+        let pendingReaction = account.pendingReaction(to: message.id, in: chat.id, account: accountID)
+        var shownReactions = reactions[message.id] ?? [:]
+        if let pendingReaction { shownReactions[WhatsAppReactionSummary.mine] = pendingReaction.emoji }
         return MacMessageBubble(message: message, sender: sender, senderReference: reference, showsSender: showsSender && !message.FromMe && chat.kind == "group", showsTime: showsTime,
-            quote: quotes[message.id], reactions: reactions[message.id] ?? [:],
-            canReact: message.canInteract && account.connection == .online && !reacting.contains(message.id) && (reactionSender(message) != nil),
+            quote: quotes[message.id], reactions: shownReactions,
+            canReact: message.canInteract && account.connection == .online && (reactionSender(message) != nil),
             recoveryLabel: recoveryNotices.first { $0.id == message.id }, online: account.connection == .online,
             actions: AnyView(actions(for: message,sender: sender)), controls: AnyView(controls(for: message)),
             ballot: message.BananaPoll.map { poll in
@@ -874,8 +879,12 @@ struct WhatsAppConversationView: View {
                     }
                     await load(page: earlierPage)
                 })
-            }, album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) }) { emoji in
-                Task { await react(emoji, to: message) }
+            }, album: album, tile: tile, loadMedia: { try await account.inlineMedia(message, account: accountID, recover: $0) },
+            pendingReaction: pendingReaction, reactorName: displayName,
+            onReply: message.canInteract ? { reply(to: message, sender: sender) } : nil,
+            onRetryReaction: { if let pendingReaction { account.retryReaction(id: pendingReaction.id) } },
+            onDismissReaction: { if let pendingReaction { account.dismissReaction(id: pendingReaction.id) } }) { emoji in
+                react(emoji, to: message)
             }
     }
 
@@ -986,23 +995,20 @@ struct WhatsAppConversationView: View {
         return await account.perform(action, in: chat.id, account: accountID)
     }
 
+    private func reply(to message: WhatsAppText, sender: String) {
+        draftController.setQuote(
+            id: message.id,
+            sender: reactionSender(message) ?? "",
+            name: sender,
+            preview: message.body
+        )
+    }
+
     @ViewBuilder private func actions(for message: WhatsAppText, sender: String) -> some View {
         if message.canInteract {
-            Button("Reply") {
-                draftController.setQuote(
-                    id: message.id,
-                    sender: reactionSender(message) ?? "",
-                    name: sender,
-                    preview: message.body
-                )
-            }
             if message.BananaPoll == nil, message.albumTitle == nil,
                (!message.Text.isEmpty && message.MediaType.isEmpty || ["image","video","document","audio","sticker"].contains(message.MediaType)) {
                 Button("Forward…") { target = message; destination = nil; forwardSearch = ""; sheet = .forward }
-            }
-            if message.FromMe {
-                Button("Delete for everyone…",role: .destructive) { target = message; confirmDelete = true }
-                    .disabled(sending || unconfirmed || account.connection != .online)
             }
             if message.FromMe, let timestamp = message.Timestamp, (0...1200).contains(Date.now.timeIntervalSince(timestamp)), !message.Text.isEmpty, message.MediaType.isEmpty, message.BananaPoll == nil {
                 Button("Edit…") {
@@ -1016,6 +1022,11 @@ struct WhatsAppConversationView: View {
                 Button("View reactions") { target = message; sheet = .reactions }
             }
             if message.BananaPoll != nil { Button("View votes") { target = message; sheet = .voters } }
+            if message.FromMe {
+                Divider()
+                Button("Delete for everyone…",role: .destructive) { target = message; confirmDelete = true }
+                    .disabled(sending || unconfirmed || account.connection != .online)
+            }
         }
     }
 
@@ -1071,20 +1082,9 @@ struct WhatsAppConversationView: View {
         return chat.kind == "group" ? nil : chat.jid
     }
 
-    private func react(_ emoji: String, to message: WhatsAppText) async {
-        guard let sender = reactionSender(message), account.connection == .online, reacting.insert(message.id).inserted else { return }
-        defer { reacting.remove(message.id) }
-        do {
-            let data = try await account.read(.react(chat: chat.id, message: message.id, sender: sender, emoji: emoji), account: accountID)
-            await account.resolveReceiptIdentity(data, target: chat.id, account: accountID)
-            guard try WhatsAppInbox.acceptedReaction(data, in: chat.id, target: message.id, emoji: emoji, names: account.names) else {
-                throw WhatsAppInbox.Failure.invalidResponse
-            }
-            reactions[message.id, default: [:]]["me"] = emoji
-            reactionNotice = nil
-        } catch {
-            reactionNotice = "Reaction unconfirmed. Check the message before trying again."
-        }
+    private func react(_ emoji: String, to message: WhatsAppText) {
+        guard let sender = reactionSender(message), account.connection == .online else { return }
+        account.enqueueReaction(emoji, to: message, sender: sender, account: accountID)
     }
 
     private func suggest() async {
