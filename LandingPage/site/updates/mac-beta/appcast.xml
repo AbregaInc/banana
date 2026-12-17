@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (236)</title>
-      <description>Block domain is ready the first time you open the ••• menu on an email; meeting notes in event details no longer cut off.</description>
+      <title>Banana Beta 1.0.9 (237)</title>
+      <description>Inbox and Secondary folders with Focus; WhatsApp photos open in Preview; plain-text email reads as paragraphs.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-236/Banana.dmg" length="421744871" type="application/octet-stream" sparkle:version="236" sparkle:shortVersionString="1.0.9" sparkle:edSignature="0f3XtxdINC0r8tfr0zdogmUD1w/n6Mh4lhvTIeTEqML/nTdq4PYGYIqkvBN83rWQKh31OEaheWqItHuvY/Q5Ag==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-237/Banana.dmg" length="421769819" type="application/octet-stream" sparkle:version="237" sparkle:shortVersionString="1.0.9" sparkle:edSignature="xksXxe97bVcfESbpMexGq9DFyIVSoV3xA6LEmCJjptVFesUIgzn9i1va33LjxJDp4jWpr79pn4ulMxyUqjsVBw==" />
     </item>
   </channel>
 </rss>
