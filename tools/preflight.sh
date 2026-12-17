@@ -166,18 +166,20 @@ print("    %s passed, %s failed, %s skipped" % (d.get("passedTests"), d.get("fai
   fi
   return $rc
 }
-unit_tests() { unit_build "$@" && unit_run "$@"; }
-unit_lane() { check unit unit_tests Debug Banana .build/sim; }
+unit_build_lane() {
+  [[ "$skip" == *",unit,"* ]] || check unit-build unit_build Debug Banana .build/sim
+}
 optimized_build_lane() {
   [[ "$skip" == *",unit-optimized,"* ]] || check unit-optimized-build unit_build Release BananaModelTests .build/sim-release
 }
 
-say "  running side by side: tools tests, $channel builds, Debug unit build and tests, optimized unit build"
+say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the unit tests then run alone"
 lane a tools_lane
 lane b apple_lane
-lane c unit_lane
+lane c unit_build_lane
 lane d optimized_build_lane
 join_lanes
+check unit unit_run Debug Banana .build/sim
 check unit-optimized unit_run Release BananaModelTests .build/sim-release
 
 service_tests() {

@@ -174,15 +174,16 @@ touch "$2/Test.pkg"''')
         lines = (self.root / 'events').read_text().split('\n')
         return result.returncode, result.stdout + result.stderr, {line: i for i, line in enumerate(lines) if line}
 
-    def test_the_builds_run_side_by_side_and_the_optimized_tests_run_alone(self):
+    def test_the_builds_run_side_by_side_and_each_test_pass_runs_alone_after_them(self):
         code, output, at = self.run_checks()
         self.assertEqual(code, 0, output)
         self.assertLess(at['begin build-Release'], at['end mac'])
         self.assertLess(at['begin build-Debug'], at['end mac'])
         self.assertLess(at['begin mac'], at['end build-Release'])
-        others = ('end mac', 'end build-Debug', 'end build-Release', 'end test-Debug')
-        self.assertGreater(at['begin test-Release'], max(at[name] for name in others))
-        for step in ('tools-tests', 'mac-beta', 'unit', 'unit-optimized-build', 'unit-optimized'):
+        builds = max(at[name] for name in ('end mac', 'end build-Debug', 'end build-Release'))
+        self.assertGreater(at['begin test-Debug'], builds)
+        self.assertGreater(at['begin test-Release'], at['end test-Debug'])
+        for step in ('tools-tests', 'mac-beta', 'unit-build', 'unit', 'unit-optimized-build', 'unit-optimized'):
             self.assertRegex(output, rf'\n{step} +ok ')
         self.assertIn('PREFLIGHT PASSED', output)
 

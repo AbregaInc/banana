@@ -162,7 +162,8 @@ final class ModuleFenceTests: XCTestCase {
         var problems: [String] = []
         for module in all {
             for marker in module.markers where marker.allSatisfy({ $0.isLetter || $0.isNumber }) {
-                let declarations = sources.filter { _, text in
+                let mentions = sources.filter { _, text in text.contains(marker) }
+                let declarations = mentions.filter { _, text in
                     ["class", "struct", "enum", "actor"].contains { text.contains("\($0) \(marker) ") || text.contains("\($0) \(marker):") || text.contains("\($0) \(marker){") }
                 }
                 if !declarations.isEmpty {
@@ -170,7 +171,7 @@ final class ModuleFenceTests: XCTestCase {
                         problems.append("\(marker) is declared in \(path), outside \(module.name)")
                     }
                 } else {
-                    let references = sources.filter { _, text in
+                    let references = mentions.filter { _, text in
                         text.contains("\(marker).") || text.contains("\(marker)(")
                     }
                     if references.isEmpty {
