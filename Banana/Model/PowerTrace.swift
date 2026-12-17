@@ -100,3 +100,31 @@ struct HighCPUReport {
         return line
     }
 }
+
+enum PowerSampling {
+    static func interval(perfTrace: Bool, visible: Bool, playing: Bool, suspendable: Bool) -> TimeInterval {
+        if perfTrace { return 5 }
+        guard suspendable else { return 20 }
+        if visible { return 15 }
+        return playing ? 30 : 5
+    }
+
+    static func tolerance(for interval: TimeInterval) -> TimeInterval {
+        min(5, interval * 0.2)
+    }
+}
+
+struct PowerWindow: Equatable {
+    private(set) var cpuSeconds = 0.0
+    private(set) var wallSeconds = 0.0
+    private(set) var maxPercent = 0.0
+
+    var averagePercent: Double { wallSeconds > 0 ? cpuSeconds / wallSeconds * 100 : 0 }
+
+    mutating func add(cpuSeconds used: Double, over elapsed: Double) {
+        guard elapsed > 0 else { return }
+        cpuSeconds += max(0, used)
+        wallSeconds += elapsed
+        maxPercent = max(maxPercent, max(0, used) / elapsed * 100)
+    }
+}
