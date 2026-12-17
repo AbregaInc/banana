@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (235)</title>
-      <description>WhatsApp groups no longer show a line for each member tag change.</description>
+      <title>Banana Beta 1.0.9 (236)</title>
+      <description>Block domain is ready the first time you open the ••• menu on an email; meeting notes in event details no longer cut off.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-235/Banana.dmg" length="398827968" type="application/octet-stream" sparkle:version="235" sparkle:shortVersionString="1.0.9" sparkle:edSignature="Rk2BCmne/OxFRj3cdRJK3gIA+q9/Uorre3RccvKFTDtZOZEAT6sYDKq30TdL3MQ2fd9qP0jBVTWfOPDU/Gc4DA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-236/Banana.dmg" length="421744871" type="application/octet-stream" sparkle:version="236" sparkle:shortVersionString="1.0.9" sparkle:edSignature="0f3XtxdINC0r8tfr0zdogmUD1w/n6Mh4lhvTIeTEqML/nTdq4PYGYIqkvBN83rWQKh31OEaheWqItHuvY/Q5Ag==" />
     </item>
   </channel>
 </rss>
