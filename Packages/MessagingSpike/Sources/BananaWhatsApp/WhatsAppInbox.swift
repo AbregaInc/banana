@@ -89,8 +89,10 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
     public var isProtocolOnly: Bool {
         if PayloadKind == "pollUpdateApplied" || isUnclassifiedBlank { return true }
         guard BananaArchiveNotice == nil, let kind = missingPayloadKind else { return false }
-        return ["senderKeyDistributionMessage", "protocolMessage:APP_STATE_SYNC_KEY_SHARE", "protocolMessage:HISTORY_SYNC_NOTIFICATION", "protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"].contains(kind)
+        return kind == "senderKeyDistributionMessage" || (kind.hasPrefix("protocolMessage:") && !Self.shownProtocolKinds.contains(kind))
     }
+
+    static let shownProtocolKinds: Set<String> = ["protocolMessage:EPHEMERAL_SETTING"]
 
     public var BananaNotice: String? {
         if let BananaArchiveNotice { return BananaArchiveNotice }
@@ -134,7 +136,6 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
         case "invoiceMessage": return "Shared invoice"
         case "encEventResponseMessage": return "Event response received"
         case "newsletterAdminInviteMessage": return "Channel admin invitation"
-        case "protocolMessage:GROUP_MEMBER_LABEL_CHANGE": return "Group member tag updated"
         case "protocolMessage:EPHEMERAL_SETTING": return "Disappearing-message timer changed"
         default: return "Unsupported WhatsApp message"
         }

@@ -88,4 +88,22 @@ final class MailIndexSchemaTests: XCTestCase {
             XCTAssertTrue(details.contains("SEARCH m USING INDEX message_by_thread"), details)
         }
     }
+
+    func testOvernightCandidateQueryReadsOneThreadThroughIndexes() throws {
+        let queue = try DatabaseQueue()
+        var migrations = DatabaseMigrator()
+        MailIndexSchema.register(in: &migrations)
+        MailActionIndex.register(in: &migrations)
+        try migrations.migrate(queue)
+        try queue.read { db in
+            let details = try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + MailOvernightDrafts.latestInboundSQL,
+                                           arguments: ["a@example.com", "thread-1", 0, 0, 0, nil, nil])
+                .map { $0["detail"] as String }
+                .joined(separator: "\n")
+            XCTAssertFalse(details.contains("SCAN a"), details)
+            XCTAssertFalse(details.contains("SCAN t"), details)
+            XCTAssertFalse(details.contains("SCAN m"), details)
+            XCTAssertTrue(details.contains("USING INDEX message_by_thread"), details)
+        }
+    }
 }

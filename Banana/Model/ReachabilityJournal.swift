@@ -24,3 +24,17 @@ struct ReachabilityJournal: Equatable, Sendable {
         return "\(peer) not reachable" + (heldReason.map { ": \($0)" } ?? "")
     }
 }
+
+struct LinkCallJournal: Equatable, Sendable {
+    private var outcomes: [String: String] = [:]
+
+    mutating func note(_ operation: String, host: String, step: String, reason: String?) -> String? {
+        let key = operation + "\n" + host
+        let outcome = reason.map { step + ": " + $0 } ?? "answered"
+        guard outcomes[key] != outcome else { return nil }
+        let first = outcomes[key] == nil
+        outcomes[key] = outcome
+        if reason == nil && first { return nil }
+        return reason == nil ? "\(operation) to \(host) answered" : "\(operation) to \(host) failed at \(outcome)"
+    }
+}

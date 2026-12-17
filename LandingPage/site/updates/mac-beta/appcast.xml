@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (231)</title>
-      <description>Away from home, your phone reaches this Mac through Banana Cloud.</description>
+      <title>Banana Beta 1.0.9 (235)</title>
+      <description>WhatsApp groups no longer show a line for each member tag change.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-231/Banana.dmg" length="398869268" type="application/octet-stream" sparkle:version="231" sparkle:shortVersionString="1.0.9" sparkle:edSignature="ZxZ4YbTowPTYG2R24+kvTvyeGOJ6yAh3WDwvCeu4SIqtryD8KTx5ITUDdwrWpWA+WkH1CYWaUZOQJ4ZEyCwjDw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-235/Banana.dmg" length="398827968" type="application/octet-stream" sparkle:version="235" sparkle:shortVersionString="1.0.9" sparkle:edSignature="Rk2BCmne/OxFRj3cdRJK3gIA+q9/Uorre3RccvKFTDtZOZEAT6sYDKq30TdL3MQ2fd9qP0jBVTWfOPDU/Gc4DA==" />
     </item>
   </channel>
 </rss>

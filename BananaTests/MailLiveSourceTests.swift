@@ -300,73 +300,151 @@ import CoreText
         XCTAssertEqual(source.accounts.first(where: { $0.id == account })?.lastSyncAt, clock.now)
     }
 
-    #if os(macOS) && BANANA_AI
-    @available(macOS 26.0, *)
-    func testOvernightSchedulerWritesReviewDraftAndScansLaterArrival() async throws {
+    #if BANANA_AI
+    @available(iOS 26.0, macOS 26.0, *)
+    private final class OvernightRig {
+        let stores: MailStores
+        let source: MailLiveSource
+        let intent: MailIntentStore
+        let account: String
+        let scope = "overnight-rig"
+        let suite = "overnight-rig-" + UUID().uuidString
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        var night: MailDraftNight { MailDraftNight(start: start, end: start.addingTimeInterval(8 * 3600)) }
+        var lines: [String] = []
+
+        init(stores: MailStores, source: MailLiveSource, intent: MailIntentStore, account: String) {
+            self.stores = stores; self.source = source; self.intent = intent; self.account = account
+        }
+
+        func receive(_ id: String, _ body: String, minute: Int, labels: [String] = ["INBOX"], to: [String]? = nil,
+                     from: String = "Colleague <colleague@plan.example>") async throws {
+            let date = Int64(start.addingTimeInterval(Double(minute * 60)).timeIntervalSince1970 * 1000)
+            let headers = [GmailHeader(name: "From", value: from), .init(name: "To", value: (to ?? [account]).joined(separator: ", ")),
+                           .init(name: "Subject", value: "Question " + id), .init(name: "Message-ID", value: "<" + id + "@plan.example>")]
+            let wire = GmailMessage(id: id, threadId: id, labelIds: labels, snippet: body, internalDate: date,
+                payload: GmailPart(partId: "p", mimeType: "text/plain", headers: headers, body: .init(data: Data(body.utf8).base64EncodedString())))
+            let fetched = FetchedMessage(wire: wire, floor: 10, headers: MessageHeaders(payload: wire.payload), structure: nil)
+            _ = try await MailWriter(stores: stores, sink: nil).transact { db in
+                try MailMessageImporter.apply(fetched, account: self.account, myAddresses: [self.account], in: db)
+            }
+            let blobs = MailBlobStore(stores: stores)
+            try await blobs.put(wire, account: account, extraction: MIMEStructure.extract(try XCTUnwrap(wire.payload)), ftsRowID: date, at: date)
+            _ = try await blobs.prepare(account: account, messageID: id, at: date)
+        }
+
+        var replies = 0
+
+        func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.") async {
+            let date = start.addingTimeInterval(Double(minute * 60))
+            let pass = MailOvernightPass(suiteName: suite, clock: { date }, accounts: [account], isEnabled: { _ in true })
+            await pass.run(night: night, source: source, isEditing: { _ in false },
+                invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
+                makeProvider: { model }, makeWriter: { .wrapping(model) }, calendarAuthorized: { _ in true },
+                reply: { context, _, _, _ in
+                    self.replies += 1
+                    XCTAssertEqual(context.selectedMessageID?.account, self.account)
+                    return MailAIRun(outcome: .draft(reply), model: "fixture", thinking: .low)
+                },
+                onVoiceFeedback: nil, log: { self.lines.append($0) })
+        }
+
+        func drafts() async throws -> [MailDraftRecord] {
+            try await intent.draftPage(scope: scope, account: account, outbox: false, before: nil, limit: 20)
+        }
+
+        static func model(asking question: String, failingOn trouble: String? = nil,
+                          classified: @escaping (String) -> Void = { _ in }) -> ([String: Any]) async throws -> String {
+            { request in
+                let text = (request["messages"] as? [[String: String]])?.last?["text"] ?? ""
+                classified(text)
+                if let trouble, text.contains(trouble) { throw URLError(.timedOut) }
+                let answer: [String: Any] = text.contains(question) ? ["action": "draft", "quote": question] : ["action": "skip", "quote": ""]
+                let inner = String(decoding: try JSONSerialization.data(withJSONObject: answer), as: UTF8.self)
+                return String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": inner]]]), as: UTF8.self)
+            }
+        }
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    private func overnightRig() async throws -> OvernightRig {
         let stores = try await stores()
         let access = Access(); access.grant = .granted
         let account = try XCTUnwrap(access.connectedAccountIDs.first)
         let api = MailDraftDriverTests.Provider()
         let intent = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
         let source = MailLiveSource(stores: stores, access: access, api: api, deliveryAllowed: { _ in true })
-        let scope = "nightly-scheduler-test"
-        try await source.prepareDrafts(intent: intent, scope: scope, api: api, contextAllowed: { false },
+        let rig = OvernightRig(stores: stores, source: source, intent: intent, account: account)
+        try await source.prepareDrafts(intent: intent, scope: rig.scope, api: api, contextAllowed: { false },
                                        compose: { _ in throw GmailError.networkDisabled })
-        let suite = "nightly-mail-" + UUID().uuidString
-        let prefs = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { prefs.removePersistentDomain(forName: suite) }
-        let start = Date(timeIntervalSince1970: 1_800_000_000)
-        let night = MailDraftNight(start: start, end: start.addingTimeInterval(8 * 3600))
-        func receive(_ id: String, _ body: String, minute: Int) async throws {
-            let date = Int64(start.addingTimeInterval(Double(minute * 60)).timeIntervalSince1970 * 1000)
-            let headers = [GmailHeader(name: "From", value: "Colleague <colleague@plan.example>"), .init(name: "To", value: account),
-                           .init(name: "Subject", value: "Office location"), .init(name: "Message-ID", value: "<" + id + "@plan.example>")]
-            let wire = GmailMessage(id: id, threadId: id, labelIds: ["INBOX"], snippet: body, internalDate: date,
-                payload: GmailPart(partId: "p", mimeType: "text/plain", headers: headers, body: .init(data: Data(body.utf8).base64EncodedString())))
-            let fetched = FetchedMessage(wire: wire, floor: 10, headers: MessageHeaders(payload: wire.payload), structure: nil)
-            _ = try await MailWriter(stores: stores, sink: nil).transact { db in
-                try MailMessageImporter.apply(fetched, account: account, myAddresses: [account], in: db)
-            }
-            let blobs = MailBlobStore(stores: stores)
-            try await blobs.put(wire, account: account, extraction: MIMEStructure.extract(try XCTUnwrap(wire.payload)), ftsRowID: date, at: date)
-            _ = try await blobs.prepare(account: account, messageID: id, at: date)
-        }
-        var decisions = 0, generations = 0
+        addTeardownBlock { UserDefaults(suiteName: rig.suite)?.removePersistentDomain(forName: rig.suite) }
+        return rig
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    func testOvernightDraftsAnsweredArchivedMailToEveryoneOnItButNotPromotions() async throws {
+        let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"
-        let model: ([String: Any]) async throws -> String = { request in
-            let tools = (request["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-            if tools.contains("submit_reply") {
-                generations += 1
-                XCTAssertEqual(request["toolChoice"] as? String, "required")
-                let call: [String: Any] = ["type": "toolCall", "id": "reply-\(generations)", "name": "submit_reply",
-                                           "arguments": ["body": "Yes, the room is Oak."]]
-                return String(decoding: try JSONSerialization.data(withJSONObject: ["content": [call]]), as: UTF8.self)
-            }
-            let text = (request["messages"] as? [[String: String]])?.last?["text"] ?? ""
-            decisions += 1
-            let answer: [String: Any] = text.contains(question) ? ["action":"draft", "quote":question] : ["action":"skip", "quote":""]
-            let inner = String(decoding: try JSONSerialization.data(withJSONObject: answer), as: UTF8.self)
-            return String(decoding: try JSONSerialization.data(withJSONObject: ["content":[["type":"text","text":inner]]]), as: UTF8.self)
-        }
-        func pass(minute: Int) async {
-            let date = start.addingTimeInterval(Double(minute * 60))
-            let scheduler = MailOvernightDraftScheduler(suiteName: suite, clock: { date })
-            await scheduler.runPass(night: night, source: source, isEditing: { _ in false },
-                invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
-                makeProvider: { model }, makeWriter: { .wrapping(model) })
-        }
-        try await receive("fyi", "The furniture shipment has arrived.", minute: 0)
-        await pass(minute: 1)
-        let empty = try await intent.draftPage(scope: scope, account: account, outbox: false, before: nil, limit: 5)
+        try await rig.receive("archived", "The venue lists the room as Oak. " + question, minute: 0, labels: [],
+                              to: [rig.account, "noor@plan.example"])
+        try await rig.receive("promo", "Big savings this week. " + question, minute: 1, labels: ["INBOX", "CATEGORY_PROMOTIONS"])
+        var classified: [String] = []
+        await rig.pass(minute: 5, model: OvernightRig.model(asking: question, classified: { classified.append($0) }))
+        let drafts = try await rig.drafts()
+        XCTAssertEqual(drafts.count, 1)
+        let draft = try XCTUnwrap(drafts.first)
+        XCTAssertEqual(draft.snapshot.replyToMessage?.message, "archived")
+        XCTAssertEqual(draft.snapshot.to.map(\.address), ["colleague@plan.example", "noor@plan.example"])
+        XCTAssertTrue(draft.snapshot.cc.isEmpty)
+        XCTAssertFalse(classified.contains { $0.contains("Big savings") }, "promotions are never classified")
+        XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
+        XCTAssertEqual(rig.replies, 1)
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    func testOneFailingEmailNeitherStopsTheRestNorRepeatsAllNight() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("trouble", "Something the model chokes on. " + question, minute: 2)
+        try await rig.receive("fine", "The venue lists the room as Oak. " + question, minute: 1)
+        var troubleTries = 0
+        let model = OvernightRig.model(asking: question, failingOn: "chokes",
+                                       classified: { if $0.contains("chokes") { troubleTries += 1 } })
+        await rig.pass(minute: 5, model: model)
+        let drafted = try await rig.drafts()
+        XCTAssertEqual(drafted.map { $0.snapshot.replyToMessage?.message }, ["fine"])
+        XCTAssertEqual(rig.lines, ["\(rig.account): one email failed · NSURLErrorDomain -1001", "\(rig.account): drafted 1 · failed 1 · apple-foundation"])
+        for minute in [25, 45, 65, 85] { await rig.pass(minute: minute, model: model) }
+        XCTAssertEqual(troubleTries, MailOvernightPass.attemptsPerMessage)
+        let afterRetries = try await rig.drafts()
+        XCTAssertEqual(afterRetries.count, 1)
+    }
+
+    func testTheNightlyLineCountsOnlyWhatHappened() {
+        XCTAssertNil(MailOvernightTally().line(account: "noor@plan.example", model: "gemma"))
+        let tally = MailOvernightTally(drafted: 2, notNeeded: 9, needsOwner: 0, failed: 1)
+        XCTAssertEqual(tally.line(account: "noor@plan.example", model: "gemma-4-26b-a4b-it-4bit"),
+                       "noor@plan.example: drafted 2 · no reply needed 9 · failed 1 · gemma-4-26b-a4b-it-4bit")
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    func testOvernightSchedulerWritesReviewDraftAndScansLaterArrival() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        var decisions = 0
+        let model = OvernightRig.model(asking: question, classified: { _ in decisions += 1 })
+        try await rig.receive("fyi", "The furniture shipment has arrived.", minute: 0)
+        await rig.pass(minute: 1, model: model)
+        let empty = try await rig.drafts()
         XCTAssertTrue(empty.isEmpty)
         let fyiDecisions = decisions
-        try await receive("action", "The venue lists the room as Oak. " + question, minute: 21)
-        await pass(minute: 22)
-        await pass(minute: 45)
-        let restored = try await Task.detached { try MailIntentStore(directories: stores.directories) }.value
-        let records = try await restored.draftPage(scope: scope, account: account, outbox: false, before: nil, limit: 5)
+        try await rig.receive("action", "The venue lists the room as Oak. " + question, minute: 21)
+        await rig.pass(minute: 22, model: model)
+        await rig.pass(minute: 45, model: model)
+        let restored = try await Task.detached { try MailIntentStore(directories: rig.stores.directories) }.value
+        let records = try await restored.draftPage(scope: rig.scope, account: rig.account, outbox: false, before: nil, limit: 5)
         XCTAssertEqual(decisions, fyiDecisions + 1)
-        XCTAssertEqual(generations, 1)
+        XCTAssertEqual(rig.replies, 1)
         XCTAssertEqual(records.count, 1)
         let draft = try XCTUnwrap(records.first)
         XCTAssertEqual(draft.snapshot.replyToMessage?.message, "action")

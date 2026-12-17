@@ -1746,7 +1746,10 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     func fetchWhatsAppSyncKey() async throws -> String {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .whatsApp), let target = host.target else {
+            noteLinkCall("whatsapp.hub.key.v1", host: "no Mac", step: "choice", error: DesktopPeerLink.Failure.unavailable)
+            throw DesktopPeerLink.Failure.unavailable
+        }
         return try await call(.init("whatsapp.hub.key.v1"), target: target, tailscaleAddress: awayAddress(for: host), timeout: .seconds(10)).payload
     }
 
@@ -1809,7 +1812,10 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         as outputType: Output.Type,
         timeout: Duration
     ) async throws -> Output {
-        guard let host = host(for: .whatsApp), let target = host.target else { throw DesktopPeerLink.Failure.unavailable }
+        guard let host = host(for: .whatsApp), let target = host.target else {
+            noteLinkCall(operation, host: "no Mac", step: "choice", error: DesktopPeerLink.Failure.unavailable)
+            throw DesktopPeerLink.Failure.unavailable
+        }
         let payload = try body.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) }
         let reply = try await call(.init(operation, payload: payload), target: target, tailscaleAddress: awayAddress(for: host), timeout: timeout)
         return try JSONDecoder().decode(Output.self, from: Data(reply.payload.utf8))
@@ -1854,6 +1860,9 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 if firstFailure == nil { firstFailure = error }
             }
         }
+        if firstFailure == nil {
+            noteLinkCall(feature.rawValue, host: "no Mac", step: "choice", error: DesktopPeerLink.Failure.unavailable)
+        }
         throw firstFailure ?? DesktopPeerLink.Failure.unavailable
     }
 
@@ -1886,6 +1895,16 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         try await sendRequest(request, to: target, tailscaleAddress: tailscaleAddress, timeout: timeout, allowCloud: allowCloud, allowAutoEnroll: true, onChunk: onChunk)
     }
 
+    private final class LinkStep { var name = "lookup" }
+    private var linkCalls = LinkCallJournal()
+
+    private func noteLinkCall(_ operation: String, host: String, step: String, error: Error?) {
+        if let error, ReachabilityJournal.saysNothing(error) { return }
+        if let line = linkCalls.note(operation, host: host, step: step, reason: error?.localizedDescription) {
+            PlaybackDiagnostics.shared.log("🖥 link", line)
+        }
+    }
+
     private func sendRequest(
         _ request: DesktopPeerLink.Request,
         to target: DesktopPeerLink.HostTarget,
@@ -1893,6 +1912,28 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         timeout: Duration,
         allowCloud: Bool,
         allowAutoEnroll: Bool,
+        onChunk: (@MainActor @Sendable (DesktopPeerLink.Response) -> Void)? = nil
+    ) async throws -> (payload: String, route: DesktopPeerLink.Route) {
+        let step = LinkStep()
+        do {
+            let answer = try await sendRequest(request, to: target, tailscaleAddress: tailscaleAddress, timeout: timeout,
+                                               allowCloud: allowCloud, allowAutoEnroll: allowAutoEnroll, step: step, onChunk: onChunk)
+            noteLinkCall(request.operation, host: target.hostName, step: step.name, error: nil)
+            return answer
+        } catch {
+            noteLinkCall(request.operation, host: target.hostName, step: step.name, error: error)
+            throw error
+        }
+    }
+
+    private func sendRequest(
+        _ request: DesktopPeerLink.Request,
+        to target: DesktopPeerLink.HostTarget,
+        tailscaleAddress: String?,
+        timeout: Duration,
+        allowCloud: Bool,
+        allowAutoEnroll: Bool,
+        step: LinkStep,
         onChunk: (@MainActor @Sendable (DesktopPeerLink.Response) -> Void)? = nil
     ) async throws -> (payload: String, route: DesktopPeerLink.Route) {
         guard let hostPublicKey = try? Curve25519.KeyAgreement.PublicKey(rawRepresentation: target.hostPublicKey) else {
@@ -1906,6 +1947,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         if let direct = try await DesktopPeerLink.connect(to: target, tailscaleAddress: tailscaleAddress, cloudFallback: relay != nil) {
             let (connection, route) = direct
             path = route
+            step.name = route.rawValue
             defer { connection.cancel() }
             let challengeData = try await DesktopPeerLink.within(.seconds(8), connection: connection) {
                 try await DesktopPeerLink.readData(from: connection)
@@ -1952,6 +1994,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             response = finalResponse!
         } else if let relay {
             path = .cloud
+            step.name = DesktopPeerLink.Route.cloud.rawValue
             response = try await DesktopCloudRelay.exchangeStreamV2(
                 request,
                 over: relay,
@@ -1962,10 +2005,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 await MainActor.run { onChunk?(chunk) }
             }
         } else {
+            step.name = "no route"
             throw DesktopPeerLink.Failure.unavailable
         }
 
         if let error = response.error {
+            step.name = "\(path.rawValue), the Mac's answer"
             if error == DesktopPeerLink.disconnectedByHostError {
                 clientState.revokedByHostNames[target.hostDeviceId] = target.hostName
                 clientState.enrolledHosts.removeValue(forKey: target.hostDeviceId)

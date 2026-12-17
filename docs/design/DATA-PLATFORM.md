@@ -318,6 +318,9 @@ Other routes:
 - `PUT /v2/devices/:id/sync-state` `{seeded, seededAt, flippedAt}` (`seeded`: the types this device
   has seeded). A device reports `seededAt` only when
   every record of its seed came back in `applied` and none in `rejected`.
+  A record refused for good stays on the device until it changes. An app update that would now
+  send it differently counts as a change: on launch the device sends it once more, and its seed
+  waits for that answer.
 
 ## 5. The catalog: one list that drives everything
 

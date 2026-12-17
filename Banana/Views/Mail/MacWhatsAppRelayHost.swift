@@ -157,7 +157,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     func liveState() async -> MessagingRelayState? {
         guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
-        if let accountID = account.accountID, !accountID.isEmpty, account.chats.isEmpty {
+        if let accountID = account.accountID, !accountID.isEmpty, account.listing.readFor != accountID {
             account.resume()
             await account.refresh(account: accountID, force: false, unreadOnly: false)
         }
@@ -782,8 +782,10 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
     private func buildState(including unread: [WhatsAppChat]? = nil) async -> MessagingRelayState? {
         guard isAccessAllowed else { return nil }
         let account = MacWhatsAppAccount.shared
-        guard let accountID = account.accountID, !accountID.isEmpty,
-              account.connection != .revoked, account.connection != .failed else {
+        guard let accountID = account.listing.publishable(
+            linked: account.accountID,
+            usable: account.connection != .revoked && account.connection != .failed
+        ) else {
             return nil
         }
         let ownerJID = await resolvedOwnerJID(accountID: accountID)
@@ -791,7 +793,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         let chats = account.chats + (unread ?? []).filter { !listed.contains($0.jid) }
         let shown = chats.map(\.jid)
         await account.resolveNames(Set(shown), account: accountID)
-        guard account.accountID == accountID else { return nil }
+        guard account.accountID == accountID, account.listing.readFor == accountID else { return nil }
         let directory = account.names.relayDirectory(including: shown)
         let mappedChats = chats.map { chat in
             MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")

@@ -61,8 +61,9 @@ already does, so its own edits never ring as "someone else's".
    shared ids, as the fallback for a service that can't reach them. After every recompute a device
    tells the service which alert ids it holds, which calendars it rings for (the ones it reads:
    not hidden, not set not to count) and which events ahead were skipped (`PUT /v1/alerts/held`);
-   the service skips those devices for those alerts and rings nothing else. The watches cover the
-   same calendars. A device skips scheduling a local alert whose id the service has
+   the service skips those devices for those alerts and rings nothing else. A calendar list that
+   fails to load leaves the device ringing for the calendars it last read in full. The watches
+   cover the same calendars. A device skips scheduling a local alert whose id the service has
    already delivered to it, so nothing rings twice on one device.
 5. **Every device rings. Clearing one clears the others.** Dismissing or opening an alert on one
    device (`customDismissAction` categories) tells the service (`POST /v1/alerts/clear`), which

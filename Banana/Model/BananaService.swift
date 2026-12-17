@@ -714,6 +714,10 @@ enum BananaService {
         return lists.mapValues { Array(Set($0)).sorted() }
     }
 
+    static func alertCalendars(read: [String]?, lastRead: [String]?, excluded: Set<String>) -> [String]? {
+        read ?? lastRead?.filter { !excluded.contains($0) && !excluded.contains(GoogleCalendarIDs.calendarInfoID($0)) }
+    }
+
     struct HeldReport: Equatable {
         var ids: [String]
         var calendars: [String]?

@@ -68,6 +68,18 @@ struct MessagingRelayState: Codable, Equatable, Sendable {
     }
 }
 
+struct MessagingRelayListing: Equatable, Sendable {
+    private(set) var readFor: String?
+
+    mutating func read(_ account: String) { readFor = account }
+    mutating func forget() { readFor = nil }
+
+    func publishable(linked: String?, usable: Bool) -> String? {
+        guard usable, let linked, !linked.isEmpty, linked == readFor else { return nil }
+        return linked
+    }
+}
+
 struct MessagingRelayLocation: Codable, Equatable, Sendable {
     var latitude: Double
     var longitude: Double

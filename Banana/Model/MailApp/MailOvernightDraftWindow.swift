@@ -22,11 +22,26 @@ struct MailOvernightScan: Codable {
     var before: MailOrderKey?
     var notBefore: Date?
     var processed = Set<MailMessageID>()
+    var failures: [MailMessageID: Int]?
 
     static func resume(_ data: Data?, night: MailDraftNight) -> Self {
         guard let data, let saved = try? JSONDecoder().decode(Self.self, from: data),
               saved.nightStart == night.start else { return Self(nightStart: night.start) }
         return saved
+    }
+}
+
+struct MailOvernightTally: Equatable {
+    var drafted = 0
+    var notNeeded = 0
+    var needsOwner = 0
+    var failed = 0
+
+    func line(account: String, model: String) -> String? {
+        let parts = [(drafted, "drafted"), (notNeeded, "no reply needed"), (needsOwner, "needs you"), (failed, "failed")]
+            .filter { $0.0 > 0 }.map { "\($0.1) \($0.0)" }
+        guard !parts.isEmpty else { return nil }
+        return "\(account): " + parts.joined(separator: " · ") + " · " + model
     }
 }
 

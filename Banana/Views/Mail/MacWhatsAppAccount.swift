@@ -190,6 +190,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published var searchDestination: SearchDestination?
 
     @Published private(set) var listLimit = 50
+    private(set) var listing = MessagingRelayListing()
     let activity = MacWhatsAppActivity()
     @Published var selected: WhatsAppChat? {
         didSet { if oldValue?.id != selected?.id { activity.clear() } }
@@ -300,6 +301,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             stop()
             activity.clear()
             selected = nil
+            listing.forget()
             chats = []
             unreadChats = []
             previews = [:]
@@ -382,6 +384,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         connection = .idle
         desktopAccessNeeded = false
         selected = nil
+        listing.forget()
         chats = []
         unreadChats = []
         moreChats = false
@@ -435,6 +438,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                         case "connected":
                             if accountID != id {
                                 selected = nil
+                                listing.forget()
                                 chats = []
                                 unreadChats = []
                                 moreUnreadChats = false
@@ -1081,10 +1085,12 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             let (updated, hasMore) = try WhatsAppInbox.chatPage(chatData, limit: limit)
             guard accountID == account, !Task.isCancelled else { return }
             let pagingChanged = moreChats != hasMore || moreUnreadChats != moreUnread
+            let firstRead = listing.readFor != account
+            listing.read(account)
             if moreChats != hasMore { moreChats = hasMore }
             if moreUnreadChats != moreUnread { moreUnreadChats = moreUnread }
             if updated != chats { chats = updated }
-            else if pagingChanged { chatsSubject.send() }
+            else if pagingChanged || firstRead { chatsSubject.send() }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
                 let recentData = try await read(.recentTexts(100), account: account)
                 let records = try WhatsAppInbox.records(recentData)

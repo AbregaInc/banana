@@ -317,6 +317,17 @@ final class BananaServiceTests: XCTestCase {
         XCTAssertEqual(lists, ["a@example.com": ["a@example.com"]])
     }
 
+    func testADeviceWhoseCalendarListDidNotLoadKeepsRingingForTheCalendarsItLastRead() {
+        let lastRead = ["home", "partner@example.com", "work"]
+        XCTAssertEqual(BananaService.alertCalendars(read: ["work"], lastRead: lastRead, excluded: []), ["work"])
+        XCTAssertEqual(BananaService.alertCalendars(read: nil, lastRead: lastRead, excluded: []), lastRead)
+        XCTAssertEqual(BananaService.alertCalendars(read: nil, lastRead: lastRead,
+                                                    excluded: ["home", GoogleCalendarIDs.calendarInfoID("partner@example.com")]),
+                       ["work"])
+        XCTAssertNil(BananaService.alertCalendars(read: nil, lastRead: nil, excluded: []))
+        XCTAssertEqual(BananaService.alertCalendars(read: [], lastRead: lastRead, excluded: []), [])
+    }
+
     func testTheHeldReportSaysWhatTheDeviceRingsForAndSkips() throws {
         let report = BananaService.HeldReport(ids: ["c|e|5", "c|e|5", "c|e|0"], calendars: ["c", "b"], quiet: ["c|skipped"])
         let request = BananaService.request(.heldAlerts(device: "d1", report: report), host: "h", session: "s")

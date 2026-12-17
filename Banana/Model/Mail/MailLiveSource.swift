@@ -3485,7 +3485,7 @@ extension MailLiveSource {
         guard !allowed.isEmpty else { return ([], nil) }
         let count = min(limit, 24)
         let page = try await MailIndexReader(stores: stores).page(
-            PageRequest(view: .unified(.inbox), account: nil, filters: [], before: before, limit: count + 1, allowedAccounts: allowed))
+            PageRequest(view: .allMail(account: nil), account: nil, filters: [], before: before, limit: count + 1, allowedAccounts: allowed))
         let cutoff = Int64(since.timeIntervalSince1970 * 1000)
         let scanned = page.prefix(count)
         let recent = scanned.filter { $0.lastDate >= cutoff }.map { MailConversationID(account: $0.account, thread: $0.thread) }
@@ -3530,12 +3530,12 @@ extension MailLiveSource {
                 """, arguments: [id.account,anchor.message])
         }
         let mine = Set(accounts.flatMap { [$0.id.lowercased()] + $0.identities.map { $0.address.lowercased() } })
-        let recipients = MailReplyRules.recipients(for: .reply(to: anchor), original: message, myAddresses: mine)
-        guard let rfc, !rfc.isEmpty, recipients.to.count == 1,
-              MailAddressRules.isValid(recipients.to[0].address) else { return false }
+        let recipients = MailOvernightDrafts.replyRecipients(to: message, myAddresses: mine)
+        guard let rfc, !rfc.isEmpty, !recipients.to.isEmpty,
+              (recipients.to + recipients.cc).allSatisfy({ MailAddressRules.isValid($0.address) }) else { return false }
         var draft = MailDraft(id: MailOvernightDrafts.draftID(for: id, anchor: anchor),
             conversation: id, account: id.account, isReply: true, isForward: false, from: from,
-            to: recipients.to, cc: [], bcc: [], subject: MailReplyRules.subject(for: .reply(to: anchor), original: conversation.subject),
+            to: recipients.to, cc: recipients.cc, bcc: [], subject: MailReplyRules.subject(for: .reply(to: anchor), original: conversation.subject),
             body: MailPlainText.text(body), signature: from.hasSignature ? MailBodyHTML.bananaSignature : nil,
             quote: nil, attachments: [], format: .banana, schedule: nil, remindIfNoReply: nil,
             delivery: nil, encodedBytes: body.utf8.count, editedAt: Date())
