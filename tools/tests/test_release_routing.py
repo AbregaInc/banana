@@ -160,6 +160,39 @@ touch "$2/Test.pkg"''')
         self.assertNotIn('-scheme BananaBeta ', self.ship('beta', '--dry-run'))
         self.assertIn('-scheme BananaBeta ', self.ship('beta', '--install-devices', '--dry-run'))
 
+    def run_checks(self, mac_exit=0):
+        self.write('bin/xcrun', 'exit 0')
+        self.write('tools/tests/test_nothing.py', 'import unittest\n\n\nclass Nothing(unittest.TestCase):\n    def test_nothing(self):\n        pass\n')
+        timed = 'echo "begin $name" >> events; sleep 1; echo "end $name" >> events'
+        configuration = 'config=""; prev=""; for a in "$@"; do [ "$prev" = -configuration ] && config=$a; prev=$a; done'
+        self.write('tools/mac-distribution/build.sh', f'name=mac; {timed}; exit {mac_exit}')
+        self.write('tools/simulator-run.sh', f'{configuration}; name=test-$config; {timed}')
+        with open(self.root / 'tools/config.sh', 'a') as config:
+            config.write(f'banana_xcode() {{ {configuration}; name=build-$config; {timed}; }}\n')
+        result = subprocess.run(['bash', 'tools/preflight.sh', '--build', '123', '--version', '1.2.3', '--skip', 'service'],
+                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        lines = (self.root / 'events').read_text().split('\n')
+        return result.returncode, result.stdout + result.stderr, {line: i for i, line in enumerate(lines) if line}
+
+    def test_the_builds_run_side_by_side_and_the_optimized_tests_run_alone(self):
+        code, output, at = self.run_checks()
+        self.assertEqual(code, 0, output)
+        self.assertLess(at['begin build-Release'], at['end mac'])
+        self.assertLess(at['begin build-Debug'], at['end mac'])
+        self.assertLess(at['begin mac'], at['end build-Release'])
+        others = ('end mac', 'end build-Debug', 'end build-Release', 'end test-Debug')
+        self.assertGreater(at['begin test-Release'], max(at[name] for name in others))
+        for step in ('tools-tests', 'mac-beta', 'unit', 'unit-optimized-build', 'unit-optimized'):
+            self.assertRegex(output, rf'\n{step} +ok ')
+        self.assertIn('PREFLIGHT PASSED', output)
+
+    def test_a_check_that_fails_beside_the_others_fails_the_preflight(self):
+        code, output, at = self.run_checks(mac_exit=4)
+        self.assertEqual(code, 1, output)
+        self.assertRegex(output, r'\nmac-beta +FAIL ')
+        self.assertIn('end test-Release', at)
+        self.assertIn('PREFLIGHT FAILED', output)
+
     def preflight_record(self, ios):
         import hashlib
         record = self.root / '.cache/banana/preflight' / ('beta-' + hashlib.sha256(b'tree\n').hexdigest()[:40])
