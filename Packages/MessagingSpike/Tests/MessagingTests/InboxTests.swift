@@ -289,7 +289,7 @@ import Testing
     }
     #expect(!MessagesAccountScope.all.showsMailList(whatsAppLinked: true))
     #expect(MessagesAccountScope.all.showsMailList(whatsAppLinked: false))
-    #expect(MessagesAccountScope.email.title(email: nil) == "All Mail")
+    #expect(MessagesAccountScope.email.title(email: nil) == "Email")
     #expect(MessagesAccountScope.email.title(email: "Work") == "Work")
     #expect(MessagesAccountScope.all.title(email: "Work") == "All accounts")
     #expect(MessagesAccountScope.whatsApp.title(email: "Work") == "WhatsApp")

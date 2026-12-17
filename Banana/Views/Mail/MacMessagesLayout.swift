@@ -3,31 +3,6 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct MessagesInboxControls: View {
-    @Binding var lane: MessagesInboxLane
-    let showsMail: Bool
-    @Binding var unreadMail: Bool
-    @Binding var unreadWhatsApp: Bool
-
-    private var filtered: Bool { unreadWhatsApp || (showsMail && unreadMail) }
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Picker("Inbox", selection: $lane) {
-                ForEach(MessagesInboxLane.allCases, id: \.self) { Text($0.title).tag($0) }
-            }.pickerStyle(.segmented).labelsHidden()
-            Menu {
-                if showsMail { Toggle("Hide read email", isOn: $unreadMail) }
-                Toggle("Hide read WhatsApp chats", isOn: $unreadWhatsApp)
-            } label: {
-                Label("Inbox filters", systemImage: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-            }
-            .labelStyle(.iconOnly).menuIndicator(.hidden).fixedSize()
-            .help("Inbox filters")
-        }.controlSize(.small).padding(.horizontal, 8).padding(.vertical, 6)
-    }
-}
-
 struct MacMessagesSplit<Conversations: View, Reader: View>: View {
     @ViewBuilder let conversations: Conversations
     @ViewBuilder let reader: Reader

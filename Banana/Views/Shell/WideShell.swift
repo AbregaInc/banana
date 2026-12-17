@@ -227,31 +227,33 @@ private struct ShellSidebarMailPlaces: View {
     #if !os(macOS)
     @State private var accounts: [MailAccount] = []
     @State private var observation: MailObservation?
-    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
-    #endif
     #endif
 
     var body: some View {
         VStack(spacing: 2) {
-            #if !os(macOS)
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
             if featureAccess.whatsAppAvailable {
-                mobileSourceMenu
+                #if os(macOS)
+                MacMailSourceMenu(session: session, scope: navigation.scope)
+                #else
+                MessagesSourceMenu(session: session, navigation: navigation, open: open, dismiss: dismiss)
+                #endif
+                ForEach(controller.selection.folders, id: \.self) { folder in
+                    let selected = MessagesFolder(navigation.scope, lane: controller.lane) == folder
+                    ShellSidebar.row(folder.title(for: controller.accountScope), symbol: folder.symbol,
+                                     selected: active && selected, contextual: true) {
+                        session.showMessagesFolder(folder)
+                        open()
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("shell.mail." + folder.identifier)
+                }
             } else {
-                mobileAccountPicker
+                mailFolders
             }
             #else
-            mobileAccountPicker
+            mailFolders
             #endif
-            #endif
-            ForEach(MailPlacesModel.all.filter { availableMailboxes.contains($0.mailbox) }) { place in
-                ShellSidebar.row(place.title, symbol: place.symbol, selected: active && isSelected(place.mailbox), contextual: true) {
-                    show(place.mailbox, account: navigation.scope.account)
-                    dismiss()
-                }
-                .accessibilityIdentifier("shell.mail.\(place.mailbox.rawValue)")
-            }
         }
         #if !os(macOS)
         .onAppear {
@@ -286,7 +288,38 @@ private struct ShellSidebarMailPlaces: View {
         }
     }
 
-    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    #endif
+
+    @ViewBuilder private var mailFolders: some View {
+        #if !os(macOS)
+        mobileAccountPicker
+        #endif
+        ForEach(MailPlacesModel.all.filter { [.inbox, .starred, .snoozed, .sent, .drafts].contains($0.mailbox) }) { place in
+            ShellSidebar.row(place.title, symbol: place.symbol, selected: active && navigation.scope.mailbox == place.mailbox, contextual: true) {
+                show(place.mailbox, account: navigation.scope.account)
+                dismiss()
+            }
+            .accessibilityIdentifier("shell.mail.\(place.mailbox.rawValue)")
+        }
+    }
+
+    private func show(_ mailbox: MailMailbox, account: String?) {
+        session.switchTo(MailScope(place: .mailbox(mailbox), account: account))
+        open()
+    }
+}
+
+#if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+struct MessagesSourceMenu: View {
+    let session: MailSession
+    @ObservedObject var navigation: MailNavigation
+    var open: () -> Void = {}
+    var dismiss: () -> Void = {}
+    @ObservedObject private var controller = MessagesInboxController.shared
+    @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
+    @State private var accounts: [MailAccount] = []
+    @State private var observation: MailObservation?
+
     private var mobileSourceTitle: String {
         controller.accountScope.title(email: controller.emailAccount.map(displayName(for:)))
     }
@@ -296,7 +329,7 @@ private struct ShellSidebarMailPlaces: View {
         return name
     }
 
-    private var mobileSourceMenu: some View {
+    var body: some View {
         Menu {
             MessagesAccountMenuItems(session: session, scope: navigation.scope, accounts: accounts, linked: mobileWhatsApp.isLinked) {
                 open()
@@ -333,33 +366,19 @@ private struct ShellSidebarMailPlaces: View {
         .tint(.primary)
         .accessibilityLabel("Account")
         .accessibilityIdentifier("shell.mail.account")
-    }
-
-    #endif
-    #endif
-
-    private func isSelected(_ mailbox: MailMailbox) -> Bool {
-        navigation.scope.mailbox == mailbox
-    }
-
-    private var availableMailboxes: [MailMailbox] {
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if featureAccess.whatsAppAvailable { return controller.selection.mailboxes }
-        #endif
-        return [.inbox, .starred, .snoozed, .sent, .drafts]
-    }
-
-    private func show(_ mailbox: MailMailbox, account: String?) {
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if featureAccess.whatsAppAvailable,
-           !controller.selection.mailboxes.contains(mailbox) {
-            controller.accountScope = .email
+        .onAppear {
+            observation = session.source.observeAccounts { new in
+                let usable = new.filter { $0.state != .notConnected }
+                if accounts != usable { accounts = usable }
+            }
         }
-        #endif
-        session.switchTo(MailScope(place: .mailbox(mailbox), account: account))
-        open()
+        .onDisappear {
+            observation?.cancel()
+            observation = nil
+        }
     }
 }
+#endif
 #endif
 
 struct ShellRailToggle: View {

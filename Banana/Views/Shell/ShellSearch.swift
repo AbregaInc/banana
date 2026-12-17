@@ -85,8 +85,47 @@ final class ShellSearch: ObservableObject {
     @Published private(set) var recent: [String] = []
     private var pending: Task<Void, Never>?
     private var accountChanges: AnyCancellable?
+    #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    private var sourceChanges: AnyCancellable?
+
+    private var searchingInbox: Bool {
+        #if os(macOS)
+        MacNavigator.shared.section == .mail
+        #else
+        ShellNavigation.shared.state.tab == .mail
+        #endif
+    }
+    #endif
+
+    #if BANANA_UNRELEASED
+    private var searchSource: MessagesAccountSelection {
+        #if BANANA_FEATURE_WHATSAPP
+        if searchingInbox && FeatureAccessStore.shared.whatsAppAvailable {
+            return MessagesInboxController.shared.selection
+        }
+        #endif
+        return MessagesAccountSelection(.all)
+    }
+    #endif
+
+    var searchesEmail: Bool {
+        #if BANANA_UNRELEASED
+        if searchSource.scope == .whatsApp { return false }
+        #endif
+        return ModuleStore.shared.includes(.email)
+    }
 
     init() {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        sourceChanges = MessagesInboxController.shared.$selection.removeDuplicates().dropFirst().sink { [weak self] _ in
+            guard let self, searchingInbox, mode == .results else { return }
+            whatsAppRequest = nil
+            whatsAppCursor = nil
+            stopMail()
+            answered = nil
+            textChanged()
+        }
+        #endif
         accountChanges = BananaAccount.shared.$account
             .map { $0?.id }
             .removeDuplicates()
@@ -137,7 +176,7 @@ final class ShellSearch: ObservableObject {
     private var whatsAppRequest: UUID?
 
     private func searchWhatsApp(_ query: String, more: Bool = false) async {
-        guard FeatureAccessStore.shared.whatsAppAvailable else { return }
+        guard FeatureAccessStore.shared.whatsAppAvailable, searchSource.scope != .email else { return }
         #if os(iOS)
         let account = MobileWhatsApp.shared
         guard ModuleStore.shared.includes(.email) else { return }
@@ -372,7 +411,7 @@ final class ShellSearch: ObservableObject {
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
         let filter = LiveFilterParser.parse(query, scope: "mail")
-        let scope = MailScope(place: .search(filter.searchExpression), localSearchOnly: true)
+        guard let scope = searchSource.localMailSearch(filter.searchExpression) else { return }
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
         let searched = filter.text
         let observation = session.source.observeList(scope, limit: shown + 1) {
@@ -438,7 +477,7 @@ final class ShellSearch: ObservableObject {
             #else
             let account = MacWhatsAppAccount.shared
             guard account.accountID == owner else { return }
-            MessagesInboxController.shared.accountScope = .all
+            if MessagesInboxController.shared.accountScope == .email { MessagesInboxController.shared.accountScope = .all }
             account.selected = chat
             account.searchDestination = .init(account: owner, chat: chat.id, message: message)
             #endif
@@ -666,7 +705,7 @@ struct ShellSearchResults: View {
         }
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
         let providers: Set<ShellSearchGroups<ShellSearchHit>.Group> = currentAnswer
-            ? (ModuleStore.shared.includes(.email) ? [.plan, .mail] : [.plan]) : []
+            ? (search.searchesEmail ? [.plan, .mail] : [.plan]) : []
         ForEach(groups.ordered(from: section, including: providers), id: \.self) { group in
             Section {
                 ForEach(groups.items(group)) { hit in

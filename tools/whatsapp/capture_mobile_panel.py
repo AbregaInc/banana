@@ -119,20 +119,19 @@ def capture(device, name, output, accessibility):
     scenes = [
         ("Reference", "notes", [], "no notes yet"),
         ("Inbox", "mail", [], "study group"),
+        ("Focus", "mail", ["--messages-focus-settings"], "all inbox emails"),
         ("Conversation", "mail", ["--messages-open-chat", GROUP], "will read them today"),
         ("Newsletter", "mail", ["--mail-open", "newsletter"], "quiet return of plain text"),
-        ("Secondary", "mail", ["-messagesInboxLane", "secondary"], "no conversations"),
+        ("Secondary", "mail", ["-messagesInboxLane", "secondary"], "secondary is empty"),
         ("Search", "mail", ["--shell-query", "reading"], "weekly reading"),
     ]
     if accessibility:
         appearance = ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"]
-        scenes += [
-            ("Large Inbox", "mail", appearance, "noor haddad"),
-            ("Large Conversation", "mail", [*appearance, "--messages-open-chat", GROUP], "will read them today"),
-        ]
+        scenes.insert(3, ("Large Inbox", "mail", appearance, "noor haddad"))
+        scenes.append(("Large Conversation", "mail", [*appearance, "--messages-open-chat", GROUP], "will read them today"))
     for scene, tab, args, expected in scenes:
-        if scene == "Large Inbox":
-            sim("ui", device, "appearance", "dark")
+        if accessibility:
+            sim("ui", device, "appearance", "dark" if scene.startswith("Large ") else "light")
         launch(device, tab, *args)
         picture = output / f"{name} {scene}.png"
         deadline = time.monotonic() + 45

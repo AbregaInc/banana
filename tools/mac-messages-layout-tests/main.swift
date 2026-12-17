@@ -119,8 +119,8 @@ struct Fixture: View {
         unverified.allowsMatching = false
         let unresolved = await EntityContacts.resolve(unverified, override: record.id)
         precondition(unresolved == nil)
-        for (lane, unread) in [(MessagesInboxLane.main, false), (.secondary, true)] {
-            let controls = MessagesInboxControls(lane: .constant(lane), showsMail: true, unreadMail: .constant(false), unreadWhatsApp: .constant(unread))
+        for unread in [false, true] {
+            let controls = MessagesFocusControl(enabled: unread, modified: unread, toggle: {}) { EmptyView() }
             let host = NSHostingView(rootView: controls.frame(width: 190).background(Color(nsColor: .windowBackgroundColor)))
             let window = NSWindow(contentRect: CGRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
             window.appearance = NSAppearance(named: unread ? .darkAqua : .aqua)
@@ -131,9 +131,9 @@ struct Fixture: View {
             let recognition = VNRecognizeTextRequest()
             try VNImageRequestHandler(cgImage: bitmap.cgImage!).perform([recognition])
             let text = (recognition.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
-            precondition(text.contains("Main") && text.contains("Secondary"), text)
+            precondition(text.contains("Focus") && (!unread || text.contains("Modified")), text)
             if let path = ProcessInfo.processInfo.environment["BANANA_MESSAGES_RENDER_DIR"] {
-                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "inbox-filter-" + lane.rawValue + ".png"))
+                try bitmap.representation(using: .png, properties: [:])!.write(to: URL(filePath: path).appending(path: "inbox-filter-" + String(unread) + ".png"))
             }
         }
         try checkLayout()
