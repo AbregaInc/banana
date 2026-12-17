@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (234)</title>
-      <description>WhatsApp stays listed on your phone when Banana restarts on your Mac, and event alerts keep coming when a calendar list can't load.</description>
+      <title>Banana Beta 1.0.9 (235)</title>
+      <description>WhatsApp groups no longer show a line for each member tag change.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-234/Banana.dmg" length="398826769" type="application/octet-stream" sparkle:version="234" sparkle:shortVersionString="1.0.9" sparkle:edSignature="NztrFrAdGCeLWZ6T3bxM5EWWWao+ykl2QIzGbQE2gLS2TlbiFuSpNM1mq4iFbr0SKVR4yk+powgBK9Lx7Si2Dw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-235/Banana.dmg" length="398827968" type="application/octet-stream" sparkle:version="235" sparkle:shortVersionString="1.0.9" sparkle:edSignature="Rk2BCmne/OxFRj3cdRJK3gIA+q9/Uorre3RccvKFTDtZOZEAT6sYDKq30TdL3MQ2fd9qP0jBVTWfOPDU/Gc4DA==" />
     </item>
   </channel>
 </rss>
