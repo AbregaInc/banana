@@ -902,12 +902,24 @@ private struct PreparedVocabulary {
 
     private static func isWordBoundary(_ range: Range<String.Index>, in text: String) -> Bool {
         if range.lowerBound > text.startIndex {
-            let prev = text[text.index(before: range.lowerBound)]
+            let prevIndex = text.index(before: range.lowerBound)
+            let prev = text[prevIndex]
             if prev.isLetter || prev.isNumber { return false }
+            if prev == "-", prevIndex > text.startIndex {
+                let beforeHyphen = text[text.index(before: prevIndex)]
+                if beforeHyphen.isLetter || beforeHyphen.isNumber { return false }
+            }
         }
         if range.upperBound < text.endIndex {
             let next = text[range.upperBound]
             if next.isLetter || next.isNumber { return false }
+            if next == "-" {
+                let afterHyphenIndex = text.index(after: range.upperBound)
+                if afterHyphenIndex < text.endIndex {
+                    let afterHyphen = text[afterHyphenIndex]
+                    if afterHyphen.isLetter || afterHyphen.isNumber { return false }
+                }
+            }
         }
         return true
     }

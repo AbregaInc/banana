@@ -599,29 +599,41 @@ final class VoicePipelineTests: XCTestCase {
     #endif
 
     func testVoiceVocabularyPreventsSelfExpansionAndRespectsHyphenBoundaries() {
-        let aliases = [
+        let overlappingAliases = [
             VocabularyAlias(observed: "fluid app", target: "Fluid Voice"),
             VocabularyAlias(observed: "voice", target: "Dictation"),
-            VocabularyAlias(observed: "fluid", target: "Fluid Voice"),
         ]
-        let once = VoiceVocabulary.applyAliases(aliases, to: "run fluid app with API-v2")
-        XCTAssertEqual(once, "run Fluid Voice with API-v2")
-        let twice = VoiceVocabulary.applyAliases(aliases, to: once)
-        XCTAssertEqual(twice, "run Fluid Voice with API-v2")
+        XCTAssertEqual(
+            VoiceVocabulary.correct("run fluid app and voice", terms: [], aliases: overlappingAliases, shortcuts: []),
+            "run Fluid Voice and Dictation"
+        )
 
         let selfExpanding = [VocabularyAlias(observed: "fluid", target: "Fluid Voice")]
-        XCTAssertEqual(VoiceVocabulary.applyAliases(selfExpanding, to: "fluid"), "Fluid Voice")
+        let once = VoiceVocabulary.correct("fluid check", terms: [], aliases: selfExpanding, shortcuts: [])
+        XCTAssertEqual(once, "Fluid Voice check")
+        let twice = VoiceVocabulary.correct(once, terms: [], aliases: selfExpanding, shortcuts: [])
+        XCTAssertEqual(twice, "Fluid Voice check")
 
         let hyphenAliases = [VocabularyAlias(observed: "api", target: "Banana API")]
-        XCTAssertEqual(VoiceVocabulary.applyAliases(hyphenAliases, to: "API-v2 call"), "API-v2 call")
-        XCTAssertEqual(VoiceVocabulary.applyAliases(hyphenAliases, to: "call api now"), "call Banana API now")
+        XCTAssertEqual(
+            VoiceVocabulary.correct("API-v2 call", terms: [], aliases: hyphenAliases, shortcuts: []),
+            "API-v2 call"
+        )
+        XCTAssertEqual(
+            VoiceVocabulary.correct("v2-api call", terms: [], aliases: hyphenAliases, shortcuts: []),
+            "v2-api call"
+        )
+        XCTAssertEqual(
+            VoiceVocabulary.correct("call api - tomorrow", terms: [], aliases: hyphenAliases, shortcuts: []),
+            "call Banana API - tomorrow"
+        )
 
         let shortcuts = [
             SpokenShortcut(phrase: "meet note", expansion: "Meeting note template"),
             SpokenShortcut(phrase: "note", expansion: "Banana Note"),
         ]
         XCTAssertEqual(
-            VoiceVocabulary.applyShortcuts(shortcuts, to: "draft meet note and note"),
+            VoiceVocabulary.correct("draft meet note and note", terms: [], aliases: [], shortcuts: shortcuts),
             "draft Meeting note template and Banana Note"
         )
     }
