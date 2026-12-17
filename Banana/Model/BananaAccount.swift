@@ -506,21 +506,29 @@ final class BananaAccount: ObservableObject {
 
     func reportHeldAlerts(_ ids: [String], quiet: [String]) async {
         guard isSignedIn else { return }
-        let report = BananaService.HeldReport(ids: ids, calendars: alertCalendars, quiet: quiet)
+        let report = BananaService.HeldReport(ids: ids, calendars: alertCalendars(), quiet: quiet)
         guard report != reportedHeld else { return }
         guard case let (_, 204)? = await send(.heldAlerts(device: deviceID, report: report)) else { return }
         reportedHeld = report
         PlaybackDiagnostics.shared.log("🔔 alert", "told the service this device holds \(report.ids.count) alert(s), rings for \(report.calendars?.count ?? 0) calendar(s), skips \(report.quiet.count)")
     }
 
-    private var alertCalendars: [String]? {
+    private static let readAlertCalendarsKey = "bananaReadAlertCalendars"
+
+    private func alertCalendars() -> [String]? {
         let google = GoogleCalendarService.shared
-        guard !google.calendars.isEmpty, google.accountsWithUnreadableCalendars.isEmpty else { return nil }
-        return BananaService.watchLists(
+        guard !google.accounts.isEmpty else {
+            defaults.removeObject(forKey: Self.readAlertCalendarsKey)
+            return nil
+        }
+        let settings = SmartScheduleStore.shared.settings
+        let excluded = settings.excludedCalendarIDs.union(settings.mutedCalendarIDs)
+        let read = google.calendarListIsComplete ? BananaService.watchLists(
             calendars: google.calendars.filter { !$0.isDeleted }.map { ($0.accountEmail, $0.id, $0.isHidden) },
-            excluded: SmartScheduleStore.shared.settings.excludedCalendarIDs
-                .union(SmartScheduleStore.shared.settings.mutedCalendarIDs))
-            .values.flatMap { $0 }
+            excluded: excluded).values.flatMap { $0 } : nil
+        if let read { defaults.set(read, forKey: Self.readAlertCalendarsKey) }
+        return BananaService.alertCalendars(read: read, lastRead: defaults.stringArray(forKey: Self.readAlertCalendarsKey),
+                                            excluded: excluded)
     }
 
     func alertSettingsChanged(leads: [Int]) async {
@@ -870,6 +878,7 @@ final class BananaAccount: ObservableObject {
                                      accounts: Array(Set([sessionAccount, BananaService.legacySessionKeychainAccount])),
                                      refused: refused, includeSynced: includeSynced)
         defaults.removeObject(forKey: "bananaWatchLists")
+        defaults.removeObject(forKey: Self.readAlertCalendarsKey)
         #if !BANANA_PUBLIC
         scheduleVoicePurgeAll(accounts: emails)
         #endif
