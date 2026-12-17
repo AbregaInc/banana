@@ -44,6 +44,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     let api: any GmailAPI
     var reportReadFailure: (String) -> Void = { _ in }
     var reportPushPull: (String) -> Void = { _ in }
+    var reportSlowBlockState: (String) -> Void = { _ in }
+    var slowBlockState: Duration = .milliseconds(250)
     private(set) var lastPushPull: PushPull?
     #if DEBUG || MAIL_ENGINE_HARNESS
     var listRefreshScheduled: ((MailScope) -> Void)?
@@ -1604,28 +1606,42 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         let key = account.lowercased() + "\0" + sender.lowercased()
         let value: MailSenderPolicyStatus
         let entry: WeakSenderStatus
+        let made: ContinuousClock.Instant?
         if let existing = senderStatuses[key], let hit = existing.value {
-            value = hit; entry = existing
+            value = hit; entry = existing; made = nil
             guard Date().timeIntervalSince(entry.checkedAt) >= 15 else { return value }
         } else {
             if senderStatuses.count > 128 { senderStatuses = senderStatuses.filter { $0.value.value != nil } }
             value = MailSenderPolicyStatus(); entry = WeakSenderStatus(value); senderStatuses[key] = entry
+            made = .now
         }
         entry.checkedAt = Date()
         Task { [weak self, weak value] in
             guard let self, let value else { return }
+            var shown = false
             do {
                 let cached = try await intentStore?.senderPolicy(account: account, sender: sender)
                 value.update(cached)
+                shown = true
+                if let made { noteBlockStateReady(sender: sender, since: made) }
                 if cached?.pending != true, let senderPolicyAPI {
                     let remote = try await senderPolicyAPI.read(account: account, sender: sender)
                     try await intentStore?.observeSenderPolicy(account: account.lowercased(), sender: sender.lowercased(),
                         remote: remote, expectedOperation: cached?.operation)
                     await refreshSenderStatus(account: account, sender: sender)
                 }
-            } catch { value.loading = false }
+            } catch {
+                value.loading = false
+                if !shown, let made { noteBlockStateReady(sender: sender, since: made) }
+            }
         }
         return value
+    }
+    private func noteBlockStateReady(sender: String, since made: ContinuousClock.Instant) {
+        let waited = ContinuousClock.now - made
+        guard waited >= slowBlockState else { return }
+        let target = sender.hasPrefix("@") ? "domain" : "address"
+        reportSlowBlockState("\(target) block state ready after \(Int(waited / .milliseconds(1))) ms")
     }
     private func refreshSenderStatus(account: String, sender: String) async {
         guard let value = senderStatuses[account.lowercased() + "\0" + sender.lowercased()]?.value else { return }

@@ -306,6 +306,18 @@ final class MailReaderUITest: MailUITestCase {
         }
     }
 
+    func testBlockingTheDomainIsReadyWhenTheMenuFirstOpens() {
+        launch(open: "newsletter", extra: ["--mail-block-state-delay", "6"])
+        Thread.sleep(forTimeInterval: 10)
+        openDisposalMenu()
+        let domain = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@",
+                                                     "mail.domain.block", "Block dispatch.example")).firstMatch
+        XCTAssertTrue(domain.waitForExistence(timeout: 5))
+        XCTAssertTrue(domain.isEnabled, "a message open longer than its block state takes to load offers Block domain at once")
+        XCTAssertTrue(menuAction("mail.sender.block", "Block sender").isEnabled)
+        snap("block-domain-ready")
+    }
+
     func testReaderExposesSpamAndSenderBlocking() {
         launch(open: "newsletter")
         openDisposalMenu()
