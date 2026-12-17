@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (237)</title>
-      <description>Inbox and Secondary folders with Focus; WhatsApp photos open in Preview; plain-text email reads as paragraphs.</description>
+      <title>Banana Beta 1.0.9 (238)</title>
+      <description>Faster search for common words; the assistant no longer starts at launch when nothing changed.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-237/Banana.dmg" length="421769819" type="application/octet-stream" sparkle:version="237" sparkle:shortVersionString="1.0.9" sparkle:edSignature="xksXxe97bVcfESbpMexGq9DFyIVSoV3xA6LEmCJjptVFesUIgzn9i1va33LjxJDp4jWpr79pn4ulMxyUqjsVBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-238/Banana.dmg" length="421759161" type="application/octet-stream" sparkle:version="238" sparkle:shortVersionString="1.0.9" sparkle:edSignature="OnIAL5MSh4uugeBRLVG26xDD5IyD1yXIU0xHSRzSby6hrMA8HtbBFdBGjGW/498lgtXm3rpqx888U0S8KFmVBQ==" />
     </item>
   </channel>
 </rss>
