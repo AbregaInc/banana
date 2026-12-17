@@ -1461,6 +1461,10 @@ final class AssistantStore: ObservableObject {
         directory.appendingPathComponent("agent.sqlite")
     }
 
+    private var syncStampURL: URL {
+        directory.appendingPathComponent("pi-sync-mirror-source.json")
+    }
+
     private var syncDeviceID: String {
         let key = diagnostic ? "assistant.test.sync.deviceId" : "assistant.sync.deviceId"
         if let existing = UserDefaults.standard.string(forKey: key), !existing.isEmpty {
@@ -1526,11 +1530,19 @@ final class AssistantStore: ObservableObject {
         return try captured!.get()
     }
 
+    private var hasLiveHost: Bool {
+        guard active, let host else { return false }
+        return !host.isStopped
+    }
+
     private func withActiveOrTemporaryHost<T>(_ work: @MainActor (AppleRuntimeHost) async throws -> T) async throws -> T {
         if active, let liveHost = host, !liveHost.isStopped {
             return try await work(liveHost)
         }
+        let started = ContinuousClock.now
         let temp = try makeSyncHost()
+        let elapsed = started.duration(to: .now)
+        PlaybackDiagnostics.shared.log("🤖 assistant", "sync host started in \(Int(elapsed / .milliseconds(1))) ms")
         do {
             _ = try await temp.request("activate", payload: "{\"selected\":\"\"}")
             let output = try await work(temp)
@@ -1628,17 +1640,25 @@ final class AssistantStore: ObservableObject {
     func refreshSyncCache() async {
         let generation = historyGeneration
         guard !diagnostic else { return }
-        let hasPending = !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty
-        if host == nil && !FileManager.default.fileExists(atPath: databaseURL.path) && !hasPending {
-            return
-        }
+        let database = databaseURL, stampURL = syncStampURL
+        let exported = FileManager.default.fileExists(atPath: syncMirrorURL.path) ? AssistantDatabaseStamp.load(from: stampURL) : nil
+        let decision = AssistantSyncRefresh.decide(
+            liveHost: hasLiveHost,
+            pendingCloudChanges: !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty,
+            database: AssistantDatabaseStamp.read(database: database),
+            exported: exported
+        )
+        guard decision == .export else { return }
         _ = try? await performSerializedSyncWork {
+            let temporary = !self.hasLiveHost
             try await self.withActiveOrTemporaryHost { runtimeHost in
                 await self.applyPendingCloudSync(to: runtimeHost)
                 let exported = try await self.exportFromHost(runtimeHost)
                 guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: exported, notifyChanges: true)
             }
+            guard temporary, !self.hasLiveHost, self.historyGeneration == generation else { return }
+            try? AssistantDatabaseStamp.read(database: database)?.save(to: stampURL)
         }
     }
 
