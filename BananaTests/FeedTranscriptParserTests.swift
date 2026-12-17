@@ -20,7 +20,8 @@ final class FeedTranscriptParserTests: XCTestCase {
             return elapsed
         }
         _ = timed(50_000)
-        let small = timed(100_000), large = timed(400_000)
+        func fastest(_ n: Int) -> Duration { (0..<5).map { _ in timed(n) }.min()! }
+        let small = fastest(100_000), large = fastest(400_000)
         let smallSeconds = Double(small.components.seconds) + Double(small.components.attoseconds) / 1e18
         let largeSeconds = Double(large.components.seconds) + Double(large.components.attoseconds) / 1e18
         let ratio = largeSeconds / max(Double.leastNonzeroMagnitude, smallSeconds)

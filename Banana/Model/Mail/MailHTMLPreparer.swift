@@ -172,12 +172,12 @@ enum MailHTMLPreparer {
         }
         if let html {
             guard html.utf8.count <= maximumBytes else {
-                if let shown = usablePlain(plain) { return shown }
-                return try wordsOnly(SwiftSoup.parse(String(decoding: html.utf8.prefix(maximumBytes), as: UTF8.self)))
+                if let shown = usablePlain(plain, editing: preserveBlankLines) { return shown }
+                return try wordsOnly(SwiftSoup.parse(String(decoding: html.utf8.prefix(maximumBytes), as: UTF8.self)), editing: preserveBlankLines)
             }
             if let cut = cutAtTagLimit(html) {
-                if let shown = usablePlain(plain) { return shown }
-                return try wordsOnly(SwiftSoup.parse(cut))
+                if let shown = usablePlain(plain, editing: preserveBlankLines) { return shown }
+                return try wordsOnly(SwiftSoup.parse(cut), editing: preserveBlankLines)
             }
             let repaired = MailCharset.recoverUTF8HTML(html)
             #if canImport(libxml2)
@@ -191,9 +191,9 @@ enum MailHTMLPreparer {
             let source = try SwiftSoup.parse(repaired)
             mark("parse")
             let shape = boundedShape(source, inspectTables: true)
-            if !shape.allowed { return try usablePlain(plain) ?? wordsOnly(source) }
+            if !shape.allowed { return try usablePlain(plain, editing: preserveBlankLines) ?? wordsOnly(source, editing: preserveBlankLines) }
             mark("bounds")
-            guard let body = source.body() else { return plainBody(plain ?? "", shownAsText: true) }
+            guard let body = source.body() else { return plainBody(plain ?? "", shownAsText: true, editing: preserveBlankLines) }
             let needs = DocNeeds(html)
             let (native, pictures, allowTrailingSignature) = try nativeText(body, needs: needs,
                                                                             preserveBlankLines: preserveBlankLines)
@@ -208,7 +208,7 @@ enum MailHTMLPreparer {
                                                                              allowTrailingSignature: allowTrailingSignature),
                                     prefersOriginal: formatted)
         }
-        return plainBody(clipped(plain ?? ""), shownAsText: false)
+        return plainBody(clipped(plain ?? ""), shownAsText: false, editing: preserveBlankLines)
     }
 
     private static func isReplyHeaderBlockText(_ raw: String) -> Bool {
@@ -676,13 +676,13 @@ enum MailHTMLPreparer {
         return (true, hasTableElements)
     }
 
-    private static func usablePlain(_ plain: String?) -> MailPreparedBody? {
+    private static func usablePlain(_ plain: String?, editing: Bool) -> MailPreparedBody? {
         guard let plain, !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return plainBody(clipped(plain), shownAsText: true)
+        return plainBody(clipped(plain), shownAsText: true, editing: editing)
     }
 
-    private static func wordsOnly(_ document: Document) throws -> MailPreparedBody {
-        plainBody(clipped(try (document.body() ?? document).text()), shownAsText: true)
+    private static func wordsOnly(_ document: Document, editing: Bool) throws -> MailPreparedBody {
+        plainBody(clipped(try (document.body() ?? document).text()), shownAsText: true, editing: editing)
     }
 
     private static func clipped(_ value: String) -> String {
@@ -692,8 +692,10 @@ enum MailHTMLPreparer {
         return String(value.unicodeScalars[..<end])
     }
 
-    private static func plainBody(_ value: String, shownAsText: Bool) -> MailPreparedBody {
-        MailPreparedBody(version: version, text: MailText(blocks: MailPlainBody.blocks(value)), shownAsText: shownAsText)
+    private static func plainBody(_ value: String, shownAsText: Bool, editing: Bool) -> MailPreparedBody {
+        let blocks = editing ? [MailTextBlock(kind: .preformatted, runs: [MailTextRun(text: value.replacingOccurrences(of: "\0", with: ""), link: nil)])]
+            : MailPlainBody.blocks(value)
+        return MailPreparedBody(version: version, text: MailText(blocks: blocks), shownAsText: shownAsText)
     }
 
     @inline(__always) private static func isInvisible(_ v: UInt32) -> Bool {

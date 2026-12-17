@@ -57,6 +57,15 @@ final class MailPlainBodyTests: XCTestCase {
         XCTAssertEqual(shown(prepared.text.blocks).first, "Hi Planner team,")
     }
 
+    func testABodyPreparedForEditingKeepsTheWritersTextExactly() throws {
+        for text in [letter(at: 72), "First line\n\nSecond line", "- one\n- two\n\n> quoted\n> history"] {
+            let edited = try MailHTMLPreparer.prepare(plain: text, html: nil, preserveBlankLines: true).text
+            XCTAssertEqual(shown(edited.blocks).joined(), text)
+        }
+        let read = try MailHTMLPreparer.prepare(plain: letter(at: 72), html: nil).text
+        XCTAssertGreaterThan(read.blocks.count, 1, "reading still reflows")
+    }
+
     func testShortLinesTheSenderBrokeOnPurposeStay() {
         let text = wrapped(closing, at: 72).joined(separator: "\n")
             + "\n\nThanks,\nNoor Haddad\nPlan Example\n+1 555 0100\n\nTalk soon\n- Noor"
