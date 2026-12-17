@@ -34,6 +34,14 @@ enum DesktopHostOrder {
     }
 }
 
+enum DesktopHostAddress {
+    static func away(own: String?, configured: String?, claimed: Set<String>) -> String? {
+        if let own, DesktopPeerLink.tailnetEndpoint(own) != nil { return own }
+        guard let configured, DesktopPeerLink.tailnetEndpoint(configured) != nil, !claimed.contains(configured) else { return nil }
+        return configured
+    }
+}
+
 enum DesktopPeerLink {
     static let port = NWEndpoint.Port(rawValue: 47979)!
     static let serviceType = "_banana-link._tcp"

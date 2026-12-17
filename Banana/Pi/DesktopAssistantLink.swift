@@ -1358,7 +1358,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
     }
 
-    private var awayAddress: String? { allowTailscale ? tailscaleAddress : nil }
+    private var awayAddress: String? { targetHost.flatMap(awayAddress(for:)) }
 
     func setTailscaleAllowed(_ enabled: Bool) {
         guard !tailscaleAddress.isEmpty else { return }
@@ -1839,8 +1839,10 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
 
     private func awayAddress(for host: DiscoveredHost) -> String? {
         guard allowTailscale else { return nil }
-        if host.id == targetHost?.id { return awayAddress }
-        return host.tailscaleAddress.flatMap { $0.isEmpty ? nil : $0 }
+        let claimed = Set(availableHosts.filter { $0.id != host.id }.compactMap(\.tailscaleAddress))
+        return DesktopHostAddress.away(own: host.tailscaleAddress,
+                                       configured: host.id == targetHost?.id ? tailscaleAddress : nil,
+                                       claimed: claimed)
     }
 
     private func firstAnswer<Output>(

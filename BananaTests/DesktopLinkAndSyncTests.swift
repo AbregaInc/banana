@@ -534,6 +534,19 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
     }
 
+    func testACallGoesToTheTailscaleAddressOfTheMacItIsFor() {
+        let study = "100.64.0.2"
+        let office = "100.64.0.3"
+        XCTAssertEqual(DesktopHostAddress.away(own: office, configured: study, claimed: [study]), office)
+        XCTAssertEqual(DesktopHostAddress.away(own: office, configured: nil, claimed: []), office)
+        XCTAssertNil(DesktopHostAddress.away(own: nil, configured: study, claimed: [study]))
+        XCTAssertEqual(DesktopHostAddress.away(own: nil, configured: study, claimed: [office]), study)
+        XCTAssertEqual(DesktopHostAddress.away(own: "", configured: study, claimed: []), study)
+        XCTAssertEqual(DesktopHostAddress.away(own: "192.168.1.20", configured: study, claimed: []), study)
+        XCTAssertNil(DesktopHostAddress.away(own: nil, configured: nil, claimed: []))
+        XCTAssertNil(DesktopHostAddress.away(own: nil, configured: "192.168.1.20", claimed: []))
+    }
+
     func testEachCallToAMacLogsWhereItFailedOnceAndWhenItAnswersAgain() {
         var journal = LinkCallJournal()
         XCTAssertNil(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "Local network", reason: nil))
