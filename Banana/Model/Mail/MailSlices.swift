@@ -16,6 +16,7 @@ enum MailSlices {
         MailBodySearchSchema.registerIndex(in: &migrations.index)
         MailCorrespondents.register(in: &migrations.index)
         MailIndexSchema.registerSenderRecovery(in: &migrations.index)
+        MailLocalSearchSchema.registerNewestFirst(in: &migrations.index)
         MailBlobSchema.register(in: &migrations.blobs)
         MailBodySearchSchema.register(in: &migrations.search)
         MailRankedSchema.register(in: &migrations)

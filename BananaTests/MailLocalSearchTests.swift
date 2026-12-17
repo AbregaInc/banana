@@ -263,6 +263,57 @@ final class MailLocalSearchTests: XCTestCase {
         XCTAssertTrue(rejected.isEmpty)
     }
 
+    func testNewestFirstAndMatchFirstPlansFindTheSameThreadsPageByPage() async throws {
+        let reader = try await makeReader()
+        try await reader.stores.index.write { db in
+            try db.execute(sql: """
+                INSERT INTO message(msg_pk,account_pk,gmail_id,thread_pk,subject,snippet,from_addr,recipients)
+                SELECT 10000+thread_pk,account_pk,'extra'||thread_pk,thread_pk,'Budget follow-up','budget again','sender@example.com','{}'
+                FROM thread WHERE thread_pk % 7 = 0
+                """)
+        }
+        let starts = [
+            MailLocalSearchQuery(text: "budget", account: nil),
+            MailLocalSearchQuery(text: "CAFE proj", account: "A@EXAMPLE.COM", limit: 47),
+            MailLocalSearchQuery(text: "follow", account: "b@example.com", limit: 13),
+            MailLocalSearchQuery(text: "60", account: nil, filters: [.unread]),
+            MailLocalSearchQuery(text: "60", account: nil),
+        ]
+        for start in starts {
+            let pages = try await reader.stores.index.read { db in
+                try [0, Int.max].map { threshold -> [Int64] in
+                    var query = start, ids: [Int64] = []
+                    while true {
+                        let rows = try MailIndexReader.search(query, in: db, newestFirstFrom: threshold)
+                        guard let last = rows.last else { return ids }
+                        ids += rows.map(\.threadPK)
+                        query.before = MailOrderKey(group: 0, sortKey: last.sortKey, tie: last.tie)
+                    }
+                }
+            }
+            XCTAssertEqual(pages[0], pages[1], start.text)
+            XCTAssertEqual(Set(pages[0]).count, pages[0].count, start.text)
+            if start.filters.isEmpty { XCTAssertFalse(pages[0].isEmpty, start.text) }
+        }
+    }
+
+    func testCommonWordsWalkThreadsNewestFirstAndRareWordsStartFromTheirMatches() async throws {
+        let reader = try await makeReader()
+        let plans = try await reader.stores.index.read { db in
+            try ["budget", "6000"].map { text -> String in
+                let query = MailLocalSearchQuery(text: text, account: "a@example.com")
+                let statement = try XCTUnwrap(MailIndexReader.searchStatement(query, in: db, newestFirstFrom: 1000))
+                return try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+            }
+        }
+        XCTAssertTrue(plans[0].contains("SEARCH t USING INDEX thread_by_date"), plans[0])
+        XCTAssertFalse(plans[0].contains("FOR DISTINCT"), plans[0])
+        XCTAssertEqual(plans[0].components(separatedBy: "TEMP B-TREE FOR ORDER BY").count - 1, 1, plans[0])
+        XCTAssertTrue(plans[1].contains("SCAN mail_header_search VIRTUAL TABLE"), plans[1])
+        XCTAssertFalse(plans[1].contains("thread_by_date"), plans[1])
+    }
+
     func testSearchCostAtRetainedHistoryScale() async throws {
         let budget = CostBudget(self)
         let reader = try await makeReader(count: 180000)
