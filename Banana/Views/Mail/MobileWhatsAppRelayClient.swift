@@ -446,7 +446,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     func media(_ row: WhatsAppText) async throws -> URL {
         guard let owner = ownerJID else { throw MobileWhatsAppRelayError.unavailable }
         if let cached = cachedMediaPath(chatJID: row.ChatJID, msgID: row.id) {
-            return URL(fileURLWithPath: cached)
+            return openableCachedMedia(URL(fileURLWithPath: cached), chatJID: row.ChatJID, msgID: row.id, mimeType: nil)
         }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         guard DesktopAssistantLink.shared.isPaired else {
@@ -460,7 +460,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         guard let data = Data(base64Encoded: payload.dataBase64), !data.isEmpty else {
             throw MobileWhatsAppRelayError.actionFailed("Media download returned empty data.")
         }
-        return try saveCachedMedia(data: data, filename: payload.filename, chatJID: row.ChatJID, msgID: row.id)
+        let saved = try saveCachedMedia(data: data, filename: payload.filename, chatJID: row.ChatJID, msgID: row.id)
+        return openableCachedMedia(saved, chatJID: row.ChatJID, msgID: row.id, mimeType: payload.mimeType)
         #else
         throw MobileWhatsAppRelayError.unavailable
         #endif
@@ -843,6 +844,17 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             try? indexData.write(to: Self.mediaIndexURL, options: .atomic)
         }
         return url
+    }
+
+    private func openableCachedMedia(_ url: URL, chatJID: String, msgID: String, mimeType: String?) -> URL {
+        guard let ownerJID else { return url }
+        let openable = WhatsAppMediaFile.renamed(url, mimeType: mimeType)
+        guard openable != url else { return url }
+        mediaIndex[Self.mediaKey(owner: ownerJID, chatJID: chatJID, msgID: msgID)] = openable.lastPathComponent
+        if let indexData = try? JSONEncoder().encode(mediaIndex) {
+            try? indexData.write(to: Self.mediaIndexURL, options: .atomic)
+        }
+        return openable
     }
 
     private func cachedMediaPath(chatJID: String, msgID: String) -> String? {
