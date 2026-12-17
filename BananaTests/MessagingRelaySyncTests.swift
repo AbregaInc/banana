@@ -197,6 +197,23 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertTrue(MessagingRelayState.cloudCopyApplies(sinceLive: .seconds(30)))
     }
 
+    func testAMacSharesWhatsAppChatsOnlyAfterReadingTheLinkedAccountsList() {
+        var listing = MessagingRelayListing()
+        XCTAssertNil(listing.publishable(linked: "noor", usable: true))
+
+        listing.read("noor")
+        XCTAssertEqual(listing.publishable(linked: "noor", usable: true), "noor")
+        XCTAssertNil(listing.publishable(linked: "noor", usable: false))
+        XCTAssertNil(listing.publishable(linked: "another", usable: true))
+        XCTAssertNil(listing.publishable(linked: nil, usable: true))
+        XCTAssertNil(listing.publishable(linked: "", usable: true))
+
+        listing.forget()
+        XCTAssertNil(listing.publishable(linked: "noor", usable: true))
+        listing.read("noor")
+        XCTAssertEqual(listing.publishable(linked: "noor", usable: true), "noor")
+    }
+
     func testCryptoRoundTripTamperResistanceAndKeyImport() throws {
         let keyA = SymmetricKey(size: .bits256)
         let keyB = SymmetricKey(size: .bits256)

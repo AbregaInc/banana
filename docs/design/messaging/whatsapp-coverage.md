@@ -120,6 +120,7 @@ The closed connector database on this Mac had no SQLite WAL sidecars. The read-o
 Card actions for vCards, product details, invitations, poll additions, pins and events depend on structured fields. Older rows from a connector that discarded those fields gain actions when the original payload is received again. Plain text alone never authorizes a message mutation. A missing target, message secret, chat permission, or visible portrait remains unavailable.
 
 WhatsApp lists live location among the unsupported linked-device features. The official Mac app handles calls. [Linked-device limitations](https://faq.whatsapp.com/378279804439436/) · [Mac calling](https://faq.whatsapp.com/1153602608602452/?cms_platform=mac-desktop)
+| The phone’s WhatsApp list went empty for minutes after Banana restarted on the Mac | At launch the Mac shared its list before reading it. The phone received no chats, and every shared conversation was withdrawn, then sent again once the list arrived. The phone kept the empty list until its next fetch, up to eight minutes. The Mac now shares a list, synced or answered directly, only after reading that account’s chats since it last cleared them: at launch, when WhatsApp access returns, and after linking another account. A model test covers the rule. A relaunch with a linked account has not been run. |
 
 ## Evidence and regression practice
 
