@@ -54,8 +54,25 @@ struct MessagesAccountSelection: Equatable {
         self.account = scope == .email ? account : nil
     }
 
-    var mailboxes: [MailMailbox] {
-        scope == .whatsApp ? [.inbox, .snoozed, .drafts] : [.inbox, .starred, .snoozed, .sent, .drafts]
+    func localMailSearch(_ expression: String) -> MailScope? {
+        guard scope != .whatsApp else { return nil }
+        return MailScope(place: .search(expression), account: account, localSearchOnly: true)
+    }
+
+    @MainActor var folders: [MessagesFolder] {
+        MailPlacesModel.all.flatMap { place -> [MessagesFolder] in
+            switch place.mailbox {
+            case .inbox: return [.mailbox(.inbox), .secondary]
+            case .drafts, .snoozed: return [.mailbox(place.mailbox)]
+            case .all:
+                switch scope {
+                case .all: return [.history, .mailbox(.all)]
+                case .email: return [.mailbox(.all)]
+                case .whatsApp: return [.history]
+                }
+            default: return scope == .whatsApp ? [] : [.mailbox(place.mailbox)]
+            }
+        }
     }
 
     var symbol: String {
@@ -66,9 +83,57 @@ struct MessagesAccountSelection: Equatable {
         }
     }
 
-    func destination(from current: MailScope) -> MailScope {
-        let mailbox = current.mailbox.flatMap { mailboxes.contains($0) ? $0 : nil } ?? .inbox
-        return MailScope(place: .mailbox(mailbox), filters: mailbox == .inbox ? current.filters : [])
+    @MainActor func destination(from current: MailScope) -> MailScope {
+        if case .search(let query) = current.place { return MailScope(place: .search(query)) }
+        guard let folder = MessagesFolder(current, lane: .main), folders.contains(folder) else {
+            return MailScope(place: .mailbox(.inbox))
+        }
+        var destination = folder.destination
+        if destination.mailbox == .inbox { destination.filters = current.filters }
+        return destination
+    }
+}
+
+enum MessagesFolder: Hashable {
+    case mailbox(MailMailbox), secondary, history
+
+    init?(_ scope: MailScope, lane: MessagesInboxLane) {
+        guard let mailbox = scope.mailbox else { return nil }
+        if mailbox == .inbox && lane == .secondary { self = .secondary }
+        else if mailbox == .all && scope.includesChatHistory == true { self = .history }
+        else { self = .mailbox(mailbox) }
+    }
+
+    var identifier: String {
+        switch self {
+        case .secondary: "secondary"
+        case .history: "history"
+        case .mailbox(let mailbox): mailbox.rawValue
+        }
+    }
+
+    var destination: MailScope {
+        switch self {
+        case .secondary: MailScope(place: .mailbox(.inbox))
+        case .history: MailScope(place: .mailbox(.all), includesChatHistory: true)
+        case .mailbox(let mailbox): MailScope(place: .mailbox(mailbox))
+        }
+    }
+
+    @MainActor func title(for account: MessagesAccountScope) -> String {
+        switch self {
+        case .secondary: "Secondary"
+        case .history: account == .whatsApp ? "All chats" : "All messages"
+        case .mailbox: MailPlacesModel.title(of: destination)
+        }
+    }
+
+    @MainActor var symbol: String {
+        switch self {
+        case .secondary: "tray.2"
+        case .history: "bubble.left.and.bubble.right"
+        case .mailbox(let mailbox): MailPlacesModel.all.first { $0.mailbox == mailbox }?.symbol ?? "folder"
+        }
     }
 }
 
@@ -109,14 +174,31 @@ final class MessagesInboxController: ObservableObject {
         set { selection = MessagesAccountSelection(.email, account: newValue) }
     }
 
-    @Published var inboxFilter: MessagesInboxFilter {
+    @Published private(set) var inboxFilter: MessagesInboxFilter {
         didSet {
-            guard inboxFilter != oldValue else { return }
-            if let defaults, let data = try? JSONEncoder().encode(inboxFilter) {
+            if inboxFilter != oldValue { changeSubject.send() }
+        }
+    }
+
+    @Published private(set) var savedFilter: MessagesInboxFilter {
+        didSet {
+            if let defaults, let data = try? JSONEncoder().encode(savedFilter) {
                 defaults.set(data, forKey: Self.filterKey)
             }
-            changeSubject.send()
         }
+    }
+
+    func filter(for scope: MailScope) -> MessagesInboxFilter {
+        guard lane.supportsFocus(in: scope) else { return MessagesInboxFilter(isEnabled: false) }
+        var visible = inboxFilter
+        if accountScope == .whatsApp { visible.unreadMail = false }
+        if accountScope == .email { visible.unreadWhatsApp = false }
+        return visible
+    }
+
+    var hasOverrides: Bool {
+        (accountScope != .whatsApp && inboxFilter.unreadMail != savedFilter.unreadMail) ||
+        (accountScope != .email && inboxFilter.unreadWhatsApp != savedFilter.unreadWhatsApp)
     }
 
     @Published private(set) var routing: MessagesInboxRouting {
@@ -153,10 +235,11 @@ final class MessagesInboxController: ObservableObject {
                   let decoded = try? JSONDecoder().decode(MessagesInboxFilter.self, from: data) {
             loadedFilter = decoded
         } else {
-            loadedFilter = MessagesInboxFilter()
+            loadedFilter = MessagesInboxFilter(isEnabled: true)
         }
         self.lane = initialLane
         self.routing = loadedRouting
+        self.savedFilter = loadedFilter
         self.inboxFilter = loadedFilter
         scheduleWake()
     }
@@ -185,35 +268,42 @@ final class MessagesInboxController: ObservableObject {
     }
 
     func setFilterEnabled(_ enabled: Bool) {
-        var next = inboxFilter
-        if enabled {
-            if !next.hasRules {
-                if accountScope == .email { next.unreadMail = true }
-                else { next.unreadWhatsApp = true }
-            }
-            if accountScope == .email && !next.unreadMail { next.unreadMail = true }
-            if accountScope == .whatsApp && !next.unreadWhatsApp { next.unreadWhatsApp = true }
-            next.isEnabled = true
-        } else {
-            next.isEnabled = false
-        }
-        inboxFilter = next
+        savedFilter.isEnabled = enabled
+        inboxFilter = savedFilter
     }
 
     func setFilterUnreadMail(_ unreadOnly: Bool) {
         var next = inboxFilter
         next.unreadMail = unreadOnly
-        if unreadOnly { next.isEnabled = true }
-        else if !next.hasRules { next.isEnabled = false }
+        next.isEnabled = true
         inboxFilter = next
     }
 
     func setFilterUnreadWhatsApp(_ unreadOnly: Bool) {
         var next = inboxFilter
         next.unreadWhatsApp = unreadOnly
-        if unreadOnly { next.isEnabled = true }
-        else if !next.hasRules { next.isEnabled = false }
+        next.isEnabled = true
         inboxFilter = next
+    }
+
+    func saveFilter() {
+        var next = savedFilter
+        next.isEnabled = inboxFilter.isEnabled
+        if accountScope != .whatsApp { next.unreadMail = inboxFilter.unreadMail }
+        if accountScope != .email { next.unreadWhatsApp = inboxFilter.unreadWhatsApp }
+        savedFilter = next
+    }
+
+    func restoreFilter() {
+        var next = inboxFilter
+        if accountScope != .whatsApp { next.unreadMail = savedFilter.unreadMail }
+        if accountScope != .email { next.unreadWhatsApp = savedFilter.unreadWhatsApp }
+        inboxFilter = next
+    }
+
+    func resetFilter() {
+        savedFilter = MessagesInboxFilter(isEnabled: true)
+        inboxFilter = savedFilter
     }
 
     func snooze(_ id: MailConversationID, until date: Date) {
@@ -984,8 +1074,9 @@ final class MessagesCompositeSource: MailSource {
 
     private func emailScope(for scope: MailScope) -> MailScope {
         var updated = scope
+        updated.includesChatHistory = nil
         if scope.account == nil { updated.account = controller.emailAccount }
-        if isWhatsAppEnabled, isInboxPlace(scope.place), controller.inboxFilter.hidesReadMail(scopeHasUnread: false) {
+        if isWhatsAppEnabled, controller.filter(for: scope).hidesReadMail(scopeHasUnread: false) {
             updated.filters.insert(.unread)
         }
         return updated
@@ -1082,18 +1173,29 @@ final class MessagesCompositeSource: MailSource {
                 return effectiveLane.rawValue + "|" + sourceTag
             }
             let scopeUnread = scope.filters.contains(.unread)
-            let um = controller.inboxFilter.hidesReadMail(scopeHasUnread: scopeUnread)
-            let uw = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+            let filter = controller.filter(for: scope)
+            let um = filter.hidesReadMail(scopeHasUnread: scopeUnread)
+            let uw = filter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
             let suffix = um && uw ? "|um+uw" : um ? "|um" : uw ? "|uw" : ""
             return effectiveLane.rawValue + "|" + sourceTag + suffix
+        case .mailbox(.all) where scope.includesChatHistory == true:
+            return sourceTag + "|history"
         default:
             return sourceTag
         }
     }
 
+    private func chatQuery(_ expression: String) -> String {
+        if let filter = LiveFilter.fromSearchExpression(expression, scope: "mail") {
+            guard filter.issues.isEmpty, filter.terms.allSatisfy({ $0.field == "text" }) else { return "" }
+            return filter.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return expression.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func updateSearch(for entry: ListSubscription) {
         guard case .search(let text) = entry.scope.place else { return }
-        let query = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let query = chatQuery(text)
         let canSearch = isWhatsAppEnabled && effectiveAccountScope != .email && !query.isEmpty
         let request = canSearch ? Search(owner: whatsApp?.ownerAccount, query: query, limit: entry.limit) : nil
         guard request != entry.search else { return }
@@ -1119,7 +1221,7 @@ final class MessagesCompositeSource: MailSource {
         let owner = whatsApp.ownerAccount ?? "mobile"
         let activeChats = whatsApp.chatSummaries.filter { summary in
             let id = MailConversationID.whatsApp(account: owner, chat: summary.jid)
-            return !effectiveArchived(summary) && controller.snoozedUntil(id, now: currentNow) == nil
+            return !effectiveArchived(summary) && controller.includes(id, in: .main, now: currentNow)
         }
         let unreadWA = activeChats.filter { effectiveUnread($0) }.count
         var next = places
@@ -1155,18 +1257,21 @@ final class MessagesCompositeSource: MailSource {
         var moreChats = false
         var routed = false
         var moreMail = includeMail && base.hasMore
-        switch requestedScope.place {
-        case .mailbox(.inbox), .split:
-            routed = effectiveLane == .secondary || !controller.routing.secondary.isEmpty || controller.routing.nextWake != nil
-            if routed { mailRows.removeAll { !controller.includes($0.id, in: effectiveLane, now: now) } }
-            chats = activeWhatsAppRows(for: requestedScope, lane: effectiveLane, now: now)
-            if effectiveLane == .secondary, moreMail {
-                moreMail = hasUnloadedSecondaryMail(in: base)
+        let history = requestedScope.mailbox == .all && requestedScope.includesChatHistory == true
+        switch (requestedScope.place, history) {
+        case (.mailbox(.inbox), _), (.split, _), (.mailbox(.all), true):
+            if !history {
+                routed = effectiveLane == .secondary || !controller.routing.secondary.isEmpty || controller.routing.nextWake != nil
+                if routed { mailRows.removeAll { !controller.includes($0.id, in: effectiveLane, now: now) } }
+                if effectiveLane == .secondary, moreMail {
+                    moreMail = hasUnloadedSecondaryMail(in: base)
+                }
             }
+            chats = activeWhatsAppRows(for: requestedScope, lane: history ? nil : effectiveLane, now: now)
             if includesChats(requestedScope), let whatsApp {
-                let unread = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: requestedScope.filters.contains(.unread))
+                let unread = controller.filter(for: requestedScope).hidesReadWhatsApp(scopeHasUnread: requestedScope.filters.contains(.unread))
                 moreChats = unread ? whatsApp.hasMoreUnreadChats : whatsApp.hasMoreChats
-                if moreChats, effectiveLane == .secondary {
+                if moreChats, !history, effectiveLane == .secondary {
                     let owner = whatsApp.ownerAccount ?? "mobile"
                     let loaded = Set((unread ? whatsApp.unreadChatSummaries ?? whatsApp.chatSummaries : whatsApp.chatSummaries).map(\.jid))
                     moreChats = controller.routing.secondary.contains {
@@ -1182,11 +1287,11 @@ final class MessagesCompositeSource: MailSource {
                     }
                 }
             }
-        case .mailbox(.snoozed):
+        case (.mailbox(.snoozed), _):
             chats = snoozedWhatsAppRows(now: now)
-        case .mailbox(.drafts):
+        case (.mailbox(.drafts), _):
             chats = draftWhatsAppRows()
-        case .search(let query):
+        case (.search(let query), _):
             chats = searchWhatsAppRows(query: query, hits: hits)
             moreChats = limit > 0 && hits.count > limit
         default:
@@ -1228,10 +1333,10 @@ final class MessagesCompositeSource: MailSource {
             scope.filters.isDisjoint(with: [.starred, .important, .noReply])
     }
 
-    private func activeWhatsAppRows(for scope: MailScope, lane: MessagesInboxLane, now: Date) -> [MailRow] {
+    private func activeWhatsAppRows(for scope: MailScope, lane: MessagesInboxLane?, now: Date) -> [MailRow] {
         guard includesChats(scope), let whatsApp else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
-        let unreadOnly = controller.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scope.filters.contains(.unread))
+        let unreadOnly = controller.filter(for: scope).hidesReadWhatsApp(scopeHasUnread: scope.filters.contains(.unread))
         let pool: [MessagesChatSummary]
         if unreadOnly, let explicitUnread = whatsApp.unreadChatSummaries {
             let baseByJID = Dictionary(whatsApp.chatSummaries.map { ($0.jid, $0) }, uniquingKeysWith: { first, _ in first })
@@ -1245,11 +1350,11 @@ final class MessagesCompositeSource: MailSource {
             pool = whatsApp.chatSummaries
         }
         return pool.compactMap { chat in
-            guard !effectiveArchived(chat) else { return nil }
+            if lane != nil && effectiveArchived(chat) { return nil }
             let unread = effectiveUnread(chat)
             if unreadOnly && !unread { return nil }
             let id = MailConversationID.whatsApp(account: owner, chat: chat.jid)
-            guard controller.includes(id, in: lane, now: now) else { return nil }
+            if let lane, !controller.includes(id, in: lane, now: now) { return nil }
             return makeRow(from: chat, owner: owner, isUnread: unread, reason: nil)
         }
     }
@@ -1284,7 +1389,7 @@ final class MessagesCompositeSource: MailSource {
 
     private func searchWhatsAppRows(query: String, hits: [MessagesChatSummary]) -> [MailRow] {
         guard isWhatsAppEnabled, effectiveAccountScope != .email, let whatsApp else { return [] }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = chatQuery(query)
         guard !trimmed.isEmpty else { return [] }
         let owner = whatsApp.ownerAccount ?? "mobile"
         var combined: [String: MessagesChatSummary] = [:]
@@ -1354,11 +1459,14 @@ extension MailTarget {
 }
 
 extension MessagesInboxLane {
-    static func showsPicker(for scope: MailScope, available: Bool) -> Bool {
-        guard available else { return false }
+    func supportsFocus(in scope: MailScope) -> Bool {
+        self == .main && scope.mailbox == .inbox
+    }
+
+    static func canMove(in scope: MailScope) -> Bool {
         switch scope.place {
-        case .mailbox(.inbox), .split: return true
-        default: return false
+        case .mailbox(.inbox), .mailbox(.all), .mailbox(.starred), .mailbox(.snoozed), .mailbox(.done), .search, .split: true
+        default: false
         }
     }
 }

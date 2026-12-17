@@ -152,6 +152,32 @@ final class MessagesCompositeSourceTests: XCTestCase {
         }
     }
 
+    func testAccountSearchFindsReadSecondaryChatsAndRespectsMailOnlyTerms() async throws {
+        let controller = MessagesInboxController(defaults: nil)
+        let feed = MockWhatsAppFeed(chats: [chat(1)])
+        let id = MailConversationID.whatsApp(account: try XCTUnwrap(feed.ownerAccount), chat: "1@g.us")
+        controller.move(id, to: .secondary)
+        try await feed.setRead(true, chatJID: id.thread)
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let query = LiveFilter(scope: "mail", terms: [.init(field: "text", op: "contains", value: "Notes")])
+        var page: MailListSnapshot?
+        let token = source.observeList(MailScope(place: .search(query.searchExpression)), limit: 10) { page = $0 }
+        defer { token.cancel() }
+        await Task.yield()
+        XCTAssertEqual(feed.searchCalls.first?.0, "Notes")
+        XCTAssertTrue(try XCTUnwrap(page).rows.contains { $0.id == id })
+        controller.accountScope = .email
+        XCTAssertFalse(try XCTUnwrap(page).rows.contains { $0.id == id })
+        controller.accountScope = .whatsApp
+        XCTAssertEqual(page?.rows.map(\.id), [id])
+        var mailOnly = query
+        mailOnly.terms.append(.init(field: "from", op: "contains", value: "noor@plan.example"))
+        var filtered: MailListSnapshot?
+        let scoped = source.observeList(MailScope(place: .search(mailOnly.searchExpression)), limit: 10) { filtered = $0 }
+        defer { scoped.cancel() }
+        XCTAssertTrue(try XCTUnwrap(filtered).rows.isEmpty)
+    }
+
     func testLocalMailSearchIgnoresInboxSelectionAndNeverQueriesChats() async throws {
         let controller = MessagesInboxController(defaults: nil)
         controller.accountScope = .whatsApp
@@ -263,6 +289,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
 
     func testChatPagingGrowsBeyondFiftyAndIgnoresAnEmptySecondaryLane() {
         let controller = MessagesInboxController(defaults: nil)
+        controller.setFilterEnabled(false)
         controller.accountScope = .whatsApp
         let feed = MockWhatsAppFeed(chats: (1...50).map { chat($0) })
         feed.hasMoreChats = true
@@ -278,6 +305,16 @@ final class MessagesCompositeSourceTests: XCTestCase {
         controller.lane = .secondary
         XCTAssertEqual(page?.hasMore, false)
         XCTAssertTrue(feed.requestedLimits.isEmpty)
+        var historyPage: MailListSnapshot?
+        let history = source.observeList(MessagesFolder.history.destination, limit: 52) { historyPage = $0 }
+        defer { history.cancel() }
+        XCTAssertGreaterThanOrEqual(feed.requestedLimits.first ?? 0, 52)
+        XCTAssertEqual(historyPage?.hasMore, true)
+        feed.hasMoreChats = false
+        feed.chatSummaries.append(chat(52))
+        XCTAssertEqual(historyPage?.rows.last?.id.thread, "52@g.us")
+        XCTAssertEqual(historyPage?.hasMore, false)
+        XCTAssertEqual(page?.rows.count, 0)
     }
 
     func testRemoteSearchResetsAcrossOwnersAndGrowsForTheSameQuery() async {
@@ -387,6 +424,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
 
             let feed = MockWhatsAppFeed(chats: [waOld, waNew])
             let controller = MessagesInboxController(defaults: defaults)
+            controller.setFilterEnabled(false)
             let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: scale, now: { email.now })
 
             var delivered: MailListSnapshot?
@@ -508,6 +546,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
             lastDate: now.addingTimeInterval(-60), isUnread: true, isArchived: false, isGroup: true, isDraft: false)
         let feed = MockWhatsAppFeed(supportsUnarchive: true, chats: [waChat])
         let controller = MessagesInboxController(defaults: defaults)
+        controller.setFilterEnabled(false)
         let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { now })
         XCTAssertNil(source.liveMailSource)
 
@@ -681,6 +720,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
             lastDate: baseNow.addingTimeInterval(-300), isUnread: false, isArchived: false, isGroup: false, isDraft: false)
         let feed = MockWhatsAppFeed(chats: [waMain, waOther])
         let controller = MessagesInboxController(defaults: defaults)
+        controller.setFilterEnabled(false)
         let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { baseNow })
 
         var scheduledTimers: [(delay: TimeInterval, work: @MainActor () -> Void, cancelled: Bool)] = []
@@ -833,7 +873,8 @@ final class MessagesCompositeSourceTests: XCTestCase {
         feed.unreadChatSummaries = [waUnread, waOlderUnread]
 
         let controller = MessagesInboxController(defaults: defaults)
-        XCTAssertEqual(controller.inboxFilter, MessagesInboxFilter(isEnabled: false, unreadMail: false, unreadWhatsApp: true))
+        XCTAssertEqual(controller.inboxFilter, MessagesInboxFilter(isEnabled: true, unreadMail: false, unreadWhatsApp: true))
+        controller.setFilterEnabled(false)
 
         let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, sortKeyScale: 1, now: { baseNow })
 
@@ -879,6 +920,10 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertEqual(drafts.viewKey, "all")
         XCTAssertTrue(drafts.rows.contains { $0.id.thread == waDraft.jid })
 
+        XCTAssertTrue(controller.hasOverrides)
+        XCTAssertEqual(MessagesInboxController(defaults: defaults).inboxFilter, controller.savedFilter)
+        controller.saveFilter()
+        XCTAssertFalse(controller.hasOverrides)
         controller.setFilterEnabled(false)
         let disabled = try XCTUnwrap(delivered)
         XCTAssertEqual(disabled.viewKey, "main|all")
@@ -891,8 +936,12 @@ final class MessagesCompositeSourceTests: XCTestCase {
         controller.setFilterEnabled(true)
         XCTAssertTrue(controller.inboxFilter.isEnabled)
         controller.setFilterUnreadMail(false)
-        XCTAssertFalse(controller.inboxFilter.isEnabled)
+        XCTAssertTrue(controller.inboxFilter.isEnabled)
         XCTAssertEqual(controller.inboxFilter.summary, "No rules")
+        controller.setFilterEnabled(false)
+        XCTAssertFalse(controller.hasOverrides)
+        controller.setFilterEnabled(true)
+        XCTAssertEqual(controller.inboxFilter.summary, "Unread email")
     }
 
     func testWhatsAppEnabledGateHidesWhatsAppIgnoresSecondaryAndRulesAndFlipsLive() throws {
@@ -958,7 +1007,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
         source.noteAccessChanged()
 
         let enabledWAOnly = try XCTUnwrap(delivered)
-        XCTAssertEqual(enabledWAOnly.viewKey, "secondary|wa|um+uw")
+        XCTAssertEqual(enabledWAOnly.viewKey, "secondary|wa")
         XCTAssertTrue(enabledWAOnly.rows.filter { !$0.id.isWhatsApp }.isEmpty)
         XCTAssertTrue(try XCTUnwrap(draftsSnapshot).rows.contains { $0.id.thread == waDraft.jid })
 
@@ -979,32 +1028,98 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertEqual(Set(reGated.rows.map(\.id)), expectedEmailIDs)
     }
 
-    func testLanePickerShowsAcrossInboxAndSplitWhenAvailable() {
-        let inbox = MailScope(place: .mailbox(.inbox))
-        let unreadInbox = MailScope(place: .mailbox(.inbox), filters: [.unread], account: "noor@plan.example")
-        let split = MailScope(place: .split(MailSplit.importantID))
-        let hiddenScopes = [
-            MailScope(place: .mailbox(.sent)),
-            MailScope(place: .mailbox(.done)),
-            MailScope(place: .mailbox(.drafts)),
-            MailScope(place: .mailbox(.snoozed)),
-            MailScope(place: .label(account: "noor@plan.example", id: "L1")),
-            MailScope(place: .search("dinner")),
+    func testFocusAndFolderAvailabilityFollowAccountAndLane() {
+        let combined = MessagesAccountSelection(.all)
+        let mail = MessagesAccountSelection(.email, account: "noor@plan.example")
+        let chats = MessagesAccountSelection(.whatsApp)
+        XCTAssertEqual(combined.folders.prefix(2), [.mailbox(.inbox), .secondary])
+        XCTAssertTrue(combined.folders.contains(.history))
+        XCTAssertTrue(combined.folders.contains(.mailbox(.all)))
+        XCTAssertFalse(mail.folders.contains(.history))
+        XCTAssertEqual(chats.folders, [.mailbox(.inbox), .secondary, .mailbox(.drafts), .mailbox(.snoozed), .history])
+        XCTAssertEqual(chats.destination(from: MessagesFolder.history.destination), MessagesFolder.history.destination)
+        XCTAssertEqual(mail.destination(from: MessagesFolder.history.destination), MailSession.inbox)
+        XCTAssertEqual(chats.destination(from: .init(place: .mailbox(.all))), MailSession.inbox)
+        XCTAssertEqual(mail.destination(from: .init(place: .mailbox(.done))).mailbox, .done)
+        XCTAssertEqual(chats.destination(from: .init(place: .search("notes"))).place, .search("notes"))
+        XCTAssertNil(chats.localMailSearch("notes"))
+        XCTAssertEqual(mail.localMailSearch("notes")?.account, mail.account)
+        XCTAssertNil(combined.localMailSearch("notes")?.account)
+        XCTAssertEqual(combined.localMailSearch("notes")?.localSearchOnly, true)
+        XCTAssertEqual(MessagesFolder.history.title(for: .whatsApp), "All chats")
+        XCTAssertEqual(MessagesFolder.history.title(for: .all), "All messages")
+        for folder in combined.folders {
+            XCTAssertEqual(MessagesInboxLane.main.supportsFocus(in: folder.destination), folder.destination.mailbox == .inbox)
+            XCTAssertFalse(MessagesInboxLane.secondary.supportsFocus(in: folder.destination))
+        }
+        for place in [MailPlace.search("notes"), .split(MailSplit.importantID), .label(account: "noor@plan.example", id: "L1")] {
+            XCTAssertFalse(MessagesInboxLane.main.supportsFocus(in: MailScope(place: place)))
+        }
+        XCTAssertTrue(MessagesInboxLane.canMove(in: MessagesFolder.history.destination))
+        XCTAssertFalse(MessagesInboxLane.canMove(in: .init(place: .mailbox(.trash))))
+    }
+
+    func testFocusOverridesSaveOnlyVisibleChannelsAndResetIndependently() {
+        let (defaults, suiteName) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let controller = MessagesInboxController(defaults: defaults)
+        controller.setFilterUnreadMail(true)
+        controller.setFilterUnreadWhatsApp(false)
+        controller.emailAccount = "noor@plan.example"
+        controller.saveFilter()
+        XCTAssertFalse(controller.hasOverrides)
+        let restored = MessagesInboxController(defaults: defaults)
+        XCTAssertEqual(restored.inboxFilter, MessagesInboxFilter(isEnabled: true, unreadMail: true, unreadWhatsApp: true))
+        controller.accountScope = .whatsApp
+        XCTAssertTrue(controller.hasOverrides)
+        controller.restoreFilter()
+        XCTAssertEqual(controller.inboxFilter, restored.inboxFilter)
+        controller.setFilterUnreadWhatsApp(false)
+        controller.setFilterEnabled(false)
+        controller.setFilterEnabled(true)
+        XCTAssertEqual(controller.inboxFilter, restored.inboxFilter)
+        controller.accountScope = .all
+        controller.resetFilter()
+        XCTAssertEqual(MessagesInboxController(defaults: defaults).inboxFilter, MessagesInboxFilter(isEnabled: true))
+        controller.accountScope = .email
+        controller.setFilterEnabled(true)
+        XCTAssertFalse(controller.inboxFilter.unreadMail)
+        XCTAssertFalse(controller.filter(for: MailSession.inbox).unreadWhatsApp)
+        controller.accountScope = .all
+        XCTAssertTrue(controller.filter(for: MailSession.inbox).unreadWhatsApp)
+    }
+
+    func testHistoryCombinesBothLanesWithoutApplyingFocusOrChangingMailHistory() throws {
+        let controller = MessagesInboxController(defaults: nil)
+        let read = MessagesChatSummary(jid: "2@g.us", title: "Notes", preview: "Read", lastDate: MailFixtureConversations.now,
+                                      isUnread: false, isArchived: false, isGroup: true, isDraft: false)
+        let feed = MockWhatsAppFeed(chats: [chat(1), read])
+        let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed)
+        let quiet = MailConversationID.whatsApp(account: try XCTUnwrap(feed.ownerAccount), chat: read.jid)
+        controller.move(quiet, to: .secondary)
+        var inbox: MailListSnapshot?
+        var history: MailListSnapshot?
+        var mail: MailListSnapshot?
+        let tokens = [
+            source.observeList(MailSession.inbox, limit: 200) { inbox = $0 },
+            source.observeList(MessagesFolder.history.destination, limit: 200) { history = $0 },
+            source.observeList(MailScope(place: .mailbox(.all)), limit: 200) { mail = $0 }
         ]
-
-        XCTAssertTrue(MessagesInboxLane.showsPicker(for: inbox, available: true))
-        XCTAssertTrue(MessagesInboxLane.showsPicker(for: unreadInbox, available: true))
-        XCTAssertTrue(MessagesInboxLane.showsPicker(for: split, available: true))
-        for scope in hiddenScopes {
-            XCTAssertFalse(MessagesInboxLane.showsPicker(for: scope, available: true))
-        }
-
-        XCTAssertFalse(MessagesInboxLane.showsPicker(for: inbox, available: false))
-        XCTAssertFalse(MessagesInboxLane.showsPicker(for: unreadInbox, available: false))
-        XCTAssertFalse(MessagesInboxLane.showsPicker(for: split, available: false))
-        for scope in hiddenScopes {
-            XCTAssertFalse(MessagesInboxLane.showsPicker(for: scope, available: false))
-        }
+        defer { tokens.forEach { $0.cancel() } }
+        XCTAssertEqual(inbox?.rows.filter(\.id.isWhatsApp).map(\.id.thread), ["1@g.us"])
+        XCTAssertEqual(history?.rows.filter(\.id.isWhatsApp).count, 2)
+        XCTAssertEqual(history?.rows.filter { !$0.id.isWhatsApp }.map(\.id), mail?.rows.map(\.id))
+        XCTAssertFalse(try XCTUnwrap(mail).rows.isEmpty)
+        controller.lane = .secondary
+        XCTAssertEqual(inbox?.rows.map(\.id), [quiet])
+        XCTAssertEqual(history?.rows.filter(\.id.isWhatsApp).count, 2)
+        feed.chatSummaries = [chat(1), chat(2)]
+        controller.lane = .main
+        XCTAssertFalse(try XCTUnwrap(inbox).rows.contains { $0.id == quiet })
+        controller.accountScope = .whatsApp
+        XCTAssertEqual(history?.rows.count, 2)
+        controller.accountScope = .email
+        XCTAssertEqual(history?.rows.map(\.id), mail?.rows.map(\.id))
     }
 
     func testDirectLinkTransitionPreservesLinkingUntilMarkerExistsAndResumesOfflineSessions() {
@@ -1175,6 +1290,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
         feed.searchResults = [archivedSearchChat]
         let email = MailFixtureSource()
         let controller = MessagesInboxController(defaults: nil)
+        controller.setFilterEnabled(false)
         let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: feed, now: { now })
         let session = MailSession(
             source: source, now: now, deviceName: "Mac",
@@ -1388,6 +1504,7 @@ final class MessagesCompositeSourceTests: XCTestCase {
         }
 
         let controller = MessagesInboxController(defaults: nil)
+        controller.setFilterEnabled(false)
         controller.accountScope = .whatsApp
         let source = MessagesCompositeSource(email: MailFixtureSource(), controller: controller, whatsApp: feed, now: { now })
         let session = MailSession(source: source, now: now, deviceName: "Phone", present: { _, _ in })

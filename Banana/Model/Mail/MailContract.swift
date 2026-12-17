@@ -104,6 +104,7 @@ struct MailScope: Hashable, Codable, Sendable {
     var account: String? = nil
     var before: MailOrderKey? = nil
     var localSearchOnly: Bool? = nil
+    var includesChatHistory: Bool? = nil
 }
 
 struct MailCount: Equatable, Codable, Sendable {

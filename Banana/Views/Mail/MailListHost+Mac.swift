@@ -275,7 +275,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
 
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         if FeatureAccessStore.shared.whatsAppAvailable,
-           session.scope.place == .mailbox(.inbox) || { if case .split = session.scope.place { return true }; return false }() {
+           MessagesInboxLane.canMove(in: session.scope) {
             let targetLane = MessagesInboxController.shared.lane(for: id).other
             let move = NSMenuItem(title: "Move to \(targetLane.title)", action: #selector(menuMoveLane), keyEquivalent: "")
             move.target = self

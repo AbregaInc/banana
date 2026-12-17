@@ -101,25 +101,39 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertLessThanOrEqual(body.frame.maxY, controls[0].frame.minY, "the body gives way to the controls")
     }
 
-    func testTheMailboxMenuOpensBesideThePrimaryAndSecondaryPicker() throws {
+    func testFocusSharesTheMailboxRowAndSecondaryIsAFolder() throws {
         let app = try launch(["--tab", "mail", "--mail-fixtures", "--messages-lanes"])
-        let lanes = app.segmentedControls.firstMatch
-        try XCTSkipUnless(lanes.waitForExistence(timeout: 15), "this build has no Messages lanes")
+        let focus = app.buttons["messages.inbox.filter.toggle"]
+        let settings = app.buttons["messages.inbox.filter.config"]
+        try XCTSkipUnless(focus.waitForExistence(timeout: 15), "Requires the unified inbox")
         let menu = app.buttons[MailID.placeMenu]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
         keep("messages-list")
-        XCTAssertEqual(menu.frame.midY, lanes.frame.midY, accuracy: 12, "the lane picker shares the mailbox title's row")
-        XCTAssertGreaterThan(lanes.frame.minX, menu.frame.maxX, "the lane picker sits after the mailbox title")
-        XCTAssertLessThan(lanes.frame.maxX, app.buttons[MailID.compose].frame.minX, "the lane picker stays clear of the side bar")
+        XCTAssertEqual(menu.frame.midY, focus.frame.midY, accuracy: 12)
+        XCTAssertGreaterThan(focus.frame.minX, menu.frame.maxX)
+        XCTAssertLessThan(settings.frame.maxX, app.buttons[MailID.compose].frame.minX)
+        settings.tap()
+        XCTAssertTrue(app.buttons["All inbox emails"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["All chats"].exists)
+        app.buttons["Unread only"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Save as default"].isEnabled)
+        keep("messages-focus-modified")
+        app.buttons["Restore defaults"].tap()
+        app.buttons["Done"].tap()
         menu.tap()
-        XCTAssertTrue(app.buttons["Sent"].waitForExistence(timeout: 5), "tapping the mailbox title must open its menu\n" + app.debugDescription)
+        XCTAssertTrue(app.buttons["Sent"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.buttons["All messages"].exists)
+        XCTAssertTrue(app.buttons["All mail"].exists)
         keep("messages-menu-open")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "opening the mailbox menu must not bring up the keyboard")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        app.buttons["Secondary"].firstMatch.tap()
+        XCTAssertTrue(focus.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(menu.label.contains("Secondary"))
+        keep("messages-secondary")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+        menu.tap()
         app.buttons["Inbox"].firstMatch.tap()
-        XCTAssertTrue(lanes.waitForExistence(timeout: 5))
-        lanes.buttons.element(boundBy: 1).tap()
-        keep("messages-second-lane")
-        XCTAssertFalse(app.keyboards.firstMatch.exists, "changing lane must not bring up the keyboard")
+        XCTAssertTrue(focus.waitForExistence(timeout: 5))
     }
 
     func testAnOpenEmailsOptionsOpenWithOneTap() throws {

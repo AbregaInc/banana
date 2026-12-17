@@ -17,7 +17,7 @@ enum MessagesInboxRefresh: Equatable {
 enum MessagesInboxLane: String, CaseIterable {
     case main, secondary
 
-    var title: String { self == .main ? "Main" : "Secondary" }
+    var title: String { self == .main ? "Inbox" : "Secondary" }
     var other: Self { self == .main ? .secondary : .main }
 }
 
@@ -108,7 +108,7 @@ public enum MessagesAccountScope: Equatable {
     public func title(email: String?) -> String {
         switch self {
         case .all: "All accounts"
-        case .email: email ?? "All Mail"
+        case .email: email ?? "Email"
         case .whatsApp: "WhatsApp"
         }
     }

@@ -27,25 +27,41 @@ class PanelScreenshots(unittest.TestCase):
                 return word
         self.fail(f"Missing visible label {label!r}")
 
-    def test_inbox_lane_names_are_fully_visible(self):
+    def test_focus_only_appears_in_inbox(self):
         for device in ["iPhone", "iPad"]:
             with self.subTest(device=device):
-                words = self.words(device, "Inbox")
-                for title in ["Inbox", "Main", "Secondary"]:
-                    self.first(words, title)
+                inbox = self.words(device, "Inbox")
+                self.first(inbox, "Inbox")
+                self.first(inbox, "Focus")
+                self.assertNotIn("Main", [word["text"] for word in inbox])
+                secondary = self.words(device, "Secondary")
+                self.first(secondary, "Secondary")
+                self.assertNotIn("Focus", [word["text"] for word in secondary])
+                self.assertNotIn("Focus", [word["text"] for word in self.words(device, "Search")])
 
-    def test_inbox_lanes_share_the_panel_toolbar(self):
+    def test_focus_shows_independent_channel_settings(self):
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                words = self.words(device, "Focus")
+                for title in ["Email", "WhatsApp", "Done", "emails", "chats"]:
+                    self.first(words, title)
+                self.assertGreaterEqual(sum(1 for word in words if word["text"].lower() == "unread"), 2)
+
+    def test_folder_and_focus_share_the_panel_toolbar(self):
         for device in ["iPhone", "iPad"]:
             reference = self.first(self.words(device, "Reference"), "Notes")
             center = int(reference["top"]) + int(reference["height"]) / 2
             for scene in ["Inbox", "Secondary"]:
                 with self.subTest(device=device, scene=scene):
                     words = self.words(device, scene)
-                    main = self.first(words, "Main")
-                    secondary = self.first(words, "Secondary")
-                    self.assertLess(int(main["left"]) + int(main["width"]), int(secondary["left"]))
-                    for segment in [main, secondary]:
-                        midpoint = int(segment["top"]) + int(segment["height"]) / 2
+                    title = self.first(words, scene)
+                    items = [title]
+                    if scene == "Inbox":
+                        focus = self.first(words, "Focus")
+                        self.assertLess(int(title["left"]) + int(title["width"]), int(focus["left"]))
+                        items.append(focus)
+                    for item in items:
+                        midpoint = int(item["top"]) + int(item["height"]) / 2
                         self.assertLess(abs(midpoint - center), int(reference["height"]) / 2)
 
     def test_large_type_inbox_has_space_for_the_group_name(self):

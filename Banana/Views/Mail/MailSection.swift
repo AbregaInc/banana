@@ -16,6 +16,7 @@ struct MailSection: View {
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
+    @State private var refreshScope: MailScope?
     #if os(iOS)
     @ObservedObject private var mobileWhatsApp = MobileWhatsApp.shared
     @Environment(\.scenePhase) private var scenePhase
@@ -38,8 +39,8 @@ struct MailSection: View {
     #endif
     private var wantsWhatsAppUnreadRefresh: Bool {
         guard featureAccess.whatsAppAvailable else { return false }
-        let scopeUnread = application.session?.navigation.scope.filters.contains(.unread) ?? false
-        return inboxController.inboxFilter.hidesReadWhatsApp(scopeHasUnread: scopeUnread)
+        guard let scope = refreshScope ?? application.session?.navigation.scope else { return false }
+        return inboxController.filter(for: scope).hidesReadWhatsApp(scopeHasUnread: scope.filters.contains(.unread))
             && inboxController.accountScope != .email
     }
     #endif
@@ -53,12 +54,15 @@ struct MailSection: View {
             if let session = application.session {
                 VStack(spacing: 0) {
                     #if os(iOS)
-                    if wideShell { MailWideTopRow(session: session) }
+                    if wideShell { MailWideTopRow(session: session, navigation: session.navigation) }
                     #endif
                     if let source = session.source.liveMailSource {
                         MailConnectionBar(source: source, session: session)
                     }
                     MailScreen(session: session)
+                        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+                        .onReceive(session.navigation.$scope) { refreshScope = $0 }
+                        #endif
                 }
             } else {
                 VStack(spacing: DS.Space.s) {
@@ -458,10 +462,15 @@ private struct MailScreen: View {
 
     var body: some View {
         GeometryReader { proxy in
+            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+            let sidebar = !wideShell && (!bottomBarShell || (featureAccess.whatsAppAvailable && proxy.size.width >= 960))
+            #else
+            let sidebar = !(bottomBarShell || wideShell)
+            #endif
             let arrangement = MailArrangement.choose(width: proxy.size.width,
                                                      wantsPane: navigation.showsPane,
                                                      wantsDetails: navigation.showsDetails && !bottomBarShell && !showsWorkspaceChat,
-                                                     controlColumn: !(bottomBarShell || wideShell),
+                                                     controlColumn: sidebar,
                                                      accessibilityText: textSize.isAccessibilitySize)
             ZStack {
                 MailColumns(session: session, arrangement: arrangement, scope: navigation.scope)
