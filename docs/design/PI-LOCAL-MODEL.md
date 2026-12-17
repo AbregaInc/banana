@@ -93,7 +93,10 @@ Bonjour finds the paired Mac on Wi-Fi or Ethernet and model requests stay on tha
 The QR code includes the Mac’s Tailscale IPv4 address when the Tailscale client provides it.
 The mobile device authenticates the Mac on the LAN before saving that address. A valid
 address enables Tailscale away from home. Turn off **Use Tailscale** to remember your
-preference across launches. You can also enter the address manually. If the
+preference across launches. You can also enter the address manually. Each Mac is reached at the
+Tailscale address it publishes; the saved or entered address stands in only for a Mac that
+publishes none and that no other Mac claims, because a Mac drops a request sealed for another
+one without answering and a request already sent is never retried. If the
 paired Mac is discovered locally, failed authentication or inference does not try another
 route. To use Banana Cloud away from home, turn on **Use Banana Cloud relay** on the Mac and keep
 both devices signed in to the same Banana account. The Mac holds an authenticated, renewable
