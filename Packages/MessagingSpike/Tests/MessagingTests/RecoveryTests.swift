@@ -52,7 +52,6 @@ import Testing
     }
     for (kind, label) in [("invoiceMessage","Shared invoice"),("pollResultSnapshotMessage","Poll results"),
                           ("scheduledCallEditMessage","Scheduled call updated"),("requestPhoneNumberMessage","Phone number requested"),
-                          ("protocolMessage:GROUP_MEMBER_LABEL_CHANGE","Group member tag updated"),
                           ("protocolMessage:EPHEMERAL_SETTING","Disappearing-message timer changed")] {
         let raw = try JSONSerialization.data(withJSONObject: row("event",kind))
         let notice = try JSONDecoder().decode(WhatsAppText.self, from: raw)
@@ -61,15 +60,18 @@ import Testing
     }
     let history = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: row("event","messageHistoryNotice")))
     #expect(history.BananaNotice == "Chat history update")
-    let rows = [row("response","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"),row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
-                row("delivered","senderKeyDistributionMessage",text:"Hello"),row("unknown","futurePayload")]
+    let rows = [row("tag","protocolMessage:GROUP_MEMBER_LABEL_CHANGE"),row("security","protocolMessage:INITIAL_SECURITY_NOTIFICATION_SETTING_SYNC"),
+                row("response","protocolMessage:PEER_DATA_OPERATION_REQUEST_RESPONSE_MESSAGE"),row("control","senderKeyDistributionMessage"),row("member","stub:GROUP_PARTICIPANT_LEAVE"),
+                row("timer","protocolMessage:EPHEMERAL_SETTING"),row("delivered","senderKeyDistributionMessage",text:"Hello"),row("unknown","futurePayload")]
     let data = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":rows]])
     for _ in 0..<2 {
         let timeline = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init())
-        #expect(timeline.messages.map(\.id) == ["unknown","delivered","member"])
-        #expect(timeline.messages.map(\.body) == ["Unsupported WhatsApp message","Hello","A member left the group"])
+        #expect(timeline.messages.map(\.id) == ["unknown","delivered","timer","member"])
+        #expect(timeline.messages.map(\.body) == ["Unsupported WhatsApp message","Hello","Disappearing-message timer changed","A member left the group"])
         #expect(try WhatsAppInbox.previews(data)["1@g.us"] == "A member left the group")
     }
+    let tag = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: rows[0]))
+    #expect(tag.isProtocolOnly && !tag.isInboundReadBoundary)
 }
 
 @Test func conditionalRecoveryIsNotAnAcknowledgedSync() throws {
@@ -115,7 +117,7 @@ import Testing
     #expect(try rows(owner).map(\.body) == ["Recovered"])
     #expect(try rows(owner).map(\.id) == ["one"])
     try execute("banana-history.sqlite", "UPDATE history_classification SET kind='protocolMessage:GROUP_MEMBER_LABEL_CHANGE' WHERE id='two'")
-    #expect(try rows(owner).last?.BananaNotice == "Group member tag updated")
+    #expect(try rows(owner).last?.isProtocolOnly == true)
     try execute("banana-history.sqlite", "DELETE FROM history_classification WHERE id='two'")
     try execute("banana-history.sqlite", "INSERT INTO history_classification VALUES ('1@g.us','two','desktop','historyNotice')")
     #expect(try rows(owner).last?.BananaNotice == "Chat history update")
