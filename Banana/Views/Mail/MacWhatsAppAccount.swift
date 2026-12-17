@@ -804,7 +804,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func fetchMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         struct Receipt: Decodable {
-            struct File: Decodable { let chat, id, path, media_type: String }
+            struct File: Decodable { let chat, id, path, media_type: String; let mime_type: String? }
             let success: Bool
             let data: File?
         }
@@ -812,7 +812,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let receipt = try JSONDecoder().decode(Receipt.self, from: data)
         guard accountID == account, receipt.success, let file = receipt.data, file.chat == message.ChatJID,
               file.id == message.id, file.media_type == message.MediaType else { throw WhatsAppInbox.Failure.invalidResponse }
-        return URL(filePath: file.path)
+        let saved = URL(filePath: file.path), mimeType = file.mime_type
+        return await Task.detached(priority: .userInitiated) { WhatsAppMediaFile.linked(saved, mimeType: mimeType) }.value
     }
 
     func roster(in chat: String, account: String) async -> [String] {
