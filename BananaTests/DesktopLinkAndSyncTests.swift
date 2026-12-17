@@ -534,6 +534,21 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(DesktopPeerRecord.self, from: JSONEncoder().encode(record)).whatsAppLinked, true)
     }
 
+    func testEachCallToAMacLogsWhereItFailedOnceAndWhenItAnswersAgain() {
+        var journal = LinkCallJournal()
+        XCTAssertNil(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "Local network", reason: nil))
+        XCTAssertEqual(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "no route", reason: "Can’t reach your Mac."),
+                       "whatsapp.hub.media.v1 to Studio failed at no route: Can’t reach your Mac.")
+        XCTAssertNil(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "no route", reason: "Can’t reach your Mac."))
+        XCTAssertEqual(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "Banana Cloud", reason: "Timed out."),
+                       "whatsapp.hub.media.v1 to Studio failed at Banana Cloud: Timed out.")
+        XCTAssertEqual(journal.note("whatsapp.hub.key.v1", host: "no Mac", step: "choice", reason: "Can’t reach your Mac."),
+                       "whatsapp.hub.key.v1 to no Mac failed at choice: Can’t reach your Mac.")
+        XCTAssertEqual(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "Banana Cloud", reason: nil),
+                       "whatsapp.hub.media.v1 to Studio answered")
+        XCTAssertNil(journal.note("whatsapp.hub.media.v1", host: "Studio", step: "Local network", reason: nil))
+    }
+
     func testAnAbandonedRequestSaysNothingAboutWhetherTheMacCanBeReached() {
         XCTAssertTrue(ReachabilityJournal.saysNothing(CancellationError()))
         XCTAssertTrue(ReachabilityJournal.saysNothing(URLError(.cancelled)))
