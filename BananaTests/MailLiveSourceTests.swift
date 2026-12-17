@@ -1169,6 +1169,37 @@ import CoreText
         }
     }
 
+    func testOnlyABlockStateThatKeepsTheMenuWaitingIsReported() async throws {
+        let (_, _, source, _) = try await actionSource(senderPolicyAPI: PolicySnapshotAPI(blocked: false, revision: 1))
+        final class Lines { var all: [String] = [] }
+        let lines = Lines()
+        source.reportSlowBlockState = { lines.all.append($0) }
+        func settled(_ states: [MailSenderPolicyStatus]) async -> Bool {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+            while ContinuousClock.now < deadline {
+                if states.allSatisfy({ !$0.loading }) { return true }
+                await Task.yield()
+            }
+            return false
+        }
+        source.slowBlockState = .zero
+        let domain = source.senderPolicyStatus(account: "a@example.com", sender: "@shop.example")
+        let address = source.senderPolicyStatus(account: "a@example.com", sender: "offers@shop.example")
+        let loaded = await settled([domain, address])
+        XCTAssertTrue(loaded)
+        XCTAssertEqual(lines.all.map { $0.components(separatedBy: " after ")[0] }.sorted(),
+                       ["address block state ready", "domain block state ready"])
+        XCTAssertTrue(lines.all.allSatisfy { $0.hasSuffix(" ms") })
+
+        XCTAssertTrue(source.senderPolicyStatus(account: "a@example.com", sender: "@shop.example") === domain)
+        source.slowBlockState = .seconds(60)
+        let quick = source.senderPolicyStatus(account: "a@example.com", sender: "@other.example")
+        let quickLoaded = await settled([quick])
+        XCTAssertTrue(quickLoaded)
+        XCTAssertEqual(lines.all.count, 2, "a state already shown, or one ready in time, stays out of the log")
+        withExtendedLifetime((domain, address, quick)) {}
+    }
+
     private struct DraftProvider: GmailDraftAPI {
         func drafts(token: String, pageToken: String?) async throws -> GmailDraftPage { throw GmailError.networkDisabled }
         func draft(token: String, id: String) async throws -> GmailDraftValue { throw GmailError.networkDisabled }

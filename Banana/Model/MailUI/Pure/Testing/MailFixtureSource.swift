@@ -131,6 +131,10 @@ final class MailFixtureSource: MailSource {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         mirrorsProviderDraftCopies = args.contains("--mail-provider-draft-copy")
+        if let index = args.firstIndex(of: "--mail-block-state-delay"), index + 1 < args.count,
+           let seconds = Double(args[index + 1]) {
+            blockStateDelay = .milliseconds(Int(seconds * 1_000))
+        }
         if let index = args.firstIndex(of: "--mail-sync-progress-fixture"), index + 1 < args.count {
             let mode = args[index + 1]
             syncFixture = mode
@@ -302,9 +306,25 @@ final class MailFixtureSource: MailSource {
     var supportsAccountSwitching: Bool { true }
     var supportsSenderBlocking: Bool { true }
     private var senderPolicies: [String: MailSenderPolicyStatus] = [:]
+    var blockStateDelay: Duration?
+    private final class LoadingState {
+        weak var value: MailSenderPolicyStatus?
+        init(_ value: MailSenderPolicyStatus) { self.value = value }
+    }
+    private var loadingStates: [String: LoadingState] = [:]
     func senderPolicyStatus(account: String, sender: String) -> MailSenderPolicyStatus {
         let key = account + "\0" + sender.lowercased()
         if let value = senderPolicies[key] { return value }
+        if let blockStateDelay {
+            if let held = loadingStates[key]?.value { return held }
+            let made = MailSenderPolicyStatus()
+            loadingStates[key] = LoadingState(made)
+            Task { [weak made] in
+                try? await Task.sleep(for: blockStateDelay)
+                made?.loading = false
+            }
+            return made
+        }
         let value = MailSenderPolicyStatus(); value.loading = false; senderPolicies[key] = value; return value
     }
     func setSenderBlocked(_ blocked: Bool, account: String, sender: String) async throws {

@@ -103,6 +103,22 @@ import Combine
         var fetched: [MailMessageID] = []
         var cached: MailConversation?
         var liveObservations = 0
+        var blocking = false
+        var blockStates: [(sender: String, state: MailSenderPolicyStatus?)] {
+            handedOut.map { ($0.sender, $0.state) }
+        }
+        private final class HandedOut {
+            let sender: String
+            weak var state: MailSenderPolicyStatus?
+            init(_ sender: String, _ state: MailSenderPolicyStatus) { self.sender = sender; self.state = state }
+        }
+        private var handedOut: [HandedOut] = []
+        var supportsSenderBlocking: Bool { blocking }
+        func senderPolicyStatus(account: String, sender: String) -> MailSenderPolicyStatus {
+            let state = MailSenderPolicyStatus()
+            handedOut.append(HandedOut(sender, state))
+            return state
+        }
 
         func cachedConversation(_ id: MailConversationID) async -> MailConversation? { cached }
         func fetchBody(_ id: MailMessageID) { fetched.append(id) }
@@ -164,6 +180,29 @@ import Combine
         reader.stopObserving()
         reader.startObserving()
         XCTAssertEqual(source.liveObservations, 2)
+    }
+
+    func testAnOpenReaderHoldsTheBlockStateOfEveryTargetItsMenuOffers() async {
+        let source = Source()
+        source.blocking = true
+        source.cached = conversation(body: .notOnDevice)
+        let reader = MailReaderModel(id: id, source: source, prepareOnly: true)
+        let prepared = expectation(description: "Cached conversation is ready")
+        let title = reader.$title.filter { $0 == "Subject" }.prefix(1).sink { _ in prepared.fulfill() }
+        await fulfillment(of: [prepared], timeout: 2)
+        title.cancel()
+        XCTAssertTrue(source.blockStates.isEmpty, "a conversation prepared out of sight asks for nothing")
+
+        reader.startObserving()
+        XCTAssertEqual(source.blockStates.map(\.sender), MailSenderPolicyTarget.orderedBlockTargets(for: "sender@example.com"))
+        XCTAssertEqual(source.blockStates.count, 2)
+        XCTAssertTrue(source.blockStates.allSatisfy { $0.state != nil }, "each state stays loaded for the menu while the reader is open")
+
+        source.onChange?(conversation(body: .notOnDevice))
+        XCTAssertEqual(source.blockStates.count, 2, "the same sender is not asked again")
+
+        reader.stopObserving()
+        XCTAssertTrue(source.blockStates.allSatisfy { $0.state == nil }, "a closed reader lets them go")
     }
 
     func testOutgoingAliasesAreExcludedFromSenderBlockingBeforeContactRecognition() {

@@ -325,7 +325,7 @@ private struct MailReaderBlockActions: View {
     @ObservedObject var reader: MailReaderModel
 
     var body: some View {
-        if let message = reader.messages.first(where: { !$0.senderIsMe }) {
+        if let message = reader.senderToBlock {
             ForEach(MailSenderPolicyTarget.orderedBlockTargets(for: message.senderAddress), id: \.self) { target in
                 MailBlockSenderItem(session: session, message: message, sender: target)
             }
@@ -442,8 +442,7 @@ private struct MailQuickBlockReader: View {
     let look: MailQuickLook
 
     var body: some View {
-        if let message = reader.messages.first(where: { !$0.senderIsMe }),
-           MailSenderPolicyTarget.isValid(message.senderAddress) {
+        if let message = reader.senderToBlock, MailSenderPolicyTarget.isValid(message.senderAddress) {
             MailQuickBlockControl(session: session, message: message, look: look)
                 .id(message.id.account + "\0" + message.senderAddress.lowercased())
         } else {

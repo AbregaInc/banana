@@ -55,6 +55,8 @@ final class MailReaderModel: ObservableObject {
     private(set) var timeNotes: [MailMessageID: [Int: [MailReaderTime.Note]]] = [:]
     @Published private(set) var facts: MailConversationFacts?
     @Published private(set) var messages: [MailMessageDisplay] = []
+    var senderToBlock: MailMessageDisplay? { messages.first { !$0.senderIsMe } }
+    private var heldBlockStates: (sender: String, states: [MailSenderPolicyStatus])?
     @Published private(set) var title = ""
     @Published private(set) var verificationCode: MailVerificationCode?
     private struct VerificationBasis: Equatable {
@@ -130,6 +132,7 @@ final class MailReaderModel: ObservableObject {
         observation = source.observeConversation(id) { [weak self] conversation in
             self?.received(conversation)
         }
+        holdBlockStates()
     }
 
     func stopObserving() {
@@ -137,6 +140,15 @@ final class MailReaderModel: ObservableObject {
         observesLive = false
         observation?.cancel()
         observation = nil
+        holdBlockStates()
+    }
+
+    private func holdBlockStates() {
+        guard observesLive, source.supportsSenderBlocking, let message = senderToBlock else { heldBlockStates = nil; return }
+        let sender = message.id.account.lowercased() + "\0" + message.senderAddress.lowercased()
+        guard heldBlockStates?.sender != sender else { return }
+        heldBlockStates = (sender, MailSenderPolicyTarget.orderedBlockTargets(for: message.senderAddress)
+            .map { source.senderPolicyStatus(account: message.id.account, sender: $0) })
     }
 
     func waitForBodies() async {
@@ -193,6 +205,7 @@ final class MailReaderModel: ObservableObject {
             messages = []
         }
         opener.update(messages)
+        holdBlockStates()
         title = conversation.map { MailToastText.cleanSubject($0.subject) } ?? ""
         isLoading = false
         if let conversation {
