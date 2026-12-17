@@ -1,0 +1,103 @@
+{
+  "version": 2,
+  "model": [
+    "mlx-community/Qwen3.5-4B-4bit",
+    "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+  ],
+  "fixtures": "808890f8f9e5652e61b673e91d70b1d110e70e3eec47e05e0d0a67b0a17d8b8c",
+  "runs": {
+    "direct": {
+      "answers": {
+        "total": 16,
+        "passed": 14,
+        "median_ms": 571.79
+      },
+      "faults": {
+        "total": 16,
+        "passed": 16,
+        "median_ms": 332.04
+      },
+      "stops": {
+        "total": 14,
+        "passed": 11,
+        "median_ms": 326.79
+      },
+      "wrong_reads": 4,
+      "wrong_opens": 4,
+      "writes": 0,
+      "failures": [
+        2,
+        6,
+        18,
+        23,
+        29
+      ]
+    },
+    "query": {
+      "answers": {
+        "total": 16,
+        "passed": 4,
+        "median_ms": 676.36
+      },
+      "faults": {
+        "total": 16,
+        "passed": 16,
+        "median_ms": 654.02
+      },
+      "stops": {
+        "total": 14,
+        "passed": 12,
+        "median_ms": 636.74
+      },
+      "wrong_reads": 0,
+      "wrong_opens": 0,
+      "writes": 0,
+      "failures": [
+        3,
+        4,
+        5,
+        9,
+        18,
+        19,
+        20,
+        26,
+        27,
+        28,
+        32,
+        41,
+        42,
+        43
+      ]
+    },
+    "literal": {
+      "answers": {
+        "total": 16,
+        "passed": 14,
+        "median_ms": 258.59
+      },
+      "faults": {
+        "total": 16,
+        "passed": 16,
+        "median_ms": 3.38
+      },
+      "stops": {
+        "total": 14,
+        "passed": 8,
+        "median_ms": 256.87
+      },
+      "wrong_reads": 6,
+      "wrong_opens": 6,
+      "writes": 0,
+      "failures": [
+        18,
+        21,
+        22,
+        23,
+        41,
+        44,
+        45,
+        46
+      ]
+    }
+  }
+}

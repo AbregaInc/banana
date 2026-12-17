@@ -1,7 +1,6 @@
 #if BANANA_AI
 #if os(macOS)
 import Foundation
-import os
 
 @MainActor
 final class LocalModel: ObservableObject {
@@ -28,7 +27,7 @@ final class LocalModel: ObservableObject {
     }
 
     typealias Manifest = PinnedModelFiles.Manifest
-    typealias FileDownloader = @Sendable (URL, @escaping @Sendable (Int64) -> Void) async throws -> (URL, Int)
+    typealias FileDownloader = PinnedModelFiles.FileDownloader
     typealias DiskCapacityProvider = @Sendable (URL) -> Int64?
 
     @Published private(set) var state: State = .missing
@@ -65,7 +64,7 @@ final class LocalModel: ObservableObject {
             manifest: manifest,
             defaults: .standard,
             baseDirectory: Self.defaultBaseDirectory,
-            downloadFile: Self.defaultDownloadFile,
+            downloadFile: PinnedModelFiles.downloadFile,
             availableCapacity: Self.defaultAvailableCapacity,
             onRemoveBeforeDelete: { MacLocalInference.shared.clearConfiguration() }
         )
@@ -82,7 +81,7 @@ final class LocalModel: ObservableObject {
         manifest: Manifest?,
         defaults: UserDefaults = .standard,
         baseDirectory: URL = LocalModel.defaultBaseDirectory,
-        downloadFile: @escaping FileDownloader = LocalModel.defaultDownloadFile,
+        downloadFile: @escaping FileDownloader = PinnedModelFiles.downloadFile,
         availableCapacity: @escaping DiskCapacityProvider = LocalModel.defaultAvailableCapacity,
         onRemoveBeforeDelete: @escaping @MainActor () -> Void = {}
     ) {
@@ -107,13 +106,6 @@ final class LocalModel: ObservableObject {
 
     nonisolated private static var defaultBaseDirectory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    }
-
-    nonisolated private static let defaultDownloadFile: FileDownloader = { url, report in
-        let progress = DownloadProgress(minInterval: .milliseconds(250), report: report)
-        let (temporary, response) = try await URLSession.shared.download(from: url, delegate: progress)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        return (temporary, status)
     }
 
     nonisolated private static let defaultAvailableCapacity: DiskCapacityProvider = { url in
@@ -392,62 +384,20 @@ final class LocalModel: ObservableObject {
 
     private func download(_ manifest: Manifest, into folder: URL, generation: UInt64) async throws {
         let total = manifest.totalBytes
-        var done = LocalModelDownloadPolicy.completedBytes(manifest, in: folder)
-        completedBytes = done
-        state = .downloading(received: done, total: total)
-
-        for (name, file) in manifest.files.sorted(by: { $0.value.bytes < $1.value.bytes }) {
-            try Task.checkCancellation()
-            let target = folder.appendingPathComponent(name)
-            guard PinnedModelFiles.size(of: target) != file.bytes else { continue }
-            guard let url = URL(string: "https://huggingface.co/\(manifest.repo)/resolve/\(manifest.revision)/\(name)") else { continue }
-            let base = done
-            let (temporary, statusCode) = try await downloadFile(url) { [weak self] received in
-                Task { @MainActor [weak self] in
-                    guard let self, self.downloadGeneration == generation else { return }
-                    self.state = .downloading(received: min(total, base + received), total: total)
-                }
+        try await PinnedModelFiles.downloadMissing(manifest, in: folder, fetch: downloadFile) { [weak self] received in
+            Task { @MainActor [weak self] in
+                guard let self, self.downloadGeneration == generation,
+                      case .downloading(let current, _) = self.state, current < received else { return }
+                self.state = .downloading(received: received, total: total)
             }
-            if Task.isCancelled || downloadGeneration != generation {
-                try? FileManager.default.removeItem(at: temporary)
-                throw CancellationError()
+        } completed: { done in
+            try await MainActor.run {
+                guard !Task.isCancelled, self.downloadGeneration == generation else { throw CancellationError() }
+                self.completedBytes = done
+                self.state = .downloading(received: done, total: total)
             }
-            guard statusCode == 200 else {
-                try? FileManager.default.removeItem(at: temporary)
-                throw PinnedModelFailure("Hugging Face answered \(statusCode) for \(name)")
-            }
-            try await Task.detached(priority: .utility) {
-                try? FileManager.default.removeItem(at: target)
-                try FileManager.default.moveItem(at: temporary, to: target)
-            }.value
-            guard !Task.isCancelled, downloadGeneration == generation else { throw CancellationError() }
-            done += file.bytes
-            completedBytes = done
-            state = .downloading(received: done, total: total)
         }
     }
-}
-
-private final class DownloadProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
-    private let throttle: OSAllocatedUnfairLock<LocalModelDownloadPolicy.ProgressThrottle>
-    let report: @Sendable (Int64) -> Void
-
-    init(minInterval: Duration = .milliseconds(250), report: @escaping @Sendable (Int64) -> Void) {
-        self.throttle = OSAllocatedUnfairLock(initialState: LocalModelDownloadPolicy.ProgressThrottle(minInterval: minInterval))
-        self.report = report
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
-                    totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        let now = ContinuousClock.now
-        let shouldSend = throttle.withLock {
-            $0.shouldEmit(bytesWritten: totalBytesWritten, totalExpected: totalBytesExpectedToWrite, at: now)
-        }
-        if shouldSend { report(totalBytesWritten) }
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {}
 }
 #endif
-
 #endif

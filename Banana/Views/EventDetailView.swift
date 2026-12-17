@@ -20,6 +20,12 @@ struct EventDetailView: View {
     #if BANANA_AI
     @State private var asking = false
     #endif
+    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+    @ObservedObject private var noteStore = VoiceNoteStore.shared
+    #endif
+    #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+    @State private var askingMeetingNote: VoiceNote?
+    #endif
     @State private var askDirections = false
     @State private var reply: MeetingResponse?
     @State private var declined = false
@@ -71,6 +77,11 @@ struct EventDetailView: View {
             AssistantView(showsDoneButton: true, initialEventContext: meeting)
         }
         #endif
+        #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+        .sheet(item: $askingMeetingNote) { note in
+            AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
+        }
+        #endif
         .sheet(isPresented: $editing) {
             GoogleCalendarEventView(meeting: meeting) {
                 onChange?()
@@ -107,6 +118,7 @@ struct EventDetailView: View {
             if meeting.myResponse != nil || reply != nil { rsvp }
             GettingThereView(meeting: meeting, style: .form)
             guests
+            meetingNotesSection
             notes
             if let link = details?.htmlLink {
                 Section {
@@ -156,6 +168,7 @@ struct EventDetailView: View {
                 GettingThereView(meeting: meeting)
                     .font(.subheadline)
                 guests
+                meetingNotesInspectorSection
                 notes
                 if let link = details?.htmlLink {
                     Link(destination: link) {
@@ -427,6 +440,92 @@ struct EventDetailView: View {
             }
         }
     }
+
+    @ViewBuilder private var meetingNotesSection: some View {
+        #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+        let linked = noteStore.notes(forEventID: meeting.id)
+        detailSection("Meeting notes") {
+            meetingRecordButton
+            ForEach(linked) { note in
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Button {
+                        AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
+                    } label: {
+                        HStack {
+                            Text(note.displayTitle)
+                                .lineLimit(2)
+                                .foregroundStyle(.primary)
+                            Spacer(minLength: DS.Space.s)
+                            RowChevron()
+                        }
+                    }
+                    #if BANANA_AI
+                    Button { askingMeetingNote = note } label: {
+                        Label("Ask Banana about this note", systemImage: "sparkle")
+                            .font(.subheadline)
+                    }
+                    .buttonStyle(.borderless)
+                    #endif
+                }
+            }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var meetingNotesInspectorSection: some View {
+        #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+        let linked = noteStore.notes(forEventID: meeting.id)
+        detailSection("Meeting notes") {
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                meetingRecordButton
+                ForEach(linked) { note in
+                    HStack(spacing: DS.Space.xs) {
+                        Button {
+                            AssistantWorkspace.open(.notes, itemID: "note:\(note.id.uuidString)")
+                        } label: {
+                            Text(note.displayTitle)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.primary)
+                        #if BANANA_AI
+                        Button { askingMeetingNote = note } label: {
+                            Image(systemName: "sparkle")
+                        }
+                        .accessibilityLabel("Ask Banana about note")
+                        .buttonStyle(.inline)
+                        .fixedSize()
+                        #endif
+                    }
+                }
+            }
+        }
+        #endif
+    }
+
+    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+    private var meetingRecordButton: some View {
+        let recording = noteStore.isRecording
+        return Button {
+            if recording {
+                noteStore.finishCapture()
+            } else {
+                let names = details?.attendees.map { $0.displayName ?? $0.email }
+                noteStore.beginMeetingCapture(for: meeting, attendees: names)
+            }
+        } label: {
+            Label(
+                recording ? "Stop recording" : "Record meeting",
+                systemImage: recording ? "stop.circle.fill" : "mic.circle.fill"
+            )
+            .foregroundStyle(recording ? .red : DS.Palette.accent)
+        }
+        .accessibilityIdentifier(recording ? "event.meeting.stop" : "event.meeting.record")
+    }
+    #endif
 
     @ViewBuilder private var notes: some View {
         if let notesText {

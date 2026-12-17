@@ -46,6 +46,16 @@ struct SettingsView: View {
         #endif
     }()
 
+    private static let dictationEntries: [SettingsSearchEntry] = {
+        #if BANANA_FEATURE_VOICE
+        [
+            .init(title: "Offline dictation", page: .permissions, keywords: ["voice", "microphone", "speech", "dictation", "shortcut", "vocabulary"]),
+        ]
+        #else
+        []
+        #endif
+    }()
+
     private static let desktopLinkEntries: [SettingsSearchEntry] = {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         #if os(macOS)
@@ -84,7 +94,7 @@ struct SettingsView: View {
         #endif
     }()
 
-    fileprivate static let searchIndex: [SettingsSearchEntry] = tripLearningEntries + desktopLinkEntries + mailEntries + whatsAppEntries + [
+    fileprivate static let searchIndex: [SettingsSearchEntry] = dictationEntries + tripLearningEntries + desktopLinkEntries + mailEntries + whatsAppEntries + [
         .init(title: SettingsPage.appIcon.title, page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
         .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
         .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
@@ -615,7 +625,12 @@ struct SettingsView: View {
             AnyView(mailSection)
         #endif
         case .permissions:
-            AnyView(permissionsSection)
+            AnyView(Group {
+                permissionsSection
+                #if BANANA_FEATURE_VOICE
+                DictationSettings()
+                #endif
+            })
         case .about:
             AnyView(Group {
                 #if DEBUG

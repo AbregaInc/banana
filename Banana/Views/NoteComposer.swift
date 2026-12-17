@@ -10,6 +10,10 @@ struct NoteComposer: View {
     @State private var context: VoiceNote.Context?
     @State private var attachContext = true
     @FocusState private var focused: Bool
+    #if os(macOS) && BANANA_FEATURE_VOICE
+    @StateObject private var voice = VoiceSession()
+    @State private var correctionTracker = InAppDictationCorrectionTracker()
+    #endif
 
     static let new = "new"
 
@@ -45,8 +49,14 @@ struct NoteComposer: View {
                     .onChange(of: text) {
                         Drafts.note = text
                         Drafts.noteFor = target
+                        #if os(macOS) && BANANA_FEATURE_VOICE
+                        correctionTracker.textDidChange(to: text)
+                        #endif
                     }
                     .accessibilityIdentifier("notes.composer")
+                #if os(macOS) && BANANA_FEATURE_VOICE
+                VoiceControls(voice: voice, start: startDictation)
+                #endif
             }
             .padding(DS.Space.l)
             .safeAreaInset(edge: .bottom) {
@@ -55,7 +65,9 @@ struct NoteComposer: View {
                 }
             }
             .navigationTitle(isNew ? "New note" : "Edit note")
+            #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 SheetCancel { close() }
                 ToolbarItem(placement: .confirmationAction) {
@@ -65,6 +77,12 @@ struct NoteComposer: View {
                 }
             }
             .onAppear { focused = true }
+            #if os(macOS) && BANANA_FEATURE_VOICE
+            .onDisappear {
+                correctionTracker.cancel()
+                voice.cancel()
+            }
+            #endif
         }
         #if os(macOS)
         .frame(minWidth: 460, idealWidth: 520, minHeight: 320, idealHeight: 420)
@@ -81,11 +99,35 @@ struct NoteComposer: View {
     }
 
     private func close() {
+        #if os(macOS) && BANANA_FEATURE_VOICE
+        correctionTracker.cancel()
+        voice.cancel()
+        #endif
         Drafts.note = ""
         Drafts.noteFor = ""
         ShellNavigation.shared.state.noteComposer = nil
         dismiss()
     }
+
+    #if os(macOS) && BANANA_FEATURE_VOICE
+    private func startDictation() {
+        var hints = context?.attendees ?? []
+        var parts = [text]
+        if let eventTitle = context?.eventTitle { parts.append(eventTitle) }
+        if let episodeTitle = context?.episodeTitle { parts.append(episodeTitle) }
+        if let podcastTitle = context?.podcastTitle { parts.append(podcastTitle) }
+        hints.append(contentsOf: VoiceVocabulary.extractContextHints(from: parts.joined(separator: "\n")))
+        voice.start(conversation: false, hints: hints) { spoken in
+            let cleaned = spoken.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !cleaned.isEmpty {
+                let updated = trimmed.isEmpty ? cleaned : "\(trimmed) \(cleaned)"
+                text = updated
+                correctionTracker.recordInsertion(updated)
+            }
+            return nil
+        }
+    }
+    #endif
 
     static func contextLine(_ context: VoiceNote.Context) -> String {
         let title = context.episodeTitle ?? context.podcastTitle ?? "This episode"

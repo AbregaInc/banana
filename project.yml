@@ -213,6 +213,7 @@ settings:
     CODE_SIGN_STYLE: Automatic
     "ARCHS[sdk=macosx*]": arm64
     TARGETED_DEVICE_FAMILY: "1,2"
+    DEAD_CODE_STRIPPING: YES
     OTHER_LDFLAGS: "$(inherited) -Xlinker -objc_stubs_small"
     SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(BANANA_MODULES)"
   configs:
@@ -227,7 +228,10 @@ packages:
     exactVersion: 2.10.1
   FluidAudio:
     url: https://github.com/FluidInference/FluidAudio.git
-    exactVersion: 0.15.5
+    exactVersion: 0.18.7
+  DTLNAecCoreML:
+    url: https://github.com/MimicScribe/dtln-aec-coreml.git
+    exactVersion: 0.7.0
   GoogleSignIn:
     url: https://github.com/google/GoogleSignIn-iOS.git
     exactVersion: 9.1.0
@@ -317,7 +321,8 @@ targets:
         NSPhotoLibraryUsageDescription: "Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
         NSSpeechRecognitionUsageDescription: "Banana transcribes downloaded episodes on your device so you can follow along word-by-word while listening."
-        NSMicrophoneUsageDescription: "Banana records quick voice notes — pause a podcast, capture a thought, and it's saved with the moment it came from for later."
+        NSMicrophoneUsageDescription: "Banana uses the microphone for on-device dictation, spoken questions and voice notes."
+        NSAudioCaptureUsageDescription: "Banana captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
         NSCameraUsageDescription: "Banana uses the camera only when you choose to photograph a meal or a supplement label, scan a food or supplement barcode, or pair with your Mac by QR code."
         NSContactsUsageDescription: "Banana looks up the people you type when adding guests to an event, so \u201CLunch with Sam\u201D can invite the Sam you mean."
         NSLocalNetworkUsageDescription: "Banana uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
@@ -414,13 +419,13 @@ targets:
       configs:
         Release:
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
         TestFlight:
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
@@ -455,7 +460,7 @@ targets:
         Debug:
           PRODUCT_NAME: Banana Local Beta
           BANANA_BETA_DISPLAY_NAME: Banana Local Beta
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
 
@@ -492,6 +497,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).uitests
         TEST_TARGET_NAME: Banana
         GENERATE_INFOPLIST_FILE: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(BANANA_ALL_MODULES) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         OTHER_SWIFT_FLAGS: "-DBANANA_UNRELEASED"
 
   BananaNativePerformanceUITests:
@@ -543,6 +550,7 @@ targets:
       - path: Banana/Gaze.xcassets
         buildPhase: resources
       - path: Banana/Model/AudioSegmentWriter.swift
+      - path: Banana/Voice
       - path: Banana/Model/TranscriptionSlot.swift
       - path: Shared/DateComparisonCompatibility.swift
       - path: Banana/Model/MorningBriefingSchedule.swift
@@ -552,6 +560,7 @@ targets:
       - path: Banana/Model/HealthAuthorization.swift
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
+      - path: Banana/Pi/MeetingIntelligence.swift
       - path: Banana/Pi/AssistantHistoryFiles.swift
       - path: Banana/Pi/PiSampleMeals.swift
       - path: Banana/Pi/LocalInferenceTransport.swift
@@ -931,6 +940,7 @@ targets:
         includes:
           - "**/*.swift"
     dependencies:
+      - package: FluidAudio
       - package: GRDB
       - package: MailTantivy
       - package: SwiftSoup
@@ -938,7 +948,8 @@ targets:
       base:
         BANANA_LOCAL_AI: YES
         BANANA_LOCAL_EMAIL: YES
-        BANANA_MODULES: $(BANANA_ALL_MODULES)
+        BANANA_VOICE: YES
+        BANANA_MODULES: $(BANANA_ALL_MODULES) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES BANANA_WHATSAPP_ARCHIVE_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
@@ -1149,7 +1160,7 @@ targets:
         TestFlight:
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA"
           CODE_SIGN_ENTITLEMENTS: Config/MacTestFlight.entitlements
 
@@ -1169,7 +1180,7 @@ targets:
         BANANA_BETA_DISPLAY_NAME: Banana Local Beta
       configs:
         Debug:
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
@@ -1202,7 +1213,7 @@ targets:
         Release:
           BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
     dependencies:
       - package: Sparkle
 
@@ -1280,7 +1291,8 @@ targetTemplates:
         NSHealthShareUsageDescription: "Banana Beta reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
         NSHealthUpdateUsageDescription: "Banana Beta saves workouts recorded with Banana to Apple Health and updates them when you trim a workout."
         NSSpeechRecognitionUsageDescription: "Banana Beta transcribes downloaded episodes on your device."
-        NSMicrophoneUsageDescription: "Banana Beta records quick voice notes."
+        NSMicrophoneUsageDescription: "Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes."
+        NSAudioCaptureUsageDescription: "Banana Beta captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
         NSCameraUsageDescription: "Banana Beta uses the camera when you choose to photograph meals or supplement labels, scan product barcodes, or pair with your Mac by QR code."
         NSContactsUsageDescription: "Banana Beta uses Contacts to suggest event guests and show saved contact details when you open a person."
         NSLocalNetworkUsageDescription: "Banana Beta uses your local network to connect to a Mac for AI and share downloaded podcasts with your devices."
@@ -1304,6 +1316,8 @@ targetTemplates:
         BANANA_RELEASE_CHANNEL: beta
         BANANA_PEER_SERVICE: banana-beta
         BANANA_UNRELEASED: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(inherited) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA MAIL_FIXTURES"
       configs:
         Release:
@@ -1389,7 +1403,8 @@ targetTemplates:
         NSHealthUpdateUsageDescription: "Banana Beta saves workouts to Apple Health and updates them when you trim a workout."
         NSPhotoLibraryUsageDescription: "Banana Beta looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."
         BananaPrivateCloudCompute: false
-        NSMicrophoneUsageDescription: "Banana Beta records quick voice notes when you ask it to."
+        NSMicrophoneUsageDescription: "Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes."
+        NSAudioCaptureUsageDescription: "Banana Beta captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
         NSCameraUsageDescription: "Banana Beta uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
         NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSRemindersFullAccessUsageDescription: "Banana reads your reminders on-device so it can schedule tasks onto your day."
@@ -1414,6 +1429,8 @@ targetTemplates:
         BANANA_RELEASE_CHANNEL: beta
         BANANA_PEER_SERVICE: banana-beta
         BANANA_UNRELEASED: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(inherited) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA MAIL_FIXTURES"
       configs:
         Release:
@@ -1448,6 +1465,10 @@ targetTemplates:
       - sdk: Security.framework
       - sdk: libsqlite3.tbd
       - package: FluidAudio
+      - package: DTLNAecCoreML
+        product: DTLNAecCoreML
+      - package: DTLNAecCoreML
+        product: DTLNAec256
       - package: GoogleSignIn
       - package: GRDB
       - package: MailTantivy
@@ -1504,7 +1525,8 @@ targetTemplates:
         NSAppleMusicUsageDescription: "Banana plays a playlist, album, or song from your Apple Music library when a routine starts."
         NSHealthShareUsageDescription: "Banana reads your workouts and health metrics from Apple Health so it can show and analyze your fitness in one place."
         NSHealthUpdateUsageDescription: "Banana saves workouts to Apple Health and updates them when you trim a workout."
-        NSMicrophoneUsageDescription: "Banana records quick voice notes when you ask it to."
+        NSMicrophoneUsageDescription: "Banana uses the microphone for on-device dictation, spoken questions and voice notes."
+        NSAudioCaptureUsageDescription: "Banana captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device."
         NSCameraUsageDescription: "Banana uses the camera only when you choose to photograph a meal or a supplement label, or scan a barcode."
         NSContactsUsageDescription: "Banana uses Contacts to suggest event guests and show saved contact details when you open a person in mail, calendar, or messages."
         NSPhotoLibraryUsageDescription: "Banana looks for photos of meals — only when you turn on Find meal photos automatically — so it can ask what you ate and log it."

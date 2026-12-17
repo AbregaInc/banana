@@ -75,6 +75,8 @@
 	</dict>
 	<key>NSAppleMusicUsageDescription</key>
 	<string>Banana Beta plays a playlist, album, or song from your Apple Music library as your wake-up sound after an alarm.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Banana Beta captures meeting audio from calls on your Mac so it can separate speakers and transcribe meetings on-device.</string>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_$(BANANA_PEER_SERVICE)._tcp</string>
@@ -95,7 +97,7 @@
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana Beta uses your location for your local forecast and travel estimates.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Banana Beta records quick voice notes.</string>
+	<string>Banana Beta uses the microphone for on-device dictation, spoken questions and voice notes.</string>
 	<key>NSMotionUsageDescription</key>
 	<string>Banana Beta reads whether you were on foot or in a vehicle — only when you turn on Learn from my trips.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

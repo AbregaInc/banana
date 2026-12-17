@@ -34,10 +34,20 @@ enum Credits {
             Entry("TypeBox · MIT", "https://github.com/sinclairzx81/typebox"),
             Entry("mlx-serve · MIT", "https://github.com/ddalcu/mlx-serve"),
         ]),
-        Group(title: "Transcription", entries: [
-            Entry("Parakeet TDT v3 · NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
-            Entry("FluidAudio · Apache 2.0", "https://github.com/FluidInference/FluidAudio"),
-        ]),
+        Group(title: "Transcription", entries: {
+            var entries: [Entry] = [
+                Entry("Parakeet TDT v3 · NVIDIA · CC BY 4.0", "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
+                Entry("FluidAudio · Apache 2.0", "https://github.com/FluidInference/FluidAudio"),
+            ]
+            #if BANANA_FEATURE_VOICE
+            entries.insert(contentsOf: [
+                Entry("Cohere Transcribe 2 Nano · Apache 2.0", "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano"),
+                Entry("Cohere Transcribe 2 Nano Core ML · FluidInference · Apache 2.0", "https://huggingface.co/FluidInference/cohere-transcribe-2.0-nano-coreml"),
+            ], at: 0)
+            entries.append(Entry("DTLN-aec CoreML · MIT", "https://github.com/MimicScribe/dtln-aec-coreml"))
+            #endif
+            return entries
+        }()),
         Group(title: "Narrator voices", entries: [
             Entry("voice-gender-classifier · Jaesung Huh · MIT", "https://huggingface.co/JaesungHuh/voice-gender-classifier"),
         ]),

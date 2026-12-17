@@ -80,8 +80,22 @@ struct BananaApp: App {
         if MailKeyDriver.requested { MainActor.assumeIsolated { MailKeyDriver.prepareProcess() } }
         #endif
         #if os(iOS)
+        #if BANANA_FEATURE_VOICE
+        KeyboardDictation.shared.observe()
+        #endif
         UISegmentedControl.appearance(whenContainedInInstancesOf: [UINavigationBar.self])
             .apportionsSegmentWidthsByContent = true
+        #endif
+        #if BANANA_FEATURE_VOICE
+        VoiceSession.prepareAudio = {
+            #if os(iOS) && BANANA_MODULE_NOTES
+            guard !VoiceNoteStore.shared.isRecording else { throw VoiceFailure.busy }
+            #endif
+            #if BANANA_MODULE_PODCASTS
+            let player = WakeCoordinator.shared.player
+            if player.isPlaying { player.setPlaying(false, reason: "dictation") }
+            #endif
+        }
         #endif
         #if os(macOS) && !PI_DEVELOPMENT
         let macDefaultsMigrationKey = "didMigrateMacBundleDefaults"
@@ -217,6 +231,12 @@ struct BananaApp: App {
             DispatchQueue.main.async {
                 JoinMeetingHotKey.shared.register()
                 MenuBarAgendaItem.shared.start(smart: SmartScheduleStore.shared)
+                #if BANANA_FEATURE_VOICE
+                SystemDictationController.shared.startIfEnabled()
+                #if BANANA_MODULE_NOTES
+                MacMeetingMonitor.shared.start(smart: SmartScheduleStore.shared)
+                #endif
+                #endif
             }
         }
         #endif

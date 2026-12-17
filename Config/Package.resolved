@@ -1,5 +1,5 @@
 {
-  "originHash" : "a4b42e8b975f757a3f5d96384ceec677aae82544cc8bb93426daf2b8bb72bea5",
+  "originHash" : "1f5cbeee3e905575233695db27cbb43cfed6ac10b19b399311a925f8574c8bf2",
   "pins" : [
     {
       "identity" : "app-check",
@@ -20,12 +20,21 @@
       }
     },
     {
+      "identity" : "dtln-aec-coreml",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/MimicScribe/dtln-aec-coreml.git",
+      "state" : {
+        "revision" : "a74105dafdc1cc8e2ef0a991240b669868cf3b63",
+        "version" : "0.7.0"
+      }
+    },
+    {
       "identity" : "fluidaudio",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/FluidInference/FluidAudio.git",
       "state" : {
-        "revision" : "19600a485baa4998812e4654b70d2bab8f2c9949",
-        "version" : "0.15.5"
+        "revision" : "a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb",
+        "version" : "0.18.7"
       }
     },
     {

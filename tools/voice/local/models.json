@@ -1,0 +1,100 @@
+{
+  "persona": {
+    "repo": "ego-ai/Gemma-4-31B-Persona-Voice-mlx-4bit",
+    "revision": "e01fb4264663d01d78d034a89d1586a4275231f4",
+    "metadata": {
+      "config.json": "b2a7c25dc48e584d3debc824534a62cd73a801108b1cc7a15d32676195d7f03a",
+      "tokenizer_config.json": "8227f6f1d959e2ded8be6351bf863a77b781bfd93b82b01e6f65d5d91d5cecb8",
+      "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "chat_template.jinja": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+      "model.safetensors.index.json": "f91e1cd26b0c9e95ece8a3e1afb5179eeee27578b2414345e574b53fea441c75"
+    },
+    "shards": {
+      "model-00001-of-00004.safetensors": {
+        "sha256": "9f340452da9fe14a847b754878075be0ccb9919b677289a8dd78c80f0d4dab01",
+        "size": 5366617512
+      },
+      "model-00002-of-00004.safetensors": {
+        "sha256": "108523419c76a631446add3a925bf2c61538bad054fbe2233de161ba00faecac",
+        "size": 5361642573
+      },
+      "model-00003-of-00004.safetensors": {
+        "sha256": "86b8ce3c212c8373cdc05738a9581713bbcc964bb0368e3870936ed19d78ca26",
+        "size": 5367276094
+      },
+      "model-00004-of-00004.safetensors": {
+        "sha256": "0516ad0b1172bd67c95be769cf8afc5a017d30189b984f5e791166ea09e4deec",
+        "size": 1173848301
+      }
+    }
+  },
+  "sov": {
+    "repo": "Sawfwair/SOV-Omni-1-Mini-MLX-Mixed",
+    "revision": "ded87c88090a97e183f0e54c9d2c4f25a0f693aa",
+    "metadata": {
+      "config.json": "4d22e894204b757e4648046f36000eab7a1b37d259f1553d638fba1c94167996",
+      "tokenizer_config.json": "8058ca325034abd8ef5e0e1e8e0f83ab906f41cf865ac173977a9216c36413f2",
+      "tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+      "chat_template.jinja": "d0a0830cb7d21c95697edd5ebe6e9ced94deb5adc6f538320d7530128e40bf62",
+      "model.safetensors.index.json": "41735f44480cd032d77d7e910e0a09ae6e54516a046412742867f36eb6b518a8"
+    },
+    "shards": {
+      "model-00001-of-00014.safetensors": {
+        "sha256": "d622727ef9f9224d45e5a3de334f6cf3fbf8afe667845ce023f4f4640d88cf91",
+        "size": 3065163653
+      },
+      "model-00002-of-00014.safetensors": {
+        "sha256": "bdf4a92c6b25b8bf11f9c290479d3959ad5bb744538e726af70a73bba9d8c6db",
+        "size": 1627994687
+      },
+      "model-00003-of-00014.safetensors": {
+        "sha256": "bf776d84b3225a43c46a9809bda992a411e5281b1cdd8531fc5e1d760a494e32",
+        "size": 1554688517
+      },
+      "model-00004-of-00014.safetensors": {
+        "sha256": "0527a26dfb723db243e53e9a065af84cdcdfb5706c68f2bdb4b17df19ae6dd98",
+        "size": 1512355962
+      },
+      "model-00005-of-00014.safetensors": {
+        "sha256": "ff8f57219732367198a27ad9cc32733a512f2bca3d49b3f9146252e4d6ad44fd",
+        "size": 1512355924
+      },
+      "model-00006-of-00014.safetensors": {
+        "sha256": "f574231526a823094d895acbca2b2daa395a95a5be6de37b183f22d767953d25",
+        "size": 1512389186
+      },
+      "model-00007-of-00014.safetensors": {
+        "sha256": "f93419d55e64c3ed5555defccf0558438b0a96e2a4ff1ffe5b93e9ec51d48ce7",
+        "size": 1554645009
+      },
+      "model-00008-of-00014.safetensors": {
+        "sha256": "85c1940f72a1b7f80ca386933668ca9b54413c172821c80e5e454079d7fe93db",
+        "size": 1512355942
+      },
+      "model-00009-of-00014.safetensors": {
+        "sha256": "536a54c0fa05609bc7042a757b22ff1043bc2e6383e53cb77acca54e55bf8145",
+        "size": 1512355942
+      },
+      "model-00010-of-00014.safetensors": {
+        "sha256": "4dfac38843aa7e960e09706518f0f80dbe074e1041d6da00823233ba807137c8",
+        "size": 1570191919
+      },
+      "model-00011-of-00014.safetensors": {
+        "sha256": "f56d89f5f4708576de7fe8531831da0e2b5620016ca030104ca9c6e994d03609",
+        "size": 1536893366
+      },
+      "model-00012-of-00014.safetensors": {
+        "sha256": "9f82bf8680cdb16f742ec3233c45b40f0c79490ae322498877ab31391c206538",
+        "size": 1497077474
+      },
+      "model-00013-of-00014.safetensors": {
+        "sha256": "2701362890fb40bbd1bfacf2fbcd94a1fb45e06e9585e396f93e7abd46bc161c",
+        "size": 1605693321
+      },
+      "model-00014-of-00014.safetensors": {
+        "sha256": "c017a60a265c03b8ecfc0b5e2735f1399cebe9182acc60b42097f02427da8ef4",
+        "size": 246042282
+      }
+    }
+  }
+}

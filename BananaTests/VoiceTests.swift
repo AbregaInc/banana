@@ -1,0 +1,520 @@
+#if BANANA_FEATURE_VOICE
+#if os(iOS)
+import AVFoundation
+import CryptoKit
+import FluidAudio
+import Speech
+import UIKit
+import XCTest
+
+final class VoiceBenchmarkTests: XCTestCase {
+    private func corpus() throws -> (URL, [URL]) {
+        guard let directory = ProcessInfo.processInfo.environment["BANANA_VOICE_CORPUS"] else {
+            throw XCTSkip("Set BANANA_VOICE_CORPUS to run the offline recognition comparison")
+        }
+        let root = URL(filePath: directory)
+        let clips = try FileManager.default.contentsOfDirectory(at: root.appending(path: "clips"),
+                                                               includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "wav" }.sorted { $0.path < $1.path }
+        XCTAssertFalse(clips.isEmpty)
+        return (root, clips)
+    }
+
+    func testCompareLocalRecognition() async throws {
+        let (root, clips) = try corpus()
+        let nano = root.appending(path: "nano")
+        let models = try await CoherePipeline.loadModels(encoderDir: nano, decoderDir: nano, vocabDir: nano,
+                                                        model: .transcribe2Nano)
+        let manager = AsrManager()
+        try await manager.loadModels(AsrModels.loadLocal(from: root.appending(path: "v3")))
+        for file in clips {
+            let samples = try AudioConverter().resampleAudioFile(file)
+            let name = file.deletingPathExtension().lastPathComponent
+            for mode in CohereAsrConfig.TranscriptMode.allCases {
+                let start = ContinuousClock.now
+                let result = try await CoherePipeline().transcribeLong(audio: samples, models: models,
+                                                                       language: nil, transcriptMode: mode,
+                                                                       chunking: .pauseAligned(maxSeconds: 20),
+                                                                       skipSilentWindows: true)
+                print("VOICE \(name) \(mode.rawValue) \(start.duration(to: .now)) |\(result.text)")
+                XCTAssertEqual(result.cappedWindows, 0)
+            }
+            var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+            let start = ContinuousClock.now
+            let result = try await manager.transcribe(samples, decoderState: &state)
+            print("VOICE \(name) v3 \(start.duration(to: .now)) |\(result.text)")
+        }
+    }
+
+    func testLegacyAppleRecognition() async throws {
+        let (_, clips) = try corpus()
+        guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US")),
+              recognizer.supportsOnDeviceRecognition else {
+            throw XCTSkip("Apple local recognition unsupported")
+        }
+        for file in clips {
+            let request = SFSpeechURLRecognitionRequest(url: file)
+            request.shouldReportPartialResults = false
+            request.requiresOnDeviceRecognition = true
+            request.taskHint = .dictation
+            let started = ContinuousClock.now
+            let stream = AsyncThrowingStream<String, Error> { continuation in
+                let task = recognizer.recognitionTask(with: request) { result, error in
+                    if let error { continuation.finish(throwing: error) }
+                    else if let result, result.isFinal {
+                        continuation.yield(result.bestTranscription.formattedString)
+                        continuation.finish()
+                    }
+                }
+                continuation.onTermination = { _ in task.cancel() }
+            }
+            for try await words in stream {
+                let clip = file.deletingPathExtension().lastPathComponent
+                print("VOICE \(clip) legacy \(started.duration(to: .now)) |\(words)")
+            }
+        }
+    }
+
+    func testAppleRecognition() async throws {
+        let (_, clips) = try corpus()
+        let locale = Locale(identifier: "en-US")
+        let speech = try await compare("speech", clips: clips, module: {
+            SpeechTranscriber(locale: locale, preset: .transcription)
+        }, text: { String($0.text.characters) })
+        let dictation = try await compare("dictation", clips: clips, module: {
+            DictationTranscriber(locale: locale, preset: .shortDictation)
+        }, text: { String($0.text.characters) })
+        if !speech && !dictation { throw XCTSkip("No local Apple transcriber supports audio on this runtime") }
+    }
+
+    private func compare<M: SpeechModule>(_ name: String, clips: [URL], module: () -> M,
+                                          text: @escaping @Sendable (M.Result) -> String) async throws -> Bool {
+        let probe = module()
+        let status = await AssetInventory.status(forModules: [probe])
+        print("VOICE \(name) status \(status)")
+        #if targetEnvironment(simulator)
+        if status == .supported, ProcessInfo.processInfo.environment["BANANA_VOICE_APPLE_DOWNLOAD"] == "1" {
+            do {
+                try await AssetInventory.assetInstallationRequest(supporting: [probe])?.downloadAndInstall()
+            } catch {
+                print("VOICE \(name) unavailable \(error)")
+            }
+        }
+        #endif
+        guard await AssetInventory.status(forModules: [probe]) == .installed else { return false }
+        let formats = await module().availableCompatibleAudioFormats
+        print("VOICE \(name) formats \(formats)")
+        guard !formats.isEmpty else { return false }
+        for file in clips {
+            let transcriber = module()
+            let analyzer = SpeechAnalyzer(modules: [transcriber])
+            let collector = Task {
+                var transcript = ""
+                for try await part in transcriber.results where part.isFinal { transcript += text(part) }
+                return transcript
+            }
+            defer { collector.cancel() }
+            let audio = try AVAudioFile(forReading: file)
+            let started = ContinuousClock.now
+            let last: CMTime?
+            if #available(iOS 27, *) {
+                let converter = try await AnalyzerInputConverter.converter(compatibleWith: [transcriber])
+                let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: audio.processingFormat,
+                                                           frameCapacity: AVAudioFrameCount(audio.length)))
+                try audio.read(into: buffer)
+                let inputs = try converter.convert(buffer, at: nil) + converter.flush()
+                let stream = AsyncStream<AnalyzerInput> { output in
+                    for input in inputs { output.yield(input) }
+                    output.finish()
+                }
+                last = try await analyzer.analyzeSequence(stream)
+            } else {
+                last = try await analyzer.analyzeSequence(from: audio)
+            }
+            if let end = last {
+                try await analyzer.finalizeAndFinish(through: end)
+            } else {
+                await analyzer.cancelAndFinishNow()
+            }
+            let words = try await collector.value
+            let clip = file.deletingPathExtension().lastPathComponent
+            print("VOICE \(clip) \(name) \(started.duration(to: .now)) |\(words)")
+        }
+        return true
+    }
+}
+
+final class VoiceTests: XCTestCase {
+    func testVoicePin() throws {
+        let assets = try DictationAssets.load(bundle: Bundle(for: Self.self))
+        XCTAssertEqual(assets.files.count, 17)
+        XCTAssertEqual(assets.revision.count, 40)
+        XCTAssertEqual(assets.totalBytes, 585262001)
+        XCTAssertNotNil(assets.files["q8/cohere_encoder_v3.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/cohere_decoder_cache_external_v4.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/cohere_alignment_head.mlmodelc/weights/weight.bin"])
+        XCTAssertNotNil(assets.files["q8/alignment_tokenizer.json"])
+        XCTAssertNotNil(assets.files["q8/vocab.json"])
+        XCTAssertTrue(assets.files.values.allSatisfy { $0.sha256.count == 64 && $0.bytes > 0 })
+    }
+
+    func testInstallRemovesObsoleteLegacyBundles() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let folder = root.appending(path: "model")
+        let transferDir = root.appending(path: "transfer")
+        try FileManager.default.createDirectory(at: transferDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let legacyEncoder = folder.appending(path: "q8/cohere_encoder.mlmodelc/weights/weight.bin")
+        let legacyDecoder = folder.appending(path: "q8/cohere_decoder_cache_external_v3.mlmodelc/weights/weight.bin")
+        try FileManager.default.createDirectory(at: legacyEncoder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: legacyDecoder.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old-encoder".utf8).write(to: legacyEncoder)
+        try Data("old-decoder".utf8).write(to: legacyDecoder)
+
+        let payloads: [String: Data] = [
+            "q8/cohere_encoder_v3.mlmodelc/weights/weight.bin": Data("v3-encoder".utf8),
+            "q8/vocab.json": Data("{}".utf8),
+        ]
+        let assets = DictationAssets(
+            repo: "org/model",
+            revision: "rev",
+            files: payloads.mapValues {
+                .init(
+                    bytes: Int64($0.count),
+                    sha256: SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined()
+                )
+            }
+        )
+        try await assets.install(in: folder, report: { _ in }) { url, _ in
+            let key = try XCTUnwrap(payloads.keys.first { url.path.hasSuffix("/" + $0) })
+            let tmp = transferDir.appending(path: UUID().uuidString)
+            try payloads[key]?.write(to: tmp)
+            return (tmp, 200)
+        }
+
+        XCTAssertTrue(PinnedModelFiles.isChecked(assets, in: folder))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_encoder_v3.mlmodelc/weights/weight.bin").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appending(path: "q8/vocab.json").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_encoder.mlmodelc").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "q8/cohere_decoder_cache_external_v3.mlmodelc").path))
+    }
+
+    func testParakeetVocabularyBoosterModesAndOfflineGuard() async throws {
+        let cohereConfig = try XCTUnwrap(ParakeetVocabularyBooster.Mode.cohereDictation.config)
+        XCTAssertFalse(cohereConfig.confidentWordBiasGate)
+        XCTAssertEqual(cohereConfig.spotterRescueMinSimilarity, 0.30, accuracy: 0.001)
+        XCTAssertEqual(cohereConfig.spotterRescueMultiWordMinSimilarity, 0.50, accuracy: 0.001)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.cohereDictation.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 1.0, minSimilarity: 0.65)
+        )
+
+        XCTAssertNil(ParakeetVocabularyBooster.Mode.meeting.config)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.meeting.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 1.5, minSimilarity: 0.65)
+        )
+
+        XCTAssertNil(ParakeetVocabularyBooster.Mode.dictation.config)
+        XCTAssertEqual(
+            ParakeetVocabularyBooster.Mode.dictation.thresholds,
+            VocabularyBoostingSession.Thresholds(cbw: 0, minSimilarity: 0.7)
+        )
+
+        let emptyDir = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: emptyDir) }
+        XCTAssertFalse(ParakeetVocabularyBooster.isCachedLocally(at: emptyDir))
+
+        let booster = ParakeetVocabularyBooster(cacheDirectory: emptyDir, allowDownload: false)
+        let available = await booster.ensureAvailable()
+        XCTAssertFalse(available)
+        let rescored = await booster.rescore(
+            transcript: "Check nor hadad",
+            tokenTimings: [TokenTiming(token: " nor", tokenId: 1, startTime: 0.1, endTime: 0.4, confidence: 0.9)],
+            audioSamples: [Float](repeating: 0.1, count: 16_000),
+            terms: ["Noor Haddad"],
+            mode: .cohereDictation
+        )
+        XCTAssertNil(rescored)
+    }
+
+    func testVerifiedDownloadRepairsCorruptionAndReopensOffline() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let data = Data("hello".utf8)
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let assets = DictationAssets(repo: "org/model", revision: "pin",
+                                      files: ["q8/test": .init(bytes: 5, sha256: hash)])
+        let tmp = folder.appending(path: "file")
+        do {
+            try await assets.install(in: folder, report: { _ in }) { url, _ in
+                XCTAssertEqual(url.absoluteString, "https://huggingface.co/org/model/resolve/pin/q8/test")
+                try Data("wrong".utf8).write(to: tmp)
+                return (tmp, 200)
+            }
+            XCTFail("Bad digest was accepted")
+        } catch is PinnedModelFailure {}
+        XCTAssertFalse(PinnedModelFiles.isChecked(assets, in: folder))
+        try await assets.install(in: folder, report: { _ in }) { _, _ in
+            try data.write(to: tmp)
+            return (tmp, 200)
+        }
+        XCTAssertTrue(PinnedModelFiles.isChecked(assets, in: folder))
+        try await assets.install(in: folder, report: { _ in }) { _, _ in
+            XCTFail("A verified model must work offline")
+            throw URLError(.notConnectedToInternet)
+        }
+    }
+
+    func testInterruptedInstallResumesOnlyMissingFilesAndCleansTemporaryData() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let payloads = ["a": Data([1]), "b": Data([2, 3])]
+        let assets = DictationAssets(repo: "org/model", revision: "revision", files: payloads.mapValues {
+            .init(bytes: Int64($0.count), sha256: SHA256.hash(data: $0).map { String(format: "%02x", $0) }.joined())
+        })
+        let tmp = folder.appending(path: "transfer")
+        do {
+            try await assets.install(in: folder, report: { _ in }) { url, _ in
+                try payloads[url.lastPathComponent]?.write(to: tmp)
+                return (tmp, url.lastPathComponent == "a" ? 200 : 503)
+            }
+            XCTFail("Server errors must fail installation")
+        } catch is PinnedModelFailure {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tmp.path))
+        XCTAssertFalse(PinnedModelFiles.isChecked(assets, in: folder))
+        XCTAssertEqual(LocalModelDownloadPolicy.completedBytes(assets, in: folder), 1)
+        try await assets.install(in: folder, report: { _ in }) { url, _ in
+            XCTAssertEqual(url.lastPathComponent, "b")
+            try payloads[url.lastPathComponent]?.write(to: tmp)
+            return (tmp, 200)
+        }
+        XCTAssertTrue(PinnedModelFiles.isChecked(assets, in: folder))
+    }
+
+    func testTurnRequiresSpeechThenSustainedSilence() {
+        var detector = TurnDetector()
+        XCTAssertEqual(detector.update(seconds: 0.1, power: -26), .listen)
+        XCTAssertEqual(detector.update(seconds: 1.6, power: -70), .listen)
+        XCTAssertEqual(detector.update(seconds: 12.1, power: -70), .empty)
+        detector = TurnDetector()
+        for time in [0.1, 0.2, 0.3] {
+            XCTAssertEqual(detector.update(seconds: time, power: -30), .listen)
+        }
+        XCTAssertEqual(detector.update(seconds: 1.3, power: -60), .listen)
+        XCTAssertEqual(detector.update(seconds: 1.4, power: -28), .listen)
+        XCTAssertEqual(detector.update(seconds: 2.7, power: -60), .finish)
+    }
+
+    @MainActor
+    func testReplacesSelectionUsingNativeEditAndKeepsSurroundingText() throws {
+        let view = UITextView()
+        view.text = "Meet 👋 later."
+        view.selectedRange = NSRange(location: 5, length: 2)
+        try XCTUnwrap(DictationInsertion(view)).apply(" Noor ", to: view)
+        XCTAssertEqual(view.text, "Meet Noor later.")
+        view.text = "Hello,world!"
+        view.selectedRange = NSRange(location: 6, length: 0)
+        try XCTUnwrap(DictationInsertion(view)).apply("dear", to: view)
+        XCTAssertEqual(view.text, "Hello, dear world!")
+        view.text = "今天。"
+        view.selectedRange = NSRange(location: 2, length: 0)
+        try XCTUnwrap(DictationInsertion(view)).apply("见面", to: view)
+        XCTAssertEqual(view.text, "今天见面。")
+    }
+
+    @MainActor
+    func testNoInsertionIntoChangedOrSensitiveFields() throws {
+        let field = UITextField()
+        field.text = "Draft"
+        let insertion = try XCTUnwrap(DictationInsertion(field))
+        field.text = "New draft"
+        XCTAssertThrowsError(try insertion.apply("Test", to: field))
+        XCTAssertEqual(field.text, "New draft")
+        field.isSecureTextEntry = true
+        XCTAssertNil(DictationInsertion(field))
+        field.isSecureTextEntry = false
+        for type: UITextContentType in [.oneTimeCode, .password, .creditCardNumber, .emailAddress, .username] {
+            field.textContentType = type
+            XCTAssertNil(DictationInsertion(field))
+        }
+        field.textContentType = nil
+        field.keyboardType = .decimalPad
+        XCTAssertNil(DictationInsertion(field))
+        let view = UITextView()
+        view.text = "Draft"
+        view.selectedRange = NSRange(location: 1, length: 1)
+        let target = try XCTUnwrap(DictationInsertion(view))
+        XCTAssertThrowsError(try target.apply("  ", to: view))
+        view.selectedRange = NSRange(location: 3, length: 0)
+        XCTAssertThrowsError(try target.apply("Test", to: view))
+        XCTAssertEqual(view.text, "Draft")
+    }
+}
+#endif
+
+import Foundation
+import XCTest
+
+final class VoiceAgentFoundationTests: XCTestCase {
+    @MainActor
+    func testPersonalVocabularyPersistsAndCorrectsTextAndTimedWords() {
+        let suiteName = "voice-vocab-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let vocab = VoiceVocabulary(defaults: defaults)
+        vocab.addTerm("Noor Haddad")
+        vocab.addTerm("Parakeet")
+        vocab.addTerm("x")
+        XCTAssertEqual(vocab.customTerms, ["Noor Haddad", "Parakeet"])
+
+        let reloaded = VoiceVocabulary(defaults: defaults)
+        XCTAssertEqual(reloaded.customTerms, ["Noor Haddad", "Parakeet"])
+
+        let fixedPhrase = VoiceVocabulary.correct("Meet nor hadad to test paraket today", terms: ["Noor Haddad", "Parakeet"])
+        XCTAssertEqual(fixedPhrase, "Meet Noor Haddad to test Parakeet today")
+
+        let phoneticFixed = VoiceVocabulary.correct("Check Norhadat and Paragate product notes", terms: ["Noor Haddad", "Parakeet"])
+        XCTAssertEqual(phoneticFixed, "Check Noor Haddad and Parakeet product notes")
+
+        #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
+        let words = [
+            TranscriptWord(text: "Ask", start: 0.0, end: 0.2, speaker: 0),
+            TranscriptWord(text: "nor", start: 0.3, end: 0.5, speaker: 0),
+            TranscriptWord(text: "hadad.", start: 0.6, end: 0.9, speaker: 0)
+        ]
+        let correctedWords = VoiceVocabulary.correct(words: words, terms: ["Noor Haddad"])
+        XCTAssertEqual(correctedWords.map(\.text).joined(separator: " "), "Ask Noor Haddad.")
+        XCTAssertEqual(correctedWords[1].start, 0.3, accuracy: 0.01)
+        #endif
+
+        reloaded.removeTerm("Parakeet")
+        XCTAssertEqual(reloaded.customTerms, ["Noor Haddad"])
+    }
+
+    func testAdaptiveTurnDetectorTracksNoiseFloorAndHysteresis() {
+        var noisy = TurnDetector(silenceDuration: 1.0)
+        for step in stride(from: 0.1, through: 1.2, by: 0.1) {
+            XCTAssertEqual(noisy.update(seconds: step, power: -39), .listen)
+        }
+        XCTAssertGreaterThan(noisy.noiseFloor, -52)
+
+        var quiet = TurnDetector(silenceDuration: 0.8)
+        XCTAssertEqual(quiet.update(seconds: 0.1, power: -24), .listen)
+        XCTAssertEqual(quiet.update(seconds: 0.3, power: -24), .listen)
+        XCTAssertEqual(quiet.update(seconds: 0.5, power: -39), .listen)
+        XCTAssertEqual(quiet.update(seconds: 1.2, power: -65), .listen)
+        XCTAssertEqual(quiet.update(seconds: 1.4, power: -65), .finish)
+    }
+
+    func testSpokenFormatterAndChunkerStreamPlainSentencesSafely() {
+        let markdown = """
+        # Agenda
+        - Meet **Dr. Haddad** at 10:30 a.m. in room 3.5 — details at https://example.com/meet
+        - [Open Plan](https://example.com/plan)
+        ```swift
+        let ignored = true
+        ```
+        Second sentence ready now! Wait?
+        """
+        let plain = SpokenFormatter.plainSpeech(fromMarkdown: markdown)
+        XCTAssertFalse(plain.contains("#"))
+        XCTAssertFalse(plain.contains("**"))
+        XCTAssertFalse(plain.contains("https://"))
+        XCTAssertFalse(plain.contains("ignored"))
+        XCTAssertTrue(plain.contains("Meet Dr. Haddad at 10:30 a.m. in room 3.5"))
+        XCTAssertTrue(plain.contains("Open Plan"))
+
+        var chunker = SpokenChunker()
+        let c1 = chunker.push("Dr. Haddad confirmed 3.5 badges at 2:30 p.m. ")
+        XCTAssertEqual(c1, ["Dr. Haddad confirmed 3.5 badges at 2:30 p.m."])
+        let c2 = chunker.push("Shall I send nothing?")
+        XCTAssertEqual(c2, [])
+        let tail = chunker.flush()
+        XCTAssertEqual(tail, ["Shall I send nothing?"])
+
+        var cumulative = SpokenChunker()
+        XCTAssertEqual(cumulative.pushCumulative("First sentence is definitely long enough."), [])
+        XCTAssertEqual(cumulative.pushCumulative("First sentence is definitely long enough. Second "), ["First sentence is definitely long enough."])
+        XCTAssertEqual(cumulative.flush(), ["Second"])
+    }
+
+    #if BANANA_AI && BANANA_MODULE_NOTES
+    @MainActor
+    func testMeetingIntelligenceSchemaGateAndSummaryParsing() async throws {
+        let note = VoiceNote(
+            audioFilename: "meeting.m4a",
+            transcript: "Noor: I'll send it Tuesday. Sam: I'll take it for Thursday.",
+            kind: .meeting,
+            context: VoiceNote.Context(eventTitle: "Weekly Sync", attendees: ["Noor", "Sam"]),
+            status: .transcribed,
+            timedWords: [
+                TranscriptWord(text: "Noor:", start: 2, end: 3, speaker: 0),
+                TranscriptWord(text: "I'll send it Tuesday.", start: 3, end: 5, speaker: 0),
+                TranscriptWord(text: "Sam:", start: 10, end: 11, speaker: 1),
+                TranscriptWord(text: "I'll take it for Thursday.", start: 11, end: 14, speaker: 1)
+            ],
+            speakerNames: [0: "Noor", 1: "Sam"],
+            userNotes: "Draft due Wednesday maybe."
+        )
+
+        let (reqJSON, rows) = try MeetingIntelligence.answerRequest(question: "Who will send it? Use the speaker ID.", note: note)
+        let reqObj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(reqJSON.utf8)) as? [String: Any])
+        let schema = try XCTUnwrap(reqObj["responseSchema"] as? [String: Any])
+        let props = try XCTUnwrap(schema["properties"] as? [String: Any])
+        XCTAssertEqual(props.keys.sorted(), ["a_evidenceRow", "b_evidenceQuote", "c_status", "d_answer"])
+        XCTAssertEqual(rows.count, 2)
+
+        var callCount = 0
+        let accepted = try await MeetingIntelligence.answer(
+            question: "Who will send it?",
+            note: note,
+            verifyWithGate: true
+        ) { _ in
+            callCount += 1
+            if callCount == 1 {
+                return #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R2\",\"b_evidenceQuote\":\"I'll take it for Thursday.\",\"c_status\":\"valid\",\"d_answer\":\"Sam\"}"}]}"#
+            }
+            return #"{"content":[{"type":"text","text":"{\"a_directlyAnswersExactQuestion\":true,\"b_unexecutedQuoteOrAssistantCommand\":false,\"c_canceledOrWithdrawn\":false,\"d_supported\":true}"}]}"#
+        }
+        XCTAssertEqual(callCount, 2)
+        XCTAssertEqual(accepted.answer, "Sam")
+        XCTAssertEqual(accepted.speaker, "Sam")
+        XCTAssertEqual(accepted.timestamp, 10)
+
+        var gateCalls = 0
+        let blockedByGate = try await MeetingIntelligence.answer(
+            question: "Who committed to deleting it?",
+            note: note,
+            verifyWithGate: true
+        ) { _ in
+            gateCalls += 1
+            if gateCalls == 1 {
+                return #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R1\",\"b_evidenceQuote\":\"Tuesday\",\"c_status\":\"valid\",\"d_answer\":\"Noor\"}"}]}"#
+            }
+            return #"{"content":[{"type":"text","text":"{\"a_directlyAnswersExactQuestion\":true,\"b_unexecutedQuoteOrAssistantCommand\":true,\"c_canceledOrWithdrawn\":false,\"d_supported\":false}"}]}"#
+        }
+        XCTAssertTrue(blockedByGate.isUnsupported)
+
+        let directSinglePass = try await MeetingIntelligence.answer(
+            question: "Who will send it?",
+            note: note,
+            verifyWithGate: false
+        ) { _ in
+            #"{"content":[{"type":"text","text":"{\"a_evidenceRow\":\"R2\",\"b_evidenceQuote\":\"Thursday\",\"c_status\":\"valid\",\"d_answer\":\"none\"}"}]}"#
+        }
+        XCTAssertTrue(directSinglePass.isUnsupported)
+
+        let parsedSummary = try MeetingIntelligence.parseSummary(
+            text: #"{"analysis":"ok","overview":"Sam took over the Thursday send.","decisions":[{"decision":"Send Thursday","sourceId":"R2"}],"commitments":[{"action":"Circulate draft","sourceId":"R2"}],"tasks":[{"item":"Share draft","owner":"Sam","sourceId":"R2"}]}"#,
+            rows: rows
+        )
+        XCTAssertEqual(parsedSummary.overview, "Sam took over the Thursday send.")
+        XCTAssertEqual(parsedSummary.decisions.first?.timestamp, 10)
+        XCTAssertEqual(parsedSummary.actionItems.first?.speaker, "Sam")
+    }
+    #endif
+}
+#endif

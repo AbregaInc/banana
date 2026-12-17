@@ -15,6 +15,8 @@ struct AgentInputField: View {
     var context: Context = .conversation
     let send: () -> Void
     var choose: ((AssistantOfflineChoice) -> Void)? = nil
+    var talk: (() -> Void)? = nil
+    var dictate: (() -> Void)? = nil
     @ObservedObject private var assistant = AssistantStore.shared
 
     #if os(macOS)
@@ -117,6 +119,32 @@ struct AgentInputField: View {
                 .frame(minHeight: buttonSize)
                 .accessibilityIdentifier("\(context.identifier).input")
 
+            if let dictate, text.isEmpty, !assistant.busy, assistant.available {
+                Button(action: dictate) {
+                    Image(systemName: "mic.fill")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(DS.Palette.quietText)
+                        .frame(width: buttonSize, height: buttonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(assistant.sending || assistant.changingConversation)
+                .accessibilityLabel("Dictate")
+                .accessibilityIdentifier("voice.dictate")
+            }
+            if let talk, text.isEmpty, !assistant.busy, assistant.available {
+                Button(action: talk) {
+                    Image(systemName: "waveform")
+                        .font(.title3.weight(.medium))
+                        .foregroundStyle(DS.Palette.accent)
+                        .frame(width: buttonSize, height: buttonSize)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(assistant.sending || assistant.changingConversation)
+                .accessibilityLabel("Talk to Banana")
+                .accessibilityIdentifier("assistant.voice")
+            }
             if assistant.busy {
                 Button { Task { await assistant.stop() } } label: {
                     actionIcon("stop.fill", enabled: true)

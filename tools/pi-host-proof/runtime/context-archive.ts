@@ -155,12 +155,23 @@ export function summarizeToolPayload(toolName: string, rawText: string, isError 
     }
     case 'list_notes': {
       const notes = Array.isArray(data.notes) ? data.notes : [];
-      const sample = notes.slice(0, 2).map((n: any) => String(n?.text ?? '').replace(/\s+/g, ' ').slice(0, 40)).join('; ');
+      const sample = notes
+        .slice(0, 2)
+        .map((n: any) => {
+          const title = typeof n?.eventTitle === 'string' && n.eventTitle.trim() ? n.eventTitle.trim() + ': ' : '';
+          return title + String(n?.text ?? '').replace(/\s+/g, ' ').slice(0, 40);
+        })
+        .join('; ');
       return `list_notes: ${notes.length} note(s)${sample ? ` [${sample}]` : ''}`;
     }
     case 'read_podcasts': {
       const shows = Array.isArray(data.shows) ? data.shows : [];
       return `read_podcasts: ${shows.length} show(s)`;
+    }
+    case 'read_podcast_transcript': {
+      const title = typeof data.episodeTitle === 'string' ? data.episodeTitle : 'episode';
+      const segs = Array.isArray(data.segments) ? data.segments.length : 0;
+      return `read_podcast_transcript (${title}): ${segs} segment(s)`;
     }
     case 'read_personal_context': {
       const account = typeof data.account === 'string' ? data.account : 'account';

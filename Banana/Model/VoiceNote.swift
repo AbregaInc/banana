@@ -1,6 +1,57 @@
 #if BANANA_MODULE_NOTES
 import Foundation
 
+struct GroundedItem: Codable, Hashable, Sendable, Identifiable {
+    var id: UUID = UUID()
+    var text: String
+    var speaker: String?
+    var timestamp: TimeInterval?
+    var quote: String?
+
+    init(
+        id: UUID = UUID(),
+        text: String,
+        speaker: String? = nil,
+        timestamp: TimeInterval? = nil,
+        quote: String? = nil
+    ) {
+        self.id = id
+        self.text = text
+        self.speaker = speaker
+        self.timestamp = timestamp
+        self.quote = quote
+    }
+}
+
+struct MeetingSummary: Codable, Hashable, Sendable {
+    var overview: String
+    var decisions: [GroundedItem]
+    var commitments: [GroundedItem]
+    var actionItems: [GroundedItem]
+    var generatedAt: Date
+
+    init(
+        overview: String,
+        decisions: [GroundedItem] = [],
+        commitments: [GroundedItem] = [],
+        actionItems: [GroundedItem] = [],
+        generatedAt: Date = Date()
+    ) {
+        self.overview = overview
+        self.decisions = decisions
+        self.commitments = commitments
+        self.actionItems = actionItems
+        self.generatedAt = generatedAt
+    }
+}
+
+struct SpeakerTurnLine: Hashable, Sendable {
+    var second: Int
+    var speakerID: Int?
+    var speaker: String
+    var text: String
+}
+
 struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
     var id: UUID = UUID()
     var createdAt: Date = Date()
@@ -14,9 +65,14 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
     var reminderID: String?
     var status: Status = .pendingTranscription
     var traceparent: String?
+    var timedWords: [TranscriptWord]?
+    var speakerNames: [Int: String]?
+    var userNotes: String?
+    var summary: MeetingSummary?
 
     enum Kind: String, Codable, Sendable {
         case podcastCapture
+        case meeting
         case journal
         case workoutFeedback
         case general
@@ -25,11 +81,13 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
     enum Source: String, Codable, Sendable {
         case iPhone
         case watch
+        case mac
 
         var title: String {
             switch self {
             case .iPhone: "iPhone"
             case .watch: "Apple Watch"
+            case .mac: "Mac"
             }
         }
     }
@@ -46,12 +104,22 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
         var podcastTitle: String?
         var timestamp: TimeInterval?
         var transcriptExcerpt: String?
+        var eventID: String?
+        var eventTitle: String?
+        var eventStart: Date?
+        var attendees: [String]?
 
         var anchorLine: String? {
-            guard let episodeTitle else { return nil }
-            let at = timestamp.map { " @ \(Self.clock($0))" } ?? ""
-            let show = podcastTitle.map { "\($0) — " } ?? ""
-            return "🎧 \(show)\(episodeTitle)\(at)"
+            if let episodeTitle {
+                let at = timestamp.map { " @ \(Self.clock($0))" } ?? ""
+                let show = podcastTitle.map { "\($0) — " } ?? ""
+                return "🎧 \(show)\(episodeTitle)\(at)"
+            }
+            if let eventTitle {
+                let when = eventStart.map { " · \($0.formatted(date: .abbreviated, time: .shortened))" } ?? ""
+                return "🗓️ \(eventTitle)\(when)"
+            }
+            return nil
         }
 
         static func clock(_ s: TimeInterval) -> String {
@@ -62,11 +130,66 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
 
     var displayTitle: String {
         if let t = transcript, !t.isEmpty { return t }
+        if let u = userNotes?.trimmingCharacters(in: .whitespacesAndNewlines), !u.isEmpty { return u }
         switch status {
         case .pendingTranscription: return "Transcribing…"
         case .failed:               return "Voice note (couldn't transcribe)"
         case .transcribed:          return "Voice note"
         }
+    }
+
+    var displayHeader: String {
+        if kind == .meeting, let title = context?.eventTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+            return title
+        }
+        return displayTitle
+    }
+
+    var resolvedSpeakerLabels: [Int: String] {
+        var labels = speakerNames ?? [:]
+        guard let words = timedWords, !words.isEmpty else { return labels }
+        var order: [Int] = []
+        var seen = Set<Int>()
+        for word in words {
+            if let speaker = word.speaker, seen.insert(speaker).inserted { order.append(speaker) }
+        }
+        for (position, speaker) in order.enumerated() {
+            let custom = labels[speaker]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            labels[speaker] = custom.isEmpty ? "Speaker \(position + 1)" : custom
+        }
+        return labels
+    }
+
+    func speakerTurns() -> [SpeakerTurnLine] {
+        guard let words = timedWords, !words.isEmpty else {
+            let text = transcript?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !text.isEmpty else { return [] }
+            let defaultSpeaker = speakerNames?[0]?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = (defaultSpeaker?.isEmpty == false ? defaultSpeaker! : "Speaker 1")
+            return [SpeakerTurnLine(second: 0, speakerID: 0, speaker: name, text: text)]
+        }
+        let labels = resolvedSpeakerLabels
+        let defaultName = labels[0] ?? speakerNames?[0]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackName = (defaultName?.isEmpty == false ? defaultName! : "Speaker 1")
+        let phrases = Phrase.segment(words)
+        var lines: [SpeakerTurnLine] = []
+        for phrase in phrases {
+            let phraseText = words[phrase.range].map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !phraseText.isEmpty else { continue }
+            let speakerID = phrase.speaker
+            let speakerName = speakerID.flatMap { labels[$0] } ?? fallbackName
+            let second = max(0, Int(phrase.start.rounded(.down)))
+            if let last = lines.last,
+               last.speakerID == speakerID,
+               last.speaker == speakerName,
+               second - last.second < 30,
+               last.text.count + phraseText.count + 1 <= 260 {
+                lines[lines.count - 1].text += " " + phraseText
+            } else {
+                lines.append(SpeakerTurnLine(second: second, speakerID: speakerID, speaker: speakerName, text: phraseText))
+            }
+        }
+        return lines
     }
 
     var syncDate: Date { updatedAt ?? createdAt }
@@ -77,12 +200,37 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
     }
 
     var isWritten: Bool { audioFilename.isEmpty }
+
+    private static let searchStopwords: Set<String> = [
+        "and", "or", "the", "with", "for", "about", "from", "in", "on", "of", "to", "my", "me", "notes", "note"
+    ]
+
+    static func searchTokens(from query: String) -> [String] {
+        var seen = Set<String>()
+        return query
+            .components(separatedBy: .whitespacesAndNewlines)
+            .map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
+            .filter { $0.count >= 2 && !searchStopwords.contains($0) && seen.insert($0).inserted }
+    }
+
+    func matchesAllSearchTokens(_ tokens: [String]) -> Bool {
+        guard !tokens.isEmpty else { return true }
+        let haystack = [
+            transcript,
+            userNotes,
+            context?.eventTitle,
+            context?.episodeTitle,
+            context?.podcastTitle,
+            context?.transcriptExcerpt,
+        ].compactMap { $0 }.joined(separator: " ")
+        return tokens.allSatisfy { (haystack as NSString).localizedCaseInsensitiveContains($0) }
+    }
 }
 
 extension VoiceNote {
     private enum CodingKeys: String, CodingKey {
         case id, createdAt, updatedAt, archivedAt, audioFilename, transcript, kind, source, context,
-             reminderID, status, traceparent
+             reminderID, status, traceparent, timedWords, speakerNames, userNotes, summary
     }
 
     init(from decoder: Decoder) throws {
@@ -99,6 +247,10 @@ extension VoiceNote {
         reminderID = try c.decodeIfPresent(String.self, forKey: .reminderID)
         status = try c.decodeIfPresent(Status.self, forKey: .status) ?? .pendingTranscription
         traceparent = try c.decodeIfPresent(String.self, forKey: .traceparent)
+        timedWords = try c.decodeIfPresent([TranscriptWord].self, forKey: .timedWords)
+        speakerNames = try c.decodeIfPresent([Int: String].self, forKey: .speakerNames)
+        userNotes = try c.decodeIfPresent(String.self, forKey: .userNotes)
+        summary = try c.decodeIfPresent(MeetingSummary.self, forKey: .summary)
     }
 }
 

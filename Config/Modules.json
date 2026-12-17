@@ -82,6 +82,26 @@
       "frameworks": ["CoreMotion"],
       "info": ["NSLocationAlwaysAndWhenInUseUsageDescription", "NSMotionUsageDescription"],
       "markers": ["TripLearningService"]
+    },
+    "voice": {
+      "condition": "BANANA_FEATURE_VOICE",
+      "betaOnly": true,
+      "privacy": ["NSPrivacyCollectedDataTypeAudioData"],
+      "entitlements": ["com.apple.security.device.audio-input"],
+      "info": ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"],
+      "resources": ["dictation-model.json"],
+      "markers": [
+        "SystemDictationController",
+        "VoiceSession",
+        "VoiceCapture",
+        "DictationModel",
+        "VoiceVocabulary",
+        "MacMeetingMonitor",
+        "MeetingNeuralAEC",
+        "CoreAudioSystemAudioRecorder",
+        "PersonalVocabularyExtractor",
+        "MeetingIntelligence"
+      ]
     }
   },
   "embeds": {

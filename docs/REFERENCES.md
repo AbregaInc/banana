@@ -3,6 +3,15 @@
 Outside work worth borrowing from, with enough detail to judge it without opening the link.
 Licence is recorded because "MIT" on a repo often covers the code and not the media inside it.
 
+## Assistant research
+
+- [Voice agent and offline dictation](design/VOICE.md) and [evaluation suites](design/VOICE-EVALS.md).
+- [Self-hosted computer use](research/COMPUTER-USE.md) covers model comparisons,
+  wrong-record access and platform constraints. Research paused.
+- [Agent browser control](research/COMPUTER-USE.md#agent-browser-and-remote-takeover)
+  covers isolated profiles, remote takeover, login approvals and selective import.
+  Research paused.
+
 ## UX design
 
 [Jon Yablonski’s Laws of UX](https://lawsofux.com/llms.txt) is an ongoing design reference,
@@ -51,6 +60,8 @@ on-device first. Borrow the data model and the demo-mode idea, not the architect
 
 ## Voice
 
+See [offline dictation and spoken Assistant turns](design/VOICE.md) for the implementation and simulator comparison.
+
 ### moonshine-ai/moonshine
 <https://github.com/moonshine-ai/moonshine>
 
@@ -61,7 +72,7 @@ Manager bindings (`MoonshineVoice` via <https://github.com/moonshine-ai/moonshin
 
 *Why it's interesting here:* Banana currently uses Apple's built-in `SpeechAnalyzer` and opt-in
 Parakeet v3 via `FluidAudio` (`Banana/Model/TranscriptionService.swift`) for batch podcast and
-voice-note transcription, and has no live conversational voice loop for Assistant yet. Moonshine's
+voice-note transcription, and uses a separate turn-based Assistant voice loop on iOS. Moonshine's
 streaming ASR, embedded VAD, and Swift package are worth evaluating later for low-latency live
 voice input to Assistant (and potentially lighter on-device voice capture), benchmarked against our
 memory, latency, and battery budgets before adopting.

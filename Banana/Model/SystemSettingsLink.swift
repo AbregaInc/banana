@@ -5,7 +5,7 @@ import UIKit
 #endif
 
 enum SystemSettingsLink: Hashable, Sendable {
-    case app, notifications, location, reminders, music, photos
+    case app, notifications, location, reminders, music, photos, microphone, accessibility, systemAudio
 
     var url: URL {
         #if os(macOS)
@@ -20,6 +20,9 @@ enum SystemSettingsLink: Hashable, Sendable {
         case .reminders: "Privacy_Reminders"
         case .music: "Privacy_Media"
         case .photos: "Privacy_Photos"
+        case .microphone: "Privacy_Microphone"
+        case .accessibility: "Privacy_Accessibility"
+        case .systemAudio: "Privacy_AudioCapture"
         case .notifications: nil
         }
         return URL(string: "x-apple.systempreferences:com.apple.preference.security" + (anchor.map { "?" + $0 } ?? ""))!

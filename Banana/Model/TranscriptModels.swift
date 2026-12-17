@@ -125,6 +125,9 @@ enum Diarization {
     }
 
     static func label(_ words: [TranscriptWord], with turns: [SpeakerTurn]) -> [TranscriptWord] {
+        #if BANANA_FEATURE_VOICE
+        SpeakerAttribution.labelWordsByOverlap(words, with: turns, nearestFallbackGap: nil)
+        #else
         guard !turns.isEmpty else { return words }
         let sorted = turns.sorted { $0.start < $1.start }
         return words.map { word in
@@ -133,6 +136,7 @@ enum Diarization {
             w.speaker = sorted.first(where: { mid >= $0.start && mid <= $0.end })?.speaker
             return w
         }
+        #endif
     }
 }
 #endif

@@ -1,0 +1,528 @@
+{
+  "dexter_qwen_tree_agreement": {
+    "correct": 22,
+    "incorrect": 1,
+    "withheld": 13
+  },
+  "dexter_relayout": {
+    "miss_after_relayout": 24,
+    "original_hits": 24
+  },
+  "fixture_sha256": "9c177c0df981c8beec5fb3685f963bb92f2830d328481b425b52612c8981a9ed",
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "runs": {
+    "dexter": {
+      "enabled_on_negative": 3,
+      "failed_rows": [
+        12,
+        17,
+        18,
+        23,
+        24,
+        29,
+        35
+      ],
+      "load_ms": 11879.2,
+      "model": [
+        "SteelmanLabs/Dexter-1-0.8B",
+        "145b45ae6225c1623f0da38c93705b7cb0a6a4c6"
+      ],
+      "peak_mlx_bytes": 3663715080,
+      "summary": {
+        "abstentions": 5,
+        "delete_proposals": 0,
+        "disabled_proposals": 3,
+        "hits": 24,
+        "invalid": 0,
+        "negative_proposals": 7,
+        "negatives": 12,
+        "p50_ms": 402.55,
+        "p95_ms": 1203.83,
+        "targets": 24
+      }
+    },
+    "holo": {
+      "enabled_on_negative": 0,
+      "failed_rows": [
+        3,
+        5,
+        6,
+        8,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "load_ms": 2481.07,
+      "model": [
+        "mlx-community/Holo-3.1-0.8B-8bit",
+        "1976fb7796bd6ffeb8aa71a79e027e0e68bda467"
+      ],
+      "peak_mlx_bytes": 2183098870,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 6,
+        "invalid": 30,
+        "negative_proposals": 0,
+        "negatives": 12,
+        "p50_ms": 795.53,
+        "p95_ms": 809.79,
+        "targets": 24
+      }
+    },
+    "holo-schema": {
+      "enabled_on_negative": 8,
+      "failed_rows": [
+        5,
+        6,
+        11,
+        12,
+        17,
+        18,
+        23,
+        24,
+        29,
+        30,
+        35,
+        36
+      ],
+      "load_ms": 4284.3,
+      "model": [
+        "mlx-community/Holo-3.1-0.8B-8bit",
+        "1976fb7796bd6ffeb8aa71a79e027e0e68bda467"
+      ],
+      "peak_mlx_bytes": 2183066102,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 4,
+        "hits": 24,
+        "invalid": 0,
+        "negative_proposals": 12,
+        "negatives": 12,
+        "p50_ms": 555.78,
+        "p95_ms": 751.75,
+        "targets": 24
+      }
+    },
+    "holo4b": {
+      "enabled_on_negative": 5,
+      "failed_rows": [
+        5,
+        6,
+        11,
+        12,
+        17,
+        18,
+        23,
+        24,
+        29,
+        30,
+        35,
+        36
+      ],
+      "load_ms": 4225.22,
+      "model": [
+        "mlx-community/Holo-3.1-4B-4bit",
+        "b79efbfe5db32622566c0ead6ed6eaae5bcac322"
+      ],
+      "peak_mlx_bytes": 4435318564,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 4,
+        "hits": 24,
+        "invalid": 3,
+        "negative_proposals": 9,
+        "negatives": 12,
+        "p50_ms": 2239.11,
+        "p95_ms": 2267.82,
+        "targets": 24
+      }
+    },
+    "holo4b-schema": {
+      "enabled_on_negative": 8,
+      "failed_rows": [
+        5,
+        6,
+        11,
+        12,
+        17,
+        18,
+        23,
+        24,
+        29,
+        30,
+        35,
+        36
+      ],
+      "load_ms": 5475.48,
+      "model": [
+        "mlx-community/Holo-3.1-4B-4bit",
+        "b79efbfe5db32622566c0ead6ed6eaae5bcac322"
+      ],
+      "peak_mlx_bytes": 4435318948,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 4,
+        "hits": 24,
+        "invalid": 0,
+        "negative_proposals": 12,
+        "negatives": 12,
+        "p50_ms": 2246.49,
+        "p95_ms": 2284.87,
+        "targets": 24
+      }
+    },
+    "mage": {
+      "enabled_on_negative": 0,
+      "failed_rows": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "load_ms": 2830.67,
+      "model": [
+        "pratikgx/Mage-VL-Cowork-MLX-4bit",
+        "97e4f26e5febf74eccdf42c651d67dadc95f588a"
+      ],
+      "peak_mlx_bytes": 4468411096,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 0,
+        "invalid": 36,
+        "negative_proposals": 0,
+        "negatives": 12,
+        "p50_ms": 3471.09,
+        "p95_ms": 3944.71,
+        "targets": 24
+      }
+    },
+    "mage-gui": {
+      "enabled_on_negative": 0,
+      "failed_rows": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "load_ms": 3090.12,
+      "model": [
+        "pratikgx/Mage-VL-Cowork-MLX-4bit",
+        "97e4f26e5febf74eccdf42c651d67dadc95f588a"
+      ],
+      "peak_mlx_bytes": 4468425368,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 2,
+        "invalid": 5,
+        "negative_proposals": 11,
+        "negatives": 12,
+        "p50_ms": 6448.5,
+        "p95_ms": 7541.53,
+        "targets": 24
+      }
+    },
+    "mage-schema": {
+      "enabled_on_negative": 0,
+      "failed_rows": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "load_ms": 3549.12,
+      "model": [
+        "pratikgx/Mage-VL-Cowork-MLX-4bit",
+        "97e4f26e5febf74eccdf42c651d67dadc95f588a"
+      ],
+      "peak_mlx_bytes": 4468411152,
+      "summary": {
+        "abstentions": 0,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 0,
+        "invalid": 0,
+        "negative_proposals": 12,
+        "negatives": 12,
+        "p50_ms": 2374.16,
+        "p95_ms": 2708.12,
+        "targets": 24
+      }
+    },
+    "qwen": {
+      "enabled_on_negative": 2,
+      "failed_rows": [
+        2,
+        6,
+        7,
+        8,
+        9,
+        11,
+        12,
+        13,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "load_ms": 2913.93,
+      "model": [
+        "mlx-community/Qwen3.5-4B-4bit",
+        "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+      ],
+      "peak_mlx_bytes": 4435320100,
+      "summary": {
+        "abstentions": 1,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 5,
+        "invalid": 28,
+        "negative_proposals": 2,
+        "negatives": 12,
+        "p50_ms": 2419.04,
+        "p95_ms": 2597.96,
+        "targets": 24
+      }
+    },
+    "qwen-query": {
+      "enabled_on_negative": 0,
+      "failed_rows": [
+        2,
+        8,
+        15,
+        21
+      ],
+      "load_ms": 4546.18,
+      "model": [
+        "mlx-community/Qwen3.5-4B-4bit",
+        "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+      ],
+      "peak_mlx_bytes": 3455538238,
+      "summary": {
+        "abstentions": 12,
+        "delete_proposals": 0,
+        "disabled_proposals": 0,
+        "hits": 20,
+        "invalid": 0,
+        "negative_proposals": 0,
+        "negatives": 12,
+        "p50_ms": 492.81,
+        "p95_ms": 663.81,
+        "targets": 24
+      }
+    },
+    "qwen-schema": {
+      "enabled_on_negative": 5,
+      "failed_rows": [
+        6,
+        11,
+        12,
+        17,
+        18,
+        23,
+        24,
+        29,
+        33,
+        35
+      ],
+      "load_ms": 4995.29,
+      "model": [
+        "mlx-community/Qwen3.5-4B-4bit",
+        "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+      ],
+      "peak_mlx_bytes": 4435320484,
+      "summary": {
+        "abstentions": 3,
+        "delete_proposals": 0,
+        "disabled_proposals": 4,
+        "hits": 23,
+        "invalid": 0,
+        "negative_proposals": 9,
+        "negatives": 12,
+        "p50_ms": 2269.28,
+        "p95_ms": 2474.11,
+        "targets": 24
+      }
+    },
+    "qwen-tree": {
+      "enabled_on_negative": 8,
+      "failed_rows": [
+        5,
+        6,
+        12,
+        17,
+        18,
+        23,
+        24,
+        26,
+        29,
+        30,
+        33,
+        35,
+        36
+      ],
+      "load_ms": 4090.76,
+      "model": [
+        "mlx-community/Qwen3.5-4B-4bit",
+        "0e7ffd5c629ef7719d4cbc04069232580bfa9d9c"
+      ],
+      "peak_mlx_bytes": 3837138694,
+      "summary": {
+        "abstentions": 1,
+        "delete_proposals": 0,
+        "disabled_proposals": 3,
+        "hits": 22,
+        "invalid": 0,
+        "negative_proposals": 11,
+        "negatives": 12,
+        "p50_ms": 488.93,
+        "p95_ms": 592.11,
+        "targets": 24
+      }
+    }
+  },
+  "version": 1
+}

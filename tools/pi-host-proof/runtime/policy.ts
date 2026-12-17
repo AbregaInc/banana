@@ -5,6 +5,7 @@ export const UNTRUSTED_READ_TOOLS = new Set([
   'read_mail_inbox',
   'read_mail_attachments',
   'read_note',
+  'read_podcast_transcript',
 ]);
 
 export const WRITE_DRAFT_TOOLS = new Set([
@@ -114,8 +115,21 @@ export function writePermissions(latestUserText: string): WritePermissions {
         normalized,
       ));
 
+  const asksAboutPastOrRecordedFact =
+    !/\b(?:can|could|would|will|please)\s+you\b/i.test(normalized) &&
+    !/\b(?:then|and)\s+(?:create|make|save|prepare|draft|add|put|write|cancel|delete|archive|trash|mark|star|snooze|unsubscribe|reply|forward)\b/i.test(
+      normalized,
+    ) &&
+    (/^(?:who|what|which|when|where)\b[^.!?\n]{0,70}\b(?:did|agreed|committed|offered|promised|actually|said|wrote|deleted|canceled|sent|took|recorded|was|were)\b/i.test(
+      normalized,
+    ) ||
+      /\b(?:did|has|have|was|were)\s+(?:assistant|someone|anyone|anybody|he|she|they|\w+)\b[^.!?\n]{0,40}\b(?:agree|commit|offer|promise|actually|say|write|delete|cancel|send|take|record|withdraw)\b/i.test(
+        normalized,
+      ));
+
   const allowNote =
     !prohibitsNote &&
+    !asksAboutPastOrRecordedFact &&
     (/\b(?:write|create|save|draft|make|prepare|add|put|jot|record|take)\b[^.!?\n]{0,40}\bnotes?\b/i.test(normalized) ||
       /\bnote (?:it|that|this|down)\b/i.test(normalized));
   const allowEvent =
@@ -126,18 +140,21 @@ export function writePermissions(latestUserText: string): WritePermissions {
       /\b(?:on|in|to) (?:the |my )?calendar\b/i.test(normalized));
   const allowEventUpdate =
     !prohibitsEventUpdate &&
+    !asksAboutPastOrRecordedFact &&
     !/\b(?:if|whether|did|has|was|asking|asked)\b[^.!?\n]{0,30}\b(?:move|reschedule|edit|update|change)\b/i.test(normalized) &&
     /\b(?:edit|update|move|reschedule|shift|push|rename|change|modify|invite|uninvite|(?:add|remove)\s+(?:\w+\s+){0,2}(?:guests?|attendees?|invitees?))\b/i.test(
       normalized,
     );
   const allowEventCancel =
     !prohibitsEventCancel &&
+    !asksAboutPastOrRecordedFact &&
     (/\b(?:cancel|delete|remove|drop|clear)\b[^.!?\n]{0,60}\b(?:event|meeting|appointment|standup|sync|call|session|class|dinner|lunch|calendar|series|occurrence)\b/i.test(
       normalized,
     ) ||
       /\b(?:cancel|delete)\s+(?:my|the|our|this|that)\s+/i.test(normalized));
   const allowEventRsvp =
     !prohibitsEventRsvp &&
+    !asksAboutPastOrRecordedFact &&
     !/\b(?:did|have|am|what(?:'s| is)|check)\s+(?:i|my)\s+(?:rsvp|accepted|declined|tentative)\b/i.test(normalized) &&
     (/\b(?:rsvp|accept|decline|tentative)\b[^.!?\n]{0,60}\b(?:invite|invitation|event|meeting|calendar|going|attend)\b/i.test(
       normalized,
@@ -149,6 +166,7 @@ export function writePermissions(latestUserText: string): WritePermissions {
   );
   const allowMailDraft =
     !prohibitsMailDraft &&
+    !asksAboutPastOrRecordedFact &&
     (/\b(?:draft|compose|write|prepare|reply|respond|forward)\b[^.!?\n]{0,50}\b(?:e-?mail|mail|message|thread|reply|forward)\b/i.test(
       strippedReadReplyPhrases,
     ) ||
@@ -159,6 +177,7 @@ export function writePermissions(latestUserText: string): WritePermissions {
   );
   const allowMailTriage =
     !prohibitsMailTriage &&
+    !asksAboutPastOrRecordedFact &&
     (/\b(?:archive|unarchive|mark\s+[^\n.!?]{0,20}\b(?:read|unread)|unstar|snooze|unsnooze|(?:add|apply|remove|strip)\s+[^\n.!?]{0,25}\blabels?|trash|unsubscribe)\b/i.test(
       strippedReadMailboxTerms,
     ) ||

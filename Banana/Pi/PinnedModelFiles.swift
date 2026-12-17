@@ -1,8 +1,19 @@
 import CryptoKit
 import Foundation
+import os
+
+protocol PinnedModelManifest: Sendable {
+    var repo: String { get }
+    var revision: String { get }
+    var files: [String: PinnedModelFiles.Manifest.File] { get }
+}
+
+extension PinnedModelManifest {
+    var totalBytes: Int64 { files.values.reduce(0) { $0 + $1.bytes } }
+}
 
 enum PinnedModelFiles {
-    struct Manifest: Decodable {
+    struct Manifest: Decodable, PinnedModelManifest {
         struct File: Decodable { let bytes: Int64; let sha256: String }
         struct Profile: Decodable {
             let modelId: String
@@ -30,26 +41,25 @@ enum PinnedModelFiles {
         let revision: String
         let files: [String: File]
         let profile: Profile
-        var totalBytes: Int64 { files.values.reduce(0) { $0 + $1.bytes } }
         var name: String { profile.name }
     }
 
-    static func folder(for manifest: Manifest, base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
+    static func folder(for manifest: some PinnedModelManifest, base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
         let name = manifest.repo.split(separator: "/").last.map(String.init) ?? "model"
         return base.appendingPathComponent("Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", isDirectory: true)
     }
 
-    static func isChecked(_ manifest: Manifest, in folder: URL) -> Bool {
+    static func isChecked(_ manifest: some PinnedModelManifest, in folder: URL) -> Bool {
         guard let stamp = try? String(contentsOf: folder.appendingPathComponent(".checked"), encoding: .utf8),
               stamp == manifest.revision else { return false }
         return manifest.files.allSatisfy { name, file in size(of: folder.appendingPathComponent(name)) == file.bytes }
     }
 
-    static func stamp(_ manifest: Manifest, in folder: URL) throws {
+    static func stamp(_ manifest: some PinnedModelManifest, in folder: URL) throws {
         try Data(manifest.revision.utf8).write(to: folder.appendingPathComponent(".checked"), options: .atomic)
     }
 
-    static func verify(_ manifest: Manifest, in folder: URL) async throws {
+    static func verify(_ manifest: some PinnedModelManifest, in folder: URL) async throws {
         let worker = Task.detached(priority: .utility) {
             for (name, file) in manifest.files {
                 try Task.checkCancellation()
@@ -74,6 +84,46 @@ enum PinnedModelFiles {
         } onCancel: {
             worker.cancel()
         }
+    }
+
+    typealias FileDownloader = @Sendable (URL, @escaping @Sendable (Int64) -> Void) async throws -> (URL, Int)
+
+    static func downloadMissing(_ manifest: some PinnedModelManifest, in folder: URL, fetch: FileDownloader,
+                                report: @escaping @Sendable (Int64) -> Void,
+                                completed: @Sendable (Int64) async throws -> Void = { _ in }) async throws {
+        try Task.checkCancellation()
+        let storage = FileManager.default
+        let stamp = folder.appending(path: ".checked")
+        if storage.fileExists(atPath: stamp.path) { try storage.removeItem(at: stamp) }
+        var done = LocalModelDownloadPolicy.completedBytes(manifest, in: folder)
+        report(done)
+        for (name, file) in manifest.files.sorted(by: { $0.value.bytes < $1.value.bytes }) {
+            try Task.checkCancellation()
+            let target = folder.appending(path: name)
+            guard size(of: target) != file.bytes else { continue }
+            let url = URL(string: "https://huggingface.co")!.appending(path: "\(manifest.repo)/resolve/\(manifest.revision)/\(name)")
+            let base = done
+            let (temporary, status) = try await fetch(url) { report(base + min($0, file.bytes)) }
+            defer { try? storage.removeItem(at: temporary) }
+            try Task.checkCancellation()
+            guard status == 200 else { throw PinnedModelFailure("Hugging Face answered \(status) for \(name)") }
+            guard size(of: temporary) == file.bytes else {
+                throw PinnedModelFailure("\(name) is incomplete")
+            }
+            try storage.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if storage.fileExists(atPath: target.path) { try storage.removeItem(at: target) }
+            try storage.moveItem(at: temporary, to: target)
+            done += file.bytes
+            try await completed(done)
+            report(done)
+        }
+    }
+
+    static let downloadFile: FileDownloader = { url, report in
+        let progress = DownloadProgress(minInterval: .milliseconds(250), report: report)
+        let (temporary, response) = try await URLSession.shared.download(from: url, delegate: progress)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        return (temporary, status)
     }
 
     static func size(of url: URL) -> Int64? {
@@ -147,14 +197,14 @@ enum LocalModelSelectionPolicy {
 enum LocalModelDownloadPolicy {
     static let requiredHeadroomBytes: Int64 = 2 << 30
 
-    static func completedBytes(_ manifest: PinnedModelFiles.Manifest, in folder: URL) -> Int64 {
+    static func completedBytes(_ manifest: some PinnedModelManifest, in folder: URL) -> Int64 {
         manifest.files.reduce(0) { sum, entry in
             PinnedModelFiles.size(of: folder.appendingPathComponent(entry.key)) == entry.value.bytes
                 ? sum + entry.value.bytes : sum
         }
     }
 
-    static func remainingBytes(_ manifest: PinnedModelFiles.Manifest, in folder: URL) -> Int64 {
+    static func remainingBytes(_ manifest: some PinnedModelManifest, in folder: URL) -> Int64 {
         max(0, manifest.totalBytes - completedBytes(manifest, in: folder))
     }
 
@@ -199,6 +249,31 @@ enum LocalModelDownloadPolicy {
             lastEmit = now
             lastBytes = bytesWritten
             return true
+        }
+    }
+}
+
+private final class DownloadProgress: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let throttle: OSAllocatedUnfairLock<LocalModelDownloadPolicy.ProgressThrottle>
+    let report: @Sendable (Int64) -> Void
+
+    init(minInterval: Duration = .milliseconds(250), report: @escaping @Sendable (Int64) -> Void) {
+        self.throttle = OSAllocatedUnfairLock(initialState: LocalModelDownloadPolicy.ProgressThrottle(minInterval: minInterval))
+        self.report = report
+    }
+
+    private var observation: NSKeyValueObservation?
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        observation = task.observe(\.countOfBytesReceived, options: .new) { [weak self] task, _ in
+            guard let self else { return }
+            let received = task.countOfBytesReceived
+            let expected = task.countOfBytesExpectedToReceive
+            let now = ContinuousClock.now
+            let shouldSend = self.throttle.withLock {
+                $0.shouldEmit(bytesWritten: received, totalExpected: expected, at: now)
+            }
+            if shouldSend { self.report(received) }
         }
     }
 }

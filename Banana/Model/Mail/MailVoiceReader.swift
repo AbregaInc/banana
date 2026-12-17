@@ -381,7 +381,7 @@ struct MailVoiceReader: Sendable {
         return combined.filter { seen.insert($0).inserted }
     }
 
-    private static func decodeAuthoredBodies(account: String, gmailIDs: [String], in db: Database) throws -> [String: String] {
+    static func decodeAuthoredBodies(account: String, gmailIDs: [String], in db: Database) throws -> [String: String] {
         guard !gmailIDs.isEmpty else { return [:] }
         var result: [String: String] = [:]
         var start = 0

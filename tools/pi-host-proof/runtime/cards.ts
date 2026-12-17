@@ -419,11 +419,17 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
       if (!Array.isArray(data.notes) || data.notes.length === 0) return undefined;
       const notes = data.notes
         .slice(0, 5)
-        .map((n: any) => ({
-          id: String(n?.id ?? ''),
-          text: String(n?.text ?? '').trim(),
-          ...(typeof n?.createdAt === 'string' && n.createdAt ? { createdAt: n.createdAt.slice(0, 10) } : {}),
-        }))
+        .map((n: any) => {
+          const baseText = String(n?.text ?? '').trim();
+          const header = typeof n?.eventTitle === 'string' && n.eventTitle.trim() ? n.eventTitle.trim() : '';
+          const userPreview = typeof n?.userNotesPreview === 'string' && n.userNotesPreview.trim() ? n.userNotesPreview.trim() : '';
+          const text = baseText || userPreview || header;
+          return {
+            id: String(n?.id ?? ''),
+            text: header && baseText && !baseText.toLowerCase().startsWith(header.toLowerCase()) ? `${header}: ${baseText}` : text,
+            ...(typeof n?.createdAt === 'string' && n.createdAt ? { createdAt: n.createdAt.slice(0, 10) } : {}),
+          };
+        })
         .filter((n: AssistantCardNoteItem) => n.id.length > 0 && n.text.length > 0);
       if (notes.length === 0) return undefined;
       return {

@@ -171,16 +171,51 @@ enum AssistantCapabilities {
         switch name {
         #if BANANA_MODULE_NOTES
         case "list_notes":
-            let limit = arguments["limit"] as? Int ?? 5
-            guard (1...10).contains(limit) else { throw AssistantFailure(message: "Request between one and ten notes.") }
+            let limit = min(20, max(1, arguments["limit"] as? Int ?? 5))
+            let query = (arguments["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = (arguments["kind"] as? String).flatMap {
+                VoiceNote.Kind(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            let eventID = (arguments["eventId"] as? String).flatMap {
+                let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : trimmed
+            }
             let offset = try AssistantCalendarQuery.parseCursor(arguments["cursor"])
-            let rows: [VoiceNote]
-            let totalCount: Int
-            if let page = try? await VoiceNoteStore.shared.page(search: "", archived: false, offset: offset, limit: limit) {
+            var rows: [VoiceNote]
+            var totalCount: Int
+            if let page = try? await VoiceNoteStore.shared.page(
+                search: query,
+                archived: false,
+                offset: offset,
+                limit: limit,
+                kind: kind,
+                eventID: eventID
+            ) {
                 rows = page.rows
                 totalCount = page.total
+                if totalCount == 0 && offset == 0 {
+                    let tokens = VoiceNote.searchTokens(from: query)
+                    if tokens.count >= 2,
+                       let broad = try? await VoiceNoteStore.shared.page(
+                           search: tokens[0],
+                           archived: false,
+                           offset: 0,
+                           limit: 200,
+                           kind: kind,
+                           eventID: eventID
+                       ) {
+                        let filtered = broad.rows.filter { $0.matchesAllSearchTokens(tokens) }
+                        rows = Array(filtered.prefix(limit))
+                        totalCount = filtered.count
+                    }
+                }
             } else {
-                let fetched = await VoiceNoteStore.shared.searchResults("", limit: offset + limit + 1)
+                let fetched = await VoiceNoteStore.shared.searchResults(
+                    query,
+                    limit: offset + limit + 1,
+                    kind: kind,
+                    eventID: eventID
+                )
                 let slice = offset < fetched.count ? Array(fetched.dropFirst(offset).prefix(limit)) : []
                 rows = slice
                 totalCount = offset + slice.count + (fetched.count > offset + limit ? 1 : 0)
@@ -191,15 +226,7 @@ enum AssistantCapabilities {
                 returnedCount: rows.count
             )
             var payload: [String: Any] = [
-                "notes": rows.map { note -> [String: Any] in
-                    let rawText = note.transcript ?? ""
-                    return [
-                        "id": note.id.uuidString,
-                        "text": String(rawText.prefix(280)),
-                        "truncated": rawText.count > 280,
-                        "createdAt": note.createdAt.ISO8601Format(),
-                    ]
-                },
+                "notes": rows.map { Self.noteSummaryPayload($0) },
                 "totalCount": totalCount,
                 "returnedCount": rows.count,
                 "hasMore": paging.hasMore,
@@ -212,8 +239,9 @@ enum AssistantCapabilities {
                   let note = VoiceNoteStore.shared.note(id) else {
                 throw AssistantFailure(message: "That note could not be found.")
             }
-            let text = note.transcript ?? ""
-            result = ["id": id.uuidString, "text": String(text.prefix(2400)), "truncated": text.count > 2400] as [String: Any]
+            let offset = max(0, arguments["offset"] as? Int ?? 0)
+            let limit = min(60, max(1, arguments["limit"] as? Int ?? 40))
+            result = Self.noteDetailPayload(note, offset: offset, limit: limit)
         case "create_note":
             guard let text = arguments["text"] as? String, let operation = value["operationId"] as? String,
                   let id = UUID(uuidString: operation) else { throw AssistantFailure(message: "The note action is invalid.") }
@@ -821,6 +849,226 @@ enum AssistantCapabilities {
         )
         #else
         throw AssistantFailure(message: "Podcasts are not enabled in this build.")
+        #endif
+    }
+
+    #if BANANA_MODULE_NOTES
+    static func noteSummaryPayload(_ note: VoiceNote) -> [String: Any] {
+        let rawText = note.transcript ?? ""
+        let speakerCount = Set(note.timedWords?.compactMap(\.speaker) ?? []).count
+        var entry: [String: Any] = [
+            "id": note.id.uuidString,
+            "kind": note.kind.rawValue,
+            "text": String(rawText.prefix(280)),
+            "truncated": rawText.count > 280,
+            "createdAt": note.createdAt.ISO8601Format(),
+            "hasTimedTranscript": !(note.timedWords?.isEmpty ?? true),
+            "speakerCount": speakerCount,
+            "hasSummary": note.summary != nil,
+        ]
+        if let eventID = note.context?.eventID { entry["eventId"] = eventID }
+        if let eventTitle = note.context?.eventTitle { entry["eventTitle"] = eventTitle }
+        if let eventStart = note.context?.eventStart { entry["eventStart"] = eventStart.ISO8601Format() }
+        if let userNotes = note.userNotes, !userNotes.isEmpty {
+            entry["userNotesPreview"] = String(userNotes.prefix(160))
+        }
+        return entry
+    }
+
+    static func noteDetailPayload(_ note: VoiceNote, offset: Int = 0, limit: Int = 40) -> [String: Any] {
+        let text = note.transcript ?? ""
+        var payload: [String: Any] = [
+            "id": note.id.uuidString,
+            "kind": note.kind.rawValue,
+            "createdAt": note.createdAt.ISO8601Format(),
+            "text": String(text.prefix(2400)),
+            "truncated": text.count > 2400,
+        ]
+        if let title = note.context?.eventTitle { payload["eventTitle"] = title }
+        if let eventID = note.context?.eventID { payload["eventId"] = eventID }
+        if let eventStart = note.context?.eventStart { payload["eventStart"] = eventStart.ISO8601Format() }
+        if let attendees = note.context?.attendees, !attendees.isEmpty { payload["attendees"] = attendees }
+        if let userNotes = note.userNotes, !userNotes.isEmpty { payload["userNotes"] = userNotes }
+        if let speakerNames = note.speakerNames, !speakerNames.isEmpty {
+            payload["speakerNames"] = Dictionary(uniqueKeysWithValues: speakerNames.map { (String($0.key), $0.value) })
+        }
+        if let summary = note.summary {
+            func encodeItems(_ items: [GroundedItem]) -> [[String: Any]] {
+                items.map { item in
+                    var dict: [String: Any] = ["text": item.text]
+                    if let speaker = item.speaker { dict["speaker"] = speaker }
+                    if let timestamp = item.timestamp { dict["second"] = Int(timestamp.rounded(.down)) }
+                    return dict
+                }
+            }
+            payload["summary"] = [
+                "overview": summary.overview,
+                "decisions": encodeItems(summary.decisions),
+                "commitments": encodeItems(summary.commitments),
+                "actionItems": encodeItems(summary.actionItems),
+            ] as [String: Any]
+        }
+        let allTurns = note.speakerTurns()
+        if !allTurns.isEmpty {
+            let safeOffset = max(0, min(offset, allTurns.count))
+            let slice = Array(allTurns.dropFirst(safeOffset).prefix(max(1, limit)))
+            payload["turns"] = slice.map { [$0.second, $0.speaker, $0.text] as [Any] }
+            payload["totalTurns"] = allTurns.count
+            payload["turnOffset"] = safeOffset
+            payload["hasMoreTurns"] = safeOffset + slice.count < allTurns.count
+        }
+        return payload
+    }
+    #endif
+
+    static func readPodcastTranscript(_ args: [String: Any]) async throws -> String {
+        #if BANANA_MODULE_PODCASTS
+        let requestedID = (args["episodeId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let query = (args["query"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let podcastFilter = ((args["podcast"] as? String) ?? (args["show"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let offset = max(0, args["offset"] as? Int ?? 0)
+        let limit = min(60, max(1, args["limit"] as? Int ?? 35))
+
+        let library = WakeCoordinator.shared.library
+        await library.whenLoaded()
+        let podcasts = await MainActor.run { library.podcasts }
+        var candidates: [(podcast: Podcast, episode: Episode)] = []
+        for podcast in podcasts {
+            if !podcastFilter.isEmpty && !podcast.title.localizedCaseInsensitiveContains(podcastFilter) {
+                continue
+            }
+            let episodes = (try? podcast.episodePage(offset: 0, limit: 150)) ?? podcast.episodes
+            for episode in episodes where TranscriptStore.shared.has(episode.id) {
+                candidates.append((podcast, episode))
+            }
+        }
+
+        var selected: (podcast: Podcast, episode: Episode, transcript: Transcript)?
+        var listedMatches: [[String: Any]] = []
+
+        if !requestedID.isEmpty, let direct = candidates.first(where: { $0.episode.id == requestedID }) {
+            if let transcript = await TranscriptStore.shared.transcriptAsync(for: direct.episode.id) {
+                selected = (direct.podcast, direct.episode, transcript)
+            }
+        } else if !query.isEmpty {
+            let titleHits = candidates.filter {
+                $0.episode.title.localizedCaseInsensitiveContains(query)
+                    || $0.podcast.title.localizedCaseInsensitiveContains(query)
+            }
+            let pool = titleHits.isEmpty ? Array(candidates.prefix(20)) : titleHits
+            let terms = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 2 }
+            for item in pool {
+                guard let transcript = await TranscriptStore.shared.transcriptAsync(for: item.episode.id) else { continue }
+                let fullText = transcript.words.map(\.text).joined(separator: " ").lowercased()
+                let titleMatch = item.episode.title.localizedCaseInsensitiveContains(query)
+                    || item.podcast.title.localizedCaseInsensitiveContains(query)
+                let contentMatch = !terms.isEmpty && terms.contains(where: { fullText.contains($0) })
+                if titleMatch || contentMatch {
+                    var info: [String: Any] = [
+                        "episodeId": item.episode.id,
+                        "episodeTitle": item.episode.title,
+                        "podcastTitle": item.podcast.title,
+                    ]
+                    if let date = item.episode.pubDate { info["pubDate"] = date.ISO8601Format() }
+                    listedMatches.append(info)
+                    if selected == nil {
+                        selected = (item.podcast, item.episode, transcript)
+                    }
+                }
+            }
+        } else {
+            for item in candidates.prefix(10) {
+                var info: [String: Any] = [
+                    "episodeId": item.episode.id,
+                    "episodeTitle": item.episode.title,
+                    "podcastTitle": item.podcast.title,
+                ]
+                if let date = item.episode.pubDate { info["pubDate"] = date.ISO8601Format() }
+                listedMatches.append(info)
+            }
+            if candidates.count == 1, let only = candidates.first,
+               let transcript = await TranscriptStore.shared.transcriptAsync(for: only.episode.id) {
+                selected = (only.podcast, only.episode, transcript)
+            }
+        }
+
+        guard let match = selected else {
+            let emptyPayload: [String: Any] = [
+                "found": false,
+                "episodes": listedMatches,
+                "segments": [] as [[Any]],
+            ]
+            return String(decoding: try JSONSerialization.data(withJSONObject: emptyPayload, options: [.sortedKeys]), as: UTF8.self)
+        }
+
+        let phrases = Phrase.segment(match.transcript.words)
+        let labels = match.transcript.speakerLabels
+        var turns: [(second: Int, speaker: String, text: String)] = []
+        var activeSpeaker: String?
+        var activeStart = 0
+        var buffer = ""
+        for phrase in phrases {
+            let line = match.transcript.words[phrase.range].map(\.text).joined(separator: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            let speaker = phrase.speaker.map { labels[$0] ?? "Speaker \($0 + 1)" } ?? ""
+            let second = Int(phrase.start.rounded(.down))
+            if let current = activeSpeaker, !phrase.startsTurn, current == speaker, buffer.count < 260 {
+                buffer += (buffer.isEmpty ? "" : " ") + line
+            } else {
+                if let current = activeSpeaker, !buffer.isEmpty {
+                    turns.append((activeStart, current, buffer))
+                }
+                activeSpeaker = speaker
+                activeStart = second
+                buffer = line
+            }
+        }
+        if let current = activeSpeaker, !buffer.isEmpty {
+            turns.append((activeStart, current, buffer))
+        }
+
+        let terms = query.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 2 }
+        let matchedIndices = terms.isEmpty ? [] : turns.indices.filter { index in
+            let lowered = turns[index].text.lowercased()
+            return terms.contains(where: { lowered.contains($0) })
+        }
+
+        let windowTurns: ArraySlice<(second: Int, speaker: String, text: String)>
+        let effectiveOffset: Int
+        let hasMore: Bool
+        if !matchedIndices.isEmpty && args["offset"] == nil {
+            var included = Set<Int>()
+            for idx in matchedIndices {
+                for around in max(0, idx - 1)...min(turns.count - 1, idx + 1) {
+                    included.insert(around)
+                }
+            }
+            let sorted = included.sorted().prefix(limit).map { turns[$0] }
+            windowTurns = ArraySlice(sorted)
+            effectiveOffset = 0
+            hasMore = included.count > limit
+        } else {
+            effectiveOffset = min(offset, turns.count)
+            windowTurns = turns.dropFirst(effectiveOffset).prefix(limit)
+            hasMore = effectiveOffset + windowTurns.count < turns.count
+        }
+
+        var payload: [String: Any] = [
+            "found": true,
+            "episodeId": match.episode.id,
+            "episodeTitle": match.episode.title,
+            "podcastTitle": match.podcast.title,
+            "totalTurns": turns.count,
+            "offset": effectiveOffset,
+            "hasMore": hasMore,
+            "segments": windowTurns.map { [$0.second, $0.speaker, $0.text] as [Any] },
+        ]
+        if listedMatches.count > 1 { payload["episodes"] = listedMatches }
+        return String(decoding: try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys]), as: UTF8.self)
+        #else
+        throw AssistantFailure(message: "Podcasts are unavailable in this build.")
         #endif
     }
 

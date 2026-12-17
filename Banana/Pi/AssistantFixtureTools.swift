@@ -23,8 +23,32 @@ enum AssistantFixtureTools {
                 try JSONEncoder().encode(notes).write(to: file, options: .atomic)
             }
             value = ["id": id.uuidString, "saved": true, "count": notes.count] as [String: Any]
-        case "list_notes": value = notes.map { ["id": $0.id.uuidString, "text": $0.transcript ?? ""] }
-        case "read_note": value = notes.first { $0.id.uuidString == args["id"] as? String }?.transcript ?? ""
+        case "list_notes":
+            let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind = (args["kind"] as? String).flatMap(VoiceNote.Kind.init(rawValue:))
+            let eventID = args["eventId"] as? String
+            let matching = notes.filter { note in
+                if let kind, note.kind != kind { return false }
+                if let eventID, !eventID.isEmpty, note.context?.eventID != eventID { return false }
+                guard !query.isEmpty else { return true }
+                return [note.transcript, note.userNotes, note.context?.eventTitle]
+                    .compactMap { $0 }
+                    .contains { $0.localizedCaseInsensitiveContains(query) }
+            }
+            value = [
+                "notes": matching.map { AssistantCapabilities.noteSummaryPayload($0) },
+                "totalCount": matching.count,
+                "returnedCount": matching.count,
+                "hasMore": false,
+            ] as [String: Any]
+        case "read_note":
+            if let note = notes.first(where: { $0.id.uuidString == args["id"] as? String }) {
+                let offset = max(0, args["offset"] as? Int ?? 0)
+                let limit = min(60, max(1, args["limit"] as? Int ?? 40))
+                value = AssistantCapabilities.noteDetailPayload(note, offset: offset, limit: limit)
+            } else {
+                value = ""
+            }
         case "find_free_time":
             let calendar = Calendar.app
             let day = AssistantLocalDay.key("tomorrow", now: Date(), calendar: calendar)

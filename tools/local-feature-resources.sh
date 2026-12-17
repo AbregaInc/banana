@@ -7,18 +7,22 @@ for setting in BANANA_LOCAL_AI BANANA_LOCAL_EMAIL; do
   esac
 done
 whatsapp_enabled=NO
+voice_enabled=NO
 case " ${BANANA_MODULES:-} " in
   *" BANANA_FEATURE_WHATSAPP "*) whatsapp_enabled=YES ;;
+esac
+case " ${BANANA_MODULES:-} " in
+  *" BANANA_FEATURE_VOICE "*) voice_enabled=YES ;;
 esac
 if [ "${ACTION:-}" = install ]; then
   if [ "${BANANA_RELEASE_CHANNEL:-}" = owner ]; then
     echo "error: The owner device build is never archived."; exit 1
   elif [ "${BANANA_RELEASE_CHANNEL:-}" = testflight ]; then
     python3 "$SRCROOT/tools/modules/modules.py" testflight-target "${TARGET_NAME:-}"
-  elif [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ] || [ "$whatsapp_enabled" = YES ]; then
+  elif [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ] || [ "$whatsapp_enabled" = YES ] || [ "$voice_enabled" = YES ]; then
     if [ -z "${BANANA_BUNDLE_ID:-}" ] || [ "${PRODUCT_BUNDLE_IDENTIFIER:-}" != "$BANANA_BUNDLE_ID.beta" ] ||
        [ "${BANANA_RELEASE_CHANNEL:-}" != beta ] || [ "${TARGET_NAME:-}" != BananaMacBetaDirect ]; then
-      echo "error: Email and WhatsApp require a dedicated Beta target."; exit 1
+      echo "error: Email, WhatsApp, and Voice require a dedicated Beta target."; exit 1
     fi
   fi
 fi
@@ -35,6 +39,9 @@ done
 if [ "${BANANA_LOCAL_AI:-NO}" != YES ]; then
   rm -rf "$resources/PiRuntime" "$resources/MlxServe"
 fi
+if [ "$voice_enabled" != YES ]; then
+  rm -f "$resources/dictation-model.json"
+fi
 if { [ "${CONFIGURATION:-}" = AppStore ] || [ "${CONFIGURATION:-}:${BANANA_RELEASE_CHANNEL:-}" = Release:stable ]; } &&
    [ -f "$resources/PrivacyInfo.xcprivacy" ]; then
   cp "$SRCROOT/Config/Generated/AppStore-PrivacyInfo.xcprivacy" "$resources/PrivacyInfo.xcprivacy"
@@ -44,6 +51,7 @@ rm -f "$marker"
 if [ "${BANANA_LOCAL_AI:-NO}" = YES ]; then echo AI >> "$marker"; fi
 if [ "${BANANA_LOCAL_EMAIL:-NO}" = YES ]; then echo EMAIL >> "$marker"; fi
 if [ "$whatsapp_enabled" = YES ]; then echo WHATSAPP >> "$marker"; fi
+if [ "$voice_enabled" = YES ]; then echo VOICE >> "$marker"; fi
 
 if [ "${ACTION:-}" = install ] && [ -n "${WRAPPER_NAME:-}" ]; then
   "$SRCROOT/tools/check-release.sh" "$TARGET_BUILD_DIR/$WRAPPER_NAME"

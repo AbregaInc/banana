@@ -432,12 +432,55 @@ LICENSE
    limitations under the License.
 
 
+dtln-aec-coreml
+===============
+
+Source: https://github.com/MimicScribe/dtln-aec-coreml.git
+Revision: a74105dafdc1cc8e2ef0a991240b669868cf3b63
+Version: 0.7.0
+
+LICENSE
+-------
+
+MIT License
+
+Copyright (c) 2026 Anthropic
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---
+
+DTLN-aec Model Weights License:
+
+The DTLN-aec model weights included in this package are from:
+https://github.com/breizhn/DTLN-aec
+
+Copyright (c) 2020 Nils L. Westhausen
+Licensed under the MIT License.
+
+
 FluidAudio
 ==========
 
 Source: https://github.com/FluidInference/FluidAudio.git
-Revision: 19600a485baa4998812e4654b70d2bab8f2c9949
-Version: 0.15.5
+Revision: a4a2679591e9c9c2fa73c417f60c5cdc1930bdfb
+Version: 0.18.7
 
 LICENSE
 -------

@@ -164,14 +164,23 @@ struct MenuBarAgendaPanel: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            if let url = meeting.joinURL {
-                Button {
-                    openURL(url)
-                } label: {
-                    Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting",
-                          systemImage: "video.fill")
+            if moment.kind == .now || moment.kind == .next {
+                HStack(spacing: DS.Space.s) {
+                    if let url = meeting.joinURL {
+                        Button {
+                            openURL(url)
+                        } label: {
+                            Label(meeting.platform.map { "Join \($0.label)" } ?? "Join meeting",
+                                  systemImage: "video.fill")
+                        }
+                        .buttonStyle(.primaryPage)
+                    }
+                    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+                    if moment.kind == .now {
+                        MenuBarMeetingRecordButton(meeting: meeting)
+                    }
+                    #endif
                 }
-                .buttonStyle(.primaryPage)
             }
         }
     }
@@ -233,6 +242,23 @@ private struct DesktopLinkMenuStatusRow: View {
 @MainActor
 final class JoinMeetingHotKey {
     static let shared = JoinMeetingHotKey()
+    #if BANANA_FEATURE_VOICE
+    private static let signature: UInt32 = 0x424E_4A4E
+    private var registered = false
+
+    func register() {
+        guard !registered else { return }
+        registered = true
+        MacCarbonHotKeyRegistry.shared.register(
+            signature: Self.signature,
+            id: 1,
+            keyCode: UInt32(kVK_ANSI_J),
+            modifiers: UInt32(controlKey | cmdKey)
+        ) {
+            JoinMeetingHotKey.joinNext()
+        }
+    }
+    #else
     private var hotKeyRef: EventHotKeyRef?
     private var handlerRef: EventHandlerRef?
 
@@ -248,6 +274,7 @@ final class JoinMeetingHotKey {
         RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | cmdKey), id,
                             GetApplicationEventTarget(), 0, &hotKeyRef)
     }
+    #endif
 
     static func joinNext() {
         let meetings = SmartScheduleStore.shared.todayMeetings
@@ -259,6 +286,27 @@ final class JoinMeetingHotKey {
         NSWorkspace.shared.open(url)
     }
 }
+
+#if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
+private struct MenuBarMeetingRecordButton: View {
+    let meeting: MeetingInfo
+    @ObservedObject private var notes = VoiceNoteStore.shared
+
+    var body: some View {
+        Button {
+            if notes.isRecording {
+                notes.finishCapture()
+            } else {
+                notes.beginMeetingCapture(for: meeting)
+            }
+        } label: {
+            Label(notes.isRecording ? "Stop" : "Record",
+                  systemImage: notes.isRecording ? "stop.circle.fill" : "waveform.circle")
+        }
+        .buttonStyle(.secondary)
+    }
+}
+#endif
 #if DEBUG
 struct MenuBarAgendaPreview: View {
     @ObservedObject var smart: SmartScheduleStore
