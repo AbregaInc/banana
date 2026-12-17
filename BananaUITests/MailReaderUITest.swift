@@ -306,6 +306,43 @@ final class MailReaderUITest: MailUITestCase {
         }
     }
 
+    private static let hardWrappedLetter = [
+        "Hi Planner team,", "",
+        "I'm Noor from Plan Example, which makes scheduling and booking tools",
+        "for tutors and small teams. I liked your post \"How to Run Your",
+        "Tutoring Week: A Complete Planning Guide\", especially the section",
+        "\"Booking Links\".", "",
+        "Would you be open to a simple blog-to-blog link swap? No money",
+        "involved, just one link each way.", "",
+        "- You: in \"How to Run Your Tutoring Week: A Complete Planning Guide\",",
+        "under \"Booking Links\", link \"a 30-day booking plan for small studios\"",
+        "to our guide \"Booking Strategy for Small Studios: Your First 30 Days\":",
+        "https://plan.example/blog/booking-strategy-small-studios",
+        "- Us: in \"Pricing Lessons: Psychology-Backed Strategies\", under \"Set",
+        "your rate in five steps\", link \"tutoring rates that hold up\" to your",
+        "post \"Pricing Your Tutoring Sessions\":",
+        "https://tutor.example/blog/pricing-tutoring-sessions", "",
+        "Happy to adjust anchors or placement if something else fits your",
+        "readers better. If you're up for it, reply and I'll add the link this",
+        "week.", "",
+        "Noor / plan.example", "",
+    ].joined(separator: "\r\n")
+
+    func testHardWrappedPlainTextReadsAsParagraphs() throws {
+        let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mail-reader-hard-wrapped.txt")
+        try Self.hardWrappedLetter.write(to: file, atomically: true, encoding: .utf8)
+        launch(open: "receipt", extra: ["--mail-plain-case", file.path])
+        let body = app.textViews.containing(NSPredicate(format: "value CONTAINS %@", "Hi Planner team")).firstMatch
+        XCTAssertTrue(body.waitForExistence(timeout: 10), app.debugDescription)
+        let shown = body.value as? String ?? ""
+        XCTAssertTrue(shown.contains("booking tools for tutors and small teams"), "a line the sender wrapped continues its sentence")
+        XCTAssertTrue(shown.contains("No money involved"))
+        XCTAssertFalse(shown.contains("\r"))
+        snap("plain-text-paragraphs")
+        body.swipeUp()
+        snap("plain-text-list-and-closing")
+    }
+
     func testBlockingTheDomainIsReadyWhenTheMenuFirstOpens() {
         launch(open: "newsletter", extra: ["--mail-block-state-delay", "6"])
         Thread.sleep(forTimeInterval: 10)

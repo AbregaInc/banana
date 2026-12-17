@@ -209,6 +209,12 @@ final class MailFixtureSource: MailSource {
             bodies[id] = prepared.body
             originalFragments[id] = try? MailOriginalDocument.prepare(html)
         }
+        if let index = arguments.firstIndex(of: "--mail-plain-case"), arguments.indices.contains(index + 1),
+           let plain = try? String(contentsOfFile: arguments[index + 1], encoding: .utf8),
+           let prepared = try? MailHTMLPreparer.prepare(plain: plain, html: nil) {
+            let id = MailMessageID(account: MailFixtureConversations.account, message: "receipt~1")
+            bodies[id] = prepared.body
+        }
         if arguments.contains("--mail-complex-html") || arguments.contains("--mail-wrap-html") {
             var html = "<table><tr><th>Item</th><th>Amount</th></tr><tr><td rowspan='2'>Notebook</td><td>$12</td></tr><tr><td>$4</td></tr></table><p><a href='https://shop.example/refund'>Request refund</a></p>"
             if arguments.contains("--mail-wrap-html") {

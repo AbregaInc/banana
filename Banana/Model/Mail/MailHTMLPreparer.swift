@@ -79,7 +79,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 }
 
 enum MailHTMLPreparer {
-    static let version = 18
+    static let version = 19
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     static let maximumTags = 100_000
@@ -693,9 +693,7 @@ enum MailHTMLPreparer {
     }
 
     private static func plainBody(_ value: String, shownAsText: Bool) -> MailPreparedBody {
-        MailPreparedBody(version: version, text: MailText(blocks: [MailTextBlock(kind: .preformatted,
-            runs: [MailTextRun(text: value.replacingOccurrences(of: "\0", with: ""), link: nil)])]),
-            shownAsText: shownAsText)
+        MailPreparedBody(version: version, text: MailText(blocks: MailPlainBody.blocks(value)), shownAsText: shownAsText)
     }
 
     @inline(__always) private static func isInvisible(_ v: UInt32) -> Bool {
