@@ -17,9 +17,7 @@ enum PerfWatchdog {
     nonisolated(unsafe) private static var lastWall: Date = .distantPast
     nonisolated(unsafe) private static var latestCPUPercent = 0.0
     nonisolated(unsafe) private static var latestActivity = "none"
-    nonisolated(unsafe) private static var powerCPUSum = 0.0
-    nonisolated(unsafe) private static var powerCPUMax = 0.0
-    nonisolated(unsafe) private static var powerSampleCount = 0
+    nonisolated(unsafe) private static var powerWindow = PowerWindow()
     nonisolated(unsafe) private static var lastPowerRollupAt = Date()
     nonisolated(unsafe) private static var lastKernel = kernelCounters()
     private static let memoryPressureQueue = DispatchQueue(
@@ -80,9 +78,7 @@ enum PerfWatchdog {
         lastMainCPU = MainThreadSampler.cpuSeconds()
         let now = Date()
         lastWall = now
-        powerCPUSum = 0
-        powerCPUMax = 0
-        powerSampleCount = 0
+        powerWindow = PowerWindow()
         lastPowerRollupAt = now
         lastKernel = kernelCounters()
         scheduleNextSample()
@@ -113,6 +109,7 @@ enum PerfWatchdog {
         guard elapsed > 0.5 else { return }
 
         let percent = (cpu - lastCPU) / elapsed * 100
+        powerWindow.add(cpuSeconds: cpu - lastCPU, over: elapsed)
         lastCPU = cpu
         lastWall = now
         let mainCPU = MainThreadSampler.cpuSeconds()
@@ -126,9 +123,6 @@ enum PerfWatchdog {
             .map { "\($0.view)×\($0.count)" }
             .joined(separator: ",")
         if latestActivity.isEmpty { latestActivity = "none" }
-        powerCPUSum += percent
-        powerCPUMax = max(powerCPUMax, percent)
-        powerSampleCount += 1
         if now.timeIntervalSince(lastPowerRollupAt) >= 60 {
             MainActor.assumeIsolated { logPowerRollup(now: now) }
         }
@@ -315,26 +309,17 @@ enum PerfWatchdog {
 
     @MainActor
     private static func scheduleNextSample() {
-        let interval: TimeInterval
-        if ProcessInfo.processInfo.arguments.contains("--perf-trace") {
-            interval = 5
-        } else {
-            #if os(iOS)
-            if AppVisibility.shared.isActive {
-                interval = 15
-            } else if Self.isPlaying {
-                interval = 30
-            } else {
-                interval = 60
-            }
-            #else
-            interval = 20
-            #endif
-        }
+        #if os(iOS)
+        let interval = PowerSampling.interval(perfTrace: ProcessInfo.processInfo.arguments.contains("--perf-trace"),
+                                              visible: AppVisibility.shared.isActive, playing: Self.isPlaying, suspendable: true)
+        #else
+        let interval = PowerSampling.interval(perfTrace: ProcessInfo.processInfo.arguments.contains("--perf-trace"),
+                                              visible: true, playing: false, suspendable: false)
+        #endif
         let next = Timer(timeInterval: interval, repeats: false) { _ in
             MainActor.assumeIsolated { tick() }
         }
-        next.tolerance = min(5, interval * 0.2)
+        next.tolerance = PowerSampling.tolerance(for: interval)
         RunLoop.main.add(next, forMode: .common)
         timer = next
     }
@@ -439,7 +424,7 @@ enum PerfWatchdog {
     @MainActor
     private static func logPowerRollup(now: Date) {
         let seconds = max(1, now.timeIntervalSince(lastPowerRollupAt))
-        let average = powerCPUSum / Double(max(1, powerSampleCount))
+        let average = powerWindow.averagePercent
         let kernel = kernelCounters()
         let wakeups = delta(kernel.interruptWakeups, lastKernel.interruptWakeups)
             + delta(kernel.idleWakeups, lastKernel.idleWakeups)
@@ -470,7 +455,7 @@ enum PerfWatchdog {
         PlaybackDiagnostics.shared.log(
             "⚡ POWER \(Int(seconds))s",
             String(format: "cpu=%.1f%% avg/%.1f%% max mem=%.0fMB wakeups=%llu syscalls=%llu csw=%llu thermal=%@ lowPower=%@ %@ %@ activity=%@",
-                   average, powerCPUMax, MemoryLog.footprintMB(), wakeups, syscalls, switches,
+                   average, powerWindow.maxPercent, MemoryLog.footprintMB(), wakeups, syscalls, switches,
                    thermal, ProcessInfo.processInfo.isLowPowerModeEnabled ? "yes" : "no",
                    context, PowerTrace.drainSummary(), latestActivity))
 
@@ -479,7 +464,7 @@ enum PerfWatchdog {
             || [.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
         if alarming {
             ProblemReporter.shared.spike(.power, signature: average >= (foreground ? 30 : 10) ? "cpu \(foreground ? "front" : "back")" : "thermal \(thermal)", numbers: [
-                "cpuAvg": .number((average * 10).rounded() / 10), "cpuMax": .number(powerCPUMax.rounded()),
+                "cpuAvg": .number((average * 10).rounded() / 10), "cpuMax": .number(powerWindow.maxPercent.rounded()),
                 "seconds": .number(seconds.rounded()), "wakeups": .number(Double(wakeups)),
                 "syscalls": .number(Double(syscalls)), "contextSwitches": .number(Double(switches)),
                 "thermal": .text(thermal), "lowPower": .flag(ProcessInfo.processInfo.isLowPowerModeEnabled),
@@ -488,9 +473,7 @@ enum PerfWatchdog {
             ])
         }
 
-        powerCPUSum = 0
-        powerCPUMax = 0
-        powerSampleCount = 0
+        powerWindow = PowerWindow()
         lastPowerRollupAt = now
         lastKernel = kernel
     }
