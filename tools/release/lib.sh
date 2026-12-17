@@ -21,9 +21,9 @@ need() {
 step() {
   STEP_NO=$((STEP_NO + 1))
   STEP_NAME=$1
-  STEP_LOG="$OUT/$(printf '%02d' "$STEP_NO")-${1// /-}.log"
+  STEP_LOG="$OUT/$(printf '%02d' "$STEP_NO")${STEP_TAG:-}-${1// /-}.log"
   STEP_START=$(date +%s)
-  printf '\n== %d. %s  (%s)\n' "$STEP_NO" "$1" "$(date '+%H:%M:%S')"
+  printf '\n== %d%s. %s  (%s)\n' "$STEP_NO" "${STEP_TAG:-}" "$1" "$(date '+%H:%M:%S')"
 }
 
 step_done() {

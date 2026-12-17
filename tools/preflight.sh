@@ -1,5 +1,6 @@
 #!/bin/bash
 set -uo pipefail
+SELF="$(cd "$(dirname "$0")" && pwd -P)/$(basename "$0")"; ARGS=("$@")
 cd "$(dirname "$0")/.."
 . tools/release/lib.sh
 
@@ -49,6 +50,12 @@ if [ "$recordable" = 1 ] && [ "$reuse" = 1 ] && require_clean_tree > /dev/null; 
   fi
 fi
 
+if [ "$DRY_RUN" != 1 ] && [ "${BANANA_NO_LOCK:-0}" != 1 ] && [ -x tools/agents/xcode-lock.sh ] &&
+   [[ ":${BANANA_LOCKS_HELD:-}:" != *":build:"* ]]; then
+  exec tools/agents/xcode-lock.sh -l build bash "$SELF" ${ARGS[@]+"${ARGS[@]}"}
+fi
+PREFLIGHT_START=$(date +%s)
+
 OUT=${PREFLIGHT_OUT:-.build/preflight}
 if [ "$DRY_RUN" != 1 ]; then
   mkdir -p "$OUT" || die "cannot create the preflight directory"
@@ -72,45 +79,80 @@ clean_tree() {
   [ "$allow_dirty" = 1 ] && { say "  continuing (--allow-dirty); a rollout refuses this tree"; return 0; }
   return 1
 }
+LANES=()
+lane() {  # lane TAG FUNCTION: runs FUNCTION's checks beside the other lanes and shows its output when it ends
+  local tag=$1; shift
+  if [ "$DRY_RUN" = 1 ]; then STEP_TAG=$tag; "$@"; STEP_TAG=; return; fi
+  ( STEP_TAG=$tag SUMMARY=() failed=0
+    "$@" > "$OUT/lane-$tag.out" 2>&1
+    { [ ${#SUMMARY[@]} -eq 0 ] || printf '%s\n' "${SUMMARY[@]}"; } > "$OUT/lane-$tag.summary"
+    printf '%s %s\n' "$failed" "$STEP_NO" > "$OUT/lane-$tag.result" ) &
+  LANES+=("$tag:$!")
+}
+join_lanes() {
+  local entry tag line result last=$STEP_NO
+  for entry in ${LANES[@]+"${LANES[@]}"}; do
+    tag=${entry%%:*}
+    wait "${entry##*:}"
+    cat "$OUT/lane-$tag.out" 2>/dev/null
+    while IFS= read -r line; do SUMMARY+=("$line"); done < "$OUT/lane-$tag.summary"
+    result=$(cat "$OUT/lane-$tag.result" 2>/dev/null)
+    [ "${result%% *}" = 0 ] || failed=1
+    [ "${result##* }" -gt "$last" ] 2>/dev/null && last=${result##* }
+    rm -f "$OUT/lane-$tag.out" "$OUT/lane-$tag.summary" "$OUT/lane-$tag.result"
+  done
+  LANES=() STEP_NO=$last
+}
+stop_lanes() {
+  local entry
+  for entry in ${LANES[@]+"${LANES[@]}"}; do pkill -TERM -P "${entry##*:}" 2>/dev/null; kill "${entry##*:}" 2>/dev/null; done
+}
+trap 'stop_lanes; exit 130' INT TERM
+
 check clean-tree clean_tree
 check xcodegen run xcodegen generate
-check tools-tests run python3 -m unittest discover -s tools/tests
 
-if [ "$channel" = beta ]; then
-  if [ "$ios" = 1 ] || [ "$testflight" = 1 ]; then check ios-beta build_ios_beta "$build" "$version"; fi
-  if [ "$testflight" = 1 ]; then
-    check ios-testflight run tools/testflight.sh ios "$build" check beta
-    check mac-testflight run tools/testflight.sh mac "$build" check beta
-  fi
-  check mac-beta check_mac_direct beta "$build" "$version"
-else
-  check ios-appstore run tools/testflight.sh ios "$build" check appstore
-  check mac-appstore run tools/testflight.sh mac "$build" check appstore
-  mac_launch_evidence() {
-    local candidate=".build/mac-appstore/Banana-$build.xcarchive"
-    [ -d "$candidate" ] || candidate=".build/mac-appstore-check/Banana-$build.xcarchive"
-    run python3 tools/mac-release-tests.py verify "$candidate"
-  }
-  check mac-appstore-launch mac_launch_evidence
-  if [ "$channel" = stable ]; then
-    check mac-stable check_mac_direct stable "$build" "$version"
-  fi
-fi
+tools_lane() { check tools-tests run python3 -m unittest discover -s tools/tests; }
 
-unit_tests() {  # unit_tests CONFIGURATION SCHEME
-  local config=$1 scheme=$2 only=() t
+apple_lane() {
+  if [ "$channel" = beta ]; then
+    if [ "$ios" = 1 ] || [ "$testflight" = 1 ]; then check ios-beta build_ios_beta "$build" "$version"; fi
+    if [ "$testflight" = 1 ]; then
+      check ios-testflight run tools/testflight.sh ios "$build" check beta
+      check mac-testflight run tools/testflight.sh mac "$build" check beta
+    fi
+    check mac-beta check_mac_direct beta "$build" "$version"
+  else
+    check ios-appstore run tools/testflight.sh ios "$build" check appstore
+    check mac-appstore run tools/testflight.sh mac "$build" check appstore
+    mac_launch_evidence() {
+      local candidate=".build/mac-appstore/Banana-$build.xcarchive"
+      [ -d "$candidate" ] || candidate=".build/mac-appstore-check/Banana-$build.xcarchive"
+      run python3 tools/mac-release-tests.py verify "$candidate"
+    }
+    check mac-appstore-launch mac_launch_evidence
+    if [ "$channel" = stable ]; then
+      check mac-stable check_mac_direct stable "$build" "$version"
+    fi
+  fi
+}
+
+unit_build() {  # unit_build CONFIGURATION SCHEME DERIVED_DATA
+  run banana_xcode build-for-testing -project Banana.xcodeproj -scheme "$2" -configuration "$1" \
+    -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=YES ARCHS=arm64 -derivedDataPath "$3"
+}
+unit_run() {  # unit_run CONFIGURATION SCHEME DERIVED_DATA
+  local config=$1 scheme=$2 derived=$3 only=() t
   for t in "${tests[@]}"; do
     case "$t" in BananaTests|BananaTests/*) only+=("-only-testing:$t") ;; *) only+=("-only-testing:BananaTests/$t") ;; esac
   done
-  run banana_xcode build-for-testing -project Banana.xcodeproj -scheme "$scheme" -configuration "$config" \
-    -destination 'generic/platform=iOS Simulator' ONLY_ACTIVE_ARCH=YES ARCHS=arm64 -derivedDataPath .build/sim || return 1
   local booted=1
   [ "$DRY_RUN" = 1 ] || xcrun simctl list devices booted | grep -q "$BANANA_SIM_PHONE" || booted=0
   local result="$OUT/unit-$config-$(date +%Y%m%d-%H%M%S).xcresult"
   [ "$DRY_RUN" = 1 ] || rm -rf "$OUT/simulator-$config"
   run tools/simulator-run.sh phone "${BANANA_SIM_MODE:-slim}" "$OUT/simulator-$config" -- xcodebuild test-without-building -project Banana.xcodeproj \
     -scheme "$scheme" -configuration "$config" -destination "platform=iOS Simulator,id=$BANANA_SIM_PHONE" \
-    -derivedDataPath .build/sim -resultBundlePath "$result" -collect-test-diagnostics never "${only[@]}" \
+    -derivedDataPath "$derived" -resultBundlePath "$result" -collect-test-diagnostics never "${only[@]}" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300
   local rc=$?
   [ "$booted" = 1 ] || [ "$DRY_RUN" = 1 ] || xcrun simctl shutdown "$BANANA_SIM_PHONE" 2>/dev/null
@@ -124,8 +166,19 @@ print("    %s passed, %s failed, %s skipped" % (d.get("passedTests"), d.get("fai
   fi
   return $rc
 }
-check unit unit_tests Debug Banana
-check unit-optimized unit_tests Release BananaModelTests
+unit_tests() { unit_build "$@" && unit_run "$@"; }
+unit_lane() { check unit unit_tests Debug Banana .build/sim; }
+optimized_build_lane() {
+  [[ "$skip" == *",unit-optimized,"* ]] || check unit-optimized-build unit_build Release BananaModelTests .build/sim-release
+}
+
+say "  running side by side: tools tests, $channel builds, Debug unit build and tests, optimized unit build"
+lane a tools_lane
+lane b apple_lane
+lane c unit_lane
+lane d optimized_build_lane
+join_lanes
+check unit-optimized unit_run Release BananaModelTests .build/sim-release
 
 service_tests() {
   local tag
@@ -148,6 +201,6 @@ elif [ "$failed" = 0 ]; then
     mkdir -p "$(dirname "$record")" &&
       printf 'commit=%s\nios=%s\nat=%s\n' "$(git rev-parse HEAD)" "$ios" "$(date '+%Y-%m-%d %H:%M')" > "$record"
   fi
-  say "PREFLIGHT PASSED  (logs: $OUT)"
+  say "PREFLIGHT PASSED in $(( ($(date +%s) - PREFLIGHT_START) / 60 ))m  (logs: $OUT)"
 else say "PREFLIGHT FAILED  (logs: $OUT)"; fi
 exit $failed
