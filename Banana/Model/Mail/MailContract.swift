@@ -907,6 +907,7 @@ enum MailTuning {
     static let listStep = 100
     static let listCap = 2_000
     static let searchMinimumCharacters = 2
+    static let searchNewestFirstMatches = 20_000
     static let maxOpenDesignedBodies = 6
     static let maxEncodedBytes = 35 * 1_048_576
 }

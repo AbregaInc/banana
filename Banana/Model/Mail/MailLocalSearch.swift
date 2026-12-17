@@ -71,6 +71,12 @@ enum MailLocalSearchSchema {
                 """)
         }
     }
+
+    static func registerNewestFirst(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("v3-thread-by-date") { db in
+            try db.execute(sql: "CREATE INDEX thread_by_date ON thread(last_date DESC, tie DESC)")
+        }
+    }
 }
 
 extension MailIndexReader {
@@ -78,16 +84,29 @@ extension MailIndexReader {
         try await stores.index.read { try Self.search(query, in: $0) }
     }
 
-    static func search(_ query: MailLocalSearchQuery, in db: Database, includingBoundary: Bool = false) throws -> [IndexRow] {
+    static func search(_ query: MailLocalSearchQuery, in db: Database, includingBoundary: Bool = false,
+                       newestFirstFrom newestFirstMatches: Int = MailTuning.searchNewestFirstMatches) throws -> [IndexRow] {
+        guard let statement = try searchStatement(query, in: db, includingBoundary: includingBoundary, newestFirstFrom: newestFirstMatches)
+        else { return [] }
+        return try Row.fetchAll(db, sql: statement.sql, arguments: statement.arguments).map(Self.decode)
+    }
+
+    static func searchStatement(_ query: MailLocalSearchQuery, in db: Database, includingBoundary: Bool = false,
+                                newestFirstFrom newestFirstMatches: Int = MailTuning.searchNewestFirstMatches)
+        throws -> (sql: String, arguments: StatementArguments)? {
         guard (1...MailTuning.listCap).contains(query.limit), (query.before?.group ?? 0) == 0 else { throw Failure.invalidLimit }
         let definition = query.definition
-        guard definition?.canRun != false else { return [] }
-        guard query.match != nil || definition?.isEmpty == false else { return [] }
+        guard definition?.canRun != false else { return nil }
+        guard query.match != nil || definition?.isEmpty == false else { return nil }
         var predicates = ["t.last_date > 0"]
         var arguments: [(any DatabaseValueConvertible)?] = []
+        var newestFirst = false
         if let match = query.match {
             if query.includingThreads.isEmpty {
-                predicates.append("mail_header_search MATCH ?")
+                newestFirst = try matches(match, reach: newestFirstMatches, in: db)
+                predicates.append(newestFirst
+                    ? "EXISTS (SELECT 1 FROM message m WHERE m.thread_pk=t.thread_pk AND m.msg_pk IN (SELECT rowid FROM mail_header_search WHERE mail_header_search MATCH ?))"
+                    : "mail_header_search MATCH ?")
                 arguments.append(match)
             } else {
                 let slots = query.includingThreads.map { _ in "?" }.joined(separator: ",")
@@ -101,12 +120,14 @@ extension MailIndexReader {
             predicates.append("(t.last_date,t.tie) \(includingBoundary ? "<=" : "<") (?,?)"); arguments += [before.sortKey, before.tie]
         }
         arguments.append(query.limit)
-        let from = query.match != nil && query.includingThreads.isEmpty
+        let from = newestFirst
+            ? "thread t INDEXED BY thread_by_date CROSS JOIN account a ON a.account_pk=t.account_pk"
+            : query.match != nil && query.includingThreads.isEmpty
             ? "mail_header_search JOIN message m ON m.msg_pk=mail_header_search.rowid JOIN thread t ON t.thread_pk=m.thread_pk JOIN account a ON a.account_pk=t.account_pk"
             : "thread t JOIN account a ON a.account_pk=t.account_pk"
-        return try Row.fetchAll(db, sql: """
+        let sql = """
             WITH hits AS (
-                SELECT DISTINCT t.thread_pk,t.last_date,t.tie
+                SELECT \(newestFirst ? "" : "DISTINCT ")t.thread_pk,t.last_date,t.tie
                 FROM \(from)
                 WHERE \(predicates.joined(separator: " AND "))
                 ORDER BY t.last_date DESC,t.tie DESC LIMIT ?
@@ -118,7 +139,14 @@ extension MailIndexReader {
             FROM hits JOIN thread t ON t.thread_pk=hits.thread_pk
             JOIN account a ON a.account_pk=t.account_pk
             ORDER BY t.last_date DESC,t.tie DESC
-            """, arguments: StatementArguments(arguments)).map(Self.decode)
+            """
+        return (sql, StatementArguments(arguments))
+    }
+
+    static func matches(_ match: String, reach count: Int, in db: Database) throws -> Bool {
+        let found = try Int.fetchOne(db, sql: "SELECT count(*) FROM (SELECT 1 FROM mail_header_search WHERE mail_header_search MATCH ? LIMIT ?)",
+                                     arguments: [match, count]) ?? 0
+        return found >= count
     }
 
     static func conditions(_ query: MailLocalSearchQuery, predicates: inout [String],
