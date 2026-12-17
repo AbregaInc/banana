@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (233)</title>
-      <description>Assistant chats that never synced reach your other devices.</description>
+      <title>Banana Beta 1.0.9 (234)</title>
+      <description>WhatsApp stays listed on your phone when Banana restarts on your Mac, and event alerts keep coming when a calendar list can't load.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-233/Banana.dmg" length="398822270" type="application/octet-stream" sparkle:version="233" sparkle:shortVersionString="1.0.9" sparkle:edSignature="8xKnlJS5yCtSvpgnTCV4/9WVOTW23u+G9SWyXZ65hom5QD8Hbtk734G8zE9MFtMgZD6zg3qYgOW+E5c+PtQ+CA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-234/Banana.dmg" length="398826769" type="application/octet-stream" sparkle:version="234" sparkle:shortVersionString="1.0.9" sparkle:edSignature="NztrFrAdGCeLWZ6T3bxM5EWWWao+ykl2QIzGbQE2gLS2TlbiFuSpNM1mq4iFbr0SKVR4yk+powgBK9Lx7Si2Dw==" />
     </item>
   </channel>
 </rss>
