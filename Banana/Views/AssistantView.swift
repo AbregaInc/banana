@@ -580,7 +580,11 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
+            #if BANANA_FEATURE_VOICE
             SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: composerScope, send: send, choose: offlineChooser)
+            #else
+            AgentInputField(text: composerText, focused: $composerFocused, send: send, choose: offlineChooser)
+            #endif
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
@@ -1087,7 +1091,7 @@ struct SavedNoteRow: View {
 
 #endif
 
-#if BANANA_AI
+#if BANANA_AI && BANANA_FEATURE_VOICE
 private struct SpokenAssistantInput: View {
     @Binding var text: String
     var focused: FocusState<Bool>.Binding

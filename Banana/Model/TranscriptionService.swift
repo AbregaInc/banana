@@ -304,9 +304,11 @@ private actor ParakeetTranscriber {
         try Task.checkCancellation()
         let manager = try await loadedManager()
         try Task.checkCancellation()
+        #if BANANA_FEATURE_VOICE
         if !vocabularyTerms.isEmpty {
             _ = await ParakeetVocabularyBooster.shared.ensureAvailable()
         }
+        #endif
         try Task.checkCancellation()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         progress(0)
@@ -322,6 +324,7 @@ private actor ParakeetTranscriber {
         let result = try await manager.transcribe(fileURL, decoderState: &state)
         try Task.checkCancellation()
         var timings = buildWordTimings(from: result.tokenTimings ?? [])
+        #if BANANA_FEATURE_VOICE
         if !vocabularyTerms.isEmpty,
            !timings.isEmpty,
            let tokenTimings = result.tokenTimings,
@@ -335,6 +338,7 @@ private actor ParakeetTranscriber {
            rescored.wasModified {
             timings = ParakeetVocabularyBooster.applyReplacements(rescored.replacements, to: timings)
         }
+        #endif
         if !timings.isEmpty {
             return timings.map {
                 TranscriptWord(text: $0.word, start: $0.startTime, end: $0.endTime, speaker: nil)

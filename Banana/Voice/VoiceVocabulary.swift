@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 enum VocabularyTermCategory: String, Codable, Sendable, CaseIterable {
@@ -826,6 +827,13 @@ private struct PreparedVocabulary {
     private static func replaceBoundaryPairs(_ pairs: [(needle: String, replacement: String)], in text: String) -> String {
         guard !pairs.isEmpty, !text.isEmpty else { return text }
         let protected = protectedAddressRanges(in: text)
+        let completedByPair: [[Range<String.Index>]] = pairs.map { pair in
+            guard pair.replacement.count > pair.needle.count,
+                  pair.replacement.range(of: pair.needle, options: [.caseInsensitive]) != nil else {
+                return []
+            }
+            return wordBoundaryRanges(of: pair.replacement, in: text, protected: protected)
+        }
         var out = ""
         out.reserveCapacity(text.count)
         var cursor = text.startIndex
@@ -837,11 +845,15 @@ private struct PreparedVocabulary {
             }
             var bestMatch: (range: Range<String.Index>, replacement: String)?
             let searchLimit = protected.first(where: { $0.lowerBound > cursor })?.lowerBound ?? text.endIndex
-            for pair in pairs {
+            for (pairIndex, pair) in pairs.enumerated() {
+                let completedRanges = completedByPair[pairIndex]
                 var probe = cursor
                 while probe < searchLimit,
                       let found = text.range(of: pair.needle, options: [.caseInsensitive], range: probe..<searchLimit) {
-                    if isWordBoundary(found, in: text) {
+                    let insideCompleted = !completedRanges.isEmpty && completedRanges.contains {
+                        $0.lowerBound <= found.lowerBound && found.upperBound <= $0.upperBound
+                    }
+                    if isWordBoundary(found, in: text) && !insideCompleted {
                         if let existing = bestMatch {
                             if found.lowerBound < existing.range.lowerBound
                                 || (found.lowerBound == existing.range.lowerBound && pair.needle.count > (existing.range.upperBound.utf16Offset(in: text) - existing.range.lowerBound.utf16Offset(in: text))) {
@@ -867,6 +879,25 @@ private struct PreparedVocabulary {
             }
         }
         return out
+    }
+
+    private static func wordBoundaryRanges(
+        of needle: String,
+        in text: String,
+        protected: [Range<String.Index>]
+    ) -> [Range<String.Index>] {
+        guard !needle.isEmpty, !text.isEmpty else { return [] }
+        var ranges: [Range<String.Index>] = []
+        var cursor = text.startIndex
+        while cursor < text.endIndex,
+              let found = text.range(of: needle, options: [.caseInsensitive], range: cursor..<text.endIndex) {
+            let overlapsProtected = protected.contains { $0.overlaps(found) }
+            if !overlapsProtected && isWordBoundary(found, in: text) {
+                ranges.append(found)
+            }
+            cursor = text.index(after: found.lowerBound)
+        }
+        return ranges
     }
 
     private static func isWordBoundary(_ range: Range<String.Index>, in text: String) -> Bool {
@@ -1252,3 +1283,4 @@ private struct PreparedVocabulary {
         "work", "would", "year", "your",
     ]
 }
+#endif

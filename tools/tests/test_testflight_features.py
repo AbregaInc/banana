@@ -102,7 +102,7 @@ class TestFlightFeatureTests(unittest.TestCase):
             resources = contents / "Resources"
             resources.mkdir(parents=True)
             (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-            (resources / "banana-local-features.txt").write_text("AI\nEMAIL\nWHATSAPP\n")
+            (resources / "banana-local-features.txt").write_text("AI\nEMAIL\nWHATSAPP\nVOICE\n")
             (resources / "wacli-LICENSE").write_text("license")
             helper = contents / "Helpers/wacli"
             helper.parent.mkdir()

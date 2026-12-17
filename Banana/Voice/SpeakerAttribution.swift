@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
 import Foundation
 
@@ -169,6 +170,49 @@ enum SpeakerAttribution {
         return (merged, speakerNames)
     }
 
+    static func applyCalendarAttendeeNames(
+        speakerNames: [Int: String],
+        words: [TranscriptWord],
+        attendees: [String],
+        meLabel: String = "You",
+        currentUserNames: [String] = []
+    ) -> [Int: String] {
+        var remoteIDs: [Int] = []
+        var seenRemote = Set<Int>()
+        for word in words {
+            if let speaker = word.speaker,
+               speaker != 0,
+               speakerNames[speaker] == nil,
+               seenRemote.insert(speaker).inserted {
+                remoteIDs.append(speaker)
+            }
+        }
+        guard remoteIDs.count == 1 else {
+            return speakerNames
+        }
+
+        var excluded = Set(currentUserNames.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
+        excluded.insert(meLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        excluded.insert("you")
+
+        var otherAttendees: [String] = []
+        var seenNames = Set<String>()
+        for raw in attendees {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let key = trimmed.lowercased()
+            guard !excluded.contains(key), seenNames.insert(key).inserted else { continue }
+            otherAttendees.append(trimmed)
+        }
+        guard otherAttendees.count == 1 else {
+            return speakerNames
+        }
+
+        var updated = speakerNames
+        updated[remoteIDs[0]] = otherAttendees[0]
+        return updated
+    }
+
     private static func dominantSpeakerID(in turns: [SpeakerTurn]) -> Int? {
         var totals: [Int: TimeInterval] = [:]
         for turn in turns {
@@ -242,4 +286,5 @@ enum SpeakerAttribution {
         return chars
     }
 }
+#endif
 #endif

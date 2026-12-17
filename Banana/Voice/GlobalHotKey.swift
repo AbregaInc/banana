@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 enum DictationShortcutPreset: String, CaseIterable, Identifiable, Codable, Sendable {
@@ -565,4 +566,5 @@ final class MacGlobalHotKeyController {
         }
     }
 }
+#endif
 #endif

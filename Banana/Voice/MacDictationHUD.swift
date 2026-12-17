@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 enum MacVoiceCapabilities {
@@ -212,4 +213,5 @@ private struct MacDictationHUDView: View {
         .accessibilityLabel("Dismiss")
     }
 }
+#endif
 #endif

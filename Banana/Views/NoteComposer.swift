@@ -10,7 +10,7 @@ struct NoteComposer: View {
     @State private var context: VoiceNote.Context?
     @State private var attachContext = true
     @FocusState private var focused: Bool
-    #if os(macOS)
+    #if os(macOS) && BANANA_FEATURE_VOICE
     @StateObject private var voice = VoiceSession()
     @State private var correctionTracker = InAppDictationCorrectionTracker()
     #endif
@@ -49,12 +49,12 @@ struct NoteComposer: View {
                     .onChange(of: text) {
                         Drafts.note = text
                         Drafts.noteFor = target
-                        #if os(macOS)
+                        #if os(macOS) && BANANA_FEATURE_VOICE
                         correctionTracker.textDidChange(to: text)
                         #endif
                     }
                     .accessibilityIdentifier("notes.composer")
-                #if os(macOS)
+                #if os(macOS) && BANANA_FEATURE_VOICE
                 VoiceControls(voice: voice, start: startDictation)
                 #endif
             }
@@ -77,7 +77,7 @@ struct NoteComposer: View {
                 }
             }
             .onAppear { focused = true }
-            #if os(macOS)
+            #if os(macOS) && BANANA_FEATURE_VOICE
             .onDisappear {
                 correctionTracker.cancel()
                 voice.cancel()
@@ -99,7 +99,7 @@ struct NoteComposer: View {
     }
 
     private func close() {
-        #if os(macOS)
+        #if os(macOS) && BANANA_FEATURE_VOICE
         correctionTracker.cancel()
         voice.cancel()
         #endif
@@ -109,7 +109,7 @@ struct NoteComposer: View {
         dismiss()
     }
 
-    #if os(macOS)
+    #if os(macOS) && BANANA_FEATURE_VOICE
     private func startDictation() {
         var hints = context?.attendees ?? []
         var parts = [text]

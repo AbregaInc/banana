@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if BANANA_AI && BANANA_MODULE_NOTES
 import Foundation
 
@@ -351,4 +352,5 @@ enum MeetingIntelligence {
         return lines.dropFirst().dropLast().joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
+#endif
 #endif

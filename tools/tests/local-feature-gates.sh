@@ -31,15 +31,26 @@ export BANANA_LOCAL_AI=NO BANANA_LOCAL_EMAIL=NO BANANA_MODULES=BANANA_FEATURE_WH
 tools/local-feature-resources.sh
 grep -qx WHATSAPP "$scratch/Public.app/Contents/Resources/banana-local-features.txt"
 if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo 'WhatsApp marker accepted'; exit 1; fi
+echo '{}' > "$scratch/Public.app/Contents/Resources/dictation-model.json"
+export BANANA_MODULES=BANANA_FEATURE_VOICE
+tools/local-feature-resources.sh
+grep -qx VOICE "$scratch/Public.app/Contents/Resources/banana-local-features.txt"
+if tools/check-release.sh "$scratch" > "$scratch/check.log" 2>&1; then echo 'Voice marker accepted'; exit 1; fi
+export BANANA_MODULES=BANANA_FEATURE_WHATSAPP
+export ACTION=build
+tools/local-feature-resources.sh
+[ ! -e "$scratch/Public.app/Contents/Resources/dictation-model.json" ]
 export ACTION=install
 if tools/local-feature-resources.sh > "$scratch/whatsapp-archive.log" 2>&1; then echo 'Local WhatsApp archive accepted'; exit 1; fi
+export BANANA_MODULES=BANANA_FEATURE_VOICE
+if tools/local-feature-resources.sh > "$scratch/voice-archive.log" 2>&1; then echo 'Local Voice archive accepted'; exit 1; fi
 unset BANANA_MODULES
 export BANANA_LOCAL_EMAIL=YES
 if tools/local-feature-resources.sh > "$scratch/archive.log" 2>&1; then echo 'Local feature archive accepted'; exit 1; fi
 export BANANA_BUNDLE_ID=org.example.banana
 if BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=BananaBeta \
   tools/local-feature-resources.sh > "$scratch/whatsapp-testflight.log" 2>&1; then echo 'TestFlight WhatsApp accepted for primary identity'; exit 1; fi
-BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
+BANANA_MODULES="BANANA_FEATURE_WHATSAPP BANANA_FEATURE_VOICE" BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh
 export BANANA_LOCAL_EMAIL=YES BANANA_LOCAL_AI=YES
 if BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=Banana \
@@ -83,8 +94,9 @@ shutil.copy(pathlib.Path(os.environ['SCRATCH'])/'Public.app/Contents/MacOS/probe
 (app/'Contents/Helpers/wacli').write_text('helper')
 (app/'Contents/Resources/wacli-LICENSE').write_text('MIT')
 (app/'Contents/Resources/import-desktop-text.py').write_text('print(1)')
-(app/'Contents/Resources/banana-local-features.txt').write_text('AI\nEMAIL\nWHATSAPP\n')
-(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='probe',CFBundleIdentifier='org.example.banana.beta',BananaPrimaryBundleIdentifier='org.example.banana',BananaReleaseChannel='beta',BananaModules='BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP',SUFeedURL='https://bananatheapp.com/updates/mac-beta/appcast.xml')))
+(app/'Contents/Resources/dictation-model.json').write_text('{}')
+(app/'Contents/Resources/banana-local-features.txt').write_text('AI\nEMAIL\nWHATSAPP\nVOICE\n')
+(app/'Contents/Info.plist').write_bytes(plistlib.dumps(dict(CFBundleExecutable='probe',CFBundleIdentifier='org.example.banana.beta',BananaPrimaryBundleIdentifier='org.example.banana',BananaReleaseChannel='beta',BananaModules='BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP BANANA_FEATURE_VOICE',SUFeedURL='https://bananatheapp.com/updates/mac-beta/appcast.xml')))
 PYTEST
 tools/check-release.sh "$scratch/Integrated.app" > "$scratch/beta.log" 2>&1 || { cat "$scratch/beta.log"; exit 1; }
 for pair in 'BananaReleaseChannel testflight' 'CFBundleIdentifier org.example.banana' 'SUFeedURL https://bananatheapp.com/updates/mac/appcast.xml'; do
@@ -105,7 +117,7 @@ info = plistlib.loads(path.read_bytes())
 del info["SUFeedURL"]
 info.update(BananaReleaseChannel="testflight", BananaServiceHost="beta-api.bananatheapp.com",
             BananaCloudContainer="iCloud.org.example.banana.beta",
-            BananaModules="BANANA_MODULE_WORKOUTS BANANA_MODULE_FOOD BANANA_MODULE_NOTES BANANA_MODULE_PODCASTS BANANA_FEATURE_TRIP_LEARNING BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP")
+            BananaModules="BANANA_MODULE_WORKOUTS BANANA_MODULE_FOOD BANANA_MODULE_NOTES BANANA_MODULE_PODCASTS BANANA_FEATURE_TRIP_LEARNING BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP BANANA_FEATURE_VOICE")
 path.write_bytes(plistlib.dumps(info))
 PYTEST
 tools/check-release.sh "$scratch/Integrated.app" > "$scratch/testflight-beta.log" 2>&1 || { cat "$scratch/testflight-beta.log"; exit 1; }
@@ -133,7 +145,12 @@ for channel in stable appstore; do
   if tools/check-release.sh "$prod" > "$scratch/production-email.log" 2>&1; then echo "Email marker accepted for $channel"; exit 1; fi
   printf 'AI\nWHATSAPP\n' > "$marker"
   if tools/check-release.sh "$prod" > "$scratch/production-whatsapp.log" 2>&1; then echo "WhatsApp marker accepted for $channel"; exit 1; fi
+  printf 'AI\nVOICE\n' > "$marker"
+  if tools/check-release.sh "$prod" > "$scratch/production-voice.log" 2>&1; then echo "Voice marker accepted for $channel"; exit 1; fi
   printf 'AI\n' > "$marker"
+  echo '{}' > "$prod/Contents/Resources/dictation-model.json"
+  if tools/check-release.sh "$prod" > "$scratch/production-voice-res.log" 2>&1; then echo "Voice resource accepted for $channel"; exit 1; fi
+  rm -f "$prod/Contents/Resources/dictation-model.json"
 done
 printf '#include <stdio.h>\nint main(void) { puts("banana-unreleased-modules-built-in"); return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$prod/Contents/MacOS/probe"
@@ -141,4 +158,7 @@ if tools/check-release.sh "$prod" > "$scratch/production-email.log" 2>&1; then e
 printf '#include <stdio.h>\nint main(void) { puts("MacWhatsAppAccount"); return 0; }\n' > "$scratch/probe.c"
 xcrun clang "$scratch/probe.c" -o "$prod/Contents/MacOS/probe"
 if tools/check-release.sh "$prod" > "$scratch/production-whatsapp.log" 2>&1; then echo 'Production WhatsApp binary accepted'; exit 1; fi
+printf '#include <stdio.h>\nint main(void) { puts("SystemDictationController"); return 0; }\n' > "$scratch/probe.c"
+xcrun clang "$scratch/probe.c" -o "$prod/Contents/MacOS/probe"
+if tools/check-release.sh "$prod" > "$scratch/production-voice.log" 2>&1; then echo 'Production Voice binary accepted'; exit 1; fi
 echo 'Local feature resource and release guard checks passed.'

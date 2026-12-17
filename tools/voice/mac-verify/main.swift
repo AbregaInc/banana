@@ -116,8 +116,45 @@ enum VoiceMacVerify {
         guard attenuationDB >= 6.0, nearOutRMS > 0.02 else {
             throw VerifyFailure("DTLN-AEC failed: attenuationDB=\(attenuationDB) nearOutRMS=\(nearOutRMS)")
         }
-        print(String(format: "DTLN_AEC_OK attenuationDB=%.2f beforeRMS=%.4f afterRMS=%.4f nearOutRMS=%.4f",
-                     attenuationDB, beforeRMS, afterRMS, nearOutRMS))
+
+        var broadbandFarEnd = [Float](repeating: 0, count: totalSamples)
+        let pitches: [Double] = [180.0, 260.0, 145.0, 310.0, 205.0, 240.0, 165.0, 290.0]
+        var prngState: UInt64 = 0x9E37_79B9_7F4A_7C15
+        for i in 0..<totalSamples {
+            let t = Double(i) / Double(rate)
+            prngState = prngState &* 6364136223846793005 &+ 1442695040888963407
+            let breath = Float(Int32(bitPattern: UInt32(truncatingIfNeeded: prngState >> 32))) / Float(Int32.max)
+            if t >= 0.3 && t < 3.6 {
+                let syllableIndex = Int((t - 0.3) / 0.35) % pitches.count
+                let f0 = pitches[syllableIndex]
+                let localT = (t - 0.3).truncatingRemainder(dividingBy: 0.35)
+                let env = Float(min(1.0, localT / 0.03) * min(1.0, max(0.0, (0.33 - localT) / 0.04)))
+                let voice = 0.24 * sin(Float(2 * .pi * f0 * t))
+                    + 0.14 * sin(Float(2 * .pi * (2 * f0) * t))
+                    + 0.07 * sin(Float(2 * .pi * (3 * f0) * t))
+                broadbandFarEnd[i] = env * (voice + 0.015 * breath)
+            }
+        }
+        let delaySamples200 = 3_200
+        var echo200Mic = [Float](repeating: 0, count: totalSamples)
+        for i in delaySamples200..<totalSamples {
+            echo200Mic[i] = broadbandFarEnd[i - delaySamples200] * 0.45 + nearEndSpeech[i]
+        }
+        let estimatedLag = MeetingEchoAlignment.estimateLag(mic: echo200Mic, farEnd: broadbandFarEnd, sampleRate: Double(rate))
+        guard estimatedLag?.lagSamples == delaySamples200 else {
+            throw VerifyFailure("GCC-PHAT lag mismatch: expected=\(delaySamples200) actual=\(String(describing: estimatedLag))")
+        }
+        let cleaned200 = try await MeetingNeuralAEC.processBuffers(mic: echo200Mic, farEnd: broadbandFarEnd)
+        let beforeRMS200 = rms(Array(echo200Mic[echoWindow]))
+        let afterRMS200 = rms(Array(cleaned200[echoWindow]))
+        let attenuationDB200 = 20.0 * log10(Double(max(beforeRMS200, 1e-7)) / Double(max(afterRMS200, 1e-7)))
+        let nearOutRMS200 = rms(Array(cleaned200[nearWindow]))
+        guard attenuationDB200 >= 6.0, nearOutRMS200 > 0.02 else {
+            throw VerifyFailure("DTLN-AEC 200ms aligned failed: attenuationDB200=\(attenuationDB200) nearOutRMS200=\(nearOutRMS200)")
+        }
+
+        print(String(format: "DTLN_AEC_OK attenuationDB=%.2f beforeRMS=%.4f afterRMS=%.4f nearOutRMS=%.4f attenuationDB200=%.2f nearOutRMS200=%.4f",
+                     attenuationDB, beforeRMS, afterRMS, nearOutRMS, attenuationDB200, nearOutRMS200))
     }
 
     @MainActor
@@ -191,12 +228,20 @@ enum VoiceMacVerify {
 
     @MainActor
     static func verifyReadOnlySystemProbes() async throws {
+        AccessibilityMessagingTimeout.configure()
+        let fallbackCode = PasteKeyCodeResolver.resolve(layoutData: nil, keyboardType: 0)
+        guard fallbackCode == CGKeyCode(kVK_ANSI_V) else {
+            throw VerifyFailure("PasteKeyCodeResolver fallback mismatch: \(fallbackCode)")
+        }
+        let activePasteCode = PasteKeyCodeResolver.current()
+        let route = MacAudioDeviceManager.currentOutputRouteSnapshot()
+        let closedHeadphones = MeetingAECOutputRouteClassifier.classify(first: route, second: route) == .physicallyClosed
         let inputs = AudioProcessAttributionCollector().activeInputProcesses()
         let devices = MacAudioDeviceManager.inputDevices()
         let lidClosed = ClamshellInspector.isLidClosed()
         let externalDisplay = ClamshellInspector.hasActiveExternalDisplay()
         let secureInput = IsSecureEventInputEnabled()
-        print("SYSTEM_PROBES_OK activeAudioInputs=\(inputs.count) audioDevices=\(devices.count) lidClosed=\(String(describing: lidClosed)) externalDisplay=\(String(describing: externalDisplay)) secureInput=\(secureInput)")
+        print("SYSTEM_PROBES_OK activeAudioInputs=\(inputs.count) audioDevices=\(devices.count) lidClosed=\(String(describing: lidClosed)) externalDisplay=\(String(describing: externalDisplay)) secureInput=\(secureInput) pasteKeyCode=\(activePasteCode) outputRouteExists=\(route.deviceExists) closedHeadphones=\(closedHeadphones)")
     }
 
     private static func rms(_ samples: [Float]) -> Float {

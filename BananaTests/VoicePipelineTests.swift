@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import AVFoundation
 import Foundation
 import XCTest
@@ -332,6 +333,299 @@ final class VoicePipelineTests: XCTestCase {
         XCTAssertNil(AudioInputSelectionPolicy.resolvePreferredDeviceID(devices: [devices[0], devices[2]], preferredUID: nil, avoidBluetooth: true, lidClosed: true))
     }
 
+    func testDeliveryTargetAssessmentClassifiesRolesAndSettableFlag() {
+        XCTAssertEqual(
+            DeliveryTargetAssessment.classify(role: "AXTextField", valueSettable: false),
+            .editable(role: "AXTextField")
+        )
+        XCTAssertEqual(
+            DeliveryTargetAssessment.classify(role: "AXButton", valueSettable: true),
+            .editable(role: "AXButton")
+        )
+        let nonEditable = DeliveryTargetAssessment.classify(role: "AXButton", valueSettable: false)
+        XCTAssertEqual(nonEditable, .notEditable(role: "AXButton"))
+        XCTAssertTrue(nonEditable.isCertainlyNotEditable)
+
+        let unknownGroup = DeliveryTargetAssessment.classify(role: "AXGroup", valueSettable: false)
+        XCTAssertEqual(unknownGroup, .unknown(reason: "role_AXGroup"))
+        XCTAssertFalse(unknownGroup.isCertainlyNotEditable)
+
+        let webArea = DeliveryTargetAssessment.classify(role: "AXWebArea", valueSettable: false)
+        XCTAssertEqual(webArea, .unknown(reason: "role_AXWebArea"))
+        XCTAssertFalse(webArea.isCertainlyNotEditable)
+    }
+
+    func testPasteVerificationPolicyConservativeVerdicts() {
+        let beforeText = PasteVerificationSnapshot(
+            role: "AXTextArea",
+            value: "hello",
+            characterCount: 5,
+            caretLocation: 5,
+            caretLength: 0
+        )
+        let afterInserted = PasteVerificationSnapshot(
+            role: "AXTextArea",
+            value: "hello world",
+            characterCount: 11,
+            caretLocation: 11,
+            caretLength: 0
+        )
+        let afterCaretMoved = PasteVerificationSnapshot(
+            role: "AXTextArea",
+            value: nil,
+            characterCount: nil,
+            caretLocation: 11,
+            caretLength: 0
+        )
+        let afterCountChanged = PasteVerificationSnapshot(
+            role: "AXTextArea",
+            value: nil,
+            characterCount: 11,
+            caretLocation: 5,
+            caretLength: 0
+        )
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterInserted), .confirmed)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCaretMoved), .confirmed)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: afterCountChanged), .confirmed)
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: beforeText, after: beforeText), .notLanded)
+
+        let noCaretBefore = PasteVerificationSnapshot(
+            role: "AXTextField",
+            value: "same",
+            characterCount: 4,
+            caretLocation: nil,
+            caretLength: nil
+        )
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: noCaretBefore, after: noCaretBefore), .unknown)
+
+        let webBefore = PasteVerificationSnapshot(
+            role: "AXWebArea",
+            value: "page",
+            characterCount: 4,
+            caretLocation: 1,
+            caretLength: 0
+        )
+        XCTAssertEqual(PasteVerificationPolicy.evaluate(before: webBefore, after: webBefore), .unknown)
+    }
+
+    func testAudioEngineRetirementDrainWaitsForScheduledReleases() async {
+        let drain = AudioEngineRetirementDrain(label: "test.audio.engine.retirement")
+        weak var weakEngine: NSObject?
+        do {
+            let engine = NSObject()
+            weakEngine = engine
+            drain.schedule(AudioEngineRetirementToken(engine))
+        }
+        await drain.waitForScheduledReleases()
+        XCTAssertNil(weakEngine)
+
+        weak var directWeak: NSObject?
+        do {
+            let second = NSObject()
+            directWeak = second
+            await drain.releaseAndWait(AudioEngineRetirementToken(second))
+        }
+        XCTAssertNil(directWeak)
+    }
+
+    func testAudioCaptureReadinessGateHandlesPreSignaledLiveTimeoutCancelAndStale() async {
+        let gate = AudioCaptureReadinessGate()
+
+        gate.arm(sessionID: 1, attemptID: 1)
+        gate.signalFirstPCM(sessionID: 1, attemptID: 1)
+        let preSignaled = await gate.wait(sessionID: 1, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        XCTAssertEqual(preSignaled, .ready)
+
+        gate.arm(sessionID: 2, attemptID: 1)
+        let liveSignaler = Task {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            gate.signalFirstPCM(sessionID: 2, attemptID: 1)
+        }
+        let liveReady = await gate.wait(sessionID: 2, attemptID: 1, timeoutNanoseconds: 500_000_000)
+        await liveSignaler.value
+        XCTAssertEqual(liveReady, .ready)
+
+        gate.arm(sessionID: 3, attemptID: 1)
+        let timedOut = await gate.wait(sessionID: 3, attemptID: 1, timeoutNanoseconds: 25_000_000)
+        XCTAssertEqual(timedOut, .timedOut)
+
+        gate.arm(sessionID: 4, attemptID: 1)
+        gate.cancelActive()
+        let cancelled = await gate.wait(sessionID: 4, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        XCTAssertEqual(cancelled, .cancelled)
+
+        gate.arm(sessionID: 5, attemptID: 1)
+        gate.arm(sessionID: 6, attemptID: 1)
+        let stale = await gate.wait(sessionID: 5, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        XCTAssertEqual(stale, .staleSession)
+    }
+
+    func testMeetingEchoAlignmentEstimatesPositiveNegativeAndRejectsUncorrelatedLag() {
+        let count = 48_000
+        var state: UInt64 = 0x1234_5678_9ABC_DEF0
+        var farEnd = [Float](repeating: 0, count: count)
+        for index in 0..<count {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let uniform = Float(Int32(bitPattern: UInt32(truncatingIfNeeded: state >> 32))) / Float(Int32.max)
+            farEnd[index] = uniform * 0.4
+        }
+
+        let positiveLag = 3_200
+        var micDelayed = [Float](repeating: 0, count: count)
+        for index in positiveLag..<count {
+            micDelayed[index] = farEnd[index - positiveLag] * 0.75
+        }
+        let positiveEstimate = MeetingEchoAlignment.estimateLag(mic: micDelayed, farEnd: farEnd, sampleRate: 16_000)
+        XCTAssertEqual(positiveEstimate?.lagSamples, positiveLag)
+        XCTAssertGreaterThan(positiveEstimate?.confidence ?? 0, MeetingEchoAlignment.minimumConfidence)
+
+        let alignedPositive = MeetingEchoAlignment.alignedFarEnd(farEnd: farEnd, count: count, lagSamples: positiveLag)
+        XCTAssertEqual(Array(alignedPositive[0..<positiveLag]), [Float](repeating: 0, count: positiveLag))
+        XCTAssertEqual(Array(alignedPositive[positiveLag..<(positiveLag + 32)]), Array(farEnd[0..<32]))
+
+        let negativeLag = -1_600
+        let absNegative = -negativeLag
+        var micLeading = [Float](repeating: 0, count: count)
+        for index in 0..<(count - absNegative) {
+            micLeading[index] = farEnd[index + absNegative] * 0.7
+        }
+        let negativeEstimate = MeetingEchoAlignment.estimateLag(mic: micLeading, farEnd: farEnd, sampleRate: 16_000)
+        XCTAssertEqual(negativeEstimate?.lagSamples, negativeLag)
+
+        let alignedNegative = MeetingEchoAlignment.alignedFarEnd(farEnd: farEnd, count: count, lagSamples: negativeLag)
+        XCTAssertEqual(Array(alignedNegative[0..<32]), Array(farEnd[absNegative..<(absNegative + 32)]))
+
+        var secondState: UInt64 = 0x0F0E_0D0C_0B0A_0908
+        var uncorrelated = [Float](repeating: 0, count: count)
+        for index in 0..<count {
+            secondState = secondState &* 2862933555777941757 &+ 3037000493
+            let uniform = Float(Int32(bitPattern: UInt32(truncatingIfNeeded: secondState >> 32))) / Float(Int32.max)
+            uncorrelated[index] = uniform * 0.4
+        }
+        XCTAssertNil(MeetingEchoAlignment.estimateLag(mic: uncorrelated, farEnd: farEnd, sampleRate: 16_000))
+    }
+
+    func testMeetingAECOutputRouteClassifierDetectsClosedHeadphonesAndInstability() {
+        let builtInHeadphones = MeetingOutputRouteSnapshot(
+            deviceExists: true,
+            deviceUID: "BuiltInSpeakerDevice",
+            isBuiltIn: true,
+            isHeadphonesDataSource: true,
+            terminalTypes: []
+        )
+        let usbHeadphones = MeetingOutputRouteSnapshot(
+            deviceExists: true,
+            deviceUID: "USB-C-DAC",
+            isBuiltIn: false,
+            isHeadphonesDataSource: false,
+            terminalTypes: [MeetingAECOutputRouteClassifier.headphonesTerminalType]
+        )
+        let builtInSpeakers = MeetingOutputRouteSnapshot(
+            deviceExists: true,
+            deviceUID: "BuiltInSpeakerDevice",
+            isBuiltIn: true,
+            isHeadphonesDataSource: false,
+            terminalTypes: [0x0301]
+        )
+        let missingDevice = MeetingOutputRouteSnapshot(
+            deviceExists: false,
+            deviceUID: nil,
+            isBuiltIn: false,
+            isHeadphonesDataSource: false,
+            terminalTypes: []
+        )
+
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: builtInHeadphones, second: builtInHeadphones),
+            .physicallyClosed
+        )
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: usbHeadphones, second: usbHeadphones),
+            .physicallyClosed
+        )
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: builtInSpeakers, second: builtInSpeakers),
+            .supportedSpeaker
+        )
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: builtInHeadphones, second: builtInSpeakers),
+            .ambiguous
+        )
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: builtInHeadphones, second: builtInHeadphones, routeStable: false),
+            .ambiguous
+        )
+        XCTAssertEqual(
+            MeetingAECOutputRouteClassifier.classify(first: missingDevice, second: missingDevice),
+            .ambiguous
+        )
+    }
+
+    #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
+    func testSpeakerAttributionAppliesCalendarAttendeeNamesOnlyForOneOnOne() {
+        let oneOnOneWords = [
+            TranscriptWord(text: "Hi", start: 0.0, end: 0.3, speaker: 0),
+            TranscriptWord(text: "Hello", start: 0.5, end: 0.9, speaker: 1),
+        ]
+        let named = SpeakerAttribution.applyCalendarAttendeeNames(
+            speakerNames: [0: "You"],
+            words: oneOnOneWords,
+            attendees: ["Sam Taylor", "Noor Haddad"],
+            currentUserNames: ["Sam Taylor"]
+        )
+        XCTAssertEqual(named, [0: "You", 1: "Noor Haddad"])
+
+        let twoRemoteWords = [
+            TranscriptWord(text: "Hi", start: 0.0, end: 0.3, speaker: 0),
+            TranscriptWord(text: "One", start: 0.4, end: 0.7, speaker: 1),
+            TranscriptWord(text: "Two", start: 0.8, end: 1.1, speaker: 2),
+        ]
+        let multiSpeakerUnchanged = SpeakerAttribution.applyCalendarAttendeeNames(
+            speakerNames: [0: "You"],
+            words: twoRemoteWords,
+            attendees: ["Sam Taylor", "Noor Haddad"],
+            currentUserNames: ["Sam Taylor"]
+        )
+        XCTAssertEqual(multiSpeakerUnchanged, [0: "You"])
+
+        let multiAttendeeUnchanged = SpeakerAttribution.applyCalendarAttendeeNames(
+            speakerNames: [0: "You"],
+            words: oneOnOneWords,
+            attendees: ["Sam Taylor", "Noor Haddad", "Alex Rivera"],
+            currentUserNames: ["Sam Taylor"]
+        )
+        XCTAssertEqual(multiAttendeeUnchanged, [0: "You"])
+    }
+    #endif
+
+    func testVoiceVocabularyPreventsSelfExpansionAndRespectsHyphenBoundaries() {
+        let aliases = [
+            VocabularyAlias(observed: "fluid app", target: "Fluid Voice"),
+            VocabularyAlias(observed: "voice", target: "Dictation"),
+            VocabularyAlias(observed: "fluid", target: "Fluid Voice"),
+        ]
+        let once = VoiceVocabulary.applyAliases(aliases, to: "run fluid app with API-v2")
+        XCTAssertEqual(once, "run Fluid Voice with API-v2")
+        let twice = VoiceVocabulary.applyAliases(aliases, to: once)
+        XCTAssertEqual(twice, "run Fluid Voice with API-v2")
+
+        let selfExpanding = [VocabularyAlias(observed: "fluid", target: "Fluid Voice")]
+        XCTAssertEqual(VoiceVocabulary.applyAliases(selfExpanding, to: "fluid"), "Fluid Voice")
+
+        let hyphenAliases = [VocabularyAlias(observed: "api", target: "Banana API")]
+        XCTAssertEqual(VoiceVocabulary.applyAliases(hyphenAliases, to: "API-v2 call"), "API-v2 call")
+        XCTAssertEqual(VoiceVocabulary.applyAliases(hyphenAliases, to: "call api now"), "call Banana API now")
+
+        let shortcuts = [
+            SpokenShortcut(phrase: "meet note", expansion: "Meeting note template"),
+            SpokenShortcut(phrase: "note", expansion: "Banana Note"),
+        ]
+        XCTAssertEqual(
+            VoiceVocabulary.applyShortcuts(shortcuts, to: "draft meet note and note"),
+            "draft Meeting note template and Banana Note"
+        )
+    }
+
     private func writeSineWAV(to url: URL, durationSeconds: TimeInterval) throws {
         let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
         let frameCount = AVAudioFrameCount(16_000 * durationSeconds)
@@ -372,3 +666,4 @@ private final class FakeDuckClient: AudioDuckingDeviceClient {
     func volume(deviceID: UInt32, element: UInt32) -> Float? { vol }
     func setVolume(_ volume: Float, deviceID: UInt32, element: UInt32) -> Bool { self.vol = volume; return true }
 }
+#endif

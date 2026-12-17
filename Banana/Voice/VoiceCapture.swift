@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 @preconcurrency import AVFoundation
 import Accelerate
 import FluidAudio
@@ -126,6 +127,215 @@ struct VoiceCaptureFinish: Sendable {
     let chunkedRemainingSamples: [Float]?
 }
 
+final class AudioEngineRetirementToken: @unchecked Sendable {
+    private var engine: AnyObject?
+
+    init(_ engine: AnyObject) {
+        self.engine = engine
+    }
+
+    func releaseEngine() {
+        engine = nil
+    }
+}
+
+final class AudioEngineRetirementDrain: @unchecked Sendable {
+    static let shared = AudioEngineRetirementDrain()
+
+    private let queue: DispatchQueue
+    private let stateLock = NSLock()
+    private var scheduledReleaseCount = 0
+
+    init(label: String = "com.boris.banana.voicecapture.engine-retirement") {
+        self.queue = DispatchQueue(label: label, qos: .utility)
+    }
+
+    func schedule(_ token: AudioEngineRetirementToken) {
+        stateLock.lock()
+        scheduledReleaseCount += 1
+        queue.async { [self] in
+            token.releaseEngine()
+            completeScheduledRelease()
+        }
+        stateLock.unlock()
+    }
+
+    func releaseAndWait(_ token: AudioEngineRetirementToken) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            stateLock.lock()
+            scheduledReleaseCount += 1
+            queue.async { [self] in
+                token.releaseEngine()
+                completeScheduledRelease()
+                continuation.resume()
+            }
+            stateLock.unlock()
+        }
+    }
+
+    func waitForScheduledReleases() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            stateLock.lock()
+            guard scheduledReleaseCount > 0 else {
+                stateLock.unlock()
+                continuation.resume()
+                return
+            }
+            queue.async {
+                continuation.resume()
+            }
+            stateLock.unlock()
+        }
+    }
+
+    private func completeScheduledRelease() {
+        stateLock.lock()
+        scheduledReleaseCount -= 1
+        stateLock.unlock()
+    }
+}
+
+enum AudioCaptureReadinessResult: Equatable, Sendable {
+    case ready
+    case cancelled
+    case timedOut
+    case staleSession
+}
+
+final class AudioCaptureReadinessGate: @unchecked Sendable {
+    private struct Key: Equatable {
+        let sessionID: Int
+        let attemptID: UInt64
+    }
+
+    private struct Waiter {
+        let id: UUID
+        let continuation: CheckedContinuation<AudioCaptureReadinessResult, Never>
+    }
+
+    private let lock = NSLock()
+    private var key: Key?
+    private var result: AudioCaptureReadinessResult?
+    private var waiter: Waiter?
+    private var cancelledWaiterIDs = Set<UUID>()
+    private var timeoutTask: Task<Void, Never>?
+
+    func arm(sessionID: Int, attemptID: UInt64) {
+        lock.lock()
+        let previousTimeout = timeoutTask
+        let previousWaiter = waiter
+        timeoutTask = nil
+        waiter = nil
+        cancelledWaiterIDs.removeAll(keepingCapacity: true)
+        key = Key(sessionID: sessionID, attemptID: attemptID)
+        result = nil
+        lock.unlock()
+
+        previousTimeout?.cancel()
+        previousWaiter?.continuation.resume(returning: .cancelled)
+    }
+
+    func cancelActive() {
+        lock.lock()
+        let activeTimeout = timeoutTask
+        let activeWaiter = waiter
+        timeoutTask = nil
+        waiter = nil
+        result = .cancelled
+        lock.unlock()
+
+        activeTimeout?.cancel()
+        activeWaiter?.continuation.resume(returning: .cancelled)
+    }
+
+    func wait(
+        sessionID: Int,
+        attemptID: UInt64,
+        timeoutNanoseconds: UInt64
+    ) async -> AudioCaptureReadinessResult {
+        let targetKey = Key(sessionID: sessionID, attemptID: attemptID)
+        guard !Task.isCancelled else { return .cancelled }
+
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                lock.lock()
+                guard !Task.isCancelled else {
+                    lock.unlock()
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                guard key == targetKey else {
+                    lock.unlock()
+                    continuation.resume(returning: .staleSession)
+                    return
+                }
+                if let resolved = result {
+                    lock.unlock()
+                    continuation.resume(returning: resolved)
+                    return
+                }
+                guard waiter == nil else {
+                    lock.unlock()
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                guard cancelledWaiterIDs.remove(waiterID) == nil else {
+                    lock.unlock()
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+
+                waiter = Waiter(id: waiterID, continuation: continuation)
+                timeoutTask?.cancel()
+                timeoutTask = Task { [weak self] in
+                    do {
+                        try await Task.sleep(nanoseconds: timeoutNanoseconds)
+                    } catch {
+                        return
+                    }
+                    self?.finish(key: targetKey, waiterID: waiterID, with: .timedOut)
+                }
+                lock.unlock()
+            }
+        } onCancel: {
+            self.finish(key: targetKey, waiterID: waiterID, with: .cancelled)
+        }
+    }
+
+    func signalFirstPCM(sessionID: Int, attemptID: UInt64) {
+        finish(key: Key(sessionID: sessionID, attemptID: attemptID), waiterID: nil, with: .ready)
+    }
+
+    private func finish(key targetKey: Key, waiterID: UUID?, with outcome: AudioCaptureReadinessResult) {
+        lock.lock()
+        guard key == targetKey else {
+            lock.unlock()
+            return
+        }
+        if let waiterID, waiter == nil, outcome == .cancelled {
+            cancelledWaiterIDs.insert(waiterID)
+            lock.unlock()
+            return
+        }
+        if let waiterID, let current = waiter, current.id != waiterID {
+            lock.unlock()
+            return
+        }
+        let activeTimeout = timeoutTask
+        let activeWaiter = waiter
+        timeoutTask = nil
+        waiter = nil
+        if result == nil {
+            result = outcome
+        }
+        lock.unlock()
+
+        activeTimeout?.cancel()
+        activeWaiter?.continuation.resume(returning: outcome)
+    }
+}
+
 actor VoiceCapture {
     static let targetSampleRate: Double = 16_000
     static let maxCaptureSeconds: TimeInterval = 300
@@ -138,6 +348,9 @@ actor VoiceCapture {
     private var writerQueue = DispatchQueue(label: "com.boris.banana.voicecapture.writer")
     private var startedAt: Date?
     private var isCapturing = false
+    private var captureSessionCounter = 0
+    private var captureAttemptCounter: UInt64 = 0
+    private let readinessGate = AudioCaptureReadinessGate()
 
     #if os(iOS)
     private var previous: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions)?
@@ -167,6 +380,16 @@ actor VoiceCapture {
             try session.setActive(true)
             #endif
             try Task.checkCancellation()
+
+            await AudioEngineRetirementDrain.shared.waitForScheduledReleases()
+            try Task.checkCancellation()
+
+            captureSessionCounter += 1
+            captureAttemptCounter &+= 1
+            let activeSessionID = captureSessionCounter
+            let activeAttemptID = captureAttemptCounter
+            let gate = readinessGate
+            gate.arm(sessionID: activeSessionID, attemptID: activeAttemptID)
 
             let captureEngine = AVAudioEngine()
             let inputNode = captureEngine.inputNode
@@ -248,6 +471,7 @@ actor VoiceCapture {
                 let db = rms > 1e-7 ? 20 * log10f(rms) : -90
                 let samples = Array(UnsafeBufferPointer(start: channelData, count: frameCount))
                 box.append(samples, powerDB: db)
+                gate.signalFirstPCM(sessionID: activeSessionID, attemptID: activeAttemptID)
 
                 queue.async {
                     try? tapFile.write(from: outputBuffer)
@@ -282,6 +506,13 @@ actor VoiceCapture {
                 self.vadStreamState = nil
                 self.vadUsed = false
             }
+
+            _ = await gate.wait(
+                sessionID: activeSessionID,
+                attemptID: activeAttemptID,
+                timeoutNanoseconds: 600_000_000
+            )
+            try Task.checkCancellation()
         } catch {
             cancel()
             try? FileManager.default.removeItem(at: url)
@@ -347,15 +578,14 @@ actor VoiceCapture {
     }
 
     func finishDetailed() async throws -> VoiceCaptureFinish {
-        guard isCapturing, let engine, let url = recordingURL else {
+        guard isCapturing, engine != nil, let url = recordingURL else {
             throw VoiceFailure.interrupted
         }
         isCapturing = false
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        readinessGate.cancelActive()
+        retireCurrentEngine()
         writerQueue.sync {}
         self.audioFile = nil
-        self.engine = nil
         self.recordingURL = nil
 
         let duration = startedAt.map { Date().timeIntervalSince($0) } ?? 0
@@ -407,11 +637,8 @@ actor VoiceCapture {
 
     func cancel() {
         isCapturing = false
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            self.engine = nil
-        }
+        readinessGate.cancelActive()
+        retireCurrentEngine()
         writerQueue.sync {}
         audioFile = nil
         if let recordingURL {
@@ -423,6 +650,14 @@ actor VoiceCapture {
         vadManager = nil
         settledChunks.removeAll(keepingCapacity: false)
         restore()
+    }
+
+    private func retireCurrentEngine() {
+        guard let current = engine else { return }
+        engine = nil
+        current.inputNode.removeTap(onBus: 0)
+        current.stop()
+        AudioEngineRetirementDrain.shared.schedule(AudioEngineRetirementToken(current))
     }
 
     private func processPendingVadFrames(using manager: VadManager) async {
@@ -495,3 +730,4 @@ actor VoiceCapture {
         #endif
     }
 }
+#endif

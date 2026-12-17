@@ -6,11 +6,11 @@ E2E_BUILD="$ROOT/.build/voice-e2e"
 mkdir -p "$E2E_BUILD/Sources/VoiceE2E" "$ROOT/private/voice-evidence/e2e"
 
 FLUID_CHECKOUT=""
-for cand in "$ROOT/.build/mac-check/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/sim/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/voice-eval/FluidAudio" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/FluidAudio(N); do
+for cand in "$ROOT/.build/ios-prod/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/mac-check/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/sim/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/voice-eval/FluidAudio" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/FluidAudio(N); do
   if [[ -d "$cand" ]]; then FLUID_CHECKOUT=$cand; break; fi
 done
 GRDB_CHECKOUT=""
-for cand in "$ROOT/.build/mac-check/SourcePackages/checkouts/GRDB.swift" "$ROOT/.build/sim/SourcePackages/checkouts/GRDB.swift" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/GRDB.swift(N); do
+for cand in "$ROOT/.build/ios-prod/SourcePackages/checkouts/GRDB.swift" "$ROOT/.build/mac-check/SourcePackages/checkouts/GRDB.swift" "$ROOT/.build/sim/SourcePackages/checkouts/GRDB.swift" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/GRDB.swift(N); do
   if [[ -d "$cand" ]]; then GRDB_CHECKOUT=$cand; break; fi
 done
 if [[ -z "$FLUID_CHECKOUT" || -z "$GRDB_CHECKOUT" ]]; then
@@ -53,6 +53,7 @@ let package = Package(
             swiftSettings: [
                 .define("BANANA_AI"),
                 .define("BANANA_MODULE_NOTES"),
+                .define("BANANA_FEATURE_VOICE"),
                 .define("BANANA_PUBLIC"),
                 .swiftLanguageMode(.v5)
             ]

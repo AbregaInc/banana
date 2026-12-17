@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 #if os(macOS)
 import AppKit
@@ -281,6 +282,11 @@ final class InAppDictationCorrectionTracker {
 #if os(macOS)
 @MainActor
 final class SystemDictationCorrectionWatcher {
+    private final class SendableAXElement: @unchecked Sendable {
+        let element: AXUIElement
+        init(_ element: AXUIElement) { self.element = element }
+    }
+
     private var task: Task<Void, Never>?
     private var workspaceObserver: NSObjectProtocol?
 
@@ -292,7 +298,6 @@ final class SystemDictationCorrectionWatcher {
     ) {
         cancel()
         guard AXIsProcessTrusted() else { return }
-        guard Self.isNonSecureElement(element) else { return }
 
         workspaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification,
@@ -305,13 +310,21 @@ final class SystemDictationCorrectionWatcher {
             }
         }
 
+        let boxed = SendableAXElement(element)
         task = Task { @MainActor [weak self] in
+            let nonSecure = await Task.detached(priority: .utility) {
+                MacPasteTransactionController.isNonSecureElement(boxed.element)
+            }.value
+            guard nonSecure, !Task.isCancelled else {
+                self?.cancel()
+                return
+            }
             for delaySeconds in [4, 6] {
                 try? await Task.sleep(for: .seconds(delaySeconds))
                 guard !Task.isCancelled, let self else { return }
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID,
-                      let currentValue = Self.readValue(from: element),
-                      currentValue != baselineValue else { continue }
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == targetPID else { continue }
+                let currentValue = await Self.readValueAsync(from: boxed.element)
+                guard let currentValue, currentValue != baselineValue else { continue }
                 let vocab = VoiceVocabulary.shared
                 let known = Set((vocab.customTerms + vocab.suppressedTerms).map { $0.lowercased() })
                 if let candidate = DictionaryCorrectionDetector.suggestion(
@@ -338,6 +351,13 @@ final class SystemDictationCorrectionWatcher {
         }
     }
 
+    static func readValueAsync(from element: AXUIElement) async -> String? {
+        let boxed = SendableAXElement(element)
+        return await Task.detached(priority: .utility) {
+            MacPasteTransactionController.readTextValue(from: boxed.element)
+        }.value
+    }
+
     static func readValue(from element: AXUIElement) -> String? {
         MacPasteTransactionController.readTextValue(from: element)
     }
@@ -346,4 +366,5 @@ final class SystemDictationCorrectionWatcher {
         MacPasteTransactionController.isNonSecureElement(element)
     }
 }
+#endif
 #endif

@@ -21,6 +21,10 @@ class FeatureArchiveTests(unittest.TestCase):
         wa_source.write_text('const char *scope = "MacWhatsAppAccount"; int main(void) { return scope[0]; }')
         cls.wa_binary = cls.root / 'wa_fixture'
         subprocess.run(['xcrun', 'clang', '-arch', 'arm64', str(wa_source), '-o', str(cls.wa_binary)], check=True, capture_output=True)
+        voice_source = cls.root / 'voice_fixture.c'
+        voice_source.write_text('const char *scope = "SystemDictationController"; int main(void) { return scope[0]; }')
+        cls.voice_binary = cls.root / 'voice_fixture'
+        subprocess.run(['xcrun', 'clang', '-arch', 'arm64', str(voice_source), '-o', str(cls.voice_binary)], check=True, capture_output=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -112,6 +116,26 @@ class FeatureArchiveTests(unittest.TestCase):
                 info = app / 'Info.plist'
                 values = plistlib.loads(info.read_bytes())
                 values['BananaModules'] = 'BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP'
+                values['SUFeedURL'] = f'https://bananatheapp.com/updates/{feed}/appcast.xml'
+                info.write_bytes(plistlib.dumps(values))
+                self.check(app, allowed)
+
+    def test_voice_requires_beta_direct_identity_and_feed(self):
+        for channel, bundle, feed, allowed in [
+            ('beta', 'org.example.banana.beta', 'mac-beta', True),
+            ('beta', 'org.example.banana.beta', 'mac', False),
+            ('stable', 'org.example.banana', 'mac-beta', False),
+            ('testflight', 'org.example.banana', 'mac-beta', False),
+            ('appstore', 'org.example.banana', 'mac-beta', False),
+            ('beta', 'org.example.other', 'mac-beta', False),
+        ]:
+            with self.subTest(channel=channel, bundle=bundle, feed=feed), tempfile.TemporaryDirectory() as path:
+                app = self.app(pathlib.Path(path), channel, bundle, 'EMAIL\nVOICE\n')
+                (app / 'Banana').write_bytes(self.voice_binary.read_bytes())
+                (app / 'dictation-model.json').write_text('{}')
+                info = app / 'Info.plist'
+                values = plistlib.loads(info.read_bytes())
+                values['BananaModules'] = 'BANANA_MODULE_EMAIL BANANA_FEATURE_VOICE'
                 values['SUFeedURL'] = f'https://bananatheapp.com/updates/{feed}/appcast.xml'
                 info.write_bytes(plistlib.dumps(values))
                 self.check(app, allowed)

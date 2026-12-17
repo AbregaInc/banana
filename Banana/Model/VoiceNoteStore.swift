@@ -52,8 +52,10 @@ final class VoiceNoteStore: ObservableObject {
     }
     @Published private(set) var capturing: VoiceNote.Kind?
     @Published private(set) var syncState: SyncState = .idle
+    #if BANANA_FEATURE_VOICE
     @Published private(set) var recordingOrigin: MeetingRecordingOrigin = .manual
     @Published private(set) var recordingMeetingSourceID: String?
+    #endif
     private var transcribing: Set<UUID> = []
 
     let recorder = VoiceMemoRecorder()
@@ -62,6 +64,10 @@ final class VoiceNoteStore: ObservableObject {
     private var resumeAfter = false
     private var captureTrace: DiagnosticSpan?
     private var pendingExcerpt: Task<String?, Never>?
+    #if os(macOS) && BANANA_FEATURE_VOICE
+    private var meetingStartOutputRoute: MeetingOutputRouteSnapshot?
+    private var meetingBypassAECByFilename: [String: Bool] = [:]
+    #endif
 
     #if os(iOS)
     private let reminders = RemindersService()
@@ -157,6 +163,7 @@ final class VoiceNoteStore: ObservableObject {
         #endif
     }
 
+    #if BANANA_FEATURE_VOICE
     func beginMeetingCapture(
         for meeting: MeetingInfo,
         attendees: [String]? = nil,
@@ -197,11 +204,34 @@ final class VoiceNoteStore: ObservableObject {
         kind: VoiceNote.Kind = .podcastCapture,
         context: VoiceNote.Context? = nil,
         parent: DiagnosticTraceContext? = nil,
-        origin: MeetingRecordingOrigin = .manual,
+        origin: MeetingRecordingOrigin,
         sourceID: String? = nil
     ) {
+        performBeginCapture(kind: kind, context: context, parent: parent) {
+            if kind == .meeting {
+                recordingOrigin = origin
+                recordingMeetingSourceID = sourceID
+            }
+        }
+    }
+    #endif
+
+    func beginCapture(
+        kind: VoiceNote.Kind = .podcastCapture,
+        context: VoiceNote.Context? = nil,
+        parent: DiagnosticTraceContext? = nil
+    ) {
+        performBeginCapture(kind: kind, context: context, parent: parent)
+    }
+
+    private func performBeginCapture(
+        kind: VoiceNote.Kind,
+        context: VoiceNote.Context?,
+        parent: DiagnosticTraceContext?,
+        configureOrigin: () -> Void = {}
+    ) {
         guard capturing == nil else { finishCapture(); return }
-        #if os(iOS)
+        #if os(iOS) && BANANA_FEATURE_VOICE
         guard !VoiceSession.inUse else { return }
         #endif
         let source = Self.currentDeviceSource
@@ -225,8 +255,11 @@ final class VoiceNoteStore: ObservableObject {
             pendingExcerpt = nil
         }
         pendingKind = kind
-        recordingOrigin = (kind == .meeting ? origin : .manual)
-        recordingMeetingSourceID = (kind == .meeting ? sourceID : nil)
+        #if BANANA_FEATURE_VOICE
+        recordingOrigin = .manual
+        recordingMeetingSourceID = nil
+        configureOrigin()
+        #endif
         if let player, player.isPlaying {
             resumeAfter = true
             player.setPlaying(false, reason: "voice note")
@@ -239,7 +272,8 @@ final class VoiceNoteStore: ObservableObject {
         }
 
         let startedFilename: String?
-        #if os(macOS)
+        #if os(macOS) && BANANA_FEATURE_VOICE
+        meetingStartOutputRoute = (kind == .meeting) ? MacAudioDeviceManager.currentOutputRouteSnapshot() : nil
         if kind == .meeting {
             let sysAudioEnabled = UserDefaults.standard.object(forKey: "meetingSystemAudioEnabled") as? Bool ?? true
             let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
@@ -256,11 +290,16 @@ final class VoiceNoteStore: ObservableObject {
         #endif
 
         guard let filename = startedFilename else {
+            #if os(macOS) && BANANA_FEATURE_VOICE
+            meetingStartOutputRoute = nil
+            #endif
             if resumeAfter { player?.setPlaying(true, reason: "voice note aborted") }
             liveContext = nil
             pendingExcerpt = nil
+            #if BANANA_FEATURE_VOICE
             recordingOrigin = .manual
             recordingMeetingSourceID = nil
+            #endif
             DiagnosticJournal.shared.finish(
                 trace,
                 status: .failed,
@@ -277,11 +316,21 @@ final class VoiceNoteStore: ObservableObject {
 
     func finishCapture(interrupted: Bool = false) {
         guard capturing != nil, let filename = pendingFilename else { return }
+        #if os(macOS) && BANANA_FEATURE_VOICE
+        if capturing == .meeting, let startRoute = meetingStartOutputRoute {
+            let endRoute = MacAudioDeviceManager.currentOutputRouteSnapshot()
+            let disposition = MeetingAECOutputRouteClassifier.classify(first: startRoute, second: endRoute)
+            meetingBypassAECByFilename[filename] = (disposition == .physicallyClosed)
+        }
+        meetingStartOutputRoute = nil
+        #endif
         let result = recorder.stop()
         let trace = captureTrace
         capturing = nil
+        #if BANANA_FEATURE_VOICE
         recordingOrigin = .manual
         recordingMeetingSourceID = nil
+        #endif
         #if os(iOS)
         if interrupted { lastInterruptedFinish = Date() }
         connectivity?.sendNoteStop(parent: trace?.context)
@@ -300,6 +349,9 @@ final class VoiceNoteStore: ObservableObject {
 
         let source = Self.currentDeviceSource
         guard result.containsPlayableAudio else {
+            #if os(macOS) && BANANA_FEATURE_VOICE
+            meetingBypassAECByFilename.removeValue(forKey: filename)
+            #endif
             let now = Date()
             let kind = pendingKind
             let context = liveContext
@@ -333,6 +385,9 @@ final class VoiceNoteStore: ObservableObject {
         }
 
         guard result.playableDuration >= 0.6 else {
+            #if os(macOS)
+            meetingBypassAECByFilename.removeValue(forKey: filename)
+            #endif
             try? FileManager.default.removeItem(
                 at: Self.audioDirectory.appendingPathComponent(filename))
             if let trace {
@@ -453,31 +508,37 @@ final class VoiceNoteStore: ObservableObject {
             return
         }
 
-        #if !BANANA_PUBLIC
+        #if !BANANA_PUBLIC && BANANA_FEATURE_VOICE
         Task(priority: .utility) {
             await PersonalVocabularyRefresher.shared.refreshIfNeeded()
         }
         #endif
+        #if BANANA_FEATURE_VOICE
         let meetingTerms = VoiceVocabulary.shared.meetingBoostTerms(
             eventTitle: initial.context?.eventTitle,
             attendees: initial.context?.attendees ?? []
         )
+        #endif
 
         do {
             var words: [TranscriptWord]
-            var detectedSpeakerNames: [Int: String]?
+            var detectedSpeakerNames: [Int: String]? = nil
+            #if BANANA_FEATURE_VOICE
             let aliases = VoiceVocabulary.currentAliases()
+            #endif
 
-            #if os(macOS)
+            #if os(macOS) && BANANA_FEATURE_VOICE
             if let dual = dualTrackURLs(for: initial.audioFilename) {
                 if let sysURL = dual.system {
                     let cleanedMicURL = dual.mic.deletingPathExtension().appendingPathExtension("clean.caf")
                     defer { try? FileManager.default.removeItem(at: cleanedMicURL) }
+                    let skipAEC = meetingBypassAECByFilename.removeValue(forKey: initial.audioFilename) ?? false
                     try await MeetingNeuralAEC.processAndMix(
                         micURL: dual.mic,
                         systemURL: sysURL,
                         cleanedMicURL: cleanedMicURL,
-                        outputM4AURL: url
+                        outputM4AURL: url,
+                        skipAEC: skipAEC
                     )
                     let micWords = try await TranscriptionService.transcribeParakeet(
                         fileURL: cleanedMicURL,
@@ -504,10 +565,16 @@ final class VoiceNoteStore: ObservableObject {
                         systemDiarization: sysTurns
                     )
                     words = merged.words
-                    detectedSpeakerNames = merged.speakerNames.isEmpty ? nil : merged.speakerNames
+                    let namedSpeakers = SpeakerAttribution.applyCalendarAttendeeNames(
+                        speakerNames: merged.speakerNames,
+                        words: words,
+                        attendees: initial.context?.attendees ?? []
+                    )
+                    detectedSpeakerNames = namedSpeakers.isEmpty ? nil : namedSpeakers
                     try? FileManager.default.removeItem(at: dual.mic)
                     try? FileManager.default.removeItem(at: sysURL)
                 } else {
+                    meetingBypassAECByFilename.removeValue(forKey: initial.audioFilename)
                     words = try await TranscriptionService.transcribeParakeet(
                         fileURL: dual.mic,
                         vocabularyTerms: meetingTerms
@@ -543,15 +610,23 @@ final class VoiceNoteStore: ObservableObject {
             }
             #else
             if useParakeet {
+                #if BANANA_FEATURE_VOICE
                 words = try await TranscriptionService.transcribeParakeet(
                     fileURL: url,
                     vocabularyTerms: meetingTerms
                 )
+                #else
+                words = try await TranscriptionService.transcribeParakeet(fileURL: url)
+                #endif
             } else {
+                #if BANANA_FEATURE_VOICE
                 words = try await TranscriptionService.transcribeOnDevice(
                     fileURL: url,
                     contextualStrings: Array(meetingTerms.prefix(90))
                 )
+                #else
+                words = try await TranscriptionService.transcribeOnDevice(fileURL: url)
+                #endif
             }
             if !words.isEmpty && (SpeakerLabelling.enabled || (initial.kind == .meeting && SpeakerLabelling.available)) {
                 #if canImport(FluidAudio)
@@ -562,7 +637,9 @@ final class VoiceNoteStore: ObservableObject {
             }
             #endif
 
+            #if BANANA_FEATURE_VOICE
             words = VoiceVocabulary.correct(words: words, terms: meetingTerms, aliases: aliases)
+            #endif
             let text = words.map(\.text).joined(separator: " ")
             guard var current = note(id) else {
                 DiagnosticJournal.shared.finish(

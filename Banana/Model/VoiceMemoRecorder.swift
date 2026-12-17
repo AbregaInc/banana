@@ -2,7 +2,7 @@
 import Foundation
 import Accelerate
 @preconcurrency import AVFoundation
-#if os(macOS)
+#if os(macOS) && BANANA_FEATURE_VOICE
 import AudioToolbox
 import CoreAudio
 #endif
@@ -61,7 +61,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     private var meter: Timer?
     private var startedAt: Date?
     private var diagnosticSpan: DiagnosticSpan?
-    #if os(macOS)
+    #if os(macOS) && BANANA_FEATURE_VOICE
     private var dualEngine: AVAudioEngine?
     private var dualMicFile: AVAudioFile?
     private var dualWriterQueue: DispatchQueue?
@@ -137,7 +137,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         return startMonoRecorder(url: url, filename: filename, diagnostic: diagnostic)
     }
 
-    #if os(macOS)
+    #if os(macOS) && BANANA_FEATURE_VOICE
     @discardableResult
     func startMeetingCapture(
         parent: DiagnosticTraceContext? = nil,
@@ -325,7 +325,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
 
     @discardableResult
     func stop() -> VoiceCaptureResult {
-        #if os(macOS)
+        #if os(macOS) && BANANA_FEATURE_VOICE
         if let engine = dualEngine, let m4aURL = dualM4AURL, let micURL = dualMicURL {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
@@ -400,7 +400,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         meter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                #if os(macOS)
+                #if os(macOS) && BANANA_FEATURE_VOICE
                 if let dualMeterBox = self.dualMeterBox {
                     let db = dualMeterBox.currentDB()
                     self.level = max(0, min(1, pow(10, db / 40)))
@@ -436,6 +436,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
     }
 }
 
+#if os(macOS) && BANANA_FEATURE_VOICE
 private final class DualMeterBox: @unchecked Sendable {
     private let lock = NSLock()
     private var db: Float = -90
@@ -453,6 +454,7 @@ private final class DualMeterBox: @unchecked Sendable {
         return copy
     }
 }
+#endif
 
 extension VoiceMemoRecorder: AVAudioRecorderDelegate {
     nonisolated func audioRecorderDidFinishRecording(

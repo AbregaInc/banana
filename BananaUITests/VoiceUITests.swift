@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import XCTest
 
 final class VoiceUITests: XCTestCase {
@@ -240,3 +241,4 @@ final class VoiceUITests: XCTestCase {
         capture(app, "Note Ask Banana sheet")
     }
 }
+#endif

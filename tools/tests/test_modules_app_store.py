@@ -157,6 +157,22 @@ class ReleaseCheckTests(unittest.TestCase):
                 self.assertEqual(status, 1)
                 self.assertIn("beta-only", output)
 
+    def test_voice_feature_is_allowed_only_on_beta_and_stripped_in_prod(self):
+        status, output = self.check_app({"BananaModules": "BANANA_FEATURE_VOICE", "BananaReleaseChannel": "beta"})
+        self.assertEqual(status, 0, output)
+        for channel in ("stable", "testflight", "appstore"):
+            with self.subTest(channel=channel):
+                status, output = self.check_app({"BananaModules": "BANANA_FEATURE_VOICE", "BananaReleaseChannel": channel})
+                self.assertEqual(status, 1)
+                self.assertIn("beta-only", output)
+        for name in ("Banana-AppStore-Info.plist", "BananaMac-AppStore-Info.plist", "BananaMacDirect-Stable-Info.plist"):
+            info = plistlib.loads((ROOT / "Config/Generated" / name).read_bytes())
+            self.assertNotIn("NSMicrophoneUsageDescription", info, name)
+            self.assertNotIn("NSAudioCaptureUsageDescription", info, name)
+        for name in ("BananaMac-AppStore.entitlements", "BananaMacDirect-Stable.entitlements"):
+            entitlements = plistlib.loads((ROOT / "Config/Generated" / name).read_bytes())
+            self.assertNotIn("com.apple.security.device.audio-input", entitlements, name)
+
     def test_local_beta_helper_refuses_archive_and_distribution_targets(self):
         with tempfile.TemporaryDirectory() as directory:
             for target, config, action, channel in (("BananaMacLocalBeta", "Debug", "install", "beta"),

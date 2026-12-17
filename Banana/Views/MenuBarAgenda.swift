@@ -175,7 +175,7 @@ struct MenuBarAgendaPanel: View {
                         }
                         .buttonStyle(.primaryPage)
                     }
-                    #if BANANA_MODULE_NOTES
+                    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
                     if moment.kind == .now {
                         MenuBarMeetingRecordButton(meeting: meeting)
                     }
@@ -242,6 +242,7 @@ private struct DesktopLinkMenuStatusRow: View {
 @MainActor
 final class JoinMeetingHotKey {
     static let shared = JoinMeetingHotKey()
+    #if BANANA_FEATURE_VOICE
     private static let signature: UInt32 = 0x424E_4A4E
     private var registered = false
 
@@ -257,6 +258,23 @@ final class JoinMeetingHotKey {
             JoinMeetingHotKey.joinNext()
         }
     }
+    #else
+    private var hotKeyRef: EventHotKeyRef?
+    private var handlerRef: EventHandlerRef?
+
+    func register() {
+        guard hotKeyRef == nil else { return }
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                 eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in
+            Task { @MainActor in JoinMeetingHotKey.joinNext() }
+            return noErr
+        }, 1, &spec, nil, &handlerRef)
+        let id = EventHotKeyID(signature: OSType(0x424E_4A4E), id: 1)
+        RegisterEventHotKey(UInt32(kVK_ANSI_J), UInt32(controlKey | cmdKey), id,
+                            GetApplicationEventTarget(), 0, &hotKeyRef)
+    }
+    #endif
 
     static func joinNext() {
         let meetings = SmartScheduleStore.shared.todayMeetings
@@ -269,7 +287,7 @@ final class JoinMeetingHotKey {
     }
 }
 
-#if BANANA_MODULE_NOTES
+#if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
 private struct MenuBarMeetingRecordButton: View {
     let meeting: MeetingInfo
     @ObservedObject private var notes = VoiceNoteStore.shared

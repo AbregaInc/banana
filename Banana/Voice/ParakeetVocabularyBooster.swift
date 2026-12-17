@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 import FluidAudio
 
@@ -353,3 +354,4 @@ actor ParakeetVocabularyBooster {
         String(word.reversed().prefix { !($0.isLetter || $0.isNumber) }.reversed())
     }
 }
+#endif

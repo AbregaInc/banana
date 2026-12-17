@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import SwiftUI
 #if os(iOS)
 import UIKit
@@ -392,3 +393,4 @@ struct DictationSettings: View {
         } catch { failure = error.localizedDescription }
     }
 }
+#endif

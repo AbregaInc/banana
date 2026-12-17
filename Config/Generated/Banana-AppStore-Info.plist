@@ -75,8 +75,6 @@
 	<string>Banana uses your local network to connect to a Mac for AI.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Banana uses your location for forecasts and travel estimates.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Banana uses the microphone for on-device dictation and spoken questions.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Banana reads your reminders on-device so it can schedule tasks onto your day alongside your routines and meetings.</string>
 	<key>NSSupportsLiveActivities</key>

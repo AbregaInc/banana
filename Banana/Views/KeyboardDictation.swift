@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if os(iOS)
 import SwiftUI
 import UIKit
@@ -123,4 +124,5 @@ final class KeyboardDictation: NSObject {
         return VoiceVocabulary.extractContextHints(from: fallbackText)
     }
 }
+#endif
 #endif

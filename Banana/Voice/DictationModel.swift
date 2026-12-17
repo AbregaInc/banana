@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 import FluidAudio
 
@@ -217,3 +218,4 @@ actor DictationModel {
         )
     }
 }
+#endif

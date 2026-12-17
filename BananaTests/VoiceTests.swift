@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if os(iOS)
 import AVFoundation
 import CryptoKit
@@ -516,3 +517,4 @@ final class VoiceAgentFoundationTests: XCTestCase {
     }
     #endif
 }
+#endif

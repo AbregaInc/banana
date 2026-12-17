@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 import FluidAudio
 
@@ -384,3 +385,4 @@ actor SpeechVadEngine {
         try? target.setResourceValues(values)
     }
 }
+#endif

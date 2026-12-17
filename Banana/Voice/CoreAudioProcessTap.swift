@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 struct TapRebuildPolicy: Equatable, Sendable {
@@ -516,4 +517,5 @@ final class CoreAudioSystemAudioRecorder: @unchecked Sendable {
         return format
     }
 }
+#endif
 #endif

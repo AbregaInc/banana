@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 import NaturalLanguage
 #if canImport(AppKit) && !targetEnvironment(macCatalyst)
@@ -1044,4 +1045,5 @@ actor PersonalVocabularyRefresher {
     }
     #endif
 }
+#endif
 #endif

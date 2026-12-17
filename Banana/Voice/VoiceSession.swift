@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import AVFoundation
 import Combine
 #if os(iOS)
@@ -443,3 +444,4 @@ final class VoiceSession: ObservableObject {
         }
     }
 }
+#endif

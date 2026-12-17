@@ -762,7 +762,9 @@ final class AssistantStore: ObservableObject {
                         #if !BANANA_PUBLIC
                         Task {
                             await AssistantCapabilities.refreshPersonalContextIfNeeded()
+                            #if BANANA_FEATURE_VOICE
                             await PersonalVocabularyRefresher.shared.refreshIfNeeded()
+                            #endif
                         }
                         #endif
                     }

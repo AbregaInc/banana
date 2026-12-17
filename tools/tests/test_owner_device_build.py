@@ -84,7 +84,7 @@ class OwnerDeviceCheckTests(unittest.TestCase):
         for field, value in wrong.items():
             with self.subTest(field=field):
                 self.assertTrue(modules.owner_device_problems({**OWNER, field: value}))
-        for extra in ("BANANA_FEATURE_WHATSAPP", "BANANA_FEATURE_IMESSAGE"):
+        for extra in ("BANANA_FEATURE_WHATSAPP", "BANANA_FEATURE_IMESSAGE", "BANANA_FEATURE_VOICE"):
             with self.subTest(extra=extra):
                 self.assertTrue(modules.owner_device_problems({**OWNER, "BananaModules": WITH_MAIL + " " + extra}))
         for channel in ("appstore", "testflight", "beta", "dev"):

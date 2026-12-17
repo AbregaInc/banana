@@ -1,6 +1,182 @@
+#if BANANA_FEATURE_VOICE
+import Accelerate
+import Foundation
+
+struct MeetingEchoDelayEstimate: Equatable, Sendable {
+    let lagSamples: Int
+    let confidence: Double
+}
+
+enum MeetingEchoAlignment {
+    static let frameLength = 1024
+    static let minimumSignalRMS: Float = 1e-4
+    static let minimumConfidence: Double = 8.0
+    static let maximumWindowSeconds: Double = 20.0
+    static let defaultMaxLagSeconds: Double = 0.5
+    private static let phatFloor: Float = 1e-12
+
+    static func estimateLag(
+        mic: [Float],
+        farEnd: [Float],
+        sampleRate: Double = 16_000,
+        maxLagSeconds: Double = defaultMaxLagSeconds
+    ) -> MeetingEchoDelayEstimate? {
+        let commonCount = min(mic.count, farEnd.count)
+        guard commonCount >= frameLength, sampleRate > 0, maxLagSeconds > 0 else {
+            return nil
+        }
+
+        let maxWindowSamples = max(frameLength, Int(maximumWindowSeconds * sampleRate))
+        let windowCount = min(commonCount, maxWindowSamples)
+        let start = max(0, (commonCount - windowCount) / 2)
+        let micSlice = Array(mic[start..<(start + windowCount)])
+        let refSlice = Array(farEnd[start..<(start + windowCount)])
+
+        guard rms(micSlice) >= minimumSignalRMS, rms(refSlice) >= minimumSignalRMS else {
+            return nil
+        }
+
+        let fftSize = nextPowerOfTwo(max(frameLength, 2 * windowCount))
+        let half = fftSize / 2
+        let log2n = vDSP_Length(log2(Double(fftSize)))
+        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else {
+            return nil
+        }
+        defer { vDSP_destroy_fftsetup(setup) }
+
+        var micPadded = [Float](repeating: 0, count: fftSize)
+        micPadded.replaceSubrange(0..<micSlice.count, with: micSlice)
+        var refPadded = [Float](repeating: 0, count: fftSize)
+        refPadded.replaceSubrange(0..<refSlice.count, with: refSlice)
+
+        var micReal = [Float](repeating: 0, count: half)
+        var micImag = [Float](repeating: 0, count: half)
+        var refReal = [Float](repeating: 0, count: half)
+        var refImag = [Float](repeating: 0, count: half)
+
+        micReal.withUnsafeMutableBufferPointer { rBuf in
+            micImag.withUnsafeMutableBufferPointer { iBuf in
+                var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                micPadded.withUnsafeBufferPointer { src in
+                    src.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { complexSrc in
+                        vDSP_ctoz(complexSrc, 2, &split, 1, vDSP_Length(half))
+                    }
+                }
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+            }
+        }
+
+        refReal.withUnsafeMutableBufferPointer { rBuf in
+            refImag.withUnsafeMutableBufferPointer { iBuf in
+                var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                refPadded.withUnsafeBufferPointer { src in
+                    src.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { complexSrc in
+                        vDSP_ctoz(complexSrc, 2, &split, 1, vDSP_Length(half))
+                    }
+                }
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+            }
+        }
+
+        var prodReal = [Float](repeating: 0, count: half)
+        var prodImag = [Float](repeating: 0, count: half)
+
+        let dcProd = micReal[0] * refReal[0]
+        let dcMag = max(abs(dcProd), phatFloor)
+        prodReal[0] = dcMag > phatFloor ? dcProd / dcMag : 0
+
+        let nyquistProd = micImag[0] * refImag[0]
+        let nyquistMag = max(abs(nyquistProd), phatFloor)
+        prodImag[0] = nyquistMag > phatFloor ? nyquistProd / nyquistMag : 0
+
+        for k in 1..<half {
+            let mr = micReal[k]
+            let mi = micImag[k]
+            let rr = refReal[k]
+            let ri = refImag[k]
+            let real = mr * rr + mi * ri
+            let imag = mi * rr - mr * ri
+            let mag = hypot(real, imag)
+            if mag > phatFloor {
+                prodReal[k] = real / mag
+                prodImag[k] = imag / mag
+            }
+        }
+
+        var corr = [Float](repeating: 0, count: fftSize)
+        prodReal.withUnsafeMutableBufferPointer { rBuf in
+            prodImag.withUnsafeMutableBufferPointer { iBuf in
+                var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_INVERSE))
+                corr.withUnsafeMutableBufferPointer { out in
+                    out.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { complexOut in
+                        vDSP_ztoc(&split, 1, complexOut, 2, vDSP_Length(half))
+                    }
+                }
+            }
+        }
+
+        let maxLag = min(half - 1, max(1, Int((maxLagSeconds * sampleRate).rounded())))
+        var bestLag = 0
+        var bestPeak: Float = 0
+        var magnitudes: [Float] = []
+        magnitudes.reserveCapacity(2 * maxLag + 1)
+
+        for lag in (-maxLag)...maxLag {
+            let idx = lag < 0 ? fftSize + lag : lag
+            let mag = abs(corr[idx])
+            magnitudes.append(mag)
+            if mag > bestPeak {
+                bestPeak = mag
+                bestLag = lag
+            }
+        }
+
+        guard !magnitudes.isEmpty else { return nil }
+        magnitudes.sort()
+        let median = magnitudes[magnitudes.count / 2]
+        let confidence = Double(bestPeak) / max(Double(median), 1e-9)
+        guard confidence >= minimumConfidence else {
+            return nil
+        }
+        return MeetingEchoDelayEstimate(lagSamples: bestLag, confidence: confidence)
+    }
+
+    static func alignedFarEnd(farEnd: [Float], count: Int, lagSamples: Int) -> [Float] {
+        guard count > 0 else { return [] }
+        var aligned = [Float](repeating: 0, count: count)
+        let dstStart = max(0, lagSamples)
+        let srcStart = max(0, -lagSamples)
+        let copyCount = min(count - dstStart, farEnd.count - srcStart)
+        if copyCount > 0 {
+            aligned.withUnsafeMutableBufferPointer { dst in
+                farEnd.withUnsafeBufferPointer { src in
+                    guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return }
+                    dstBase.advanced(by: dstStart).update(from: srcBase.advanced(by: srcStart), count: copyCount)
+                }
+            }
+        }
+        return aligned
+    }
+
+    private static func rms(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        var meanSquare: Float = 0
+        vDSP_measqv(samples, 1, &meanSquare, vDSP_Length(samples.count))
+        return sqrt(meanSquare)
+    }
+
+    private static func nextPowerOfTwo(_ value: Int) -> Int {
+        var power = 1
+        while power < value {
+            power <<= 1
+        }
+        return power
+    }
+}
+
 #if os(macOS) && BANANA_MODULE_NOTES
 @preconcurrency import AVFoundation
-import Foundation
 #if canImport(DTLNAecCoreML) && canImport(DTLNAec256)
 import DTLNAecCoreML
 import DTLNAec256
@@ -15,6 +191,17 @@ enum MeetingNeuralAEC {
         #if canImport(DTLNAecCoreML) && canImport(DTLNAec256)
         guard !mic.isEmpty else { return [] }
         return try await Task.detached(priority: .utility) {
+            let alignedReference: [Float]
+            if let delay = MeetingEchoAlignment.estimateLag(mic: mic, farEnd: farEnd, sampleRate: targetSampleRate) {
+                alignedReference = MeetingEchoAlignment.alignedFarEnd(
+                    farEnd: farEnd,
+                    count: mic.count,
+                    lagSamples: delay.lagSamples
+                )
+            } else {
+                alignedReference = farEnd
+            }
+
             let config = DTLNAecConfig(
                 modelSize: .medium,
                 computeUnits: .cpuAndNeuralEngine,
@@ -32,9 +219,9 @@ enum MeetingNeuralAEC {
                 let end = min(mic.count, offset + Self.blockSize)
                 let micChunk = Array(mic[offset..<end])
                 let refChunk: [Float]
-                if offset < farEnd.count {
-                    let refEnd = min(farEnd.count, offset + micChunk.count)
-                    var slice = Array(farEnd[offset..<refEnd])
+                if offset < alignedReference.count {
+                    let refEnd = min(alignedReference.count, offset + micChunk.count)
+                    var slice = Array(alignedReference[offset..<refEnd])
                     if slice.count < micChunk.count {
                         slice.append(contentsOf: [Float](repeating: 0, count: micChunk.count - slice.count))
                     }
@@ -61,11 +248,12 @@ enum MeetingNeuralAEC {
         micURL: URL,
         systemURL: URL,
         cleanedMicURL: URL,
-        outputM4AURL: URL
+        outputM4AURL: URL,
+        skipAEC: Bool = false
     ) async throws {
         let micSamples = try readMonoFloatSamples(at: micURL)
         let sysSamples = try readMonoFloatSamples(at: systemURL)
-        let cleaned = try await processBuffers(mic: micSamples, farEnd: sysSamples)
+        let cleaned = skipAEC ? micSamples : try await processBuffers(mic: micSamples, farEnd: sysSamples)
 
         try await Task.detached(priority: .utility) {
             try writeCAF(samples: cleaned, to: cleanedMicURL)
@@ -230,4 +418,5 @@ enum MeetingNeuralAEC {
         try FileManager.default.moveItem(at: tmp, to: url)
     }
 }
+#endif
 #endif

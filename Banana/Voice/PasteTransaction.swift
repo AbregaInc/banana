@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 enum DictationBoundarySpacing {
@@ -83,10 +84,150 @@ struct PasteTransactionState: Equatable, Sendable {
     }
 }
 
+enum DeliveryTargetAssessment: Equatable, Sendable {
+    case editable(role: String)
+    case notEditable(role: String)
+    case unknown(reason: String)
+
+    var isCertainlyNotEditable: Bool {
+        if case .notEditable = self { return true }
+        return false
+    }
+
+    private static let nonEditableRoles: Set<String> = [
+        "AXButton", "AXCheckBox", "AXRadioButton", "AXPopUpButton", "AXMenuButton",
+        "AXMenuItem", "AXMenu", "AXMenuBar", "AXMenuBarItem",
+        "AXStaticText", "AXImage", "AXLink", "AXDisclosureTriangle",
+        "AXScrollBar", "AXSlider", "AXIncrementor", "AXTabGroup", "AXToolbar",
+        "AXSplitter", "AXDockItem",
+    ]
+
+    private static let editableRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXComboBox", "AXSecureTextField",
+    ]
+
+    static func classify(role: String, valueSettable: Bool) -> DeliveryTargetAssessment {
+        if editableRoles.contains(role) || valueSettable {
+            return .editable(role: role)
+        }
+        guard nonEditableRoles.contains(role) else {
+            return .unknown(reason: "role_\(role)")
+        }
+        return .notEditable(role: role)
+    }
+}
+
+struct PasteVerificationSnapshot: Equatable, Sendable {
+    let role: String
+    let value: String?
+    let characterCount: Int?
+    let caretLocation: Int?
+    let caretLength: Int?
+}
+
+enum PasteVerificationVerdict: Equatable, Sendable {
+    case confirmed
+    case notLanded
+    case unknown
+}
+
+enum PasteVerificationPolicy {
+    static let maxReadableCharacters = 60_000
+    private static let verifiableTextRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXComboBox",
+    ]
+
+    static func isVerifiableTextRole(_ role: String) -> Bool {
+        verifiableTextRoles.contains(role)
+    }
+
+    static func evaluate(before: PasteVerificationSnapshot?, after: PasteVerificationSnapshot?) -> PasteVerificationVerdict {
+        guard let before, let after,
+              before.role == after.role,
+              isVerifiableTextRole(before.role) else {
+            return .unknown
+        }
+        if let prev = before.value, let cur = after.value, prev != cur {
+            return .confirmed
+        }
+        if let prevCount = before.characterCount, let curCount = after.characterCount, prevCount != curCount {
+            return .confirmed
+        }
+        if let prevLoc = before.caretLocation, let curLoc = after.caretLocation,
+           prevLoc != curLoc || before.caretLength != after.caretLength {
+            return .confirmed
+        }
+        let caretUnchanged = before.caretLocation != nil
+            && before.caretLocation == after.caretLocation
+            && before.caretLength == after.caretLength
+        guard caretUnchanged else {
+            return .unknown
+        }
+        let valueUnchanged = before.value != nil && before.value == after.value
+        let countUnchanged = before.characterCount != nil && before.characterCount == after.characterCount
+        return (valueUnchanged || countUnchanged) ? .notLanded : .unknown
+    }
+}
+
 #if os(macOS)
 import AppKit
 import ApplicationServices
 import Carbon.HIToolbox
+
+enum AccessibilityMessagingTimeout {
+    static let defaultSeconds: Float = 2.0
+    static let probeSeconds: Float = 0.05
+
+    static func configure(seconds: Float = defaultSeconds) {
+        AXUIElementSetMessagingTimeout(AXUIElementCreateSystemWide(), seconds)
+    }
+}
+
+enum PasteKeyCodeResolver {
+    static let fallbackVirtualKeyCode: CGKeyCode = CGKeyCode(kVK_ANSI_V)
+
+    @MainActor
+    static func current() -> CGKeyCode {
+        guard let source = TISCopyCurrentKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let pointer = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else {
+            return fallbackVirtualKeyCode
+        }
+        let data = Unmanaged<CFData>.fromOpaque(pointer).takeUnretainedValue() as Data
+        return resolve(layoutData: data, keyboardType: UInt32(LMGetKbdType()))
+    }
+
+    static func resolve(layoutData: Data?, keyboardType: UInt32) -> CGKeyCode {
+        guard let layoutData, !layoutData.isEmpty else {
+            return fallbackVirtualKeyCode
+        }
+        return layoutData.withUnsafeBytes { bytes -> CGKeyCode in
+            guard let layout = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else {
+                return fallbackVirtualKeyCode
+            }
+            var characters = [UniChar](repeating: 0, count: 4)
+            for key: UInt16 in 0..<128 {
+                var dead: UInt32 = 0
+                var length = 0
+                let status = UCKeyTranslate(
+                    layout,
+                    key,
+                    UInt16(kUCKeyActionDisplay),
+                    UInt32(cmdKey >> 8),
+                    keyboardType,
+                    UInt32(kUCKeyTranslateNoDeadKeysMask),
+                    &dead,
+                    characters.count,
+                    &length,
+                    &characters
+                )
+                if status == noErr, length == 1, characters[0] == 118 {
+                    return key
+                }
+            }
+            return fallbackVirtualKeyCode
+        }
+    }
+}
 
 enum PasteOutcome: Equatable, Sendable {
     case restored(receiptCount: Int)
@@ -109,6 +250,20 @@ final class MacPasteTransactionController {
         let value: String
         let precedingCharacter: Character?
         let followingCharacter: Character?
+    }
+
+    struct FocusedTargetProbe: @unchecked Sendable {
+        let assessment: DeliveryTargetAssessment
+        let snapshot: FocusedTargetSnapshot?
+        let verificationBefore: PasteVerificationSnapshot?
+        let element: AXUIElement?
+        let pid: pid_t
+        let role: String?
+    }
+
+    private final class SendableAXElement: @unchecked Sendable {
+        let element: AXUIElement
+        init(_ element: AXUIElement) { self.element = element }
     }
 
     private struct PasteboardSnapshot {
@@ -216,57 +371,205 @@ final class MacPasteTransactionController {
         }
     }
 
+    static func probeFocusedTargetAsync() async -> FocusedTargetProbe {
+        let frontmostPID = NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+        return await Task.detached(priority: .userInitiated) {
+            Self.probeFocusedTargetSync(fallbackPID: frontmostPID)
+        }.value
+    }
+
+    static func verifyPasteAsync(
+        element: AXUIElement,
+        role: String,
+        before: PasteVerificationSnapshot,
+        settleNanoseconds: UInt64 = 120_000_000
+    ) async -> PasteVerificationVerdict {
+        guard PasteVerificationPolicy.isVerifiableTextRole(role) else {
+            return .unknown
+        }
+        try? await Task.sleep(nanoseconds: settleNanoseconds)
+        guard !Task.isCancelled else { return .unknown }
+        let box = SendableAXElement(element)
+        return await Task.detached(priority: .userInitiated) {
+            let after = Self.readVerificationSnapshot(from: box.element, expectedRole: role)
+            return PasteVerificationPolicy.evaluate(before: before, after: after)
+        }.value
+    }
+
     static func focusedTargetSnapshot() -> FocusedTargetSnapshot? {
         guard AXIsProcessTrusted(),
               let frontmost = NSWorkspace.shared.frontmostApplication else {
             return nil
         }
+        return probeFocusedTargetSync(fallbackPID: frontmost.processIdentifier).snapshot
+    }
+
+    nonisolated private static func probeFocusedTargetSync(fallbackPID: pid_t) -> FocusedTargetProbe {
+        guard AXIsProcessTrusted() else {
+            return FocusedTargetProbe(
+                assessment: .unknown(reason: "accessibility_not_trusted"),
+                snapshot: nil,
+                verificationBefore: nil,
+                element: nil,
+                pid: 0,
+                role: nil
+            )
+        }
         let systemWide = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(systemWide, AccessibilityMessagingTimeout.probeSeconds)
         var focusedRef: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(systemWide, kAXFocusedUIElementAttribute as CFString, &focusedRef) == .success,
-              let element = focusedRef else {
-            return nil
+        let focusedResult = AXUIElementCopyAttributeValue(
+            systemWide,
+            kAXFocusedUIElementAttribute as CFString,
+            &focusedRef
+        )
+        guard focusedResult == .success,
+              let focusedRef,
+              CFGetTypeID(focusedRef) == AXUIElementGetTypeID() else {
+            return FocusedTargetProbe(
+                assessment: .unknown(reason: "focused_element_\(focusedResult.rawValue)"),
+                snapshot: nil,
+                verificationBefore: nil,
+                element: nil,
+                pid: 0,
+                role: nil
+            )
         }
-        let axElement = element as! AXUIElement
-        guard let value = Self.readTextValue(from: axElement) else {
-            return nil
+        let axElement = unsafeBitCast(focusedRef, to: AXUIElement.self)
+        AXUIElementSetMessagingTimeout(axElement, AccessibilityMessagingTimeout.probeSeconds)
+
+        var pid: pid_t = fallbackPID
+        AXUIElementGetPid(axElement, &pid)
+
+        var roleRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(axElement, kAXRoleAttribute as CFString, &roleRef) == .success,
+              let role = roleRef as? String else {
+            return FocusedTargetProbe(
+                assessment: .unknown(reason: "role_unreadable"),
+                snapshot: nil,
+                verificationBefore: nil,
+                element: axElement,
+                pid: pid,
+                role: nil
+            )
         }
-        var rangeRef: CFTypeRef?
+
+        var valueSettable = DarwinBoolean(false)
+        let settableStatus = AXUIElementIsAttributeSettable(axElement, kAXValueAttribute as CFString, &valueSettable)
+        let assessment = DeliveryTargetAssessment.classify(
+            role: role,
+            valueSettable: settableStatus == .success && valueSettable.boolValue
+        )
+
+        guard isNonSecureElement(axElement) else {
+            return FocusedTargetProbe(
+                assessment: assessment,
+                snapshot: nil,
+                verificationBefore: nil,
+                element: axElement,
+                pid: pid,
+                role: role
+            )
+        }
+
+        let charCount = readCharacterCount(from: axElement)
+        let canReadValue = charCount == nil || charCount! <= PasteVerificationPolicy.maxReadableCharacters
+        let value = canReadValue ? readTextValue(from: axElement) : nil
+        let selectedRange = readSelectedTextRange(from: axElement)
+
         var preceding: Character?
         var following: Character?
-        if AXUIElementCopyAttributeValue(axElement, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
-           let axRange = rangeRef {
-            var cfRange = CFRange(location: 0, length: 0)
-            if AXValueGetValue(axRange as! AXValue, .cfRange, &cfRange), cfRange.location >= 0 {
-                let nsValue = value as NSString
-                if cfRange.location > 0 && cfRange.location <= nsValue.length {
-                    let prevStart = nsValue.rangeOfComposedCharacterSequence(at: cfRange.location - 1)
-                    if let swiftRange = Range(prevStart, in: value) {
-                        preceding = value[swiftRange].first
-                    }
+        if let value, let range = selectedRange, range.location >= 0 {
+            let nsValue = value as NSString
+            if range.location > 0 && range.location <= nsValue.length {
+                let prevStart = nsValue.rangeOfComposedCharacterSequence(at: range.location - 1)
+                if let swiftRange = Range(prevStart, in: value) {
+                    preceding = value[swiftRange].first
                 }
-                let nextOffset = cfRange.location + max(0, cfRange.length)
-                if nextOffset < nsValue.length {
-                    let nextStart = nsValue.rangeOfComposedCharacterSequence(at: nextOffset)
-                    if let swiftRange = Range(nextStart, in: value) {
-                        following = value[swiftRange].first
-                    }
+            }
+            let nextOffset = range.location + max(0, range.length)
+            if nextOffset < nsValue.length {
+                let nextStart = nsValue.rangeOfComposedCharacterSequence(at: nextOffset)
+                if let swiftRange = Range(nextStart, in: value) {
+                    following = value[swiftRange].first
                 }
             }
         }
-        return FocusedTargetSnapshot(
-            pid: frontmost.processIdentifier,
+
+        let snapshot = value.map {
+            FocusedTargetSnapshot(
+                pid: pid,
+                element: axElement,
+                value: $0,
+                precedingCharacter: preceding,
+                followingCharacter: following
+            )
+        }
+        let verification = PasteVerificationPolicy.isVerifiableTextRole(role)
+            ? PasteVerificationSnapshot(
+                role: role,
+                value: value,
+                characterCount: charCount ?? value?.count,
+                caretLocation: selectedRange?.location,
+                caretLength: selectedRange?.length
+            )
+            : nil
+        return FocusedTargetProbe(
+            assessment: assessment,
+            snapshot: snapshot,
+            verificationBefore: verification,
             element: axElement,
-            value: value,
-            precedingCharacter: preceding,
-            followingCharacter: following
+            pid: pid,
+            role: role
         )
     }
 
+    nonisolated private static func readVerificationSnapshot(from element: AXUIElement, expectedRole: String) -> PasteVerificationSnapshot? {
+        AXUIElementSetMessagingTimeout(element, AccessibilityMessagingTimeout.probeSeconds)
+        var roleRef: CFTypeRef?
+        let role = (AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success ? roleRef as? String : nil) ?? expectedRole
+        guard isNonSecureElement(element) else { return nil }
+        let charCount = readCharacterCount(from: element)
+        let canReadValue = charCount == nil || charCount! <= PasteVerificationPolicy.maxReadableCharacters
+        let value = canReadValue ? readTextValue(from: element) : nil
+        let range = readSelectedTextRange(from: element)
+        return PasteVerificationSnapshot(
+            role: role,
+            value: value,
+            characterCount: charCount ?? value?.count,
+            caretLocation: range?.location,
+            caretLength: range?.length
+        )
+    }
+
+    nonisolated private static func readCharacterCount(from element: AXUIElement) -> Int? {
+        var countRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXNumberOfCharactersAttribute as CFString, &countRef) == .success,
+              let number = countRef as? NSNumber else {
+            return nil
+        }
+        return number.intValue
+    }
+
+    nonisolated private static func readSelectedTextRange(from element: AXUIElement) -> CFRange? {
+        var rangeRef: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeRef) == .success,
+              let axRange = rangeRef,
+              CFGetTypeID(axRange) == AXValueGetTypeID() else {
+            return nil
+        }
+        var cfRange = CFRange(location: 0, length: 0)
+        guard AXValueGetValue(unsafeBitCast(axRange, to: AXValue.self), .cfRange, &cfRange) else {
+            return nil
+        }
+        return cfRange
+    }
+
     static func sendDefaultCommandV() -> Bool {
+        let keyCode = PasteKeyCodeResolver.current()
         guard let source = CGEventSource(stateID: .hidSystemState),
-              let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false) else {
+              let down = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: keyCode, keyDown: false) else {
             return false
         }
         down.flags = .maskCommand
@@ -276,7 +579,8 @@ final class MacPasteTransactionController {
         return true
     }
 
-    static func readTextValue(from element: AXUIElement) -> String? {
+    nonisolated static func readTextValue(from element: AXUIElement) -> String? {
+        AXUIElementSetMessagingTimeout(element, AccessibilityMessagingTimeout.probeSeconds)
         guard isNonSecureElement(element) else { return nil }
         var ref: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &ref) == .success,
@@ -286,7 +590,8 @@ final class MacPasteTransactionController {
         return value
     }
 
-    static func isNonSecureElement(_ element: AXUIElement) -> Bool {
+    nonisolated static func isNonSecureElement(_ element: AXUIElement) -> Bool {
+        AXUIElementSetMessagingTimeout(element, AccessibilityMessagingTimeout.probeSeconds)
         var roleRef: CFTypeRef?
         if AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef) == .success,
            let role = roleRef as? String,
@@ -341,4 +646,5 @@ final class MacPasteTransactionController {
         return pasteboard.writeObjects(objects)
     }
 }
+#endif
 #endif

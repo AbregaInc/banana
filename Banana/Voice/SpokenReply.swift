@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import AVFoundation
 import Foundation
 
@@ -275,3 +276,4 @@ final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate {
         }
     }
 }
+#endif

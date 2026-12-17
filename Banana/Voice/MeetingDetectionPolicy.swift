@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 struct RunningAppInfo: Equatable, Sendable {
@@ -404,4 +405,5 @@ final class AudioProcessAttributionCollector: @unchecked Sendable {
         return value as String
     }
 }
+#endif
 #endif

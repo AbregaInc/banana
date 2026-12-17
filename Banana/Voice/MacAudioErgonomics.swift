@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import Foundation
 
 enum AudioOutputRouteKind: Equatable, Sendable {
@@ -6,6 +7,40 @@ enum AudioOutputRouteKind: Equatable, Sendable {
     case bluetooth
     case usb
     case other
+}
+
+struct MeetingOutputRouteSnapshot: Equatable, Sendable {
+    let deviceExists: Bool
+    let deviceUID: String?
+    let isBuiltIn: Bool
+    let isHeadphonesDataSource: Bool
+    let terminalTypes: Set<UInt32>
+}
+
+enum MeetingAECOutputRouteDisposition: Equatable, Sendable {
+    case physicallyClosed
+    case supportedSpeaker
+    case ambiguous
+}
+
+enum MeetingAECOutputRouteClassifier {
+    static let headphonesTerminalType: UInt32 = 0x0302
+    static let headphonesDataSourceID: UInt32 = 0x6864706E
+
+    static func classify(
+        first: MeetingOutputRouteSnapshot,
+        second: MeetingOutputRouteSnapshot,
+        routeStable: Bool = true
+    ) -> MeetingAECOutputRouteDisposition {
+        guard routeStable, first == second, second.deviceExists else {
+            return .ambiguous
+        }
+        if (second.isBuiltIn && second.isHeadphonesDataSource)
+            || second.terminalTypes.contains(headphonesTerminalType) {
+            return .physicallyClosed
+        }
+        return .supportedSpeaker
+    }
 }
 
 enum AudioInputTransport: Equatable, Sendable {
@@ -364,6 +399,78 @@ enum MacAudioDeviceManager {
         return devices.first(where: \.isDefault).map { $0.transport == .builtIn }
     }
 
+    static func currentOutputRouteSnapshot() -> MeetingOutputRouteSnapshot {
+        guard let outputID = CoreAudioDuckingClient.shared.defaultOutputDeviceID() else {
+            return MeetingOutputRouteSnapshot(
+                deviceExists: false,
+                deviceUID: nil,
+                isBuiltIn: false,
+                isHeadphonesDataSource: false,
+                terminalTypes: []
+            )
+        }
+        let uid = stringProperty(kAudioDevicePropertyDeviceUID, deviceID: outputID)
+        let builtIn = transportType(deviceID: outputID) == .builtIn
+        let dataSource = outputDataSourceID(deviceID: outputID)
+        let terminals = outputStreamTerminalTypes(deviceID: outputID)
+        return MeetingOutputRouteSnapshot(
+            deviceExists: true,
+            deviceUID: uid,
+            isBuiltIn: builtIn,
+            isHeadphonesDataSource: dataSource == MeetingAECOutputRouteClassifier.headphonesDataSourceID,
+            terminalTypes: terminals
+        )
+    }
+
+    private static func outputDataSourceID(deviceID: AudioDeviceID) -> UInt32? {
+        var value: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyDataSource,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &address),
+              AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &value) == noErr else {
+            return nil
+        }
+        return value
+    }
+
+    private static func outputStreamTerminalTypes(deviceID: AudioDeviceID) -> Set<UInt32> {
+        var size: UInt32 = 0
+        var address = AudioObjectPropertyAddress(
+            mSelector: kAudioDevicePropertyStreams,
+            mScope: kAudioObjectPropertyScopeOutput,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        guard AudioObjectHasProperty(deviceID, &address),
+              AudioObjectGetPropertyDataSize(deviceID, &address, 0, nil, &size) == noErr,
+              size > 0 else {
+            return []
+        }
+        let count = Int(size) / MemoryLayout<AudioStreamID>.size
+        var streamIDs = [AudioStreamID](repeating: AudioStreamID(kAudioObjectUnknown), count: count)
+        guard AudioObjectGetPropertyData(deviceID, &address, 0, nil, &size, &streamIDs) == noErr else {
+            return []
+        }
+        var result: Set<UInt32> = []
+        for streamID in streamIDs {
+            var terminal: UInt32 = 0
+            var termSize = UInt32(MemoryLayout<UInt32>.size)
+            var termAddress = AudioObjectPropertyAddress(
+                mSelector: kAudioStreamPropertyTerminalType,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectHasProperty(streamID, &termAddress),
+               AudioObjectGetPropertyData(streamID, &termAddress, 0, nil, &termSize, &terminal) == noErr {
+                result.insert(terminal)
+            }
+        }
+        return result
+    }
+
     private static func inputChannelCount(deviceID: AudioDeviceID) -> Int {
         var size: UInt32 = 0
         var address = AudioObjectPropertyAddress(
@@ -416,4 +523,5 @@ enum MacAudioDeviceManager {
         return str as String
     }
 }
+#endif
 #endif

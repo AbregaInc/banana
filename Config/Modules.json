@@ -29,13 +29,8 @@
       "condition": "BANANA_MODULE_NOTES",
       "privacy": ["NSPrivacyCollectedDataTypeAudioData"],
       "frameworks": ["Speech"],
-      "entitlements": [],
-      "info": ["NSSpeechRecognitionUsageDescription", "NSAudioCaptureUsageDescription"],
-      "rewords": [
-        {"key": "NSMicrophoneUsageDescription", "when": "voice notes", "and": "dictation",
-         "text": "Banana uses the microphone for on-device dictation and spoken questions."},
-        {"key": "NSMicrophoneUsageDescription", "when": "voice notes", "text": null}
-      ],
+      "entitlements": ["com.apple.security.device.audio-input"],
+      "info": ["NSMicrophoneUsageDescription", "NSSpeechRecognitionUsageDescription"],
       "urlSchemes": ["banananote", "banananotebeta"],
       "markers": ["VoiceNoteStore", "VoiceMemoRecorder"]
     },
@@ -87,6 +82,26 @@
       "frameworks": ["CoreMotion"],
       "info": ["NSLocationAlwaysAndWhenInUseUsageDescription", "NSMotionUsageDescription"],
       "markers": ["TripLearningService"]
+    },
+    "voice": {
+      "condition": "BANANA_FEATURE_VOICE",
+      "betaOnly": true,
+      "privacy": ["NSPrivacyCollectedDataTypeAudioData"],
+      "entitlements": ["com.apple.security.device.audio-input"],
+      "info": ["NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription"],
+      "resources": ["dictation-model.json"],
+      "markers": [
+        "SystemDictationController",
+        "VoiceSession",
+        "VoiceCapture",
+        "DictationModel",
+        "VoiceVocabulary",
+        "MacMeetingMonitor",
+        "MeetingNeuralAEC",
+        "CoreAudioSystemAudioRecorder",
+        "PersonalVocabularyExtractor",
+        "MeetingIntelligence"
+      ]
     }
   },
   "embeds": {
@@ -94,7 +109,7 @@
   },
   "core": {
     "info": ["NSAlarmKitUsageDescription", "NSRemindersFullAccessUsageDescription", "NSLocationWhenInUseUsageDescription",
-             "NSContactsUsageDescription", "NSMicrophoneUsageDescription",
+             "NSContactsUsageDescription",
              "NSSupportsLiveActivities", "NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSBonjourServices"],
     "entitlements": ["aps-environment", "com.apple.developer.aps-environment", "com.apple.developer.usernotifications.time-sensitive",
                      "com.apple.developer.weatherkit", "com.apple.developer.icloud-services",
@@ -103,7 +118,7 @@
                      "keychain-access-groups", "com.apple.security.app-sandbox", "com.apple.security.network.client",
                      "com.apple.security.network.server",
                      "com.apple.security.personal-information.calendars", "com.apple.security.personal-information.addressbook",
-                     "com.apple.security.personal-information.location", "com.apple.security.device.audio-input"],
+                     "com.apple.security.personal-information.location"],
     "backgroundModes": ["fetch", "remote-notification"],
     "taskIdentifiers": ["com.boris.banana.calendar.refresh"],
     "urlSchemes": ["com.googleusercontent.apps.*"]

@@ -340,6 +340,7 @@ def adapter(args):
         binary = args.adapter or Path(temp) / "apple"
         if not args.adapter:
             subprocess.run([ROOT / "tools/agents/xcode-lock.sh", "xcrun", "swiftc", "-D", "BANANA_AI",
+                            "-D", "BANANA_FEATURE_VOICE",
                             "-target", "arm64-apple-macosx27.0", ROOT / "Banana/Pi/AppleFoundationModel.swift",
                             HERE / "main.swift", "-o", binary], check=True)
         with process_adapter(binary.resolve()) as generate:

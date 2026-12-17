@@ -10,6 +10,7 @@ let package = Package(
             name: "VoiceVocab",
             dependencies: [.product(name: "FluidAudio", package: "FluidAudio")],
             swiftSettings: [
+                .define("BANANA_FEATURE_VOICE"),
                 .define("BANANA_PUBLIC"),
                 .swiftLanguageMode(.v5),
             ]

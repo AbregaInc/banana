@@ -419,13 +419,13 @@ targets:
       configs:
         Release:
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
         TestFlight:
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
@@ -460,7 +460,7 @@ targets:
         Debug:
           PRODUCT_NAME: Banana Local Beta
           BANANA_BETA_DISPLAY_NAME: Banana Local Beta
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
 
@@ -497,6 +497,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).uitests
         TEST_TARGET_NAME: Banana
         GENERATE_INFOPLIST_FILE: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(BANANA_ALL_MODULES) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         OTHER_SWIFT_FLAGS: "-DBANANA_UNRELEASED"
 
   BananaNativePerformanceUITests:
@@ -945,7 +947,8 @@ targets:
       base:
         BANANA_LOCAL_AI: YES
         BANANA_LOCAL_EMAIL: YES
-        BANANA_MODULES: $(BANANA_ALL_MODULES)
+        BANANA_VOICE: YES
+        BANANA_MODULES: $(BANANA_ALL_MODULES) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAIL_FIXTURES BANANA_WHATSAPP_ARCHIVE_TESTS"
         PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID).tests
         GENERATE_INFOPLIST_FILE: YES
@@ -1156,7 +1159,7 @@ targets:
         TestFlight:
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA"
           CODE_SIGN_ENTITLEMENTS: Config/MacTestFlight.entitlements
 
@@ -1176,7 +1179,7 @@ targets:
         BANANA_BETA_DISPLAY_NAME: Banana Local Beta
       configs:
         Debug:
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
 
   BananaMacBetaDirect:
     templates: [BetaMacApplication]
@@ -1209,7 +1212,7 @@ targets:
         Release:
           BANANA_LOCAL_EMAIL: YES
           BANANA_LOCAL_AI: YES
-          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP"
+          BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
     dependencies:
       - package: Sparkle
 
@@ -1312,6 +1315,8 @@ targetTemplates:
         BANANA_RELEASE_CHANNEL: beta
         BANANA_PEER_SERVICE: banana-beta
         BANANA_UNRELEASED: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(inherited) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) BANANA_BETA MAIL_FIXTURES"
       configs:
         Release:
@@ -1423,6 +1428,8 @@ targetTemplates:
         BANANA_RELEASE_CHANNEL: beta
         BANANA_PEER_SERVICE: banana-beta
         BANANA_UNRELEASED: YES
+        BANANA_VOICE: YES
+        BANANA_MODULES: "$(inherited) $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) MAC_APP BANANA_BETA MAIL_FIXTURES"
       configs:
         Release:
@@ -1566,10 +1573,6 @@ targetTemplates:
       - sdk: Security.framework
       - sdk: libsqlite3.tbd
       - package: FluidAudio
-      - package: DTLNAecCoreML
-        product: DTLNAecCoreML
-      - package: DTLNAecCoreML
-        product: DTLNAec256
       - package: GoogleSignIn
       - package: GRDB
       - package: MailTantivy

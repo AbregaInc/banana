@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MAP = json.loads((ROOT / "Config/Modules.json").read_text())
 MODULES: dict = {**MAP["modules"], **{k: v for k, v in MAP.get("features", {}).items() if isinstance(v, dict)}}
 BETA_SERVICE_HOST = "beta-api.bananatheapp.com"
-TESTFLIGHT_MODULES = set(MAP["modules"]) | {"whatsapp", "tripLearning"}
+TESTFLIGHT_MODULES = set(MAP["modules"]) | {"whatsapp", "tripLearning", "voice"}
 OWNER_CHANNEL = "owner"
 OWNER_MODULES = (set(MAP["modules"]) | {"tripLearning"}) - {"email"}
 
@@ -441,7 +441,7 @@ def check(target: Path) -> int:
     if testflight and target.suffix == ".xcarchive":
         resources = app / "Contents/Resources" if (app / "Contents").is_dir() else app
         marker = resources / "banana-local-features.txt"
-        if not marker.is_file() or set(marker.read_text().split()) != {"AI", "EMAIL", "WHATSAPP"}:
+        if not marker.is_file() or set(marker.read_text().split()) != {"AI", "EMAIL", "WHATSAPP", "VOICE"}:
             problems.append("TestFlight missing Beta feature markers")
         if not (resources / "wacli-LICENSE").is_file():
             problems.append("TestFlight missing WhatsApp license")

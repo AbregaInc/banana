@@ -6,6 +6,7 @@ target="${1:?usage: $0 <.xcarchive | .app | folder>}"
 ai_allowed=0
 email_allowed=0
 whatsapp_allowed=0
+voice_allowed=0
 primary_apps=()
 while IFS= read -r -d '' app; do primary_apps+=("$app"); done < <(find "$target" -type d -name '*.app' -prune -print0)
 while IFS= read -r -d '' info; do
@@ -27,6 +28,7 @@ if [ "${#primary_apps[@]}" -eq 1 ]; then
       ai_allowed=1
       email_allowed=1
       whatsapp_allowed=1
+      voice_allowed=1
     elif [ "$bundle" = "$primary" ]; then
       case "$channel" in
         stable|appstore) ai_allowed=1 ;;
@@ -49,12 +51,20 @@ while IFS= read -r -d '' resource; do
 done < <(find "$target" \( -name 'wacli' -o -name 'wacli-LICENSE' -o -name 'import-desktop-text.py' \) -print0)
 fi
 
+if [ "$voice_allowed" -ne 1 ]; then
+while IFS= read -r -d '' resource; do
+  echo "Not for Apple: Beta-only Voice resource in $resource"
+  exit 1
+done < <(find "$target" -name 'dictation-model.json' -print0)
+fi
+
 while IFS= read -r -d '' marker; do
   while IFS= read -r feature; do
     case "$feature" in
       AI) [ "$ai_allowed" -eq 1 ] || { echo "Unexpected AI marker"; exit 1; } ;;
       EMAIL) [ "$email_allowed" -eq 1 ] || { echo "Unexpected Email marker"; exit 1; } ;;
       WHATSAPP) [ "$whatsapp_allowed" -eq 1 ] || { echo "Unexpected WhatsApp marker"; exit 1; } ;;
+      VOICE) [ "$voice_allowed" -eq 1 ] || { echo "Unexpected Voice marker"; exit 1; } ;;
       *) echo "Unexpected feature marker"; exit 1 ;;
     esac
   done < "$marker"
@@ -148,6 +158,14 @@ MacWhatsAppAccount
 WhatsAppModule
 WhatsAppInbox"
 fi
+if [ "$voice_allowed" -ne 1 ]; then
+patterns="$patterns
+SystemDictationController
+VoiceSession
+VoiceCapture
+MacMeetingMonitor
+MeetingNeuralAEC"
+fi
 
 found=0
 checked=0
@@ -173,7 +191,7 @@ if [ "$checked" -eq 0 ]; then
   exit 2
 fi
 if [ "$found" -ne 0 ]; then
-  echo "This build has unreleased modules. Email and WhatsApp require a dedicated Beta identity."
+  echo "This build has unreleased modules. Email, WhatsApp, and Voice require a dedicated Beta identity."
   exit 1
 fi
 echo "OK: release checks passed for $checked executable(s) under $target"

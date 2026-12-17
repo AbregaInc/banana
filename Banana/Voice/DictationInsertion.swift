@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if os(iOS)
 import UIKit
 
@@ -42,4 +43,5 @@ struct DictationInsertion: Equatable {
         input.insertText(formatted)
     }
 }
+#endif
 #endif

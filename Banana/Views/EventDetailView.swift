@@ -20,10 +20,10 @@ struct EventDetailView: View {
     #if BANANA_AI
     @State private var asking = false
     #endif
-    #if BANANA_MODULE_NOTES
+    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @ObservedObject private var noteStore = VoiceNoteStore.shared
     #endif
-    #if BANANA_AI && BANANA_MODULE_NOTES
+    #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @State private var askingMeetingNote: VoiceNote?
     #endif
     @State private var askDirections = false
@@ -77,7 +77,7 @@ struct EventDetailView: View {
             AssistantView(showsDoneButton: true, initialEventContext: meeting)
         }
         #endif
-        #if BANANA_AI && BANANA_MODULE_NOTES
+        #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
         .sheet(item: $askingMeetingNote) { note in
             AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
         }
@@ -442,7 +442,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var meetingNotesSection: some View {
-        #if BANANA_MODULE_NOTES
+        #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
         let linked = noteStore.notes(forEventID: meeting.id)
         detailSection("Meeting notes") {
             meetingRecordButton
@@ -473,7 +473,7 @@ struct EventDetailView: View {
     }
 
     @ViewBuilder private var meetingNotesInspectorSection: some View {
-        #if BANANA_MODULE_NOTES
+        #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
         let linked = noteStore.notes(forEventID: meeting.id)
         detailSection("Meeting notes") {
             VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -506,7 +506,7 @@ struct EventDetailView: View {
         #endif
     }
 
-    #if BANANA_MODULE_NOTES
+    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     private var meetingRecordButton: some View {
         let recording = noteStore.isRecording
         return Button {

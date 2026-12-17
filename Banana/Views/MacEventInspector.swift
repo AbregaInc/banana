@@ -10,10 +10,10 @@ struct MacEventInspectorView: View {
     @State private var details: GoogleCalendarEvent?
     @State private var notesText: AttributedString?
     @State private var editingGoogle = false
-    #if BANANA_MODULE_NOTES
+    #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @ObservedObject private var noteStore = VoiceNoteStore.shared
     #endif
-    #if BANANA_AI && BANANA_MODULE_NOTES
+    #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @State private var askingMeetingNote: VoiceNote?
     #endif
 
@@ -121,7 +121,7 @@ struct MacEventInspectorView: View {
                             .textSelection(.enabled)
                     }
                 }
-                #if BANANA_MODULE_NOTES
+                #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
                 section("Meeting notes") {
                     let recording = noteStore.isRecording
                     Button {
@@ -198,7 +198,7 @@ struct MacEventInspectorView: View {
                 }
             }
         }
-        #if BANANA_AI && BANANA_MODULE_NOTES
+        #if BANANA_AI && BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
         .sheet(item: $askingMeetingNote) { note in
             AssistantView(showsDoneButton: true, initialNoteID: note.id, initialNoteTitle: note.displayHeader)
                 .frame(minWidth: 460, minHeight: 520)

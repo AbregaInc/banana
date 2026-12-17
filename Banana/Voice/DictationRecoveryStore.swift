@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import AVFoundation
 import Foundation
 
@@ -176,3 +177,4 @@ final class DictationRecoveryStore: ObservableObject {
         try? target.setResourceValues(values)
     }
 }
+#endif

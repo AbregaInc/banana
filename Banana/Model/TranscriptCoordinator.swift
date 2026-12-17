@@ -164,12 +164,16 @@ final class TranscriptCoordinator: ObservableObject {
         startedAt[id] = Date()
         defer { startedAt[id] = nil }
         let podcast = library?.podcasts.first { $0.episode(id) != nil }
+        #if BANANA_FEATURE_VOICE
         let boostTerms = VoiceVocabulary.shared.podcastBoostTerms(
             podcastTitle: podcast?.title,
             author: podcast?.author,
             episodeTitle: episode.title,
             summary: episode.summary
         )
+        #else
+        let boostTerms: [String] = []
+        #endif
 
         do {
             if engine == .parakeet {
@@ -187,7 +191,11 @@ final class TranscriptCoordinator: ObservableObject {
                     stage: stageHandler
                 )
                 try Task.checkCancellation()
+                #if BANANA_FEATURE_VOICE
                 let corrected = VoiceVocabulary.correct(words: rawWords, terms: boostTerms)
+                #else
+                let corrected = rawWords
+                #endif
                 let transcript = await finalize(
                     episodeID: id, words: corrected, source: .parakeet, audio: fileURL)
                 if !Task.isCancelled { _ = await credits(for: episode) }
@@ -203,7 +211,11 @@ final class TranscriptCoordinator: ObservableObject {
                 contextualStrings: Array(boostTerms.prefix(90))
             )
             try Task.checkCancellation()
+            #if BANANA_FEATURE_VOICE
             let corrected = VoiceVocabulary.correct(words: rawWords, terms: boostTerms)
+            #else
+            let corrected = rawWords
+            #endif
             let transcript = await finalize(episodeID: id, words: corrected, source: .onDevice, audio: fileURL)
             if !Task.isCancelled { _ = await credits(for: episode) }
             clearPartial(id)

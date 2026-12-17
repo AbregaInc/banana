@@ -7,11 +7,11 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR/Sources/VoiceMacVerify"
 
 FLUID_CHECKOUT=""
-for cand in "$ROOT/.build/mac-check/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/sim/SourcePackages/checkouts/FluidAudio" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/FluidAudio(N); do
+for cand in "$ROOT/.build/ios-prod/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/mac-check/SourcePackages/checkouts/FluidAudio" "$ROOT/.build/sim/SourcePackages/checkouts/FluidAudio" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/FluidAudio(N); do
   if [[ -d "$cand" ]]; then FLUID_CHECKOUT=$cand; break; fi
 done
 DTLN_CHECKOUT=""
-for cand in "$ROOT/.build/mac-check/SourcePackages/checkouts/dtln-aec-coreml" "$ROOT/.build/sim/SourcePackages/checkouts/dtln-aec-coreml" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/dtln-aec-coreml(N); do
+for cand in "$ROOT/.build/ios-prod/SourcePackages/checkouts/dtln-aec-coreml" "$ROOT/.build/mac-check/SourcePackages/checkouts/dtln-aec-coreml" "$ROOT/.build/sim/SourcePackages/checkouts/dtln-aec-coreml" "$HOME"/Library/Developer/Xcode/DerivedData/Banana-*/SourcePackages/checkouts/dtln-aec-coreml(N); do
   if [[ -d "$cand" ]]; then DTLN_CHECKOUT=$cand; break; fi
 done
 if [[ -z "$FLUID_CHECKOUT" || -z "$DTLN_CHECKOUT" ]]; then
@@ -40,6 +40,7 @@ let package = Package(
             ],
             swiftSettings: [
                 .define("BANANA_MODULE_NOTES"),
+                .define("BANANA_FEATURE_VOICE"),
                 .define("BANANA_PUBLIC"),
                 .swiftLanguageMode(.v5)
             ]

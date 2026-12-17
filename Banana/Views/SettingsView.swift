@@ -46,9 +46,15 @@ struct SettingsView: View {
         #endif
     }()
 
-    private static let dictationEntries: [SettingsSearchEntry] = [
-        .init(title: "Offline dictation", page: .permissions, keywords: ["voice", "microphone", "speech", "dictation", "shortcut", "vocabulary"]),
-    ]
+    private static let dictationEntries: [SettingsSearchEntry] = {
+        #if BANANA_FEATURE_VOICE
+        [
+            .init(title: "Offline dictation", page: .permissions, keywords: ["voice", "microphone", "speech", "dictation", "shortcut", "vocabulary"]),
+        ]
+        #else
+        []
+        #endif
+    }()
 
     private static let desktopLinkEntries: [SettingsSearchEntry] = {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -621,7 +627,9 @@ struct SettingsView: View {
         case .permissions:
             AnyView(Group {
                 permissionsSection
+                #if BANANA_FEATURE_VOICE
                 DictationSettings()
+                #endif
             })
         case .about:
             AnyView(Group {

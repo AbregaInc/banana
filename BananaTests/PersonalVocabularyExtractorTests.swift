@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 import FluidAudio
 import GRDB
 import XCTest
@@ -492,3 +493,4 @@ final class PersonalVocabularyExtractorTests: XCTestCase {
         XCTAssertFalse(joined.contains("TEMP B-TREE"), "\(label) unexpectedly used TEMP B-TREE: \(joined)", file: file, line: line)
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if os(macOS) && BANANA_MODULE_NOTES
 import AppKit
 import ApplicationServices
@@ -356,4 +357,5 @@ private struct MeetingPromptCardView: View {
         )
     }
 }
+#endif
 #endif

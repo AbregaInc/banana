@@ -638,9 +638,11 @@ private struct VoiceNoteDetailView: View {
     @State private var renamingSpeakerID: Int?
     @State private var speakerNameDraft = ""
     #if BANANA_AI
+    @State private var askingBanana = false
+    #endif
+    #if BANANA_AI && BANANA_FEATURE_VOICE
     @State private var summarizing = false
     @State private var summaryError: String?
-    @State private var askingBanana = false
     #endif
 
     init(noteID: UUID) {
@@ -658,7 +660,7 @@ private struct VoiceNoteDetailView: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         detailHeader(note)
-                        #if BANANA_AI
+                        #if BANANA_AI && BANANA_FEATURE_VOICE
                         summarySection(note)
                         #endif
                         personalNotesSection(note)
@@ -849,7 +851,7 @@ private struct VoiceNoteDetailView: View {
         }
     }
 
-    #if BANANA_AI
+    #if BANANA_AI && BANANA_FEATURE_VOICE
     @ViewBuilder private func summarySection(_ note: VoiceNote) -> some View {
         let hasTranscript = !note.speakerTurns().isEmpty || !(note.transcript ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         if note.summary != nil || hasTranscript {

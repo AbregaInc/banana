@@ -1,3 +1,4 @@
+#if BANANA_FEATURE_VOICE
 #if BANANA_AI && BANANA_MODULE_NOTES
 import Foundation
 
@@ -36,4 +37,5 @@ enum MeetingIntelligenceRunner {
         return try await AppleFoundationModel.generate(request)
     }
 }
+#endif
 #endif
