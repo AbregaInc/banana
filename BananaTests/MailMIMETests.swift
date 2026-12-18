@@ -399,7 +399,7 @@ final class MailMIMETests: XCTestCase {
         XCTAssertEqual(invite.timeZone, "America/New_York")
         XCTAssertEqual(invite.recurrence, [
             "RRULE:FREQ=WEEKLY;UNTIL=20270302T200000Z;INTERVAL=1;BYDAY=TU;WKST=SU",
-            "EXDATE;TZID=Eastern Standard Time:20261222T150000",
+            "EXDATE;TZID=America/New_York:20261222T150000",
         ])
         XCTAssertNil(invite.recurrenceID, "the exception after the series is not this invitation")
         XCTAssertEqual(invite.start, ISO8601DateFormatter().date(from: "2026-12-15T20:00:00Z"))
@@ -423,5 +423,91 @@ final class MailMIMETests: XCTestCase {
         XCTAssertEqual(invite.recurrenceID, "RECURRENCE-ID:20261229T200000Z")
         XCTAssertEqual(invite.attendees, [.init(address: "noor@plan.example")])
         XCTAssertNil(invite.sequence)
+    }
+
+    private func outlookInvitation(_ event: [String], zone: [String] = MailMIMETests.romance) throws -> MIMEStructure.Invite {
+        let ics = ["BEGIN:VCALENDAR", "METHOD:REQUEST"] + zone + ["BEGIN:VEVENT", "UID:outlook-1",
+            "ORGANIZER;CN=Sam Rivera:mailto:sam@host.example", "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:noor@plan.example"]
+            + event + ["END:VEVENT", "END:VCALENDAR"]
+        return try XCTUnwrap(MIMEStructure.calendarInvitation(Data(ics.joined(separator: "\r\n").utf8), partID: "1"))
+    }
+
+    private static let romance = [
+        "BEGIN:VTIMEZONE", "TZID:Romance Standard Time",
+        "BEGIN:STANDARD", "DTSTART:16010101T030000", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100",
+        "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10", "END:STANDARD",
+        "BEGIN:DAYLIGHT", "DTSTART:16010101T020000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200",
+        "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3", "END:DAYLIGHT", "END:VTIMEZONE",
+    ]
+
+    private func utc(_ text: String) -> Date? { ISO8601DateFormatter().date(from: text) }
+
+    func testAnOutlookZoneIsReadFromTheInvitationsOwnDefinition() throws {
+        let invite = try outlookInvitation([
+            "RRULE:FREQ=WEEKLY;BYDAY=TU",
+            "EXDATE;TZID=Romance Standard Time:20261222T100000",
+            "DTSTART;TZID=Romance Standard Time:20261215T100000",
+            "DTEND;TZID=Romance Standard Time:20261215T110000",
+        ])
+        XCTAssertEqual(invite.start, utc("2026-12-15T09:00:00Z"))
+        XCTAssertEqual(invite.end, utc("2026-12-15T10:00:00Z"))
+        XCTAssertNil(invite.timesUncertain)
+        let name = try XCTUnwrap(invite.timeZone)
+        let zone = try XCTUnwrap(TimeZone(identifier: name))
+        for (moment, offset) in [("2026-12-15T09:00:00Z", 3_600), ("2026-07-07T08:00:00Z", 7_200),
+                                 ("2026-03-29T00:59:00Z", 3_600), ("2026-03-29T01:01:00Z", 7_200),
+                                 ("2026-10-25T00:59:00Z", 7_200), ("2026-10-25T01:01:00Z", 3_600)] {
+            XCTAssertEqual(zone.secondsFromGMT(for: try XCTUnwrap(utc(moment))), offset, "\(name) at \(moment)")
+        }
+        XCTAssertEqual(invite.recurrence, ["RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE;TZID=\(name):20261222T100000"])
+    }
+
+    func testAnOccurrenceInAnOutlookZoneIsNamedInUTCWithSummerTime() throws {
+        let invite = try outlookInvitation([
+            "RECURRENCE-ID;TZID=Romance Standard Time:20260707T100000",
+            "DTSTART;TZID=Romance Standard Time:20260707T110000",
+        ])
+        XCTAssertEqual(invite.recurrenceID, "RECURRENCE-ID:20260707T080000Z")
+        XCTAssertEqual(invite.start, utc("2026-07-07T09:00:00Z"))
+    }
+
+    func testACustomizedZoneWithOneOffsetResolves() throws {
+        let invite = try outlookInvitation(["DTSTART;TZID=Customized Time Zone:20261215T100000"], zone: [
+            "BEGIN:VTIMEZONE", "TZID:Customized Time Zone",
+            "BEGIN:STANDARD", "DTSTART:16010101T000000", "TZOFFSETFROM:+0800", "TZOFFSETTO:+0800", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:16010101T000000", "TZOFFSETFROM:+0800", "TZOFFSETTO:+0800", "END:DAYLIGHT",
+            "END:VTIMEZONE",
+        ])
+        XCTAssertEqual(invite.start, utc("2026-12-15T02:00:00Z"))
+        let zone = try XCTUnwrap(invite.timeZone.flatMap(TimeZone.init(identifier:)))
+        XCTAssertEqual(zone.secondsFromGMT(for: try XCTUnwrap(utc("2026-12-15T02:00:00Z"))), 28_800)
+        XCTAssertEqual(zone.secondsFromGMT(for: try XCTUnwrap(utc("2026-07-15T02:00:00Z"))), 28_800)
+    }
+
+    func testAZoneNobodyDefinesLeavesTheTimesUncertain() throws {
+        let unknown = try outlookInvitation([
+            "RECURRENCE-ID;TZID=Mars Standard Time:20261229T150000",
+            "DTSTART;TZID=Mars Standard Time:20261229T160000",
+        ], zone: [])
+        XCTAssertEqual(unknown.timesUncertain, true)
+        XCTAssertNil(unknown.timeZone)
+        XCTAssertEqual(unknown.recurrenceID, "RECURRENCE-ID;TZID=Mars Standard Time:20261229T150000")
+        let floating = try outlookInvitation(["DTSTART:20261229T160000"], zone: [])
+        XCTAssertEqual(floating.timesUncertain, true)
+        let unsupported = try outlookInvitation(["DTSTART;TZID=Lunar:20261229T160000"], zone: [
+            "BEGIN:VTIMEZONE", "TZID:Lunar",
+            "BEGIN:STANDARD", "DTSTART:16010101T000000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0100",
+            "RRULE:FREQ=MONTHLY;BYDAY=1SU", "END:STANDARD", "END:VTIMEZONE",
+        ])
+        XCTAssertEqual(unsupported.timesUncertain, true)
+    }
+
+    func testAnAllDayInvitationKeepsItsDates() throws {
+        let invite = try outlookInvitation(["DTSTART;VALUE=DATE:20261231", "DTEND;VALUE=DATE:20270101"], zone: [])
+        XCTAssertEqual(invite.isAllDay, true)
+        XCTAssertEqual(invite.startDay, "20261231")
+        XCTAssertEqual(invite.endDay, "20270101")
+        XCTAssertNil(invite.timesUncertain)
+        XCTAssertNil(invite.timeZone)
     }
 }

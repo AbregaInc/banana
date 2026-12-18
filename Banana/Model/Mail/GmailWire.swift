@@ -624,10 +624,13 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         var location: String? = nil
         var notes: String? = nil
         var timeZone: String? = nil
+        var startDay: String? = nil
+        var endDay: String? = nil
+        var timesUncertain: Bool? = nil
         var event: String? = nil
         var detailsVersion: Int? = nil
 
-        static let currentDetailsVersion = 1
+        static let currentDetailsVersion = 2
 
         struct Party: Codable, Equatable, Sendable {
             var address: String

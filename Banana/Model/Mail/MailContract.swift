@@ -373,6 +373,9 @@ struct MailInvite: Equatable, Sendable {
     var location: String? = nil
     var notes: String? = nil
     var timeZone: String? = nil
+    var startDay: String? = nil
+    var endDay: String? = nil
+    var timesUncertain: Bool = false
     var event: String? = nil
     var detailsRead: Bool = false
 

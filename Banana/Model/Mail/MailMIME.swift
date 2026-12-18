@@ -90,15 +90,16 @@ extension MIMEStructure {
             .replacingOccurrences(of: "\n\t", with: "")
         var item = Invite(partID: partID)
         var components: [String] = []
-        var eventStart: Date?
-        var eventStartAllDay = false
-        var eventEnd: Date?
+        var startLine: ICSContentLine?
+        var endLine: ICSContentLine?
+        var occurrenceLine: (content: ICSContentLine, text: String)?
         var events = 0
         var eventLines: [String] = []
         var attendees: [Invite.Party] = []
-        var recurrence: [String] = []
+        var recurrence: [(content: ICSContentLine, text: String)] = []
+        let lines = unfolded.split(whereSeparator: \.isNewline)
 
-        for rawLine in unfolded.split(whereSeparator: \.isNewline) {
+        for rawLine in lines {
             let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
             let upper = line.uppercased()
             let inFirstEvent = events == 1 && components.contains("VEVENT")
@@ -117,7 +118,6 @@ extension MIMEStructure {
             if inFirstEvent { eventLines.append(line) }
             guard let content = ICSContentLine(line) else { continue }
             let propName = content.name
-            let params = content.parameterText
             let rawValue = content.value
 
             if components == ["VCALENDAR"] || components.isEmpty {
@@ -153,17 +153,9 @@ extension MIMEStructure {
                         if !notes.isEmpty { item.notes = notes }
                     }
                 case "DTSTART":
-                    if eventStart == nil {
-                        eventStart = parseICSDate(rawValue, params: params)
-                        eventStartAllDay = isAllDayICSDate(rawValue, params: params)
-                        if !eventStartAllDay, !rawValue.trimmingCharacters(in: .whitespaces).hasSuffix("Z") {
-                            item.timeZone = icsTimeZone(params: params)?.identifier
-                        } else if !eventStartAllDay {
-                            item.timeZone = "UTC"
-                        }
-                    }
+                    if startLine == nil { startLine = content }
                 case "DTEND":
-                    if eventEnd == nil { eventEnd = parseICSDate(rawValue, params: params) }
+                    if endLine == nil { endLine = content }
                 case "ORGANIZER":
                     if item.organizer == nil { item.organizer = icsParty(content) }
                 case "ATTENDEE":
@@ -176,27 +168,53 @@ extension MIMEStructure {
                 case "DTSTAMP":
                     if item.stamp == nil { item.stamp = rawValue.trimmingCharacters(in: .whitespaces) }
                 case "RECURRENCE-ID":
-                    if item.recurrenceID == nil, let date = parseICSDate(rawValue, params: params) {
-                        item.recurrenceID = isAllDayICSDate(rawValue, params: params)
-                            ? "RECURRENCE-ID;VALUE=DATE:" + rawValue.trimmingCharacters(in: .whitespaces)
-                            : "RECURRENCE-ID:" + icsUTC(date)
-                    }
+                    if occurrenceLine == nil { occurrenceLine = (content, line) }
                 case "RRULE", "EXRULE", "RDATE", "EXDATE":
-                    recurrence.append(line)
+                    recurrence.append((content, line))
                 default:
                     break
                 }
             }
         }
-        item.start = eventStart
-        item.end = eventEnd
-        if eventStart != nil { item.isAllDay = eventStartAllDay }
+        let zones = ICSZoneRules.definitions(in: lines)
+        let start = startLine.flatMap { ICSTime.resolve($0, zones: zones, naming: true) }
+        let end = endLine.flatMap { ICSTime.resolve($0, zones: zones) }
+        item.start = start?.date
+        item.end = end?.date
+        if let start {
+            item.isAllDay = start.day != nil
+            item.startDay = start.day
+            item.endDay = start.day == nil ? nil : end?.day
+            if !start.known || end?.known == false { item.timesUncertain = true }
+            item.timeZone = start.zone
+        }
         if item.method?.uppercased() == "COUNTER" {
-            item.proposedStart = eventStart
-            item.proposedEnd = eventEnd
+            item.proposedStart = start?.date
+            item.proposedEnd = end?.date
+        }
+        if let occurrenceLine {
+            let occurrence = ICSTime.resolve(occurrenceLine.content, zones: zones)
+            if let day = occurrence?.day {
+                item.recurrenceID = "RECURRENCE-ID;VALUE=DATE:" + day
+            } else if let occurrence, occurrence.known {
+                item.recurrenceID = "RECURRENCE-ID:" + icsUTC(occurrence.date)
+            } else {
+                item.recurrenceID = occurrenceLine.text
+            }
         }
         if !attendees.isEmpty { item.attendees = attendees }
-        if !recurrence.isEmpty { item.recurrence = recurrence }
+        if !recurrence.isEmpty {
+            var rules: [String] = []
+            for (content, text) in recurrence {
+                guard let tzid = content.parameters["TZID"] else { rules.append(text); continue }
+                let zone = ICSTime.namedZone(tzid)?.identifier ?? (tzid == start?.tzid ? item.timeZone : nil)
+                guard let zone else { item.timeZone = nil; rules.append(text); continue }
+                guard zone != tzid else { rules.append(text); continue }
+                let others = content.parameters.filter { $0.key != "TZID" }.sorted { $0.key < $1.key }.map { ";\($0.key)=\($0.value)" }
+                rules.append(content.name + others.joined() + ";TZID=" + zone + ":" + content.value)
+            }
+            item.recurrence = rules
+        }
         let event = eventLines.joined(separator: "\r\n")
         if !eventLines.isEmpty, event.utf8.count <= 64 * 1024 { item.event = event }
         item.detailsVersion = Invite.currentDetailsVersion
@@ -219,75 +237,6 @@ extension MIMEStructure {
         formatter.timeZone = TimeZone(secondsFromGMT: 0)
         formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
         return formatter.string(from: date)
-    }
-
-    private static func isAllDayICSDate(_ rawValue: String, params: String) -> Bool {
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        var explicitValue: String?
-        for param in params.split(separator: ";") {
-            let kv = param.split(separator: "=", maxSplits: 1)
-            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).uppercased() == "VALUE" {
-                explicitValue = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\"")).uppercased()
-                break
-            }
-        }
-        if let explicitValue { return explicitValue == "DATE" }
-        return trimmed.count == 8
-    }
-
-    private static let windowsTimeZoneAliases: [String: String] = [
-        "UTC": "UTC",
-        "GMT STANDARD TIME": "Europe/London",
-        "W. EUROPE STANDARD TIME": "Europe/Berlin",
-        "CENTRAL EUROPE STANDARD TIME": "Europe/Budapest",
-        "ISRAEL STANDARD TIME": "Asia/Jerusalem",
-        "EASTERN STANDARD TIME": "America/New_York",
-        "US EASTERN STANDARD TIME": "America/New_York",
-        "CENTRAL STANDARD TIME": "America/Chicago",
-        "MOUNTAIN STANDARD TIME": "America/Denver",
-        "PACIFIC STANDARD TIME": "America/Los_Angeles",
-        "ALASKAN STANDARD TIME": "America/Anchorage",
-        "HAWAIIAN STANDARD TIME": "Pacific/Honolulu",
-        "INDIA STANDARD TIME": "Asia/Kolkata",
-        "TOKYO STANDARD TIME": "Asia/Tokyo",
-        "AUS EASTERN STANDARD TIME": "Australia/Sydney",
-    ]
-
-    private static func icsTimeZone(params: String) -> TimeZone? {
-        var tzID: String?
-        for param in params.split(separator: ";") {
-            let kv = param.split(separator: "=", maxSplits: 1)
-            if kv.count == 2, kv[0].trimmingCharacters(in: .whitespaces).uppercased() == "TZID" {
-                tzID = kv[1].trimmingCharacters(in: CharacterSet(charactersIn: " \t\""))
-                break
-            }
-        }
-        guard let tzID else { return nil }
-        if let direct = TimeZone(identifier: tzID) { return direct }
-        if let mapped = windowsTimeZoneAliases[tzID.uppercased()], let resolved = TimeZone(identifier: mapped) {
-            return resolved
-        }
-        return TimeZone(abbreviation: tzID)
-    }
-
-    private static func parseICSDate(_ rawValue: String, params: String) -> Date? {
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let tz: TimeZone = trimmed.hasSuffix("Z") ? TimeZone(secondsFromGMT: 0)! : icsTimeZone(params: params) ?? .current
-
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = tz
-        if trimmed.hasSuffix("Z") {
-            formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
-            return formatter.date(from: trimmed)
-        }
-        if trimmed.count == 8 {
-            formatter.dateFormat = "yyyyMMdd"
-            return formatter.date(from: trimmed)
-        }
-        formatter.dateFormat = "yyyyMMdd'T'HHmmss"
-        return formatter.date(from: trimmed)
     }
 
     private static func unescapeICSText(_ raw: String) -> String {

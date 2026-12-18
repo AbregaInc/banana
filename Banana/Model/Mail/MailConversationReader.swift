@@ -128,6 +128,9 @@ struct MailConversationReader: Sendable {
                         location: invite.location,
                         notes: invite.notes,
                         timeZone: invite.timeZone,
+                        startDay: invite.startDay,
+                        endDay: invite.endDay,
+                        timesUncertain: invite.timesUncertain == true,
                         event: invite.event,
                         detailsRead: !invite.needsDetails
                     )
