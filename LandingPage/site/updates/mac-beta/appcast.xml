@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (245)</title>
-      <description>Report a Problem saves your report the moment you press Send and sends it straight away. If you're offline or the app closes, it goes out as soon as it can.</description>
+      <title>Banana Beta 1.0.10 (246)</title>
+      <description>Crash and hang diagnostics are kept until the service has them: large batches are split, oversized ones trimmed, none deleted unsent.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-245/Banana.dmg" length="421804858" type="application/octet-stream" sparkle:version="245" sparkle:shortVersionString="1.0.10" sparkle:edSignature="U4qwZ8A8OHxPAd2x8rvPsxGVJ98S15FOuu0fdSj2sPAwICqcCPk65M8jhbixwwSrxaFI5f208mLgxKDxtCnsAw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-246/Banana.dmg" length="421847806" type="application/octet-stream" sparkle:version="246" sparkle:shortVersionString="1.0.10" sparkle:edSignature="m7nVPMK57SuauciyaJTpSqeZZvOvUASdyz07mG27ShhJrBU0AB1b5ewzyJRIyqEtfeUvdY/vO1qRYM5lvWApBw==" />
     </item>
   </channel>
 </rss>
