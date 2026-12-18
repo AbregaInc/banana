@@ -2,17 +2,27 @@
 import Foundation
 
 extension MessagingRelayChat {
-    init(_ chat: WhatsAppChat, title: String, preview: String) {
+    init(_ chat: WhatsAppChat, title: String, preview: WhatsAppChatPreview?) {
         self.init(
             jid: chat.jid,
             name: chat.name,
             title: title,
             kind: chat.kind,
-            lastMessageMS: Int64((chat.last_message_ts.timeIntervalSince1970 * 1_000).rounded()),
+            lastMessageMS: Self.milliseconds(chat.last_message_ts),
             archived: chat.archived,
             unread: chat.unread,
-            preview: preview
+            preview: preview?.text ?? "",
+            previewMS: preview?.date.map(Self.milliseconds)
         )
+    }
+
+    static func milliseconds(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1_000).rounded())
+    }
+
+    var shownPreview: WhatsAppChatPreview? {
+        guard !preview.isEmpty else { return nil }
+        return WhatsAppChatPreview(text: preview, date: Date(timeIntervalSince1970: Double(previewMS ?? lastMessageMS) / 1_000))
     }
 
     var whatsAppChat: WhatsAppChat {

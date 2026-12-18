@@ -175,8 +175,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     @Published private(set) var accountID = UserDefaults.standard.string(forKey: "whatsAppAccount") {
         didSet { if accountID != oldValue { chatsSubject.send() } }
     }
-    @Published private(set) var previews: [String: String] = [:] {
-        didSet { if previews != oldValue { chatsSubject.send() } }
+    @Published private(set) var previewBook = WhatsAppPreviewBook() {
+        didSet { if previewBook != oldValue { chatsSubject.send() } }
     }
     @Published private(set) var moreChats = false
     @Published private(set) var unreadChats: [WhatsAppChat] = [] {
@@ -225,7 +225,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
         decoded.markInterruptedAsUnconfirmed()
         return decoded
-    }()
+    }() {
+        didSet { if outbox.items != oldValue.items { chatsSubject.send() } }
+    }
     private var sendQueues: [String: Task<Void, Never>] = [:]
     private var reactionDeliveries = Set<String>()
     private var lastCheckpoint: String?
@@ -304,7 +306,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             listing.forget()
             chats = []
             unreadChats = []
-            previews = [:]
+            previewBook = WhatsAppPreviewBook()
             moreChats = false
             moreUnreadChats = false
             connection = .idle
@@ -389,7 +391,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         unreadChats = []
         moreChats = false
         moreUnreadChats = false
-        previews = [:]
+        previewBook = WhatsAppPreviewBook()
         draftChats = [:]
         names = WhatsAppNames()
         recovery = WhatsAppRecovery()
@@ -442,7 +444,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                                 chats = []
                                 unreadChats = []
                                 moreUnreadChats = false
-                                previews = [:]
+                                previewBook = WhatsAppPreviewBook()
                                 listLimit = 50
                                 draftChats = [:]
                                 names = WhatsAppNames()
@@ -557,10 +559,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         saveOutbox()
 
         let canonical = names.key(chat.jid)
-        let preview = item.previewText
-        if !preview.isEmpty {
-            previews[canonical] = "You: " + preview
-        }
         var updatedChats = chats
         if let index = updatedChats.firstIndex(where: { names.key($0.jid) == canonical }) {
             let existing = updatedChats[index]
@@ -743,7 +741,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
     }
 
-    func read(_ action: WhatsAppAction, account: String) async throws -> Data {
+    func read(_ action: WhatsAppAction, account: String, background: Bool = false) async throws -> Data {
         guard isAccessAllowed, accountID == account, let activeConnector, activeConnector.account == account else { throw WhatsAppInbox.Failure.invalidResponse }
         let command = try activeConnector.module.process(for: action)
         let repair = WhatsAppHistoryRepair(store: root.appending(path: account))
@@ -751,6 +749,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let owner = names.linkedJID
         let priority: TaskPriority
         switch action {
+        case _ where background:
+            priority = .utility
         case .changes, .archivedChats, .inboxChats, .recentTexts, .contacts, .groups, .linkedAccount, .identities, .profilePreview, .conversations:
             priority = .utility
         default:
@@ -1093,7 +1093,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             if updated != chats { chats = updated }
             else if pagingChanged || firstRead { chatsSubject.send() }
             if force || checkpoint == nil || !(page.changes ?? []).isEmpty || readFailed {
-                let recentData = try await read(.recentTexts(100), account: account)
+                let recentData = try await read(.recentTexts(Self.recentPage), account: account)
                 let records = try WhatsAppInbox.records(recentData)
                 let ids = WhatsAppInbox.identities(records).union(updated.map(\.jid)).union(unread.map(\.jid))
                 await resolveNames(ids, account: account)
@@ -1102,8 +1102,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 directory.rememberSenders(records)
                 if names != directory { names = directory }
                 reconcileRecovery(records)
-                let recent = try WhatsAppInbox.previews(recentData, names: names)
-                guard accountID == account, !Task.isCancelled else { return }
+                var book = previewBook
+                book.absorb(recent: records, complete: records.count < Self.recentPage, chats: updated + unread, names: names)
                 var groupedByChat: [String: [WhatsAppText]] = [:]
                 for row in records where !row.DeletedForMe {
                     groupedByChat[names.key(row.ChatJID), default: []].append(row)
@@ -1116,15 +1116,36 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                     }
                 }
                 if reconciled { saveOutbox() }
-                if recent != previews { previews = recent }
+                if book != previewBook { previewBook = book }
                 refreshID += 1
             }
             if unreadChats != unread { unreadChats = unread }
             lastCheckpoint = page.next_checkpoint
             readFailed = false
+            await resolvePreviews(updated + unread, account: account)
         } catch {
             if accountID == account && !Task.isCancelled { readFailed = true }
         }
+    }
+
+    static let recentPage = 100
+
+    func resolvePreviews(_ chats: [WhatsAppChat], account: String) async {
+        let directory = names
+        guard accountID == account, !previewBook.unresolved(chats, names: directory).isEmpty else { return }
+        let histories = await previewBook.histories(chats, names: directory) { [weak self] chat in
+            guard let self else { throw CancellationError() }
+            return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+        }
+        guard accountID == account, !histories.isEmpty else { return }
+        var book = previewBook
+        book.absorb(histories, names: directory)
+        if book != previewBook { previewBook = book }
+    }
+
+    func preview(for chat: WhatsAppChat) -> WhatsAppChatPreview? {
+        WhatsAppChatPreview.latest(previewBook.preview(for: chat, names: names),
+                                   pending: outbox.items(in: chat.jid, account: accountID ?? "", names: names))
     }
 }
 @MainActor final class MacWhatsAppActivity: ObservableObject {
@@ -1233,11 +1254,12 @@ extension MacWhatsAppAccount: MessagesChatFeed {
     }
 
     private func summary(for chat: WhatsAppChat, isDraft: Bool) -> MessagesChatSummary {
-        MessagesChatSummary(
+        let shown = preview(for: chat)
+        return MessagesChatSummary(
             jid: chat.jid,
             title: names.title(chat),
-            preview: previews[names.key(chat.jid)] ?? "",
-            lastDate: chat.last_message_ts,
+            preview: shown?.text ?? "",
+            lastDate: shown?.date ?? chat.last_message_ts,
             isUnread: chat.unread,
             isArchived: chat.archived,
             isGroup: chat.kind == "group",

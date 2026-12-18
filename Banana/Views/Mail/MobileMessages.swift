@@ -217,18 +217,20 @@ private actor MobileWhatsAppTransport {
         var owner: String?
         var viaRelay = false
         var chats = [WhatsAppChat]()
-        var previews = [String: String]()
+        var previews = [String: WhatsAppChatPreview]()
+        var book = WhatsAppPreviewBook()
         var names = WhatsAppNames()
         var unreadChats: [WhatsAppChat]?
         var moreChats = false
         var moreUnreadChats = false
 
-        func summary(for chat: WhatsAppChat) -> MessagesChatSummary {
-            MessagesChatSummary(
+        func summary(for chat: WhatsAppChat, pending: [WhatsAppPendingMessage]) -> MessagesChatSummary {
+            let shown = WhatsAppChatPreview.latest(previews[names.key(chat.jid)], pending: pending)
+            return MessagesChatSummary(
                 jid: chat.jid,
                 title: names.title(chat),
-                preview: previews[names.key(chat.jid)] ?? "",
-                lastDate: chat.last_message_ts,
+                preview: shown?.text ?? "",
+                lastDate: shown?.date ?? chat.last_message_ts,
                 isUnread: chat.unread,
                 isArchived: chat.archived,
                 isGroup: chat.kind == "group",
@@ -264,7 +266,9 @@ private actor MobileWhatsAppTransport {
         }
         decoded.markInterruptedAsUnconfirmed()
         return decoded
-    }()
+    }() {
+        didSet { if outbox.items != oldValue.items { chatsSubject.send() } }
+    }
     @Published private(set) var sendCompletionRevision = 0
     private var sendQueues: [String: Task<Void, Never>] = [:]
     private var reactionDeliveries = Set<String>()
@@ -745,17 +749,18 @@ private actor MobileWhatsAppTransport {
         }
         contacts.expandedAt = pollLimit == requested ? now : previous?.expandedAt
         directory.rememberSenders(records)
-        let snippets: [String: String]
-        if pollLimit < requested, records.count == pollLimit, current.owner == owner {
-            snippets = WhatsAppInbox.retainingOlderPreviews(current.previews, from: current.chats, in: all.chats,
-                                                             recent: records, names: directory)
-        } else {
-            snippets = WhatsAppInbox.previews(records, names: directory)
-        }
-        let page = Inbox(owner: owner, chats: all.chats, previews: snippets, names: directory,
+        let listed = all.chats + (filtered?.chats ?? [])
+        var book = current.owner == owner && !current.viaRelay ? current.book : WhatsAppPreviewBook()
+        book.absorb(recent: records, complete: records.count < pollLimit, chats: listed, names: directory)
+        book.absorb(await book.histories(listed, names: directory) { chat in
+            try WhatsAppInbox.records(await transport.run(.init(op: "history", chat: chat.jid, limit: Self.previewHistoryLimit)))
+        }, names: directory)
+        let page = Inbox(owner: owner, chats: all.chats, previews: book.previews(listed, names: directory), book: book, names: directory,
                          unreadChats: filtered?.chats, moreChats: all.hasMore, moreUnreadChats: filtered?.hasMore ?? false)
         return (page, contacts)
     }
+
+    nonisolated static let previewHistoryLimit = 50
 
     func link(_ phone: String) async {
         guard isAccessAllowed else { return }
@@ -1004,10 +1009,6 @@ private actor MobileWhatsAppTransport {
         var next = activeInbox
         if next.owner != owner { next = Inbox(owner: owner, viaRelay: isUsingMacHub) }
         let canonical = next.names.key(chatJID)
-        let preview = item.previewText
-        if !preview.isEmpty {
-            next.previews[canonical] = "You: " + preview
-        }
         if let index = next.chats.firstIndex(where: { next.names.key($0.jid) == canonical }) {
             let existing = next.chats[index]
             next.chats[index] = WhatsAppChat(
@@ -1433,6 +1434,7 @@ struct MobileWhatsAppReader: View {
                                                         if votes.contains(option) { votes.remove(option) }
                                                         else if poll.limit == 1 { votes = [option] }
                                                         else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
+                                                        onReading?()
                                                         Task { do { try await account.vote(poll.options.filter(votes.contains), on: message) } catch { self.error = error.localizedDescription } }
                                                     } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
                                                 }
@@ -1454,7 +1456,7 @@ struct MobileWhatsAppReader: View {
                                             pending: account.pendingReaction(to: message.id, in: chat.id),
                                             readsAsOne: message.BananaPoll == nil && item.photos.isEmpty && !(message.isPhoto || message.isSticker || message.canOpenAttachment),
                                             name: { account.names.person($0, suggested: "") },
-                                            react: { account.enqueueReaction($0, to: message) },
+                                            react: { if account.enqueueReaction($0, to: message) != nil { onReading?() } },
                                             retry: { account.retryReaction(id: $0.id) },
                                             dismiss: { account.dismissReaction(id: $0.id) }
                                         ))
@@ -1465,7 +1467,7 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(item.id)
                     }
-                    let pendingList = account.pendingMessages(in: chat.id)
+                    let pendingList = WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id), in: messages, names: account.names)
                     ForEach(pendingList) { pending in
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
@@ -1660,6 +1662,7 @@ struct MobileWhatsAppReader: View {
     }
     private func send() {
         guard account.ownerAccount == owner, account.enqueueSend(draft, in: chat.id) != nil else { return }
+        onReading?()
         draft = ""
         error = nil
     }
@@ -1754,13 +1757,13 @@ extension MobileWhatsApp: MessagesChatFeed {
     var chatSummaries: [MessagesChatSummary] {
         guard isAccessAllowed else { return [] }
         let current = activeInbox
-        return current.chats.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
+        return current.chats.map { readChanges.applying(to: current.summary(for: $0, pending: pendingMessages(in: $0.jid)), account: ownerAccount) }
     }
 
     var unreadChatSummaries: [MessagesChatSummary]? {
         guard isAccessAllowed, !isUsingMacHub else { return nil }
         let current = activeInbox
-        return current.unreadChats?.map { readChanges.applying(to: current.summary(for: $0), account: ownerAccount) }
+        return current.unreadChats?.map { readChanges.applying(to: current.summary(for: $0, pending: pendingMessages(in: $0.jid)), account: ownerAccount) }
     }
 
     var draftChatSummaries: [MessagesChatSummary] { [] }
@@ -1789,7 +1792,8 @@ extension MobileWhatsApp: MessagesChatFeed {
             guard !trimmed.isEmpty else { return Array(chatSummaries.prefix(limit)) }
             let archived = await relayClient.archivedChats(matching: trimmed, limit: limit)
             guard ownerAccount == owner, isUsingMacHub else { return [] }
-            return archived.map(activeInbox.summary) + Array(
+            let inbox = activeInbox
+            return archived.map { inbox.summary(for: $0, pending: pendingMessages(in: $0.jid)) } + Array(
                 chatSummaries.filter {
                     $0.title.localizedCaseInsensitiveContains(trimmed)
                         || $0.preview.localizedCaseInsensitiveContains(trimmed)
@@ -1800,7 +1804,8 @@ extension MobileWhatsApp: MessagesChatFeed {
         do {
             let data = try await transport.run(.init(op: "chats", text: query, limit: limit, unread: false))
             guard owner == ownerAccount, !isUsingMacHub else { return [] }
-            return try WhatsAppInbox.chats(data, includingArchived: true).map(activeInbox.summary)
+            let inbox = activeInbox
+            return try WhatsAppInbox.chats(data, includingArchived: true).map { inbox.summary(for: $0, pending: pendingMessages(in: $0.jid)) }
         } catch {
             return []
         }

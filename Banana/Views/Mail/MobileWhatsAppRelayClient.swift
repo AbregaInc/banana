@@ -143,14 +143,11 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         return (state?.chats ?? []).map(\.whatsAppChat)
     }
 
-    var previews: [String: String] {
+    var previews: [String: WhatsAppChatPreview] {
         guard isAccessAllowed else { return [:] }
-        var result: [String: String] = [:]
+        var result: [String: WhatsAppChatPreview] = [:]
         for chat in state?.chats ?? [] {
-            let key = names.key(chat.jid)
-            if !chat.preview.isEmpty {
-                result[key] = chat.preview
-            }
+            if let preview = chat.shownPreview { result[names.key(chat.jid)] = preview }
         }
         return result
     }

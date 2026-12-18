@@ -215,7 +215,7 @@
 +}
 --- /dev/null
 +++ b/internal/wa/banana_poll_kind.go
-@@ -0,0 +1,61 @@
+@@ -0,0 +1,64 @@
 +package wa
 +
 +import (
@@ -264,6 +264,9 @@
 +
 +func (pm ParsedMessage) bananaRecordKind(kind, stub string, payload *waProto.Message) string {
 +	if pm.HasContent() {
++		if parent := bananaDualUploadParent(payload); kind == "" && parent != "" {
++			return "dualUpload:" + parent
++		}
 +		return kind
 +	}
 +	if stub != "" {
@@ -444,5 +447,99 @@
 +	extractBananaCards(&waE2E.Message{ProductMessage: &waE2E.ProductMessage{Product: &waE2E.ProductMessage_ProductSnapshot{Title: proto.String("Sample"), PriceAmount1000: proto.Int64(19990), CurrencyCode: proto.String("USD")}}}, &product)
 +	if payment.Text != "Payment request\nUSD 19.99" || product.Text != "Product\nSample\nUSD 19.99" {
 +		t.Fatal("incorrect amounts", payment.Text, product.Text)
++	}
++}
+--- /dev/null
++++ b/internal/wa/banana_dual_upload.go
+@@ -0,0 +1,40 @@
++package wa
++
++import (
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++)
++
++var bananaDualUploads = map[waE2E.MessageAssociation_AssociationType]bool{
++	waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD:          true,
++	waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD:          true,
++	waE2E.MessageAssociation_HEVC_VIDEO_DUAL_UPLOAD:        true,
++	waE2E.MessageAssociation_AV1_VIDEO_DUAL_UPLOAD:         true,
++	waE2E.MessageAssociation_STREAMED_HD_VIDEO_DUAL_UPLOAD: true,
++	waE2E.MessageAssociation_ORIGINAL_VIDEO_DUAL_UPLOAD:    true,
++	waE2E.MessageAssociation_ORIGINAL_IMAGE_DUAL_UPLOAD:    true,
++}
++
++func bananaDualUploadParent(m *waProto.Message) string {
++	for m != nil {
++		association := m.GetMessageContextInfo().GetMessageAssociation()
++		if parent := association.GetParentMessageKey().GetID(); parent != "" && bananaDualUploads[association.GetAssociationType()] {
++			return parent
++		}
++		m = bananaEnvelopeContent(m)
++	}
++	return ""
++}
++
++func bananaEnvelopeContent(m *waProto.Message) *waProto.Message {
++	for _, inner := range []*waProto.Message{
++		m.GetAssociatedChildMessage().GetMessage(), m.GetDeviceSentMessage().GetMessage(), m.GetEphemeralMessage().GetMessage(),
++		m.GetViewOnceMessage().GetMessage(), m.GetViewOnceMessageV2().GetMessage(), m.GetViewOnceMessageV2Extension().GetMessage(),
++		m.GetDocumentWithCaptionMessage().GetMessage(),
++	} {
++		if inner != nil {
++			return inner
++		}
++	}
++	return nil
++}
+--- /dev/null
++++ b/internal/wa/banana_dual_upload_test.go
+@@ -0,0 +1,48 @@
++package wa
++
++import (
++	"testing"
++
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++	"go.mau.fi/whatsmeow/proto/waCommon"
++	"go.mau.fi/whatsmeow/proto/waE2E"
++	"google.golang.org/protobuf/proto"
++)
++
++func TestDualUploadChildNamesItsParentAndKeepsItsContent(t *testing.T) {
++	image := func(association waE2E.MessageAssociation_AssociationType) *waProto.Message {
++		return &waProto.Message{
++			ImageMessage: &waProto.ImageMessage{Caption: proto.String("Garden at noon"), DirectPath: proto.String("/synthetic/hd"), MediaKey: []byte{1, 2, 3}},
++			MessageContextInfo: &waProto.MessageContextInfo{MessageAssociation: &waE2E.MessageAssociation{
++				AssociationType:  association.Enum(),
++				ParentMessageKey: &waCommon.MessageKey{ID: proto.String("SD-ORIGINAL")},
++			}},
++		}
++	}
++	child := func(inner *waProto.Message) *waProto.Message {
++		return &waProto.Message{AssociatedChildMessage: &waE2E.FutureProofMessage{Message: inner}}
++	}
++	for name, tc := range map[string]struct {
++		message *waProto.Message
++		want    string
++	}{
++		"hd image":              {child(image(waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD)), "dualUpload:SD-ORIGINAL"},
++		"hd video":              {child(image(waE2E.MessageAssociation_HD_VIDEO_DUAL_UPLOAD)), "dualUpload:SD-ORIGINAL"},
++		"original image":        {child(image(waE2E.MessageAssociation_ORIGINAL_IMAGE_DUAL_UPLOAD)), "dualUpload:SD-ORIGINAL"},
++		"sent from this device": {&waProto.Message{DeviceSentMessage: &waE2E.DeviceSentMessage{DestinationJID: proto.String("123@s.whatsapp.net"), Message: child(image(waE2E.MessageAssociation_HD_IMAGE_DUAL_UPLOAD))}}, "dualUpload:SD-ORIGINAL"},
++		"album photo":           {image(waE2E.MessageAssociation_MEDIA_ALBUM), ""},
++		"plain photo":           {&waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String("Garden at noon"), DirectPath: proto.String("/synthetic/sd"), MediaKey: []byte{1}}}, ""},
++	} {
++		t.Run(name, func(t *testing.T) {
++			hist := &waProto.WebMessageInfo{Key: &waCommon.MessageKey{ID: proto.String("CHILD"), RemoteJID: proto.String("123@s.whatsapp.net")}, Message: tc.message}
++			for _, pm := range []ParsedMessage{ParseLiveMessage(liveEvent(tc.message)), ParseHistoryMessage("123@s.whatsapp.net", hist)} {
++				if pm.PayloadKind != tc.want {
++					t.Fatalf("kind=%q want %q", pm.PayloadKind, tc.want)
++				}
++				if pm.Media == nil || pm.Media.Type != "image" || pm.Media.Caption != "Garden at noon" {
++					t.Fatalf("content lost: %+v", pm.Media)
++				}
++			}
++		})
 +	}
 +}

@@ -68,7 +68,7 @@ import Testing
         let timeline = try WhatsAppInbox.timeline(data, in: "1@g.us", names: .init())
         #expect(timeline.messages.map(\.id) == ["unknown","delivered","timer","member"])
         #expect(timeline.messages.map(\.body) == ["Unsupported WhatsApp message","Hello","Disappearing-message timer changed","A member left the group"])
-        #expect(try WhatsAppInbox.previews(data)["1@g.us"] == "A member left the group")
+        #expect(try WhatsAppInbox.previews(data)["1@g.us"]?.text == "Unknown contact: Hello")
     }
     let tag = try JSONDecoder().decode(WhatsAppText.self, from: JSONSerialization.data(withJSONObject: rows[0]))
     #expect(tag.isProtocolOnly && !tag.isInboundReadBoundary)

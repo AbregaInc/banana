@@ -253,10 +253,8 @@ struct WhatsAppConversationView: View {
                 var seen = seenMessages
                 rows += recoveryNotices.filter { seen.insert($0.id).inserted }.map(ChatRow.waiting)
             }
-            for pending in account.pendingMessages(in: chat.id, account: accountID) {
-                if let sid = pending.serverID, seenMessages.contains(sid) { continue }
-                rows.append(.pending(pending))
-            }
+            rows += WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id, account: accountID), in: messages, names: account.names)
+                .map(ChatRow.pending)
         }
         return rows
     }
@@ -862,6 +860,7 @@ struct WhatsAppConversationView: View {
             ballot: message.BananaPoll.map { poll in
                 AnyView(MacPollView(poll: poll, mine: poll.selection(names: account.names), online: account.connection == .online,
                                     ballotKey: "whatsApp.pendingVote." + accountID + ":" + message.ChatJID + ":" + message.id) { options in
+                    onReading?()
                     let result = try await account.read(.vote(chat: message.ChatJID, poll: message.id, options: options), account: accountID)
                     await account.resolveReceiptIdentity(result, target: message.ChatJID, account: accountID)
                     guard try WhatsAppInbox.acceptedVote(result, in: message.ChatJID, target: message.id, options: options, names: account.names) else {
@@ -972,6 +971,7 @@ struct WhatsAppConversationView: View {
             }
             return
         }
+        onReading?()
         draftController.clearAfterSend()
         let pasteRoot = FileManager.default.temporaryDirectory
             .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path
@@ -986,6 +986,7 @@ struct WhatsAppConversationView: View {
             jumpToLatest()
         default: break
         }
+        onReading?()
         return await account.perform(action, in: chat.id, account: accountID)
     }
 
@@ -1078,7 +1079,8 @@ struct WhatsAppConversationView: View {
 
     private func react(_ emoji: String, to message: WhatsAppText) {
         guard let sender = reactionSender(message), account.connection == .online else { return }
-        account.enqueueReaction(emoji, to: message, sender: sender, account: accountID)
+        guard account.enqueueReaction(emoji, to: message, sender: sender, account: accountID) != nil else { return }
+        onReading?()
     }
 
     private func suggest() async {

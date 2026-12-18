@@ -10,6 +10,7 @@ struct MessagingRelayChat: Codable, Equatable, Sendable {
     var archived: Bool
     var unread: Bool
     var preview: String
+    var previewMS: Int64?
 }
 
 struct MessagingRelayState: Codable, Equatable, Sendable {

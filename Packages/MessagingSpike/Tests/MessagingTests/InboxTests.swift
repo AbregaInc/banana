@@ -77,24 +77,6 @@ import Testing
     #expect(checked.covers(owner: "one", identities: ["1@lid"], at: now + .seconds(3)))
 }
 
-@Test func partialRefreshKeepsOnlyUnchangedOlderPreviewsOutsideTheRecentPage() throws {
-    let previous = ["kept", "edited", "revoked", "deleted", "changed", "removed"].map {
-        WhatsAppChat(jid: $0, name: "", kind: "group", last_message_ts: .distantPast, archived: false, unread: true)
-    }
-    var current = Array(previous.dropLast())
-    current[4].unread = false
-    let old = Dictionary(uniqueKeysWithValues: previous.map { ($0.jid, "Old text") })
-    let messages = ["edited", "revoked", "deleted"].map { chat in
-        ["ChatJID": chat, "MsgID": chat, "SenderName": "Noor", "SenderJID": "sender",
-         "Timestamp": "2026-12-01T12:00:00Z", "FromMe": false, "Text": "New text", "DisplayText": "",
-         "MediaType": "", "DeletedForMe": chat == "deleted", "Revoked": chat == "revoked"] as [String: Any]
-    }
-    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": messages]])
-    let recent = try WhatsAppInbox.records(data)
-    let merged = WhatsAppInbox.retainingOlderPreviews(old, from: previous, in: current, recent: recent, names: .init())
-    #expect(merged == ["kept": "Old text", "edited": "Noor: New text", "revoked": "Noor: Message deleted"])
-}
-
 @Test func unchangedReaderPollsSkipRepeatedWorkAndRefreshChangedReceipts() throws {
     let now = ContinuousClock.now
     let repair = WhatsAppHistoryRepair(store: URL.temporaryDirectory.appending(path: UUID().uuidString))
@@ -258,7 +240,7 @@ import Testing
     ]])
     let records = try WhatsAppInbox.records(data)
     let previews = WhatsAppInbox.previews(records, names: .init())
-    #expect(previews == ["first": "Noor: latest", "second": "Noor: hello"])
+    #expect(previews.mapValues(\.text) == ["first": "Noor: latest", "second": "Noor: hello"])
     #expect(try WhatsAppInbox.previews(data) == previews)
     #expect(try WhatsAppInbox.cursor(data) == "next")
 }
@@ -358,7 +340,7 @@ import Testing
     #expect(timeline.messages.first { $0.id == "photo" }?.body == "New caption")
     #expect(timeline.quotes["photo"]?.excerpt == "First\nsecond")
     #expect(timeline.quotes["removed"]?.excerpt == "Message deleted")
-    #expect(try WhatsAppInbox.previews(data)["123@g.us"] == "Noor: Yes\nTomorrow")
+    #expect(try WhatsAppInbox.previews(data)["123@g.us"]?.text == "Noor: Yes\nTomorrow")
 }
 
 @Test func connectorPlaceholdersPreserveAvailableContentAndLiteralMessages() throws {
@@ -384,7 +366,7 @@ import Testing
     #expect(byID["revoked"]?.body == "Message deleted")
     #expect(byID["reply"]?.content == nil)
     #expect(page.quotes["reply"]?.excerpt == "Original text")
-    #expect(try WhatsAppInbox.previews(data)["123@s.whatsapp.net"] == "Original text")
+    #expect(try WhatsAppInbox.previews(data)["123@s.whatsapp.net"]?.text == "Original text")
 }
 
 @Test func photoRecordsKeepTheirOwnCaptionsIDsAndVisibility() throws {
@@ -423,7 +405,7 @@ import Testing
                               "FromMe": true, "Text": "Hello", "DisplayText": "Hello", "MediaType": "", "Revoked": false, "DeletedForMe": false]
     let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": [row]]])
     #expect(try WhatsAppInbox.timeline(data, in: chat, names: names).messages.first?.FromMe == false)
-    #expect(try WhatsAppInbox.previews(data, names: names)[chat] == "Noor: Hello")
+    #expect(try WhatsAppInbox.previews(data, names: names)[chat]?.text == "Noor: Hello")
 }
 
 @Test func mentionsResolveFromTheLinkedDirectoryAcrossConversationSurfaces() throws {
@@ -447,7 +429,7 @@ import Testing
     #expect(page.messages.first?.mentions?.first?.phone == "+123")
     #expect(WhatsAppMention(range: NSRange(location: 0,length: 2), jid: "345@lid", name: "Noor").phone == nil)
     #expect(page.messages.first?.MediaCaption == "@Noor Haddad")
-    #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"] == "Sender: " + expected)
+    #expect(try WhatsAppInbox.previews(data, names: names)["1@g.us"]?.text == "Sender: " + expected)
 }
 
 @Test func transcriptContinuityUsesVerifiedAuthorTimeAndUniqueMessageIDsAcrossPages() throws {
@@ -741,7 +723,7 @@ private func archiveRow(_ id: String, at second: TimeInterval, text: String = "E
         #expect(timeline.cursor == cursor)
         #expect(WhatsAppInbox.chatItems(timeline.messages, names: names).map(\.id) == ["theirs", "mine", "joined", "answer"])
         #expect(try WhatsAppInbox.messages(data, in: chat, names: names).map(\.id) == ["theirs", "mine", "joined", "answer"])
-        #expect(try WhatsAppInbox.previews(data, names: names) == [chat: "Noor Haddad: Sure"])
+        #expect(try WhatsAppInbox.previews(data, names: names).mapValues(\.text) == [chat: "Noor Haddad: Sure"])
     }
     #expect(WhatsAppInbox.previews(Array(records.prefix(blanks.count)), names: names).isEmpty)
     #expect(WhatsAppInbox.timeline(records: Array(records.prefix(blanks.count)), cursor: nil, in: chat, names: names).messages.isEmpty)

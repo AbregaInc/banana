@@ -191,6 +191,20 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertEqual(whole.capped(), whole.capped(maxBytes: MessagingRelayState.maxPlaintextBytes))
     }
 
+    func testAChatCarriesItsPreviewTimeAndAChatFromAnOlderMacStillDecodes() throws {
+        let current = MessagingRelayChat(jid: "15550001111@s.whatsapp.net", name: "Noor Haddad", title: "Noor Haddad", kind: "dm",
+                                         lastMessageMS: 1_800_000_600_000, archived: false, unread: false,
+                                         preview: "You: On my way", previewMS: 1_800_000_000_000)
+        let decoded = try JSONDecoder().decode(MessagingRelayChat.self, from: JSONEncoder().encode(current))
+        XCTAssertEqual(decoded, current)
+        XCTAssertEqual(decoded.previewMS, 1_800_000_000_000)
+
+        let older = Data(#"{"jid":"15550001111@s.whatsapp.net","name":"Noor Haddad","title":"Noor Haddad","kind":"dm","lastMessageMS":1800000600000,"archived":false,"unread":false,"preview":"Dinner at 7"}"#.utf8)
+        let fromOlderMac = try JSONDecoder().decode(MessagingRelayChat.self, from: older)
+        XCTAssertNil(fromOlderMac.previewMS)
+        XCTAssertEqual(fromOlderMac.preview, "Dinner at 7")
+    }
+
     func testACloudCopyWaitsWhileTheMacAnswersDirectly() {
         XCTAssertTrue(MessagingRelayState.cloudCopyApplies(sinceLive: nil))
         XCTAssertFalse(MessagingRelayState.cloudCopyApplies(sinceLive: .seconds(5)))

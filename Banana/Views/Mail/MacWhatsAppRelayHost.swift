@@ -300,7 +300,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
             let owner = await resolvedOwnerJID(accountID: accountID)
             await account.resolveNames(Set(chats.map(\.jid)), account: accountID)
             guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
-            let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: "") }
+            let results = chats.map { MessagingRelayChat($0, title: account.names.title($0), preview: nil) }
             return MessagingRelaySearchResponse(archivedChats: results, messages: [], nextCursor: nil, ownerJID: owner)
         }
         let data = try await account.read(.search(query.query, limit: max(1, min(query.limit, 100)), cursor: query.cursor), account: accountID)
@@ -793,10 +793,11 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         let chats = account.chats + (unread ?? []).filter { !listed.contains($0.jid) }
         let shown = chats.map(\.jid)
         await account.resolveNames(Set(shown), account: accountID)
+        await account.resolvePreviews(chats, account: accountID)
         guard account.accountID == accountID, account.listing.readFor == accountID else { return nil }
         let directory = account.names.relayDirectory(including: shown)
         let mappedChats = chats.map { chat in
-            MessagingRelayChat(chat, title: account.names.title(chat), preview: account.previews[chat.jid] ?? "")
+            MessagingRelayChat(chat, title: account.names.title(chat), preview: account.preview(for: chat))
         }
         return MessagingRelayState(
             ownerJID: ownerJID,
