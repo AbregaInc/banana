@@ -25,7 +25,7 @@ class ReleaseRoutingTests(unittest.TestCase):
         (self.root / 'Service').mkdir()
         self.env = dict(HOME=temporary.name, TMPDIR=temporary.name, BANANA_TESTFLIGHT_VERSION='1.2.3',
                         PATH=os.pathsep.join([str(self.root / 'bin'), str(Path(sys.executable).parent), '/usr/bin', '/bin']))
-        for file in ('release/lib.sh', 'release/ship-beta.sh', 'release/ship-stable.sh', 'preflight.sh', 'testflight.sh'):
+        for file in ('release/lib.sh', 'release/ship-beta.sh', 'release/ship-stable.sh', 'release/package-mac.sh', 'preflight.sh', 'testflight.sh'):
             target = self.root / 'tools' / file
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(TOOLS / file, target)
@@ -160,19 +160,153 @@ touch "$2/Test.pkg"''')
         self.assertNotIn('-scheme BananaBeta ', self.ship('beta', '--dry-run'))
         self.assertIn('-scheme BananaBeta ', self.ship('beta', '--install-devices', '--dry-run'))
 
-    def run_checks(self, mac_exit=0):
+    def run_checks(self, mac_exit=0, *extra):
         self.write('bin/xcrun', 'exit 0')
         self.write('tools/tests/test_nothing.py', 'import unittest\n\n\nclass Nothing(unittest.TestCase):\n    def test_nothing(self):\n        pass\n')
         timed = 'echo "begin $name" >> events; sleep 1; echo "end $name" >> events'
         configuration = 'config=""; prev=""; for a in "$@"; do [ "$prev" = -configuration ] && config=$a; prev=$a; done'
         self.write('tools/mac-distribution/build.sh', f'name=mac; {timed}; exit {mac_exit}')
-        self.write('tools/simulator-run.sh', f'{configuration}; name=test-$config; {timed}')
+        self.write('tools/simulator-run.sh', f'{configuration}; name=test-$config; {timed}; [ ! -e fail-$config ]')
         with open(self.root / 'tools/config.sh', 'a') as config:
             config.write(f'banana_xcode() {{ {configuration}; name=build-$config; {timed}; }}\n')
-        result = subprocess.run(['bash', 'tools/preflight.sh', '--build', '123', '--version', '1.2.3', '--skip', 'service'],
-                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=20)
+        (self.root / 'events').unlink(missing_ok=True)
+        result = subprocess.run(['bash', 'tools/preflight.sh', '--build', '123', '--version', '1.2.3', '--skip', 'service', *extra],
+                                cwd=self.root, env=self.env, capture_output=True, text=True, timeout=30)
         lines = (self.root / 'events').read_text().split('\n')
         return result.returncode, result.stdout + result.stderr, {line: i for i, line in enumerate(lines) if line}
+
+    def test_packaging_runs_beside_the_unit_tests_and_does_not_decide_the_preflight(self):
+        package = 'name=package; echo "begin $name" >> events; sleep 2; echo "end $name" >> events; exit 3'
+        code, output, at = self.run_checks(0, '--package', package)
+        self.assertEqual(code, 0, output)
+        builds = max(at[name] for name in ('end mac', 'end build-Debug', 'end build-Release'))
+        self.assertGreater(at['begin package'], builds)
+        self.assertLess(at['begin package'], at['end test-Debug'])
+        self.assertRegex(output, r'\npackage +FAIL ')
+        self.assertIn('PREFLIGHT PASSED', output)
+        code, output, at = self.run_checks(4, '--package', package)
+        self.assertEqual(code, 1, output)
+        self.assertNotIn('begin package', at)
+
+    def test_a_rerun_of_the_same_source_repeats_only_the_checks_that_failed(self):
+        (self.root / 'fail-Release').touch()
+        code, output, at = self.run_checks()
+        self.assertEqual(code, 1, output)
+        self.assertRegex(output, r'\nunit-optimized +FAIL ')
+        (self.root / 'fail-Release').unlink()
+        code, output, at = self.run_checks()
+        self.assertEqual(code, 0, output)
+        for repeated in ('mac', 'build-Release', 'test-Release'):
+            self.assertIn('begin ' + repeated, at)
+        for kept in ('build-Debug', 'test-Debug'):
+            self.assertNotIn('begin ' + kept, at)
+        for step in ('tools-tests', 'unit'):
+            self.assertRegex(output, rf'\n{step} +passed')
+        self.assertIn('PREFLIGHT PASSED', output)
+        self.write('bin/git', self.git_script(status=' M App.swift'))
+        code, output, at = self.run_checks(0, '--allow-dirty')
+        self.assertIn('begin test-Debug', at)
+
+    def git_script(self, status='', remote_tag=2, local_tag=False):
+        return '''case "$1" in
+  rev-parse) case "$*" in *refs/tags/*) exit ''' + ('0' if local_tag else '1') + ''' ;; esac; echo ''' + REVISION + ''' ;;
+  symbolic-ref|branch) echo main ;;
+  ls-files) echo tree ;;
+  ls-remote) exit ''' + str(remote_tag) + ''' ;;
+  status) printf '%s' "''' + status + '''" ;;
+  fetch|diff|tag) ;;
+  *) exit 5 ;;
+esac'''
+
+    def retained_plan(self, commit=REVISION):
+        plan = self.root / 'private/releases/beta-123/plan.json'
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text(json.dumps(dict(channel='beta', shortVersion='1.2.3', version='123', sourceCommit=commit,
+                                        tag='mac-beta-v1.2.3-123', baseURL='https://plan.example')))
+        return plan
+
+    def test_a_missing_approval_stops_the_ship_before_anything_is_built(self):
+        self.env['REFUSE'] = 'beta:direct:123'
+        output = self.ship('beta', expected=1)
+        self.assertIn('nothing was built', output)
+        self.assertEqual((self.root / 'checks').read_text().splitlines(), ['require upload beta:direct:123 --bind-revision'])
+        self.assertFalse((self.root / '.build/preflight').exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+
+    def test_a_rerun_skips_what_already_reached_apple_github_and_the_site(self):
+        self.retained_plan()
+        package = self.root / 'private/releases/beta-123/package'
+        package.mkdir(parents=True)
+        (package / 'Banana.dmg').write_bytes(b'installer')
+        (package / 'Banana.dmg.sha256').write_text('sum')
+        import hashlib
+        (package / 'release.json').write_text(json.dumps(dict(version='123', shortVersion='1.2.3', sourceCommit=REVISION,
+                                              notarized=True, sha256=hashlib.sha256(b'installer').hexdigest())))
+        self.write('bin/gh', 'echo "$*" >> gh-calls; case "$*" in "release view"*) echo published ;; *) exit 9 ;; esac')
+        self.write('bin/curl', 'echo \'sparkle:version="123"\'')
+        output = self.ship('beta', '--skip-preflight')
+        self.assertIn('resuming the release', output)
+        self.assertIn('already holds the notarized installer of 123', output)
+        self.assertIn('mac-beta-v1.2.3-123 is already published', output)
+        self.assertIn('already offers 123', output)
+        self.assertFalse((self.root / 'checks').exists())
+        self.assertNotIn('release edit', (self.root / 'gh-calls').read_text())
+        (package / 'Banana.dmg').write_bytes(b'changed')
+        output = self.ship('beta', '--skip-preflight', expected=1)
+        self.assertIn('Mac build failed', output)
+
+    def test_a_plan_whose_build_was_never_tagged_gives_way_to_the_new_commit(self):
+        for remote_tag, local_tag, replaced in ((2, False, True), (0, False, False), (2, True, False), (128, False, False)):
+            with self.subTest(remote_tag=remote_tag, local_tag=local_tag):
+                plan = self.retained_plan('b' * 40)
+                self.write('bin/git', self.git_script(remote_tag=remote_tag, local_tag=local_tag))
+                output = self.ship('beta', '--skip-preflight', expected=1)
+                self.assertEqual('replacing the plan of bbbbbbbb' in output, replaced, output)
+                self.assertEqual(json.loads(plan.read_text())['sourceCommit'] == REVISION, replaced)
+                self.assertEqual('retained plan does not match' in output, not replaced)
+                plan.unlink()
+
+    def mac_archive(self, folder, build='123'):
+        app = self.root / folder / 'Products/Applications/Banana Beta.app/Contents/Info.plist'
+        app.parent.mkdir(parents=True, exist_ok=True)
+        app.write_bytes(plistlib.dumps(dict(BananaSourceCommit=REVISION, CFBundleShortVersionString='1.2.3',
+                                            CFBundleVersion=build, SUFeedURL='https://plan.example/appcast.xml',
+                                            SUPublicEDKey='key')))
+        (self.root / folder / 'Info.plist').write_bytes(plistlib.dumps(dict(ApplicationProperties=dict(
+            Team='team', CFBundleIdentifier='org.example.banana.beta'))))
+
+    def mac_build(self, mode):
+        shutil.copy(TOOLS / 'mac-distribution/build.sh', self.root / 'tools/mac-distribution/build.sh')
+        self.write('tools/mac-distribution/preserve_symbols.py', 'import sys\nsys.exit(0)')
+        self.write('tools/mac-distribution/release-plan.py', f'print("{REVISION} 1.2.3 123")')
+        (self.root / 'archive-args').unlink(missing_ok=True)
+        (self.root / 'validated').unlink(missing_ok=True)
+        env = dict(self.env, BANANA_DISTRIBUTION_CHANNEL='beta', BANANA_UPDATE_FEED_URL='https://plan.example/appcast.xml',
+                   BANANA_UPDATE_PUBLIC_KEY='key', BANANA_DEVELOPER_ID_PROFILE='profile', BANANA_DEVELOPER_ID_IDENTITY='identity',
+                   BANANA_CHECK_BUILD='123', BANANA_CHECK_VERSION='1.2.3', BANANA_RELEASE_PLAN=str(self.retained_plan()))
+        return subprocess.run(['bash', 'tools/mac-distribution/build.sh', mode], cwd=self.root, env=env,
+                              capture_output=True, text=True, timeout=20)
+
+    def test_an_archive_of_this_commit_and_build_is_checked_and_shipped_without_compiling_again(self):
+        checked, shipped = '.build/mac-distribution/check-beta/Banana.xcarchive', '.build/mac-distribution/Banana.xcarchive'
+        self.mac_archive(checked)
+        result = self.mac_build('check')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / 'archive-args').exists())
+        self.assertIn(checked, (self.root / 'validated').read_text())
+        result = self.mac_build('release')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse((self.root / checked).exists())
+        self.assertIn(shipped, (self.root / 'validated').read_text())
+        for mode in ('check', 'release'):
+            with self.subTest(mode=mode):
+                result = self.mac_build(mode)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse((self.root / 'archive-args').exists())
+                self.assertIn(shipped, (self.root / 'validated').read_text())
+        self.mac_archive(shipped, build='122')
+        self.assertNotEqual(self.mac_build('check').returncode, 0)
+        self.assertIn('archive', (self.root / 'archive-args').read_text())
 
     def test_the_builds_run_side_by_side_and_each_test_pass_runs_alone_after_them(self):
         code, output, at = self.run_checks()

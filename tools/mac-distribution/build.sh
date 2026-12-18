@@ -26,8 +26,6 @@ if [[ "$mode" == check ]]; then
   log_dir=.build/mac-distribution/check-$channel archive=.build/mac-distribution/check-$channel/Banana.xcarchive
   export_dir=$scratch/export
   mkdir -p "$log_dir"
-  python3 tools/mac-distribution/preserve_symbols.py "$archive"
-  rm -rf "$archive"
 fi
 xcodegen generate
 scheme=BananaMacDirect
@@ -57,7 +55,9 @@ else
     "MARKETING_VERSION=$release_version" "CURRENT_PROJECT_VERSION=$release_build")
   [[ "$mode" != release ]] || python3 tools/mac-distribution/release-plan.py --check "$BANANA_RELEASE_PLAN" >/dev/null
   checked=.build/mac-distribution/check-$channel/Banana.xcarchive
-  if [[ "$mode" == release && -d "$checked" ]] && python3 - "$checked" "$source_commit" "$release_version" "$release_build" <<'PY'
+  shipped=.build/mac-distribution/Banana.xcarchive
+  same_build() {
+    [[ "$source_commit" != *-dirty && -d "$1" ]] && python3 - "$1" "$source_commit" "$release_version" "$release_build" <<'PY'
 import os, plistlib, sys
 from pathlib import Path
 apps = list((Path(sys.argv[1]) / 'Products/Applications').glob('*.app'))
@@ -66,10 +66,18 @@ want = {'BananaSourceCommit': sys.argv[2], 'CFBundleShortVersionString': sys.arg
         'SUFeedURL': os.environ['BANANA_UPDATE_FEED_URL'], 'SUPublicEDKey': os.environ['BANANA_UPDATE_PUBLIC_KEY']}
 sys.exit(0 if info and all(info.get(k) == v for k, v in want.items()) else 1)
 PY
-  then
-    python3 tools/mac-distribution/preserve_symbols.py "$archive"
-    rm -rf "$archive"; mv "$checked" "$archive"
-    echo "Adopted the preflight archive of $source_commit ($release_version, $release_build)" > "$log_dir/build-release.log"
+  }
+  if same_build "$checked"; then
+    if [[ "$mode" == release ]]; then
+      python3 tools/mac-distribution/preserve_symbols.py "$shipped"
+      rm -rf "$shipped"; mv "$checked" "$shipped"
+      echo "Adopted the preflight archive of $source_commit ($release_version, $release_build)" > "$log_dir/build-release.log"
+    else
+      echo "Reused the checked archive of $source_commit ($release_version, $release_build)" > "$log_dir/build-release.log"
+    fi
+  elif same_build "$shipped"; then
+    archive=$shipped
+    echo "Reused the release archive of $source_commit ($release_version, $release_build)" > "$log_dir/build-release.log"
   else
     python3 tools/mac-distribution/preserve_symbols.py "$checked"
     rm -rf "$checked"

@@ -205,55 +205,140 @@ mac_plan() {
 
 plan_field() { python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))[sys.argv[2]])' "$1" "$2"; }
 
-mac_release() {
-  local channel=$1 plan=$2 notes=$3 feed_notes=$4 dir=$5
-  local tag version build commit app title prerelease
-  tag=$(plan_field "$plan" tag); version=$(plan_field "$plan" shortVersion)
-  build=$(plan_field "$plan" version); commit=$(plan_field "$plan" sourceCommit)
-  if [ "$channel" = beta ]; then app='Banana Beta.app'; title="Banana Beta $version ($build)"; prerelease=(--prerelease --latest=false)
+mac_names() {  # mac_names CHANNEL PLAN: sets tag version build commit app title prerelease
+  tag=$(plan_field "$2" tag); version=$(plan_field "$2" shortVersion)
+  build=$(plan_field "$2" version); commit=$(plan_field "$2" sourceCommit)
+  if [ "$1" = beta ]; then app='Banana Beta.app'; title="Banana Beta $version ($build)"; prerelease=(--prerelease --latest=false)
   else app='Banana.app'; title="Banana for Mac $version ($build)"; prerelease=(--latest); fi
+}
+
+package_ready() {  # package_ready PLAN DIR: DIR/package holds the plan's notarized installer
+  [ "$DRY_RUN" != 1 ] && [ -f "$2/package/release.json" ] && [ -f "$2/package/Banana.dmg" ] &&
+    [ -f "$2/package/Banana.dmg.sha256" ] && python3 - "$1" "$2/package" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+plan, out = json.load(open(sys.argv[1])), Path(sys.argv[2])
+release = json.loads((out / "release.json").read_text())
+if any(release.get(k) != plan[k] for k in ("version", "shortVersion", "sourceCommit")) or release.get("notarized") is not True:
+    sys.exit(1)
+digest = hashlib.sha256()
+with open(out / "Banana.dmg", "rb") as dmg:
+    for chunk in iter(lambda: dmg.read(1 << 22), b""):
+        digest.update(chunk)
+sys.exit(0 if digest.hexdigest() == release.get("sha256") else 1)
+PY
+}
+
+release_state() {  # release_state TAG: none, published, or "draft TARGET"
+  [ "$DRY_RUN" = 1 ] && { echo none; return; }
+  gh release view "$1" --repo "$REPO_SLUG" --json isDraft,targetCommitish \
+    --jq 'if .isDraft then "draft " + .targetCommitish else "published" end' 2>/dev/null || echo none
+}
+
+remote_tag() {  # remote_tag TAG: 0 when origin has it, 2 when it does not, other on error
+  git ls-remote --exit-code --tags origin "refs/tags/$1" > /dev/null 2>&1
+}
+
+mac_package() {  # mac_package CHANNEL PLAN FEED_NOTES DIR: DIR/package gets the plan's notarized installer
+  local channel=$1 plan=$2 feed_notes=$3 dir=$4 tag version build commit app title prerelease
+  case "$plan" in /*) ;; *) plan="$PWD/$plan" ;; esac
+  mac_names "$channel" "$plan"
+  if package_ready "$plan" "$dir"; then say "  $dir/package already holds the notarized installer of $build"; return 0; fi
 
   step "Mac $channel build"
   mac_direct_env "$channel"
   [ "$DRY_RUN" = 1 ] || [ "$(git rev-parse HEAD)" = "$commit" ] || die "HEAD is not the planned commit"
-  case "$plan" in /*) ;; *) plan="$PWD/$plan" ;; esac
   run env BANANA_RELEASE_PLAN="$plan" tools/mac-distribution/build.sh release || die "Mac build failed"
   step_done
 
-  step "tag and draft $tag"
-  run python3 tools/release/approval.py require upload "$channel:direct:$build" --bind-revision ||
-    die "the direct Mac release needs approval before tagging or notarization"
-  run git tag -a "$tag" "$commit" -m "$title" || die "tag failed"
-  run git push origin "$tag" || die "tag push failed (the private-text guard runs here)"
-  run gh release create "$tag" --repo "$REPO_SLUG" --verify-tag --draft "${prerelease[@]}" \
-    --title "$title" --notes-file "$notes" || die "draft failed"
-  step_done
-
   step "package and notarize"
+  run python3 tools/release/approval.py require upload "$channel:direct:$build" --bind-revision ||
+    die "the direct Mac release needs approval before notarization"
   local sign=()
   if [ "$channel" = beta ]; then need BANANA_SPARKLE_KEY_ACCOUNT_BETA; sign=(--key-account "$BANANA_SPARKLE_KEY_ACCOUNT_BETA")
   else need BANANA_SPARKLE_KEY_FILE_STABLE; sign=(--key-file "$BANANA_SPARKLE_KEY_FILE_STABLE"); fi
   need BANANA_SPARKLE_BIN ASC_KEY_ID ASC_ISSUER_ID
   export ASC_KEY_PATH="${ASC_KEY_PATH:-$HOME/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8}"
+  [ "$DRY_RUN" = 1 ] || rm -rf "$dir/package"
   run python3 tools/mac-distribution/package.py "private/mac-distribution/export/$app" \
     --out "$dir/package" --base-url "$(plan_field "$plan" baseURL)" --sparkle-bin "$BANANA_SPARKLE_BIN" \
     "${sign[@]}" --identity "$BANANA_DEVELOPER_ID_IDENTITY" --notes "$feed_notes" || die "packaging failed"
   [ "$DRY_RUN" = 1 ] || [ -f "$dir/package/release.json" ] || die "no release.json from package.py"
-  run python3 tools/release/approval.py consume upload "$channel:direct:$build" || die "could not archive notarization approval"
   step_done
+}
 
-  step "upload and publish $tag"
-  run gh release upload "$tag" --repo "$REPO_SLUG" "$dir/package/Banana.dmg" "$dir/package/Banana.dmg.sha256" || die "upload failed"
-  run gh release edit "$tag" --repo "$REPO_SLUG" --draft=false "${prerelease[@]}" || die "publish failed"
+mac_draft() {  # mac_draft CHANNEL PLAN NOTES DIR: an unpublished release of the plan's commit carrying DIR's installer
+  local channel=$1 plan=$2 notes=$3 dir=$4 tag version build commit app title prerelease state
+  mac_names "$channel" "$plan"
+  step "draft $tag"
+  state=$(release_state "$tag")
+  if [ "$state" = published ]; then say "  $tag is already published"; step_done; return 0; fi
+  if [ "${state#draft }" != "$state" ] && [ "${state#draft }" != "$commit" ]; then
+    remote_tag "$tag"
+    [ $? = 2 ] || die "a draft of $tag targets ${state#draft }, not $commit, and its tag may exist; resolve it on GitHub"
+    run gh release delete "$tag" --repo "$REPO_SLUG" --yes || die "could not replace the unpublished draft of $tag"
+    state=none
+  fi
+  if [ "$state" = none ]; then
+    run gh release create "$tag" --repo "$REPO_SLUG" --draft --target "$commit" "${prerelease[@]}" \
+      --title "$title" --notes-file "$notes" || die "draft failed"
+  fi
+  local bytes
+  bytes=$( [ "$DRY_RUN" = 1 ] || gh release view "$tag" --repo "$REPO_SLUG" --json assets \
+    --jq '.assets[] | select(.name == "Banana.dmg") | .size' 2>/dev/null)
+  if [ -n "$bytes" ] && [ "$bytes" = "$(stat -f %z "$dir/package/Banana.dmg" 2>/dev/null)" ]; then
+    say "  $tag already carries this installer"
+  else
+    run gh release upload "$tag" --repo "$REPO_SLUG" --clobber "$dir/package/Banana.dmg" "$dir/package/Banana.dmg.sha256" ||
+      die "upload failed"
+  fi
   step_done
+}
 
+mac_publish() {  # mac_publish CHANNEL PLAN NOTES DIR: tag, publish the draft, then the site
+  local channel=$1 plan=$2 notes=$3 dir=$4 tag version build commit app title prerelease
+  mac_names "$channel" "$plan"
+  if [ "$(release_state "$tag")" = published ]; then
+    say "  $tag is already published"
+  else
+    step "tag $tag"
+    run python3 tools/release/approval.py require upload "$channel:direct:$build" --bind-revision ||
+      die "the direct Mac release needs approval before tagging"
+    if [ "$DRY_RUN" != 1 ] && git rev-parse -q --verify "refs/tags/$tag" > /dev/null; then
+      [ "$(git rev-parse "$tag^{commit}")" = "$commit" ] || die "tag $tag exists on another commit"
+    else
+      run git tag -a "$tag" "$commit" -m "$title" || die "tag failed"
+    fi
+    run git push origin "$tag" || die "tag push failed (the private-text guard runs here)"
+    step_done
+    mac_draft "$channel" "$plan" "$notes" "$dir"
+    step "publish $tag"
+    run gh release edit "$tag" --repo "$REPO_SLUG" --draft=false "${prerelease[@]}" || die "publish failed"
+    run python3 tools/release/approval.py consume upload "$channel:direct:$build" || die "could not archive the approval"
+    step_done
+  fi
   site_release "$channel" "$dir" "$version" "$build"
+}
+
+mac_release() {  # mac_release CHANNEL PLAN NOTES FEED_NOTES DIR: package, draft and publish one after another
+  mac_package "$1" "$2" "$4" "$5"
+  mac_draft "$1" "$2" "$3" "$5"
+  mac_publish "$1" "$2" "$3" "$5"
+}
+
+feed_offers() {  # feed_offers ROUTE BUILD: the live update feed offers BUILD
+  curl -fsS "$SITE_HOST/updates/$1/appcast.xml?build=$2" 2>/dev/null | grep -q "sparkle:version=\"$2\""
 }
 
 site_release() {
   local channel=$1 dir=$2 version=$3 build=$4 route=mac name='Mac'
   [ "$channel" = beta ] && { route=mac-beta; name='Mac Beta'; }
   step "stage and publish the site"
+  if [ "$DRY_RUN" != 1 ] && feed_offers "$route" "$build"; then
+    say "  the live $route feed already offers $build"
+    step_done
+    return 0
+  fi
   run python3 tools/mac-distribution/stage-site.py --release "$dir/package" --out "$dir/site" || die "staging failed"
   local allowed=(_headers _redirects "updates/$route/appcast.xml" "updates/$route/release.json")
   if [ "$DRY_RUN" = 1 ]; then
@@ -272,13 +357,17 @@ site_release() {
   [ "$DRY_RUN" = 1 ] && files=("LandingPage/site/_redirects" "LandingPage/site/updates/$route/appcast.xml" "LandingPage/site/updates/$route/release.json")
   local message=(-m "Publish $name $version ($build)")
   [ -z "${BANANA_COMMIT_TRAILER:-}" ] || message+=(-m "$BANANA_COMMIT_TRAILER")
-  run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
+  if [ ${#files[@]} -gt 0 ]; then
+    run git commit "${message[@]}" -- "${files[@]}" || die "site commit failed"
+  else
+    say "  the site files are already committed"
+  fi
   run git push origin HEAD:main || die "pushing the site commit to main failed (main moved?): rebase it onto origin/main, push it to main, then run LandingPage/publish.sh"
   run bash LandingPage/publish.sh || die "site publish failed"
   run curl -fsS -o /dev/null "$SITE_HOST/updates/$route/appcast.xml" || die "the feed is not reachable"
   if [ "$DRY_RUN" != 1 ]; then
     local waited=0
-    until curl -fsS "$SITE_HOST/updates/$route/appcast.xml?build=$build" | grep -q "sparkle:version=\"$build\""; do
+    until feed_offers "$route" "$build"; do
       [ "$waited" -lt "${BANANA_FEED_WAIT:-180}" ] || die "the live $route feed does not offer build $build yet"
       sleep 10; waited=$((waited + 10))
     done

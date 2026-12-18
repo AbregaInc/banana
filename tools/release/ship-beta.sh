@@ -46,31 +46,47 @@ say "Ship Beta $version ($build) from $(git rev-parse --short HEAD) (origin/main
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-if require_clean_tree; then
-  say "  checking build $build is the next free one"
-  probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")
-  mac_plan beta "$version" "$build" "$probe/plan.json"
-  rm -rf "$probe"
-elif [ "$DRY_RUN" = 1 ]; then
-  say "  (dry run continues; a real run stops here, and the plan below needs a clean tree)"
-else
-  die "commit or remove these first: a release is made from a clean commit"
+plan=$OUT/plan.json
+if [ "$DRY_RUN" != 1 ] && [ "$testflight" = 0 ] && [ -f "$plan" ] && [ "$(plan_field "$plan" sourceCommit)" != "$(git rev-parse HEAD)" ]; then
+  remote_tag "$(plan_field "$plan" tag)"
+  if [ $? = 2 ] && ! git rev-parse -q --verify "refs/tags/$(plan_field "$plan" tag)" > /dev/null; then
+    say "  replacing the plan of $(plan_field "$plan" sourceCommit | cut -c1-8): build $build was never tagged"
+    rm -rf "$plan" "$OUT/package"
+  fi
 fi
+if [ "$DRY_RUN" != 1 ] && [ -f "$plan" ] && [ "$(plan_field "$plan" sourceCommit)" = "$(git rev-parse HEAD)" ]; then
+  say "  resuming the release of $(git rev-parse --short HEAD): finished steps are skipped"
+fi
+
+if ! require_clean_tree; then
+  [ "$DRY_RUN" = 1 ] || die "commit or remove these first: a release is made from a clean commit"
+  say "  (dry run continues; a real run stops here, and the plan below needs a clean tree)"
+fi
+
+if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
+  approvals=("beta:direct:$build")
+  if [ "$testflight" = 1 ]; then approvals+=("beta:ios:$build" "beta:mac:$build"); fi
+  for scope in "${approvals[@]}"; do
+    python3 tools/release/approval.py require upload "$scope" --bind-revision || die "approval missing: nothing was built"
+  done
+  if [ "$public" = 1 ]; then
+    python3 tools/release/approval.py require beta "$build" --bind-revision || die "approval missing: nothing was built"
+  fi
+fi
+
+step plan
+[ "$DRY_RUN" = 1 ] && rm -f "$plan"   # a dry run plans into its temp folder every time
+mac_plan beta "$version" "$build" "$plan"
+step_done
 
 if [ "$preflight" = 1 ]; then
   if [ "$testflight" = 1 ]; then unit=(--testflight ${unit[@]+"${unit[@]}"}); fi
   if [ "$ios" = 1 ]; then unit=(--ios ${unit[@]+"${unit[@]}"}); fi
-  unit=(--reuse ${unit[@]+"${unit[@]}"})
+  unit=(--reuse --package "$(printf '%q ' tools/release/package-mac.sh beta "$plan" "$notes" "$feed_notes" "$OUT")" ${unit[@]+"${unit[@]}"})
   release_preflight beta "$build" "$version" ${unit[@]+"${unit[@]}"}
 else
   [ "$DRY_RUN" = 1 ] || require_clean_tree || die "commit or remove these first"
 fi
-
-step plan
-plan=$OUT/plan.json
-[ "$DRY_RUN" = 1 ] && rm -f "$plan"   # a dry run plans into its temp folder every time
-mac_plan beta "$version" "$build" "$plan"
-step_done
 
 if [ "$testflight" = 1 ]; then
   if [ "$public" = 1 ]; then
@@ -125,7 +141,13 @@ PY
   step_done "$ios_status"
 fi
 
-mac_release beta "$plan" "$notes" "$feed_notes" "$OUT"
+if [ "$DRY_RUN" = 1 ] && [ "$preflight" = 1 ]; then
+  say "  (the preflight's package step above notarizes and uploads the draft; a real run finishes what it left)"
+else
+  mac_package beta "$plan" "$feed_notes" "$OUT"
+  mac_draft beta "$plan" "$notes" "$OUT"
+fi
+mac_publish beta "$plan" "$notes" "$OUT"
 
 if [ "$install_mac" = 1 ]; then
   step "install on this Mac"

@@ -10,6 +10,7 @@ import time
 
 GIB = 1024 ** 3
 HOUR = 3600
+CACHE_LIMIT_GIB = float(os.environ.get("BANANA_CACHE_LIMIT_GB", "15"))
 BUILD_NAMES = {"sim", "mac-check", "ios-beta", "ios-owner", "physical-stress-dd"}
 OUTPUTS = {"Build", "Index.noindex", "CompilationCache.noindex", "ModuleCache.noindex",
            "SDKStatCaches.noindex", "SDKExplicitPrecompiledModules"}
@@ -33,6 +34,10 @@ def tier(free):
     if free < 100:
         return "low"
     return "routine" if free < 150 else "healthy"
+
+
+def clears_cache(size, free):
+    return size >= CACHE_LIMIT_GIB or tier(free) == "critical"
 
 
 def safe_dir(path):
@@ -148,7 +153,7 @@ def sweep(root, dry, preflight):
     cache = caches / "banana-xcode-cas"
     if safe_dir(cache):
         size = int(subprocess.check_output(["du", "-sk", cache]).split()[0]) / 1048576
-        if size >= 15 or before < 50:
+        if clears_cache(size, before):
             remove(cache, 0, dry, active)
     for path in backups(caches / "banana-app-backups"):
         remove(path, 0, dry, active)

@@ -85,6 +85,11 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse((self.root / "locks/xcode.lock").exists())
 
+    def test_the_compiler_cache_goes_only_over_its_budget_or_when_builds_would_stop(self):
+        for size, free, cleared in [(0.6, 36, False), (14.9, 21, False), (15, 120, True), (2, 19.9, True)]:
+            with self.subTest(size=size, free=free):
+                self.assertEqual(storage.clears_cache(size, free), cleared)
+
     def test_pressure(self):
         self.assertEqual([storage.tier(n) for n in (19, 20, 50, 100, 150)],
                          ["critical", "urgent", "low", "routine", "healthy"])

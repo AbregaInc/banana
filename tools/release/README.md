@@ -10,8 +10,8 @@ They replace the per-build scripts that were copied with `sed` from the previous
 | Command | What it does |
 |---|---|
 | `tools/preflight.sh --channel stable --build N --version V` | Check the App Store archives, Mac launch evidence, direct Mac build and tests. Use `--channel appstore` to check only the Apple distribution. |
-| `tools/preflight.sh --channel beta --build N --version V` | Check the direct Mac Beta build and tests. Add `--ios` for the device build, `--testflight` for both Beta TestFlight archives. It holds the build lock once and runs the tools tests, the archives and both unit builds side by side; the Debug and optimized unit tests, which include wall-clock budgets, then run one after the other with nothing else compiling. A full pass is recorded for its source, and `ship-beta.sh` accepts that record in place of running the checks again. |
-| `tools/release/ship-beta.sh N --version V --notes-file F [--testflight]` | Publish direct Mac Beta. Add `--testflight` to upload the two Beta archives or `--public-beta --what-to-test F --review-notes F` to also submit for external testing. |
+| `tools/preflight.sh --channel beta --build N --version V` | Check the direct Mac Beta build and tests. Add `--ios` for the device build, `--testflight` for both Beta TestFlight archives. It holds the build lock once and runs the tools tests, the archives and both unit builds side by side; the Debug and optimized unit tests, which include wall-clock budgets, then run one after the other with nothing else compiling. A full pass is recorded for its source, and `ship-beta.sh` accepts that record in place of running the checks again. Each passed test step is recorded too, so a rerun of the same source repeats only what failed; a Mac archive of the same commit, version and build is checked and shipped again without compiling. |
+| `tools/release/ship-beta.sh N --version V --notes-file F [--testflight]` | Publish direct Mac Beta. Add `--testflight` to upload the two Beta archives or `--public-beta --what-to-test F --review-notes F` to also submit for external testing. It checks the approvals before building anything, notarizes and uploads the installer to an unpublished draft while the unit tests run, and tags and publishes only after they pass. Run it again with the same arguments after any failure or interruption: it resumes, skipping what already reached Apple, GitHub and the site. |
 | `tools/release/ship-stable.sh N --version V --notes-file F` | Upload both App Store builds and publish the direct Stable Mac download. App Review submission is a separate step. |
 | `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
 | `python3 tools/release/approval.py approve\|require\|status …` | The owner's recorded word for an upload, a submission, the listing, the public group or a production deploy. Every Apple-bound script and `deploy-service.sh prod` checks it first. |
@@ -143,6 +143,11 @@ $EDITOR private/releases/notes-116.md                  # what changed, for GitHu
 tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --dry-run
 tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --install-mac
 ```
+
+A first run takes about 25 minutes: the builds side by side, then the unit tests with notarization and
+the upload beside them, then about a minute to tag and publish. Give an agent's background command a
+60-minute limit, start no other build while it runs (they queue on the build lock and slow it down),
+and don't run the unit suites beforehand: the release runs them. After a failure, rerun the same command.
 
 The feed shows one line: `--feed-notes TEXT`, or the notes file's first line of text.
 

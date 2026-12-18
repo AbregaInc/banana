@@ -27,8 +27,8 @@ Check ~/Library/Logs/Banana/storage.log for activity and free space. Stop schedu
   final results and reports before touching <study>/.finalized. Remove the marker before reopening.
 - The compiler cache budget is 15 GiB. Keep two timestamped rollback apps per channel.
 - Target 150 GiB free. Hourly checks at :15 below 100 GiB notify and shorten idle compilation
-  retention to six hours. Below 50 GiB the build lock runs cleanup first and clears the compiler
-  cache. Below 20 GiB after cleanup the build stops. Notifications repeat at most twice daily per tier.
+  retention to six hours. Below 50 GiB the build lock runs cleanup first. It clears the compiler
+  cache only over its budget or below 20 GiB free. Below 20 GiB after cleanup the build stops. Notifications repeat at most twice daily per tier.
 - The nightly job only removes generated directories and expired scratch. Keep release packages,
   debug symbols, datasets, model weights, VMs and conversation history outside disposable paths.
 

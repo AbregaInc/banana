@@ -7,15 +7,17 @@ cd "$(dirname "$0")/.."
 usage() {
   cat <<'USAGE'
 Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight] [--ios] [--reuse]
-       [--build N] [--version V] [--skip step,step] [--allow-dirty] [--dry-run] [test classes...]
+       [--build N] [--version V] [--skip step,step] [--package CMD] [--allow-dirty] [--dry-run] [test classes...]
 Beta checks the direct Mac app. Add --ios for the iOS device app, --testflight for both Beta archives.
 A full Beta pass is recorded for its source; --reuse accepts that record and runs nothing.
+Each passed test step is recorded for its source too, so a rerun of the same source repeats only what failed.
+--package runs CMD beside the unit tests once the builds pass; its result does not decide the preflight.
 Stable checks both App Store archives, Mac launch evidence and the direct Mac app.
 Appstore runs the Stable checks for Apple distribution only.
 USAGE
 }
 
-channel=beta testflight=0 ios=0 reuse=0 skip="" allow_dirty=0 build="" version="" tests=()
+channel=beta testflight=0 ios=0 reuse=0 skip="" allow_dirty=0 build="" version="" package="" tests=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --channel) channel=$2; shift 2 ;;
@@ -25,6 +27,7 @@ while [ $# -gt 0 ]; do
     --build) build=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --skip) skip=",$2,"; shift 2 ;;
+    --package) package=$2; shift 2 ;;
     --allow-dirty) allow_dirty=1; shift ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -41,6 +44,7 @@ export BANANA_TESTFLIGHT_VERSION="$version"
 recordable=0
 if [ "$channel" = beta ] && [ "$testflight" = 0 ] && [ -z "$skip" ] && [ "$allow_dirty" = 0 ] &&
    [ ${#tests[@]} -eq 0 ] && [ "$DRY_RUN" != 1 ]; then recordable=1; fi
+filtered=${#tests[@]}
 [ ${#tests[@]} -gt 0 ] || tests=(BananaTests)
 if [ "$recordable" = 1 ] && [ "$reuse" = 1 ] && require_clean_tree > /dev/null; then
   record=$(preflight_record "$channel")
@@ -62,13 +66,28 @@ if [ "$DRY_RUN" != 1 ]; then
   OUT=$(cd "$OUT" && pwd -P) || die "cannot open the preflight directory"
 fi
 failed=0
+records=""
+if [ "$DRY_RUN" != 1 ] && [ "$allow_dirty" = 0 ] && [ "$filtered" = 0 ] && require_clean_tree > /dev/null; then
+  records="$PREFLIGHT_RECORDS/checks-$(source_fingerprint)"
+fi
+REUSABLE=" tools-tests unit unit-optimized service "
+passed_before() { [ -n "$records" ] && [[ "$REUSABLE" == *" $1 "* ]] && [ -f "$records/$1" ]; }
+remember() {
+  [ -n "$records" ] && [[ "$REUSABLE" == *" $1 "* ]] || return 0
+  mkdir -p "$records" && date '+%Y-%m-%d %H:%M' > "$records/$1"
+}
 skipped() { [[ "$skip" == *",$1,"* ]] && { SUMMARY+=("$(printf '%-34s %-6s' "$1" skip)"); return 0; }; return 1; }
 check() {  # check NAME CMD...: one step, recorded pass/FAIL, never stops the run
   local name=$1; shift
   skipped "$name" && return 0
+  if passed_before "$name"; then
+    say "  $name passed for this source at $(cat "$records/$name"); not run again"
+    SUMMARY+=("$(printf '%-34s %-6s' "$name" passed)")
+    return 0
+  fi
   step "$name"
   [ "$DRY_RUN" = 1 ] || : > "$STEP_LOG" || die "cannot write $STEP_LOG"
-  if "$@"; then step_done ok; else step_done FAIL; failed=1; fi
+  if "$@"; then step_done ok; remember "$name"; else step_done FAIL; failed=1; fi
 }
 
 say "preflight: $channel, build $build, version $version, $(git rev-parse --short HEAD) on $(git branch --show-current), BUILD_JOBS=$BUILD_JOBS"
@@ -167,10 +186,16 @@ print("    %s passed, %s failed, %s skipped" % (d.get("passedTests"), d.get("fai
   return $rc
 }
 unit_build_lane() {
-  [[ "$skip" == *",unit,"* ]] || check unit-build unit_build Debug Banana .build/sim
+  [[ "$skip" == *",unit,"* ]] || passed_before unit || check unit-build unit_build Debug Banana .build/sim
 }
 optimized_build_lane() {
-  [[ "$skip" == *",unit-optimized,"* ]] || check unit-optimized-build unit_build Release BananaModelTests .build/sim-release
+  [[ "$skip" == *",unit-optimized,"* ]] || passed_before unit-optimized ||
+    check unit-optimized-build unit_build Release BananaModelTests .build/sim-release
+}
+package_lane() {
+  step package
+  if [ "$DRY_RUN" = 1 ]; then DRY_RUN=1 bash -c "$package"; step_done; return; fi
+  if DRY_RUN=0 bash -c "$package" > "$STEP_LOG" 2>&1; then step_done ok; else step_done FAIL; say "  package step failed; see $STEP_LOG"; fi
 }
 
 say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the unit tests then run alone"
@@ -179,6 +204,10 @@ lane b apple_lane
 lane c unit_build_lane
 lane d optimized_build_lane
 join_lanes
+if [ -n "$package" ] && [ "$failed" = 0 ]; then
+  say "  packaging beside the unit tests"
+  lane p package_lane
+fi
 check unit unit_run Debug Banana .build/sim
 check unit-optimized unit_run Release BananaModelTests .build/sim-release
 
@@ -194,6 +223,7 @@ service_tests() {
   (cd Service && run npm test)
 }
 check service service_tests
+join_lanes
 
 summary
 if [ "$DRY_RUN" = 1 ]; then say "PREFLIGHT DRY RUN: nothing was built"
