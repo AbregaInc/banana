@@ -42,6 +42,9 @@ Check ~/Library/Logs/Banana/storage.log for activity and free space. Stop schedu
   `sim-phone` / `sim-pad` per simulator, and a guard per derived-data folder.
   `banana_xcode` and `tools/ui-tests.sh` take their own; a bare compiling command goes through
   `tools/agents/xcode-lock.sh CMD`.
+- A release goes first. `ship-beta.sh` holds a `release` lock from its plan to the Mac install:
+  new `build` and simulator jobs wait for it, while jobs already running finish beside its
+  builds. Its optimized unit tests still wait for those to end, so timing budgets run on a quiet Mac.
 - One derived-data folder per purpose, reused: `.build/sim` (simulator builds and tests),
   `.build/mac-check` (Mac compile checks). A build made to answer one question is deleted when
   answered. `tools/clean-builds.sh [--worktrees]` before a final report; `.keep-build` keeps a folder.

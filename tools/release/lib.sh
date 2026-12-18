@@ -144,6 +144,25 @@ check_mac_direct() {
   run env BANANA_CHECK_BUILD="$2" BANANA_CHECK_VERSION="$3" tools/mac-distribution/build.sh check
 }
 
+release_priority() {
+  [ "$DRY_RUN" = 1 ] && return 0
+  [ "${BANANA_NO_LOCK:-0}" = 1 ] && return 0
+  [[ ":${BANANA_LOCKS_HELD:-}:" == *":release:"* ]] && return 0
+  [ -x tools/agents/xcode-lock.sh ] || return 0
+  say "  this release goes ahead of agent builds; new ones wait until it is out"
+  tools/agents/xcode-lock.sh --take release "$$" "$1" || die "the release could not start (disk space or another release)"
+  RELEASE_PRIORITY=1
+  export BANANA_LOCKS_HELD="release${BANANA_LOCKS_HELD:+:$BANANA_LOCKS_HELD}"
+}
+
+release_priority_end() {
+  [ "${RELEASE_PRIORITY:-0}" = 1 ] || return 0
+  tools/agents/xcode-lock.sh --drop release "$$"
+  RELEASE_PRIORITY=0
+  BANANA_LOCKS_HELD=$(printf '%s' ":$BANANA_LOCKS_HELD:" | sed 's/:release:/:/; s/^://; s/:$//')
+  export BANANA_LOCKS_HELD
+}
+
 release_preflight() {
   local channel=$1 build=$2 version=$3
   shift 3

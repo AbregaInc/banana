@@ -168,9 +168,13 @@ unit_run() {  # unit_run CONFIGURATION SCHEME DERIVED_DATA
   done
   local booted=1
   [ "$DRY_RUN" = 1 ] || xcrun simctl list devices booted | grep -q "$BANANA_SIM_PHONE" || booted=0
-  local result="$OUT/unit-$config-$(date +%Y%m%d-%H%M%S).xcresult"
+  local result="$OUT/unit-$config-$(date +%Y%m%d-%H%M%S).xcresult" quiet=()
+  if [ "$config" = Release ] && [[ ":${BANANA_LOCKS_HELD:-}:" == *":release:"* ]] &&
+     [[ ":${BANANA_LOCKS_HELD:-}:" != *":build:"* ]]; then
+    quiet=(env BANANA_RELEASE_QUIET=1 tools/agents/xcode-lock.sh -l build)
+  fi
   [ "$DRY_RUN" = 1 ] || rm -rf "$OUT/simulator-$config"
-  run tools/simulator-run.sh phone "${BANANA_SIM_MODE:-slim}" "$OUT/simulator-$config" -- xcodebuild test-without-building -project Banana.xcodeproj \
+  run ${quiet[@]+"${quiet[@]}"} tools/simulator-run.sh phone "${BANANA_SIM_MODE:-slim}" "$OUT/simulator-$config" -- xcodebuild test-without-building -project Banana.xcodeproj \
     -scheme "$scheme" -configuration "$config" -destination "platform=iOS Simulator,id=$BANANA_SIM_PHONE" \
     -derivedDataPath "$derived" -resultBundlePath "$result" -collect-test-diagnostics never "${only[@]}" \
     -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300
@@ -188,6 +192,8 @@ print("    %s passed, %s failed, %s skipped" % (d.get("passedTests"), d.get("fai
 }
 unit_build_lane() {
   [[ "$skip" == *",unit,"* ]] || passed_before unit || check unit-build unit_build Debug Banana .build/sim
+  [ "$failed" = 0 ] || return 0
+  check unit unit_run Debug Banana .build/sim
 }
 optimized_build_lane() {
   [[ "$skip" == *",unit-optimized,"* ]] || passed_before unit-optimized ||
@@ -199,7 +205,7 @@ package_lane() {
   if DRY_RUN=0 bash -c "$package" > "$STEP_LOG" 2>&1; then step_done ok; else step_done FAIL; say "  package step failed; see $STEP_LOG"; fi
 }
 
-say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the unit tests then run alone"
+say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the Debug unit tests start once their build is done, the optimized ones then run alone"
 lane a tools_lane
 if [ "$channel" = beta ] && { [ "$ios" = 1 ] || [ "$testflight" = 1 ]; }; then lane e ios_beta_lane; fi
 lane b apple_lane
@@ -210,7 +216,6 @@ if [ -n "$package" ] && [ "$failed" = 0 ]; then
   say "  packaging beside the unit tests"
   lane p package_lane
 fi
-check unit unit_run Debug Banana .build/sim
 check unit-optimized unit_run Release BananaModelTests .build/sim-release
 
 service_tests() {

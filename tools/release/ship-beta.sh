@@ -41,7 +41,7 @@ export DRY_RUN
 
 if [ "$DRY_RUN" = 1 ]; then OUT=$(mktemp -d "${TMPDIR:-/tmp}/ship-beta-$build.XXXXXX"); else OUT=private/releases/beta-$build; fi
 mkdir -p "$OUT"; OUT=$(cd "$OUT" && pwd -P)
-trap 'summary' EXIT
+trap 'release_priority_end; summary' EXIT
 say "Ship Beta $version ($build) from $(git rev-parse --short HEAD) (origin/main)$([ "$DRY_RUN" = 1 ] && echo ', dry run')"
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
@@ -73,6 +73,8 @@ if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
     python3 tools/release/approval.py require beta "$build" --bind-revision || die "approval missing: nothing was built"
   fi
 fi
+
+release_priority "ship-beta $build"
 
 step plan
 [ "$DRY_RUN" = 1 ] && rm -f "$plan"   # a dry run plans into its temp folder every time
@@ -161,6 +163,8 @@ if [ "$install_mac" = 1 ]; then
   run tools/release/install-mac.sh beta "$OUT/package/Banana.dmg" || die "Mac install failed"
   step_done
 fi
+
+release_priority_end
 
 if [ -n "${ios_job:-}" ]; then
   step "iOS Beta install result"

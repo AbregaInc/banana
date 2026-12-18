@@ -1,6 +1,7 @@
 #!/bin/zsh
 emulate -L zsh
 root="${BANANA_LOCK_DIR:-$HOME/.config/banana-agents}"
+here=${0:A:h}
 mkdir -p "$root"
 
 lock_dir() {  # name -> folder; "build" keeps the original path so old and new callers share it
@@ -36,6 +37,36 @@ stale() {  # lock folder whose owner and command have both gone
   [ -n "$child" ] && alive "$child" "$cstart" && return 1
   return 0
 }
+
+storage_check() {
+  local storage="$here/storage.py" available
+  [[ -f "$storage" ]] || return 0
+  available=$(df -k . | awk 'END {print $4}')
+  [[ "$available" == <-> ]] && (( available < 50 * 1048576 )) || return 0
+  python3 "$storage" --preflight --root "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+}
+
+if [ "${1:-}" = --take ]; then
+  name=${2:?usage: --take NAME PID LABEL}; holder=${3:?usage: --take NAME PID LABEL}; label=${4:-$name}
+  dir=$(lock_dir "$name"); said=""
+  until mkdir "$dir" 2>/dev/null; do
+    if stale "$dir"; then rm -rf "$dir"; continue; fi
+    owner=$(cat "$dir/owner" 2>/dev/null)
+    if [ "$owner" != "$said" ]; then print -u2 "xcode-lock: waiting for $name ($owner)"; said=$owner; fi
+    sleep "${BANANA_LOCK_POLL:-5}"
+  done
+  print -r -- "$holder $(date '+%H:%M') $label" > "$dir/owner"
+  started "$holder" > "$dir/start"
+  storage_check || { rm -rf "$dir"; exit 1; }
+  exit 0
+fi
+
+if [ "${1:-}" = --drop ]; then
+  name=${2:?usage: --drop NAME PID}; holder=${3:?usage: --drop NAME PID}
+  dir=$(lock_dir "$name")
+  [ "$(cut -d' ' -f1 "$dir/owner" 2>/dev/null)" = "$holder" ] && rm -rf "$dir"
+  exit 0
+fi
 
 if [ "${1:-}" = --status ]; then
   for dir in "$root"/*.lock(N); do
@@ -76,6 +107,24 @@ while :; do
   for i in {1..${#wanted}}; do
     n=${wanted[$i]}; dir=$(lock_dir "$n")
     [[ "$held" == *":$n:"* ]] && continue
+    if [ "$n" = build ] || [[ "$n" == sim-* ]]; then
+      if [[ "$held" == *":release:"* ]]; then
+        [ "$n" != build ] || [ "${BANANA_RELEASE_QUIET:-0}" = 1 ] || continue
+      else
+        rdir=$(lock_dir release)
+        if [ -d "$rdir" ]; then
+          rowner=$(cut -d' ' -f1 "$rdir/owner" 2>/dev/null)
+          if [ -n "$rowner" ] && ancestor "$rowner"; then
+            :
+          elif stale "$rdir"; then
+            rm -rf "$rdir"
+          else
+            blocked="the release ($(cat "$rdir/owner" 2>/dev/null))"
+            break
+          fi
+        fi
+      fi
+    fi
     if mkdir "$dir" 2>/dev/null; then
       print -r -- "$$ $(date '+%H:%M') $*" > "$dir/owner"
       started $$ > "$dir/start"
@@ -107,12 +156,8 @@ export BANANA_LOCKS_HELD="$held"
 child=""
 trap 'release; exit 130' INT
 trap 'release; exit 143' TERM HUP
-storage="${0:A:h}/storage.py"
-if (( ${mine[(I)build]} )) && [[ -f "$storage" && "${2:-}" != *storage.py && "${1:t}" != clean-builds.sh ]]; then
-  available=$(df -k . | awk 'END {print $4}')
-  if [[ "$available" == <-> ]] && (( available < 50 * 1048576 )); then
-    python3 "$storage" --preflight --root "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || { release; exit 1; }
-  fi
+if (( ${mine[(I)build]} )) && [[ "${2:-}" != *storage.py && "${1:t}" != clean-builds.sh ]]; then
+  storage_check || { release; exit 1; }
 fi
 "$@" <&0 &
 child=$!

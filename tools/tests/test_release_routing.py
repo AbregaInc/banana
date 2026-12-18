@@ -160,12 +160,12 @@ touch "$2/Test.pkg"''')
         self.assertNotIn('-scheme BananaBeta ', self.ship('beta', '--dry-run'))
         self.assertIn('-scheme BananaBeta ', self.ship('beta', '--install-devices', '--dry-run'))
 
-    def run_checks(self, mac_exit=0, *extra):
+    def run_checks(self, mac_exit=0, *extra, mac_seconds=1):
         self.write('bin/xcrun', 'exit 0')
         self.write('tools/tests/test_nothing.py', 'import unittest\n\n\nclass Nothing(unittest.TestCase):\n    def test_nothing(self):\n        pass\n')
         timed = 'echo "begin $name" >> events; sleep 1; echo "end $name" >> events'
         configuration = 'config=""; prev=""; for a in "$@"; do [ "$prev" = -configuration ] && config=$a; prev=$a; done'
-        self.write('tools/mac-distribution/build.sh', f'name=mac; {timed}; exit {mac_exit}')
+        self.write('tools/mac-distribution/build.sh', f'name=mac; {timed.replace("sleep 1", f"sleep {mac_seconds}")}; exit {mac_exit}')
         self.write('tools/simulator-run.sh', f'{configuration}; name=test-$config; {timed}; [ ! -e fail-$config ]')
         with open(self.root / 'tools/config.sh', 'a') as config:
             config.write(f'banana_xcode() {{ {configuration}; name=build-$config; {timed}; }}\n')
@@ -182,7 +182,7 @@ touch "$2/Test.pkg"''')
         self.assertEqual(code, 0, output)
         self.assertLess(at['begin ios-beta'], at['end mac'])
         self.assertLess(at['begin mac'], at['end ios-beta'])
-        self.assertGreater(at['begin test-Debug'], at['end ios-beta'])
+        self.assertGreater(at['begin test-Release'], at['end ios-beta'])
         self.assertRegex(output, r'\nios-beta +ok ')
 
     def test_packaging_runs_beside_the_unit_tests_and_does_not_decide_the_preflight(self):
@@ -191,7 +191,7 @@ touch "$2/Test.pkg"''')
         self.assertEqual(code, 0, output)
         builds = max(at[name] for name in ('end mac', 'end build-Debug', 'end build-Release'))
         self.assertGreater(at['begin package'], builds)
-        self.assertLess(at['begin package'], at['end test-Debug'])
+        self.assertLess(at['begin package'], at['end test-Release'])
         self.assertRegex(output, r'\npackage +FAIL ')
         self.assertIn('PREFLIGHT PASSED', output)
         code, output, at = self.run_checks(4, '--package', package)
@@ -332,10 +332,16 @@ esac'''
                    'open("events", "a").write("end devices\\n")\n')
         self.write('bin/gh', 'echo "gh $1" >> events; case "$*" in "release view"*) echo published ;; *) exit 9 ;; esac')
         self.write('bin/curl', 'echo \'sparkle:version="123"\'')
+        self.write('tools/agents/xcode-lock.sh', 'echo "lock $1 $2 held=${BANANA_LOCKS_HELD:-}" >> events')
         output = self.ship('beta', '--skip-preflight', '--install-devices')
         events = (self.root / 'events').read_text().splitlines()
         self.assertLess(events.index('begin devices'), events.index('gh release'))
         self.assertLess(events.index('gh release'), events.index('end devices'))
+        take = next(i for i, line in enumerate(events) if line.startswith('lock --take release'))
+        drop = next(i for i, line in enumerate(events) if line.startswith('lock --drop release'))
+        self.assertLess(take, events.index('gh release'))
+        self.assertLess(events.index('gh release'), drop)
+        self.assertLess(drop, events.index('end devices'))
         self.assertRegex(output, r'iOS Beta install result +ok')
         self.assertIn('Beta 1.2.3 (123) shipped', output)
 
@@ -392,14 +398,16 @@ esac'''
         self.assertNotEqual(self.mac_build('check').returncode, 0)
         self.assertIn('archive', (self.root / 'archive-args').read_text())
 
-    def test_the_builds_run_side_by_side_and_each_test_pass_runs_alone_after_them(self):
-        code, output, at = self.run_checks()
+    def test_the_debug_tests_start_beside_the_builds_and_the_optimized_tests_run_alone_after_them(self):
+        code, output, at = self.run_checks(mac_seconds=4)
         self.assertEqual(code, 0, output)
         self.assertLess(at['begin build-Release'], at['end mac'])
         self.assertLess(at['begin build-Debug'], at['end mac'])
         self.assertLess(at['begin mac'], at['end build-Release'])
+        self.assertGreater(at['begin test-Debug'], at['end build-Debug'])
+        self.assertLess(at['end test-Debug'], at['end mac'])
         builds = max(at[name] for name in ('end mac', 'end build-Debug', 'end build-Release'))
-        self.assertGreater(at['begin test-Debug'], builds)
+        self.assertGreater(at['begin test-Release'], builds)
         self.assertGreater(at['begin test-Release'], at['end test-Debug'])
         for step in ('tools-tests', 'mac-beta', 'unit-build', 'unit', 'unit-optimized-build', 'unit-optimized'):
             self.assertRegex(output, rf'\n{step} +ok ')
