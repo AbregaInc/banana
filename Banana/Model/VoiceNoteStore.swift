@@ -385,7 +385,7 @@ final class VoiceNoteStore: ObservableObject {
         }
 
         guard result.playableDuration >= 0.6 else {
-            #if os(macOS)
+            #if os(macOS) && BANANA_FEATURE_VOICE
             meetingBypassAECByFilename.removeValue(forKey: filename)
             #endif
             try? FileManager.default.removeItem(
