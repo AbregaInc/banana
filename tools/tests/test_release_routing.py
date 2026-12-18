@@ -265,6 +265,11 @@ esac'''
         self.assertIn('Mac stable build', output)
         self.assertIn('require upload stable:direct:123 --bind-revision', output)
 
+    def test_stable_notarizes_the_mac_app_beside_the_unit_tests(self):
+        output = self.ship('stable', '--dry-run')
+        self.assertIn('packaging beside the unit tests', output)
+        self.assertLess(output.index('package and notarize'), output.index('upload App Store ios'))
+
     def test_a_stable_rerun_sends_apple_only_the_builds_it_does_not_have(self):
         plan = self.root / 'private/releases/stable-123/plan.json'
         plan.parent.mkdir(parents=True)

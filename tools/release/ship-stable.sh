@@ -72,6 +72,7 @@ fi
 
 if [ "$preflight" = 1 ]; then
   [ "$store" = ios ] && unit=(--skip mac-appstore,mac-appstore-launch ${unit[@]+"${unit[@]}"})
+  unit=(--package "$(printf '%q ' tools/release/package-mac.sh stable "$plan" "$notes" "$feed_notes" "$OUT")" ${unit[@]+"${unit[@]}"})
   release_preflight stable "$build" "$version" ${unit[@]+"${unit[@]}"}
 else
   [ "$DRY_RUN" = 1 ] || require_clean_tree || die "commit or remove these first"
