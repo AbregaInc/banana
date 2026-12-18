@@ -22,6 +22,11 @@ while [ $# -gt 0 ]; do
     esac
 done
 verb=deleted; [ "$dry" = 1 ] && verb="would delete"
+left=$(mktemp "${TMPDIR:-/tmp}/clean-builds.XXXXXX")
+trap 'rm -f "$left"' EXIT
+remove() {
+    rm -rf "$1" 2>/dev/null || { echo "could not delete $1"; echo "$1" >> "$left"; }
+}
 
 executables=$(ps -axww -o comm=) || { echo "Cannot check running programs" >&2; exit 1; }
 
@@ -32,7 +37,7 @@ clean() {
     if printf '%s\n' "$executables" | grep -Fq -- "$full/"; then echo "in use  $1 (running program)"; return 0; fi
     if pgrep -f "xcodebuild.*($1|$full)" >/dev/null 2>&1; then echo "in use  $1"; return 0; fi
     echo "$verb $1 ($(du -sh "$1" 2>/dev/null | cut -f1))"
-    [ "$dry" = 1 ] || rm -rf "$1"
+    [ "$dry" = 1 ] || remove "$1"
 }
 
 sweep() {  # sweep BUILD_DIR: everything in a .build but the symbols and marked folders
@@ -63,7 +68,7 @@ if [ "$worktrees" = 1 ]; then
     for dir in "$HOME"/Library/Developer/Xcode/DerivedData/*-*; do
         [ -d "$dir" ] || continue
         [ -n "$(find "$dir" -maxdepth 1 -mtime -3 2>/dev/null | head -1)" ] && continue
-        if [ "$(du -sk "$dir" | cut -f1)" -lt 1024 ]; then [ "$dry" = 1 ] || rm -rf "$dir"; continue; fi
+        if [ "$(du -sk "$dir" | cut -f1)" -lt 1024 ]; then [ "$dry" = 1 ] || remove "$dir"; continue; fi
         clean "$dir"
     done
 fi
@@ -77,7 +82,7 @@ if [ -d "$cas" ]; then
         echo "in use  $cas (${cas_gb} GB, over its cap; a build is running)"
     else
         echo "$verb $cas (${cas_gb} GB, over its ${BANANA_CACHE_LIMIT_GB:-15} GB cap)"
-        [ "$dry" = 1 ] || rm -rf "$cas"
+        [ "$dry" = 1 ] || remove "$cas"
     fi
 fi
 
@@ -92,3 +97,4 @@ else
 fi
 
 echo "freed $(( ($(free) - before) / 1048576 )) GB; $(( $(free) / 1048576 )) GB free"
+[ ! -s "$left" ] || { echo "$(wc -l < "$left" | tr -d ' ') could not be deleted (above)"; exit 1; }
