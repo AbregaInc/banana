@@ -185,6 +185,19 @@ touch "$2/Test.pkg"''')
         self.assertGreater(at['begin test-Release'], at['end ios-beta'])
         self.assertRegex(output, r'\nios-beta +ok ')
 
+    def test_a_preflight_inside_a_release_runs_once_without_waiting_for_the_build_lock(self):
+        lock = self.root / 'tools/agents/xcode-lock.sh'
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(TOOLS / 'agents/xcode-lock.sh', lock)
+        locks = self.root / 'locks'
+        (locks / 'xcode.lock').mkdir(parents=True)
+        (locks / 'xcode.lock' / 'owner').write_text(f'{os.getppid()} 09:00 an agent build\n')
+        self.env.update(BANANA_LOCK_DIR=str(locks), BANANA_LOCK_POLL='0.1', BANANA_LOCKS_HELD='release')
+        code, output, at = self.run_checks()
+        self.assertEqual(code, 0, output)
+        self.assertEqual(output.count('preflight: beta, build 123'), 1, output)
+        self.assertNotIn('waiting for build', output)
+
     def test_packaging_runs_beside_the_unit_tests_and_does_not_decide_the_preflight(self):
         package = 'name=package; echo "begin $name" >> events; sleep 2; echo "end $name" >> events; exit 3'
         code, output, at = self.run_checks(0, '--package', package)

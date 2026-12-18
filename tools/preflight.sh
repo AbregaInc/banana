@@ -55,7 +55,7 @@ if [ "$recordable" = 1 ] && [ "$reuse" = 1 ] && require_clean_tree > /dev/null; 
 fi
 
 if [ "$DRY_RUN" != 1 ] && [ "${BANANA_NO_LOCK:-0}" != 1 ] && [ -x tools/agents/xcode-lock.sh ] &&
-   [[ ":${BANANA_LOCKS_HELD:-}:" != *":build:"* ]]; then
+   [[ ":${BANANA_LOCKS_HELD:-}:" != *":build:"* ]] && [[ ":${BANANA_LOCKS_HELD:-}:" != *":release:"* ]]; then
   exec tools/agents/xcode-lock.sh -l build bash "$SELF" ${ARGS[@]+"${ARGS[@]}"}
 fi
 PREFLIGHT_START=$(date +%s)
