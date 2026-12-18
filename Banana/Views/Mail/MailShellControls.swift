@@ -257,6 +257,7 @@ extension MailSession {
 struct MessagesInboxFilterControl: View {
     let session: MailSession
     let scope: MailScope
+    var background: MessagesFocusBackground = .tint
     @ObservedObject private var controller = MessagesInboxController.shared
     @ObservedObject private var access = FeatureAccessStore.shared
     @ObservedObject private var search = ShellSearch.shared.fieldMode
@@ -265,7 +266,7 @@ struct MessagesInboxFilterControl: View {
 
     var body: some View {
         if access.whatsAppAvailable && !search.mode.showsResults && controller.lane.supportsFocus(in: scope) {
-            MessagesFocusControl(enabled: enabled, modified: controller.hasOverrides) {
+            MessagesFocusControl(enabled: enabled, modified: controller.hasOverrides, background: background) {
                 let next = !enabled
                 clearUnread()
                 controller.setFilterEnabled(next)
@@ -327,6 +328,7 @@ private struct MessagesFocusSettings: View {
             .padding(20)
         }
         .scrollBounceBehavior(.basedOnSize)
+        .sheetSpansSideBar()
         #if os(macOS)
         .frame(width: 332, height: controller.accountScope == .all ? 350 : 240)
         #else
@@ -420,7 +422,7 @@ struct MailWideTopRow: View {
                 .frame(minHeight: 44)
                 .glassEffect(.regular.interactive(), in: .capsule)
             #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            MessagesInboxFilterControl(session: session, scope: navigation.scope)
+            MessagesInboxFilterControl(session: session, scope: navigation.scope, background: .glass)
             #endif
             MailShellHeaderStatus(session: session)
             ShellToolbarField()

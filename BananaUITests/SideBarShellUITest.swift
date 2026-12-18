@@ -109,12 +109,17 @@ final class SideBarShellUITest: XCTestCase {
         let menu = app.buttons[MailID.placeMenu]
         XCTAssertTrue(menu.waitForExistence(timeout: 5), app.debugDescription)
         keep("messages-list")
-        XCTAssertEqual(menu.frame.midY, focus.frame.midY, accuracy: 12)
+        XCTAssertEqual(menu.frame.midY, focus.frame.midY, accuracy: 1, "Focus and the mailbox title sit on one line of equal bar platters")
         XCTAssertGreaterThan(focus.frame.minX, menu.frame.maxX)
         XCTAssertLessThan(settings.frame.maxX, app.buttons[MailID.compose].frame.minX)
         settings.tap()
         XCTAssertTrue(app.buttons["All inbox emails"].waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["All chats"].exists)
+        let rule = app.segmentedControls.firstMatch
+        XCTAssertTrue(rule.exists, app.debugDescription)
+        XCTAssertEqual(rule.frame.midX, app.windows.firstMatch.frame.midX, accuracy: 4,
+                       "Focus settings centre in the sheet that covers the side bar")
+        keep("messages-focus-settings")
         app.buttons["Unread only"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Save as default"].isEnabled)
         keep("messages-focus-modified")

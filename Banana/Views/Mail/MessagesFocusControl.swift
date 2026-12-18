@@ -1,9 +1,16 @@
 #if !BANANA_PUBLIC && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
 import SwiftUI
 
+enum MessagesFocusBackground {
+    case tint
+    case barPlatter
+    case glass
+}
+
 struct MessagesFocusControl<Settings: View>: View {
     let enabled: Bool
     let modified: Bool
+    var background: MessagesFocusBackground = .tint
     let toggle: () -> Void
     @ViewBuilder let settings: () -> Settings
     #if DEBUG
@@ -55,11 +62,28 @@ struct MessagesFocusControl<Settings: View>: View {
         .fixedSize()
         .buttonStyle(.plain)
         .foregroundStyle(enabled ? Color.accentColor : Color.primary)
-        .background {
-            Capsule().fill(enabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
-                .padding(.vertical, modified || target < 44 ? 0 : 5)
-        }
+        .modifier(MessagesFocusBackdrop(background: background, enabled: enabled, inset: modified || target < 44 ? 0 : 5))
         .popover(isPresented: $configuring) { settings() }
+    }
+}
+
+private struct MessagesFocusBackdrop: ViewModifier {
+    let background: MessagesFocusBackground
+    let enabled: Bool
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        switch background {
+        case .tint:
+            content.background {
+                Capsule().fill(enabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
+                    .padding(.vertical, inset)
+            }
+        case .barPlatter:
+            content
+        case .glass:
+            content.glassEffect(.regular.interactive(), in: .capsule)
+        }
     }
 }
 #endif

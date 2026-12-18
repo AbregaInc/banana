@@ -8,6 +8,18 @@ extension View {
         self
         #endif
     }
+
+    func sheetSpansSideBar() -> some View {
+        modifier(SheetSpansSideBar())
+    }
+}
+
+private struct SheetSpansSideBar: ViewModifier {
+    @Environment(\.verticalBarShell) private var verticalBar
+
+    func body(content: Content) -> some View {
+        content.ignoresSafeArea(.container, edges: verticalBar ? .horizontal : [])
+    }
 }
 
 extension ToolbarContent {

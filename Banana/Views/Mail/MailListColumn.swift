@@ -356,9 +356,10 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
                 .horizontalBarOnly()
                 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
                 if showsFocus {
-                    ToolbarItem(placement: .topBarLeading) { MessagesInboxFilterControl(session: session, scope: scope) }
-                        .sharedBackgroundVisibility(.hidden)
-                        .horizontalBarOnly()
+                    ToolbarItem(placement: .topBarLeading) {
+                        MessagesInboxFilterControl(session: session, scope: scope, background: .barPlatter)
+                    }
+                    .horizontalBarOnly()
                 }
                 #endif
             }
