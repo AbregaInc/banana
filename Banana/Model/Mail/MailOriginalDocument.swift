@@ -24,22 +24,18 @@ enum MailOriginalDocument {
         let clean = try Cleaner(headWhitelist: headRules, bodyWhitelist: bodyRules).clean(source)
         for image in try clean.select("img") {
             let value = try image.attr("src").trimmingCharacters(in: .whitespacesAndNewlines)
-            let alt = try image.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines)
+            let words = try image.attr(image.hasAttr("alt") ? "alt" : "title").trimmingCharacters(in: .whitespacesAndNewlines)
             if value.lowercased().hasPrefix("cid:") {
                 let id = String(value.dropFirst(4))
                 let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 try image.attr("src", "banana-mail-image://message/" + safe)
             } else if value.lowercased().hasPrefix("https:") {
                 try image.attr("src", value)
-                guard !alt.isEmpty else { continue }
-                let stand = try clean.createElement("span")
-                try stand.attr(standInAttribute, "")
-                try stand.text(alt)
-                _ = try image.after(stand)
-            } else if alt.isEmpty {
+                if let stand = try standIn(for: image, words: words, in: clean) { _ = try image.after(stand) }
+            } else if words.isEmpty {
                 try image.remove()
             } else {
-                try image.replaceWith(TextNode(alt, nil))
+                try image.replaceWith(TextNode(words, nil))
             }
         }
         let styles = try clean.head()?.html() ?? ""
@@ -47,13 +43,35 @@ enum MailOriginalDocument {
         return styles + body
     }
 
+    private static func standIn(for image: Element, words: String, in document: Document) throws -> Element? {
+        let width = Int(try image.attr("width").trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
+        guard !words.isEmpty, width.map({ $0 >= min(words.count, legibleLetters) * letterWidth }) ?? true else { return nil }
+        let declarations = try image.attr("style").split(separator: ";").map {
+            $0.split(separator: ":", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        }.filter { $0.count == 2 }
+        let lettering = declarations.filter { letteringProperties.contains($0[0].lowercased()) }.map { $0[0].lowercased() + ":" + $0[1] }
+        let hidden = declarations.contains { $0[0].lowercased() == "display" && $0[1].lowercased().hasPrefix("none") }
+        let style = lettering + (hidden ? ["display:none"] : []) + (width.map { ["width:\($0)px"] } ?? [])
+        let stand = try document.createElement("span")
+        try stand.attr(standInAttribute, "")
+        let classes = try image.attr("class")
+        if !classes.isEmpty { try stand.attr("class", classes) }
+        if !style.isEmpty { try stand.attr("style", style.joined(separator: ";")) }
+        try stand.text(words)
+        return stand
+    }
+
     static let standInAttribute = "data-banana-image-text"
+    static let legibleLetters = 3
+    static let letterWidth = 8
+    static let letteringProperties: Set<String> = ["color", "font-family", "font-size", "font-style", "font-weight", "letter-spacing", "line-height", "text-transform"]
 
     static func page(_ fragment: String, remoteImages: Bool = false, embedded: Bool = false) -> String {
         let sources = (embedded ? ["banana-mail-image:"] : []) + (remoteImages ? ["https:"] : [])
         let imagePolicy = sources.isEmpty ? "'none'" : sources.joined(separator: " ")
         let unloaded = ((remoteImages ? ["[\(standInAttribute)]"] : [#"img[src^="https:" i]"#])
             + (embedded ? [] : [#"img[src^="banana-mail-image:" i]"#])).joined(separator: ",")
+        let standIn = "[\(standInAttribute)]{display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;max-width:100%;overflow:hidden;vertical-align:top}"
         let margin = embedded ? 0 : 16
         let intrinsic = embedded ? """
         <style>html:root,html:root body{height:auto!important;min-height:0!important}
@@ -64,7 +82,7 @@ enum MailOriginalDocument {
         <!doctype html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src \(imagePolicy); font-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>html{color-scheme:light}body{margin:\(margin)px;font:17px -apple-system,sans-serif;color:#1c1c1e;background:#fff;overflow-wrap:anywhere}table{max-width:100%}img{max-width:100%;height:auto}pre{white-space:pre-wrap}\(unloaded){display:none!important}</style>
+        <style>html{color-scheme:light}body{margin:\(margin)px;font:17px -apple-system,sans-serif;color:#1c1c1e;background:#fff;overflow-wrap:anywhere}table{max-width:100%}img{max-width:100%;height:auto}pre{white-space:pre-wrap}\(standIn)\(unloaded){display:none!important;position:absolute!important;visibility:hidden!important}</style>
         </head><body>\(fragment)\(intrinsic)</body></html>
         """
     }

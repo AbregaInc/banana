@@ -436,32 +436,46 @@ final class MailHTMLPreparerTests: XCTestCase {
 
     func testABlockedPictureLeavesNoEmptyFrameAndShowsItsWordsInstead() throws {
         let html = #"<table><tr><td height="60"><p><img src="https://images.plan.example/banner.gif" width="564" height="71"></p></td></tr>"#
-            + #"<tr><td><a href="https://plan.example/menu"><img src="https://images.plan.example/menu.png" alt="View the menu"></a></td></tr></table>"#
+            + #"<tr><td><a href="https://plan.example/menu"><img src="https://images.plan.example/menu.png" alt="View the menu"></a></td></tr>"#
+            + #"<tr><td><img class="avatar round" style="FONT-SIZE: 15px; border:0; Color:#3D3D3D; display:block" src="https://images.plan.example/noor.png" alt="Noor Haddad, who leads the garden walk" width="48" height="48"></td>"#
+            + #"<td><img class="narrow-only" style="DISPLAY: none" src="https://images.plan.example/narrow.png" alt="Narrow banner" width="300"></td>"#
+            + #"<td><a href="https://plan.example/share"><img src="https://images.plan.example/share.png" title="Share"></a>"#
+            + #"<img src="https://images.plan.example/rule.png" alt="" title="Divider"></td>"#
+            + #"<td><img src="https://images.plan.example/early.png" alt="Early" width="16"><img src="https://images.plan.example/tick.png" alt="✓" width="22"></td></tr></table>"#
             + #"<img src="http://images.plan.example/plain.png" width="600" height="300"><p><img src="data:image/png;base64,AAAA" alt="Chart"></p>"#
             + #"<p><img alt="Map"></p><img src="cid:logo@plan"><p>Lunch is at noon.</p>"#
         let fragment = try MailOriginalDocument.prepare(html)
         let document = try SwiftSoup.parseBodyFragment(fragment)
         XCTAssertEqual(try document.select("img").array().map { try $0.attr("src") }, [
-            "https://images.plan.example/banner.gif", "https://images.plan.example/menu.png", "banana-mail-image://message/logo%40plan",
+            "https://images.plan.example/banner.gif", "https://images.plan.example/menu.png", "https://images.plan.example/noor.png",
+            "https://images.plan.example/narrow.png", "https://images.plan.example/share.png", "https://images.plan.example/rule.png",
+            "https://images.plan.example/early.png", "https://images.plan.example/tick.png", "banana-mail-image://message/logo%40plan",
         ])
         let standIns = try document.select("[\(MailOriginalDocument.standInAttribute)]").array()
-        XCTAssertEqual(try standIns.map { try $0.text() }, ["View the menu"])
-        XCTAssertEqual(try standIns.first?.parent()?.tagName(), "a")
-        XCTAssertEqual(try document.body()?.text(), "View the menu Chart Map Lunch is at noon.")
+        XCTAssertEqual(try standIns.map { try $0.text() }, ["View the menu", "Noor Haddad, who leads the garden walk", "Narrow banner", "Share", "✓"])
+        XCTAssertEqual(try standIns.map { try $0.attr("class") }, ["", "avatar round", "narrow-only", "", ""])
+        XCTAssertEqual(try standIns.map { try $0.attr("style") }, ["", "font-size:15px;color:#3D3D3D;width:48px", "display:none;width:300px", "", "width:22px"])
+        XCTAssertEqual(try standIns.map { try $0.parent()?.tagName() }, ["a", "td", "td", "a", "td"])
+        let text = try XCTUnwrap(document.body()).text()
+        XCTAssertTrue(text.hasSuffix("Chart Map Lunch is at noon."), text)
+        for hidden in ["Divider", "Early"] { XCTAssertFalse(text.contains(hidden), hidden) }
 
-        let hidePictures = #"img[src^="https:" i]{display:none!important}"#
-        let hideWords = "[\(MailOriginalDocument.standInAttribute)]{display:none!important}"
+        let gone = "{display:none!important;position:absolute!important;visibility:hidden!important}"
+        let hidePictures = #"img[src^="https:" i]"# + gone
+        let hideWords = "[\(MailOriginalDocument.standInAttribute)]" + gone
         let hideOffline = #"img[src^="banana-mail-image:" i]"#
+        let oneLine = "[\(MailOriginalDocument.standInAttribute)]{display:-webkit-inline-box;-webkit-box-orient:vertical;-webkit-line-clamp:1;max-width:100%;overflow:hidden"
         let blocked = MailOriginalDocument.page(fragment, embedded: true)
         XCTAssertTrue(blocked.contains(hidePictures))
+        XCTAssertTrue(blocked.contains(oneLine))
         XCTAssertFalse(blocked.contains(hideWords))
         XCTAssertFalse(blocked.contains(hideOffline))
         let allowed = MailOriginalDocument.page(fragment, remoteImages: true, embedded: true)
         XCTAssertTrue(allowed.contains(hideWords))
         XCTAssertFalse(allowed.contains(#"img[src^="https:" i]"#))
-        XCTAssertTrue(MailOriginalDocument.page(fragment).contains(#"img[src^="https:" i],\#(hideOffline){display:none!important}"#))
+        XCTAssertTrue(MailOriginalDocument.page(fragment).contains(#"img[src^="https:" i],\#(hideOffline)"# + gone))
         XCTAssertTrue(MailOriginalDocument.page(fragment, remoteImages: true)
-            .contains("[\(MailOriginalDocument.standInAttribute)],\(hideOffline){display:none!important}"))
+            .contains("[\(MailOriginalDocument.standInAttribute)],\(hideOffline)" + gone))
     }
 
     private func blockTexts(_ prepared: MailPreparedBody) -> [String] { prepared.text.blocks.map { $0.runs.map(\.text).joined() } }
