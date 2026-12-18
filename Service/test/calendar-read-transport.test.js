@@ -28,3 +28,10 @@ test('provider error status and structured body survive the read transport',asyn
  const google=createGoogle({},async()=>Response.json(body,{status:410}));
  assert.deepEqual(await google.calendarRead('provider-access',request),{status:410,body});
 });
+test('calendar import posts to the events import endpoint',async()=>{
+ let captured;
+ const google=createGoogle({},async(url,init)=>{captured={url,init};return Response.json({id:'imported'});});
+ const answer=await google.calendarMutation('token',{action:'import',calendarID:'noor@plan.example',eventID:null,query:[],body:{iCalUID:'uid'}});
+ assert.equal(answer.status,200);assert.equal(captured.init.method,'POST');
+ assert.equal(new URL(captured.url).pathname,'/calendar/v3/calendars/noor%40plan.example/events/import');
+});

@@ -249,13 +249,14 @@ export function createGoogle(config, fetchImpl, now = Date.now) {
       let path = `/calendars/${encodeURIComponent(request.calendarID)}/events`;
       if (request.eventID) path += `/${encodeURIComponent(request.eventID)}`;
       if (request.action === 'move') path += '/move';
+      if (request.action === 'import') path += '/import';
       const query = new URLSearchParams(request.query.map(({name,value}) => [name,value]));
       if (request.destination) query.set('destination', request.destination);
       const headers = {authorization: `Bearer ${accessToken}`};
       if (request.body) headers['content-type'] = 'application/json';
       if (request.ifMatch) headers['if-match'] = request.ifMatch;
       const response = await fetch(`${CALENDAR}${path}?${query}`, {
-        method: {insert:'POST',patch:'PATCH',delete:'DELETE',move:'POST'}[request.action],
+        method: {insert:'POST',patch:'PATCH',delete:'DELETE',move:'POST',import:'POST'}[request.action],
         headers, body: request.body ? JSON.stringify(request.body) : undefined, redirect:'error',
       });
       if (response.status === 204) return {status:204,body:null};

@@ -31,15 +31,24 @@ export function parseMailComposition(x,email) {
   bytes+=a.bytes;
  }
  if(bytes>25*1024*1024||new TextEncoder().encode(JSON.stringify(x)).length>512*1024)return null;
+ if(x.calendar!=null&&!calendarReply(x.calendar))return null;
  const recipients=xs=>xs.map(p=>({address:p.address,name:p.name??''}));
  return {from:{address:email.toLowerCase(),name:x.from.name??''},to:recipients(x.to),cc:recipients(x.cc),bcc:recipients(x.bcc),subject:x.subject,
   plain:x.plain,html:x.html,attachments:x.attachments.map(({name,mimeType,bytes,chunks})=>({name,mimeType,bytes,chunks})),
-  inReplyTo:x.inReplyTo??null,references:x.references??[],threadID:x.threadID??null};
+  inReplyTo:x.inReplyTo??null,references:x.references??[],threadID:x.threadID??null,
+  ...(x.calendar!=null?{calendar:{method:'REPLY',content:x.calendar.content}}:{})};
+}
+function calendarReply(c) {
+ if(!c||typeof c!=='object'||c.method!=='REPLY'||!text(c.content,65536)||/\0/.test(c.content))return false;
+ const lines=c.content.split(/\r?\n/);
+ return lines[0]==='BEGIN:VCALENDAR'&&lines.includes('METHOD:REPLY')&&lines.includes('END:VCALENDAR')
+  &&!lines.some(l=>/^METHOD:/i.test(l)&&l!=='METHOD:REPLY');
 }
 export function composeMail(description,{messageID,date,attachment}) {
  const options={from:description.from,to:description.to,cc:description.cc,bcc:description.bcc,
   subject:description.subject,text:description.plain,html:description.html||undefined,
   messageId:messageID,date:new Date(date),inReplyTo:description.inReplyTo??undefined,references:description.references,
+  icalEvent:description.calendar?{method:description.calendar.method,content:description.calendar.content}:undefined,
   disableFileAccess:true,disableUrlAccess:true,attachments:description.attachments.map(a=>({
    filename:a.name,contentType:a.mimeType,content:Readable.from(attachment(a)),
   }))};

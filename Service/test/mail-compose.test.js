@@ -27,3 +27,31 @@ test('Gmail draft validation rejects blocked suffixes and preserves ordinary att
  for(const name of ['script.Js','report.pdf.EXE','installer.msixbundle','legacy.ex_','script.ps1. '])assert.equal(parse(name),null,name);
  for(const name of ['report.pdf','README','tax.zip','script.js.txt'])assert.ok(parse(name),name);
 });
+const reply=['BEGIN:VCALENDAR','PRODID:-//Banana//Banana//EN','VERSION:2.0','METHOD:REPLY','BEGIN:VEVENT','UID:call-1@plan.example',
+ 'SEQUENCE:0','DTSTAMP:20261214T192433Z','ORGANIZER:mailto:host@plan.example','ATTENDEE;PARTSTAT=ACCEPTED:mailto:noor@plan.example',
+ 'END:VEVENT','END:VCALENDAR'].join('\r\n')+'\r\n';
+test('a calendar reply becomes an iMIP text/calendar REPLY part beside the readable body',async()=>{
+ const draft=parseMailComposition({...input(),html:'',subject:'Accepted: Call',plain:'Noor Haddad has accepted this invitation.',
+  calendar:{method:'REPLY',content:reply}},'noor@plan.example');
+ assert.deepEqual(draft.calendar,{method:'REPLY',content:reply});
+ const raw=await new Response(composeMail(draft,{messageID:'<reply@plan.example>',date:0,attachment:async function*(){}})).text();
+ assert.match(raw,/Content-Type: text\/calendar; charset=utf-8; method=REPLY/);
+ assert.match(raw,/Content-Type: application\/ics; name=invite\.ics/);
+ assert.match(raw,/multipart\/alternative/);assert.doesNotMatch(raw,/text\/html/);
+ const parts=raw.split(/\r\n--/).filter(p=>/method=REPLY/.test(p));
+ assert.equal(parts.length,1);
+ const [head,...body]=parts[0].split('\r\n\r\n');
+ const encoded=body.join('\r\n\r\n').trim();
+ const decoded=/base64/i.test(head)?Buffer.from(encoded.replace(/\s+/g,''),'base64').toString('utf8')
+  :/quoted-printable/i.test(head)?encoded.replace(/=\r\n/g,'').replace(/=([0-9A-F]{2})/g,(_,h)=>String.fromCharCode(parseInt(h,16))):encoded;
+ assert.equal(decoded.replace(/\r\n$/,''),reply.replace(/\r\n$/,''));
+});
+test('ordinary drafts carry no calendar part and malformed calendar replies are refused',async()=>{
+ const plain=parseMailComposition(input(),'noor@plan.example');assert.equal(plain.calendar,undefined);
+ const raw=await new Response(composeMail(plain,{messageID:'<plain@plan.example>',date:0,attachment:async function*(){}})).text();
+ assert.doesNotMatch(raw,/text\/calendar/);
+ for(const calendar of [{method:'REQUEST',content:reply},{method:'REPLY',content:reply.replace('METHOD:REPLY','METHOD:REQUEST')},
+  {method:'REPLY',content:'BEGIN:VEVENT\r\nEND:VEVENT'},{method:'REPLY',content:reply+'METHOD:CANCEL\r\n'},
+  {method:'REPLY',content:reply+'X'.repeat(65536)},{method:'REPLY'},'REPLY'])
+  assert.equal(parseMailComposition({...input(),calendar},'noor@plan.example'),null,JSON.stringify(calendar).slice(0,60));
+});
