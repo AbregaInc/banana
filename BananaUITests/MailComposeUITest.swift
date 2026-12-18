@@ -867,16 +867,4 @@ final class MobileMessagesInteractionTests: XCTestCase {
         capture("Backfilling at the end of the inbox")
     }
 
-    func testTheAccountsMenuSaysHistoryIsStillBackfilling() throws {
-        let app = try reviewApp()
-        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud", "--mail-sync-progress-fixture", "older", "--messages-backfilling"]
-        app.launch()
-        tap(app.buttons[MailID.placeMenu].firstMatch)
-        let accounts = app.buttons["mail.accounts"].firstMatch
-        XCTAssertTrue(accounts.waitForExistence(timeout: 5))
-        accounts.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["Backfilling, about 4 min left"].firstMatch.waitForExistence(timeout: 5))
-        capture("Backfilling in the accounts menu")
-    }
-
 }

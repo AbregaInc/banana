@@ -63,18 +63,30 @@ final class MailSyncProgressUITest: MailUITestCase {
         snap("mail-header-wide")
     }
 
-    func testOlderMailAndLastCheckAreInAccounts() {
+    func testTheMailboxMenuLeavesAccountsToSettings() {
         launchProgress("older")
         XCTAssertFalse(status.exists)
         app.buttons[MailID.placeMenu].firstMatch.tap()
-        let accounts = app.buttons["mail.accounts"].firstMatch
-        XCTAssertTrue(accounts.waitForExistence(timeout: 5), app.debugDescription)
-        accounts.tap()
-        let menu = app.descendants(matching: .any)
-        XCTAssertTrue(menu.matching(NSPredicate(format: "label == %@", "Downloading older mail…")).firstMatch.waitForExistence(timeout: 5),
-                      app.debugDescription)
-        XCTAssertTrue(menu.matching(NSPredicate(format: "label BEGINSWITH %@", "Last checked")).firstMatch.exists)
-        snap("mail-accounts-older")
+        XCTAssertTrue(app.buttons["Sent"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["mail.accounts"].exists, "Mail accounts live in Settings, not in the mailbox menu")
+        snap("mail-menu-without-accounts")
+    }
+
+    func testOlderMailLastCheckAndHistoryAreInMailSettings() {
+        app = XCUIApplication()
+        app.launchArguments = ["--settings", "--settings-page", "mail", "--disable-icloud", "--no-space-sync",
+            "-onboardingCompleted", "YES", "--modules", "everything",
+            "--mail-fixtures", "--mail-fresh", "--mail-sync-progress-fixture", "older", "--messages-backfilling"]
+        app.withoutSpaceSync()
+        app.launch()
+        let page = app.descendants(matching: .any)
+        let account = page.matching(identifier: "settings.mail.account").firstMatch
+        XCTAssertTrue(account.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(page.matching(NSPredicate(format: "label == %@", "Downloading older mail…")).firstMatch.exists, app.debugDescription)
+        XCTAssertTrue(page.matching(NSPredicate(format: "label BEGINSWITH %@", "Last checked")).firstMatch.exists)
+        let history = "Backfilling, about 4 min left"
+        XCTAssertTrue(page.matching(NSPredicate(format: "label CONTAINS %@ OR value CONTAINS %@", history, history)).firstMatch.exists, app.debugDescription)
+        snap("settings-mail-accounts")
     }
 
     private func assertStatusSharesTitleBaseline(file: StaticString = #filePath, line: UInt = #line) {

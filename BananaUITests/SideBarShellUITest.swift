@@ -129,6 +129,7 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(app.buttons["Sent"].waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertTrue(app.buttons["All messages"].exists)
         XCTAssertTrue(app.buttons["All mail"].exists)
+        XCTAssertFalse(app.buttons["mail.accounts"].exists, "Mail accounts live in Settings, not in the mailbox menu")
         keep("messages-menu-open")
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         app.buttons["Secondary"].firstMatch.tap()

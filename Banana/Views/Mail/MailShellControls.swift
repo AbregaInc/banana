@@ -69,7 +69,7 @@ struct MailPlaceTitleMenu: View {
             }
         }
         .onAppear {
-            if observation == nil, showsAccounts {
+            if observation == nil, observesAccounts {
                 observation = session.source.observeAccounts { if $0 != accounts { accounts = $0 } }
             }
         }
@@ -81,7 +81,7 @@ struct MailPlaceTitleMenu: View {
         return false
     }
 
-    private var showsAccounts: Bool {
+    private var observesAccounts: Bool {
         if session.source.liveMailSource != nil { return true }
         #if DEBUG
         let mail = (session.source as? MessagesCompositeSource)?.email ?? session.source
@@ -121,14 +121,6 @@ struct MailPlaceTitleMenu: View {
         #else
         mailboxes
         #endif
-        if showsAccounts {
-            Menu {
-                MailAccountsMenuItems(source: session.source, accounts: accounts)
-            } label: {
-                Label("Accounts", systemImage: "person.crop.circle")
-            }
-            .accessibilityIdentifier("mail.accounts")
-        }
     }
 
     private var mailboxes: some View {

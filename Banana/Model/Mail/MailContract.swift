@@ -481,6 +481,31 @@ struct MailAccount: Identifiable, Equatable, Sendable {
     var downloadingOlderMail = false
 }
 
+enum MailAccountStatus {
+    static func checked(_ account: MailAccount) -> String {
+        guard let lastSync = account.lastSyncAt else { return "Connected" }
+        return "Last checked " + lastSync.formatted(
+            date: Calendar.current.isDateInToday(lastSync) ? .omitted : .abbreviated,
+            time: .shortened)
+    }
+
+    static func detail(_ account: MailAccount, isOnline: Bool) -> String? {
+        if !isOnline { return account.downloadingOlderMail ? "Older mail downloads when you’re online" : "Offline" }
+        switch account.health {
+        case .offline: return "Couldn’t check mail · retrying automatically"
+        case .limited(let date): return "Google limit · retry after " + date.formatted(date: .omitted, time: .shortened)
+        case .bytesSpent(let date): return "Download budget reached · resumes " + date.formatted(date: .abbreviated, time: .shortened)
+        case .apiDisabled: return "Gmail API is disabled for this Google project"
+        case .notAllowedByAdmin: return "Gmail access is blocked by your organization"
+        case .wrongAccount: return "Google returned a different account · reconnect required"
+        case .live, .firstSync, .catchingUp, .checking:
+            if account.checkingForNewMail { return MailHeaderStatus.checking.title }
+            if account.downloadingOlderMail { return "Downloading older mail…" }
+            return nil
+        }
+    }
+}
+
 enum MailHeaderStatus: Equatable {
     case checking, offline, unavailable
 

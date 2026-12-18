@@ -157,15 +157,8 @@ struct MailAccountsMenuItems: View {
                         Button("Connect") { MailAccountActions.shared.allow(account.id, source: live) }
                     }
                 } else {
-                    if let lastSync = account.lastSyncAt {
-                        let date = lastSync.formatted(
-                            date: Calendar.current.isDateInToday(lastSync) ? .omitted : .abbreviated,
-                            time: .shortened)
-                        Text("Last checked " + date)
-                    } else {
-                        Text("Connected")
-                    }
-                    if let text = statusText(account, isOnline: isOnline) { Text(text) }
+                    Text(MailAccountStatus.checked(account))
+                    if let text = MailAccountStatus.detail(account, isOnline: isOnline) { Text(text) }
                     #if os(macOS) && BANANA_AI
                     if live != nil { MailOvernightDraftToggle(account: account.id) }
                     #endif
@@ -184,22 +177,6 @@ struct MailAccountsMenuItems: View {
             Button("Add account") { MailAccountActions.shared.add(source: live) }
             #endif
             Button("Check mail") { live.checkNow() }
-        }
-    }
-
-    private func statusText(_ account: MailAccount, isOnline: Bool) -> String? {
-        if !isOnline { return account.downloadingOlderMail ? "Older mail downloads when you’re online" : "Offline" }
-        switch account.health {
-        case .offline: return "Couldn’t check mail · retrying automatically"
-        case .limited(let date): return "Google limit · retry after " + date.formatted(date: .omitted, time: .shortened)
-        case .bytesSpent(let date): return "Download budget reached · resumes " + date.formatted(date: .abbreviated, time: .shortened)
-        case .apiDisabled: return "Gmail API is disabled for this Google project"
-        case .notAllowedByAdmin: return "Gmail access is blocked by your organization"
-        case .wrongAccount: return "Google returned a different account · reconnect required"
-        case .live, .firstSync, .catchingUp, .checking:
-            if account.checkingForNewMail { return MailHeaderStatus.checking.title }
-            if account.downloadingOlderMail { return "Downloading older mail…" }
-            return nil
         }
     }
 }

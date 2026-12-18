@@ -768,12 +768,14 @@ struct SettingsView: View {
 
     #if !BANANA_PUBLIC
     @ViewBuilder private var mailSection: some View {
+        MailAccountsSettingsSection()
         Section {
             Toggle("New mail notifications", isOn: $settings.mailNotificationsEnabled)
                 .accessibilityIdentifier("settings.mailNotifications")
                 .onChange(of: settings.mailNotificationsEnabled) { _, on in
                     if on { Task { await MailPushes.requestPermissionIfUndecided() } }
                 }
+                .task { MailApplication.shared.start() }
         }
         #if os(macOS) && BANANA_AI
         MailOvernightDraftSettingsSection(accounts: googleCalendar.accounts)

@@ -10,6 +10,29 @@ final class MailSyncProgressTests: XCTestCase {
                     identities: [], keptAfterRemoval: 0, checkingForNewMail: checking, downloadingOlderMail: older)
     }
 
+    func testSettingsAccountRowSaysWhenMailWasLastChecked() {
+        var noor = account()
+        XCTAssertEqual(MailAccountStatus.checked(noor), "Connected")
+        let today = Calendar.current.date(bySettingHour: 9, minute: 41, second: 0, of: Date())!
+        noor.lastSyncAt = today
+        XCTAssertEqual(MailAccountStatus.checked(noor), "Last checked " + today.formatted(date: .omitted, time: .shortened))
+        let earlier = Calendar.current.date(byAdding: .day, value: -3, to: today)!
+        noor.lastSyncAt = earlier
+        XCTAssertEqual(MailAccountStatus.checked(noor), "Last checked " + earlier.formatted(date: .abbreviated, time: .shortened))
+    }
+
+    func testSettingsAccountRowExplainsWhyMailIsNotArriving() {
+        XCTAssertNil(MailAccountStatus.detail(account(), isOnline: true))
+        XCTAssertEqual(MailAccountStatus.detail(account(), isOnline: false), "Offline")
+        XCTAssertEqual(MailAccountStatus.detail(account(older: true), isOnline: false), "Older mail downloads when you’re online")
+        XCTAssertEqual(MailAccountStatus.detail(account(older: true), isOnline: true), "Downloading older mail…")
+        XCTAssertEqual(MailAccountStatus.detail(account(checking: true), isOnline: true), MailHeaderStatus.checking.title)
+        XCTAssertEqual(MailAccountStatus.detail(account(health: .apiDisabled), isOnline: true), "Gmail API is disabled for this Google project")
+        XCTAssertEqual(MailAccountStatus.detail(account(health: .notAllowedByAdmin), isOnline: true), "Gmail access is blocked by your organization")
+        XCTAssertEqual(MailAccountStatus.detail(account(health: .wrongAccount), isOnline: true), "Google returned a different account · reconnect required")
+        XCTAssertEqual(MailAccountStatus.detail(account(health: .offline), isOnline: true), "Couldn’t check mail · retrying automatically")
+    }
+
     func testFirstOrOverdueCheckShowsStatusUntilItFinishes() {
         XCTAssertEqual(MailHeaderStatus(accounts: [account(checking: true)], scope: inbox, isOnline: true), .checking)
         XCTAssertNil(MailHeaderStatus(accounts: [account()], scope: inbox, isOnline: true))
