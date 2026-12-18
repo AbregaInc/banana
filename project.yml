@@ -666,6 +666,10 @@ targets:
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
       - path: Banana/Model/PendingChanges.swift
+      - path: Banana/Model/CalendarWriteRetry.swift
+      - path: Banana/Model/GoogleEventRebase.swift
+      - path: Banana/Model/CalendarMoveJournal.swift
+      - path: Banana/Model/CalendarMoveRecoveryStore.swift
       - path: Banana/Model/WhatsAppReadChanges.swift
       - path: Banana/Model/CalendarChangeRules.swift
       - path: Banana/Model/PeerBrowsePacing.swift

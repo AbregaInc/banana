@@ -11,6 +11,30 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
     let scope: Scope
     let createdAt: Date
     var prepared: PreparedMove?
+    var alsoFrom: [Date]?
+
+    enum Basis: Equatable {
+        case from(Date)
+        case applied
+        case conflict
+    }
+
+    func basis(currentStart: Date) -> Basis {
+        func near(_ a: Date, _ b: Date) -> Bool { abs(a.timeIntervalSince(b)) < 1 }
+        if near(currentStart, destination) { return .applied }
+        if near(currentStart, originalStart) { return .from(originalStart) }
+        if let earlier = (alsoFrom ?? []).first(where: { near(currentStart, $0) }) { return .from(earlier) }
+        return .conflict
+    }
+
+    func superseding(_ earlier: CalendarMoveIntent) -> CalendarMoveIntent {
+        var next = self
+        let carried = (earlier.alsoFrom ?? []) + [earlier.destination, earlier.originalStart] + (alsoFrom ?? [])
+        next.alsoFrom = carried.reduce(into: [Date]()) { kept, date in
+            if !kept.contains(date) && date != originalStart { kept.append(date) }
+        }
+        return next
+    }
 
     struct PreparedMove: Codable, Equatable, Sendable {
         let accountEmail: String
@@ -41,6 +65,7 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
         self.scope = scope
         self.createdAt = createdAt
         self.prepared = nil
+        self.alsoFrom = nil
     }
 }
 
@@ -92,6 +117,14 @@ actor CalendarMoveJournal {
             guard existing == mutation else { throw JournalError.conflictingIntent }
             return intent
         }
+        intent.prepared = mutation
+        try JSONEncoder().encode(intent).write(to: file, options: .atomic)
+        return intent
+    }
+
+    func reprepare(_ id: UUID, mutation: CalendarMoveIntent.PreparedMove) throws -> CalendarMoveIntent {
+        let file = url(id)
+        var intent = try read(file)
         intent.prepared = mutation
         try JSONEncoder().encode(intent).write(to: file, options: .atomic)
         return intent

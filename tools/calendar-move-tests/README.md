@@ -25,6 +25,7 @@ Recovery-store lifecycle tests inject a provider without accounts/network access
 ```sh
 swiftc -O -strict-concurrency=complete -warnings-as-errors -parse-as-library \
   Banana/Model/CalendarMoveJournal.swift Banana/Model/CalendarMoveRecoveryStore.swift \
+  Banana/Model/PendingChanges.swift Banana/Model/RetryPause.swift Shared/SnapshotPersistence.swift \
   tools/calendar-move-tests/recovery.swift -o .build/calendar-move-check/recovery
 .build/calendar-move-check/recovery .build/calendar-move-check/recovery-result.json
 ```

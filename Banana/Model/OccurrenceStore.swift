@@ -4,6 +4,11 @@ import CoreLocation
 #if canImport(UserNotifications)
 import UserNotifications
 #endif
+#if os(iOS)
+import UIKit
+#else
+import AppKit
+#endif
 
 @MainActor
 final class OccurrenceStore: ObservableObject {
@@ -145,6 +150,7 @@ final class OccurrenceStore: ObservableObject {
 
     private var hiddenWatch: AnyCancellable?
     private var moduleWatch: AnyCancellable?
+    private var writeWatches: [AnyCancellable] = []
 
     private init() {
         #if DEBUG
@@ -159,6 +165,7 @@ final class OccurrenceStore: ObservableObject {
             moduleWatch = ModuleStore.shared.$choice.dropFirst().removeDuplicates()
                 .receive(on: RunLoop.main)
                 .sink { [weak self] _ in self?.modulesDidChange() }
+            startPendingWrites()
         }
         if let data = try? Data(contentsOf: Self.snapshotURL),
            let decoded = try? JSONDecoder().decode([Occurrence].self, from: data) {
@@ -1260,6 +1267,7 @@ final class OccurrenceStore: ObservableObject {
         calendarID: String?
     ) async throws -> (remoteID: String, calendarInfoID: String) {
         let google = GoogleCalendarService.shared
+        if calendarID.map(GoogleCalendarService.isGoogleCalendarInfoID) != true { try await google.ensureCalendars() }
         guard let target = calendarID.flatMap({ GoogleCalendarService.isGoogleCalendarInfoID($0) ? $0 : nil })
                 ?? google.writableCalendarInfos.first(where: \.isDefault)?.id
                 ?? google.writableCalendarInfos.first?.id else {
@@ -1271,20 +1279,15 @@ final class OccurrenceStore: ObservableObject {
 
     func createCalendarEventOptimistically(input: CalendarEventInput, calendarID: String?) throws {
         Telemetry.shared.record(.feature(.eventCreated))
-        let ticket = try pendingWrites.enqueue(input: input, calendarID: calendarID)
+        _ = try pendingWrites.enqueue(input: input, calendarID: calendarID)
         pendingWritesDidChange()
-        Task { @MainActor [weak self] in
-            await self?.performPendingWrite(ticket)
-        }
+        pendingWrites.resume()
     }
 
     func retryPendingWrite(_ ticket: UUID) {
         guard pendingWrites.entry(ticket) != nil else { return }
-        pendingWrites.markRetrying(ticket)
+        pendingWrites.retry(ticket)
         pendingWritesDidChange()
-        Task { @MainActor [weak self] in
-            await self?.performPendingWrite(ticket)
-        }
     }
 
     func discardPendingWrite(_ ticket: UUID) {
@@ -1292,33 +1295,47 @@ final class OccurrenceStore: ObservableObject {
         pendingWritesDidChange()
     }
 
-    private func performPendingWrite(_ ticket: UUID) async {
-        guard let entry = pendingWrites.entry(ticket) else { return }
-        do {
-            let created = try await writeCalendarEventWithTarget(input: entry.input,
-                                                                 calendarID: entry.calendarID)
-            pendingWrites.markWritten(ticket, remoteID: created.remoteID)
-            let excluded = (smart ?? SmartScheduleStore.shared).settings.excludedCalendarIDs
-            if excluded.contains(created.calendarInfoID) {
-                pendingWrites.reconcile(confirmedRemoteIDs: [created.remoteID],
-                                        confirmedSignatures: [],
-                                        readWasComplete: false)
-            }
-            pendingWritesDidChange()
-            requestRecompute(reason: "calendar event created")
-            if !excluded.contains(created.calendarInfoID) {
-                let start = entry.input.start
-                let end = entry.input.end
-                Task { @MainActor [weak self] in
-                    await self?.refreshOverlappingPlanningWindows(from: start, to: end)
-                }
-            }
-        } catch {
-            pendingWrites.markFailed(ticket, error: error)
-            pendingWritesDidChange()
-        }
+    private func startPendingWrites() {
+        pendingWrites.start(.init(
+            write: { [weak self] entry in
+                guard let self else { throw CancellationError() }
+                return try await writeCalendarEventWithTarget(input: entry.input, calendarID: entry.calendarID)
+            },
+            outcome: { GoogleCalendarService.pendingResult(of: $0) },
+            status: CalendarWriteJournal.status(of:),
+            written: { [weak self] entry, remoteID, calendarInfoID in
+                self?.pendingWriteLanded(entry, remoteID: remoteID, calendarInfoID: calendarInfoID)
+            },
+            changed: { [weak self] in self?.pendingWritesDidChange() },
+            journal: CalendarWriteJournal.record))
+        #if os(iOS)
+        let active = UIApplication.didBecomeActiveNotification
+        #else
+        let active = NSApplication.didBecomeActiveNotification
+        #endif
+        writeWatches = [
+            NetworkMonitor.shared.$isOnline.removeDuplicates().filter { $0 }
+                .sink { [weak self] _ in self?.pendingWrites.resume() },
+            NotificationCenter.default.publisher(for: active)
+                .sink { [weak self] _ in self?.pendingWrites.resume() },
+        ]
     }
 
+    private func pendingWriteLanded(_ entry: PendingCalendarWrite, remoteID: String, calendarInfoID: String) {
+        let excluded = (smart ?? SmartScheduleStore.shared).settings.excludedCalendarIDs
+        if excluded.contains(calendarInfoID) {
+            pendingWrites.reconcile(confirmedRemoteIDs: [remoteID],
+                                    confirmedSignatures: [],
+                                    readWasComplete: false)
+        }
+        requestRecompute(reason: "calendar event created")
+        guard !excluded.contains(calendarInfoID) else { return }
+        let start = entry.input.start
+        let end = entry.input.end
+        Task { @MainActor [weak self] in
+            await self?.refreshOverlappingPlanningWindows(from: start, to: end)
+        }
+    }
 
     func occurrences(on day: Date, calendar cal: Calendar = .current) -> [Occurrence] {
         guard let interval = cal.dateInterval(of: .day, for: day) else { return [] }

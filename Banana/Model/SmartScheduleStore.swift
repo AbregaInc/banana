@@ -203,13 +203,11 @@ final class SmartScheduleStore: ObservableObject {
     }
 
     private func performMoveIntent(_ intent: CalendarMoveIntent) async -> String? {
-        await CalendarMoveRecoveryStore.shared.perform(intent,
-            prepare: { try await GoogleCalendarService.shared.prepareMove($0) },
-            apply: { try await GoogleCalendarService.shared.applyPreparedMove($0) })
+        await CalendarMoveRecoveryStore.shared.perform(intent)
     }
 
     func retryMoveIntent(_ intent: CalendarMoveIntent) async {
-        guard await performMoveIntent(intent) == nil else { return }
+        guard await CalendarMoveRecoveryStore.shared.retry(intent.id) == nil else { return }
         await refreshAgenda()
         await OccurrenceStore.shared.recompute(reason: "pending calendar move recovered")
     }
@@ -223,6 +221,7 @@ final class SmartScheduleStore: ObservableObject {
         var fieldsChanged: Bool
         var guests = GoogleGuestChange()
         var message: String
+        var earlier: [GoogleCalendarEvent]?
     }
 
     func saveEventEdit(_ edit: EventEdit) throws {
@@ -230,7 +229,8 @@ final class SmartScheduleStore: ObservableObject {
         Telemetry.shared.record(.feature(.eventEdited))
     }
 
-    func sendEventEdit(_ edit: EventEdit, firstAttempt: Bool, written: () -> Void) async -> PendingChangeResult {
+    func sendEventEdit(_ edit: EventEdit, firstAttempt: Bool, failed: (Error) -> Void = { _ in },
+                       written: () -> Void) async -> PendingChangeResult {
         let google = GoogleCalendarService.shared
         var outcome: GoogleEventEditOutcome?
         let landed = firstAttempt ? false : await hasLanded(edit)
@@ -238,12 +238,15 @@ final class SmartScheduleStore: ObservableObject {
             do {
                 outcome = try await google.updateEvent(
                     edit.edited,
+                    base: edit.original,
+                    earlier: edit.earlier ?? [],
                     destinationCalendarInfoID: edit.destinationCalendarID,
                     scope: edit.scope,
                     recurrence: edit.recurrence,
                     fieldsChanged: edit.fieldsChanged,
                     guests: edit.guests)
             } catch {
+                failed(error)
                 return GoogleCalendarService.pendingResult(of: error)
             }
         }
@@ -1851,15 +1854,36 @@ extension ToastCenter {
 
 extension CalendarMoveRecoveryStore {
     static let shared: CalendarMoveRecoveryStore = {
+        let store = CalendarMoveRecoveryStore(directory: recoveryDirectory)
+        store.start(.live)
+        return store
+    }()
+
+    private static var recoveryDirectory: URL {
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--stress-days"),
            let flag = arguments.firstIndex(of: "--calendar-recovery-fixture"), flag + 1 < arguments.count,
            let id = UUID(uuidString: arguments[flag + 1]) {
-            return CalendarMoveRecoveryStore(directory: FileManager.default.temporaryDirectory
-                .appendingPathComponent("CalendarMoveRecoveryFixture-\(id.uuidString)", isDirectory: true))
+            return FileManager.default.temporaryDirectory
+                .appendingPathComponent("CalendarMoveRecoveryFixture-\(id.uuidString)", isDirectory: true)
         }
         #endif
-        return CalendarMoveRecoveryStore(directory: AppSupport.directory)
-    }()
+        return AppSupport.directory
+    }
+}
+
+extension CalendarMoveRecoveryStore.Mover {
+    static var live: Self {
+        Self(prepare: { try await GoogleCalendarService.shared.prepareMove($0) },
+             apply: { try await GoogleCalendarService.shared.applyPreparedMove($0) },
+             outcome: { GoogleCalendarService.pendingResult(of: $0) },
+             isStale: GoogleCalendarError.isStale,
+             status: CalendarWriteJournal.status(of:),
+             landed: { _ in
+                 await SmartScheduleStore.shared.refreshAgenda()
+                 await OccurrenceStore.shared.recompute(reason: "pending calendar move recovered")
+             },
+             report: { progress, intent in CalendarWriteJournal.record(CalendarWriteJournal.line(progress, move: intent)) })
+    }
 }

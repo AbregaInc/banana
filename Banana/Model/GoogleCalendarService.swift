@@ -55,6 +55,12 @@ struct GoogleCalendarEvent: Identifiable, Codable, Equatable, Sendable {
                                 reminders: reminders == originalReminders ? nil : reminders,
                                 timeZoneID: timeZoneID)
     }
+
+    var currentFields: GoogleEventPatch.Fields {
+        GoogleEventPatch.Fields(title: title, start: start, end: end, isAllDay: isAllDay, location: location,
+                                notes: notes, availability: availability, reminders: reminders,
+                                timeZoneID: timeZoneID)
+    }
 }
 
 #if DEBUG
@@ -194,6 +200,11 @@ final class GoogleCalendarService: ObservableObject {
             && !calendars.isEmpty
     }
     private static let calendarListLifetime: TimeInterval = 10 * 60
+
+    func ensureCalendars() async throws {
+        await restoreIfNeeded()
+        if calendars.isEmpty { try await loadCalendars() }
+    }
 
     private func loadCalendarsIfStale() async {
         if GoogleEventSync.calendarListIsStale(loadedAt: calendarsLoadedAt, isEmpty: calendars.isEmpty,
@@ -1164,7 +1175,8 @@ final class GoogleCalendarService: ObservableObject {
         }
         guard accounts.first(where: { $0.id == calendar.accountEmail.lowercased() })?.cloudOnly != true,
               !(try await BananaAccount.requiresCloudCalendar(email: calendar.accountEmail)) else {
-            throw BananaAccount.shared.isSignedIn ? CloudCalendarSnapshot.Failure.unavailable : .signedOut
+            throw CloudCalendarSnapshot.Failure.withoutSession(signedIn: BananaAccount.shared.isSignedIn,
+                                                               provingAgain: BananaAccount.shared.isProvingAgain)
         }
         return .direct(try await accessToken(forCalendarID: calendar.id))
     }
@@ -1327,6 +1339,7 @@ final class GoogleCalendarService: ObservableObject {
     func createEvent(_ input: CalendarEventInput, calendarInfoID: String) async throws -> String {
         await restoreIfNeeded()
         guard isConnected else { throw GoogleCalendarError.notConnected }
+        if calendars.isEmpty { try await loadCalendars() }
         guard let rawCalendarID = Self.rawCalendarID(from: calendarInfoID),
               calendars.first(where: { $0.id == rawCalendarID })?.isWritable == true else {
             throw CalendarEventCreationError.calendarUnavailable
@@ -1473,6 +1486,8 @@ final class GoogleCalendarService: ObservableObject {
     @discardableResult
     func updateEvent(
         _ event: GoogleCalendarEvent,
+        base: GoogleCalendarEvent? = nil,
+        earlier: [GoogleCalendarEvent] = [],
         destinationCalendarInfoID: String? = nil,
         scope: GoogleCalendarEventScope = .occurrence,
         recurrence: GoogleRecurrenceChange = .unchanged,
@@ -1503,27 +1518,32 @@ final class GoogleCalendarService: ObservableObject {
         guard !GoogleEventEditPolicy.isBananaBlock(source.extendedProperties?.private) else {
             throw GoogleCalendarError.notEditable
         }
-        if checkUnchanged, let read = event.etag, let now = source.etag, read != now {
-            throw GoogleCalendarError.changedElsewhere
-        }
+        let base: GoogleCalendarEvent? = checkUnchanged
+            ? base ?? (source.etag != nil && source.etag == event.etag ? calendarEvent(source, calendarID: route.calendarID) : nil)
+            : nil
         let notify = event.access == .full && GoogleEventEditPolicy.notifiesGuests(
             organizerIsSelf: event.organizerIsSelf, otherGuestCount: event.otherGuestCount, guests: guests)
 
         if scope == .thisAndFollowing, guests.isEmpty,
            event.canEdit, source.recurringEventId != nil, recurrence == .unchanged {
-            return try await updateFollowing(event, source: source, calendarID: route.calendarID,
+            return try await updateFollowing(event, base: base, earlier: earlier, source: source,
+                                             calendarID: route.calendarID,
                                              destinationCalendarID: destinationCalendarID,
                                              checkUnchanged: checkUnchanged)
         }
 
         var outcome = GoogleEventEditOutcome()
-        if recurrence == .endAfterOccurrence {
-            outcome = try await endSeries(after: source, calendarID: route.calendarID, isAllDay: event.isAllDay,
-                                          ifMatch: checkUnchanged ? event.seriesEtag : nil, notify: notify)
-            guard fieldsChanged || !guests.isEmpty else {
-                lastError = nil
-                return outcome
-            }
+        let endsSeries = recurrence == .endAfterOccurrence
+        let seriesEnding = { [self] in
+            try await endSeries(after: source, calendarID: route.calendarID, isAllDay: event.isAllDay,
+                                ifMatch: checkUnchanged ? event.seriesEtag : nil,
+                                baseRules: base.flatMap { $0.recurrenceRules.isEmpty ? nil : $0.recurrenceRules },
+                                notify: notify)
+        }
+        if endsSeries, !fieldsChanged, guests.isEmpty {
+            outcome = try await seriesEnding()
+            lastError = nil
+            return outcome
         }
 
         let changesRepeat: Bool
@@ -1532,61 +1552,80 @@ final class GoogleCalendarService: ObservableObject {
         case .unchanged, .endAfterOccurrence: changesRepeat = false
         }
         let effectiveScope: GoogleCalendarEventScope = changesRepeat || scope == .series ? .series : .occurrence
-        let target = try await mutationTarget(
-            source: source,
-            calendarID: route.calendarID,
-            scope: effectiveScope
-        )
-        var start = event.start
-        var end = event.end
-        if target.id != source.id,
-           let sourceRange = Self.eventRange(source),
-           let targetRange = Self.eventRange(target.event) {
-            let shift = event.start.timeIntervalSince(sourceRange.start)
-            start = targetRange.start.addingTimeInterval(shift)
-            end = start.addingTimeInterval(event.end.timeIntervalSince(event.start))
-        }
+        let isChangingCalendar = event.canEdit && destinationCalendarID != route.calendarID
+        let expected = checkUnchanged ? GoogleEventRebase.expectedVersion(
+            patchesSeries: effectiveScope == .series && source.recurringEventId != nil,
+            occurrence: event.etag, series: event.seriesEtag) : nil
 
-        var lines: [String]?
-        switch recurrence {
-        case .setRule(let rule): lines = EventRepeat.replacingRule(in: target.event.recurrence ?? [], with: rule)
-        case .restore(let original): lines = original
-        case .unchanged, .endAfterOccurrence: lines = nil
-        }
-        if lines != nil {
-            guard GoogleEventPatch.canCarryRecurrence(eventID: target.id,
-                                                      recurringEventID: target.event.recurringEventId) else {
+        typealias Context = (source: GoogleEvent, target: (event: GoogleEvent, id: String))
+        let copy = { [self] (source: GoogleEvent) async throws -> GoogleEventRebase.Copy<Context> in
+            let target = try await mutationTarget(source: source, calendarID: route.calendarID, scope: effectiveScope)
+            guard let fresh = calendarEvent(source, calendarID: route.calendarID) else {
                 throw GoogleCalendarError.eventUnavailable
             }
-            outcome.seriesInfoID = Self.eventInfoID(calendarID: route.calendarID, eventID: target.id)
-            outcome.seriesLinesBefore = target.event.recurrence ?? []
+            return .init(fields: fresh.currentFields, version: target.event.etag, context: (source, target))
         }
+        let initial: GoogleEventRebase.Copy<Context>? = try await endsSeries ? nil : copy(source)
+        var patchedID: String?
 
-        var fields = event.patchFields
-        fields.start = start
-        fields.end = end
-        var patch = GoogleEventPatch.body(fields, access: event.access, recurrence: lines,
-                                          isRecurring: event.isRecurring || target.event.recurrence?.isEmpty == false)
-        if case .restore(let original) = recurrence, original.isEmpty { patch["recurrence"] = [String]() }
-        if !guests.isEmpty {
-            let raw = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: target.id),
-                                     method: "GET", body: nil, account: nil)
-            let current = ((try JSONSerialization.jsonObject(with: raw)) as? [String: Any])?["attendees"] as? [[String: Any]] ?? []
-            if let updated = GoogleGuestPatch.attendees(current, change: guests) { patch["attendees"] = updated }
-        }
-        let body = try JSONSerialization.data(withJSONObject: patch)
-        let isChangingCalendar = event.canEdit && destinationCalendarID != route.calendarID
-        let ifMatch = checkUnchanged ? (target.id == source.id ? event.etag : event.seriesEtag) : nil
-        noteOwnWrite(target.id, source.id)
-        let _: GoogleEvent = try await request(
-            url: Self.eventURL(calendarID: route.calendarID, eventID: target.id,
-                               notify: notify && !isChangingCalendar),
-            method: "PATCH", body: body, ifMatch: ifMatch)
-        if isChangingCalendar {
+        _ = try await GoogleEventRebase.write(
+            base: base?.currentFields, mine: event.patchFields, expected: expected,
+            earlier: earlier.map(\.patchFields),
+            mustSend: recurrence != .unchanged || !guests.isEmpty || isChangingCalendar,
+            initial: initial,
+            ownChangeFirst: endsSeries ? { outcome = try await seriesEnding() } : nil,
+            read: { [self] in try await copy(try await rawEvent(calendarID: route.calendarID, eventID: route.eventID)) },
+            send: { [self] fields, current, ifMatch in
+                let (source, target) = current.context
+                var fields = fields
+                if target.id != source.id,
+                   let sourceRange = Self.eventRange(source),
+                   let targetRange = Self.eventRange(target.event) {
+                    let length = fields.end.timeIntervalSince(fields.start)
+                    fields.start = targetRange.start.addingTimeInterval(fields.start.timeIntervalSince(sourceRange.start))
+                    fields.end = fields.start.addingTimeInterval(length)
+                }
+
+                var lines: [String]?
+                switch recurrence {
+                case .setRule(let rule): lines = EventRepeat.replacingRule(in: target.event.recurrence ?? [], with: rule)
+                case .restore(let original): lines = original
+                case .unchanged, .endAfterOccurrence: lines = nil
+                }
+                if lines != nil {
+                    guard GoogleEventPatch.canCarryRecurrence(eventID: target.id,
+                                                              recurringEventID: target.event.recurringEventId) else {
+                        throw GoogleCalendarError.eventUnavailable
+                    }
+                    outcome.seriesInfoID = Self.eventInfoID(calendarID: route.calendarID, eventID: target.id)
+                    outcome.seriesLinesBefore = target.event.recurrence ?? []
+                }
+
+                var patch = GoogleEventPatch.body(fields, access: event.access, recurrence: lines,
+                                                  isRecurring: event.isRecurring || target.event.recurrence?.isEmpty == false)
+                if case .restore(let original) = recurrence, original.isEmpty { patch["recurrence"] = [String]() }
+                if !guests.isEmpty {
+                    let raw = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: target.id),
+                                             method: "GET", body: nil, account: nil)
+                    let current = ((try JSONSerialization.jsonObject(with: raw)) as? [String: Any])?["attendees"] as? [[String: Any]] ?? []
+                    if let updated = GoogleGuestPatch.attendees(current, change: guests) { patch["attendees"] = updated }
+                }
+                let body = try JSONSerialization.data(withJSONObject: patch)
+                noteOwnWrite(target.id, source.id)
+                let _: GoogleEvent = try await request(
+                    url: Self.eventURL(calendarID: route.calendarID, eventID: target.id,
+                                       notify: notify && !isChangingCalendar),
+                    method: "PATCH", body: body, ifMatch: ifMatch)
+                patchedID = target.id
+            },
+            isStale: GoogleCalendarError.isStale,
+            conflict: { GoogleCalendarError.changedElsewhere })
+
+        if isChangingCalendar, let moved = patchedID {
             let _: GoogleEvent = try await request(
                 url: Self.moveEventURL(
                     sourceCalendarID: route.calendarID,
-                    eventID: target.id,
+                    eventID: moved,
                     destinationCalendarID: destinationCalendarID,
                     notify: notify
                 ),
@@ -1598,7 +1637,7 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     private func endSeries(after source: GoogleEvent, calendarID: String, isAllDay: Bool,
-                           ifMatch: String?, notify: Bool) async throws -> GoogleEventEditOutcome {
+                           ifMatch: String?, baseRules: [String]?, notify: Bool) async throws -> GoogleEventEditOutcome {
         guard let sourceID = source.id, let occurrenceStart = Self.eventRange(source)?.start else {
             throw GoogleCalendarError.eventUnavailable
         }
@@ -1609,18 +1648,46 @@ final class GoogleCalendarService: ObservableObject {
               GoogleEventPatch.canCarryRecurrence(eventID: masterID, recurringEventID: master.recurringEventId) else {
             throw GoogleCalendarError.eventUnavailable
         }
-        let lines = GoogleRecurrenceRule.truncated(existing, before: occurrenceStart.addingTimeInterval(1),
-                                                   allDay: isAllDay)
+        let cut: ([String]) -> [String] = {
+            GoogleRecurrenceRule.truncated($0, before: occurrenceStart.addingTimeInterval(1), allDay: isAllDay)
+        }
+        let url = Self.eventURL(calendarID: calendarID, eventID: masterID, notify: notify)
+        let outcome = { (before: [String]) in
+            GoogleEventEditOutcome(seriesInfoID: Self.eventInfoID(calendarID: calendarID, eventID: masterID),
+                                   seriesLinesBefore: before)
+        }
         noteOwnWrite(masterID, sourceID)
-        let _: GoogleEvent = try await request(
-            url: Self.eventURL(calendarID: calendarID, eventID: masterID, notify: notify),
-            method: "PATCH", body: try JSONSerialization.data(withJSONObject: ["recurrence": lines]),
-            ifMatch: ifMatch)
-        return GoogleEventEditOutcome(seriesInfoID: Self.eventInfoID(calendarID: calendarID, eventID: masterID),
-                                      seriesLinesBefore: existing)
+        do {
+            let _: GoogleEvent = try await request(
+                url: url, method: "PATCH", body: try JSONSerialization.data(withJSONObject: ["recurrence": cut(existing)]),
+                ifMatch: ifMatch)
+            return outcome(existing)
+        } catch {
+            guard ifMatch != nil, GoogleCalendarError.isStale(error) else { throw error }
+        }
+        let fresh = try await rawEvent(calendarID: calendarID, eventID: masterID)
+        let lines = fresh.recurrence ?? []
+        let base = baseRules ?? existing
+        switch GoogleEventRebase.endSeries(base: base, current: lines, cut: cut) {
+        case .conflict:
+            throw GoogleCalendarError.changedElsewhere
+        case .alreadyThere:
+            return outcome(base)
+        case .send(let ended):
+            noteOwnWrite(masterID, sourceID)
+            do {
+                let _: GoogleEvent = try await request(
+                    url: url, method: "PATCH", body: try JSONSerialization.data(withJSONObject: ["recurrence": ended]),
+                    ifMatch: fresh.etag)
+            } catch {
+                throw GoogleCalendarError.isStale(error) ? GoogleCalendarError.changedElsewhere : error
+            }
+            return outcome(lines)
+        }
     }
 
-    private func updateFollowing(_ event: GoogleCalendarEvent, source: GoogleEvent, calendarID: String,
+    private func updateFollowing(_ event: GoogleCalendarEvent, base: GoogleCalendarEvent?,
+                                 earlier: [GoogleCalendarEvent], source: GoogleEvent, calendarID: String,
                                  destinationCalendarID: String,
                                  checkUnchanged: Bool) async throws -> GoogleEventEditOutcome {
         guard let sourceID = source.id, let masterID = source.recurringEventId,
@@ -1637,12 +1704,19 @@ final class GoogleCalendarService: ObservableObject {
         guard !existing.isEmpty, !existing.contains(where: { $0.uppercased().contains("COUNT=") }) else {
             throw GoogleCalendarError.eventUnavailable
         }
-        if checkUnchanged, let read = event.seriesEtag, let now = master.etag, read != now {
-            throw GoogleCalendarError.changedElsewhere
-        }
 
         var fields = event.patchFields
         fields.reminders = event.reminders
+        if checkUnchanged, let read = event.seriesEtag, let now = master.etag, read != now {
+            guard let base, let fresh = calendarEvent(source, calendarID: calendarID),
+                  case .merged(var merged, _) = GoogleEventRebase.merge(
+                    base: base.currentFields, mine: event.patchFields, theirs: fresh.currentFields,
+                    earlier: earlier.map(\.patchFields)) else {
+                throw GoogleCalendarError.changedElsewhere
+            }
+            merged.reminders = merged.reminders ?? fresh.reminders
+            fields = merged
+        }
         let newBody = GoogleEventPatch.followingSeriesBody(master: masterJSON, fields: fields, rule: existing)
         noteOwnWrite(masterID, sourceID)
         let created: GoogleEvent = try await request(
@@ -1703,17 +1777,27 @@ final class GoogleCalendarService: ObservableObject {
             throw CalendarEventCreationError.calendarUnavailable
         }
         let source = try await rawEvent(calendarID: route.calendarID, eventID: route.eventID)
-        guard source.etag == event.etag, event.start == intent.originalStart,
-              !GoogleEventEditPolicy.isBananaBlock(source.extendedProperties?.private) else {
-            throw GoogleCalendarError.changedElsewhere
+        guard !GoogleEventEditPolicy.isBananaBlock(source.extendedProperties?.private) else {
+            throw GoogleCalendarError.notEditable
         }
+        guard source.etag == event.etag else { throw GoogleCalendarError.changedElsewhere }
         let target = try await mutationTarget(source: source, calendarID: route.calendarID,
                                              scope: intent.scope == .series ? .series : .occurrence)
         guard let range = Self.eventRange(target.event), let etag = target.event.etag,
               !etag.isEmpty else { throw GoogleCalendarError.eventUnavailable }
-        let start = target.id == route.eventID ? intent.destination
-            : range.start.addingTimeInterval(intent.destination.timeIntervalSince(intent.originalStart))
-        let end = start.addingTimeInterval(event.end.timeIntervalSince(event.start))
+        let start: Date
+        let end: Date
+        switch intent.basis(currentStart: event.start) {
+        case .conflict:
+            throw GoogleCalendarError.changedElsewhere
+        case .applied:
+            start = range.start
+            end = range.end
+        case .from(let from):
+            start = target.id == route.eventID ? intent.destination
+                : range.start.addingTimeInterval(intent.destination.timeIntervalSince(from))
+            end = start.addingTimeInterval(event.end.timeIntervalSince(event.start))
+        }
         func canonical(_ date: Date) -> Date {
             if range.isAllDay { return GoogleCalendarDates.parseDate(GoogleCalendarDates.dateString(date)) ?? date }
             return GoogleCalendarDates.parseRFC3339(GoogleCalendarDates.rfc3339(date)) ?? date
@@ -1771,18 +1855,25 @@ final class GoogleCalendarService: ObservableObject {
         to newStart: Date,
         scope: GoogleCalendarEventScope = .occurrence
     ) async throws {
-        var event = try await event(for: meeting)
-        guard event.canEdit else { throw GoogleCalendarError.notYours }
+        let loaded = try await event(for: meeting)
+        guard loaded.canEdit else { throw GoogleCalendarError.notYours }
+        var event = loaded
         let duration = event.end.timeIntervalSince(event.start)
         event.start = newStart
         event.end = newStart.addingTimeInterval(duration)
-        try await updateEvent(event, scope: scope)
+        try await updateEvent(event, base: loaded, scope: scope)
     }
 
     func deleteEvent(
         eventInfoID: String,
         scope: GoogleCalendarEventScope = .occurrence
     ) async throws {
+        try await GoogleEventRebase.once(isStale: GoogleCalendarError.isStale) {
+            try await deleteEventOnce(eventInfoID: eventInfoID, scope: scope)
+        }
+    }
+
+    private func deleteEventOnce(eventInfoID: String, scope: GoogleCalendarEventScope) async throws {
         await restoreIfNeeded()
         guard isConnected else { throw GoogleCalendarError.notConnected }
         if calendars.isEmpty { try await loadCalendars() }
@@ -1840,8 +1931,10 @@ final class GoogleCalendarService: ObservableObject {
         }
         let body = try JSONSerialization.data(withJSONObject: ["transparency": busy ? "opaque" : "transparent"])
         noteOwnWrite(route.eventID)
-        _ = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: route.eventID),
+        _ = try await GoogleEventRebase.once(isStale: GoogleCalendarError.isStale) {
+            try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: route.eventID),
                            method: "PATCH", body: body, account: nil)
+        }
         invalidateEventCache()
         lastError = nil
     }
@@ -1858,17 +1951,19 @@ final class GoogleCalendarService: ObservableObject {
         let credential = accountEmail.flatMap { email in accounts.first { $0.id == email.lowercased() } }
         let route = (calendarID: calendarID, eventID: eventID)
         let url = Self.eventURL(calendarID: route.calendarID, eventID: route.eventID)
-        let data = try await send(url: url, method: "GET", body: nil, account: credential)
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let attendees = json["attendees"] as? [[String: Any]],
-              let updated = GoogleRSVPPatch.attendees(attendees, replying: response) else {
-            throw GoogleCalendarError.api(status: 400, message: "You aren’t a guest on this event, so there is nothing to reply to.")
+        try await GoogleEventRebase.once(isStale: GoogleCalendarError.isStale) {
+            let data = try await send(url: url, method: "GET", body: nil, account: credential)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let attendees = json["attendees"] as? [[String: Any]],
+                  let updated = GoogleRSVPPatch.attendees(attendees, replying: response) else {
+                throw GoogleCalendarError.api(status: 400, message: "You aren’t a guest on this event, so there is nothing to reply to.")
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["attendees": updated])
+            noteOwnWrite(route.eventID)
+            _ = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: route.eventID,
+                                                  sendUpdates: true),
+                               method: "PATCH", body: body, account: credential)
         }
-        let body = try JSONSerialization.data(withJSONObject: ["attendees": updated])
-        noteOwnWrite(route.eventID)
-        _ = try await send(url: Self.eventURL(calendarID: route.calendarID, eventID: route.eventID,
-                                              sendUpdates: true),
-                           method: "PATCH", body: body, account: credential)
         lastError = nil
         invalidateEventCache()
     }
@@ -1891,17 +1986,19 @@ final class GoogleCalendarService: ObservableObject {
         guard let credential = accounts.first(where: { $0.id == accountEmail.lowercased() }) else {
             throw GoogleCalendarError.notConnected
         }
-        let data = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID), method: "GET", body: nil,
-                                  account: credential)
-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let attendees = json["attendees"] as? [[String: Any]],
-              let updated = GoogleRSVPPatch.attendees(attendees, address: attendee, replying: response) else {
-            throw GoogleCalendarError.api(status: 400, message: "You aren\u{2019}t a guest on this event, so there is nothing to reply to.")
+        try await GoogleEventRebase.once(isStale: GoogleCalendarError.isStale) {
+            let data = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID), method: "GET",
+                                      body: nil, account: credential)
+            guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let attendees = json["attendees"] as? [[String: Any]],
+                  let updated = GoogleRSVPPatch.attendees(attendees, address: attendee, replying: response) else {
+                throw GoogleCalendarError.api(status: 400, message: "You aren\u{2019}t a guest on this event, so there is nothing to reply to.")
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["attendees": updated])
+            noteOwnWrite(eventID)
+            _ = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID, notify: false),
+                               method: "PATCH", body: body, account: credential)
         }
-        let body = try JSONSerialization.data(withJSONObject: ["attendees": updated])
-        noteOwnWrite(eventID)
-        _ = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID, notify: false),
-                           method: "PATCH", body: body, account: credential)
         lastError = nil
         invalidateEventCache()
     }
@@ -2562,7 +2659,8 @@ final class GoogleCalendarService: ObservableObject {
             return data
         }
         if let owner = owner(of: url, account: account) {
-            let refusal: CloudCalendarSnapshot.Failure = BananaAccount.shared.isSignedIn ? .unavailable : .signedOut
+            let refusal = CloudCalendarSnapshot.Failure.withoutSession(signedIn: BananaAccount.shared.isSignedIn,
+                                                                        provingAgain: BananaAccount.shared.isProvingAgain)
             if owner.cloudOnly == true { throw refusal }
             if try await BananaAccount.requiresCloudCalendar(email: owner.id) { throw refusal }
         }
@@ -2728,45 +2826,6 @@ final class GoogleCalendarService: ObservableObject {
 
 struct CalendarWatchUnsupported: Error {}
 
-private enum GoogleCalendarError: LocalizedError {
-    case notConnected
-    case permissionMissing
-    case noPresentationContext
-    case malformedResponse
-    case eventUnavailable
-    case notEditable
-    case changedElsewhere
-    case notYours
-    case api(status: Int, message: String?)
-
-    var errorDescription: String? {
-        switch self {
-        case .notConnected:
-            return "Connect Google Calendar in Banana Settings and try again."
-        case .permissionMissing:
-            return "Google Calendar permission wasn’t granted. Reconnect the account in Settings and allow both calendar permissions."
-        case .noPresentationContext:
-            return "Banana couldn’t open Google sign-in. Bring the app window forward and try again."
-        case .malformedResponse:
-            return "Google Calendar returned data Banana couldn’t read."
-        case .eventUnavailable:
-            return "That Google Calendar event is no longer available."
-        case .notEditable:
-            return "Banana keeps this block up to date itself, so it can\u{2019}t be edited."
-        case .notYours:
-            return "Only the organizer can change this event\u{2019}s time."
-        case .changedElsewhere:
-            return "This event changed in Google Calendar since you opened it. Open it again to see the change, then make yours."
-        case .api(let status, let message):
-            if status == 403 {
-                return message ?? "Google Calendar denied this request. Confirm the Calendar API and OAuth scopes are enabled in Google Cloud."
-            }
-            if status == 401 { return "Google refused Banana’s sign-in for this calendar. Reconnect the account in Settings." }
-            return message ?? "Google Calendar request failed (\(status))."
-        }
-    }
-}
-
 private extension CalendarItemRecurrence {
     var googleFrequency: String {
         switch self {
@@ -2927,16 +2986,6 @@ extension GoogleCalendarService {
 
 extension GoogleCalendarService {
     nonisolated static func pendingResult(of error: Error, goneMeansDone: Bool = false) -> PendingChangeResult {
-        if let failure = error as? GoogleCalendarError, case .api(let status, let message) = failure {
-            if goneMeansDone, status == 404 || status == 410 { return .done }
-            let rateLimited = status == 403 && (message ?? "").localizedCaseInsensitiveContains("rate limit")
-            if status == 408 || status == 429 || status >= 500 || rateLimited {
-                return .temporary(error.localizedDescription)
-            }
-        }
-        if let failure = error as? CloudCalendarSnapshot.Failure, failure == .unavailable {
-            return .temporary(error.localizedDescription)
-        }
-        return PendingChangeRules.result(of: error)
+        CalendarWriteOutcome.result(of: error, goneMeansDone: goneMeansDone)
     }
 }

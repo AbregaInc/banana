@@ -111,8 +111,11 @@ struct MailInviteDelivery {
     ]
 
     static func settled(_ result: PendingChangeResult, age: TimeInterval) -> PendingChangeResult {
-        guard case .temporary(let reason) = result, age >= retryWindow else { return result }
-        return .refused("it kept failing for a week (\(reason))")
+        guard age >= retryWindow else { return result }
+        switch result {
+        case .temporary(let reason), .held(let reason, _): return .refused("it kept failing for a week (\(reason))")
+        case .done, .refused: return result
+        }
     }
 
     static func mailOutcome(_ error: Error) -> PendingChangeResult {

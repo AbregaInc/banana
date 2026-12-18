@@ -573,6 +573,21 @@ enum BananaService {
         (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
     }
 
+    static func operationForLog(_ call: Call) -> String? {
+        let body: Data
+        switch call {
+        case .calendarOperation(let data), .mailOperation(let data): body = data
+        default: return nil
+        }
+        guard let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let operation = json["operationID"] as? String else { return nil }
+        var parts = [json["action"] as? String ?? "operation", "op", String(operation.lowercased().prefix(8))]
+        if let event = json["eventID"] as? String ?? (json["body"] as? [String: Any])?["id"] as? String {
+            parts += ["event", CalendarWriteJournal.shortEvent(event)]
+        }
+        return parts.joined(separator: " ")
+    }
+
     static func failureForLog(in data: Data) -> String? {
         if let code = failure(in: data) { return code }
         let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]

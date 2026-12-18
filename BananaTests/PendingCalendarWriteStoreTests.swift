@@ -38,7 +38,7 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: notDirectory), Data("preserve me".utf8))
     }
 
-    func testImmediateRelaunchMakesInterruptedWriteRetryable() throws {
+    func testImmediateRelaunchSendsAnInterruptedWriteAgainOnItsOwn() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -46,7 +46,8 @@ final class PendingCalendarWriteStoreTests: XCTestCase {
         let id = try first.enqueue(input: input, calendarID: "test-calendar", now: now)
         let relaunched = PendingCalendarWriteStore(directory: root, now: now.addingTimeInterval(1))
         let restored = try XCTUnwrap(relaunched.entry(id))
-        XCTAssertEqual(restored.state, .failed)
+        XCTAssertEqual(restored.state, .writing)
+        XCTAssertNil(restored.retryAt)
         XCTAssertEqual(restored.input.title, input.title)
         XCTAssertEqual(restored.input.notes, input.notes)
         XCTAssertEqual(restored.calendarID, "test-calendar")

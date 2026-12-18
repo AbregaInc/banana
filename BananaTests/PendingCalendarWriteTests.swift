@@ -54,21 +54,27 @@ final class PendingCalendarWriteTests: XCTestCase {
         XCTAssertNotEqual(signature("Standup", start), signature("Standup", start.addingTimeInterval(120)))
     }
 
-    func testAnInterruptedWriteBecomesRetryable() {
+    func testAnInterruptedWriteWithAStableIdentityIsSentAgainOnItsOwn() {
         XCTAssertEqual(
-            PendingCalendarWriteRules.stateAfterRelaunch(state: .writing),
+            PendingCalendarWriteRules.stateAfterRelaunch(state: .writing, retriesSafely: true),
+            .writing)
+    }
+
+    func testAnInterruptedWriteWithoutAStableIdentityWaitsForTheirRetry() {
+        XCTAssertEqual(
+            PendingCalendarWriteRules.stateAfterRelaunch(state: .writing, retriesSafely: false),
             .failed)
     }
 
     func testAFailedWriteRemainsRetryableAfterRelaunch() {
         XCTAssertEqual(
-            PendingCalendarWriteRules.stateAfterRelaunch(state: .failed),
+            PendingCalendarWriteRules.stateAfterRelaunch(state: .failed, retriesSafely: true),
             .failed)
     }
 
     func testAnAcceptedWriteIsNotDowngradedByAge() {
         XCTAssertEqual(
-            PendingCalendarWriteRules.stateAfterRelaunch(state: .awaitingReadBack),
+            PendingCalendarWriteRules.stateAfterRelaunch(state: .awaitingReadBack, retriesSafely: true),
             .awaitingReadBack,
             "it reached the calendar; it is only waiting to be read back")
     }
@@ -81,7 +87,7 @@ final class PendingCalendarWriteTests: XCTestCase {
 
     func testAnAdoptedEventIsNotDowngradedOnRelaunch() {
         XCTAssertEqual(
-            PendingCalendarWriteRules.stateAfterRelaunch(state: .awaitingReadBack),
+            PendingCalendarWriteRules.stateAfterRelaunch(state: .awaitingReadBack, retriesSafely: false),
             .awaitingReadBack)
     }
 

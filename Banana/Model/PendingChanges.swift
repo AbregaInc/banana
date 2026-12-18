@@ -28,7 +28,15 @@ struct PendingChange<Change: Codable & Sendable & Equatable>: Codable, Identifia
 enum PendingChangeResult: Sendable, Equatable {
     case done
     case temporary(String)
+    case held(String, seconds: TimeInterval)
     case refused(String)
+
+    var waitsToRetry: Bool {
+        switch self {
+        case .temporary, .held: true
+        case .done, .refused: false
+        }
+    }
 }
 
 enum PendingChangeRules {
@@ -52,6 +60,10 @@ enum PendingChangeRules {
             next.state = .waiting
             next.lastError = message
             next.retryAt = now.addingTimeInterval(RetryPause.delay(streak: next.attempts, jitter: jitter))
+        case .held(let message, let seconds):
+            next.state = .waiting
+            next.lastError = message
+            next.retryAt = now.addingTimeInterval(RetryPause.delay(streak: next.attempts, hint: seconds, jitter: jitter))
         case .refused(let message):
             next.state = .failed
             next.lastError = message

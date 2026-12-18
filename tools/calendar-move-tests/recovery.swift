@@ -56,9 +56,18 @@ import Foundation
 
         _ = await again.perform(intent, prepare: { _ in throw Failure.offline }, apply: { _ in })
         let other = CalendarMoveIntent(eventID: intent.eventID, title: intent.title, originalStart: intent.originalStart,
-            originalEnd: intent.originalEnd, destination: intent.destination.addingTimeInterval(60), scope: .series)
-        let duplicate = await again.perform(other, prepare: { _ in fatalError("conflicting move sent") }, apply: { _ in })
-        check(duplicate != nil && again.pending == [intent], "pending event blocks conflicting move")
+            originalEnd: intent.originalEnd, destination: intent.destination.addingTimeInterval(60), scope: .series,
+            createdAt: intent.createdAt.addingTimeInterval(1))
+        var replacedBy: CalendarMoveIntent.PreparedMove?
+        let newer = await again.perform(other, prepare: { value in
+            check(value.alsoFrom == [intent.destination], "newer move remembers where the stuck one would land")
+            return target
+        }, apply: { replacedBy = $0 })
+        check(newer == nil && replacedBy == target && again.pending.isEmpty, "newer move replaces a stuck one")
+        check(try await journal.pending().isEmpty, "replaced move leaves the journal")
+
+        _ = await again.perform(intent, prepare: { _ in throw Failure.offline }, apply: { _ in })
+        check(again.pending == [intent], "a move that cannot be sent stays")
         await again.discard(intent.id)
         let remaining = try await journal.pending()
         check(again.pending.isEmpty && remaining.isEmpty, "explicit discard durable")

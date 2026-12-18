@@ -12,12 +12,27 @@ struct PendingCalendarWrite: Codable, Identifiable, Sendable {
     var remoteID: String?
     var lastError: String?
     var attempts: Int = 0
+    var retryAt: Date?
 
     var isFailed: Bool { state == .failed }
+
+    var providerEventID: String? {
+        (input.assistantOperationID ?? input.googleMeetRequestID ?? input.clientOperationID)
+            .map { $0.uuidString.lowercased().replacingOccurrences(of: "-", with: "") }
+    }
 }
 
 @MainActor
 final class PendingCalendarWriteStore: ObservableObject {
+    struct Writer {
+        var write: (PendingCalendarWrite) async throws -> (remoteID: String, calendarInfoID: String)
+        var outcome: (Error) -> PendingChangeResult
+        var status: (Error) -> String = { _ in "error" }
+        var written: (PendingCalendarWrite, String, String) -> Void = { _, _, _ in }
+        var changed: () -> Void = {}
+        var journal: (CalendarWriteJournal.Line) -> Void = { _ in }
+    }
+
     @Published private(set) var pending: [PendingCalendarWrite] = []
 
     static let auditLocalWriteFailureEnabled: Bool = {
@@ -34,8 +49,17 @@ final class PendingCalendarWriteStore: ObservableObject {
     private let assistantReceiptsURL: URL
     private var assistantReceipts: [UUID] = []
     private var mustRefuseSaves = false
+    private var writer: Writer?
+    private var sending: Set<UUID> = []
+    private var draining: Task<Void, Never>?
+    private var wake: Task<Void, Never>?
+    private let clock: () -> Date
+    private let jitter: () -> Double
 
-    init(directory: URL = AppSupport.directory, now: Date = Date()) {
+    init(directory: URL = AppSupport.directory, now: Date = Date(), clock: @escaping () -> Date = Date.init,
+         jitter: @escaping () -> Double = RetryPause.jitter) {
+        self.clock = clock
+        self.jitter = jitter
         self.url = directory.appendingPathComponent("pending-calendar-writes.json")
         assistantReceiptsURL = directory.appendingPathComponent("assistant-calendar-receipts.json")
         if let data = try? Data(contentsOf: assistantReceiptsURL),
@@ -58,10 +82,12 @@ final class PendingCalendarWriteStore: ObservableObject {
                 if let operation = entry.input.assistantOperationID, hasAssistantReceipt(operation) {
                     recoveredState = .awaitingReadBack
                 } else {
-                    recoveredState = PendingCalendarWriteRules.stateAfterRelaunch(state: entry.state)
+                    recoveredState = PendingCalendarWriteRules.stateAfterRelaunch(
+                        state: entry.state, retriesSafely: entry.providerEventID != nil)
                 }
-                guard recoveredState != entry.state else { return entry }
                 var recovered = entry
+                recovered.retryAt = nil
+                guard recoveredState != entry.state else { return recovered }
                 recovered.state = recoveredState
                 recovered.lastError = recoveredState == .failed ? "Interrupted before it finished saving." : nil
                 return recovered
@@ -108,7 +134,94 @@ final class PendingCalendarWriteStore: ObservableObject {
         try persist(next)
         pending = next
         log.notice("[pending-events] enqueued; count=\(self.pending.count, privacy: .public)")
+        writer?.journal(line(.saved, entry))
         return entry.id
+    }
+
+    func start(_ writer: Writer) {
+        self.writer = writer
+        resume()
+    }
+
+    func resume() {
+        guard writer != nil, draining == nil else { return }
+        draining = Task { [weak self] in
+            await self?.drainDue()
+            self?.draining = nil
+            self?.scheduleWake()
+        }
+    }
+
+    func drain() async {
+        resume()
+        await draining?.value
+    }
+
+    func retry(_ id: UUID) {
+        guard entry(id)?.state == .failed else { return resume() }
+        markRetrying(id)
+        resume()
+    }
+
+    private func isDue(_ entry: PendingCalendarWrite) -> Bool {
+        entry.state == .writing && !sending.contains(entry.id) && (entry.retryAt ?? .distantPast) <= clock()
+    }
+
+    private func drainDue() async {
+        var tried: Set<UUID> = []
+        while let writer, let next = pending.first(where: { isDue($0) && !tried.contains($0.id) }) {
+            tried.insert(next.id)
+            sending.insert(next.id)
+            writer.journal(line(.sending, next))
+            do {
+                let created = try await writer.write(next)
+                sending.remove(next.id)
+                guard entry(next.id) != nil else { continue }
+                markWritten(next.id, remoteID: created.remoteID)
+                writer.journal(line(.sent, next, status: "ok"))
+                writer.written(next, created.remoteID, created.calendarInfoID)
+            } catch {
+                sending.remove(next.id)
+                guard entry(next.id) != nil else { continue }
+                settle(next.id, after: error, writer: writer)
+            }
+            writer.changed()
+        }
+    }
+
+    private func settle(_ id: UUID, after error: Error, writer: Writer) {
+        let status = writer.status(error)
+        let verdict = writer.outcome(error)
+        guard verdict.waitsToRetry else {
+            markFailed(id, error: error)
+            if let failed = entry(id) { writer.journal(line(.failed, failed, status: status)) }
+            return
+        }
+        var hint: TimeInterval?
+        if case .held(_, let seconds) = verdict { hint = seconds }
+        update(id) {
+            $0.attempts += 1
+            $0.lastError = error.localizedDescription
+            $0.retryAt = clock().addingTimeInterval(RetryPause.delay(streak: $0.attempts, hint: hint, jitter: jitter()))
+        }
+        if let waiting = entry(id) { writer.journal(line(.retry, waiting, status: status, next: waiting.retryAt)) }
+    }
+
+    private func scheduleWake() {
+        wake?.cancel()
+        guard let soonest = pending.filter({ $0.state == .writing }).compactMap(\.retryAt).min() else { return }
+        let delay = max(0, soonest.timeIntervalSince(clock()))
+        wake = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.resume()
+        }
+    }
+
+    private func line(_ phase: CalendarWriteJournal.Phase, _ entry: PendingCalendarWrite,
+                      status: String? = nil, next: Date? = nil) -> CalendarWriteJournal.Line {
+        CalendarWriteJournal.line(phase, kind: "create", operation: entry.id, event: entry.providerEventID,
+                                  status: status, next: next, now: clock())
     }
 
     func markWritten(_ id: UUID, remoteID: String?) {
@@ -149,6 +262,7 @@ final class PendingCalendarWriteStore: ObservableObject {
             $0.state = .writing
             $0.createdAt = now
             $0.lastError = nil
+            $0.retryAt = nil
         }
     }
 

@@ -20,7 +20,7 @@ struct CalendarMoveRecoveryModifier: ViewModifier {
 
     private var title: String? {
         CalendarChangeRules.barTitle(moves: recovery.pending.count, entries: changes.entries,
-                                     moveProblem: recovery.loadError != nil || !recovery.errors.isEmpty)
+                                     moveProblem: recovery.loadError != nil || !recovery.refused.isEmpty)
     }
 
     func body(content: Content) -> some View {
@@ -66,7 +66,9 @@ private struct CalendarMoveRecoveryView: View {
                         if recovery.active.contains(intent.id) {
                             ProgressView("Saving…")
                         } else {
-                            Text(recovery.errors[intent.id] ?? "Not yet confirmed. Retry checks the calendar before sending again.")
+                            Text(recovery.refused.contains(intent.id)
+                                 ? recovery.errors[intent.id] ?? "Not saved."
+                                 : "Waiting to retry.")
                                 .font(.caption).foregroundStyle(.secondary)
                             HStack {
                                 Button("Retry") { Task { await smart.retryMoveIntent(intent) } }

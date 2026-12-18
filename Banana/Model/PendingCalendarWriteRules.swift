@@ -58,7 +58,7 @@ enum PendingCalendarWriteRules {
         return confirmedSignatures.contains(signature)
     }
 
-    static func stateAfterRelaunch(state: PendingWriteState) -> PendingWriteState {
-        state == .writing ? .failed : state
+    static func stateAfterRelaunch(state: PendingWriteState, retriesSafely: Bool) -> PendingWriteState {
+        state == .writing && !retriesSafely ? .failed : state
     }
 }

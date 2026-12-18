@@ -560,6 +560,7 @@ final class BananaAccount: ObservableObject {
     }
 
     private var operationBackoff = OperationBackoff()
+    private var operationHolds = CloudOperationHolds()
 
     private func operationPause() -> TimeInterval? { operationBackoff.remaining(at: Date()) }
 
@@ -715,16 +716,29 @@ final class BananaAccount: ObservableObject {
         guard session == requestSession, FeatureAccessStore.shared.calendarReadContext == context else {
             throw CloudCalendarSnapshot.Failure.contextChanged
         }
-        if operationPause() != nil { throw CloudCalendarSnapshot.Failure.unavailable }
-        guard let answer = await send(.calendarOperation(ticket.body)) else {
+        if let pause = operationPause() { throw CloudOperationHeld(seconds: pause, reason: "429") }
+        if let wait = operationHolds.remaining(ticket.key, at: Date()) {
+            throw CloudOperationHeld(seconds: wait, reason: "held")
+        }
+        let sentAt = Date()
+        let answer: (Data, Int)
+        switch await exchange(.calendarOperation(ticket.body)) {
+        case .success(let received):
+            answer = received
+        case .failure(let error):
+            if let wait = operationHolds.unanswered(ticket.key, after: error, sentAt: sentAt, now: Date()) {
+                throw CloudOperationHeld(seconds: wait, reason: "unanswered")
+            }
             throw CloudCalendarSnapshot.Failure.unavailable
         }
         guard session == requestSession, FeatureAccessStore.shared.calendarReadContext == context else {
             throw CloudCalendarSnapshot.Failure.contextChanged
         }
         noteOperationAnswer(answer.1)
-        if CloudProviderOperationJournal.isTerminal(status: answer.1, response: answer.0, ticket: ticket) {
-            try? await Self.calendarJournal.acknowledged(ticket)
+        let settled = CloudProviderOperationJournal.isTerminal(status: answer.1, response: answer.0, ticket: ticket)
+        if settled { try? await Self.calendarJournal.acknowledged(ticket) }
+        if let wait = operationHolds.answered(ticket.key, status: answer.1, settled: settled, now: Date()) {
+            throw CloudOperationHeld(seconds: wait, reason: "409")
         }
         return answer
     }
@@ -821,6 +835,7 @@ final class BananaAccount: ObservableObject {
     }
 
     private var provingAgain = false
+    var isProvingAgain: Bool { provingAgain }
 
     private var staysSignedOut: Bool {
         get { defaults.bool(forKey: "bananaAccountDeleted") }
@@ -901,8 +916,12 @@ final class BananaAccount: ObservableObject {
         return (try? JSONDecoder().decode(Answer.self, from: data))?.key
     }
 
-    private func send(_ call: BananaService.Call, attempt: Int = 0) async -> (Data, Int)? {
-        guard let host = BananaService.host else { return nil }
+    private func send(_ call: BananaService.Call) async -> (Data, Int)? {
+        try? await exchange(call).get()
+    }
+
+    private func exchange(_ call: BananaService.Call, attempt: Int = 0) async -> Result<(Data, Int), Error> {
+        guard let host = BananaService.host else { return .failure(CloudCalendarSnapshot.Failure.unavailable) }
         let requestSession = session
         let request = BananaService.request(call, host: host, session: requestSession)
         do {
@@ -910,18 +929,20 @@ final class BananaAccount: ObservableObject {
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
             if status == 401, let requestSession { sessionRefused(requestSession, answer: data) }
             if status >= 400 {
-                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") answered \(status) \(BananaService.failureForLog(in: data) ?? "")")
+                let named = [BananaService.operationForLog(call), BananaService.failureForLog(in: data)].compactMap { $0 }
+                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") answered \(status) \(named.joined(separator: " "))")
             }
-            return (data, status)
+            return .success((data, status))
         } catch {
             if BananaService.repeats(call, after: error, attempt: attempt) {
                 PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") lost its connection, asking again")
-                return await send(call, attempt: attempt + 1)
+                return await exchange(call, attempt: attempt + 1)
             }
             transportFailed = true
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
-            PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") failed: \(error.localizedDescription)")
-            return nil
+            let named = BananaService.operationForLog(call).map { " \($0)" } ?? ""
+            PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "")\(named) failed: \(error.localizedDescription)")
+            return .failure(error)
         }
     }
 

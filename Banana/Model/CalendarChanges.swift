@@ -15,6 +15,7 @@ final class CalendarChanges: ObservableObject {
     private var written: Set<UUID> = []
     private var shownOverlays: [String: PendingEventEdit] = [:]
     private var reported: Set<UUID> = []
+    private var statuses: [UUID: String] = [:]
     private var watchers: [AnyCancellable] = []
     private var started = false
 
@@ -22,6 +23,7 @@ final class CalendarChanges: ObservableObject {
         queue = PendingChangeQueue(file: directory.appendingPathComponent("pending-calendar-changes.json"))
         reported = Set(queue.changes.filter(\.isFailed).map(\.id))
         watchers.append(queue.$changes.sink { [weak self] in self?.publish($0) })
+        queue.onSettled = { [weak self] entry, result in self?.journal(entry, after: result) }
     }
 
     var needingAttention: [PendingChange<CalendarChange>] { CalendarChangeRules.needingAttention(entries) }
@@ -34,14 +36,19 @@ final class CalendarChanges: ObservableObject {
             return await self.send(entry)
         }
         watchers.append(NetworkMonitor.shared.$isOnline.removeDuplicates().filter { $0 }
-            .sink { [weak self] _ in self?.queue.resume() })
+            .sink { [weak self] _ in self?.resumeAll() })
         #if os(iOS)
         let active = UIApplication.didBecomeActiveNotification
         #else
         let active = NSApplication.didBecomeActiveNotification
         #endif
         watchers.append(NotificationCenter.default.publisher(for: active)
-            .sink { [weak self] _ in self?.queue.resume() })
+            .sink { [weak self] _ in self?.resumeAll() })
+    }
+
+    private func resumeAll() {
+        queue.resume()
+        CalendarMoveRecoveryStore.shared.resume()
     }
 
     @discardableResult
@@ -59,13 +66,13 @@ final class CalendarChanges: ObservableObject {
     @discardableResult
     func reply(_ response: GoogleCalendarRSVP, eventID: String, title: String, account: String?) throws -> UUID {
         let change = CalendarChange.reply(.init(eventID: eventID, title: title, response: response, account: account))
-        return try queue.enqueue(change, replacing: CalendarChangeRules.supersedes(change))
+        return try enqueue(change)
     }
 
     @discardableResult
     func answer(_ invitation: CalendarChange.Invitation) throws -> UUID {
         let change = CalendarChange.invitation(invitation)
-        return try queue.enqueue(change, replacing: CalendarChangeRules.supersedes(change))
+        return try enqueue(change)
     }
 
     func answer(account: String, uid: String, recurrenceID: String?, eventID: String?) -> GoogleCalendarRSVP? {
@@ -74,21 +81,47 @@ final class CalendarChanges: ObservableObject {
 
     @discardableResult
     func edit(_ edit: SmartScheduleStore.EventEdit) throws -> UUID {
+        var edit = edit
+        let earlier = queue.changes.flatMap { entry -> [GoogleCalendarEvent] in
+            guard case .edit(let queued) = entry.change, queued.eventID == edit.edited.id,
+                  let prior = try? JSONDecoder().decode(SmartScheduleStore.EventEdit.self, from: queued.request) else {
+                return []
+            }
+            return (prior.earlier ?? []) + [prior.edited]
+        }
+        if !earlier.isEmpty { edit.earlier = (edit.earlier ?? []) + earlier }
         let change = CalendarChange.edit(.init(
             eventID: edit.edited.id, title: edit.edited.title, start: edit.edited.start, end: edit.edited.end,
             location: edit.edited.location, saved: edit.message, request: try JSONEncoder().encode(edit)))
-        return try queue.enqueue(change, replacing: CalendarChangeRules.supersedes(change))
+        return try enqueue(change)
     }
 
     func retry(_ id: UUID) { queue.retry(id) }
     func discard(_ id: UUID) { queue.discard(id) }
     func sendDue() async { await queue.drain() }
 
+    private func enqueue(_ change: CalendarChange, holdUntil: Date? = nil) throws -> UUID {
+        let id = try queue.enqueue(change, holdUntil: holdUntil, replacing: CalendarChangeRules.supersedes(change))
+        CalendarWriteJournal.record(CalendarWriteJournal.line(.saved, kind: change.journalKind, operation: id,
+                                                              event: change.journalEvent))
+        return id
+    }
+
+    private func journal(_ entry: PendingChange<CalendarChange>, after result: PendingChangeResult) {
+        let status = statuses.removeValue(forKey: entry.id) ?? "error"
+        CalendarWriteJournal.record(CalendarWriteJournal.line(
+            after: result, kind: entry.change.journalKind, operation: entry.id,
+            event: entry.change.journalEvent, status: status, next: entry.retryAt))
+    }
+
+    private func noting(_ entry: PendingChange<CalendarChange>, _ error: Error) {
+        statuses[entry.id] = CalendarWriteJournal.status(of: error)
+    }
+
     private func holdWithUndo(_ change: CalendarChange, message: String) -> UUID? {
         let id: UUID
         do {
-            id = try queue.enqueue(change, holdUntil: Date().addingTimeInterval(ToastCenter.window.timeInterval + 2),
-                                   replacing: CalendarChangeRules.supersedes(change))
+            id = try enqueue(change, holdUntil: Date().addingTimeInterval(ToastCenter.window.timeInterval + 2))
         } catch {
             ToastCenter.shared.notify(CalendarChangeRules.failure(change, reason: "it couldn\u{2019}t be kept on this device."))
             return nil
@@ -104,11 +137,14 @@ final class CalendarChanges: ObservableObject {
 
     private func send(_ entry: PendingChange<CalendarChange>) async -> PendingChangeResult {
         let google = GoogleCalendarService.shared
+        CalendarWriteJournal.record(CalendarWriteJournal.line(.sending, kind: entry.change.journalKind,
+                                                              operation: entry.id, event: entry.change.journalEvent))
         switch entry.change {
         case .delete(let delete):
             do {
                 try await google.deleteEvent(eventInfoID: delete.eventID, scope: delete.span.googleScope)
             } catch {
+                noting(entry, error)
                 let result = GoogleCalendarService.pendingResult(of: error, goneMeansDone: true)
                 guard result == .done else { return result }
             }
@@ -122,6 +158,7 @@ final class CalendarChanges: ObservableObject {
                 try await google.respondToInvite(calendarID: route.calendarID, eventID: route.eventID,
                                                  with: reply.response, accountEmail: reply.account)
             } catch {
+                noting(entry, error)
                 return GoogleCalendarService.pendingResult(of: error)
             }
             await settle("replied to an invitation")
@@ -139,7 +176,8 @@ final class CalendarChanges: ObservableObject {
             guard let edit = try? JSONDecoder().decode(SmartScheduleStore.EventEdit.self, from: change.request) else {
                 return .refused("This change could not be read back.")
             }
-            return await SmartScheduleStore.shared.sendEventEdit(edit, firstAttempt: entry.attempts == 0) { [weak self] in
+            return await SmartScheduleStore.shared.sendEventEdit(edit, firstAttempt: entry.attempts == 0,
+                                                                 failed: { [weak self] in self?.noting(entry, $0) }) { [weak self] in
                 self?.written.insert(entry.id)
                 self?.publish(self?.queue.changes ?? [])
             }
@@ -174,6 +212,12 @@ final class CalendarChanges: ObservableObject {
             let queue = queue
             Task { await ToastCenter.shared.offerRetry(message) { queue.retry(entry.id) } }
         }
+    }
+}
+
+extension CalendarWriteJournal {
+    static func record(_ line: Line) {
+        PlaybackDiagnostics.shared.log(line.event, line.detail)
     }
 }
 
