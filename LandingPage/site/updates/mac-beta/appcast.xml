@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (241)</title>
-      <description>Settings opens from every page's options on the Duo, not only from Plan.</description>
+      <title>Banana Beta 1.0.10 (243)</title>
+      <description>Focus sits on the same bar as the mailbox title, and its settings centre on the folded Duo.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-241/Banana.dmg" length="421638737" type="application/octet-stream" sparkle:version="241" sparkle:shortVersionString="1.0.9" sparkle:edSignature="nj4lyIospwlWFB+gxXQqpi3mq/rSNUMaMbVpc00Hlm5uaGn+yOtHavfiA8TTCE8pmE4idRJ3GYknXVdBz6iLCg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-243/Banana.dmg" length="421635238" type="application/octet-stream" sparkle:version="243" sparkle:shortVersionString="1.0.10" sparkle:edSignature="VYldMFUxIrGByKLocDYFs/Pr+3LvEmWlAPUvc/LtvmEK9SRIz8hclrccwlpjCmV295BQ744VHEoyi/j3gxz6Aw==" />
     </item>
   </channel>
 </rss>
