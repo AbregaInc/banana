@@ -3,10 +3,10 @@
   <channel>
     <title>Banana updates</title>
     <item>
-      <title>Banana 1.0.9 (222)</title>
-      <description>Plan now opens at full width on Mac when there are no other pages or calendars. Use the sidebar button to reopen it. Banana remembers your choice.</description>
+      <title>Banana 1.0.10 (242)</title>
+      <description>Calendar changes you make in Banana are kept until Google has them, even if you go offline.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.9-222/Banana.dmg" length="316828931" type="application/octet-stream" sparkle:version="222" sparkle:shortVersionString="1.0.9" sparkle:edSignature="ejqAPZqvKNKVDBm+okP//lqf4pkFApuqtMx1iq27CgWnoPjn4pMZRH6wZxgzh9H/aJz3nLJghXoWbwbsQDurDA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-v1.0.10-242/Banana.dmg" length="324638034" type="application/octet-stream" sparkle:version="242" sparkle:shortVersionString="1.0.10" sparkle:edSignature="Y8z2/CTDUr93qTIJqKoPCYJxjOGB23ANfB6M9dooj7X+1eMLnlDFegTnN+VPgpPcI94/vmyTVo7+PNyzGLGMDw==" />
     </item>
   </channel>
 </rss>
