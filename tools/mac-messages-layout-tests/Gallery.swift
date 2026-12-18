@@ -190,12 +190,25 @@ enum UnreadReview {
         } else {
             precondition(first.midY < 0.35, "\(mode): latest message is not at the bottom (\(first.midY))")
         }
-        guard let heading = accessibilityElement(WhatsAppInbox.UnreadBand.identifier, in: host) else {
-            print("\(mode): band at \(String(format: "%.2f", band.midY)); offscreen window exposes \(accessibilityCount(host)) accessibility node")
+        let point = host.window?.convertPoint(toScreen: host.convert(CGPoint(x: band.midX * host.bounds.width, y: band.midY * host.bounds.height), to: nil)) ?? .zero
+        let touched = host.accessibilityHitTest(point)
+        guard let heading = accessibilityElement(WhatsAppInbox.UnreadBand.identifier, in: host) ?? touched.flatMap(labelled(screen.label)) else {
+            print("\(mode): band at \(String(format: "%.2f", band.midY)); accessibility tree offscreen: \(accessibilityCount(host)) nodes, hit \(String(describing: touched))")
             return
         }
         precondition(heading.accessibilityLabel() == screen.label, "\(mode): band reads \(heading.accessibilityLabel() ?? "nothing")")
-        print("\(mode): band at \(String(format: "%.2f", band.midY)), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
+        print("\(mode): band at \(String(format: "%.2f", band.midY)), identifier \(heading.accessibilityIdentifier()), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
+    }
+
+    @MainActor static func labelled(_ label: String) -> (Any) -> NSAccessibilityProtocol? {
+        { element in
+            var node = element as? NSAccessibilityProtocol
+            while let current = node {
+                if current.accessibilityLabel() == label { return current }
+                node = current.accessibilityParent() as? NSAccessibilityProtocol
+            }
+            return nil
+        }
     }
 
     @MainActor static func accessibilityCount(_ element: Any) -> Int {

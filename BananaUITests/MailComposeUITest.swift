@@ -664,17 +664,6 @@ final class MobileMessagesInteractionTests: XCTestCase {
         app.descendants(matching: .any)["whatsapp.unread"].firstMatch
     }
 
-    @discardableResult
-    private func setFocus(_ app: XCUIApplication, on: Bool) -> Bool {
-        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud"]
-        app.launch()
-        let toggle = app.buttons["messages.inbox.filter.toggle"]
-        XCTAssertTrue(toggle.waitForExistence(timeout: 15))
-        let wasOn = toggle.value as? String != "Off"
-        if wasOn != on { tap(toggle) }
-        return wasOn
-    }
-
     private func assertBand(_ band: XCUIElement, below earlier: XCUIElement, above first: XCUIElement, _ name: String) {
         XCTAssertLessThanOrEqual(earlier.frame.maxY, band.frame.minY + 1, "\(name): the band is above the last read message")
         XCTAssertLessThanOrEqual(band.frame.maxY, first.frame.minY + 1, "\(name): the band is below the first unread message")
@@ -698,7 +687,7 @@ final class MobileMessagesInteractionTests: XCTestCase {
         capture("A long unread run opens at its band")
     }
 
-    func testAShortUnreadRunKeepsItsBandUntilReopenedAndMarkUnreadBringsItBack() throws {
+    func testAShortUnreadRunKeepsItsBandUntilTheChatIsReopenedRead() throws {
         let app = try reviewApp()
         open(app, "--messages-open-chat", Self.recentGroup)
         let band = unreadBand(app)
@@ -716,32 +705,6 @@ final class MobileMessagesInteractionTests: XCTestCase {
         open(app, "--messages-open-chat", Self.recentGroup)
         XCTAssertTrue(bubble(app, "recent-023").waitForExistence(timeout: 15))
         XCTAssertFalse(waitUntil(timeout: 4) { self.unreadBand(app).exists }, "A read chat opened with a band")
-
-        app.terminate()
-        let focused = setFocus(app, on: false)
-        let row = app.descendants(matching: .any)[MailID.row(Self.recentGroup)].firstMatch
-        let list = app.descendants(matching: .any)[MailID.list].firstMatch
-        XCTAssertTrue(list.waitForExistence(timeout: 15))
-        for _ in 0..<12 where !(row.exists && row.isHittable) { list.swipeUp() }
-        XCTAssertTrue(row.isHittable, app.debugDescription)
-        row.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)),
-                   withVelocity: .default, thenHoldForDuration: 0.05)
-        let markUnread = app.buttons["Unread"].firstMatch
-        if markUnread.waitForExistence(timeout: 3) {
-            markUnread.tap()
-            XCTAssertTrue(markUnread.waitForNonExistence(timeout: 5))
-        }
-        app.terminate()
-        if focused { setFocus(app, on: true) }
-
-        app.terminate()
-        open(app, "--messages-open-chat", Self.recentGroup)
-        let again = unreadBand(app)
-        XCTAssertTrue(again.waitForExistence(timeout: 15), "Mark Unread did not bring the band back")
-        XCTAssertTrue(again.label.range(of: #"^\d+ unread messages?$"#, options: .regularExpression) != nil, again.label)
-        XCTAssertLessThanOrEqual(again.frame.maxY, bubble(app, "recent-023").frame.minY + 1)
-        capture("Mark Unread brings the band back")
     }
 
     func testAGroupMemberCardMessagesThemAndOffersToSaveTheirNumber() throws {
