@@ -1625,6 +1625,25 @@ test('missingCalendarCategoryHints detects omitted recurring/joinURL items and r
   assert.equal(textOf(out), completeReply);
 });
 
+test('missingCalendarCategoryHints leaves a count to the count, even with the counting word misspelt', () => {
+  const calResults = [
+    {
+      role: 'toolResult' as const,
+      toolCallId: 'c1',
+      toolName: 'list_calendar_events',
+      text: JSON.stringify({ items: [{ title: 'Sprint Planning', myResponse: 'accepted', isRecurring: true, joinURL: 'https://meet.example/sprint' }] }),
+    },
+  ];
+  const reply = 'One event on 2026-12-09 is recurring.';
+  for (const question of ['On 2026-12-09, how many events are recurring and have video join links?', 'On 2026-12-09, how manny events are recurring and have video join links?']) {
+    assert.deepEqual(missingCalendarCategoryHints(reply, question, calResults), [], question);
+  }
+  assert.deepEqual(missingCalendarCategoryHints(reply, 'On 2026-12-09, which events are recurring and have video join links?', calResults), [
+    'recurring events (isRecurring: true)',
+    'video join links (joinURL)',
+  ]);
+});
+
 test('guardrailedGeneration strips unrequested calendar or query filters introduced mid-pagination while keeping prior filters', async () => {
   const calTool = tool('list_calendar_events', {
     startDate: { type: 'string' },

@@ -191,25 +191,27 @@ async function phoneConversation(mod: Awaited<ReturnType<typeof loadPhoneRuntime
   return { harness, ask };
 }
 
-test('on the phone, a meeting question after an unanswered email question is answered from the calendar', async () => {
+test('on the phone, a meeting question after an unanswered email question is answered from the calendar, misspelt or not', async () => {
   const { mod, cleanup } = await loadPhoneRuntime();
   try {
-    const log: NativeModelRequest[] = [];
-    const calendarCalls: unknown[] = [];
-    const { harness, ask } = await phoneConversation(mod, log, calendarCalls);
-    try {
-      await ask(background);
-      await ask(background);
-      const mail = await ask('When did I last email Omar from the climbing club?');
-      assert.equal(mail.reply, 'I found no matching thread on this device.\n' + pendingQuestion);
-      const modelCallsBefore = log.length;
-      const meeting = await ask('How many times have I met with Noor?');
-      assert.ok(meeting.summaries > 0, 'the earlier turns were summarized');
-      assert.equal(meeting.reply, '2 times in the past year. Most recent: Lunch with Noor Haddad, Wed, Dec 2.');
-      assert.deepEqual(calendarCalls, [{ period: 'pastYear', includeAllDay: false, limit: 50, query: 'Noor' }]);
-      assert.equal(log.length, modelCallsBefore, 'the count needs no model call');
-    } finally {
-      await harness.close(mod.BACKGROUND_CONTEXT);
+    for (const [question, name] of [['How many times have I met with Noor?', 'Noor'], ['How manny times have i met with noor', 'noor']]) {
+      const log: NativeModelRequest[] = [];
+      const calendarCalls: unknown[] = [];
+      const { harness, ask } = await phoneConversation(mod, log, calendarCalls);
+      try {
+        await ask(background);
+        await ask(background);
+        const mail = await ask('When did I last email Omar from the climbing club?');
+        assert.equal(mail.reply, 'I found no matching thread on this device.\n' + pendingQuestion);
+        const modelCallsBefore = log.length;
+        const meeting = await ask(question);
+        assert.ok(meeting.summaries > 0, 'the earlier turns were summarized');
+        assert.equal(meeting.reply, '2 times in the past year. Most recent: Lunch with Noor Haddad, Wed, Dec 2.', question);
+        assert.deepEqual(calendarCalls, [{ period: 'pastYear', includeAllDay: false, limit: 50, query: name }]);
+        assert.equal(log.length, modelCallsBefore, 'the count needs no model call');
+      } finally {
+        await harness.close(mod.BACKGROUND_CONTEXT);
+      }
     }
   } finally {
     cleanup();

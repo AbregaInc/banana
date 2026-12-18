@@ -24331,20 +24331,60 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     ["last", /^when was (?:my|the) last (?:meeting|call) with (.+)$/i]
   ];
   var historyQualifier = /\b(?:this|last|next|past|in|since|during|before|after|on|at|about|for|today|yesterday|week|month|year|and|or|not|20\d{2}|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
-  function meetingHistoryQuery(value2) {
-    const words = value2.trim().replace(/[?.!\s]+$/, "");
+  var countingKeywords = [
+    "many",
+    "often",
+    "time",
+    "times",
+    "have",
+    "meet",
+    "seen",
+    "meeting",
+    "meetings",
+    "call",
+    "calls",
+    "with",
+    "when",
+    "last"
+  ];
+  function withinOneEdit(typed, keyword) {
+    if (Math.abs(typed.length - keyword.length) > 1) return false;
+    let same = 0;
+    while (same < typed.length && same < keyword.length && typed[same] === keyword[same]) same++;
+    const swapped = typed[same] === keyword[same + 1] && typed[same + 1] === keyword[same] && typed.slice(same + 2) === keyword.slice(same + 2);
+    if (typed.length === keyword.length) return typed.slice(same + 1) === keyword.slice(same + 1) || swapped;
+    return typed.length > keyword.length ? typed.slice(same + 1) === keyword.slice(same) : typed.slice(same) === keyword.slice(same + 1);
+  }
+  function correctCountingTypos(value2) {
+    return value2.replace(/[\p{L}\p{M}]+/gu, (word, offset) => {
+      const typed = word.toLowerCase();
+      if (typed.length < 4 || countingKeywords.includes(typed)) return word;
+      const named = /^\p{Lu}\p{Ll}/u.test(word) && /\p{L}/u.test(value2.slice(0, offset));
+      if (named) return word;
+      const near = countingKeywords.filter((keyword) => keyword[0] === typed[0] && withinOneEdit(typed, keyword));
+      return near.length === 1 ? near[0] : word;
+    });
+  }
+  function meetingHistoryForm(words) {
     for (const [asks, form] of meetingHistoryForms) {
       const match = words.match(form);
-      if (!match) continue;
-      const query = match[1].replace(/["“”]/g, "").trim();
-      if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
-      return { query, asks };
+      if (match) return { asks, named: match[1] };
     }
     return null;
   }
+  function meetingHistoryQuery(value2) {
+    const words = value2.trim().replace(/[?.!\s]+$/, "");
+    const asTyped = meetingHistoryForm(words);
+    const found = asTyped ?? meetingHistoryForm(correctCountingTypos(words));
+    if (!found) return null;
+    const named = asTyped ? found.named : words.split(/\s+/).slice(-found.named.trim().split(/\s+/).length).join(" ");
+    const query = named.replace(/["“”]/g, "").trim();
+    if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
+    return { query, asks: found.asks };
+  }
   function asksAboutPastMeetings(value2) {
     const words = hideQuotedData(value2);
-    return /\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|how (?:many times|often)|ever|previously|so far|in the past)\b/i.test(words) && !/\b(?:upcoming|next|will|coming|future|tomorrow|later)\b/i.test(words);
+    return (/\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|ever|previously|so far|in the past)\b/i.test(words) || /\bhow (?:many times|often)\b/i.test(correctCountingTypos(words))) && !/\b(?:upcoming|next|will|coming|future|tomorrow|later)\b/i.test(words);
   }
 
   // tools/pi-host-proof/runtime/day-plan.ts
@@ -25541,7 +25581,7 @@ ${match[1].trim()}
         unquoted
       );
       parts.push(
-        "For calendar events, state the checked date range and time zone. Use the provided local time field as written. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings." + (conflictOnlyQuery ? " If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts." : " When verifying expected dates and times, check BOTH directions: (1) check each requested date, start time, and event title/subject against items[] (Confirmed ONLY if a matching event title/subject exists on that date at that start time \u2014 an unrelated event at the same time means the expected event is Missing; Wrong time if the matching event is on that date at a different time; Missing if absent), AND (2) check EVERY item in items[] \u2014 any returned matching event on an unrequested date or duplicate slot MUST be listed under Extra.") + (asksCalendarCategories ? " When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim." : "") + " Never claim an event is missing if hasMore is true or window.isComplete is false." + (/\bhow (?:many|often)\b/i.test(unquoted) ? " For how many or how often, the number is totalCount (every matching event in the window, not only the returned items); state it with the checked range." : "")
+        "For calendar events, state the checked date range and time zone. Use the provided local time field as written. Report any overlapping events from overlaps[] explicitly (titles, date, and overlapping time window) when checking for conflicts or double-bookings." + (conflictOnlyQuery ? " If overlaps[] is non-empty, summarize each conflict clearly and do not claim the day has no conflicts." : " When verifying expected dates and times, check BOTH directions: (1) check each requested date, start time, and event title/subject against items[] (Confirmed ONLY if a matching event title/subject exists on that date at that start time \u2014 an unrelated event at the same time means the expected event is Missing; Wrong time if the matching event is on that date at a different time; Missing if absent), AND (2) check EVERY item in items[] \u2014 any returned matching event on an unrequested date or duplicate slot MUST be listed under Extra.") + (asksCalendarCategories ? " When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim." : "") + " Never claim an event is missing if hasMore is true or window.isComplete is false." + (/\bhow (?:many|often)\b/i.test(correctCountingTypos(unquoted)) ? " For how many or how often, the number is totalCount (every matching event in the window, not only the returned items); state it with the checked range." : "")
       );
     }
     if (turnToolNames.has("list_tasks")) {
@@ -25575,7 +25615,7 @@ ${match[1].trim()}
   }
   function missingCalendarCategoryHints(textValue, latestUserText, turnToolResults) {
     const unquoted = hideQuotedData(latestUserText);
-    if (/\bhow many\b/i.test(unquoted) && !/\b(?:which|list|what are|show|name)\b/i.test(unquoted)) {
+    if (/\bhow many\b/i.test(correctCountingTypos(unquoted)) && !/\b(?:which|list|what are|show|name)\b/i.test(unquoted)) {
       return [];
     }
     const items = [];

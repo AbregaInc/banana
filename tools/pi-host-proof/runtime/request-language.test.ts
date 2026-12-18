@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {asksAboutPastMeetings,asksForMailAnalysis,asksToFindMail,directPageCommand,directConversationCommand,hideQuotedData,meetingHistoryQuery,searchWithoutCourtesy,startsNewSubject} from './request-language.ts';
+import {asksAboutPastMeetings,asksForMailAnalysis,asksToFindMail,correctCountingTypos,directPageCommand,directConversationCommand,hideQuotedData,meetingHistoryQuery,searchWithoutCourtesy,startsNewSubject} from './request-language.ts';
 test('direct navigation grammar applies to every page and polite wrappers',()=>{
  for(const page of ['plan','workouts','nutrition','notes','routines','library','review','assistant','settings']){
   for(const command of [`Open ${page}`,`Hello, please open the ${page} page.`,`Could you take me to ${page}?`,`Please help with this: Open ${page}`,`Show the ${page} screen, thank you.`])assert.equal(directPageCommand(command),page,command);
@@ -94,7 +94,29 @@ test('meeting history questions name the person or keyword to search for',()=>{
   assert.equal(meetingHistoryQuery(words),null,words);
 });
 
+test('a counting word typed with one slip is read as the word; short words, other words and names stay as typed',()=>{
+ assert.equal(correctCountingTypos('How manny times have i met with sam'),'How many times have i met with sam');
+ assert.equal(correctCountingTypos('how ofen do I meet Noor'),'how often do I meet Noor');
+ assert.equal(correctCountingTypos('When did I lsat see Noor'),'When did I last see Noor');
+ assert.equal(correctCountingTypos('How many meetngs have I had wiht Noor'),'How many meetings have I had with Noor');
+ for(const words of ['How man times have I met Noor?','How much money did I spend with Noor?','How is Manny doing?','Ask Manny how many times we met','When was the last time I saw Noor?','How many times have I met with Noor?'])
+  assert.equal(correctCountingTypos(words),words,words);
+});
+
+test('meeting history questions with a misspelt word still name the person as typed',()=>{
+ assert.deepEqual(meetingHistoryQuery('How manny times have i met with sam'),{query:'sam',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('how ofen do I meet Noor Haddad?'),{query:'Noor Haddad',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('How many tmes did I see Noor'),{query:'Noor',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('How many meetngs have I had wiht Noor?'),{query:'Noor',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('When did I lsat meet Noor?'),{query:'Noor',asks:'last'});
+ assert.deepEqual(meetingHistoryQuery('How manny times have I met Manny?'),{query:'Manny',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('how manny times have i met manny'),{query:'manny',asks:'count'});
+ assert.deepEqual(meetingHistoryQuery('How many times have I met with Manny?'),{query:'Manny',asks:'count'});
+ for(const words of ['How man times have I met Noor?','How much money have I spent with Noor?','How is Manny doing?','How manny times have I met Noor this year?','How manny emails did Noor send?','When is my nxt meeting with Noor?'])
+  assert.equal(meetingHistoryQuery(words),null,words);
+});
+
 test('past meeting questions are told apart from upcoming ones',()=>{
- for(const words of ['Have I ever met Noor?','How often have I had lunch with Noor?','When was the last time I saw Noor?','Did I meet Noor previously?'])assert.equal(asksAboutPastMeetings(words),true,words);
- for(const words of ['When is my next meeting with Noor?','Will I see Noor tomorrow?','Show upcoming meetings with Noor','Lunch with Noor'])assert.equal(asksAboutPastMeetings(words),false,words);
+ for(const words of ['Have I ever met Noor?','How often have I had lunch with Noor?','When was the last time I saw Noor?','Did I meet Noor previously?','How ofen do I see Noor?','How manny times do I see Noor?'])assert.equal(asksAboutPastMeetings(words),true,words);
+ for(const words of ['When is my next meeting with Noor?','Will I see Noor tomorrow?','Show upcoming meetings with Noor','Lunch with Noor','How ofen will I see Noor?','How is manny doing?','Can you list time blocks with Noor?'])assert.equal(asksAboutPastMeetings(words),false,words);
 });

@@ -191,20 +191,52 @@ const meetingHistoryForms: ReadonlyArray<readonly ['count' | 'last', RegExp]> = 
 const historyQualifier =
   /\b(?:this|last|next|past|in|since|during|before|after|on|at|about|for|today|yesterday|week|month|year|and|or|not|20\d{2}|jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b/i;
 
-export function meetingHistoryQuery(value: string): { query: string; asks: 'count' | 'last' } | null {
-  const words = value.trim().replace(/[?.!\s]+$/, '');
+const countingKeywords: ReadonlyArray<string> = [
+  'many', 'often', 'time', 'times', 'have', 'meet', 'seen', 'meeting', 'meetings', 'call', 'calls', 'with', 'when', 'last',
+];
+
+function withinOneEdit(typed: string, keyword: string): boolean {
+  if (Math.abs(typed.length - keyword.length) > 1) return false;
+  let same = 0;
+  while (same < typed.length && same < keyword.length && typed[same] === keyword[same]) same++;
+  const swapped = typed[same] === keyword[same + 1] && typed[same + 1] === keyword[same] && typed.slice(same + 2) === keyword.slice(same + 2);
+  if (typed.length === keyword.length) return typed.slice(same + 1) === keyword.slice(same + 1) || swapped;
+  return typed.length > keyword.length ? typed.slice(same + 1) === keyword.slice(same) : typed.slice(same) === keyword.slice(same + 1);
+}
+
+export function correctCountingTypos(value: string): string {
+  return value.replace(/[\p{L}\p{M}]+/gu, (word, offset: number) => {
+    const typed = word.toLowerCase();
+    if (typed.length < 4 || countingKeywords.includes(typed)) return word;
+    const named = /^\p{Lu}\p{Ll}/u.test(word) && /\p{L}/u.test(value.slice(0, offset));
+    if (named) return word;
+    const near = countingKeywords.filter((keyword) => keyword[0] === typed[0] && withinOneEdit(typed, keyword));
+    return near.length === 1 ? near[0] : word;
+  });
+}
+
+function meetingHistoryForm(words: string): { asks: 'count' | 'last'; named: string } | null {
   for (const [asks, form] of meetingHistoryForms) {
     const match = words.match(form);
-    if (!match) continue;
-    const query = match[1].replace(/["“”]/g, '').trim();
-    if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
-    return { query, asks };
+    if (match) return { asks, named: match[1] };
   }
   return null;
 }
 
+export function meetingHistoryQuery(value: string): { query: string; asks: 'count' | 'last' } | null {
+  const words = value.trim().replace(/[?.!\s]+$/, '');
+  const asTyped = meetingHistoryForm(words);
+  const found = asTyped ?? meetingHistoryForm(correctCountingTypos(words));
+  if (!found) return null;
+  const named = asTyped ? found.named : words.split(/\s+/).slice(-found.named.trim().split(/\s+/).length).join(' ');
+  const query = named.replace(/["“”]/g, '').trim();
+  if (!query || query.length > 120 || query.split(/\s+/).length > 4 || historyQualifier.test(query)) return null;
+  return { query, asks: found.asks };
+}
+
 export function asksAboutPastMeetings(value: string): boolean {
   const words = hideQuotedData(value);
-  return /\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|how (?:many times|often)|ever|previously|so far|in the past)\b/i.test(words)
+  return (/\b(?:met|have i (?:met|seen|had)|did i (?:meet|see|have)|last time|ever|previously|so far|in the past)\b/i.test(words)
+    || /\bhow (?:many times|often)\b/i.test(correctCountingTypos(words)))
     && !/\b(?:upcoming|next|will|coming|future|tomorrow|later)\b/i.test(words);
 }

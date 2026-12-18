@@ -7,6 +7,7 @@ import {
   asksAboutPastMeetings,
   asksForMailAnalysis,
   asksToFindMail,
+  correctCountingTypos,
   directConversationCommand,
   directPageCommand,
   explicitOneOffCalendarDraft,
@@ -442,7 +443,7 @@ export function synthesisRulesForTools(turnToolNames: ReadonlySet<string>, rawLa
           ? ' When asked about RSVP statuses (myResponse: tentative or needsAction), othersAllDeclined, isRecurring, or joinURL, list each requested category separately and include every matching event title and every requested URL verbatim.'
           : '') +
         ' Never claim an event is missing if hasMore is true or window.isComplete is false.' +
-        (/\bhow (?:many|often)\b/i.test(unquoted)
+        (/\bhow (?:many|often)\b/i.test(correctCountingTypos(unquoted))
           ? ' For how many or how often, the number is totalCount (every matching event in the window, not only the returned items); state it with the checked range.'
           : ''),
     );
@@ -483,7 +484,7 @@ export function missingCalendarCategoryHints(
   turnToolResults: ReadonlyArray<NativeToolResultMessage>,
 ): string[] {
   const unquoted = hideQuotedData(latestUserText);
-  if (/\bhow many\b/i.test(unquoted) && !/\b(?:which|list|what are|show|name)\b/i.test(unquoted)) {
+  if (/\bhow many\b/i.test(correctCountingTypos(unquoted)) && !/\b(?:which|list|what are|show|name)\b/i.test(unquoted)) {
     return [];
   }
 
