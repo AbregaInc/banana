@@ -175,6 +175,16 @@ touch "$2/Test.pkg"''')
         lines = (self.root / 'events').read_text().split('\n')
         return result.returncode, result.stdout + result.stderr, {line: i for i, line in enumerate(lines) if line}
 
+    def test_the_ios_and_mac_beta_apps_build_side_by_side(self):
+        with open(self.root / 'tools/config.sh', 'a') as config:
+            config.write('banana_xcodebuild() { echo "begin ios-beta" >> events; sleep 1; echo "end ios-beta" >> events; }\n')
+        code, output, at = self.run_checks(0, '--ios')
+        self.assertEqual(code, 0, output)
+        self.assertLess(at['begin ios-beta'], at['end mac'])
+        self.assertLess(at['begin mac'], at['end ios-beta'])
+        self.assertGreater(at['begin test-Debug'], at['end ios-beta'])
+        self.assertRegex(output, r'\nios-beta +ok ')
+
     def test_packaging_runs_beside_the_unit_tests_and_does_not_decide_the_preflight(self):
         package = 'name=package; echo "begin $name" >> events; sleep 2; echo "end $name" >> events; exit 3'
         code, output, at = self.run_checks(0, '--package', package)
@@ -233,6 +243,48 @@ esac'''
         self.assertFalse((self.root / '.build/preflight').exists())
         self.assertFalse((self.root / 'archive-args').exists())
 
+    def test_a_missing_stable_approval_stops_the_ship_before_anything_is_built(self):
+        self.env['REFUSE'] = 'stable:direct:123'
+        output = self.ship('stable', expected=1)
+        self.assertIn('nothing was built', output)
+        self.assertEqual((self.root / 'checks').read_text().splitlines(), [
+            'require upload appstore:ios:123 --bind-revision', 'require upload appstore:mac:123 --bind-revision',
+            'require upload stable:direct:123 --bind-revision'])
+        self.assertFalse((self.root / '.build/preflight').exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+
+    def test_a_held_mac_app_store_ships_ios_and_the_direct_mac_app_only(self):
+        output = self.ship('stable', '--hold-mac-app-store', '--dry-run')
+        self.assertIn('the Mac App Store waits', output)
+        for mode in ('check', 'prepare', 'upload'):
+            self.assertIn(f'tools/testflight.sh ios 123 {mode} appstore', output)
+            self.assertNotIn(f'tools/testflight.sh mac 123 {mode} appstore', output)
+        self.assertNotIn('mac-release-tests.py verify', output)
+        self.assertNotIn('appstore:mac:123', output)
+        self.assertIn('require upload appstore:ios:123 --bind-revision', output)
+        self.assertIn('Mac stable build', output)
+        self.assertIn('require upload stable:direct:123 --bind-revision', output)
+
+    def test_a_stable_rerun_sends_apple_only_the_builds_it_does_not_have(self):
+        plan = self.root / 'private/releases/stable-123/plan.json'
+        plan.parent.mkdir(parents=True)
+        plan.write_text(json.dumps(dict(channel='stable', shortVersion='1.2.3', version='123', sourceCommit=REVISION,
+                                        tag='mac-v1.2.3-123', baseURL='https://plan.example')))
+        receipt = self.root / '.build/ios-appstore/build-123.json'
+        receipt.parent.mkdir(parents=True)
+        receipt.write_text(json.dumps(dict(platform='ios', build='123', revision=REVISION, action='upload')))
+        self.write('tools/testflight.sh', 'echo "$*" >> calls')
+        output = self.ship('stable', '--skip-preflight', expected=1)
+        self.assertIn('resuming the release', output)
+        self.assertIn('App Store ios already has build 123 of this commit', output)
+        self.assertEqual((self.root / 'calls').read_text().splitlines(), [
+            'mac 123 prepare appstore', 'mac 123 upload appstore'])
+        receipt.write_text(json.dumps(dict(platform='ios', build='123', revision='b' * 40, action='upload')))
+        (self.root / 'calls').unlink()
+        self.ship('stable', '--skip-preflight', expected=1)
+        self.assertEqual((self.root / 'calls').read_text().splitlines()[:2], [
+            'ios 123 prepare appstore', 'mac 123 prepare appstore'])
+
     def test_a_rerun_skips_what_already_reached_apple_github_and_the_site(self):
         self.retained_plan()
         package = self.root / 'private/releases/beta-123/package'
@@ -254,6 +306,33 @@ esac'''
         (package / 'Banana.dmg').write_bytes(b'changed')
         output = self.ship('beta', '--skip-preflight', expected=1)
         self.assertIn('Mac build failed', output)
+
+    def test_a_slow_device_install_does_not_hold_up_the_mac_release(self):
+        self.retained_plan()
+        package = self.root / 'private/releases/beta-123/package'
+        package.mkdir(parents=True)
+        (package / 'Banana.dmg').write_bytes(b'installer')
+        (package / 'Banana.dmg.sha256').write_text('sum')
+        import hashlib
+        (package / 'release.json').write_text(json.dumps(dict(version='123', shortVersion='1.2.3', sourceCommit=REVISION,
+                                              notarized=True, sha256=hashlib.sha256(b'installer').hexdigest())))
+        app = self.root / '.build/ios-beta/Build/Products/Release-iphoneos/Banana Beta.app'
+        app.mkdir(parents=True)
+        (app / 'Info.plist').write_bytes(plistlib.dumps(dict(BananaSourceCommit=REVISION, CFBundleVersion='123',
+                                                             BananaReleaseChannel='beta', CFBundleIdentifier='org.example.banana.beta')))
+        with open(self.root / 'tools/config.sh', 'a') as config:
+            config.write('banana_xcodebuild() { :; }\n')
+        self.write('bin/codesign', 'exit 0')
+        self.write('tools/release/devices.py', 'import sys, time\nopen("events", "a").write("begin devices\\n")\ntime.sleep(3)\n'
+                   'open("events", "a").write("end devices\\n")\n')
+        self.write('bin/gh', 'echo "gh $1" >> events; case "$*" in "release view"*) echo published ;; *) exit 9 ;; esac')
+        self.write('bin/curl', 'echo \'sparkle:version="123"\'')
+        output = self.ship('beta', '--skip-preflight', '--install-devices')
+        events = (self.root / 'events').read_text().splitlines()
+        self.assertLess(events.index('begin devices'), events.index('gh release'))
+        self.assertLess(events.index('gh release'), events.index('end devices'))
+        self.assertRegex(output, r'iOS Beta install result +ok')
+        self.assertIn('Beta 1.2.3 (123) shipped', output)
 
     def test_a_plan_whose_build_was_never_tagged_gives_way_to_the_new_commit(self):
         for remote_tag, local_tag, replaced in ((2, False, True), (0, False, False), (2, True, False), (128, False, False)):
@@ -453,6 +532,25 @@ esac'''
                                   ' -configuration ' + ('AppStore' if store else 'TestFlight'), invocation)
                     self.assertIn('BANANA_LOCAL_EMAIL=' + ('NO' if store else 'YES'), invocation)
                     self.assertIn('MARKETING_VERSION=1.2.3', invocation)
+
+    def test_a_check_archive_of_another_commit_is_rebuilt_instead_of_failing_the_check(self):
+        archive = self.root / '.build/ios-testflight-check/Banana-123.xcarchive'
+        info = archive / 'Products/Applications/Test.app/Info.plist'
+        info.parent.mkdir(parents=True)
+        identity = dict(BananaSourceCommit=REVISION, CFBundleVersion='123', BananaReleaseChannel='testflight',
+                        CFBundleIdentifier='org.example.banana.beta', CFBundleShortVersionString='1.2.3',
+                        BananaServiceHost='beta.plan.example')
+        info.write_bytes(plistlib.dumps(identity))
+        self.invoke('testflight.sh', 'ios', '123', 'check')
+        self.assertFalse((self.root / 'archive-args').exists())
+        info.write_bytes(plistlib.dumps({**identity, 'CFBundleIdentifier': 'org.example.banana'}))
+        self.invoke('testflight.sh', 'ios', '123', 'check', expected=1)
+        self.assertTrue(archive.exists())
+        self.assertFalse((self.root / 'archive-args').exists())
+        info.write_bytes(plistlib.dumps({**identity, 'BananaSourceCommit': 'b' * 40}))
+        self.assertIn('Replacing the check archive', self.invoke('testflight.sh', 'ios', '123', 'check', expected=18))
+        self.assertFalse(archive.exists())
+        self.assertIn('archive', (self.root / 'archive-args').read_text())
 
     def test_testflight_rejects_production_then_adopts_and_reuses_beta(self):
         archive = self.root / '.build/ios-testflight-check/Banana-123.xcarchive'

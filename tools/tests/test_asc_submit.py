@@ -140,5 +140,88 @@ class MacLaunchGateTests(unittest.TestCase):
                         send.assert_not_called()
 
 
+class DraftTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location("asc_submit", Path(__file__).resolve().parents[1] / "asc-submit.py")
+        self.module = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.module)
+
+    def test_a_platform_without_a_draft_gets_one_and_a_draft_of_another_version_stops(self):
+        draft_for = self.module.draft_for
+        ours = version("IOS")
+        self.assertEqual(draft_for("IOS", [version("MAC_OS")], "1.0"), ("create", None))
+        self.assertEqual(draft_for("IOS", [ours], "1.0"), ("use", ours))
+        self.assertEqual(draft_for("IOS", [ours], "1.1")[0], "stop")
+        self.assertEqual(draft_for("IOS", [ours, version("IOS", vid="v3")], "1.0")[0], "stop")
+
+    def apple(self, whats_new):
+        apple = Mock()
+        apple.get.return_value = {"data": [{"id": "loc", "attributes": {"locale": "en-US", "whatsNew": whats_new}}]}
+        return apple
+
+    def test_a_new_draft_is_manual_and_carries_the_notes(self):
+        with patch.object(self.module, "asc_module", return_value=self.apple("Last time")), \
+             patch.object(self.module, "send", side_effect=[{"data": {"id": "new"}}, {}]) as send:
+            self.assertTrue(self.module.prepare("app1", [], ["IOS"], "1.0.10", "Settings from every page.", True))
+        created, notes = send.call_args_list
+        self.assertEqual(created.args[:2], ("POST", "/v1/appStoreVersions"))
+        self.assertEqual(created.args[2]["data"]["attributes"], {"platform": "IOS", "versionString": "1.0.10", "releaseType": "MANUAL"})
+        self.assertEqual(notes.args[:2], ("PATCH", "/v1/appStoreVersionLocalizations/loc"))
+        self.assertEqual(notes.args[2]["data"]["attributes"], {"whatsNew": "Settings from every page."})
+
+    def test_a_rerun_writes_nothing_already_there_and_a_dry_run_writes_nothing(self):
+        draft = version("IOS")
+        draft["attributes"]["versionString"] = "1.0.10"
+        with patch.object(self.module, "asc_module", return_value=self.apple("Same notes")), \
+             patch.object(self.module, "send") as send:
+            self.assertTrue(self.module.prepare("app1", [draft], ["IOS"], "1.0.10", "Same notes", True))
+            self.assertTrue(self.module.prepare("app1", [], ["IOS"], "1.0.10", "New notes", False))
+            self.assertFalse(self.module.prepare("app1", [version("IOS")], ["IOS"], "1.0.10", "New notes", True))
+        send.assert_not_called()
+
+    def test_waits_for_processing_and_gives_up_on_failure_or_at_the_deadline(self):
+        def build(state, platform="IOS"):
+            return {"id": "b", "platform": platform, "version": "1.0.10", "state": state, "expired": False}
+        for answers, expected, waits in (([[], [build("PROCESSING")], [build("VALID")]], True, 2),
+                                         ([[build("PROCESSING")], [build("FAILED")]], False, 1),
+                                         ([[build("PROCESSING")]] * 5, False, 3)):
+            with self.subTest(expected=expected, waits=waits):
+                now = [0]
+                sleep = Mock(side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds))
+                with patch.object(self.module, "builds_numbered", side_effect=answers):
+                    self.assertEqual(self.module.wait_until_processed("app1", "242", ["IOS"], 3, sleep=sleep, clock=lambda: now[0]), expected)
+                self.assertEqual(sleep.call_count, waits)
+
+    def test_one_apply_prepares_waits_selects_and_submits_in_that_order(self):
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        notes = Path(directory.name) / "whats-new.txt"
+        notes.write_text("Settings from every page.\n")
+        approval = Mock()
+        calls = []
+        def record(name, result):
+            return lambda *args, **kwargs: calls.append(name) or result
+        apple = Mock()
+        apple.get.return_value = {"data": [{"id": "app1"}]}
+        with patch("sys.argv", ["asc-submit.py", "242", "--platform", "IOS", "--version", "1.0.10",
+                                "--whats-new", str(notes), "--wait", "30", "--apply"]), \
+             patch.object(self.module, "owner_approval", return_value=approval), \
+             patch.object(self.module, "verify_mac_launch") as gate, \
+             patch.object(self.module, "asc_module", return_value=apple), \
+             patch.object(self.module, "versions_in_preparation", return_value=[]), \
+             patch.object(self.module, "review_submissions", return_value=[]), \
+             patch.object(self.module, "prepare", side_effect=record("prepare", True)) as prepare, \
+             patch.object(self.module, "wait_until_processed", side_effect=record("wait", True)) as wait, \
+             patch.object(self.module, "attach", side_effect=record("attach", True)), \
+             patch.object(self.module, "submit", side_effect=record("submit", True)):
+            with self.assertRaises(SystemExit) as exit:
+                self.module.main()
+        self.assertEqual(exit.exception.code, 0)
+        self.assertEqual(calls, ["prepare", "wait", "attach", "submit"])
+        self.assertEqual(prepare.call_args.args[3:], ("1.0.10", "Settings from every page.", True))
+        self.assertEqual(wait.call_args.args[1:], ("242", ["IOS"], 30))
+        approval.require.assert_called_once_with("submit", "242")
+        approval.consume.assert_called_once_with("submit", "242")
+        gate.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

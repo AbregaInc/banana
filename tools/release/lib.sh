@@ -154,27 +154,46 @@ release_preflight() {
   step_done
 }
 
-apple_uploads() {
-  local flavour=$1 build=$2 platform label
+uploaded() {  # uploaded PLATFORM FLAVOUR BUILD: an earlier run sent this commit's build to Apple
+  local channel=$2
+  [ "$channel" = beta ] && channel=testflight
+  python3 - ".build/$1-$channel/build-$3.json" "$(git rev-parse HEAD)" <<'PY'
+import json, pathlib, sys
+path = pathlib.Path(sys.argv[1])
+receipt = json.loads(path.read_text()) if path.is_file() else {}
+sys.exit(0 if receipt.get("action") == "upload" and receipt.get("revision") == sys.argv[2] else 1)
+PY
+}
+
+apple_uploads() {  # apple_uploads FLAVOUR BUILD [PLATFORMS]
+  local flavour=$1 build=$2 platform label pending=()
   case "$flavour" in
     appstore) label="App Store" ;;
     beta) label=TestFlight ;;
     *) die "unknown Apple distribution $flavour" ;;
   esac
+  for platform in ${3:-ios mac}; do
+    if [ "$DRY_RUN" != 1 ] && uploaded "$platform" "$flavour" "$build"; then
+      say "  $label $platform already has build $build of this commit"
+    else
+      pending+=("$platform")
+    fi
+  done
+  [ ${#pending[@]} -gt 0 ] || return 0
   step "prepare $label"
-  for platform in ios mac; do
+  for platform in "${pending[@]}"; do
     run tools/testflight.sh "$platform" "$build" prepare "$flavour" || die "$label $platform prepare failed"
   done
-  if [ "$flavour" = appstore ]; then
+  if [ "$flavour" = appstore ] && [[ " ${pending[*]} " == *" mac "* ]]; then
     run python3 tools/mac-release-tests.py verify ".build/mac-appstore/Banana-$build.xcarchive" ||
       die "missing Mac App Store launch evidence"
   fi
-  for platform in ios mac; do
+  for platform in "${pending[@]}"; do
     run python3 tools/release/approval.py require upload "$flavour:$platform:$build" --bind-revision ||
       die "both $label uploads need approval before sending either build"
   done
   step_done
-  for platform in ios mac; do
+  for platform in "${pending[@]}"; do
     step "upload $label $platform"
     run tools/testflight.sh "$platform" "$build" upload "$flavour" || die "$label $platform upload failed"
     step_done

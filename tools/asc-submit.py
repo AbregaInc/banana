@@ -4,6 +4,10 @@
     python3 tools/asc-submit.py 83            what would be submitted, and why not
     python3 tools/asc-submit.py 83 --apply    submit iOS and macOS (or one with --platform)
     python3 tools/asc-submit.py 117 --attach [--apply]   only select build 117 on the drafts
+    python3 tools/asc-submit.py 242 --version 1.0.10 --whats-new F --wait 60 --apply
+                                              make or reuse each platform's manual 1.0.10 draft, set its
+                                              What's New from F, wait for Apple to process build 242,
+                                              select it and submit
 
 For each platform the version must be editable (new draft or rejected) with the given build selected and
 manual release; an existing unsubmitted review submission is reused, a submitted one stops the
@@ -12,7 +16,7 @@ Review" does: the version's rejected item is marked resolved and the same submis
 again. The dry run says which of the three it would do. Submission is the owner's decision, given in words for this build; nothing here is called
 by the upload scripts. Uses the Banana TestFlight API key, as `asc-builds.py` does.
 """
-import argparse, importlib.util, json, os, subprocess, sys, urllib.request
+import argparse, importlib.util, json, os, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 sys.dont_write_bytecode = True
@@ -107,6 +111,71 @@ def attach(app, versions, number, platforms, apply):
     return not failed
 
 
+def draft_for(platform, versions, version_string):
+    """The platform's editable version to fill: ("use", draft), ("create", None), or ("stop", reason)."""
+    drafts = [v for v in versions if v["attributes"].get("platform") == platform]
+    if not drafts:
+        return ("create", None)
+    if len(drafts) > 1:
+        return ("stop", f"{len(drafts)} editable versions for {platform}; expected one")
+    found = drafts[0]["attributes"].get("versionString")
+    if found != version_string:
+        return ("stop", f"{platform} draft is version {found}, not {version_string}")
+    return ("use", drafts[0])
+
+
+def prepare(app, versions, platforms, version_string, notes, apply):
+    """Each platform gets one manual-release draft of version_string whose English What's New is notes."""
+    failed = False
+    for platform in platforms:
+        action, draft = draft_for(platform, versions, version_string)
+        if action == "stop":
+            print(f"{platform}: {draft}"); failed = True; continue
+        if not apply:
+            print(f"{platform}: would {action} draft {version_string} and set its What's New"); continue
+        if draft is None:
+            r = send("POST", "/v1/appStoreVersions", {"data": {"type": "appStoreVersions",
+                     "attributes": {"platform": platform, "versionString": version_string, "releaseType": "MANUAL"},
+                     "relationships": {"app": {"data": {"type": "apps", "id": app}}}}})
+            if "error" in r: print(f"{platform}: create draft failed: {r}"); failed = True; continue
+            draft = r["data"]
+            print(f"{platform}: created manual draft {version_string}")
+        r = asc_module().get(f"/v1/appStoreVersions/{draft['id']}/appStoreVersionLocalizations",
+                             **{"fields[appStoreVersionLocalizations]": "locale,whatsNew"})
+        if "error" in r: print(f"{platform}: read localizations failed: {r}"); failed = True; continue
+        english = [l for l in r["data"] if l["attributes"].get("locale") == "en-US"]
+        if len(english) != 1: print(f"{platform}: {len(english)} en-US localizations; expected one"); failed = True; continue
+        if english[0]["attributes"].get("whatsNew") != notes:
+            r = send("PATCH", f"/v1/appStoreVersionLocalizations/{english[0]['id']}", {"data": {
+                     "type": "appStoreVersionLocalizations", "id": english[0]["id"], "attributes": {"whatsNew": notes}}})
+            if "error" in r: print(f"{platform}: set What's New failed: {r}"); failed = True; continue
+        print(f"{platform}: draft {version_string} has the What's New")
+    return not failed
+
+
+def processed(builds, platform):
+    """Where Apple's processing of the platform's build stands: "valid", "failed" or "waiting"."""
+    ours = [b for b in builds if b["platform"] == platform and not b["expired"]]
+    if any(b["state"] == "VALID" for b in ours):
+        return "valid"
+    if ours and all(b["state"] in ("FAILED", "INVALID") for b in ours):
+        return "failed"
+    return "waiting"
+
+
+def wait_until_processed(app, number, platforms, minutes, sleep=time.sleep, clock=time.monotonic):
+    deadline = clock() + minutes * 60
+    while True:
+        states = {p: processed(builds_numbered(app, number), p) for p in platforms}
+        if all(s == "valid" for s in states.values()):
+            return True
+        if "failed" in states.values() or clock() >= deadline:
+            print(f"build {number} not processed: {states}")
+            return False
+        print(f"waiting for Apple to process build {number}: {states}", flush=True)
+        sleep(60)
+
+
 def versions_in_preparation(app):
     r = asc_module().get(f"/v1/apps/{app}/appStoreVersions", **{"filter[appVersionState]": ",".join(EDITABLE_STATES),
                 "fields[appStoreVersions]": "platform,versionString,appVersionState,releaseType,build",
@@ -149,7 +218,13 @@ def main():
     ap.add_argument("build"); ap.add_argument("--apply", action="store_true")
     ap.add_argument("--platform", choices=PLATFORMS, action="append")
     ap.add_argument("--attach", action="store_true", help="only select the build on the drafts; no submission")
+    ap.add_argument("--version", help="make or reuse the manual draft of this version first")
+    ap.add_argument("--whats-new", type=Path, help="the draft's What's New, with --version")
+    ap.add_argument("--wait", type=int, default=0, help="minutes to wait for Apple to process the build")
     a = ap.parse_args()
+    if (a.version is None) != (a.whats_new is None):
+        ap.error("--version and --whats-new go together")
+    notes = a.whats_new.read_text().strip() if a.whats_new else None
     approval = owner_approval()
     if a.apply:
         approval.require("submit", a.build)
@@ -167,6 +242,17 @@ def main():
     for s in submissions:
         print(f'review submission {s["id"]} {s["attributes"]["platform"]} {s["attributes"]["state"]}')
     platforms = a.platform or PLATFORMS
+    if a.version:
+        if not prepare(app, versions, platforms, a.version, notes, a.apply):
+            sys.exit(1)
+        if not a.apply:
+            print(f"would wait up to {a.wait} min for build {a.build}, select it" + ("" if a.attach else " and submit"))
+            sys.exit(0)
+        if not wait_until_processed(app, a.build, platforms, a.wait):
+            sys.exit(1)
+        if not attach(app, versions_in_preparation(app), a.build, platforms, True):
+            sys.exit(1)
+        versions = versions_in_preparation(app)
     if a.attach:
         success = attach(app, versions, a.build, platforms, a.apply)
     else:

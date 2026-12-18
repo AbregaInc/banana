@@ -70,8 +70,8 @@ with open(sys.argv[1], 'wb') as output: plistlib.dump(options, output)
 PY
 auth=(-allowProvisioningUpdates -authenticationKeyPath "$key_path"
       -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
-identity_ok() {  # identity_ok ARCHIVE: one primary app with this commit, build, bundle id and channel
-  python3 - "$1" "$revision" "$build" "$bundle" "$channel" "$version" "$host" <<'PY'
+identity_ok() {  # identity_ok ARCHIVE [any-source]: one primary app with this build, bundle id and channel, and this commit and version unless any-source
+  python3 - "$1" "$revision" "$build" "$bundle" "$channel" "$version" "$host" "${2:-}" <<'PY'
 import pathlib, plistlib, sys
 root = pathlib.Path(sys.argv[1]) / "Products/Applications"
 apps = list(root.glob("*.app"))
@@ -82,9 +82,16 @@ info = plistlib.load(p.open("rb"))
 expected = {"BananaSourceCommit": sys.argv[2], "CFBundleVersion": sys.argv[3],
             "CFBundleIdentifier": sys.argv[4], "BananaReleaseChannel": sys.argv[5], "CFBundleShortVersionString": sys.argv[6],
             "BananaServiceHost": sys.argv[7]}
+if sys.argv[8] == "any-source":
+    del expected["BananaSourceCommit"], expected["CFBundleShortVersionString"]
 sys.exit(0 if all(info.get(k) == v for k, v in expected.items()) else "Archive identity, channel or source does not match")
 PY
 }
+if [[ "$mode" == check && "$archive" == "$checked" && -d "$archive" ]] &&
+   ! identity_ok "$archive" 2> /dev/null && identity_ok "$archive" any-source 2> /dev/null; then
+  echo "Replacing the check archive of build $build from other source"
+  rm -rf "$archive"
+fi
 if [[ "$mode" == prepare && -e "$export_path" && ! -d "$archive" ]]; then
   echo 'Refusing to overwrite a retained export without its archive.' >&2
   exit 1

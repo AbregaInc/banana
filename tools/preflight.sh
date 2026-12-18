@@ -133,9 +133,10 @@ check xcodegen run xcodegen generate
 
 tools_lane() { check tools-tests run python3 -m unittest discover -s tools/tests; }
 
+ios_beta_lane() { check ios-beta build_ios_beta "$build" "$version"; }
+
 apple_lane() {
   if [ "$channel" = beta ]; then
-    if [ "$ios" = 1 ] || [ "$testflight" = 1 ]; then check ios-beta build_ios_beta "$build" "$version"; fi
     if [ "$testflight" = 1 ]; then
       check ios-testflight run tools/testflight.sh ios "$build" check beta
       check mac-testflight run tools/testflight.sh mac "$build" check beta
@@ -200,6 +201,7 @@ package_lane() {
 
 say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the unit tests then run alone"
 lane a tools_lane
+if [ "$channel" = beta ] && { [ "$ios" = 1 ] || [ "$testflight" = 1 ]; }; then lane e ios_beta_lane; fi
 lane b apple_lane
 lane c unit_build_lane
 lane d optimized_build_lane

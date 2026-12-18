@@ -5,14 +5,15 @@ cd "$(dirname "$0")/../.."
 . tools/release/lib.sh
 
 build=${1:-}; shift || true
-[[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo 'Usage: tools/release/ship-stable.sh N --notes-file F [--version V] [--feed-notes TEXT] [--install-devices] [--unit CLASSES] [--skip-preflight] [--dry-run]'; exit 2; }
-notes="" feed_notes="" version="" preflight=1 devices=0 unit=()
+[[ "$build" =~ ^[1-9][0-9]*$ ]] || { echo 'Usage: tools/release/ship-stable.sh N --notes-file F [--version V] [--feed-notes TEXT] [--hold-mac-app-store] [--install-devices] [--unit CLASSES] [--skip-preflight] [--dry-run]'; exit 2; }
+notes="" feed_notes="" version="" preflight=1 devices=0 unit=() store="ios mac"
 while [ $# -gt 0 ]; do
   case "$1" in
     --notes-file) notes=$2; shift 2 ;;
     --feed-notes) feed_notes=$2; shift 2 ;;
     --version) version=$2; shift 2 ;;
     --public-beta|--no-public-beta|--testflight|--what-to-test|--review-notes) die "TestFlight belongs to ship-beta.sh" ;;
+    --hold-mac-app-store) store=ios; shift ;;
     --skip-preflight) preflight=0; shift ;;
     --unit) unit=($2); shift 2 ;;
     --install-devices) devices=1; shift ;;
@@ -37,30 +38,46 @@ say "Ship Stable $version ($build) from $(git rev-parse --short HEAD) (origin/ma
 say "  feed notes: $feed_notes"
 say "  output: $OUT"
 
-if require_clean_tree; then
-  say "  checking build $build is the next free one"
-  probe=$(mktemp -d "${TMPDIR:-/tmp}/plan-probe.XXXXXX")
-  mac_plan stable "$version" "$build" "$probe/plan.json"
-  rm -rf "$probe"
-elif [ "$DRY_RUN" = 1 ]; then
+[ "$store" = ios ] && say "  the Mac App Store waits: iOS goes to the App Store and the Mac app ships direct"
+
+plan=$OUT/plan.json
+resuming=0
+if [ "$DRY_RUN" != 1 ] && [ -f "$plan" ] && [ "$(plan_field "$plan" sourceCommit)" = "$(git rev-parse HEAD)" ]; then
+  resuming=1
+  say "  resuming the release of $(git rev-parse --short HEAD): finished steps are skipped"
+fi
+
+if ! require_clean_tree; then
+  [ "$DRY_RUN" = 1 ] || die "commit or remove these first: a release is made from a clean commit"
   say "  (dry run continues; a real run stops here, and the plan below needs a clean tree)"
-else
-  die "commit or remove these first: a release is made from a clean commit"
+fi
+
+if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
+  for platform in $store; do
+    uploaded "$platform" appstore "$build" ||
+      python3 tools/release/approval.py require upload "appstore:$platform:$build" --bind-revision ||
+      die "approval missing: nothing was built"
+  done
+  { [ "$resuming" = 1 ] && [ "$(release_state "$(plan_field "$plan" tag)")" = published ]; } ||
+    python3 tools/release/approval.py require upload "stable:direct:$build" --bind-revision ||
+    die "approval missing: nothing was built"
+fi
+
+if [ "$resuming" = 0 ]; then
+  step plan
+  [ "$DRY_RUN" = 1 ] && rm -f "$plan"
+  mac_plan stable "$version" "$build" "$plan"
+  step_done
 fi
 
 if [ "$preflight" = 1 ]; then
+  [ "$store" = ios ] && unit=(--skip mac-appstore,mac-appstore-launch ${unit[@]+"${unit[@]}"})
   release_preflight stable "$build" "$version" ${unit[@]+"${unit[@]}"}
 else
   [ "$DRY_RUN" = 1 ] || require_clean_tree || die "commit or remove these first"
 fi
 
-step plan
-plan=$OUT/plan.json
-[ "$DRY_RUN" = 1 ] && rm -f "$plan"
-mac_plan stable "$version" "$build" "$plan"
-step_done
-
-apple_uploads appstore "$build"
+apple_uploads appstore "$build" "$store"
 
 if [ "$devices" = 1 ]; then
   step "Stable on the phone and iPad"
