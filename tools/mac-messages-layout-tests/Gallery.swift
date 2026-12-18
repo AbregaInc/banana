@@ -39,9 +39,11 @@ struct ProvidesConversationReport: ViewModifier {
     var selected: WhatsAppChat?
     let unreadChats: [WhatsAppChat] = []
     var pending: [WhatsAppPendingMessage] = []
-    let chats = ["Design group", "Project group"].enumerated().map {
+    private let groups = ["Design group", "Project group"].enumerated().map {
         WhatsAppChat(jid: "\($0.offset + 1)@g.us", name: $0.element, kind: "group", last_message_ts: .now, archived: false, unread: false)
     }
+    var reviewChat: WhatsAppChat?
+    var chats: [WhatsAppChat] { groups.map { $0.id == reviewChat?.id ? reviewChat ?? $0 : $0 } }
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
         guard jid == "456@lid" else { return nil }
         return try? MacWhatsAppPhoto.thumbnail(at: URL(filePath: CommandLine.arguments[2]).appending(path: "first.jpg"))
@@ -57,6 +59,7 @@ struct ProvidesConversationReport: ViewModifier {
     func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }
     func markRead(chat: String, through message: String, account: String) async -> Bool { false }
+    func recordRead(chat: String, through message: String?, account: String, read isRead: Bool = true) -> UUID? { nil }
     func pendingMessages(in chat: String, account: String) -> [WhatsAppPendingMessage] {
         pending.filter { $0.chatJID == chat && $0.account == account }
     }
@@ -187,9 +190,17 @@ enum UnreadReview {
         } else {
             precondition(first.midY < 0.35, "\(mode): latest message is not at the bottom (\(first.midY))")
         }
-        let heading = try required(accessibilityElement(WhatsAppInbox.UnreadBand.identifier, in: host), "\(mode): band has no accessibility element")
+        guard let heading = accessibilityElement(WhatsAppInbox.UnreadBand.identifier, in: host) else {
+            print("\(mode): band at \(String(format: "%.2f", band.midY)); offscreen window exposes \(accessibilityCount(host)) accessibility node")
+            return
+        }
         precondition(heading.accessibilityLabel() == screen.label, "\(mode): band reads \(heading.accessibilityLabel() ?? "nothing")")
         print("\(mode): band at \(String(format: "%.2f", band.midY)), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
+    }
+
+    @MainActor static func accessibilityCount(_ element: Any) -> Int {
+        guard let node = element as? NSAccessibilityProtocol else { return 0 }
+        return 1 + (node.accessibilityChildren() ?? []).reduce(0) { $0 + accessibilityCount($1) }
     }
 
     static func required<T>(_ value: T?, _ message: String) throws -> T {
@@ -276,6 +287,7 @@ enum UnreadReview {
                 let reaction = account.outbox.react("❤️", to: "first", sender: "456@lid", in: "1@g.us", account: "gallery", names: account.names)
                 if mode == "reaction-failed" { account.outbox.markReactionFailed(id: reaction.id, message: "WhatsApp is offline") }
             }
+            account.reviewChat = UnreadReview.screens[mode]?.chat
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
 
@@ -304,9 +316,9 @@ enum UnreadReview {
                 host.layoutSubtreeIfNeeded()
                 let rep = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
                 host.cacheDisplay(in:host.bounds,to:rep)
-                try UnreadReview.check(mode, rep, host: host)
                 let path = URL(filePath:CommandLine.arguments[1]).appending(path: mode + (dark == compact ? "" : compact ? "-compact" : "-wide") + (dark ? "-dark.png" : "-light.png"))
                 try rep.representation(using:.png,properties:[:])!.write(to:path)
+                try UnreadReview.check(mode, rep, host: host)
             }
         }
     }

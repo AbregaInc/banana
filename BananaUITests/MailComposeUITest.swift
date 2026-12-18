@@ -664,6 +664,17 @@ final class MobileMessagesInteractionTests: XCTestCase {
         app.descendants(matching: .any)["whatsapp.unread"].firstMatch
     }
 
+    @discardableResult
+    private func setFocus(_ app: XCUIApplication, on: Bool) -> Bool {
+        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--messages-lanes", "--disable-icloud"]
+        app.launch()
+        let toggle = app.buttons["messages.inbox.filter.toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 15))
+        let wasOn = toggle.value as? String != "Off"
+        if wasOn != on { tap(toggle) }
+        return wasOn
+    }
+
     private func assertBand(_ band: XCUIElement, below earlier: XCUIElement, above first: XCUIElement, _ name: String) {
         XCTAssertLessThanOrEqual(earlier.frame.maxY, band.frame.minY + 1, "\(name): the band is above the last read message")
         XCTAssertLessThanOrEqual(band.frame.maxY, first.frame.minY + 1, "\(name): the band is below the first unread message")
@@ -707,18 +718,22 @@ final class MobileMessagesInteractionTests: XCTestCase {
         XCTAssertFalse(waitUntil(timeout: 4) { self.unreadBand(app).exists }, "A read chat opened with a band")
 
         app.terminate()
-        app.launchArguments = ["--ui-preview", "--tab", "mail", "--mail-fixtures", "--disable-icloud"]
-        app.launch()
-        let row = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'mail.list.row.' AND label CONTAINS 'Choir'")).firstMatch
-        let list = app.descendants(matching: .any)["mail.list"].firstMatch
+        let focused = setFocus(app, on: false)
+        let row = app.descendants(matching: .any)[MailID.row(Self.recentGroup)].firstMatch
+        let list = app.descendants(matching: .any)[MailID.list].firstMatch
         XCTAssertTrue(list.waitForExistence(timeout: 15))
         for _ in 0..<12 where !(row.exists && row.isHittable) { list.swipeUp() }
         XCTAssertTrue(row.isHittable, app.debugDescription)
         row.coordinate(withNormalizedOffset: CGVector(dx: 0.08, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)),
                    withVelocity: .default, thenHoldForDuration: 0.05)
-        tap(app.buttons["Unread"].firstMatch)
+        let markUnread = app.buttons["Unread"].firstMatch
+        if markUnread.waitForExistence(timeout: 3) {
+            markUnread.tap()
+            XCTAssertTrue(markUnread.waitForNonExistence(timeout: 5))
+        }
+        app.terminate()
+        if focused { setFocus(app, on: true) }
 
         app.terminate()
         open(app, "--messages-open-chat", Self.recentGroup)

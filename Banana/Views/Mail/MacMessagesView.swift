@@ -366,69 +366,9 @@ struct WhatsAppConversationView: View {
                                     case let .unread(band, day):
                                         unreadRow(band, day: day, proxy: proxy)
                                     case let .message(item):
-                                        if let date = dayHeader(item) {
-                                            Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
-                                                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                                        }
-                                        if let notice = item.message.BananaNotice {
-                                            if let id = item.message.BananaPollTarget {
-                                                MacPollUpdateNotice(description: notice) {
-                                                    originalID = id; target = nil; originalError = false; sheet = .original
-                                                }
-                                            } else if item.message.PayloadKind == "desktopUnavailable" {
-                                                Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
-                                            } else {
-                                                Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                                            }
-                                        } else if item.photos.isEmpty {
-                                            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
-                                        } else {
-                                            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
-                                                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
-                                                    ForEach(item.photos) { photo in bubble(photo, tile: true) }
-                                                }
-                                                .environment(\.openWhatsAppAlbum) { file in
-                                                    albumLoad?.cancel()
-                                                    albumURLs = [file]
-                                                    albumSelection = file
-                                                    albumLoad = Task {
-                                                        var urls = [URL]()
-                                                        for photo in item.photos {
-                                                            guard !Task.isCancelled else { return }
-                                                            if let url = try? await account.inlineMedia(photo,account: accountID,recover: false) { urls.append(url) }
-                                                        }
-                                                        if !Task.isCancelled, albumSelection != nil, urls.contains(file) { albumURLs = urls }
-                                                    }
-                                                }.frame(maxWidth: 320)
-                                            ))
-                                        }
+                                        messageRow(item)
                                     case let .pending(pending):
-                                        let outgoing = pending.asWhatsAppText(senderJID: account.names.linkedJID ?? "")
-                                        MacMessageBubble(
-                                            message: outgoing,
-                                            sender: "You",
-                                            showsSender: false,
-                                            showsTime: true,
-                                            quote: pending.quote,
-                                            reactions: [:],
-                                            canReact: false,
-                                            online: account.connection == .online,
-                                            statusFooter: AnyView(
-                                                WhatsAppPendingFooter(
-                                                    pending: pending,
-                                                    onRetry: { account.retryPending(id: pending.id) },
-                                                    onCheck: {
-                                                        jumpToLatest()
-                                                        Task { await load(page: nil) }
-                                                    },
-                                                    onDismiss: { account.dismissPending(id: pending.id) }
-                                                )
-                                            ),
-                                            loadMedia: { _ in
-                                                guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
-                                                return URL(fileURLWithPath: path)
-                                            }
-                                        ) { _ in }
+                                        pendingRow(pending)
                                     }
                                 }
                                 .id(row.id)
@@ -827,6 +767,76 @@ struct WhatsAppConversationView: View {
                 HStack { Spacer(); Button("Done") { sheet = nil }.keyboardShortcut(.cancelAction) }
             }.padding().frame(width: 300)
         }
+    }
+
+    @ViewBuilder
+    private func messageRow(_ item: WhatsAppInbox.ChatItem) -> some View {
+        if let date = dayHeader(item) {
+            Text(date, format: .dateTime.weekday(.abbreviated).month(.abbreviated).day().year())
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+        }
+        if let notice = item.message.BananaNotice {
+            if let id = item.message.BananaPollTarget {
+                MacPollUpdateNotice(description: notice) {
+                    originalID = id; target = nil; originalError = false; sheet = .original
+                }
+            } else if item.message.PayloadKind == "desktopUnavailable" {
+                Button(notice) { openNativeChat() }.buttonStyle(.plain).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(notice).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
+            }
+        } else if item.photos.isEmpty {
+            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun)
+        } else {
+            bubble(item.message, showsSender: item.startsSenderRun, showsTime: item.endsSenderRun, album: AnyView(
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3, alignment: .topLeading), count: 2), alignment: .leading, spacing: 3) {
+                    ForEach(item.photos) { photo in bubble(photo, tile: true) }
+                }
+                .environment(\.openWhatsAppAlbum) { file in
+                    albumLoad?.cancel()
+                    albumURLs = [file]
+                    albumSelection = file
+                    albumLoad = Task {
+                        var urls = [URL]()
+                        for photo in item.photos {
+                            guard !Task.isCancelled else { return }
+                            if let url = try? await account.inlineMedia(photo,account: accountID,recover: false) { urls.append(url) }
+                        }
+                        if !Task.isCancelled, albumSelection != nil, urls.contains(file) { albumURLs = urls }
+                    }
+                }.frame(maxWidth: 320)
+            ))
+        }
+    }
+
+    @ViewBuilder
+    private func pendingRow(_ pending: WhatsAppPendingMessage) -> some View {
+        let outgoing = pending.asWhatsAppText(senderJID: account.names.linkedJID ?? "")
+        MacMessageBubble(
+            message: outgoing,
+            sender: "You",
+            showsSender: false,
+            showsTime: true,
+            quote: pending.quote,
+            reactions: [:],
+            canReact: false,
+            online: account.connection == .online,
+            statusFooter: AnyView(
+                WhatsAppPendingFooter(
+                    pending: pending,
+                    onRetry: { account.retryPending(id: pending.id) },
+                    onCheck: {
+                        jumpToLatest()
+                        Task { await load(page: nil) }
+                    },
+                    onDismiss: { account.dismissPending(id: pending.id) }
+                )
+            ),
+            loadMedia: { _ in
+                guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
+                return URL(fileURLWithPath: path)
+            }
+        ) { _ in }
     }
 
     private func dayHeader(_ item: WhatsAppInbox.ChatItem) -> Date? {
