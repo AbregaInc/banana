@@ -813,22 +813,18 @@ final class GoogleCalendarService: ObservableObject {
     private var coreFreshness = GoogleEventSync.CoreReadFreshness()
     private var readSequenceCounter: UInt64 = 0
     private var coreReadSequence: UInt64 = 0
-    private var coreRead: Task<Void, Never>?
+    private let coreReads = SharedRead()
 
     private func refreshCoreRead(_ readable: [GoogleCalendar], window: (start: Date, end: Date),
                                  force: Bool = false) async {
-        while let running = coreRead {
-            await running.value
-        }
-        await ensureCloudCalendarAccess(for: readable.map(\.accountEmail))
         let ids = Set(readable.map(\.id))
-        let currentContext = FeatureAccessStore.shared.calendarReadContext
-        if !force,
-           coreFreshness.isFresh(for: ids, context: currentContext, now: Date(), lifetime: Self.cacheLifetime),
-           readable.allSatisfy({ isAnswered($0.id, window: window) }) {
-            return
-        }
-        let task = Task { @MainActor [weak self] in
+        await coreReads.run(after: {
+            await ensureCloudCalendarAccess(for: readable.map(\.accountEmail))
+        }, if: {
+            force || !coreFreshness.isFresh(for: ids, context: FeatureAccessStore.shared.calendarReadContext,
+                                            now: Date(), lifetime: Self.cacheLifetime)
+                || !readable.allSatisfy({ isAnswered($0.id, window: window) })
+        }) { [weak self] in
             guard let self else { return }
             let startedAt = Date()
             let readContext = FeatureAccessStore.shared.calendarReadContext
@@ -839,7 +835,6 @@ final class GoogleCalendarService: ObservableObject {
             guard readContext == FeatureAccessStore.shared.calendarReadContext else {
                 self.coreFailures = Dictionary(uniqueKeysWithValues: readable.map { ($0.id, "Account changed during Calendar read") })
                 self.coreFreshness.invalidate()
-                self.coreRead = nil
                 return
             }
             var failures: [String: String] = [:]
@@ -893,10 +888,7 @@ final class GoogleCalendarService: ObservableObject {
             self.coreReadSequence = self.readSequenceCounter
             self.coreFailures = failures
             self.coreFreshness.finishRead(freshnessToken, covered: ids, succeeded: succeededIDs)
-            self.coreRead = nil
         }
-        coreRead = task
-        await task.value
     }
 
     private(set) var lastReadTrace = ""

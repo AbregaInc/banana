@@ -896,6 +896,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/WhereaboutsAdapter.swift
       - path: Banana/Pi/AssistantSyncCrypto.swift
       - path: Banana/Pi/AssistantSyncRefresh.swift
+      - path: Banana/Model/SharedRead.swift
       - path: Banana/Pi/DesktopPeerLink.swift
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
