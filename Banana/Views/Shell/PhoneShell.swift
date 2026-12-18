@@ -831,6 +831,7 @@ extension View {
             toolbarOverflowMenu {
                 items()
                 Divider()
+                ShellSettingsMenuItem()
                 ReportProblemMenuItem()
             }
         } else {

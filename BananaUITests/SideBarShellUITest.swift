@@ -349,11 +349,17 @@ final class SideBarShellUITest: XCTestCase {
     func testSettingsOpenFromMailAsFromPlan() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
         let options = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
-                                                                           ["mail.pane.more", "mail.reader.more", "mail.more"])).firstMatch
+                                                                           ["mail.pane.more", "mail.reader.more", "mail.more",
+                                                                            "BottomOverflowBarButtonItem"])).firstMatch
         XCTAssertTrue(options.waitForExistence(timeout: 15), app.debugDescription)
         options.tap()
-        let settings = app.buttons["page.more.settings"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 5), "Settings must be reachable from the open email's options")
+        let settings = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "page.more.settings", "Settings")).firstMatch
+        for _ in 0..<4 where !(settings.exists && settings.isHittable) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.85))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)))
+        }
+        XCTAssertTrue(settings.waitForExistence(timeout: 5) && settings.isHittable,
+                      "Settings must be reachable from the open email's options\n" + app.debugDescription)
         keep("mail-options")
         settings.tap()
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Settings opens from Mail\n" + app.debugDescription)
