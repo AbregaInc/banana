@@ -38,6 +38,21 @@ extension WhatsAppMention {
         }
     }
 
+    public static func query(in text: String) -> String? {
+        guard let at = text.lastIndex(of: "@"), at == text.startIndex || text[text.index(before: at)].isWhitespace else { return nil }
+        let typed = text[text.index(after: at)...]
+        return typed.contains(where: \.isNewline) || typed.hasPrefix(" ") ? nil : String(typed)
+    }
+
+    public static func picking(jid: String, name: String, in text: String, mentions: [Self]) -> (String, [Self]) {
+        let typed = query(in: text).map { text.dropLast($0.count + 1) }
+        let prefix = typed.map(String.init) ?? text + (text.isEmpty || text.last?.isWhitespace == true ? "" : " ")
+        let token = "@" + name
+        let updated = prefix + token + " "
+        let kept = mentions.isEmpty ? [] : afterEditing(text, to: updated, mentions: mentions)
+        return (updated, kept + [Self(range: NSRange(location: prefix.utf16.count, length: token.utf16.count), jid: jid, name: name)])
+    }
+
     public static func outgoing(_ text: String, mentions: [Self]) -> (String, [String]) {
         let result = NSMutableString(string: text)
         var jids = Set<String>()

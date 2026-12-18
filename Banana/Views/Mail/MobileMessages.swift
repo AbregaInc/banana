@@ -476,6 +476,15 @@ private actor MobileWhatsAppTransport {
         }
     }
 
+    func mentionMembers(in chat: String, senders: [String]) async -> [String] {
+        let repair = WhatsAppHistoryRepair(store: Self.whatsAppFolder)
+        let roster = await Task.detached(priority: .utility) { repair.participantIDs(in: chat) }.value
+        let names = names
+        let members = Set((roster.isEmpty ? senders : roster).map { names.key($0) })
+            .filter { ($0.hasSuffix("@lid") || $0.hasSuffix("@s.whatsapp.net")) && $0 != names.linkedJID }
+        return members.sorted { names.person($0, suggested: "").localizedStandardCompare(names.person($1, suggested: "")) == .orderedAscending }
+    }
+
     func legacyDraft(owner: String, chat: String) -> String {
         let defaults = UserDefaults.standard
         guard !owner.isEmpty, defaults.string(forKey: Self.legacyOwnerKey) == owner else { return "" }
@@ -960,10 +969,11 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func send(_ text: String, in chat: String) async throws -> MobileWhatsAppDelivery {
+    func send(_ text: String, in chat: String, mentions: [WhatsAppMention] = []) async throws -> MobileWhatsAppDelivery {
         guard let owner = ownerAccount else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
-            return try await relayClient.perform(kind: .send, chatJID: chat, text: text)
+            return try await relayClient.perform(kind: .send, chatJID: chat, text: text,
+                                                 mentions: mentions.isEmpty ? nil : mentions.map(MessagingRelayMention.init))
         }
         struct Result: Decodable {
             struct Receipt: Decodable { let serverID: String; let localCopySaved: Bool }
@@ -995,16 +1005,19 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func enqueueSend(_ text: String, in chatJID: String) -> WhatsAppPendingMessage? {
+    func enqueueSend(_ text: String, in chatJID: String, mentions: [WhatsAppMention] = []) -> WhatsAppPendingMessage? {
         guard let owner = ownerAccount else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        let (wire, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
         let item = WhatsAppPendingMessage(
             account: owner,
             chatJID: chatJID,
             text: text,
-            wireText: text,
+            wireText: wire,
             createdAt: Date(),
+            mentionJIDs: mentionJIDs,
+            mentions: mentionJIDs.isEmpty ? [] : mentions,
             status: .sending
         )
         outbox.enqueue(item)
@@ -1170,7 +1183,7 @@ private actor MobileWhatsAppTransport {
             return
         }
         do {
-            switch try await send(item.wireText, in: item.chatJID) {
+            switch try await send(item.text, in: item.chatJID, mentions: item.mentions) {
             case .queued:
                 outbox.remove(id: id)
             case .sent(let serverID, let saved):
@@ -1355,6 +1368,8 @@ struct MobileWhatsAppReader: View {
     @State private var items: [WhatsAppInbox.ChatItem] = []
     @State private var preview: URL?
     @AppStorage private var draft: String
+    @State private var mentions: [WhatsAppMention] = []
+    @State private var members: [String] = []
     @Binding var anchor: String?
     var marksRead = true
     var onReading: (() -> Void)? = nil
@@ -1573,11 +1588,15 @@ struct MobileWhatsAppReader: View {
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
             }
             if let error { Text(error).font(.caption) }
+            mentionSuggestions
             HStack(alignment: .bottom, spacing: DS.Space.xs) {
                 let prompt = account.status.Online
                     ? "Message via WhatsApp"
                     : (account.canSendNow ? "Queue for Mac" : (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline"))
-                TextField(prompt, text: $draft, prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                TextField(prompt, text: Binding(get: { draft }, set: { value in
+                    mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                    draft = value
+                }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
                     .focused($replyFocused)
                     .onReceive(replyRequests) { replyFocused = true }
                     .textFieldStyle(.plain)
@@ -1605,6 +1624,10 @@ struct MobileWhatsAppReader: View {
                                  online: account.status.Online, messageIDs: messages.map(\.id), waiting: account.reportedWaiting(in: chat.id))
         })
         .quickLookPreview($preview)
+        .task(id: chat.kind == "group" && WhatsAppMention.query(in: draft) != nil) {
+            guard chat.kind == "group", WhatsAppMention.query(in: draft) != nil else { return }
+            members = await account.mentionMembers(in: chat.id, senders: messages.filter { !$0.FromMe }.map(\.SenderJID))
+        }
         .task(id: refreshRequest) {
             guard inFront, phase == .active else { return }
             account.startHubSync()
@@ -1725,10 +1748,40 @@ struct MobileWhatsAppReader: View {
     }
 
     private func send() {
-        guard account.ownerAccount == owner, account.enqueueSend(draft, in: chat.id) != nil else { return }
+        guard account.ownerAccount == owner, account.enqueueSend(draft, in: chat.id, mentions: mentions) != nil else { return }
         onReading?()
         draft = ""
+        mentions = []
         error = nil
+    }
+
+    @ViewBuilder private var mentionSuggestions: some View {
+        if chat.kind == "group", let typed = WhatsAppMention.query(in: draft) {
+            let matches = members.filter { typed.isEmpty || account.names.person($0, suggested: "").localizedCaseInsensitiveContains(typed) }
+            if !matches.isEmpty {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(matches, id: \.self) { jid in
+                            let name = account.names.person(jid, suggested: "")
+                            Button {
+                                (draft, mentions) = WhatsAppMention.picking(jid: jid, name: name, in: draft, mentions: mentions)
+                            } label: {
+                                Text(name)
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                    .padding(.horizontal, DS.Space.l)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Mention " + name)
+                        }
+                    }
+                }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxHeight: 44 * min(CGFloat(matches.count), 3.5))
+                .background(.bar, in: RoundedRectangle(cornerRadius: 22))
+                .padding(.horizontal, DS.Space.l)
+            }
+        }
     }
 }
 

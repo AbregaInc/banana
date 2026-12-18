@@ -277,3 +277,27 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
         #expect(try module.process(for: action).environment?["WACLI_DEVICE_LABEL"] == label)
     }
 }
+
+@Test func pickingAMemberReplacesTheTypedQueryWithAMentionThatSendsTheirJID() {
+    #expect(WhatsAppMention.query(in: "Lunch @No") == "No")
+    #expect(WhatsAppMention.query(in: "@") == "")
+    #expect(WhatsAppMention.query(in: "noor@plan.example") == nil)
+    #expect(WhatsAppMention.query(in: "Lunch @ now") == nil)
+    let (text, mentions) = WhatsAppMention.picking(jid: "15550100123@s.whatsapp.net", name: "Noor Haddad", in: "Lunch @No", mentions: [])
+    #expect(text == "Lunch @Noor Haddad ")
+    #expect(mentions == [WhatsAppMention(range: NSRange(location: 6, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")])
+    let (second, both) = WhatsAppMention.picking(jid: "15550100456@s.whatsapp.net", name: "Sami Aziz", in: text + "and @", mentions: mentions)
+    #expect(second == "Lunch @Noor Haddad and @Sami Aziz ")
+    #expect(WhatsAppMention.outgoing(second, mentions: both) == ("Lunch @15550100123 and @15550100456 ", ["15550100123@s.whatsapp.net", "15550100456@s.whatsapp.net"]))
+}
+
+@Test func aMessageWithMentionsSendsTheWireTextAndEachMentionedJID() throws {
+    let module = WhatsAppModule(executable: URL(filePath: "/fixture/wacli"), store: URL(filePath: "/fixture/store"))
+    let group = "120363000000000001@g.us"
+    let noor = WhatsAppMention(range: NSRange(location: 3, length: 12), jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
+    let mentioned = try #require(module.process(for: .message(group, text: "Hi @Noor Haddad", mentions: [noor])).arguments)
+    #expect(Array(mentioned.dropFirst(2)) == ["--json", "send", "text", "--to", group, "--message", "Hi @15550100123", "--no-preview",
+                                             "--mention", "15550100123@s.whatsapp.net"])
+    let plain = try #require(module.process(for: .message(group, text: "Hi @Noor Haddad", mentions: [])).arguments)
+    #expect(Array(plain.dropFirst(2)) == ["--json", "send", "text", "--to", group, "--message", "Hi @Noor Haddad", "--no-preview"])
+}

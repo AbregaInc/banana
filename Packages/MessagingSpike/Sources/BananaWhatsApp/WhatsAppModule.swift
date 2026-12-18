@@ -40,6 +40,11 @@ public enum WhatsAppAction {
 }
 
 extension WhatsAppAction {
+    public static func message(_ chat: String, text: String, mentions: [WhatsAppMention]) -> Self {
+        let (wire, jids) = WhatsAppMention.outgoing(text, mentions: mentions)
+        return .send(chat, wire, mentions: jids)
+    }
+
     public func acknowledged(_ data: Data, in chat: String, names: WhatsAppNames) -> Bool {
         guard let envelope = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               envelope["success"] as? Bool == true, let receipt = envelope["data"] as? [String: Any],

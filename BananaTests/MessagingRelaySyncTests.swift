@@ -205,6 +205,27 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertEqual(fromOlderMac.preview, "Dinner at 7")
     }
 
+    func testASendCarriesItsMentionsAndOlderPeersStillReadIt() throws {
+        let noor = MessagingRelayMention(location: 3, length: 12, jid: "15550100123@s.whatsapp.net", name: "Noor Haddad")
+        let current = MessagingRelayAction(id: "send-1", ownerJID: "15550001111@s.whatsapp.net", kind: .send,
+                                           chatJID: "120363000000000001@g.us", text: "Hi @Noor Haddad", createdAtMS: 1,
+                                           updatedAtMS: 1, status: .pending, mentions: [noor])
+        let encoded = try JSONEncoder().encode(current)
+        XCTAssertEqual(try JSONDecoder().decode(MessagingRelayAction.self, from: encoded), current)
+
+        struct OlderMacAction: Decodable { let id: String; let kind: String; let chatJID: String; let text: String? }
+        let onOlderMac = try JSONDecoder().decode(OlderMacAction.self, from: encoded)
+        XCTAssertEqual(onOlderMac.text, "Hi @Noor Haddad")
+
+        var plain = current
+        plain.mentions = nil
+        XCTAssertEqual(try JSONDecoder().decode(MessagingRelayAction.self, from: JSONEncoder().encode(plain)), plain)
+        let fromOlderPhone = Data(#"{"id":"send-2","ownerJID":"15550001111@s.whatsapp.net","kind":"send","chatJID":"120363000000000001@g.us","text":"Hi all","createdAtMS":1,"updatedAtMS":1,"status":"pending"}"#.utf8)
+        let decoded = try JSONDecoder().decode(MessagingRelayAction.self, from: fromOlderPhone)
+        XCTAssertNil(decoded.mentions)
+        XCTAssertEqual(decoded.text, "Hi all")
+    }
+
     func testAnUnreadCountTravelsWithItsChatAndAnOlderMacSendsNone() throws {
         var chat = listing(1, unread: [0]).first!
         chat.unreadCount = 4

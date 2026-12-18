@@ -39,6 +39,26 @@ extension MessagingRelayChat {
     }
 }
 
+extension MessagingRelayMention {
+    init(_ mention: WhatsAppMention) {
+        self.init(location: mention.range.location, length: mention.range.length, jid: mention.jid, name: mention.name)
+    }
+
+    var whatsAppMention: WhatsAppMention {
+        WhatsAppMention(range: NSRange(location: location, length: length), jid: jid, name: name)
+    }
+}
+
+extension MessagingRelayAction {
+    var whatsAppMentions: [WhatsAppMention] { mentions?.map(\.whatsAppMention) ?? [] }
+
+    #if os(macOS)
+    func whatsAppMessage(_ text: String) -> WhatsAppAction {
+        .message(chatJID, text: text, mentions: whatsAppMentions)
+    }
+    #endif
+}
+
 extension MessagingRelayMessage {
     init(_ row: WhatsAppText) {
         self.init(

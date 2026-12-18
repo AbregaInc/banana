@@ -416,7 +416,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                     throw WhatsAppRelayHostError.invalidMessage
                 }
                 receipt = action.unconfirmedReceipt
-                let data = try await account.read(.send(action.chatJID, text), account: accountID)
+                let data = try await account.read(action.whatsAppMessage(text), account: accountID)
                 await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
                 guard account.accountID == accountID,
                       let serverID = try WhatsAppInbox.acceptedMessageID(data, in: action.chatJID, names: account.names) else {

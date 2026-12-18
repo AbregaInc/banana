@@ -991,19 +991,7 @@ final class MacWhatsAppDraftController: ObservableObject {
 
     func insertMention(jid: String, name: String) {
         loadIfNeeded()
-        let prefix = text.hasSuffix("@")
-            ? String(text.dropLast())
-            : text + (text.isEmpty || text.last?.isWhitespace == true ? "" : " ")
-        let token = "@" + name
-        let updated = prefix + token + " "
-        let adjusted = mentions.isEmpty ? [] : WhatsAppMention.afterEditing(text, to: updated, mentions: mentions)
-        let item = WhatsAppMention(
-            range: NSRange(location: prefix.utf16.count, length: token.utf16.count),
-            jid: jid,
-            name: name
-        )
-        text = updated
-        mentions = adjusted + [item]
+        (text, mentions) = WhatsAppMention.picking(jid: jid, name: name, in: text, mentions: mentions)
         flush()
         notifyPresenceIfChanged()
         requestFocus()

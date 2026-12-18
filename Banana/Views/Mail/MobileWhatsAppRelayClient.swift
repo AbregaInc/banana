@@ -471,7 +471,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         text: String? = nil,
         messageID: String? = nil,
         senderJID: String? = nil,
-        options: [String]? = nil
+        options: [String]? = nil,
+        mentions: [MessagingRelayMention]? = nil
     ) async throws -> MobileWhatsAppDelivery {
         guard isAccessAllowed, let owner = ownerJID else {
             throw MobileWhatsAppRelayError.unavailable
@@ -489,7 +490,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             createdAtMS: now,
             updatedAtMS: now,
             status: .pending,
-            error: nil
+            error: nil,
+            mentions: mentions
         )
 
         var attemptedSend = false
@@ -571,7 +573,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
                 text: existing.text,
                 messageID: existing.messageID,
                 senderJID: existing.senderJID,
-                options: existing.options
+                options: existing.options,
+                mentions: existing.mentions
             )
         } catch MobileWhatsAppRelayError.unconfirmed {
             actions[id] = existing.unconfirmedReceipt
