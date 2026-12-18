@@ -142,6 +142,7 @@ struct GoogleEvent: Codable {
     let etag: String?
     let originalStartTime: EventDate?
     var creator: Organizer? = nil
+    var sequence: Int? = nil
 
     struct Organizer: Codable {
         let email: String?

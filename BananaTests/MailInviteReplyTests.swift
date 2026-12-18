@@ -133,6 +133,7 @@ final class MailInviteReplyTests: XCTestCase {
         XCTAssertTrue(answer.calendar.contains("PARTSTAT=DECLINED"))
         XCTAssertNotNil(answer.copy)
         XCTAssertNil(answer.recurrenceID)
+        XCTAssertEqual(answer.sequence, 3)
         XCTAssertNil(CalendarChange.Invitation(account: "other@plan.example", invite: invite(), me: [],
                                                response: .declined, at: stamp))
         let occurrence = try XCTUnwrap(CalendarChange.Invitation(

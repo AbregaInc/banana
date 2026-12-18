@@ -2,7 +2,7 @@
 import SwiftUI
 
 struct MailInviteCalendar {
-    var find: @MainActor (_ account: String, _ uid: String, _ recurrenceID: String?) async throws -> MailInviteEvent?
+    var find: @MainActor (_ account: String, _ invite: MailInvite) async throws -> MailInviteEvent?
     var answer: @MainActor (_ account: String, _ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
     var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async -> Void
     var answerByEmail: @MainActor (_ account: String, _ invite: MailInvite, _ me: Set<String>,
@@ -12,12 +12,16 @@ struct MailInviteCalendar {
     var acceptProposal: @MainActor (_ event: MailInviteEvent, _ start: Date, _ end: Date?) async throws -> Void
 
     static let live = MailInviteCalendar(
-        find: { account, uid, recurrenceID in
+        find: { account, invite in
             let service = GoogleCalendarService.shared
             await service.restoreIfNeeded()
             try Task.checkCancellation()
-            let ids = MailInviteLookup.calendarIDs(account: account, calendars: service.calendars)
-            let found = try await MailInviteLookup.find(uid: uid, recurrenceID: recurrenceID, calendars: ids,
+            let uid = invite.uid
+            let ids = MailInviteLookup.calendarIDs(account: account, connected: service.accounts.map(\.id),
+                                                   calendars: service.calendars)
+            guard !ids.isEmpty else { return nil }
+            let found = try await MailInviteLookup.find(uid: uid, recurrenceID: invite.recurrenceID, sequence: invite.sequence,
+                                                        calendars: ids,
                                                         cachedAfterFailure: { calendar, error in
                 PlaybackDiagnostics.shared.log("mail invitation",
                     "lookup failed: " + GoogleCalendarService.invitationLookupFailureReason(error))
@@ -51,7 +55,7 @@ struct MailInviteCalendar {
         })
 
     static let sample = MailInviteCalendar(
-        find: { _, _, _ in
+        find: { _, _ in
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-missing") { return nil }
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-failed") { throw URLError(.notConnectedToInternet) }
@@ -95,7 +99,8 @@ struct MailInviteCard: View {
     @State private var acceptingProposal = false
 
     var body: some View {
-        let requestKey = account.lowercased() + "\u{0}" + invite.uid + ":" + String(retry)
+        let requestKey = [account.lowercased(), invite.uid, invite.recurrenceID ?? "", String(invite.sequence), String(retry)]
+            .joined(separator: "\u{0}")
         Group {
             if completedKey != requestKey {
                 HStack { ProgressView().controlSize(.small); Text("Loading invitation") }
@@ -119,8 +124,8 @@ struct MailInviteCard: View {
             acceptedProposal = false
             acceptingProposal = false
             let recurrenceID = invite.recurrenceID
-            await lookup.load(account: account, uid: invite.uid) { account, uid in
-                try await calendar.find(account, uid, recurrenceID)
+            await lookup.load(account: account, uid: invite.uid) { account, _ in
+                try await calendar.find(account, invite)
             }
             guard !Task.isCancelled else { return }
             completedKey = requestKey

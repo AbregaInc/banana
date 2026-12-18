@@ -66,6 +66,10 @@ struct MailInviteEvent: Equatable, Sendable {
         return relevant.first { $0.status == "cancelled" && !isCopy($0) && $0.id != nil }
     }
 
+    static func cancels(_ cancellation: GoogleEvent, sequence: Int) -> Bool {
+        cancellation.sequence.map { $0 > sequence } ?? false
+    }
+
     static func isOccurrence(_ event: GoogleEvent, _ recurrenceID: String) -> Bool {
         guard let original = event.originalStartTime, let value = recurrenceID.split(separator: ":").last else { return false }
         if recurrenceID.hasPrefix("RECURRENCE-ID;VALUE=DATE:") {
@@ -79,10 +83,12 @@ struct MailInviteEvent: Equatable, Sendable {
         return original.dateTime.flatMap(GoogleCalendarDates.parseRFC3339) == wanted
     }
 
-    static func pick(_ events: [GoogleEvent], calendarID: String, recurrenceID: String? = nil) -> MailInviteEvent? {
+    static func pick(_ events: [GoogleEvent], calendarID: String, recurrenceID: String?, sequence: Int) -> MailInviteEvent? {
         if let live = candidates(events, recurrenceID: recurrenceID).lazy
             .compactMap({ MailInviteEvent($0, calendarID: calendarID) }).first { return live }
-        return cancellation(events, recurrenceID: recurrenceID).map { cancelled(calendarID: calendarID, eventID: $0.id!) }
+        guard let removal = cancellation(events, recurrenceID: recurrenceID), let id = removal.id,
+              cancels(removal, sequence: sequence) else { return nil }
+        return cancelled(calendarID: calendarID, eventID: id)
     }
 
     static func lookupQueryItems(iCalUID: String, pageToken: String? = nil) -> [URLQueryItem] {

@@ -1986,8 +1986,8 @@ final class GoogleCalendarService: ObservableObject {
 
     func cachedInvitationEvents(calendarID: String, accountEmail: String, after error: Error) -> [GoogleEvent] {
         let email = accountEmail.lowercased()
-        guard accounts.contains(where: { $0.id == email }),
-              MailInviteLookup.calendarIDs(account: email, calendars: calendars).contains(calendarID) else { return [] }
+        guard MailInviteLookup.calendarIDs(account: email, connected: accounts.map(\.id), calendars: calendars)
+            .contains(calendarID) else { return [] }
         if let error = error as? GoogleCalendarError {
             guard case .api(let status, _) = error, (500..<600).contains(status) else { return [] }
         } else if let network = error as? URLError {

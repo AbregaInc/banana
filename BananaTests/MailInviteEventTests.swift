@@ -37,8 +37,8 @@ final class MailInviteEventTests: XCTestCase {
 
     func testTheSeriesIsAnsweredRatherThanAChangedInstance() throws {
         let instance = guest.replacingOccurrences(of: #""id":"ev1""#, with: #""id":"ev1_20261118","recurringEventId":"ev1""#)
-        let picked = MailInviteEvent.pick([try event(instance), try event(guest)], calendarID: "c")
+        let picked = MailInviteEvent.pick([try event(instance), try event(guest)], calendarID: "c", recurrenceID: nil, sequence: 0)
         XCTAssertEqual(picked?.eventID, "ev1")
-        XCTAssertNil(MailInviteEvent.pick([], calendarID: "c"))
+        XCTAssertNil(MailInviteEvent.pick([], calendarID: "c", recurrenceID: nil, sequence: 0))
     }
 }

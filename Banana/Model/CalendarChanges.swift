@@ -130,8 +130,8 @@ final class CalendarChanges: ObservableObject {
             #if BANANA_PUBLIC
             return .refused("This build can\u{2019}t answer invitations by email.")
             #else
-            let result = MailInviteDelivery.settled(await MailInviteDelivery.live.deliver(invitation, id: entry.id),
-                                                    queuedAt: entry.createdAt, now: Date())
+            let result = await MailInviteDelivery.live.deliver(invitation, id: entry.id,
+                                                               age: Date().timeIntervalSince(entry.createdAt))
             if result == .done { await settle("answered an invitation") }
             return result
             #endif
@@ -188,9 +188,11 @@ extension MailInviteDelivery {
         return MailInviteDelivery(
             find: { account, uid in
                 await service.restoreIfNeeded()
-                guard service.accounts.contains(where: { $0.id == account.lowercased() }) else { return nil }
+                let ids = MailInviteLookup.calendarIDs(account: account, connected: service.accounts.map(\.id),
+                                                       calendars: service.calendars)
+                guard !ids.isEmpty else { return nil }
                 var found: Found = []
-                for calendar in MailInviteLookup.calendarIDs(account: account, calendars: service.calendars) {
+                for calendar in ids {
                     found.append((calendar, try await service.events(calendarID: calendar, iCalUID: uid, accountEmail: account)))
                 }
                 return found

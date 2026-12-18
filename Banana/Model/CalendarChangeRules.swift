@@ -45,6 +45,7 @@ enum CalendarChange: Codable, Sendable, Equatable {
         var account: String
         var uid: String
         var recurrenceID: String?
+        var sequence: Int?
         var title: String
         var response: GoogleCalendarRSVP
         var attendee: String

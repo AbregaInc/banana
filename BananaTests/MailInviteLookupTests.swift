@@ -34,11 +34,14 @@ final class MailInviteLookupTests: XCTestCase {
             result.accountEmail = account
             return result
         }
-        let ids = try MailInviteLookup.calendarIDs(account: "NOOR@plan.example", calendars: [
-            calendar("owned", account: "noor@plan.example", role: "owner"),
-            calendar("shared", account: "noor@plan.example", role: "writer"),
-            calendar("other", account: "other@plan.example", role: "owner")])
+        let calendars = [
+            try calendar("owned", account: "noor@plan.example", role: "owner"),
+            try calendar("shared", account: "noor@plan.example", role: "writer"),
+            try calendar("other", account: "other@plan.example", role: "owner")]
+        let ids = MailInviteLookup.calendarIDs(account: "NOOR@plan.example", connected: ["noor@plan.example"], calendars: calendars)
         XCTAssertEqual(ids, ["noor@plan.example", "owned"])
+        XCTAssertEqual(MailInviteLookup.calendarIDs(account: "noor@plan.example", connected: ["other@plan.example"],
+                                                    calendars: calendars), [], "mail without its calendar connected looks nowhere")
     }
 
     func testFailedReadRecoversOnlyAnExactCachedInvitation() async throws {
@@ -98,7 +101,7 @@ final class MailInviteLookupTests: XCTestCase {
 
     func testACancelledInvitationIsReportedUnlessALiveCopyExistsElsewhere() async throws {
         let uid = "meeting@plan.example"
-        let cancelled = try decoded(#"{"id":"gone","iCalUID":"meeting@plan.example","status":"cancelled"}"#)
+        let cancelled = try decoded(#"{"id":"gone","iCalUID":"meeting@plan.example","status":"cancelled","sequence":1}"#)
         let live = try decoded(#"""
             {"id":"live","iCalUID":"meeting@plan.example","status":"confirmed",
              "start":{"date":"2026-11-11"},"end":{"date":"2026-11-12"},
@@ -110,6 +113,20 @@ final class MailInviteLookupTests: XCTestCase {
         let liveElsewhere = try await MailInviteLookup.find(uid: uid, calendars: ["a", "b"]) { $0 == "a" ? [cancelled] : [live] }
         XCTAssertEqual(liveElsewhere?.eventID, "live")
         XCTAssertEqual(liveElsewhere?.isCancelled, false)
+    }
+
+    func testARemovedEventIsNotACancellationOfANewerOrEqualInvitation() async throws {
+        let uid = "meeting@plan.example"
+        let removed = try decoded(#"{"id":"gone","iCalUID":"meeting@plan.example","status":"cancelled"}"#)
+        let earlier = try decoded(#"{"id":"gone","iCalUID":"meeting@plan.example","status":"cancelled","sequence":1}"#)
+        let unnumbered = try await MailInviteLookup.find(uid: uid, sequence: 0, calendars: ["a"]) { _ in [removed] }
+        XCTAssertNil(unnumbered, "the guest removing the event is answered by email")
+        let resent = try await MailInviteLookup.find(uid: uid, sequence: 1, calendars: ["a"]) { _ in [earlier] }
+        XCTAssertNil(resent)
+        let reissued = try await MailInviteLookup.find(uid: uid, sequence: 2, calendars: ["a"]) { _ in [earlier] }
+        XCTAssertNil(reissued, "an invitation sent after the cancellation is answerable")
+        let outdated = try await MailInviteLookup.find(uid: uid, sequence: 0, calendars: ["a"]) { _ in [earlier] }
+        XCTAssertEqual(outdated?.isCancelled, true)
     }
 
     func testAnOccurrenceInvitationFindsOnlyThatOccurrence() async throws {

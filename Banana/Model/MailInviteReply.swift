@@ -196,7 +196,7 @@ extension CalendarChange.Invitation {
     init?(account: String, invite: MailInvite, me: Set<String>, response: GoogleCalendarRSVP, at stamp: Date) {
         guard let reply = MailInviteReply(invite: invite, me: me.union([account]), response: response, at: stamp) else { return nil }
         let organizerName = reply.organizer.name.map(MailInviteReply.oneLine).flatMap { $0.isEmpty ? nil : $0 }
-        self.init(account: account.lowercased(), uid: invite.uid, recurrenceID: invite.recurrenceID,
+        self.init(account: account.lowercased(), uid: invite.uid, recurrenceID: invite.recurrenceID, sequence: invite.sequence,
                   title: MailInviteReply.oneLine(invite.summary ?? ""), response: response,
                   attendee: reply.attendee.address, organizer: reply.organizer.address, organizerName: organizerName,
                   subject: reply.subject, note: reply.note, calendar: reply.calendar, copy: reply.copy)

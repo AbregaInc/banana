@@ -10,11 +10,13 @@ enum MailInviteRoute: Equatable {
 
     case google(calendarID: String, eventID: String)
     case email(copy: Copy?)
+    case emailOnly
     case cancelled
 
-    static func decide(_ found: [(calendarID: String, events: [GoogleEvent])], recurrenceID: String?) -> MailInviteRoute {
+    static func decide(_ found: [(calendarID: String, events: [GoogleEvent])], recurrenceID: String?,
+                       sequence: Int) -> MailInviteRoute {
         var copy: Copy?
-        var cancelled = false
+        var cancelled = false, removed = false
         for (calendarID, events) in found {
             for event in MailInviteEvent.candidates(events, recurrenceID: recurrenceID) where event.status != "cancelled" {
                 guard let id = event.id else { continue }
@@ -24,9 +26,12 @@ enum MailInviteRoute: Equatable {
                     return .google(calendarID: calendarID, eventID: id)
                 }
             }
-            if MailInviteEvent.cancellation(events, recurrenceID: recurrenceID) != nil { cancelled = true }
+            if let cancellation = MailInviteEvent.cancellation(events, recurrenceID: recurrenceID) {
+                if MailInviteEvent.cancels(cancellation, sequence: sequence) { cancelled = true } else { removed = true }
+            }
         }
-        return cancelled ? .cancelled : .email(copy: copy)
+        if cancelled { return .cancelled }
+        return removed && copy == nil ? .emailOnly : .email(copy: copy)
     }
 }
 
@@ -43,18 +48,26 @@ struct MailInviteDelivery {
     var calendarOutcome: (Error) -> PendingChangeResult
 
     @MainActor
-    func deliver(_ answer: CalendarChange.Invitation, id: UUID) async -> PendingChangeResult {
+    func deliver(_ answer: CalendarChange.Invitation, id: UUID, age: TimeInterval) async -> PendingChangeResult {
+        Self.settled(await attempt(answer, id: id, age: age), age: age)
+    }
+
+    @MainActor
+    private func attempt(_ answer: CalendarChange.Invitation, id: UUID, age: TimeInterval) async -> PendingChangeResult {
         let found: Found?
         do { found = try await find(answer.account, answer.uid) } catch { return calendarOutcome(error) }
-        switch found.map({ MailInviteRoute.decide($0, recurrenceID: answer.recurrenceID) }) ?? .email(copy: nil) {
+        let route = found.map { MailInviteRoute.decide($0, recurrenceID: answer.recurrenceID, sequence: answer.sequence ?? 0) }
+        switch route ?? .emailOnly {
         case .cancelled:
             return .refused("the event was cancelled")
         case .google(let calendarID, let eventID):
             do { try await respond(answer.account, calendarID, eventID, answer.response) } catch { return calendarOutcome(error) }
             return .done
+        case .emailOnly:
+            return await sendReply(answer, id: id, age: age)
         case .email(let copy):
-            let replied = await sendReply(answer, id: id)
-            guard replied == .done, found != nil else { return replied }
+            let replied = await sendReply(answer, id: id, age: age)
+            guard replied == .done else { return replied }
             do {
                 if let copy {
                     try await answerCopy(answer.account, copy.calendarID, copy.eventID, answer.attendee, answer.response)
@@ -88,6 +101,8 @@ struct MailInviteDelivery {
 
     static let retryWindow: TimeInterval = 7 * 24 * 60 * 60
 
+    static let unconfirmed = "Outcome is not confirmed."
+
     static let retryableConflicts = [
         "Operation is still running.",
         "An earlier operation on this item is still unresolved.",
@@ -95,8 +110,8 @@ struct MailInviteDelivery {
         "Operation ownership changed before dispatch.",
     ]
 
-    static func settled(_ result: PendingChangeResult, queuedAt: Date, now: Date) -> PendingChangeResult {
-        guard case .temporary(let reason) = result, now.timeIntervalSince(queuedAt) >= retryWindow else { return result }
+    static func settled(_ result: PendingChangeResult, age: TimeInterval) -> PendingChangeResult {
+        guard case .temporary(let reason) = result, age >= retryWindow else { return result }
         return .refused("it kept failing for a week (\(reason))")
     }
 
@@ -104,6 +119,9 @@ struct MailInviteDelivery {
         if let rejection = error as? GmailDraftRejection {
             struct Envelope: Decodable { struct Detail: Decodable { var message: String? }; var error: Detail? }
             let detail = (try? JSONDecoder().decode(Envelope.self, from: rejection.body))?.error?.message
+            if rejection.status == 409, detail?.hasPrefix(unconfirmed) == true {
+                return .refused("the email may already have been sent")
+            }
             let reason = "the email couldn\u{2019}t be sent" + (detail.map { " (\($0))" } ?? "")
             if rejection.terminal || rejection.badRequest { return .refused(reason) }
             if rejection.status == 409 {
@@ -123,7 +141,8 @@ struct MailInviteDelivery {
     }
 
     @MainActor
-    private func sendReply(_ answer: CalendarChange.Invitation, id: UUID) async -> PendingChangeResult {
+    private func sendReply(_ answer: CalendarChange.Invitation, id: UUID, age: TimeInterval) async -> PendingChangeResult {
+        guard age < Self.retryWindow else { return .refused("it\u{2019}s more than a week old") }
         do {
             let create = GmailDraftMutation(operationID: Self.operation(id, "create"), email: answer.account, action: .create,
                                             id: nil, expectedMessageID: nil, content: Self.composition(answer))

@@ -26,14 +26,15 @@ final class MailInviteLookup: ObservableObject {
         }
     }
 
-    static func calendarIDs(account: String, calendars: [GoogleCalendar]) -> [String] {
+    static func calendarIDs(account: String, connected: [String], calendars: [GoogleCalendar]) -> [String] {
         let account = account.lowercased()
+        guard connected.contains(where: { $0.lowercased() == account }) else { return [] }
         return [account] + Set(calendars.filter {
             $0.accountEmail.lowercased() == account && $0.accessRole == "owner" && $0.deleted != true && $0.id != account
         }.map(\.id)).sorted()
     }
 
-    static func find(uid: String, recurrenceID: String? = nil, calendars: [String],
+    static func find(uid: String, recurrenceID: String? = nil, sequence: Int = 0, calendars: [String],
                      cachedAfterFailure: @MainActor (String, Error) -> [GoogleEvent] = { _, _ in [] },
                      fetch: @MainActor (String) async throws -> [GoogleEvent]) async throws -> MailInviteEvent? {
         guard !uid.isEmpty else { return nil }
@@ -43,7 +44,7 @@ final class MailInviteLookup: ObservableObject {
             try Task.checkCancellation()
             do {
                 guard let event = MailInviteEvent.pick(try await fetch(calendar), calendarID: calendar,
-                                                       recurrenceID: recurrenceID) else { continue }
+                                                       recurrenceID: recurrenceID, sequence: sequence) else { continue }
                 if !event.isCancelled { return event }
                 cancelled = cancelled ?? event
             } catch {
@@ -54,7 +55,8 @@ final class MailInviteLookup: ObservableObject {
         for (calendar, error) in failures {
             try Task.checkCancellation()
             let matches = cachedAfterFailure(calendar, error).filter { $0.iCalUID == uid }
-            if let event = MailInviteEvent.pick(matches, calendarID: calendar, recurrenceID: recurrenceID), !event.isCancelled {
+            if let event = MailInviteEvent.pick(matches, calendarID: calendar, recurrenceID: recurrenceID, sequence: sequence),
+               !event.isCancelled {
                 return event
             }
         }
