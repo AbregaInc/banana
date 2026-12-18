@@ -1568,7 +1568,8 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                         ["application/ics", "application/octet-stream"].contains($0.mimeType))
                 }
                 let needsCounterUpgrade = value?.invite?.method == .counter && value?.invite?.proposedStart == nil
-                let minimum = (value?.invite == nil || needsCounterUpgrade) ? 1 : 2
+                let needsDetails = value?.invite?.method == .request && value?.invite?.detailsRead == false
+                let minimum = (value?.invite == nil || needsCounterUpgrade || needsDetails) ? 1 : 2
                 guard active, downloads.isEmpty, downloadQueue.isEmpty,
                       (minimum...4).contains(calendars.count), calendars.allSatisfy({ $0.bytes <= 256 * 1024 }),
                       (calendarCheckAfter[message.id] ?? .distantPast) <= Date() else { continue }

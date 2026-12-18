@@ -270,11 +270,41 @@ final class GmailConversationLoaderTests: XCTestCase {
         XCTAssertNil(before?.invite)
         try await loader.verifyCalendarCopies(message)
         let after = try await reader.conversation(conversation)
-        XCTAssertEqual(after?.invite, MailInvite(method: .request, uid: "test-invitation"))
+        XCTAssertEqual(after?.invite, MailInvite(method: .request, uid: "test-invitation",
+                                                 event: "BEGIN:VEVENT\r\nUID:test-invitation\r\nEND:VEVENT", detailsRead: true))
         XCTAssertEqual(after?.messages.first?.attachments.count, 1)
         try await loader.verifyCalendarCopies(message)
         let reads = await api.attachments
         XCTAssertEqual(reads, ["calendar"])
+    }
+
+    func testInvitationStoredWithoutReplyDetailsIsReadAgainOnce() async throws {
+        let (stores, api, loader) = try await setup()
+        await api.singleInvitation()
+        _ = try await loader.thread(conversation)
+        try await loader.body(message)
+        try await loader.verifyCalendarCopies(message)
+        let account = message.account.lowercased(), id = message.message
+        try await stores.blobs.write { db in
+            let stored = try XCTUnwrap(try Data.fetchOne(db, sql: "SELECT structure FROM content WHERE account=? AND gmail_id=? AND level=2",
+                                                         arguments: [account, id]))
+            var structure = try JSONDecoder().decode(MIMEStructure.self, from: MailBlobCodec.decode(stored))
+            structure.invite?.event = nil
+            structure.invite?.detailsVersion = nil
+            let encoded = try MailBlobCodec.encode(JSONEncoder().encode(structure))
+            try db.execute(sql: "UPDATE content SET structure=?,bytes=bytes-length(structure)+? WHERE account=? AND gmail_id=?",
+                           arguments: [encoded, encoded.count, account, id])
+        }
+        let reader = MailConversationReader(stores: stores)
+        let older = try await reader.conversation(conversation)
+        XCTAssertEqual(older?.invite?.detailsRead, false)
+        try await loader.verifyCalendarCopies(message)
+        let after = try await reader.conversation(conversation)
+        XCTAssertEqual(after?.invite?.detailsRead, true)
+        XCTAssertEqual(after?.invite?.event, "BEGIN:VEVENT\r\nUID:test-invitation\r\nEND:VEVENT")
+        try await loader.verifyCalendarCopies(message)
+        let reads = await api.attachments
+        XCTAssertEqual(reads, ["calendar", "calendar"])
     }
 
     func testCalendarVerificationFailurePreservesBothFilesAndPreparedBody() async throws {

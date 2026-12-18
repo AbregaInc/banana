@@ -292,4 +292,136 @@ final class MailMIMETests: XCTestCase {
         XCTAssertEqual(allDay.isAllDay, true)
         XCTAssertNil(allDay.proposedStart)
     }
+
+    func testGoogleSentInvitationKeepsWhatAReplyNeeds() throws {
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "PRODID:-//Google Inc//Google Calendar 70.9054//EN",
+            "VERSION:2.0",
+            "CALSCALE:GREGORIAN",
+            "METHOD:REQUEST",
+            "BEGIN:VTIMEZONE",
+            "TZID:America/New_York",
+            "BEGIN:STANDARD",
+            "DTSTART:19701101T020000",
+            "TZOFFSETFROM:-0400",
+            "TZOFFSETTO:-0500",
+            "END:STANDARD",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "DTSTART;TZID=America/New_York:20261215T130000",
+            "DTEND;TZID=America/New_York:20261215T133000",
+            "DTSTAMP:20261212T150412Z",
+            "ORGANIZER;CN=Sam Rivera:mailto:sam@host.example",
+            "UID:call-1@google.com",
+            "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=ACCEPTED;RSVP=TRUE",
+            " ;CN=Sam Rivera;X-NUM-GUESTS=0:mailto:sam@host.example",
+            "ATTENDEE;CUTYPE=INDIVIDUAL;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=",
+            " TRUE;CN=noor@plan.example;X-NUM-GUESTS=0:mailto:noor@plan.example",
+            "X-GOOGLE-CONFERENCE:https://meet.google.com/abc-defg-hij",
+            "CREATED:20261212T150411Z",
+            "DESCRIPTION:Join with Google Meet: https://meet.google.com/abc-defg-hij\\n\\nAgenda\\, notes",
+            "LAST-MODIFIED:20261212T150411Z",
+            "LOCATION:Room 4\\, North",
+            "SEQUENCE:0",
+            "STATUS:CONFIRMED",
+            "SUMMARY:Call: Sam Rivera and Noor Haddad",
+            "TRANSP:OPAQUE",
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            "TRIGGER:-P0DT0H30M0S",
+            "END:VALARM",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\r\n")
+        let invite = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(ics.utf8), partID: "1"))
+        XCTAssertEqual(invite.uid, "call-1@google.com")
+        XCTAssertEqual(invite.organizer, .init(address: "sam@host.example", name: "Sam Rivera"))
+        XCTAssertEqual(invite.attendees, [
+            .init(address: "sam@host.example", name: "Sam Rivera", status: "ACCEPTED", role: "REQ-PARTICIPANT"),
+            .init(address: "noor@plan.example", name: "noor@plan.example", status: "NEEDS-ACTION", role: "REQ-PARTICIPANT"),
+        ])
+        XCTAssertEqual(invite.sequence, 0)
+        XCTAssertEqual(invite.stamp, "20261212T150412Z")
+        XCTAssertEqual(invite.location, "Room 4, North")
+        XCTAssertEqual(invite.notes, "Join with Google Meet: https://meet.google.com/abc-defg-hij\n\nAgenda, notes")
+        XCTAssertEqual(invite.timeZone, "America/New_York")
+        XCTAssertNil(invite.recurrenceID)
+        XCTAssertNil(invite.recurrence)
+        XCTAssertEqual(invite.detailsVersion, MIMEStructure.Invite.currentDetailsVersion)
+        XCTAssertFalse(invite.needsDetails)
+        let event = try XCTUnwrap(invite.event)
+        XCTAssertTrue(event.hasPrefix("BEGIN:VEVENT\r\nDTSTART;TZID=America/New_York:20261215T130000\r\n"))
+        XCTAssertTrue(event.hasSuffix("END:VALARM\r\nEND:VEVENT"))
+        XCTAssertFalse(event.contains("VTIMEZONE"))
+        XCTAssertTrue(event.contains("RSVP=TRUE;CN=noor@plan.example"), "folded lines are kept unfolded")
+    }
+
+    func testExchangeInvitationReadsQuotedNamesSeriesAndOnlyTheFirstEvent() throws {
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "PRODID:Microsoft Exchange Server 2010",
+            "VERSION:2.0",
+            "BEGIN:VTIMEZONE",
+            "TZID:Eastern Standard Time",
+            "END:VTIMEZONE",
+            "BEGIN:VEVENT",
+            "ORGANIZER;CN=\"Rivera, Sam\":mailto:Sam.Rivera@host.example",
+            "ATTENDEE;ROLE=REQ-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=\"Haddad: Noor\":MAILTO:Noor@Plan.example",
+            "ATTENDEE;ROLE=OPT-PARTICIPANT;PARTSTAT=NEEDS-ACTION;RSVP=TRUE;CN=Ben Ode:mailto:ben@plan.example",
+            "ATTENDEE;CUTYPE=RESOURCE;ROLE=NON-PARTICIPANT;CN=Room 4:invalid:nomail",
+            "DESCRIPTION;LANGUAGE=en-US:Weekly review\\n",
+            "RRULE:FREQ=WEEKLY;UNTIL=20270302T200000Z;INTERVAL=1;BYDAY=TU;WKST=SU",
+            "EXDATE;TZID=Eastern Standard Time:20261222T150000",
+            "UID:040000008200E00074C5B7101A82E00800000000",
+            "SUMMARY;LANGUAGE=en-US:Weekly review",
+            "DTSTART;TZID=Eastern Standard Time:20261215T150000",
+            "DTEND;TZID=Eastern Standard Time:20261215T153000",
+            "SEQUENCE:2",
+            "DTSTAMP:20261212T161500Z",
+            "END:VEVENT",
+            "BEGIN:VEVENT",
+            "UID:040000008200E00074C5B7101A82E00800000000",
+            "RECURRENCE-ID;TZID=Eastern Standard Time:20261229T150000",
+            "ATTENDEE;PARTSTAT=NEEDS-ACTION:mailto:late@plan.example",
+            "SUMMARY:Moved review",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\n")
+        let invite = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(ics.utf8), partID: "1"))
+        XCTAssertEqual(invite.organizer, .init(address: "Sam.Rivera@host.example", name: "Rivera, Sam"))
+        XCTAssertEqual(invite.attendees?.map(\.address), ["Noor@Plan.example", "ben@plan.example"])
+        XCTAssertEqual(invite.attendees?.first?.name, "Haddad: Noor")
+        XCTAssertEqual(invite.attendees?.last?.role, "OPT-PARTICIPANT")
+        XCTAssertEqual(invite.summary, "Weekly review")
+        XCTAssertEqual(invite.sequence, 2)
+        XCTAssertEqual(invite.timeZone, "America/New_York")
+        XCTAssertEqual(invite.recurrence, [
+            "RRULE:FREQ=WEEKLY;UNTIL=20270302T200000Z;INTERVAL=1;BYDAY=TU;WKST=SU",
+            "EXDATE;TZID=Eastern Standard Time:20261222T150000",
+        ])
+        XCTAssertNil(invite.recurrenceID, "the exception after the series is not this invitation")
+        XCTAssertEqual(invite.start, ISO8601DateFormatter().date(from: "2026-12-15T20:00:00Z"))
+        XCTAssertFalse(try XCTUnwrap(invite.event).contains("Moved review"))
+    }
+
+    func testSingleOccurrenceInvitationNamesItsOccurrenceInUTC() throws {
+        let ics = [
+            "BEGIN:VCALENDAR",
+            "METHOD:REQUEST",
+            "BEGIN:VEVENT",
+            "UID:series@plan.example",
+            "RECURRENCE-ID;TZID=America/New_York:20261229T150000",
+            "DTSTART;TZID=America/New_York:20261229T160000",
+            "ORGANIZER:mailto:sam@host.example",
+            "ATTENDEE:mailto:noor@plan.example",
+            "END:VEVENT",
+            "END:VCALENDAR",
+        ].joined(separator: "\r\n")
+        let invite = try XCTUnwrap(MIMEStructure.calendarInvitation(Data(ics.utf8), partID: "1"))
+        XCTAssertEqual(invite.recurrenceID, "RECURRENCE-ID:20261229T200000Z")
+        XCTAssertEqual(invite.attendees, [.init(address: "noor@plan.example")])
+        XCTAssertNil(invite.sequence)
+    }
 }

@@ -93,7 +93,8 @@ actor GmailConversationLoader {
         let originalStructure = structure
         let calendars = structure.attachments.filter(\.isCalendarFile)
         let needsCounterTimes = structure.invite?.method?.uppercased() == "COUNTER" && structure.invite?.proposedStart == nil
-        let needsInvitation = (structure.invite?.uid == nil && structure.calendarInvitationChecked != true) || needsCounterTimes
+        let needsDetails = structure.invite?.needsDetails == true
+        let needsInvitation = (structure.invite?.uid == nil && structure.calendarInvitationChecked != true) || needsCounterTimes || needsDetails
         let canReadInvitation = needsInvitation && (1...4).contains(calendars.count)
             && calendars.allSatisfy { (1...256 * 1024).contains($0.size ?? 0) }
         let candidates = canReadInvitation ? calendars : structure.uncheckedCalendarCopies
@@ -111,12 +112,18 @@ actor GmailConversationLoader {
             if calendars.count > 1 {
                 structure.attachments[index].contentSHA256 = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
             }
-            if (structure.invite?.uid == nil || needsCounterTimes), let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID) {
+            let stillNeeded = structure.invite?.uid == nil || (needsCounterTimes && structure.invite?.proposedStart == nil)
+                || structure.invite?.needsDetails == true
+            if stillNeeded, let invite = MIMEStructure.calendarInvitation(bytes, partID: part.partID),
+               structure.invite?.uid == nil || structure.invite?.uid == invite.uid {
                 structure.invite = invite
             }
         }
         try Task.checkCancellation()
         if canReadInvitation { structure.calendarInvitationChecked = true }
+        if canReadInvitation, structure.invite?.needsDetails == true {
+            structure.invite?.detailsVersion = MIMEStructure.Invite.currentDetailsVersion
+        }
         guard structure != originalStructure else { return }
         let encoded = try MailBlobCodec.encode(JSONEncoder().encode(structure))
         let changed = try await stores.blobs.write { db in

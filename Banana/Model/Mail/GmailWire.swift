@@ -615,6 +615,30 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         var isAllDay: Bool? = nil
         var summary: String? = nil
         var comment: String? = nil
+        var organizer: Party? = nil
+        var attendees: [Party]? = nil
+        var sequence: Int? = nil
+        var stamp: String? = nil
+        var recurrenceID: String? = nil
+        var recurrence: [String]? = nil
+        var location: String? = nil
+        var notes: String? = nil
+        var timeZone: String? = nil
+        var event: String? = nil
+        var detailsVersion: Int? = nil
+
+        static let currentDetailsVersion = 1
+
+        struct Party: Codable, Equatable, Sendable {
+            var address: String
+            var name: String? = nil
+            var status: String? = nil
+            var role: String? = nil
+        }
+
+        var needsDetails: Bool {
+            method?.uppercased() == "REQUEST" && (detailsVersion ?? 0) < Self.currentDetailsVersion
+        }
 
         init(partID: String, method: String? = nil, uid: String? = nil,
              proposedStart: Date? = nil, proposedEnd: Date? = nil,

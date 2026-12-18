@@ -93,31 +93,39 @@ extension MIMEStructure {
         var eventStart: Date?
         var eventStartAllDay = false
         var eventEnd: Date?
+        var events = 0
+        var eventLines: [String] = []
+        var attendees: [Invite.Party] = []
+        var recurrence: [String] = []
 
         for rawLine in unfolded.split(whereSeparator: \.isNewline) {
             let line = rawLine.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
             let upper = line.uppercased()
+            let inFirstEvent = events == 1 && components.contains("VEVENT")
             if upper.hasPrefix("BEGIN:") {
-                components.append(String(upper.dropFirst(6)))
+                let name = String(upper.dropFirst(6))
+                components.append(name)
+                if name == "VEVENT", components.filter({ $0 == "VEVENT" }).count == 1 { events += 1 }
+                if events == 1, components.contains("VEVENT") { eventLines.append(line) }
                 continue
             }
             if upper.hasPrefix("END:") {
+                if inFirstEvent { eventLines.append(line) }
                 _ = components.popLast()
                 continue
             }
-            guard let colon = line.firstIndex(of: ":") else { continue }
-            let propSpec = line[..<colon]
-            let rawValue = String(line[line.index(after: colon)...])
-            let propParts = propSpec.split(separator: ";", maxSplits: 1)
-            let propName = (propParts.first ?? "").uppercased()
-            let params = propParts.count > 1 ? String(propParts[1]) : ""
+            if inFirstEvent { eventLines.append(line) }
+            guard let content = ICSContentLine(line) else { continue }
+            let propName = content.name
+            let params = content.parameterText
+            let rawValue = content.value
 
             if components == ["VCALENDAR"] || components.isEmpty {
                 if propName == "METHOD" {
                     let method = rawValue.trimmingCharacters(in: .whitespaces).uppercased()
                     if !method.isEmpty { item.method = method }
                 }
-            } else if components.last == "VEVENT" {
+            } else if components.last == "VEVENT", events == 1 {
                 switch propName {
                 case "UID":
                     if item.uid == nil {
@@ -134,13 +142,47 @@ extension MIMEStructure {
                         let comment = unescapeICSText(rawValue)
                         if !comment.isEmpty { item.comment = comment }
                     }
+                case "LOCATION":
+                    if item.location == nil {
+                        let location = unescapeICSText(rawValue)
+                        if !location.isEmpty { item.location = location }
+                    }
+                case "DESCRIPTION":
+                    if item.notes == nil {
+                        let notes = unescapeICSText(rawValue)
+                        if !notes.isEmpty { item.notes = notes }
+                    }
                 case "DTSTART":
                     if eventStart == nil {
                         eventStart = parseICSDate(rawValue, params: params)
                         eventStartAllDay = isAllDayICSDate(rawValue, params: params)
+                        if !eventStartAllDay, !rawValue.trimmingCharacters(in: .whitespaces).hasSuffix("Z") {
+                            item.timeZone = icsTimeZone(params: params)?.identifier
+                        } else if !eventStartAllDay {
+                            item.timeZone = "UTC"
+                        }
                     }
                 case "DTEND":
                     if eventEnd == nil { eventEnd = parseICSDate(rawValue, params: params) }
+                case "ORGANIZER":
+                    if item.organizer == nil { item.organizer = icsParty(content) }
+                case "ATTENDEE":
+                    if let party = icsParty(content),
+                       !attendees.contains(where: { $0.address.lowercased() == party.address.lowercased() }) {
+                        attendees.append(party)
+                    }
+                case "SEQUENCE":
+                    if item.sequence == nil { item.sequence = Int(rawValue.trimmingCharacters(in: .whitespaces)) }
+                case "DTSTAMP":
+                    if item.stamp == nil { item.stamp = rawValue.trimmingCharacters(in: .whitespaces) }
+                case "RECURRENCE-ID":
+                    if item.recurrenceID == nil, let date = parseICSDate(rawValue, params: params) {
+                        item.recurrenceID = isAllDayICSDate(rawValue, params: params)
+                            ? "RECURRENCE-ID;VALUE=DATE:" + rawValue.trimmingCharacters(in: .whitespaces)
+                            : "RECURRENCE-ID:" + icsUTC(date)
+                    }
+                case "RRULE", "EXRULE", "RDATE", "EXDATE":
+                    recurrence.append(line)
                 default:
                     break
                 }
@@ -153,7 +195,30 @@ extension MIMEStructure {
             item.proposedStart = eventStart
             item.proposedEnd = eventEnd
         }
+        if !attendees.isEmpty { item.attendees = attendees }
+        if !recurrence.isEmpty { item.recurrence = recurrence }
+        let event = eventLines.joined(separator: "\r\n")
+        if !eventLines.isEmpty, event.utf8.count <= 64 * 1024 { item.event = event }
+        item.detailsVersion = Invite.currentDetailsVersion
         return item.uid != nil && item.method != nil ? item : nil
+    }
+
+    private static func icsParty(_ line: ICSContentLine) -> Invite.Party? {
+        let value = line.value.trimmingCharacters(in: .whitespaces)
+        guard value.lowercased().hasPrefix("mailto:") else { return nil }
+        let address = String(value.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+        guard address.contains("@"), !address.contains(where: { $0.isWhitespace || $0 == "<" || $0 == ">" }) else { return nil }
+        let name = line.parameters["CN"].map(unescapeICSText).flatMap { $0.isEmpty ? nil : $0 }
+        return Invite.Party(address: address, name: name, status: line.parameters["PARTSTAT"]?.uppercased(),
+                               role: line.parameters["ROLE"]?.uppercased())
+    }
+
+    private static func icsUTC(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd'T'HHmmss'Z'"
+        return formatter.string(from: date)
     }
 
     private static func isAllDayICSDate(_ rawValue: String, params: String) -> Bool {
@@ -188,9 +253,7 @@ extension MIMEStructure {
         "AUS EASTERN STANDARD TIME": "Australia/Sydney",
     ]
 
-    private static func parseICSDate(_ rawValue: String, params: String) -> Date? {
-        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+    private static func icsTimeZone(params: String) -> TimeZone? {
         var tzID: String?
         for param in params.split(separator: ";") {
             let kv = param.split(separator: "=", maxSplits: 1)
@@ -199,17 +262,18 @@ extension MIMEStructure {
                 break
             }
         }
-        let tz: TimeZone = {
-            if trimmed.hasSuffix("Z") { return TimeZone(secondsFromGMT: 0)! }
-            if let tzID {
-                if let direct = TimeZone(identifier: tzID) { return direct }
-                if let mapped = windowsTimeZoneAliases[tzID.uppercased()], let resolved = TimeZone(identifier: mapped) {
-                    return resolved
-                }
-                if let abbr = TimeZone(abbreviation: tzID) { return abbr }
-            }
-            return .current
-        }()
+        guard let tzID else { return nil }
+        if let direct = TimeZone(identifier: tzID) { return direct }
+        if let mapped = windowsTimeZoneAliases[tzID.uppercased()], let resolved = TimeZone(identifier: mapped) {
+            return resolved
+        }
+        return TimeZone(abbreviation: tzID)
+    }
+
+    private static func parseICSDate(_ rawValue: String, params: String) -> Date? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let tz: TimeZone = trimmed.hasSuffix("Z") ? TimeZone(secondsFromGMT: 0)! : icsTimeZone(params: params) ?? .current
 
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -349,6 +413,51 @@ extension MIMEStructure {
         structure.markBodyImages(html: body.html)
         return MIMEExtraction(structure: structure, html: body.html, plain: body.plain,
             missingBodyPartIDs: missing, bodyTooLarge: tooLarge, malformedBody: malformed)
+    }
+}
+
+struct ICSContentLine {
+    let name: String
+    let parameterText: String
+    let parameters: [String: String]
+    let value: String
+
+    init?(_ line: String) {
+        var quoted = false
+        var nameEnd: String.Index?
+        var colon: String.Index?
+        var index = line.startIndex
+        while index < line.endIndex {
+            let character = line[index]
+            if character == "\"" {
+                quoted.toggle()
+            } else if !quoted, character == ";", nameEnd == nil {
+                nameEnd = index
+            } else if !quoted, character == ":" {
+                colon = index
+                break
+            }
+            index = line.index(after: index)
+        }
+        guard let colon else { return nil }
+        name = line[..<(nameEnd ?? colon)].uppercased()
+        parameterText = nameEnd.map { String(line[line.index(after: $0)..<colon]) } ?? ""
+        value = String(line[line.index(after: colon)...])
+        var parameters: [String: String] = [:]
+        var field = "", inQuotes = false
+        for character in parameterText + ";" {
+            if character == "\"" { inQuotes.toggle(); field.append(character); continue }
+            guard character == ";", !inQuotes else { field.append(character); continue }
+            let pair = field.split(separator: "=", maxSplits: 1)
+            if pair.count == 2 {
+                let key = pair[0].trimmingCharacters(in: .whitespaces).uppercased()
+                let raw = pair[1].trimmingCharacters(in: .whitespaces)
+                let unquoted = raw.count >= 2 && raw.hasPrefix("\"") && raw.hasSuffix("\"") ? String(raw.dropFirst().dropLast()) : raw
+                if parameters[key] == nil { parameters[key] = unquoted }
+            }
+            field = ""
+        }
+        self.parameters = parameters
     }
 }
 

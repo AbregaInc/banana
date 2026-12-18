@@ -365,6 +365,29 @@ struct MailInvite: Equatable, Sendable {
     var isAllDay: Bool = false
     var summary: String? = nil
     var comment: String? = nil
+    var organizer: MailInviteParty? = nil
+    var attendees: [MailInviteParty] = []
+    var sequence: Int = 0
+    var recurrenceID: String? = nil
+    var recurrence: [String] = []
+    var location: String? = nil
+    var notes: String? = nil
+    var timeZone: String? = nil
+    var event: String? = nil
+    var detailsRead: Bool = false
+
+    func attendee(among addresses: Set<String>) -> MailInviteParty? {
+        let mine = Set(addresses.map { $0.lowercased() })
+        guard let organizer, !mine.contains(organizer.address.lowercased()) else { return nil }
+        return attendees.first { mine.contains($0.address.lowercased()) }
+    }
+}
+
+struct MailInviteParty: Codable, Equatable, Sendable {
+    var address: String
+    var name: String? = nil
+    var status: String? = nil
+    var role: String? = nil
 }
 
 enum MailUnsubscribe: Equatable, Sendable {

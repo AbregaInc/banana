@@ -119,7 +119,17 @@ struct MailConversationReader: Sendable {
                         end: invite.end,
                         isAllDay: invite.isAllDay == true,
                         summary: invite.summary,
-                        comment: invite.comment
+                        comment: invite.comment,
+                        organizer: invite.organizer.map { MailInviteParty($0) },
+                        attendees: (invite.attendees ?? []).map { MailInviteParty($0) },
+                        sequence: invite.sequence ?? 0,
+                        recurrenceID: invite.recurrenceID,
+                        recurrence: invite.recurrence ?? [],
+                        location: invite.location,
+                        notes: invite.notes,
+                        timeZone: invite.timeZone,
+                        event: invite.event,
+                        detailsRead: !invite.needsDetails
                     )
                 }
             }
@@ -150,6 +160,12 @@ struct MailConversationReader: Sendable {
         guard MailInlinePictures.isSafe(path) else { return nil }
         let url = stores.directories.attachments.appendingPathComponent(path)
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
+    }
+}
+
+private extension MailInviteParty {
+    init(_ party: MIMEStructure.Invite.Party) {
+        self.init(address: party.address, name: party.name, status: party.status, role: party.role)
     }
 }
 
