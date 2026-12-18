@@ -67,6 +67,23 @@ final class MailComposerBoxUITest: MailUITestCase {
         XCTAssertTrue(app.softwareKeyboardSettled(), "the software keyboard is up and still after typed keys\n\(app.debugDescription)")
     }
 
+    func testTheTopRowLeavesTheOpenEmailsActionsToItsPane() throws {
+        try XCTSkipUnless(isPad, "the top row shows only beside a reading pane")
+        launchShell()
+        let pane = app.buttons["mail.pane.more"].firstMatch
+        XCTAssertTrue(pane.waitForExistence(timeout: 10), app.debugDescription)
+        element("mail.more").tap()
+        XCTAssertTrue(app.buttons["New message"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertFalse(app.buttons["Reply to all"].exists, "the pane\u{2019}s \u{2026} carries the email\u{2019}s actions")
+        XCTAssertFalse(app.buttons["Forward"].exists)
+        snap("top-row-mailbox-options")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.6)).tap()
+        XCTAssertTrue(app.buttons["New message"].firstMatch.waitForNonExistence(timeout: 5))
+        pane.tap()
+        XCTAssertTrue(app.buttons["Reply to all"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        snap("pane-email-options")
+    }
+
     func testContinuingADraftDoesNotDuplicateItAboveTheComposer() {
         launchShell(providerDraftCopy: true)
         let handle = openReply()

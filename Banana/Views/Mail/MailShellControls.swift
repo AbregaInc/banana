@@ -148,6 +148,7 @@ struct MailShellHeaderStatus: View {
 
 struct MailActionsMenu: View {
     let session: MailSession
+    let conversationActions: Bool
     @ObservedObject private var commands: MailCommandState
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @State private var showsNewWhatsApp = false
@@ -159,8 +160,9 @@ struct MailActionsMenu: View {
     #endif
     #endif
 
-    init(session: MailSession) {
+    init(session: MailSession, conversationActions: Bool = true) {
         self.session = session
+        self.conversationActions = conversationActions
         _commands = ObservedObject(wrappedValue: session.commands)
     }
 
@@ -182,30 +184,12 @@ struct MailActionsMenu: View {
     var body: some View {
         let state = commands.snapshot
         PageMenu {
+            if conversationActions { conversationItems(state) }
             Section {
-                Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                if !state.targetIsWhatsApp {
-                    Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                    Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                if conversationActions {
+                    Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
+                        .accessibilityIdentifier("mail.more.details")
                 }
-            }
-            .disabled(state.targetIsWhatsApp ? !session.allowsChanges : !session.allowsComposing)
-            Section {
-                let archive = MailArchiveCommand(archived: state.archiveArchived)
-                Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
-                    .disabled(!state.canArchive)
-                if !state.targetIsWhatsApp {
-                    Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
-                        .disabled(!state.canToggleStar)
-                }
-                Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
-                    .disabled(!state.canToggleRead)
-                MailSnoozeMenu(session: session)
-            }
-            Section { MailSpamItems(session: session) }
-            Section {
-                Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
-                    .accessibilityIdentifier("mail.more.details")
                 Button { session.compose() } label: { Label("New message", systemImage: "square.and.pencil") }
                     .disabled(!session.allowsComposing)
                 #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
@@ -215,7 +199,7 @@ struct MailActionsMenu: View {
                     }
                 }
                 #endif
-                MailDiscardDraftItem(session: session)
+                if conversationActions { MailDiscardDraftItem(session: session) }
             }
         } label: {
             Image(systemName: "ellipsis")
@@ -235,6 +219,30 @@ struct MailActionsMenu: View {
             NewWhatsAppMessageSheet(session: session)
         }
         #endif
+    }
+
+    @ViewBuilder private func conversationItems(_ state: MailCommandState.Snapshot) -> some View {
+        Section {
+            Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+            if !state.targetIsWhatsApp {
+                Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
+                Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+            }
+        }
+        .disabled(state.targetIsWhatsApp ? !session.allowsChanges : !session.allowsComposing)
+        Section {
+            let archive = MailArchiveCommand(archived: state.archiveArchived)
+            Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
+                .disabled(!state.canArchive)
+            if !state.targetIsWhatsApp {
+                Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                    .disabled(!state.canToggleStar)
+            }
+            Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
+                .disabled(!state.canToggleRead)
+            MailSnoozeMenu(session: session)
+        }
+        Section { MailSpamItems(session: session) }
     }
 }
 
@@ -385,7 +393,7 @@ struct MailShellTopRow: View {
                 MessagesInboxFilterControl(session: session, scope: scope)
                 #endif
             }
-            MailActionsMenu(session: session)
+            MailActionsMenu(session: session, conversationActions: false)
                 .font(.title3)
                 .frame(width: 44, height: 44)
         }
