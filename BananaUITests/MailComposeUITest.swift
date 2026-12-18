@@ -657,6 +657,56 @@ final class MobileMessagesInteractionTests: XCTestCase {
         capture("Earlier messages loaded above the first shown message")
     }
 
+    private static let unreadGroup = "3@g.us"
+    private static let recentGroup = "4@g.us"
+
+    private func unreadBand(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)["whatsapp.unread"].firstMatch
+    }
+
+    private func assertBand(_ band: XCUIElement, below earlier: XCUIElement, above first: XCUIElement, _ name: String) {
+        XCTAssertLessThanOrEqual(earlier.frame.maxY, band.frame.minY + 1, "\(name): the band is above the last read message")
+        XCTAssertLessThanOrEqual(band.frame.maxY, first.frame.minY + 1, "\(name): the band is below the first unread message")
+    }
+
+    func testALongUnreadRunOpensAtItsBandAndKeepsItInPlaceWhilePhotosLoad() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.unreadGroup)
+        let band = unreadBand(app)
+        XCTAssertTrue(band.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(band.label, "10 unread messages")
+        let first = bubble(app, "unread-026")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let view = reader(app, holding: "unread-026")
+        waitForFixturePhotos(app)
+        assertStaysShown(band, in: view, atBottom: false, while: 3, "The unread band")
+        assertBand(band, below: bubble(app, "unread-025"), above: first, "Long run")
+        XCTAssertLessThan(band.frame.minY - view.frame.minY, view.frame.height * 0.35, "The band is not near the top: \(band.frame) in \(view.frame)")
+        XCTAssertGreaterThan(bubble(app, "unread-025").frame.maxY, view.frame.minY, "No read message shows above the band")
+        XCTAssertGreaterThan(bubble(app, "unread-039").frame.minY, view.frame.maxY, "The chat opened at its latest message")
+        capture("A long unread run opens at its band")
+    }
+
+    func testAShortUnreadRunKeepsItsBandUntilTheChatIsReopenedRead() throws {
+        let app = try reviewApp()
+        open(app, "--messages-open-chat", Self.recentGroup)
+        let band = unreadBand(app)
+        XCTAssertTrue(band.waitForExistence(timeout: 15), app.debugDescription)
+        XCTAssertEqual(band.label, "2 unread messages")
+        let latest = bubble(app, "recent-023")
+        XCTAssertTrue(latest.waitForExistence(timeout: 5))
+        let view = reader(app, holding: "recent-023")
+        assertStaysShown(latest, in: view, atBottom: true, while: 2, "The latest message")
+        assertBand(band, below: bubble(app, "recent-021"), above: bubble(app, "recent-022"), "Short run")
+        capture("A short unread run keeps the latest message at the bottom")
+        assertStaysShown(band, in: view, atBottom: false, while: 5, "The band after the chat is read")
+
+        app.terminate()
+        open(app, "--messages-open-chat", Self.recentGroup)
+        XCTAssertTrue(bubble(app, "recent-023").waitForExistence(timeout: 15))
+        XCTAssertFalse(waitUntil(timeout: 4) { self.unreadBand(app).exists }, "A read chat opened with a band")
+    }
+
     func testAGroupMemberCardMessagesThemAndOffersToSaveTheirNumber() throws {
         let app = try reviewApp()
         open(app, "--messages-open-chat", Self.busyGroup)

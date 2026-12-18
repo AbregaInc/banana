@@ -37,6 +37,14 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     }
 }
 
+@Test func aChatOpenedWithAnUnreadRunCanReadALongerLatestPage() throws {
+    #expect(try command(.history("1@g.us", limit: 150)) == ["--read-only", "--json", "messages", "list", "--chat", "1@g.us", "--limit", "150"])
+    #expect(try command(.history("1@g.us", limit: WhatsAppInbox.UnreadDivider.longestPage)).suffix(2) == ["--limit", "250"])
+    for limit in [0, -1, WhatsAppInbox.UnreadDivider.longestPage + 1] {
+        #expect(throws: WhatsAppFailure.self) { try command(.history("1@g.us", limit: limit)) }
+    }
+}
+
 @Test func whatsAppRejectsAmbiguousDestinationsAndEmptyMessages() {
     for value in ["", "Study group", "1234", "1234@broadcast", "--help", "1@g.us@lid"] {
         #expect(throws: WhatsAppFailure.self) { try command(.send(value, "Hello")) }

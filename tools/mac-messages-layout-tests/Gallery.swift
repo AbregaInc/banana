@@ -39,14 +39,17 @@ struct ProvidesConversationReport: ViewModifier {
     var selected: WhatsAppChat?
     let unreadChats: [WhatsAppChat] = []
     var pending: [WhatsAppPendingMessage] = []
-    let chats = ["Design group", "Project group"].enumerated().map {
+    private let groups = ["Design group", "Project group"].enumerated().map {
         WhatsAppChat(jid: "\($0.offset + 1)@g.us", name: $0.element, kind: "group", last_message_ts: .now, archived: false, unread: false)
     }
+    var reviewChat: WhatsAppChat?
+    var chats: [WhatsAppChat] { groups.map { $0.id == reviewChat?.id ? reviewChat ?? $0 : $0 } }
     func profilePhoto(for jid: String, full: Bool) async -> CGImage? {
         guard jid == "456@lid" else { return nil }
         return try? MacWhatsAppPhoto.thumbnail(at: URL(filePath: CommandLine.arguments[2]).appending(path: "first.jpg"))
     }
     func openDirectChat(for jid: String) -> (() -> Void)? { nil }
+    func unreadDivider(for chat: WhatsAppChat) -> WhatsAppInbox.UnreadDivider? { WhatsAppInbox.UnreadDivider(chat: chat, shownRead: nil) }
     var data = Data()
     var olderData = Data()
     func read(_ action: WhatsAppAction, account: String) async throws -> Data { if case .earlier = action { return olderData }; return data }
@@ -56,6 +59,7 @@ struct ProvidesConversationReport: ViewModifier {
     func roster(in chat: String, account: String) async -> [String] { ["456@lid"] }
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool { preconditionFailure() }
     func markRead(chat: String, through message: String, account: String) async -> Bool { false }
+    func recordRead(chat: String, through message: String?, account: String, read isRead: Bool = true) -> UUID? { nil }
     func pendingMessages(in chat: String, account: String) -> [WhatsAppPendingMessage] {
         pending.filter { $0.chatJID == chat && $0.account == account }
     }
@@ -128,6 +132,105 @@ private extension WhatsAppConversationView {
     }
 }
 
+enum UnreadReview {
+    static let start = Date(timeIntervalSince1970: 1_797_400_000)
+
+    static func at(_ minute: Int) -> String { ISO8601DateFormatter().string(from: start.addingTimeInterval(Double(minute) * 60)) }
+
+    static func rows(read: Int, unread: Int) -> [Gallery.Row] {
+        var rows = (0..<read).map { index in
+            index.isMultiple(of: 3)
+                ? Gallery.row("Read reply \(index)", ["MsgID":"read-\(index)","FromMe":true,"SenderJID":"100@s.whatsapp.net","Timestamp":at(index)])
+                : Gallery.row("Read note \(index)", ["MsgID":"read-\(index)","Timestamp":at(index)])
+        }
+        for index in 0..<unread {
+            let minute = read + index
+            switch index {
+            case 1:
+                rows.append(Gallery.row("[Album: 2 images]", ["MsgID":"album","Timestamp":at(minute)]))
+                rows.append(Gallery.media("image","first.jpg").merging(["MsgID":"album-1","Timestamp":at(minute)]) { _, new in new })
+                rows.append(Gallery.media("image","second.jpg").merging(["MsgID":"album-2","Timestamp":at(minute)]) { _, new in new })
+            case 2:
+                rows.append(Gallery.row("", ["MsgID":"joined","PayloadKind":"stub:GROUP_PARTICIPANT_ADD","DisplayText":"(message)","Timestamp":at(minute)]))
+            case 3:
+                rows.append(Gallery.row("On my way", ["MsgID":"mine","FromMe":true,"SenderJID":"100@s.whatsapp.net","Timestamp":at(minute)]))
+            default:
+                rows.append(Gallery.row("Unread note \(index)", ["MsgID":"unread-\(index)","Timestamp":at(minute)]))
+            }
+        }
+        return rows
+    }
+
+    static func chat(read: Int, unread: Int, count: Int) -> WhatsAppChat {
+        WhatsAppChat(jid: "1@g.us", name: "Design group", kind: "group", last_message_ts: start.addingTimeInterval(Double(read + unread - 1) * 60),
+                     archived: false, unread: true, unread_count: count)
+    }
+
+    static let screens: [String: (rows: [Gallery.Row], chat: WhatsAppChat, label: String)] = [
+        "unread-long": (rows(read: 12, unread: 24), chat(read: 12, unread: 24, count: 24), "23 unread messages"),
+        "unread-short": (rows(read: 12, unread: 1), chat(read: 12, unread: 1, count: 1), "1 unread message"),
+    ]
+
+    @MainActor static func check(_ mode: String, _ image: NSBitmapImageRep, host: NSView) throws {
+        guard let screen = screens[mode], let cgImage = image.cgImage else { return }
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: cgImage).perform([request])
+        let lines: [(String, CGRect)] = (request.results ?? []).compactMap { result in result.topCandidates(1).first.map { ($0.string, result.boundingBox) } }
+        func line(_ text: String) -> CGRect? { lines.first { $0.0.localizedCaseInsensitiveContains(text) }?.1 }
+        let seen = lines.map(\.0)
+        guard let band = line(screen.label) else { preconditionFailure("\(mode): no band reading \(screen.label) in \(seen)") }
+        precondition(lines.contains { $0.0.hasPrefix("Read ") && $0.1.minY > band.maxY }, "\(mode): no read message above the band in \(seen)")
+        let first = try required(line("Unread note 0"), "\(mode): first unread message missing in \(seen)")
+        precondition(first.maxY < band.minY, "\(mode): band is not above the first unread message")
+        if mode == "unread-long" {
+            precondition(band.midY > 0.55, "\(mode): band sits at \(band.midY), not near the top")
+            precondition(line("Unread note 23") == nil, "\(mode): opened at the latest message instead of the band")
+        } else {
+            precondition(first.midY < 0.35, "\(mode): latest message is not at the bottom (\(first.midY))")
+        }
+        let point = host.window?.convertPoint(toScreen: host.convert(CGPoint(x: band.midX * host.bounds.width, y: band.midY * host.bounds.height), to: nil)) ?? .zero
+        let touched = host.accessibilityHitTest(point)
+        guard let heading = accessibilityElement(WhatsAppInbox.UnreadBand.identifier, in: host) ?? touched.flatMap(labelled(screen.label)) else {
+            print("\(mode): band at \(String(format: "%.2f", band.midY)); accessibility tree offscreen: \(accessibilityCount(host)) nodes, hit \(String(describing: touched))")
+            return
+        }
+        precondition(heading.accessibilityLabel() == screen.label, "\(mode): band reads \(heading.accessibilityLabel() ?? "nothing")")
+        print("\(mode): band at \(String(format: "%.2f", band.midY)), identifier \(heading.accessibilityIdentifier()), role \(heading.accessibilityRole()?.rawValue ?? "none"), subrole \(heading.accessibilitySubrole()?.rawValue ?? "none")")
+    }
+
+    @MainActor static func labelled(_ label: String) -> (Any) -> NSAccessibilityProtocol? {
+        { element in
+            var node = element as? NSAccessibilityProtocol
+            while let current = node {
+                if current.accessibilityLabel() == label { return current }
+                node = current.accessibilityParent() as? NSAccessibilityProtocol
+            }
+            return nil
+        }
+    }
+
+    @MainActor static func accessibilityCount(_ element: Any) -> Int {
+        guard let node = element as? NSAccessibilityProtocol else { return 0 }
+        return 1 + (node.accessibilityChildren() ?? []).reduce(0) { $0 + accessibilityCount($1) }
+    }
+
+    static func required<T>(_ value: T?, _ message: String) throws -> T {
+        guard let value else { preconditionFailure(message) }
+        return value
+    }
+
+    @MainActor static func accessibilityElement(_ identifier: String, in element: Any) -> NSAccessibilityProtocol? {
+        guard let node = element as? NSAccessibilityProtocol else { return nil }
+        if node.accessibilityIdentifier() == identifier { return node }
+        for child in node.accessibilityChildren() ?? [] {
+            if let match = accessibilityElement(identifier, in: child) { return match }
+        }
+        return nil
+    }
+}
+
 @main struct Gallery {
     typealias Row = [String: Any]
     static func row(_ text: String, _ extra: Row = [:]) -> Row {
@@ -161,6 +264,7 @@ private extension WhatsAppConversationView {
             ("reaction-pending",chat),("reaction-failed",chat)
         ]
         screens += added
+        screens += UnreadReview.screens.keys.sorted().map { ($0, UnreadReview.screens[$0]!.rows) }
         let delivery: [String: WhatsAppPendingMessage.Status] = [
             "pending-sending": .sending, "pending-failed": .failed,
             "pending-unconfirmed": .unconfirmed, "pending-sent": .sent
@@ -196,6 +300,7 @@ private extension WhatsAppConversationView {
                 let reaction = account.outbox.react("❤️", to: "first", sender: "456@lid", in: "1@g.us", account: "gallery", names: account.names)
                 if mode == "reaction-failed" { account.outbox.markReactionFailed(id: reaction.id, message: "WhatsApp is offline") }
             }
+            account.reviewChat = UnreadReview.screens[mode]?.chat
             account.activity.labels = mode == "typing" ? ["456":"Noor is typing…"] : mode == "recording-indicator" ? ["456":"Noor is recording…"] : [:]
             account.olderData = try JSONSerialization.data(withJSONObject: ["success":true,"data":["messages":[row("Earlier review notes.")],"page":[:]]])
 
@@ -209,7 +314,7 @@ private extension WhatsAppConversationView {
                 let direct = WhatsAppChat(jid:"456@lid",name:"Noor Haddad",kind:"dm",last_message_ts:.now,archived:false,unread:false)
                 let content = ["full-profile","hidden-profile"].contains(mode) ? AnyView(WhatsAppProfilePhoto(jid:mode == "full-profile" ? "456@lid" : "789@lid",full:true) { Text("Photo unavailable") }.frame(width:300,height:300)) : ["qr","link","linking","link-failed"].contains(mode)
                     ? AnyView(WhatsAppLinkView(account: account,retry:{},cancel:{}))
-                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : account.chats[0]).surface(mode,message:target,defaults:defaults)
+                    : WhatsAppConversationView(account: account,accountID:"gallery",chat:mode == "direct" ? direct : UnreadReview.screens[mode]?.chat ?? account.chats[0]).surface(mode,message:target,defaults:defaults)
                 let width: CGFloat = isChat ? (compact ? 330 : 540) : mode == "qr" ? 420 : 380
                 let setup = ["qr","link","linking","link-failed"].contains(mode)
                 let fitted = isChat || setup ? nil : NSHostingView(rootView:content).fittingSize.height
@@ -220,12 +325,13 @@ private extension WhatsAppConversationView {
                 window.appearance = NSAppearance(named:dark ? .darkAqua : .aqua)
                 window.contentView = host
                 window.layoutIfNeeded()
-                try await Task.sleep(for:.milliseconds(280))
+                try await Task.sleep(for:.milliseconds(UnreadReview.screens[mode] == nil ? 280 : 1200))
                 host.layoutSubtreeIfNeeded()
                 let rep = host.bitmapImageRepForCachingDisplay(in:host.bounds)!
                 host.cacheDisplay(in:host.bounds,to:rep)
                 let path = URL(filePath:CommandLine.arguments[1]).appending(path: mode + (dark == compact ? "" : compact ? "-compact" : "-wide") + (dark ? "-dark.png" : "-light.png"))
                 try rep.representation(using:.png,properties:[:])!.write(to:path)
+                try UnreadReview.check(mode, rep, host: host)
             }
         }
     }

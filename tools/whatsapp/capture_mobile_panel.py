@@ -25,6 +25,16 @@ BUSY_PEOPLE = [
     ("15550100106@s.whatsapp.net", "Tariq Bell"),
 ]
 BUSY_PHOTOS = {12: (1200, 900), 31: (900, 1200), 52: (1200, 900), 70: (1000, 1000), 85: (900, 1200), 92: (1200, 800)}
+UNREAD_GROUP = "3@g.us"
+UNREAD_MESSAGES = 40
+UNREAD_COUNT = 10
+UNREAD_PHOTOS = {12: (1200, 900), 27: (900, 1200), 33: (1200, 900)}
+UNREAD_RECORDS = {28: "stub:GROUP_PARTICIPANT_ADD", 31: "protocolMessage:GROUP_MEMBER_LABEL_CHANGE"}
+UNREAD_OUTGOING = {5, 14, 30}
+UNREAD_REACTION = (34, "unread-032")
+RECENT_GROUP = "4@g.us"
+RECENT_MESSAGES = 24
+RECENT_COUNT = 2
 
 
 def run(*args):
@@ -71,15 +81,32 @@ def seed(device):
                        "display_text,banana_payload_kind) VALUES (?,?,?,?,?,0,?,?)",
                        (GROUP, "Study group", name, OWNER, stamp, "(message)", kind))
         seed_busy_group(db, whatsapp, now - 600)
+        seed_unread_group(db, whatsapp, now - 1200)
+        seed_recent_group(db, now - 1800)
     (whatsapp / "linked").write_text(OWNER)
 
 
-def busy_photo(folder, index, size):
-    path = folder / f"busy-{index:03}.jpg"
+def fixture_photo(folder, name, seed, size):
+    path = folder / f"{name}.jpg"
     width, height = size
-    run("magick", "-size", f"{width}x{height}", "plasma:fractal", "-seed", str(index), "-quality", "70", str(path))
+    run("magick", "-size", f"{width}x{height}", "plasma:fractal", "-seed", str(seed), "-quality", "70", str(path))
     data = path.read_bytes()
     return path, hashlib.sha256(data).digest(), len(data)
+
+
+def insert_photo(db, chat, chat_name, msg_id, sender, name, stamp, outgoing, photo):
+    path, digest, length = photo
+    db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,"
+               "media_type,mime_type,filename,file_sha256,file_length,local_path,downloaded_at) "
+               "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               (chat, chat_name, msg_id, sender, name, stamp, outgoing, "image", "image/jpeg",
+                path.name, digest, length, str(path), stamp))
+
+
+def insert_text(db, chat, chat_name, msg_id, sender, name, stamp, outgoing, body):
+    db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,"
+               "sender_name,ts,from_me,text,display_text) VALUES (?,?,?,?,?,?,?,?,?)",
+               (chat, chat_name, msg_id, sender, name, stamp, outgoing, body, body))
 
 
 def seed_busy_group(db, whatsapp, latest):
@@ -100,16 +127,50 @@ def seed_busy_group(db, whatsapp, latest):
         if index == BUSY_FOUND[0]:
             body = BUSY_FOUND[1]
         if index in BUSY_PHOTOS:
-            path, digest, length = busy_photo(media, index, BUSY_PHOTOS[index])
-            db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,"
-                       "media_type,mime_type,filename,file_sha256,file_length,local_path,downloaded_at) "
-                       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                       (BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, "image", "image/jpeg",
-                        path.name, digest, length, str(path), stamp))
+            photo = fixture_photo(media, msg_id, index, BUSY_PHOTOS[index])
+            insert_photo(db, BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, photo)
             continue
-        db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,"
-                   "sender_name,ts,from_me,text,display_text) VALUES (?,?,?,?,?,?,?,?,?)",
-                   (BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, body, body))
+        insert_text(db, BUSY_GROUP, "Trail club", msg_id, sender, name, stamp, outgoing, body)
+
+
+def seed_unread_group(db, whatsapp, latest):
+    db.execute("INSERT OR REPLACE INTO chats(jid,name,kind,last_message_ts,unread,unread_count) "
+               "VALUES (?,?,?,?,1,?)", (UNREAD_GROUP, "Book club", "group", latest, UNREAD_COUNT))
+    media = whatsapp / "fixture-media"
+    media.mkdir(exist_ok=True)
+    lines = ["Chapter four ends on a cliffhanger.", "I am halfway through and enjoying it.",
+             "Can we meet at the library on Thursday evening instead of Wednesday?",
+             "The audiobook narrator is excellent.", "Who is choosing the next book?"]
+    for index in range(UNREAD_MESSAGES):
+        msg_id = f"unread-{index:03}"
+        stamp = latest - 120 * (UNREAD_MESSAGES - 1 - index)
+        outgoing = index in UNREAD_OUTGOING
+        sender, name = ("", "") if outgoing else BUSY_PEOPLE[index % len(BUSY_PEOPLE)]
+        if index in UNREAD_RECORDS:
+            db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,"
+                       "display_text,banana_payload_kind) VALUES (?,?,?,?,?,?,0,?,?)",
+                       (UNREAD_GROUP, "Book club", msg_id, sender, name, stamp, "(message)", UNREAD_RECORDS[index]))
+        elif index == UNREAD_REACTION[0]:
+            db.execute("INSERT OR REPLACE INTO messages(chat_jid,chat_name,msg_id,sender_jid,sender_name,ts,from_me,"
+                       "text,display_text,reaction_to_id,reaction_emoji) VALUES (?,?,?,?,?,?,0,'','',?,?)",
+                       (UNREAD_GROUP, "Book club", msg_id, sender, name, stamp, UNREAD_REACTION[1], "\N{THUMBS UP SIGN}"))
+        elif index in UNREAD_PHOTOS:
+            photo = fixture_photo(media, msg_id, 100 + index, UNREAD_PHOTOS[index])
+            insert_photo(db, UNREAD_GROUP, "Book club", msg_id, sender, name, stamp, outgoing, photo)
+        else:
+            insert_text(db, UNREAD_GROUP, "Book club", msg_id, sender, name, stamp, outgoing, lines[index % len(lines)])
+
+
+def seed_recent_group(db, latest):
+    db.execute("INSERT OR REPLACE INTO chats(jid,name,kind,last_message_ts,unread,unread_count) "
+               "VALUES (?,?,?,?,1,?)", (RECENT_GROUP, "Choir", "group", latest, RECENT_COUNT))
+    lines = ["Rehearsal moves to the small hall.", "Bring the new scores, please.",
+             "The alto line in bar twelve is tricky.", "See everyone on Tuesday."]
+    for index in range(RECENT_MESSAGES):
+        outgoing = index % 6 == 3 and index < RECENT_MESSAGES - RECENT_COUNT
+        sender, name = ("", "") if outgoing else BUSY_PEOPLE[index % len(BUSY_PEOPLE)]
+        insert_text(db, RECENT_GROUP, "Choir", f"recent-{index:03}", sender, name,
+                    latest - 180 * (RECENT_MESSAGES - 1 - index), outgoing, lines[index % len(lines)])
 
 
 
