@@ -538,10 +538,26 @@ struct PageMenu<Items: View, MenuLabel: View>: View {
         Menu {
             items
             Divider()
+            ShellSettingsMenuItem()
             ReportProblemMenuItem()
         } label: {
             label
         }
+    }
+}
+
+struct ShellSettingsMenuItem: View {
+    @Environment(\.verticalBarShell) private var verticalBarShell
+
+    var body: some View {
+        #if os(iOS)
+        if ShellPage.settingsInPageMenus(verticalBar: verticalBarShell) {
+            Button { PageChrome.shared.showSettings = true } label: {
+                Label("Settings", systemImage: "gearshape")
+            }
+            .accessibilityIdentifier("page.more.settings")
+        }
+        #endif
     }
 }
 
@@ -552,24 +568,17 @@ struct MoreMenu<Items: View>: View {
     @Environment(\.addOpensList) private var tabBarShell
     @Environment(\.bottomBarShell) private var bottomBarShell
     @Environment(\.wideShell) private var wideShell
-    @Environment(\.verticalBarShell) private var verticalBarShell
 
     var body: some View {
         PageMenu {
             items
             #if os(iOS)
-            Divider()
             if tabBarShell || wideShell || bottomBarShell {
+                Divider()
                 Button { PageChrome.shared.showRoutines = true } label: {
                     Label("Routines", systemImage: "repeat")
                 }
                 .accessibilityIdentifier("page.more.routines")
-            }
-            if verticalBarShell || (!bottomBarShell && !wideShell) {
-                Button { PageChrome.shared.showSettings = true } label: {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .accessibilityIdentifier("page.more.settings")
             }
             #else
             if wideShell {

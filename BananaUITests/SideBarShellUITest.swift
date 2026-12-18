@@ -340,6 +340,20 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "standup" }, "Notes keeps its words\n" + app.debugDescription)
     }
 
+    func testSettingsOpenFromMailAsFromPlan() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
+        let options = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
+                                                                           ["mail.pane.more", "mail.reader.more", "mail.more"])).firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 15), app.debugDescription)
+        options.tap()
+        let settings = app.buttons["page.more.settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5), "Settings must be reachable from the open email's options")
+        keep("mail-options")
+        settings.tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Settings opens from Mail\n" + app.debugDescription)
+        keep("settings-from-mail")
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]
