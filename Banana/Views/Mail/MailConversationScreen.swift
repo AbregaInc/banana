@@ -211,6 +211,8 @@ struct MailConversationContent: View {
                         if let invite = reader.conversation?.invite,
                            invite.method == .request || invite.method == .counter || (invite.method == .reply && invite.proposedStart != nil) {
                             MailInviteCard(account: reader.id.account, invite: invite,
+                                           me: Set((reader.conversation?.messages ?? []).flatMap { $0.to + $0.cc }
+                                               .filter(\.isMe).map(\.address)),
                                            calendar: session.isSample ? .sample : .live)
                         }
                         if let conversation = reader.conversation {

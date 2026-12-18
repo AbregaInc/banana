@@ -5,6 +5,9 @@ struct MailInviteCalendar {
     var find: @MainActor (_ account: String, _ uid: String) async throws -> MailInviteEvent?
     var answer: @MainActor (_ account: String, _ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
     var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async -> Void
+    var answerByEmail: @MainActor (_ account: String, _ invite: MailInvite, _ me: Set<String>,
+                                   _ response: GoogleCalendarRSVP) throws -> Void
+    var pendingAnswer: @MainActor (_ account: String, _ uid: String, _ eventID: String?) -> GoogleCalendarRSVP?
     var acceptProposal: @MainActor (_ event: MailInviteEvent, _ start: Date, _ end: Date?) async throws -> Void
 
     static let live = MailInviteCalendar(
@@ -27,6 +30,12 @@ struct MailInviteCalendar {
         },
         answer: { account, event, response in try await InvitationReply.send(response, to: meeting(event), accountEmail: account) },
         decline: { account, event in await InvitationReply.decline(meeting(event), accountEmail: account) },
+        answerByEmail: { account, invite, me, response in
+            guard let answer = CalendarChange.Invitation(account: account, invite: invite, me: me, response: response,
+                                                         at: Date()) else { throw MailInviteAnswerError.notAGuest }
+            try CalendarChanges.shared.answer(answer)
+        },
+        pendingAnswer: { account, uid, eventID in CalendarChanges.shared.answer(account: account, uid: uid, eventID: eventID) },
         acceptProposal: { event, start, end in
             let service = GoogleCalendarService.shared
             var calendarEvent = try await service.event(infoID: event.infoID)
@@ -49,6 +58,8 @@ struct MailInviteCalendar {
         },
         answer: { _, _, _ in },
         decline: { _, _ in },
+        answerByEmail: { _, _, _, _ in },
+        pendingAnswer: { _, _, _ in nil },
         acceptProposal: { _, _, _ in })
 
     @MainActor private static func meeting(_ event: MailInviteEvent) -> MeetingInfo {
@@ -62,9 +73,15 @@ private enum MailInviteProposalError: LocalizedError {
     var errorDescription: String? { "Only the event organizer can move this meeting." }
 }
 
+private enum MailInviteAnswerError: LocalizedError {
+    case notAGuest
+    var errorDescription: String? { "You aren\u{2019}t a guest on this invitation." }
+}
+
 struct MailInviteCard: View {
     let account: String
     let invite: MailInvite
+    var me: Set<String> = []
     let calendar: MailInviteCalendar
     @StateObject private var lookup = MailInviteLookup()
     @State private var retry = 0
@@ -81,13 +98,14 @@ struct MailInviteCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(DS.Space.m)
             } else {
             switch lookup.phase {
+            case .ready(let event) where event.isCopy && answersByEmail: emailCard(event)
             case .ready(let event): card(event)
             case .loading:
                 HStack { ProgressView().controlSize(.small); Text("Loading invitation") }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(DS.Space.m)
             case .missing, .failed:
-                unavailableCard
+                if answersByEmail { emailCard(nil) } else { unavailableCard }
             }
         }
         }
@@ -98,7 +116,62 @@ struct MailInviteCard: View {
             await lookup.load(account: account, uid: invite.uid, find: calendar.find)
             guard !Task.isCancelled else { return }
             completedKey = requestKey
-            if case .ready(let event) = lookup.phase { chosen = event.response }
+            let found: MailInviteEvent? = if case .ready(let event) = lookup.phase { event } else { nil }
+            chosen = calendar.pendingAnswer(account, invite.uid, found?.infoID) ?? found?.response
+        }
+    }
+
+    private var answersByEmail: Bool {
+        invite.method == .request && invite.attendee(among: me.union([account])) != nil
+    }
+
+    @ViewBuilder
+    private func emailCard(_ copy: MailInviteEvent?) -> some View {
+        let title = (invite.summary?.isEmpty == false ? invite.summary : nil)
+            ?? (copy?.title.isEmpty == false ? copy?.title : nil) ?? "Invitation"
+        let start = invite.start ?? copy?.start
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
+                Image(systemName: "calendar")
+                    .font(.body)
+                    .foregroundStyle(.secondary)
+                    .frame(width: DS.Mail.face)
+                VStack(alignment: .leading, spacing: DS.Space.hair) {
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(2)
+                    if let start {
+                        Text(when(start: start, end: invite.start == nil ? copy?.end : invite.end,
+                                  isAllDay: invite.start == nil ? copy?.isAllDay == true : invite.isAllDay))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            HStack(spacing: DS.Space.s) {
+                answer("Yes", .accepted) { sendByEmail(.accepted, title: title) }
+                answer("No", .declined) { sendByEmail(.declined, title: title) }
+                answer("Maybe", .tentative) { sendByEmail(.tentative, title: title) }
+            }
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(DS.Tint.wash),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mail.invite")
+    }
+
+    private func sendByEmail(_ response: GoogleCalendarRSVP, title: String) {
+        guard chosen != response else { return }
+        let before = chosen
+        chosen = response
+        do {
+            try calendar.answerByEmail(account, invite, me, response)
+            ToastCenter.shared.notify(response.confirmation(title: title))
+        } catch {
+            chosen = before
+            ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
         }
     }
 
@@ -193,9 +266,9 @@ struct MailInviteCard: View {
                 proposalButtons(event)
             } else {
                 HStack(spacing: DS.Space.s) {
-                    answer("Yes", .accepted, event)
-                    answer("No", .declined, event)
-                    answer("Maybe", .tentative, event)
+                    answer("Yes", .accepted) { send(.accepted, event) }
+                    answer("No", .declined) { send(.declined, event) }
+                    answer("Maybe", .tentative) { send(.tentative, event) }
                 }
             }
         }
@@ -254,9 +327,9 @@ struct MailInviteCard: View {
     }
 
     @ViewBuilder
-    private func answer(_ title: String, _ response: GoogleCalendarRSVP, _ event: MailInviteEvent) -> some View {
+    private func answer(_ title: String, _ response: GoogleCalendarRSVP, action: @escaping () -> Void) -> some View {
         let isChosen = chosen == response
-        Button { send(response, event) } label: {
+        Button(action: action) {
             Text(title).frame(maxWidth: .infinity)
         }
         .buttonStyle(isChosen ? .primarySmall : .secondarySmall)
