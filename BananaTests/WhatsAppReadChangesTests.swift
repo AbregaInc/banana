@@ -117,6 +117,26 @@ final class WhatsAppReadChangesTests: XCTestCase {
         XCTAssertEqual(changes.queue.changes.count, 3)
     }
 
+    func testReadingAgainWhileAnEarlierReadIsSendingEndsRead() async throws {
+        let changes = changes(starting: false)
+        var recorded: [UUID] = []
+        changes.start { [weak self] change in
+            guard let self else { return }
+            delivered.append(change)
+            guard recorded.count == 1 else { return }
+            recorded.append(try changes.record(read(through: nil, false)))
+            recorded.append(try changes.record(read()))
+            throw WhatsAppReadDelivery.waiting("WhatsApp is offline.")
+        }
+        recorded.append(try changes.record(read()))
+        await changes.queue.drain()
+        XCTAssertEqual(recorded.count, 3)
+        XCTAssertNotEqual(recorded[2], recorded[0])
+        XCTAssertEqual(delivered, [read(), read(through: nil, false), read()])
+        XCTAssertTrue(changes.queue.changes.isEmpty)
+        XCTAssertEqual(changes.shownRead(account: owner, chat: group, lastMessage: clock.now.addingTimeInterval(-60)), true)
+    }
+
     func testANewerMessageIsNotHiddenByAnEarlierRead() throws {
         let changes = changes(starting: false)
         try changes.record(read())

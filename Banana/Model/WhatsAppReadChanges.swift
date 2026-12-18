@@ -70,7 +70,8 @@ final class WhatsAppReadChanges {
 
     @discardableResult
     func record(_ change: WhatsAppReadChange) throws -> UUID {
-        if let same = queue.changes.last(where: { $0.change == change && !$0.isFailed }) { return same.id }
+        let queued = PendingChangeRules.live(queue.changes)
+        if let same = queued.last(where: { $0.change == change && !$0.isFailed }) { return same.id }
         taken[Chat(account: change.account, chat: change.chat)] = nil
         return try queue.enqueue(change) { earlier in
             earlier.account == change.account && earlier.chat == change.chat && (change.through == nil || earlier.through != nil)

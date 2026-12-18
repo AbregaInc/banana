@@ -195,6 +195,42 @@ final class PendingChangeQueueTests: XCTestCase {
         XCTAssertEqual(sent, [Note(key: "a", text: "No")])
     }
 
+    func testUndoingTheNewerChangeKeepsTheOneStillSending() async throws {
+        let queue = queue(starting: false)
+        var undone = false
+        queue.start { [weak self, clock] entry in
+            self?.sent.append(entry.change)
+            guard !undone else { return .done }
+            undone = true
+            if let held = try? queue.enqueue(Note(key: "a", text: "No"), holdUntil: clock.now.addingTimeInterval(8),
+                                             replacing: { $0.key == "a" }) {
+                XCTAssertEqual(queue.entry(entry.id)?.supersededBy, held)
+                queue.discard(held)
+            }
+            XCTAssertNil(queue.entry(entry.id)?.supersededBy)
+            return .temporary("timed out")
+        }
+        try queue.enqueue(Note(key: "a", text: "Yes"))
+        await queue.drain()
+        XCTAssertEqual(queue.changes.map(\.change.text), ["Yes"])
+        clock.now = clock.now.addingTimeInterval(3_600)
+        await queue.drain()
+        XCTAssertEqual(sent.map(\.text), ["Yes", "Yes"])
+        XCTAssertTrue(queue.changes.isEmpty)
+    }
+
+    func testAChangeWhoseReplacementIsGoneIsSentAfterARelaunch() async throws {
+        var older = PendingChange(id: UUID(), change: Note(key: "a", text: "Yes"), createdAt: clock.now)
+        older.state = .sending
+        older.supersededBy = UUID()
+        try JSONEncoder().encode([older]).write(to: file)
+        let relaunched = queue()
+        XCTAssertEqual(relaunched.changes.map(\.id), [older.id])
+        XCTAssertNil(relaunched.changes.first?.supersededBy)
+        await relaunched.drain()
+        XCTAssertEqual(sent, [Note(key: "a", text: "Yes")])
+    }
+
     func testAChangeThatCannotBeSavedIsRefusedAndNotShown() throws {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: true)
         let queue = queue(starting: false)
