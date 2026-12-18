@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (243)</title>
-      <description>Focus sits on the same bar as the mailbox title, and its settings centre on the folded Duo.</description>
+      <title>Banana Beta 1.0.10 (244)</title>
+      <description>Answer invitations that Google never put in your calendar: Yes, No and Maybe in the email send your reply to the organizer and add the event.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-243/Banana.dmg" length="421635238" type="application/octet-stream" sparkle:version="243" sparkle:shortVersionString="1.0.10" sparkle:edSignature="VYldMFUxIrGByKLocDYFs/Pr+3LvEmWlAPUvc/LtvmEK9SRIz8hclrccwlpjCmV295BQ744VHEoyi/j3gxz6Aw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-244/Banana.dmg" length="421800515" type="application/octet-stream" sparkle:version="244" sparkle:shortVersionString="1.0.10" sparkle:edSignature="r6EAybmbyWV9YduyzuwiX73dZcoq6l58eqPEdt2i7t1JRojybncoMSUu+ZLXtToToaKP0aCtJ/EP4rsPwZFLAg==" />
     </item>
   </channel>
 </rss>
