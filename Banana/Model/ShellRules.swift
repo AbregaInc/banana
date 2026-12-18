@@ -88,6 +88,10 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
         bottomBar && verticalBar && switches(pages)
     }
 
+    static func settingsInPageMenus(verticalBar: Bool) -> Bool {
+        verticalBar
+    }
+
     var opensOver: Bool { self == .review || self == .settings }
 }
 
