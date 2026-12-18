@@ -67,10 +67,12 @@ struct ICSZoneRules: Equatable, Sendable {
 
     func instant(wall: Date) -> Date? {
         let year = Self.utcCalendar.component(.year, from: wall)
-        var best: (onset: Date, offset: Int)?
+        var best: (moment: Date, offset: Int)?
         for observance in observances {
-            for onset in observance.onsets(years: (year - 1)...year) where onset <= wall {
-                if best == nil || onset > best!.onset { best = (onset, observance.to) }
+            for onset in observance.onsets(years: (year - 1)...year) {
+                let moment = onset.addingTimeInterval(-Double(observance.from))
+                guard wall.addingTimeInterval(-Double(max(observance.from, observance.to))) >= moment else { continue }
+                if best == nil || moment > best!.moment { best = (moment, observance.to) }
             }
         }
         guard let offset = best?.offset ?? observances.min(by: { $0.start < $1.start })?.from else { return nil }
@@ -91,9 +93,10 @@ struct ICSZoneRules: Equatable, Sendable {
 
     func equivalentIdentifier(near date: Date) -> String? {
         let year = Self.utcCalendar.component(.year, from: date)
+        let years = year...(year + 1)
         var samples = [date]
         for observance in observances {
-            for onset in observance.onsets(years: year...(year + 1)) {
+            for onset in observance.onsets(years: years) where years.contains(Self.utcCalendar.component(.year, from: onset)) {
                 let moment = onset.addingTimeInterval(-Double(observance.from))
                 samples += [moment.addingTimeInterval(-3_600), moment.addingTimeInterval(3_600)]
             }
@@ -259,7 +262,9 @@ struct ICSTime: Equatable, Sendable {
     static func namedZone(_ tzid: String) -> TimeZone? {
         let pieces = tzid.split(separator: "/", omittingEmptySubsequences: true)
         for start in pieces.indices {
-            if let zone = TimeZone(identifier: pieces[start...].joined(separator: "/")) { return zone }
+            let name = pieces[start...].joined(separator: "/")
+            guard name.contains("/") || TimeZone.knownTimeZoneIdentifiers.contains(name) else { continue }
+            if let zone = TimeZone(identifier: name) { return zone }
         }
         return nil
     }

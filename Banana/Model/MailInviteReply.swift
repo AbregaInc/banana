@@ -181,7 +181,7 @@ struct MailInviteReply: Equatable, Sendable {
     }
 
     private static func day(_ compact: String) -> String? {
-        guard compact.count == 8, compact.allSatisfy { $0.isASCII && $0.isNumber } else { return nil }
+        guard compact.count == 8, compact.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
         return String(compact.prefix(4)) + "-" + String(compact.dropFirst(4).prefix(2)) + "-" + String(compact.suffix(2))
     }
 

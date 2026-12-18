@@ -72,6 +72,57 @@ final class ICSTimeZonesTests: XCTestCase {
         XCTAssertEqual(ICSTime.namedZone("/mozilla.org/20070129_1/Europe/Paris")?.identifier, "Europe/Paris")
         XCTAssertEqual(ICSTime.namedZone("America/New_York")?.identifier, "America/New_York")
         XCTAssertNil(ICSTime.namedZone("Romance Standard Time"))
+        for abbreviation in ["IST", "CST", "EST", "BST"] {
+            XCTAssertNil(ICSTime.namedZone(abbreviation), abbreviation)
+        }
+    }
+
+    private static let romance = [
+        "BEGIN:VTIMEZONE", "TZID:Romance Standard Time",
+        "BEGIN:STANDARD", "DTSTART:16010101T030000", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100",
+        "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=10", "END:STANDARD",
+        "BEGIN:DAYLIGHT", "DTSTART:16010101T020000", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200",
+        "RRULE:FREQ=YEARLY;INTERVAL=1;BYDAY=-1SU;BYMONTH=3", "END:DAYLIGHT", "END:VTIMEZONE",
+    ]
+
+    func testAnOutlookZoneStartingIn1601IsNamedByItsRulesToday() throws {
+        let romance = try XCTUnwrap(zones(Self.romance)["Romance Standard Time"])
+        let name = try XCTUnwrap(romance.equivalentIdentifier(near: try utc("2026-12-15T09:00:00Z")))
+        let zone = try XCTUnwrap(TimeZone(identifier: name))
+        XCTAssertEqual(zone.secondsFromGMT(for: try utc("2026-12-15T09:00:00Z")), 3_600)
+        XCTAssertEqual(zone.secondsFromGMT(for: try utc("2027-07-15T09:00:00Z")), 7_200)
+    }
+
+    func testSkippedAndRepeatedWallTimesFollowTheNamedZone() throws {
+        let romance = try XCTUnwrap(zones(Self.romance)["Romance Standard Time"])
+        let paris = try XCTUnwrap(ICSContentLine("DTSTART;TZID=Europe/Paris:20260101T000000"))
+        for (local, expected) in [("20260329T023000", "2026-03-29T01:30:00Z"), ("20260329T030000", "2026-03-29T01:00:00Z"),
+                                  ("20260329T015900", "2026-03-29T00:59:00Z"), ("20261025T023000", "2026-10-25T00:30:00Z"),
+                                  ("20261025T020000", "2026-10-25T00:00:00Z"), ("20261025T030000", "2026-10-25T02:00:00Z")] {
+            XCTAssertEqual(romance.instant(wall: try wall(local)), try utc(expected), local)
+            let named = try XCTUnwrap(ICSContentLine("DTSTART;TZID=Europe/Paris:" + local))
+            XCTAssertEqual(ICSTime.resolve(named, zones: [:])?.date, try utc(expected), local)
+        }
+        XCTAssertEqual(ICSTime.resolve(paris, zones: [:])?.zone, "Europe/Paris")
+    }
+
+    func testTheInvitationsOwnZoneBeatsAnAbbreviation() throws {
+        let israel = zones([
+            "BEGIN:VTIMEZONE", "TZID:IST",
+            "BEGIN:STANDARD", "DTSTART:19701025T020000", "TZOFFSETFROM:+0300", "TZOFFSETTO:+0200",
+            "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "END:STANDARD",
+            "BEGIN:DAYLIGHT", "DTSTART:19700327T020000", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0300",
+            "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=FR;BYMONTHDAY=23,24,25,26,27,28,29", "END:DAYLIGHT", "END:VTIMEZONE",
+        ])
+        let line = try XCTUnwrap(ICSContentLine("DTSTART;TZID=IST:20261215T100000"))
+        let time = try XCTUnwrap(ICSTime.resolve(line, zones: israel, naming: true))
+        XCTAssertEqual(time.date, try utc("2026-12-15T08:00:00Z"))
+        XCTAssertTrue(time.known)
+        let zone = try XCTUnwrap(time.zone.flatMap(TimeZone.init(identifier:)))
+        XCTAssertEqual(zone.secondsFromGMT(for: try utc("2026-12-15T08:00:00Z")), 7_200)
+        XCTAssertEqual(zone.secondsFromGMT(for: try utc("2027-07-15T08:00:00Z")), 10_800)
+        let unexplained = try XCTUnwrap(ICSTime.resolve(line, zones: [:]))
+        XCTAssertEqual(unexplained.date, try utc("2026-12-15T04:30:00Z"))
     }
 
     func testOffsetsAndWallClockValuesAreStrict() throws {
