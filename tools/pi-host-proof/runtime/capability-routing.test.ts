@@ -2875,3 +2875,31 @@ test('count questions answer from totalCount with the checked range', () => {
   assert.match(rules, /totalCount/);
   assert.doesNotMatch(synthesisRulesForTools(new Set(['list_calendar_events']), 'List my meetings with Noor'), /number is totalCount/);
 });
+
+test('a meeting count with a misspelt word is read from the past year of the calendar without the model', async () => {
+  const never = async (): Promise<NativeModelResult> => {
+    throw new Error('the count needs no model');
+  };
+  const ask = (latest: string, ...pages: NativeModelRequest['messages'][]): NativeModelRequest => ({
+    instructions: decemberClock,
+    tools: ['read_mail_thread', 'search_mail', 'list_calendar_events', 'day_plan'].map(tool),
+    messages: [{ role: 'user', text: latest }, ...pages.flat()],
+  });
+  const question = 'How manny times have i met with noor';
+  const search = await routeGeneration(ask(question), never);
+  assert.equal(callPart(search).name, 'list_calendar_events');
+  assert.deepEqual(callPart(search).arguments, { period: 'pastYear', includeAllDay: false, limit: 50, query: 'noor' });
+  const items = [{ title: 'Lunch with Noor Haddad', date: '2026-12-02', weekday: 'Wednesday', start: '12:30', end: '13:30', isAllDay: false }];
+  const page = historyPage('calendar-history-typo', { window: pastYearWindow, items, totalCount: 1, returnedCount: 1, hasMore: false, query: 'noor' });
+  const answer = await routeGeneration(ask(question, page), never);
+  assert.equal(textPart(answer).text, '1 time in the past year. Most recent: Lunch with Noor Haddad, Wed, Dec 2.');
+});
+
+test('a count question with a misspelt counting word still answers from totalCount; a name that looks like one does not', () => {
+  const rules = (words: string) => synthesisRulesForTools(new Set(['list_calendar_events']), words);
+  assert.match(rules('How manny times did I meet Noor this year?'), /number is totalCount/);
+  assert.match(rules('How ofen did I have lunch with Noor this year?'), /number is totalCount/);
+  for (const words of ['How is Manny doing this week?', 'How much money did the venue cost this month?', 'Ask Manny how the meetings went this week']) {
+    assert.doesNotMatch(rules(words), /number is totalCount/, words);
+  }
+});
