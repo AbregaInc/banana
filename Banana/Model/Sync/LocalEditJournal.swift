@@ -38,9 +38,11 @@ final class LocalEditJournal: @unchecked Sendable {
         try? marked.setResourceValues(excluded)
         var config = GRDB.Configuration()
         config.journalMode = .wal
+        config.prepareDatabase { db in try db.execute(sql: "PRAGMA wal_autocheckpoint = 0") }
         let opened = try DatabaseQueue(path: url.path, configuration: config)
         try Self.migrator.migrate(opened)
         lastGen = try opened.read { try Int64.fetchOne($0, sql: "SELECT MAX(gen) FROM edit") } ?? 0
+        try opened.writeWithoutTransaction { _ = try $0.cachedStatement(sql: Self.noteSQL) }
         queue = opened
         file = url
         self.failed = failed
@@ -118,6 +120,7 @@ final class LocalEditJournal: @unchecked Sendable {
                 let statement = try db.cachedStatement(sql: Self.resolveSQL)
                 for (id, gen) in done { try statement.execute(arguments: [type, id, gen]) }
             }
+            if file != nil { try queue.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_checkpoint(TRUNCATE)") } }
         } catch {
             failed("couldn't clear \(done.count) \(type) edit(s) that reached the outbox: \(error)")
         }

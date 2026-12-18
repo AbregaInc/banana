@@ -203,6 +203,22 @@ final class SyncDurabilityTests: XCTestCase {
         XCTAssertFalse(note.contains("SCAN"), note)
     }
 
+    func testNotesLeaveTheCheckpointToTheEngine() throws {
+        let file = folder.appendingPathComponent("wal.edits.sqlite")
+        let journal = try LocalEditJournal(url: file)
+        func walBytes() -> Int {
+            ((try? FileManager.default.attributesOfItem(atPath: file.path + "-wal"))?[.size] as? NSNumber)?.intValue ?? -1
+        }
+        var gens: [String: Int64] = [:]
+        for n in 0..<1_500 { gens["e\(n)"] = journal.note(extra, ["e\(n)"], .changed) }
+        XCTAssertEqual(gens.count, 1_500)
+        XCTAssertGreaterThan(walBytes(), 1_200 * (4_096 + 24), "no checkpoint ran on the thread that noted")
+        journal.resolve(extra, gens)
+        XCTAssertEqual(journal.count, 0)
+        XCTAssertEqual(walBytes(), 0, "resolving, on the engine, checkpoints")
+        journal.close()
+    }
+
     func testTheJournalLivesBesideTheMirrorAndOutOfBackups() throws {
         let url = LocalEditJournal.url(account: "acc/1", in: folder)
         XCTAssertEqual(url.lastPathComponent, "acc_1.edits.sqlite")
@@ -376,13 +392,16 @@ final class SyncDurabilityTests: XCTestCase {
     }
 
     private struct Timings {
-        var samples: [Double]
+        var inOrder: [Double]
+        var samples: [Double] { inOrder.sorted() }
         func at(_ q: Double) -> Double { samples[min(samples.count - 1, Int(Double(samples.count) * q))] }
         var p50: Double { at(0.5) }
         var p95: Double { at(0.95) }
         var p99: Double { at(0.99) }
+        var slowest: Int { inOrder.indices.max { inOrder[$0] < inOrder[$1] } ?? 0 }
         var line: String {
-            String(format: "n=%d p50=%.1fus p95=%.1fus p99=%.1fus max=%.1fus", samples.count, p50, p95, p99, samples.last ?? 0)
+            String(format: "n=%d p50=%.1fus p95=%.1fus p99=%.1fus max=%.1fus at note #%d over-1ms=%d", inOrder.count, p50, p95, p99,
+                   samples.last ?? 0, slowest, inOrder.filter { $0 > 1_000 }.count)
         }
     }
 
@@ -395,7 +414,7 @@ final class SyncDurabilityTests: XCTestCase {
             engine.changed(type: extra, ids: [id])
             samples.append(Double(DispatchTime.now().uptimeNanoseconds - started) / 1_000)
         }
-        return Timings(samples: samples.sorted())
+        return Timings(inOrder: samples)
     }
 }
 
