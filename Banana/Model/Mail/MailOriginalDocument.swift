@@ -23,11 +23,23 @@ enum MailOriginalDocument {
         let headRules = try Whitelist.none().addTags("style")
         let clean = try Cleaner(headWhitelist: headRules, bodyWhitelist: bodyRules).clean(source)
         for image in try clean.select("img") {
-            let value = try image.attr("src")
+            let value = try image.attr("src").trimmingCharacters(in: .whitespacesAndNewlines)
+            let alt = try image.attr("alt").trimmingCharacters(in: .whitespacesAndNewlines)
             if value.lowercased().hasPrefix("cid:") {
                 let id = String(value.dropFirst(4))
                 let safe = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
                 try image.attr("src", "banana-mail-image://message/" + safe)
+            } else if value.lowercased().hasPrefix("https:") {
+                try image.attr("src", value)
+                guard !alt.isEmpty else { continue }
+                let stand = try clean.createElement("span")
+                try stand.attr(standInAttribute, "")
+                try stand.text(alt)
+                _ = try image.after(stand)
+            } else if alt.isEmpty {
+                try image.remove()
+            } else {
+                try image.replaceWith(TextNode(alt, nil))
             }
         }
         let styles = try clean.head()?.html() ?? ""
@@ -35,9 +47,13 @@ enum MailOriginalDocument {
         return styles + body
     }
 
+    static let standInAttribute = "data-banana-image-text"
+
     static func page(_ fragment: String, remoteImages: Bool = false, embedded: Bool = false) -> String {
         let sources = (embedded ? ["banana-mail-image:"] : []) + (remoteImages ? ["https:"] : [])
         let imagePolicy = sources.isEmpty ? "'none'" : sources.joined(separator: " ")
+        let unloaded = ((remoteImages ? ["[\(standInAttribute)]"] : [#"img[src^="https:" i]"#])
+            + (embedded ? [] : [#"img[src^="banana-mail-image:" i]"#])).joined(separator: ",")
         let margin = embedded ? 0 : 16
         let intrinsic = embedded ? """
         <style>html:root,html:root body{height:auto!important;min-height:0!important}
@@ -48,7 +64,7 @@ enum MailOriginalDocument {
         <!doctype html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src \(imagePolicy); font-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <style>html{color-scheme:light}body{margin:\(margin)px;font:17px -apple-system,sans-serif;color:#1c1c1e;background:#fff;overflow-wrap:anywhere}table{max-width:100%}img{max-width:100%;height:auto}pre{white-space:pre-wrap}</style>
+        <style>html{color-scheme:light}body{margin:\(margin)px;font:17px -apple-system,sans-serif;color:#1c1c1e;background:#fff;overflow-wrap:anywhere}table{max-width:100%}img{max-width:100%;height:auto}pre{white-space:pre-wrap}\(unloaded){display:none!important}</style>
         </head><body>\(fragment)\(intrinsic)</body></html>
         """
     }

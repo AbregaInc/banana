@@ -1,3 +1,4 @@
+import SwiftSoup
 import XCTest
 
 final class MailHTMLPreparerTests: XCTestCase {
@@ -432,6 +433,37 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertTrue(MailOriginalDocument.page(fragment, remoteImages: true, embedded: true)
             .contains("img-src banana-mail-image: https:;"))
     }
+
+    func testABlockedPictureLeavesNoEmptyFrameAndShowsItsWordsInstead() throws {
+        let html = #"<table><tr><td height="60"><p><img src="https://images.plan.example/banner.gif" width="564" height="71"></p></td></tr>"#
+            + #"<tr><td><a href="https://plan.example/menu"><img src="https://images.plan.example/menu.png" alt="View the menu"></a></td></tr></table>"#
+            + #"<img src="http://images.plan.example/plain.png" width="600" height="300"><p><img src="data:image/png;base64,AAAA" alt="Chart"></p>"#
+            + #"<p><img alt="Map"></p><img src="cid:logo@plan"><p>Lunch is at noon.</p>"#
+        let fragment = try MailOriginalDocument.prepare(html)
+        let document = try SwiftSoup.parseBodyFragment(fragment)
+        XCTAssertEqual(try document.select("img").array().map { try $0.attr("src") }, [
+            "https://images.plan.example/banner.gif", "https://images.plan.example/menu.png", "banana-mail-image://message/logo%40plan",
+        ])
+        let standIns = try document.select("[\(MailOriginalDocument.standInAttribute)]").array()
+        XCTAssertEqual(try standIns.map { try $0.text() }, ["View the menu"])
+        XCTAssertEqual(try standIns.first?.parent()?.tagName(), "a")
+        XCTAssertEqual(try document.body()?.text(), "View the menu Chart Map Lunch is at noon.")
+
+        let hidePictures = #"img[src^="https:" i]{display:none!important}"#
+        let hideWords = "[\(MailOriginalDocument.standInAttribute)]{display:none!important}"
+        let hideOffline = #"img[src^="banana-mail-image:" i]"#
+        let blocked = MailOriginalDocument.page(fragment, embedded: true)
+        XCTAssertTrue(blocked.contains(hidePictures))
+        XCTAssertFalse(blocked.contains(hideWords))
+        XCTAssertFalse(blocked.contains(hideOffline))
+        let allowed = MailOriginalDocument.page(fragment, remoteImages: true, embedded: true)
+        XCTAssertTrue(allowed.contains(hideWords))
+        XCTAssertFalse(allowed.contains(#"img[src^="https:" i]"#))
+        XCTAssertTrue(MailOriginalDocument.page(fragment).contains(#"img[src^="https:" i],\#(hideOffline){display:none!important}"#))
+        XCTAssertTrue(MailOriginalDocument.page(fragment, remoteImages: true)
+            .contains("[\(MailOriginalDocument.standInAttribute)],\(hideOffline){display:none!important}"))
+    }
+
     private func blockTexts(_ prepared: MailPreparedBody) -> [String] { prepared.text.blocks.map { $0.runs.map(\.text).joined() } }
 
     func testPreviewLinePaddingAndHiddenTextAreNotShown() throws {
