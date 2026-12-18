@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -169,8 +170,10 @@ class BrandGazeTests(unittest.TestCase):
                              ("Service/src/web/page.js", "mark.svg")):
             with self.subTest(shell=shell):
                 page = (ROOT / shell).read_text()
-                self.assertIn(f"{asset}?v={revision}", page)
-                self.assertIn(f"favicon-48.png?v={revision}", page)
+                for name in (asset, "favicon-48.png"):
+                    references = re.findall(rf"{re.escape(name)}(\?v=[0-9a-f]+)?", page)
+                    self.assertTrue(references)
+                    self.assertEqual(set(references), {f"?v={revision}"})
 
     def test_store_manifests_match_the_exported_icons(self):
         store = ROOT / "AppStore/Generated"
