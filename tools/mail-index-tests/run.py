@@ -40,6 +40,7 @@ target.mkdir()
 sources = sorted((root / 'Banana/Model/Mail').glob('*.swift')) + [
     root / 'Banana/Model/LiveFilter.swift',
     root / 'Banana/Model/RetryPause.swift',
+    root / 'Banana/Model/PowerTrace.swift',
     root / 'Banana/Model/AppSupport.swift',
     root / 'Banana/Model/PersonalContextProfile.swift',
     root / 'Shared/SnapshotPersistence.swift',
