@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (246)</title>
-      <description>Crash and hang diagnostics are kept until the service has them: large batches are split, oversized ones trimmed, none deleted unsent.</description>
+      <title>Banana Beta 1.0.10 (247)</title>
+      <description>Changes you make are kept on the device until they reach your other devices, even if Banana closes or crashes first.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-246/Banana.dmg" length="421847806" type="application/octet-stream" sparkle:version="246" sparkle:shortVersionString="1.0.10" sparkle:edSignature="m7nVPMK57SuauciyaJTpSqeZZvOvUASdyz07mG27ShhJrBU0AB1b5ewzyJRIyqEtfeUvdY/vO1qRYM5lvWApBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-247/Banana.dmg" length="421896638" type="application/octet-stream" sparkle:version="247" sparkle:shortVersionString="1.0.10" sparkle:edSignature="B8HqEofeOOSXxxz8LdANBw2xf7abYXHIwVr+1gGNbkjBP39xEelGpZKqEfTFVvH0ST8sznDi3g+V+cPS80naBw==" />
     </item>
   </channel>
 </rss>
