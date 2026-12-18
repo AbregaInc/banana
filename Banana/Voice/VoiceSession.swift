@@ -7,6 +7,34 @@ import UIKit
 import AppKit
 #endif
 
+struct VoiceEnvironment {
+    var status: @MainActor () async throws -> DictationModel.Status
+    var install: @MainActor (_ report: @escaping @Sendable (Int64) -> Void) async throws -> Void
+    var prepare: @MainActor (_ hints: [String]) async throws -> Void
+    var requestPermission: @MainActor () async -> Bool
+    var canRecord: @MainActor () -> Bool
+    var record: (@MainActor (_ hints: [String]) async throws -> String)?
+
+    @MainActor static let live = VoiceEnvironment(
+        status: { try await DictationModel.shared.status() },
+        install: { report in try await DictationModel.shared.install(report: report) },
+        prepare: { hints in
+            await ParakeetVocabularyBooster.shared.prefetchInBackground()
+            await SpeechVadEngine.shared.prefetchInBackground()
+            try await DictationModel.shared.prepare(hints: hints)
+        },
+        requestPermission: { await AVAudioApplication.requestRecordPermission() },
+        canRecord: {
+            #if os(iOS)
+            UIApplication.shared.applicationState == .active
+            #else
+            true
+            #endif
+        },
+        record: nil
+    )
+}
+
 @MainActor
 final class VoiceSession: ObservableObject {
     enum Phase: Equatable {
@@ -25,14 +53,16 @@ final class VoiceSession: ObservableObject {
     private var conversation = false
     private var activeHints: [String] = []
     private var activeDelivery: StreamDelivery?
+    private var startAfterInstall = false
     private static weak var owner: VoiceSession?
     static var prepareAudio: @MainActor () throws -> Void = {}
+    static var diagnostics: @MainActor (_ event: String, _ detail: String) -> Void = { _, _ in }
+    var environment = VoiceEnvironment.live
     private static var recording = false
     static var systemCaptureActive = false
     static var inUse: Bool { owner != nil || recording || systemCaptureActive }
 
     private var task: Task<Void, Never>?
-    private var activePartialTask: Task<Void, Never>?
     private var speech: StreamingSpeaker?
     private var onInterrupt: (@MainActor () -> Void)?
     private var observers = Set<AnyCancellable>()
@@ -74,6 +104,7 @@ final class VoiceSession: ObservableObject {
     func cancel() {
         task?.cancel()
         task = nil
+        startAfterInstall = false
         speech?.stop()
         speech = nil
         onInterrupt = nil
@@ -123,29 +154,29 @@ final class VoiceSession: ObservableObject {
             #else
             let needsModel = true
             #endif
-            if needsModel, case .missing(let bytes) = try await DictationModel.shared.status() {
+            if needsModel, case .missing(let bytes) = try await self.environment.status() {
                 try Task.checkCancellation()
+                self.startAfterInstall = true
                 self.phase = .offer(bytes)
                 return
             }
-            if needsModel, !ParakeetVocabularyBooster.isCachedLocally() {
-                Task(priority: .utility) {
-                    await ParakeetVocabularyBooster.shared.prefetchInBackground()
-                }
-            }
             if needsModel {
-                Task(priority: .utility) {
-                    await SpeechVadEngine.shared.prefetchInBackground()
-                }
+                let prepare = self.environment.prepare
+                Task(priority: .userInitiated) { try? await prepare(effectiveHints) }
             }
             try await self.listen(hints: effectiveHints, delivery: deliverStream)
         }
     }
 
     func install(bytes: Int64) {
+        let resume = startAfterInstall ? activeDelivery : nil
+        let hints = activeHints
+        startAfterInstall = false
+        let environment = environment
         run { [self] in
             self.phase = .downloading(0, bytes)
-            try await DictationModel.shared.install { [weak self] progress in
+            let permission = resume.map { _ in Task { await environment.requestPermission() } }
+            try await environment.install { [weak self] progress in
                 let clamped = min(progress, bytes)
                 Task { @MainActor in
                     guard let self, case .downloading(let previous, _) = self.phase, previous < clamped else { return }
@@ -153,7 +184,20 @@ final class VoiceSession: ObservableObject {
                 }
             }
             try Task.checkCancellation()
-            self.phase = .installed
+            self.phase = .preparing
+            try? await environment.prepare(hints)
+            try Task.checkCancellation()
+            guard let resume, let permission else {
+                self.phase = .installed
+                return
+            }
+            guard await permission.value else { throw VoiceFailure.permission }
+            try Task.checkCancellation()
+            guard environment.canRecord() else {
+                self.phase = .installed
+                return
+            }
+            try await self.listen(hints: hints, delivery: resume)
         }
     }
 
@@ -292,11 +336,10 @@ final class VoiceSession: ObservableObject {
             }
         }
         #endif
-        guard await AVAudioApplication.requestRecordPermission() else { throw VoiceFailure.permission }
+        guard await environment.requestPermission() else { throw VoiceFailure.permission }
         try Task.checkCancellation()
-        #if os(iOS)
-        guard UIApplication.shared.applicationState == .active else { throw VoiceFailure.interrupted }
-        #endif
+        guard environment.canRecord() else { throw VoiceFailure.interrupted }
+        if let record = environment.record { return try await record(hints) }
         let sessionStartedAt = Date()
         let outcome = try await captureUtterance(hints: hints)
         defer { try? FileManager.default.removeItem(at: outcome.wavURL) }
@@ -304,12 +347,6 @@ final class VoiceSession: ObservableObject {
             return decoded
         }
         do {
-            if let samples = outcome.samples {
-                let decoded = try await DictationModel.shared.transcribeSamples(samples, hints: hints)
-                if !decoded.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return decoded
-                }
-            }
             return try await DictationModel.shared.transcribe(outcome.wavURL, hints: hints)
         } catch {
             if !Task.isCancelled {
@@ -331,115 +368,81 @@ final class VoiceSession: ObservableObject {
     private struct UtteranceOutcome {
         let wavURL: URL
         let durationSeconds: TimeInterval
-        let samples: [Float]?
         let decodedText: String?
     }
 
     private func captureUtterance(hints: [String]) async throws -> UtteranceOutcome {
         let capture = VoiceCapture()
+        let live = LiveDictation(hints: hints) { [weak self] partial in
+            guard let self, Self.recording, case .listening = self.phase else { return }
+            self.partialTranscript = partial
+        }
         Self.recording = true
         defer {
             Self.recording = false
-            activePartialTask?.cancel()
-            activePartialTask = nil
+            live.cancel()
             healthWarning = nil
         }
         try Self.prepareAudio()
         let sessionStartedAt = Date()
-        var chunkTask: Task<[String], Error>?
 
+        let finish: VoiceCaptureFinish
+        let stoppedAt: ContinuousClock.Instant
         do {
             try await capture.start(conversation: conversation)
             try Task.checkCancellation()
             phase = .listening(0)
-            var lastPartialSeconds = 0
             while !finishRequested {
                 try await Task.sleep(for: .milliseconds(100))
                 let (seconds, decision, warning) = try await capture.reading(conversation: conversation)
                 try Task.checkCancellation()
                 if phase != .listening(seconds) { phase = .listening(seconds) }
                 if healthWarning != warning { healthWarning = warning }
-
-                let settled = await capture.drainSettledChunks()
-                for chunk in settled {
-                    let previous = chunkTask
-                    chunkTask = Task {
-                        var accumulated = try await previous?.value ?? []
-                        let part = try await DictationModel.shared.transcribeSamples(chunk, hints: hints)
-                        if !part.isEmpty { accumulated.append(part) }
-                        return accumulated
-                    }
-                }
-
-                if seconds >= 1 && seconds - lastPartialSeconds >= 1 && activePartialTask == nil && chunkTask == nil {
-                    lastPartialSeconds = seconds
-                    activePartialTask = Task { [weak self] in
-                        defer {
-                            Task { @MainActor [weak self] in
-                                self?.activePartialTask = nil
-                            }
-                        }
-                        guard let snap = try? await capture.snapshotWAV() else { return }
-                        defer { try? FileManager.default.removeItem(at: snap) }
-                        if let partial = try? await DictationModel.shared.transcribePartial(snap, hints: hints),
-                           !partial.isEmpty,
-                           !Task.isCancelled {
-                            await MainActor.run { [weak self] in
-                                guard let self, Self.recording, case .listening = self.phase else { return }
-                                self.partialTranscript = partial
-                            }
-                        }
-                    }
-                }
+                live.observe(
+                    seconds: seconds,
+                    chunks: await capture.drainSettledChunks(),
+                    settledSpeech: await capture.settledSpeech(),
+                    liveSamples: { await capture.liveSamples() }
+                )
                 if decision == .empty { throw VoiceFailure.empty }
                 if decision == .finish { break }
             }
-            activePartialTask?.cancel()
-            activePartialTask = nil
+            stoppedAt = .now
             try Task.checkCancellation()
             phase = .transcribing
-            let finish = try await capture.finishDetailed()
-            if chunkTask != nil || finish.chunkedRemainingSamples != nil {
-                do {
-                    var decodedChunks = try await chunkTask?.value ?? []
-                    if let rem = finish.chunkedRemainingSamples, !rem.isEmpty {
-                        let part = try await DictationModel.shared.transcribeSamples(rem, hints: hints)
-                        if !part.isEmpty { decodedChunks.append(part) }
-                    }
-                    let joined = CohereChunkJoiner.join(decodedChunks)
-                    return UtteranceOutcome(
-                        wavURL: finish.wavURL,
-                        durationSeconds: finish.durationSeconds,
-                        samples: finish.samples,
-                        decodedText: joined
-                    )
-                } catch {
-                    if !Task.isCancelled,
-                       let saved = DictationRecoveryStore.shared.save(
-                           wavURL: finish.wavURL,
-                           startedAt: sessionStartedAt,
-                           durationSeconds: finish.durationSeconds,
-                           failureMessage: error.localizedDescription,
-                           partialTranscript: partialTranscript,
-                           hints: hints
-                       ) {
-                        lastRecoveryID = saved.id
-                    }
-                    try? FileManager.default.removeItem(at: finish.wavURL)
-                    throw error
-                }
-            }
-            return UtteranceOutcome(
-                wavURL: finish.wavURL,
-                durationSeconds: finish.durationSeconds,
-                samples: finish.samples,
-                decodedText: nil
-            )
+            finish = try await capture.finishDetailed()
         } catch {
-            activePartialTask?.cancel()
-            activePartialTask = nil
-            chunkTask?.cancel()
+            live.cancel()
             await capture.cancel()
+            throw error
+        }
+        do {
+            let result = try await live.finalText(
+                samples: finish.samples,
+                chunkedRemaining: finish.chunkedRemainingSamples,
+                stoppedAt: stoppedAt
+            )
+            if let result { Self.diagnostics("🎙 dictation", result.report.line) }
+            let decoded: String?
+            if let result, result.report.source == .chunked || !result.text.isEmpty {
+                decoded = result.text
+            } else {
+                decoded = nil
+            }
+            return UtteranceOutcome(wavURL: finish.wavURL, durationSeconds: finish.durationSeconds, decodedText: decoded)
+        } catch {
+            if !Task.isCancelled,
+               let saved = DictationRecoveryStore.shared.save(
+                   wavURL: finish.wavURL,
+                   startedAt: sessionStartedAt,
+                   durationSeconds: finish.durationSeconds,
+                   failureMessage: error.localizedDescription,
+                   partialTranscript: partialTranscript,
+                   hints: hints
+               ) {
+                lastRecoveryID = saved.id
+            }
+            try? FileManager.default.removeItem(at: finish.wavURL)
             throw error
         }
     }

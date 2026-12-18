@@ -1,4 +1,5 @@
 #if BANANA_FEATURE_VOICE
+import CoreML
 import Foundation
 import FluidAudio
 
@@ -71,16 +72,122 @@ struct DictationAssets: Decodable, PinnedModelManifest {
     }
 }
 
+struct DictationModelConfiguration: Equatable, Sendable {
+    let variant: String
+    let encoderComputeUnits: MLComputeUnits
+    let decoderComputeUnits: MLComputeUnits
+
+    static let fastPath = DictationModelConfiguration(
+        variant: "q8",
+        encoderComputeUnits: .cpuAndNeuralEngine,
+        decoderComputeUnits: .cpuAndNeuralEngine
+    )
+}
+
+enum DictationResidency {
+    static let idleUnload: Duration = .seconds(600)
+}
+
+struct DictationRecognition: Sendable {
+    var text: String
+    var tokenTimings: [TokenTiming]?
+    var cappedWindows: Int
+}
+
+struct DictationRecognizer: Sendable {
+    var recognize: @Sendable (_ samples: [Float], _ skipSilentWindows: Bool) async throws -> DictationRecognition
+}
+
+struct DictationEngine: Sendable {
+    var load: @Sendable () async throws -> DictationRecognizer
+
+    static let cohereNano = DictationEngine {
+        let assets = try DictationAssets.load()
+        let folder = PinnedModelFiles.folder(for: assets)
+        guard PinnedModelFiles.isChecked(assets, in: folder) else {
+            throw PinnedModelFailure("Download dictation first.")
+        }
+        let configuration = DictationModelConfiguration.fastPath
+        let dir = folder.appending(path: configuration.variant)
+        let models = try await CoherePipeline.loadModels(
+            encoderDir: dir,
+            decoderDir: dir,
+            vocabDir: dir,
+            model: .transcribe2Nano,
+            encoderComputeUnits: configuration.encoderComputeUnits,
+            decoderComputeUnits: configuration.decoderComputeUnits
+        )
+        return DictationRecognizer { samples, skipSilentWindows in
+            let result = try await CoherePipeline().transcribeLong(
+                audio: samples,
+                models: models,
+                language: nil,
+                transcriptMode: .clean,
+                chunking: .pauseAligned(maxSeconds: 20),
+                skipSilentWindows: skipSilentWindows
+            )
+            return DictationRecognition(
+                text: result.text,
+                tokenTimings: result.tokenTimings,
+                cappedWindows: result.cappedWindows
+            )
+        }
+    }
+}
+
+struct DictationStages: Equatable, Sendable {
+    var loadMs = 0
+    var recognizeMs = 0
+    var refineMs = 0
+}
+
+struct DictationOutcome: Equatable, Sendable {
+    var text: String
+    var stages = DictationStages()
+}
+
 actor DictationModel {
     static let shared = DictationModel()
+    static let warmUpSamples = [Float](repeating: 0, count: 16_000)
+
     private let slot = TranscriptionSlot()
+    private let engine: DictationEngine
+    private let idleUnload: Duration
+    private let unloadCompanions: @Sendable () async -> Void
+    private let prepareCompanions: @Sendable (_ hints: [String]) async -> Void
     private var eviction: Task<Void, Never>?
-    private var models: CoherePipeline.LoadedModels?
+    private var recognizer: DictationRecognizer?
+    private(set) var loadCount = 0
+    private var loadMs = 0
+
+    init(
+        engine: DictationEngine = .cohereNano,
+        idleUnload: Duration = DictationResidency.idleUnload,
+        prepareCompanions: @escaping @Sendable (_ hints: [String]) async -> Void = { hints in
+            async let vad: Void = SpeechVadEngine.shared.prepareIfCached()
+            async let booster: Void = ParakeetVocabularyBooster.shared.prepare(
+                terms: VoiceVocabulary.currentSnapshotTerms(hints: hints),
+                mode: .cohereDictation
+            )
+            _ = await (vad, booster)
+        },
+        unloadCompanions: @escaping @Sendable () async -> Void = {
+            await ParakeetVocabularyBooster.shared.unload()
+            await SpeechVadEngine.shared.unload()
+        }
+    ) {
+        self.engine = engine
+        self.idleUnload = idleUnload
+        self.prepareCompanions = prepareCompanions
+        self.unloadCompanions = unloadCompanions
+    }
 
     enum Status: Equatable {
         case missing(Int64)
         case ready
     }
+
+    var isLoaded: Bool { recognizer != nil }
 
     func status() throws -> Status {
         let assets = try DictationAssets.load()
@@ -131,69 +238,78 @@ actor DictationModel {
     func unload() {
         eviction?.cancel()
         eviction = nil
-        models = nil
-        Task {
-            await ParakeetVocabularyBooster.shared.unload()
-            await SpeechVadEngine.shared.unload()
-        }
+        recognizer = nil
+        let companions = unloadCompanions
+        Task { await companions() }
+    }
+
+    func prepare(hints: [String] = []) async throws {
+        let companions = prepareCompanions
+        async let prepared: Void = companions(hints)
+        try await slot.perform { _ = try await self.loadedRecognizer() }
+        await prepared
     }
 
     func transcribe(_ url: URL, hints: [String] = []) async throws -> String {
         let samples = try AudioConverter().resampleAudioFile(url)
-        return try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
+        return try await slot.perform { try await self.decodeSamples(samples, hints: hints) }.text
     }
 
     func transcribeSamples(_ samples: [Float], hints: [String] = []) async throws -> String {
+        try await transcribeDetailed(samples, hints: hints).text
+    }
+
+    func transcribeDetailed(_ samples: [Float], hints: [String] = []) async throws -> DictationOutcome {
         try await slot.perform { try await self.decodeSamples(samples, hints: hints) }
     }
 
-    func transcribePartial(_ url: URL, hints: [String] = []) async throws -> String {
-        let samples = try AudioConverter().resampleAudioFile(url)
-        return try await slot.perform { try await self.decodeSamples(samples, hints: hints, partial: true) }
+    func transcribePartial(_ samples: [Float], hints: [String] = []) async throws -> String {
+        try await slot.perform { try await self.decodeSamples(samples, hints: hints, partial: true) }.text
     }
 
-    private func decodeSamples(_ samples: [Float], hints: [String], partial: Bool = false) async throws -> String {
-        if partial && samples.count < 5_600 { return "" }
-        guard !CoherePipeline.isEffectivelySilent(samples[...]) else { return "" }
+    private func loadedRecognizer() async throws -> DictationRecognizer {
+        keepResident()
+        if let recognizer { return recognizer }
+        let started = ContinuousClock.now
+        let loaded = try await engine.load()
+        _ = try await loaded.recognize(Self.warmUpSamples, false)
+        recognizer = loaded
+        loadCount += 1
+        loadMs = Self.milliseconds(since: started)
+        return loaded
+    }
+
+    private func keepResident() {
         eviction?.cancel()
-        defer {
-            eviction = Task {
-                try? await Task.sleep(for: .seconds(90))
-                if !Task.isCancelled { unload() }
-            }
+        let idle = idleUnload
+        eviction = Task { [weak self] in
+            try? await Task.sleep(for: idle)
+            guard !Task.isCancelled else { return }
+            await self?.unload()
         }
-        let loaded: CoherePipeline.LoadedModels
-        if let models {
-            loaded = models
-        } else {
-            let assets = try DictationAssets.load()
-            let folder = PinnedModelFiles.folder(for: assets)
-            guard PinnedModelFiles.isChecked(assets, in: folder) else {
-                throw PinnedModelFailure("Download dictation first.")
-            }
-            let dir = folder.appending(path: "q8")
-            loaded = try await CoherePipeline.loadModels(
-                encoderDir: dir,
-                decoderDir: dir,
-                vocabDir: dir,
-                model: .transcribe2Nano
-            )
-            models = loaded
-        }
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Int {
+        let elapsed = start.duration(to: .now).components
+        return Int(elapsed.seconds) * 1_000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+    }
+
+    private func decodeSamples(_ samples: [Float], hints: [String], partial: Bool = false) async throws -> DictationOutcome {
+        if partial && samples.count < 5_600 { return DictationOutcome(text: "") }
+        guard !CoherePipeline.isEffectivelySilent(samples[...]) else { return DictationOutcome(text: "") }
+        loadMs = 0
+        let recognizer = try await loadedRecognizer()
+        var stages = DictationStages(loadMs: loadMs)
         try Task.checkCancellation()
-        let result = try await CoherePipeline().transcribeLong(
-            audio: samples,
-            models: loaded,
-            language: nil,
-            transcriptMode: .clean,
-            chunking: .pauseAligned(maxSeconds: 20),
-            skipSilentWindows: true
-        )
+        let recognizeStarted = ContinuousClock.now
+        let result = try await recognizer.recognize(samples, true)
+        stages.recognizeMs = Self.milliseconds(since: recognizeStarted)
         try Task.checkCancellation()
         guard result.cappedWindows == 0 else {
-            if partial { return result.text.trimmingCharacters(in: .whitespacesAndNewlines) }
+            if partial { return DictationOutcome(text: result.text.trimmingCharacters(in: .whitespacesAndNewlines), stages: stages) }
             throw PinnedModelFailure("Try a shorter recording.")
         }
+        let refineStarted = ContinuousClock.now
         var raw = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
         let terms = VoiceVocabulary.currentSnapshotTerms(hints: hints)
         if !partial,
@@ -210,12 +326,14 @@ actor DictationModel {
             let updated = rescored.text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !updated.isEmpty { raw = updated }
         }
-        return VoiceVocabulary.correct(
+        let text = VoiceVocabulary.correct(
             raw,
             terms: terms,
             aliases: VoiceVocabulary.currentAliases(),
             shortcuts: partial ? [] : VoiceVocabulary.currentShortcuts()
         )
+        stages.refineMs = Self.milliseconds(since: refineStarted)
+        return DictationOutcome(text: text, stages: stages)
     }
 }
 #endif
