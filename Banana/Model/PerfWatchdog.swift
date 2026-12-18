@@ -14,6 +14,7 @@ enum PerfWatchdog {
     nonisolated(unsafe) private static var lateSinksRegistered = false
     nonisolated(unsafe) private static var lastCPU: TimeInterval = 0
     nonisolated(unsafe) private static var lastMainCPU: TimeInterval?
+    nonisolated(unsafe) private static var lastThreadTimes: [UInt64: TimeInterval] = [:]
     nonisolated(unsafe) private static var lastWall: Date = .distantPast
     nonisolated(unsafe) private static var latestCPUPercent = 0.0
     nonisolated(unsafe) private static var latestActivity = "none"
@@ -76,6 +77,7 @@ enum PerfWatchdog {
         sinks = s
         lastCPU = processCPUSeconds()
         lastMainCPU = MainThreadSampler.cpuSeconds()
+        lastThreadTimes = threadTable(MainThreadSampler.threadTimes())
         let now = Date()
         lastWall = now
         powerWindow = PowerWindow()
@@ -115,6 +117,9 @@ enum PerfWatchdog {
         let mainCPU = MainThreadSampler.cpuSeconds()
         let mainPercent = HighCPUReport.percent(from: lastMainCPU, to: mainCPU, over: elapsed)
         lastMainCPU = mainCPU
+        let threads = MainThreadSampler.threadTimes()
+        let earlierThreads = lastThreadTimes
+        lastThreadTimes = threadTable(threads)
 
         let counts = RenderStats.drain()
         let work = PowerTrace.drainWindow()
@@ -162,8 +167,17 @@ enum PerfWatchdog {
 
         guard percent >= alarmingCPU else { return }
 
+        var stack: String?
+        var busiest: String?
+        if let top = MainThreadSampler.busiest(since: earlierThreads, now: threads) {
+            let onMain = top.thread.id == MainThreadSampler.currentThreadID()
+            stack = onMain ? nil : MainThreadSampler.sample(threadID: top.thread.id)
+            busiest = HighCPUReport.busiestText(name: onMain ? "main" : top.thread.name,
+                                                percent: top.used / elapsed * 100,
+                                                signature: stack.flatMap(MainThreadSampler.signature(of:)))
+        }
         let report = HighCPUReport(windowSeconds: elapsed, mainPercent: mainPercent, work: work,
-                                   counters: counts, stormRate: stormRate)
+                                   counters: counts, stormRate: stormRate, busiest: busiest)
         PlaybackDiagnostics.shared.log("🔥 HIGH CPU \(Int(percent))%", report.detail)
         var attributes = [
             "cpu_percent": String(format: "%.1f", percent),
@@ -180,11 +194,19 @@ enum PerfWatchdog {
             attributes["main_percent"] = String(format: "%.1f", mainPercent)
             numbers["mainCpu"] = .number(mainPercent.rounded())
         }
+        if let busiest {
+            attributes["busiest_thread"] = busiest
+            numbers["busiest"] = .text(busiest)
+        }
         DiagnosticJournal.shared.record(
             operation: "process.resourceAnomaly",
             name: "high_cpu",
             attributes: DiagnosticJournal.resourceAttributes().merging(attributes) { _, new in new })
-        ProblemReporter.shared.spike(.cpu, signature: work.first?.name ?? "none", numbers: numbers)
+        ProblemReporter.shared.spike(.cpu, signature: work.first?.name ?? "none", numbers: numbers, stack: stack)
+    }
+
+    private static func threadTable(_ threads: [ThreadCPU]) -> [UInt64: TimeInterval] {
+        Dictionary(threads.map { ($0.id, $0.seconds) }, uniquingKeysWith: { first, _ in first })
     }
 
     @MainActor private static var isForeground: Bool {

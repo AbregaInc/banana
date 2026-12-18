@@ -13,6 +13,10 @@ enum MainThreadSampler {
     static func cpuSeconds() -> TimeInterval? {
         let thread = mainThread
         guard thread != 0 else { return nil }
+        return cpuSeconds(of: thread)
+    }
+
+    private static func cpuSeconds(of thread: thread_act_t) -> TimeInterval? {
         var info = thread_basic_info()
         var count = mach_msg_type_number_t(MemoryLayout<thread_basic_info>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
@@ -37,7 +41,82 @@ enum MainThreadSampler {
     }
 
     static func sample(most: Int = 64) -> String? {
-        let frames = addresses(most: most)
+        symbolicated(addresses(most: most))
+    }
+
+    static func currentThreadID() -> UInt64 {
+        var id: UInt64 = 0
+        pthread_threadid_np(nil, &id)
+        return id
+    }
+
+    static func threadTimes() -> [ThreadCPU] {
+        eachThread { port in
+            guard let id = threadID(port), let seconds = cpuSeconds(of: port) else { return nil }
+            return ThreadCPU(id: id, name: name(of: port), seconds: seconds)
+        }
+    }
+
+    static func busiest(since earlier: [UInt64: TimeInterval], now: [ThreadCPU]) -> (thread: ThreadCPU, used: TimeInterval)? {
+        now.map { ($0, max(0, $0.seconds - (earlier[$0.id] ?? 0))) }
+            .filter { $0.1 > 0 }
+            .max { $0.1 < $1.1 }
+            .map { (thread: $0.0, used: $0.1) }
+    }
+
+    static func sample(threadID wanted: UInt64, most: Int = 64) -> String? {
+        let me = mach_thread_self()
+        defer { mach_port_deallocate(mach_task_self_, me) }
+        let buffer = UnsafeMutablePointer<UInt>.allocate(capacity: most)
+        defer { buffer.deallocate() }
+        let counts = eachThread { port -> Int? in
+            guard port != me, threadID(port) == wanted, thread_suspend(port) == KERN_SUCCESS else { return nil }
+            let count = walk(port, into: buffer, most: most)
+            thread_resume(port)
+            return count
+        }
+        guard let count = counts.first else { return nil }
+        return symbolicated(Array(UnsafeBufferPointer(start: buffer, count: count)))
+    }
+
+    private static func eachThread<T>(_ body: (thread_act_t) -> T?) -> [T] {
+        var list: thread_act_array_t?
+        var count: mach_msg_type_number_t = 0
+        guard task_threads(mach_task_self_, &list, &count) == KERN_SUCCESS, let list else { return [] }
+        defer {
+            for index in 0..<Int(count) { mach_port_deallocate(mach_task_self_, list[index]) }
+            vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)),
+                          vm_size_t(Int(count) * MemoryLayout<thread_act_t>.stride))
+        }
+        return (0..<Int(count)).compactMap { body(list[$0]) }
+    }
+
+    private static func threadID(_ thread: thread_act_t) -> UInt64? {
+        var info = thread_identifier_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_identifier_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_IDENTIFIER_INFO), $0, &count)
+            }
+        }
+        return result == KERN_SUCCESS ? info.thread_id : nil
+    }
+
+    private static func name(of thread: thread_act_t) -> String {
+        var info = thread_extended_info()
+        var count = mach_msg_type_number_t(MemoryLayout<thread_extended_info>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                thread_info(thread, thread_flavor_t(THREAD_EXTENDED_INFO), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS else { return "" }
+        return withUnsafeBytes(of: info.pth_name) { raw in
+            String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+        }
+    }
+
+    private static func symbolicated(_ frames: [UInt]) -> String? {
         guard !frames.isEmpty else { return nil }
         var lines: [String] = []
         var images: [String: String] = [:]
@@ -128,4 +207,10 @@ enum MainThreadSampler {
         }
         return nil
     }
+}
+
+struct ThreadCPU: Equatable {
+    let id: UInt64
+    let name: String
+    let seconds: TimeInterval
 }

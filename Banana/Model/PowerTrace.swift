@@ -73,10 +73,16 @@ struct HighCPUReport {
     let work: [PowerTrace.Work]
     let counters: [(view: String, count: Int)]
     let stormRate: Double
+    var busiest: String? = nil
 
     static func percent(from earlier: TimeInterval?, to later: TimeInterval?, over seconds: Double) -> Double? {
         guard let earlier, let later, seconds > 0 else { return nil }
         return max(0, later - earlier) / seconds * 100
+    }
+
+    static func busiestText(name: String, percent: Double, signature: String?) -> String {
+        let who = name.isEmpty ? "unnamed" : name
+        return "\(who) \(Int(percent))%" + (signature.map { " in \($0)" } ?? "")
     }
 
     var workText: String {
@@ -97,6 +103,7 @@ struct HighCPUReport {
         line += " — work: " + (work.isEmpty ? "none recorded" : workText)
         let storm = stormText
         if !storm.isEmpty { line += " — redraws: " + storm }
+        if let busiest { line += " — busiest thread: " + busiest }
         return line
     }
 }

@@ -1,4 +1,5 @@
 import XCTest
+import os
 
 final class ProblemReportTests: XCTestCase {
 
@@ -251,6 +252,32 @@ final class ProblemReportTests: XCTestCase {
         XCTAssertTrue(text.contains("Binary images:"), text)
         XCTAssertTrue(text.contains("libsystem_kernel") || text.contains("libdispatch"), "it was waiting: \(text)")
         XCTAssertNil(MainThreadSampler.sample().flatMap { _ in "read on the main thread" }, "it never reads its own thread")
+    }
+
+    func testTheBusiestThreadIsFoundByNameAndItsStackRead() throws {
+        let stop = OSAllocatedUnfairLock(initialState: false)
+        let started = DispatchSemaphore(value: 0)
+        let burner = Thread {
+            started.signal()
+            var spins = 0
+            while !stop.withLock({ $0 }) { spins &+= 1 }
+            XCTAssertGreaterThan(spins, 0)
+        }
+        burner.name = "cpu-burner"
+        burner.start()
+        started.wait()
+        let before = Dictionary(MainThreadSampler.threadTimes().map { ($0.id, $0.seconds) }, uniquingKeysWith: { first, _ in first })
+        usleep(300_000)
+        let top = MainThreadSampler.busiest(since: before, now: MainThreadSampler.threadTimes())
+        let stack = top.flatMap { MainThreadSampler.sample(threadID: $0.thread.id) }
+        stop.withLock { $0 = true }
+        let busiest = try XCTUnwrap(top)
+        XCTAssertEqual(busiest.thread.name, "cpu-burner")
+        XCTAssertGreaterThan(busiest.used, 0.1)
+        let text = try XCTUnwrap(stack, "no stack")
+        XCTAssertGreaterThan(text.split(separator: "\n").prefix { !$0.isEmpty }.count, 1, text)
+        XCTAssertTrue(text.contains("Binary images:"), text)
+        XCTAssertNil(MainThreadSampler.sample(threadID: MainThreadSampler.currentThreadID()), "it never reads its own thread")
     }
 
     func testAutomatedTestAndAuditProcessesDoNotReportToLiveD1() throws {
