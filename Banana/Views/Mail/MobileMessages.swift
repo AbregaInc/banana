@@ -901,6 +901,10 @@ private actor MobileWhatsAppTransport {
         _ = try await transport.run(.init(op: action, chat: chat))
     }
 
+    func unreadDivider(for chat: WhatsAppChat, owner: String) -> WhatsAppInbox.UnreadDivider? {
+        WhatsAppInbox.UnreadDivider(chat: chat, shownRead: readChanges.shownRead(account: owner, chat: chat.id, lastMessage: chat.last_message_ts))
+    }
+
     @discardableResult
     func read(_ chat: String, through message: String?, owner: String, read isRead: Bool = true) throws -> UUID {
         guard isAccessAllowed, ownerAccount == owner else { throw MobileWhatsAppRelayError.unavailable }
@@ -1017,7 +1021,8 @@ private actor MobileWhatsAppTransport {
                 kind: existing.kind,
                 last_message_ts: max(existing.last_message_ts, item.createdAt),
                 archived: existing.archived,
-                unread: existing.unread
+                unread: existing.unread,
+                unread_count: existing.unread_count
             )
             next.chats.sort { $0.last_message_ts > $1.last_message_ts }
         }
@@ -1338,6 +1343,10 @@ struct MobileWhatsAppReader: View {
     @State private var hasEarlier = false
     @State private var atBottom = false
     @State private var hold: WhatsAppInbox.ReadingHold
+    @State private var unread: WhatsAppInbox.UnreadDivider?
+    @State private var unreadPending: Bool
+    @State private var unreadFits: Bool?
+    @State private var layout = ReaderLayout()
     @State private var readBoundary = WhatsAppInbox.ReadBoundary()
     @State private var checkRevision = 0
     @State private var error: String?
@@ -1363,6 +1372,7 @@ struct MobileWhatsAppReader: View {
         self.onMarkRead = onMarkRead
         self.chat = chat
         _hold = State(initialValue: WhatsAppInbox.ReadingHold(anchor: anchor.wrappedValue))
+        _unreadPending = State(initialValue: anchor.wrappedValue == nil)
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
         let thread = MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat.id)
         _draft = AppStorage(wrappedValue: initial, "whatsappMobileDraft:" + thread)
@@ -1392,6 +1402,14 @@ struct MobileWhatsAppReader: View {
                         let message = item.message
                         VStack(spacing: 6) {
                             if item.startsDay, let date = message.Timestamp { Text(date, style: .date).font(.caption.weight(.medium)).foregroundStyle(.secondary).padding(.vertical, 5) }
+                            if let band = unread?.band, band.item == item.id {
+                                WhatsAppUnreadBand(band: band)
+                                    .id(WhatsAppInbox.UnreadBand.identifier)
+                                    .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.content)).minY } action: { top in
+                                        layout.bandTop = top
+                                        measureUnreadRun()
+                                    }
+                            }
                             if let notice = message.BananaNotice {
                                 Text(notice).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                                     .frame(maxWidth: .infinity)
@@ -1527,11 +1545,14 @@ struct MobileWhatsAppReader: View {
                     Color.clear.frame(height: 0).id(Self.end)
                 }
                 .frame(maxWidth: .infinity)
+                .coordinateSpace(.named(Self.content))
                 .padding(.horizontal)
             }
-            .defaultScrollAnchor(hold.target == .latest ? .bottom : nil, for: .sizeChanges)
+            .defaultScrollAnchor(keepsLatestInView ? .bottom : nil, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
-            .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, _ in
+            .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, extent in
+                layout.extent = extent
+                measureUnreadRun()
                 follow(proxy)
             }
             .onScrollPhaseChange { _, phase in
@@ -1543,6 +1564,7 @@ struct MobileWhatsAppReader: View {
             }
             .onChange(of: items, initial: true) { _, _ in follow(proxy) }
             .onChange(of: hold) { _, _ in follow(proxy) }
+            .onChange(of: unreadFits) { _, _ in follow(proxy) }
             .onChange(of: account.pendingMessages(in: chat.id).last?.id) { _, last in
                 guard anchor == nil, last != nil else { return }
                 hold.show(anchor: nil)
@@ -1596,15 +1618,42 @@ struct MobileWhatsAppReader: View {
     }
 
     private static let end = "whatsapp.reader.end"
+    private static let content = "whatsapp.reader.content"
 
     private struct Extent: Equatable {
         let content: CGFloat
         let shown: CGFloat
     }
 
+    private final class ReaderLayout {
+        var extent = Extent(content: 0, shown: 0)
+        var bandTop: CGFloat?
+    }
+
+    private var holdsUnreadBand: Bool {
+        if case .unread = hold.target { return true }
+        return false
+    }
+
+    private var keepsLatestInView: Bool { hold.target == .latest || (holdsUnreadBand && unreadFits != false) }
+
+    private var defersReadForBand: Bool { unreadPending || unread?.settled == false || (holdsUnreadBand && unreadFits != true) }
+
+    private func measureUnreadRun() {
+        guard holdsUnreadBand, let top = layout.bandTop else { return }
+        let fits = WhatsAppInbox.UnreadBand.runFits(bandTop: top, contentHeight: layout.extent.content, visibleHeight: layout.extent.shown)
+        if unreadFits != fits { unreadFits = fits }
+    }
+
     private func follow(_ proxy: ScrollViewProxy) {
         switch hold.target {
         case .latest: proxy.scrollTo(Self.end, anchor: .bottom)
+        case .unread:
+            if unreadFits == false {
+                proxy.scrollTo(WhatsAppInbox.UnreadBand.identifier, anchor: UnitPoint(x: 0.5, y: WhatsAppInbox.UnreadBand.contextAbove))
+            } else {
+                proxy.scrollTo(Self.end, anchor: .bottom)
+            }
         case let .message(id):
             if let match = items.first(where: { $0.id == id || $0.photos.contains(where: { $0.id == id }) }) {
                 proxy.scrollTo(match.id, anchor: .center)
@@ -1642,12 +1691,19 @@ struct MobileWhatsAppReader: View {
             if let page {
                 if hasEarlier != (page.cursor != nil) { hasEarlier = page.cursor != nil }
                 if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
+                if unreadPending {
+                    let opened = (try? await account.chat(chat.id)) ?? chat
+                    guard !Task.isCancelled, owner == account.ownerAccount else { return }
+                    unreadPending = false
+                    unread = anchor == nil ? account.unreadDivider(for: opened, owner: owner) : nil
+                }
+                placeUnreadBand(hasEarlier: page.cursor != nil)
                 account.reconcileOutbox(with: messages, in: chat.id)
                 account.reconcileReactions(page.reactions, in: chat.id)
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
-            guard marksRead, anchor == nil, atBottom,
+            guard marksRead, anchor == nil, atBottom, !defersReadForBand,
                   let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
             onReading?()
             do {
@@ -1660,6 +1716,14 @@ struct MobileWhatsAppReader: View {
             if self.error != error.localizedDescription { self.error = error.localizedDescription }
         }
     }
+    private func placeUnreadBand(hasEarlier: Bool) {
+        guard var divider = unread, !divider.settled, anchor == nil else { return }
+        let step = divider.place(in: items, hasEarlier: hasEarlier, canGrow: limit < WhatsAppInbox.UnreadDivider.longestPage)
+        unread = divider
+        if step == .earlier { limit = WhatsAppInbox.UnreadDivider.grown(limit) }
+        hold.showUnread(divider.band)
+    }
+
     private func send() {
         guard account.ownerAccount == owner, account.enqueueSend(draft, in: chat.id) != nil else { return }
         onReading?()

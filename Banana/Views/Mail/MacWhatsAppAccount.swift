@@ -568,7 +568,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 kind: existing.kind,
                 last_message_ts: max(existing.last_message_ts, item.createdAt),
                 archived: existing.archived,
-                unread: existing.unread
+                unread: existing.unread,
+                unread_count: existing.unread_count
             )
             updatedChats.sort { $0.last_message_ts > $1.last_message_ts }
             if updatedChats != chats { chats = updatedChats }
@@ -1014,6 +1015,11 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
               let receiptChat = result["chat"] as? String,
               receiptChat == chat || names.key(receiptChat) == names.key(chat),
               accountID == account else { throw WhatsAppInbox.Failure.invalidResponse }
+    }
+
+    func unreadDivider(for chat: WhatsAppChat) -> WhatsAppInbox.UnreadDivider? {
+        guard let accountID else { return nil }
+        return WhatsAppInbox.UnreadDivider(chat: chat, shownRead: readChanges.shownRead(account: accountID, chat: chat.id, lastMessage: chat.last_message_ts))
     }
 
     @discardableResult

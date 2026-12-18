@@ -12,7 +12,8 @@ extension MessagingRelayChat {
             archived: chat.archived,
             unread: chat.unread,
             preview: preview?.text ?? "",
-            previewMS: preview?.date.map(Self.milliseconds)
+            previewMS: preview?.date.map(Self.milliseconds),
+            unreadCount: chat.unread ? chat.unread_count : nil
         )
     }
 
@@ -32,7 +33,8 @@ extension MessagingRelayChat {
             kind: kind,
             last_message_ts: Date(timeIntervalSince1970: Double(lastMessageMS) / 1_000),
             archived: archived,
-            unread: unread
+            unread: unread,
+            unread_count: unreadCount
         )
     }
 }

@@ -878,3 +878,164 @@ private func reactionRow(_ id: String, to target: String, emoji: String, fromMe:
     #expect(WhatsAppReactionSummary.choices(mine: "🎉", room: 6) == Array(quick.prefix(5)) + ["🎉"])
     #expect(WhatsAppReactionSummary.choices(mine: "", room: 6) == quick)
 }
+
+private let unreadChat = "1@g.us"
+private let unreadStart = Date(timeIntervalSince1970: 1_797_400_000)
+
+private func unreadRow(_ id: String, at second: Int, fromMe: Bool = false, text: String? = nil,
+                       fields: [String: Any] = [:]) -> [String: Any] {
+    let body = text ?? id
+    let base: [String: Any] = ["ChatJID": unreadChat, "MsgID": id, "SenderName": fromMe ? "" : "Noor Haddad",
+                               "SenderJID": fromMe ? "15550100999@s.whatsapp.net" : "15550100101@s.whatsapp.net",
+                               "FromMe": fromMe, "Text": body, "DisplayText": body, "MediaType": "",
+                               "Revoked": false, "DeletedForMe": false,
+                               "Timestamp": ISO8601DateFormatter().string(from: unreadStart.addingTimeInterval(TimeInterval(second)))]
+    return base.merging(fields) { _, override in override }
+}
+
+private func unreadItems(_ rows: [[String: Any]]) throws -> [WhatsAppInbox.ChatItem] {
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": ["messages": Array(rows.reversed())]])
+    var names = WhatsAppNames()
+    try names.setLinkedAccount(Data(#"{"success":true,"data":{"linked_jid":"15550100999@s.whatsapp.net"}}"#.utf8))
+    let timeline = WhatsAppInbox.timeline(records: try WhatsAppInbox.records(data), cursor: nil, in: unreadChat, names: names)
+    #expect(timeline.messages.filter(\.FromMe).map(\.id) == rows.filter { $0["FromMe"] as? Bool == true }.map { $0["MsgID"] as! String })
+    return WhatsAppInbox.chatItems(timeline.messages, names: names)
+}
+
+private func unreadState(unread: Bool, count: Int?, last second: Int) -> WhatsAppChat {
+    WhatsAppChat(jid: unreadChat, name: "Study group", kind: "group",
+                 last_message_ts: unreadStart.addingTimeInterval(TimeInterval(second)), archived: false, unread: unread, unread_count: count)
+}
+
+private func mixedUnreadRun() -> [[String: Any]] {
+    [
+        unreadRow("r00", at: 0), unreadRow("r01", at: 60, fromMe: true), unreadRow("r02", at: 120),
+        unreadRow("u03", at: 180),
+        unreadRow("u04", at: 240, text: "", fields: ["DisplayText": "(message)", "PayloadKind": "stub:GROUP_PARTICIPANT_ADD"]),
+        unreadRow("u05", at: 300, text: "[Album: 2 images]"),
+        unreadRow("u06", at: 301, text: "Sent image", fields: ["MediaType": "image"]),
+        unreadRow("u07", at: 302, text: "Sent image", fields: ["MediaType": "image"]),
+        unreadRow("u08", at: 360, fromMe: true),
+        unreadRow("u09", at: 420, text: "", fields: ["DisplayText": "(message)", "PayloadKind": "protocolMessage:GROUP_MEMBER_LABEL_CHANGE"]),
+        unreadRow("u10", at: 480, text: "", fields: ["ReactionToID": "u03", "ReactionEmoji": "👍"]),
+        unreadRow("u11", at: 540),
+    ]
+}
+
+@Test func theUnreadBandSitsAboveTheFirstUnreadMessageAndCountsOnlyWhatTheInboxCounts() throws {
+    let items = try unreadItems(mixedUnreadRun())
+    #expect(items.map(\.id) == ["r00", "r01", "r02", "u03", "u04", "u05", "u08", "u11"])
+    #expect(items.first { $0.id == "u05" }?.photos.map(\.id) == ["u06", "u07"])
+    var divider = try #require(WhatsAppInbox.UnreadDivider(chat: unreadState(unread: true, count: 5, last: 540), shownRead: nil))
+    let opening = divider.place(in: items, hasEarlier: false, canGrow: true)
+    #expect(opening == .done)
+    #expect(divider.band == WhatsAppInbox.UnreadBand(item: "u03", count: 4))
+    #expect(divider.band?.label == "4 unread messages")
+}
+
+@Test func theUnreadBandStaysPutWhileMessagesArriveAndAfterTheChatIsRead() throws {
+    let snapshot = unreadState(unread: true, count: 5, last: 540)
+    let arrivals = mixedUnreadRun() + [unreadRow("n12", at: 600), unreadRow("n13", at: 660, text: "[Album: 1 images]"),
+                                     unreadRow("n14", at: 661, text: "Sent image", fields: ["MediaType": "image"])]
+    var divider = try #require(WhatsAppInbox.UnreadDivider(chat: snapshot, shownRead: nil))
+    let opening = divider.place(in: try unreadItems(mixedUnreadRun()), hasEarlier: false, canGrow: true)
+    #expect(opening == .done)
+    let placed = divider.band
+    let afterArrivals = divider.place(in: try unreadItems(arrivals), hasEarlier: false, canGrow: true)
+    #expect(afterArrivals == .done)
+    #expect(divider.band == placed)
+
+    var openedAfterArrivals = try #require(WhatsAppInbox.UnreadDivider(chat: snapshot, shownRead: nil))
+    _ = openedAfterArrivals.place(in: try unreadItems(arrivals), hasEarlier: false, canGrow: true)
+    #expect(openedAfterArrivals.band == WhatsAppInbox.UnreadBand(item: "u03", count: 6))
+
+    var read = snapshot
+    read.unread = false
+    read.unread_count = 0
+    #expect(WhatsAppInbox.UnreadDivider(chat: read, shownRead: nil) == nil)
+    #expect(WhatsAppInbox.UnreadDivider(chat: snapshot, shownRead: true) == nil)
+}
+
+@Test func markUnreadShowsOneUnreadMessageAboveTheNewestIncomingMessage() throws {
+    let items = try unreadItems(mixedUnreadRun() + [unreadRow("o12", at: 600, fromMe: true)])
+    let marked = unreadState(unread: true, count: 0, last: 600)
+    let pending = unreadState(unread: false, count: 0, last: 600)
+    for (chat, shownRead) in [(marked, nil), (pending, false)] as [(WhatsAppChat, Bool?)] {
+        var divider = try #require(WhatsAppInbox.UnreadDivider(chat: chat, shownRead: shownRead))
+        #expect(divider.run == 1)
+        _ = divider.place(in: items, hasEarlier: true, canGrow: true)
+        #expect(divider.band == WhatsAppInbox.UnreadBand(item: "u11", count: 1))
+        #expect(divider.band?.label == "1 unread message")
+    }
+}
+
+@Test func anUnreadChatWithoutACountDrawsNoBand() {
+    #expect(WhatsAppInbox.UnreadDivider(chat: unreadState(unread: true, count: nil, last: 540), shownRead: nil) == nil)
+    #expect(WhatsAppInbox.UnreadDivider(chat: unreadState(unread: false, count: nil, last: 540), shownRead: nil) == nil)
+    #expect(WhatsAppInbox.UnreadDivider(chat: unreadState(unread: false, count: nil, last: 540), shownRead: false)?.run == 1)
+}
+
+@Test func anUnreadRunLongerThanThePageReadsALongerPageUntilTheLongestOne() throws {
+    let rows = (0..<6).map { unreadRow("m\($0)", at: $0 * 60, fromMe: $0 == 0) }
+    let items = try unreadItems(rows)
+    let chat = unreadState(unread: true, count: 9, last: 300)
+    var growing = try #require(WhatsAppInbox.UnreadDivider(chat: chat, shownRead: nil))
+    let firstPage = growing.place(in: items, hasEarlier: true, canGrow: true)
+    #expect(firstPage == .earlier)
+    #expect(growing.band == nil && !growing.settled)
+    var capped = growing
+    let longestPage = capped.place(in: items, hasEarlier: true, canGrow: false)
+    #expect(longestPage == .done)
+    #expect(capped.band == WhatsAppInbox.UnreadBand(item: "m1", count: 9))
+    var whole = growing
+    let wholeHistory = whole.place(in: items, hasEarlier: false, canGrow: true)
+    #expect(wholeHistory == .done)
+    #expect(whole.band == WhatsAppInbox.UnreadBand(item: "m1", count: 5))
+    #expect([75, 150, 250].map(WhatsAppInbox.UnreadDivider.grown) == [150, 250, 250])
+    #expect([50, 100, 200].map(WhatsAppInbox.UnreadDivider.grown) == [100, 200, 250])
+}
+
+@Test func aChatOpenedWithUnreadMessagesHoldsTheBandUntilThePersonScrolls() {
+    let band = WhatsAppInbox.UnreadBand(item: "u03", count: 4)
+    var hold = WhatsAppInbox.ReadingHold(anchor: nil)
+    hold.showUnread(nil)
+    #expect(hold.target == .latest)
+    hold.showUnread(band)
+    #expect(hold.target == .unread("u03"))
+    hold.userStopped(atLatest: true)
+    #expect(hold.target == .unread("u03"))
+    hold.userMoved()
+    #expect(hold.target == nil)
+    hold.userStopped(atLatest: true)
+    hold.showUnread(band)
+    #expect(hold.target == .latest)
+
+    var found = WhatsAppInbox.ReadingHold(anchor: "found")
+    found.showUnread(band)
+    #expect(found.target == .message("found"))
+    found.show(anchor: nil)
+    found.showUnread(band)
+    #expect(found.target == .latest)
+
+    var sending = WhatsAppInbox.ReadingHold(anchor: nil)
+    sending.show(anchor: nil)
+    sending.showUnread(band)
+    #expect(sending.target == .latest)
+}
+
+@Test func theUnreadRunFitsWhenEverythingFromTheBandDownIsOnScreen() {
+    #expect(WhatsAppInbox.UnreadBand.runFits(bandTop: 100, contentHeight: 700, visibleHeight: 600))
+    #expect(!WhatsAppInbox.UnreadBand.runFits(bandTop: 50, contentHeight: 700, visibleHeight: 600))
+    #expect(!WhatsAppInbox.UnreadBand.runFits(bandTop: 0, contentHeight: 0, visibleHeight: 0))
+    #expect(WhatsAppInbox.UnreadBand(item: "a", count: 12).label == "12 unread messages")
+}
+
+@Test func chatListsCarryTheUnreadCountWhenTheStoreHasOne() throws {
+    let rows: [[String: Any]] = [
+        ["jid": "1@g.us", "name": "", "kind": "group", "archived": false, "last_message_ts": "2026-12-01T12:00:00Z",
+         "unread": true, "unread_count": 3],
+        ["jid": "2@g.us", "name": "", "kind": "group", "archived": false, "last_message_ts": "2026-12-01T12:00:00Z", "unread": true],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
+    #expect(try WhatsAppInbox.chats(data).map(\.unread_count) == [3, nil])
+}

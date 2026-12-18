@@ -205,6 +205,25 @@ final class MessagingRelaySyncTests: XCTestCase {
         XCTAssertEqual(fromOlderMac.preview, "Dinner at 7")
     }
 
+    func testAnUnreadCountTravelsWithItsChatAndAnOlderMacSendsNone() throws {
+        var chat = listing(1, unread: [0]).first!
+        chat.unreadCount = 4
+        let encoded = try JSONEncoder().encode(relayState([chat]))
+        XCTAssertEqual(try JSONDecoder().decode(MessagingRelayState.self, from: encoded).chats.first?.unreadCount, 4)
+
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var chats = try XCTUnwrap(object["chats"] as? [[String: Any]])
+        chats[0].removeValue(forKey: "unreadCount")
+        object["chats"] = chats
+        let older = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(MessagingRelayState.self, from: older).chats.first
+        XCTAssertEqual(decoded?.unread, true)
+        XCTAssertNil(decoded?.unreadCount)
+
+        let read = listing(1).first!
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(read), as: UTF8.self).contains("unreadCount"))
+    }
+
     func testACloudCopyWaitsWhileTheMacAnswersDirectly() {
         XCTAssertTrue(MessagingRelayState.cloudCopyApplies(sinceLive: nil))
         XCTAssertFalse(MessagingRelayState.cloudCopyApplies(sinceLive: .seconds(5)))

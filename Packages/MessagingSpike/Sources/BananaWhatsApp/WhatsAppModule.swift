@@ -18,7 +18,7 @@ public enum WhatsAppAction {
     case changeChat(String, ChatChange)
     case markRead(chat: String, through: String)
     case readReceipts(chat: String, through: String?)
-    case history(String)
+    case history(String, limit: Int? = nil)
     case contacts, groups, linkedAccount
     case vote(chat: String, poll: String, options: [String])
     case createPoll(chat: String, question: String, options: [String], multiple: Bool)
@@ -169,9 +169,13 @@ public struct WhatsAppModule {
                 arguments += ["--through-message-id", through]
             }
             arguments.append("--receipts")
-        case let .history(jid):
+        case let .history(jid, limit):
             try validate(jid)
             arguments += ["--read-only", "--json", "messages", "list", "--chat", jid]
+            if let limit {
+                guard (1...WhatsAppInbox.UnreadDivider.longestPage).contains(limit) else { throw WhatsAppFailure.invalidConversation }
+                arguments += ["--limit", String(limit)]
+            }
         case .groups: arguments += ["--read-only", "--json", "groups", "list", "--limit", "100000"]
         case .linkedAccount: arguments += ["--read-only", "--json", "auth", "status"]
         case .contacts:

@@ -8,6 +8,7 @@ public struct WhatsAppChat: Codable, Identifiable, Equatable, Sendable {
     public let last_message_ts: Date
     public let archived: Bool
     public var unread: Bool
+    public var unread_count: Int? = nil
     public var id: String { jid }
     public var title: String { WhatsAppNames().title(self) }
     public static func nativeChatURL(jid: String) -> URL? {
@@ -166,6 +167,8 @@ public struct WhatsAppText: Codable, Identifiable, Equatable, Sendable {
             (ReactionToID ?? "").isEmpty && (ReactionEmoji ?? "").isEmpty &&
             (DisplayText != "(message)" || !Text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
+
+    public var countsAsUnread: Bool { isInboundReadBoundary && BananaNotice == nil && albumPhotoCount == nil }
 
     public var receiptLabel: String? {
         guard FromMe, !Revoked, !DeletedForMe else { return nil }
@@ -617,12 +620,25 @@ public enum WhatsAppInbox {
     }
 
     struct ReadingHold: Equatable, Sendable {
-        enum Target: Equatable, Sendable { case latest, message(String), top(String) }
+        enum Target: Equatable, Sendable { case latest, message(String), top(String), unread(String) }
         private(set) var target: Target?
+        private var unreadOffered: Bool
 
-        init(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+        init(anchor: String?) {
+            target = anchor.map(Target.message) ?? .latest
+            unreadOffered = anchor != nil
+        }
 
-        mutating func show(anchor: String?) { target = anchor.map(Target.message) ?? .latest }
+        mutating func show(anchor: String?) {
+            target = anchor.map(Target.message) ?? .latest
+            unreadOffered = true
+        }
+
+        mutating func showUnread(_ band: UnreadBand?) {
+            guard !unreadOffered, let band else { return }
+            unreadOffered = true
+            if target == .latest { target = .unread(band.item) }
+        }
 
         mutating func keepAtTop(_ id: String?) {
             if let id { target = .top(id) }
@@ -632,6 +648,63 @@ public enum WhatsAppInbox {
 
         mutating func userStopped(atLatest: Bool) {
             if target == nil && atLatest { target = .latest }
+        }
+    }
+
+    struct UnreadBand: Equatable, Sendable {
+        let item: String
+        let count: Int
+        var label: String { count == 1 ? "1 unread message" : "\(count) unread messages" }
+        static let identifier = "whatsapp.unread"
+        static let contextAbove = 0.15
+
+        static func runFits(bandTop: Double, contentHeight: Double, visibleHeight: Double) -> Bool {
+            visibleHeight > 0 && contentHeight - bandTop <= visibleHeight + 1
+        }
+    }
+
+    struct UnreadDivider: Equatable, Sendable {
+        enum Step: Equatable, Sendable { case done, earlier }
+        static let longestPage = 250
+
+        let run: Int
+        let through: Date?
+        private(set) var band: UnreadBand?
+        private(set) var settled = false
+
+        init?(chat: WhatsAppChat, shownRead: Bool?) {
+            switch shownRead {
+            case true?: return nil
+            case false?: run = max(chat.unread_count ?? 0, 1)
+            case nil:
+                guard chat.unread, let count = chat.unread_count else { return nil }
+                run = max(count, 1)
+            }
+            through = chat.last_message_ts.timeIntervalSince1970 > 0 ? chat.last_message_ts : nil
+        }
+
+        static func grown(_ limit: Int) -> Int { min(longestPage, max(limit, 1) * 2) }
+
+        mutating func place(in items: [ChatItem], hasEarlier: Bool, canGrow: Bool) -> Step {
+            guard !settled else { return .done }
+            let rows = items.enumerated().flatMap { index, item in ([item.message] + item.photos).map { (item: index, message: $0) } }
+            var remaining = run
+            var start: Int?
+            for position in rows.indices.reversed() where rows[position].message.isInboundReadBoundary && within(rows[position].message) {
+                remaining -= 1
+                if remaining == 0 { start = position; break }
+            }
+            if start == nil && hasEarlier && canGrow { return .earlier }
+            settled = true
+            let unread = rows[(start ?? rows.startIndex)...].filter(\.message.countsAsUnread)
+            guard let first = unread.first else { return .done }
+            band = UnreadBand(item: items[first.item].id, count: unread.count + (start == nil && hasEarlier ? remaining : 0))
+            return .done
+        }
+
+        private func within(_ message: WhatsAppText) -> Bool {
+            guard let through, let time = message.Timestamp else { return true }
+            return time <= through
         }
     }
 
