@@ -72,7 +72,7 @@ export function bookingEmail(kind, b, { from }) {
   const change = { label: "Change or cancel", url: b.manageUrl };
   const shapes = {
     confirmed: { subject: `Booked: ${what}, ${when}`, title: "You're booked", lines: [esc(what), esc(when), placeLine(b)], button: change,
-      after: "The invite from Google Calendar is on its way too." + othersLine(b.others, zone) },
+      after: [b.invite === "failed" ? "" : "The invite from Google Calendar is on its way too.", othersLine(b.others, zone)].filter(Boolean).join("<br><br>") },
     reminder24: { subject: `Tomorrow: ${what}`, title: "Tomorrow", lines: [esc(what), esc(when), placeLine(b)], button: change },
     reminder1: { subject: `In an hour: ${what}`, title: "In an hour", lines: [esc(what), esc(when), placeLine(b)], button: change },
     moved: { subject: `Moved: ${what}, ${when}`, title: "Your time moved", lines: [`${esc(b.hostName)} moved it to:`, esc(when), placeLine(b)], button: change },
@@ -115,7 +115,8 @@ export function hostBookingEmail(kind, b, { from }) {
     hostConfirmed: {
       subject: `Booked: ${guest} — ${b.type_title}, ${when}`,
       title: `${guest} booked ${b.type_title}`,
-      lines: [esc(when), guestContact ? `Guest: ${esc(guestContact)}` : "", hostPlaceLine(b, guest), noteLine].filter(Boolean),
+      lines: [esc(when), guestContact ? `Guest: ${esc(guestContact)}` : "", hostPlaceLine(b, guest), noteLine,
+        b.invite === "failed" ? "Banana couldn't add them to the Google Calendar event: reconnect Google Calendar in Banana." : ""].filter(Boolean),
       button: manage,
     },
     hostMoved: {
@@ -141,7 +142,7 @@ function othersLine(others, zone) {
   if (!others?.length) return "";
   const items = others.map(({ row, manageUrl }) =>
     `<a href="${esc(manageUrl)}">${esc(row.type_title)}, ${esc(whenLine(Number(row.start_at), Number(row.end_at), zone))}</a>`);
-  return `<br><br>You also have:<br>${items.join("<br>")}`;
+  return `You also have:<br>${items.join("<br>")}`;
 }
 
 export function codeEmail(to, code, { from }) {

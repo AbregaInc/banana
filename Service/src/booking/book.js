@@ -406,8 +406,8 @@ async function confirmedNews(ctx, id, host) {
   if (fresh.invite === "sent") {
     const zone = host?.accountZone ?? type?.timeZone ?? "UTC";
     await pushHost(ctx, fresh.account_id, `${fresh.guest_name ?? "Someone"} booked ${fresh.type_title}, ${shortWhen(Number(fresh.start_at), zone)}`, `bk-${fresh.manage_id}`, { row: fresh });
-    await mailHost(ctx, "hostConfirmed", fresh, host);
   }
+  await mailHost(ctx, "hostConfirmed", fresh, host);
 }
 
 export function icsFor(ctx, row, host, type, ref) {
