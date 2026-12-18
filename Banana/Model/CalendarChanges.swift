@@ -150,7 +150,8 @@ final class CalendarChanges: ObservableObject {
         await OccurrenceStore.shared.recompute(reason: reason)
     }
 
-    private func publish(_ next: [PendingChange<CalendarChange>]) {
+    private func publish(_ queued: [PendingChange<CalendarChange>]) {
+        let next = queued.filter { $0.supersededBy == nil }
         entries = next
         written.formIntersection(next.map(\.id))
         ToastCenter.shared.holdHidden(CalendarChangeRules.hidden(next), for: "calendar")

@@ -15,12 +15,13 @@ struct PendingChange<Change: Codable & Sendable & Equatable>: Codable, Identifia
     var attempts = 0
     var retryAt: Date?
     var lastError: String?
+    var supersededBy: UUID?
 
     var isFailed: Bool { state == .failed }
     var isRetrying: Bool { state != .failed && attempts > 0 }
 
     func isDue(at now: Date) -> Bool {
-        state == .waiting && (retryAt ?? .distantPast) <= now
+        state == .waiting && supersededBy == nil && (retryAt ?? .distantPast) <= now
     }
 }
 
@@ -103,7 +104,7 @@ final class PendingChangeQueue<Change: Codable & Sendable & Equatable>: Observab
         case .empty:
             changes = []
         case .loaded(let stored):
-            changes = stored.map(PendingChangeRules.afterRelaunch)
+            changes = stored.filter { $0.supersededBy == nil }.map(PendingChangeRules.afterRelaunch)
         case .corrupt(let error, let quarantinedTo):
             changes = []
             restoreProblem = "Saved changes could not be read."
@@ -121,7 +122,13 @@ final class PendingChangeQueue<Change: Codable & Sendable & Equatable>: Observab
     func enqueue(_ change: Change, holdUntil: Date? = nil,
                  replacing supersedes: (Change) -> Bool = { _ in false }) throws -> UUID {
         let entry = PendingChange(id: UUID(), change: change, createdAt: now(), retryAt: holdUntil)
-        let next = changes.filter { $0.state == .sending || !supersedes($0.change) } + [entry]
+        let next = changes.compactMap { existing -> PendingChange<Change>? in
+            guard supersedes(existing.change) else { return existing }
+            guard existing.state == .sending else { return nil }
+            var replaced = existing
+            replaced.supersededBy = entry.id
+            return replaced
+        } + [entry]
         try persist(next)
         changes = next
         resume()
@@ -169,6 +176,10 @@ final class PendingChangeQueue<Change: Codable & Sendable & Equatable>: Observab
             guard let sending = entry(next.id) else { continue }
             let result = await send(sending)
             guard let current = entry(next.id) else { continue }
+            if current.supersededBy != nil {
+                save(changes.filter { $0.id != current.id })
+                continue
+            }
             let settled = PendingChangeRules.after(result, current, now: now(), jitter: jitter())
             if let settled {
                 save(changes.map { $0.id == settled.id ? settled : $0 })
