@@ -32,6 +32,9 @@ final class ShellSearch: ObservableObject {
             if let page { pageQuery.set(text, for: page.scope) }
             updateFieldMode()
             textChanged()
+            #if !BANANA_PUBLIC
+            if ShellPageSearch.leavesMailSearch(page: page, text: text) { leaveMailSearch() }
+            #endif
         }
     }
     @Published private(set) var page: ShellPageSearch? { didSet { updateFieldMode() } }
@@ -46,7 +49,18 @@ final class ShellSearch: ObservableObject {
     }
     let pageQuery = PageQuery()
 
+    private var sectionPage: ShellPageSearch?
+
     func show(page next: ShellPageSearch?) {
+        sectionPage = next
+        #if BANANA_PUBLIC
+        present(page: next)
+        #else
+        present(page: ShellPageSearch.shown(section: next, mailSearchShowing: mailWords != nil))
+        #endif
+    }
+
+    private func present(page next: ShellPageSearch?) {
         guard next != page else { return }
         let restored = pageQuery.words.text(on: next)
         if focused { focusRequests.send(false) }
@@ -126,6 +140,21 @@ final class ShellSearch: ObservableObject {
             textChanged()
         }
         #endif
+        #if !BANANA_PUBLIC
+        mailSearchWatch = MailApplication.shared.$session
+            .map { session -> AnyPublisher<MailScope?, Never> in
+                guard let session else { return Just(nil).eraseToAnyPublisher() }
+                return session.navigation.$scope.map(Optional.some).eraseToAnyPublisher()
+            }
+            .switchToLatest()
+            .combineLatest(Self.sectionChanges)
+            .map { scope, section -> String? in
+                guard section == .mail, case .search(let expression)? = scope?.place else { return nil }
+                return expression
+            }
+            .removeDuplicates()
+            .sink { [weak self] in self?.showMailSearch($0) }
+        #endif
         accountChanges = BananaAccount.shared.$account
             .map { $0?.id }
             .removeDuplicates()
@@ -140,6 +169,9 @@ final class ShellSearch: ObservableObject {
 
     func submitSearch() {
         if mode == .page || mode == .filtered {
+            #if !BANANA_PUBLIC
+            if let words = ShellPageSearch.searchesMailAgain(page: page, text: text, showing: mailWords) { searchMail(again: words) }
+            #endif
             focusRequests.send(false)
             return
         }
@@ -253,6 +285,43 @@ final class ShellSearch: ObservableObject {
     }
 
     private var mailSentences: [String: String] = [:]
+
+    #if !BANANA_PUBLIC
+    private var mailWords: String?
+    private var mailSearchWatch: AnyCancellable?
+
+    private static var sectionChanges: AnyPublisher<AppSection, Never> {
+        #if os(macOS)
+        MacNavigator.shared.$section.removeDuplicates().eraseToAnyPublisher()
+        #else
+        ShellNavigation.shared.$state.map(\.tab).removeDuplicates().eraseToAnyPublisher()
+        #endif
+    }
+
+    private func showMailSearch(_ expression: String?) {
+        let words = expression.map { MailPlacesModel.searchWords($0, typed: mailSentences[$0]) }
+        mailWords = words
+        if let words { pageQuery.set(words, for: ShellPageSearch.mail.scope) }
+        let next = ShellPageSearch.shown(section: sectionPage, mailSearchShowing: words != nil)
+        if next == page, let words {
+            if text != words { text = words }
+        } else {
+            present(page: next)
+        }
+    }
+
+    private func leaveMailSearch() {
+        DispatchQueue.main.async {
+            MailApplication.shared.session?.leaveSearch()
+        }
+    }
+
+    private func searchMail(again words: String) {
+        let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
+        mailSentences = [expression: words]
+        MailApplication.shared.session?.search(MailScope(place: .search(expression)), emailOnly: false)
+    }
+    #endif
 
     func edit(mailSearch expression: String) {
         let filter = LiveFilter.fromSearchExpression(expression, scope: "mail")
@@ -515,15 +584,10 @@ final class ShellSearch: ObservableObject {
             clear()
             #if !BANANA_PUBLIC
             Self.show(.mail)
-            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            if FeatureAccessStore.shared.whatsAppAvailable {
-                MessagesInboxController.shared.accountScope = .email
-            }
-            #endif
             MailApplication.shared.start()
             let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
             mailSentences = [expression: words]
-            MailApplication.shared.session?.switchTo(MailScope(place: .search(expression)))
+            MailApplication.shared.session?.search(MailScope(place: .search(expression)), emailOnly: ShellMailOpener.searchesEmailOnly)
             #endif
         case .notes:
             clear()
@@ -590,15 +654,18 @@ enum ShellMailOpener {
         open(id, scope: MailScope(place: .search(LiveFilterParser.parse(words, scope: "mail").searchExpression), localSearchOnly: true))
     }
 
-    static func open(_ id: MailConversationID, scope: MailScope) {
+    static var searchesEmailOnly: Bool {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if FeatureAccessStore.shared.whatsAppAvailable {
-            MessagesInboxController.shared.accountScope = .email
-        }
+        FeatureAccessStore.shared.whatsAppAvailable
+        #else
+        false
         #endif
+    }
+
+    static func open(_ id: MailConversationID, scope: MailScope) {
         MailApplication.shared.start()
         guard let session = MailApplication.shared.session else { return }
-        session.switchTo(scope)
+        session.search(scope, emailOnly: searchesEmailOnly)
         if session.feed.shown.rows.contains(where: { $0.id == id }) { session.open(id); return }
         waiting = session.feed.$shown
             .first { $0.rows.contains { $0.id == id } }

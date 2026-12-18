@@ -172,10 +172,13 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             switch command {
             case .reveal(let id, let beyond): self?.reveal(id, beyond: beyond)
             case .scrollToTop: self?.scrollToTop()
+            case .restore(let viewport): self?.restore(viewport)
             }
         }.store(in: &subscriptions)
 
-        if let cursor = session.model.cursor {
+        if let viewport = session.model.restorableViewport {
+            collectionView.pendingRestore = { [weak self] in self?.restore(viewport) }
+        } else if let cursor = session.model.cursor {
             collectionView.pendingRestore = { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
         NotificationCenter.default.addObserver(self, selector: #selector(textSizeChanged),
@@ -320,6 +323,17 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
 
     private func scrollToTop() {
         collectionView.setContentOffset(CGPoint(x: 0, y: -collectionView.adjustedContentInset.top), animated: false)
+    }
+
+    private func restore(_ viewport: MailViewport) {
+        guard let path = dataSource.indexPath(for: viewport.firstRow),
+              let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return }
+        let inset = collectionView.adjustedContentInset
+        let highest = max(-inset.top, collectionView.contentSize.height + inset.bottom - collectionView.bounds.height)
+        let target = min(max(frame.minY - CGFloat(viewport.offset) - inset.top, -inset.top), highest)
+        if abs(target - collectionView.contentOffset.y) > 0.5 {
+            collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target), animated: false)
+        }
     }
 
     private func reveal(_ id: MailConversationID, beyond: MailDirection?) {

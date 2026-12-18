@@ -245,6 +245,19 @@ final class MailCommandState: ObservableObject {
 enum MailHostCommand: Equatable, Sendable {
     case reveal(MailConversationID, beyond: MailDirection?)
     case scrollToTop
+    case restore(MailViewport)
+}
+
+struct MailSearchOrigin: Equatable {
+    var scope: MailScope
+    var selection: MessagesAccountSelection?
+    var lane: MessagesInboxLane?
+
+    static func kept(entering target: MailScope, from current: MailSearchOrigin, keeping origin: MailSearchOrigin?) -> MailSearchOrigin? {
+        guard case .search = target.place else { return nil }
+        if case .search = current.scope.place { return origin }
+        return current
+    }
 }
 
 @MainActor
@@ -593,6 +606,47 @@ final class MailSession {
     }
 
     func switchTo(_ target: MailScope) {
+        let origin = MailSearchOrigin.kept(entering: target, from: currentPlace, keeping: searchOrigin)
+        move(to: target)
+        searchOrigin = origin
+    }
+
+    func search(_ target: MailScope, emailOnly: Bool) {
+        guard case .search = target.place else { return switchTo(target) }
+        let origin = MailSearchOrigin.kept(entering: target, from: currentPlace, keeping: searchOrigin)
+        let narrowed = emailOnly ? inboxController.map { MessagesAccountSelection(.email, account: $0.emailAccount) } : nil
+        move(to: target, selection: narrowed)
+        searchOrigin = origin
+    }
+
+    var isSearching: Bool {
+        if case .search = scope.place { return true }
+        return false
+    }
+
+    var canGoBack: Bool { navigation.composer == nil && (navigation.open != nil || isSearching) }
+
+    func leaveSearch() {
+        guard isSearching else { return }
+        let origin = searchOrigin
+        move(to: origin?.scope ?? Self.inbox, selection: origin?.selection, lane: origin?.lane)
+        searchOrigin = nil
+    }
+
+    func goBack() {
+        guard canGoBack else { return }
+        if navigation.open != nil { close() } else { leaveSearch() }
+    }
+
+    private(set) var searchOrigin: MailSearchOrigin?
+
+    private var inboxController: MessagesInboxController? { (source as? MessagesCompositeSource)?.controller }
+
+    private var currentPlace: MailSearchOrigin {
+        MailSearchOrigin(scope: scope, selection: inboxController?.selection, lane: inboxController?.lane)
+    }
+
+    private func move(to target: MailScope, selection: MessagesAccountSelection? = nil, lane: MessagesInboxLane? = nil) {
         guard target != scope else { return }
         pendingOpenRestore = nil
         closeComposer()
@@ -600,6 +654,10 @@ final class MailSession {
         if isEntered { end() }
         if scope.before != nil { lists.removeValue(forKey: scope) }
         else if case .search = scope.place { lists.removeValue(forKey: scope) }
+        if let inboxController {
+            if let selection, inboxController.selection != selection { inboxController.selection = selection }
+            if let lane, inboxController.lane != lane { inboxController.lane = lane }
+        }
         scope = target
         navigation.scope = target
         pane.follow(model)
@@ -978,7 +1036,11 @@ final class MailSession {
         case .askGmail:
             guard isEntered else { break }
             source.askGmail(model.scope)
-        case .scrollPage, .restoreViewport, .checkNow, .leaveSearch, .clearFilters:
+        case .restoreViewport(let viewport):
+            hostCommands.send(.restore(viewport))
+        case .leaveSearch:
+            leaveSearch()
+        case .scrollPage, .checkNow, .clearFilters:
             break
         }
     }

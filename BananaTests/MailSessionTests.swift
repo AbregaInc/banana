@@ -747,6 +747,85 @@ final class MailSessionTests: XCTestCase {
         XCTAssertEqual(h.model.rows[2].isUnread, reading)
     }
 
+    func testEscapeLeavesASearchForThePlaceItStartedFromWithItsCursorAndScroll() throws {
+        let h = Harness()
+        h.session.show(.all)
+        let all = h.model
+        _ = h.press("j"); _ = h.press("j")
+        let cursor = h.cursor
+        let row = h.model.rows[1]
+        h.session.send(.scrolled(MailViewport(firstRow: row.id, key: row.key, offset: -14, rowsOnScreen: 6)))
+        let viewport = try XCTUnwrap(h.model.viewport)
+        var commands: [MailHostCommand] = []
+        let watching = h.session.hostCommands.sink { commands.append($0) }
+        h.session.switchTo(MailScope(place: .search("review")))
+        XCTAssertFalse(h.shown.isEmpty)
+        XCTAssertEqual(h.session.searchOrigin?.scope, MailScope(place: .mailbox(.all)))
+        commands.removeAll()
+        _ = h.session.handle(.escape)
+        XCTAssertEqual(h.session.scope, MailScope(place: .mailbox(.all)))
+        XCTAssertTrue(h.model === all, "the list left behind is the list returned to")
+        XCTAssertEqual(h.cursor, cursor)
+        XCTAssertEqual(commands.first, .restore(viewport))
+        XCTAssertFalse(commands.contains(.scrollToTop))
+        XCTAssertEqual(h.model.restorableViewport, viewport, "a list view made after the switch scrolls to the same spot")
+        XCTAssertNil(h.session.searchOrigin)
+        withExtendedLifetime(watching) {}
+    }
+
+    func testEveryWayBackOutOfASearchReturnsToWhereTheFirstSearchStarted() {
+        let h = Harness()
+        h.session.show(.sent)
+        h.session.switchTo(MailScope(place: .search("review")))
+        h.session.switchTo(MailScope(place: .search("design")))
+        XCTAssertTrue(h.session.canGoBack)
+        h.session.goBack()
+        XCTAssertEqual(h.session.scope, MailScope(place: .mailbox(.sent)), "a refined search still leaves to Sent")
+        XCTAssertFalse(h.session.canGoBack)
+
+        h.session.switchTo(MailScope(place: .search("review")))
+        let first = h.model.rows[0].id
+        h.session.open(first)
+        XCTAssertEqual(h.open, first.thread)
+        _ = h.session.handle(.escape)
+        XCTAssertNil(h.open)
+        XCTAssertTrue(h.session.isSearching, "the first Escape closes the message and keeps the results")
+        _ = h.session.handle(.escape)
+        XCTAssertEqual(h.session.scope, MailScope(place: .mailbox(.sent)))
+
+        h.session.switchTo(MailScope(place: .search("review")))
+        h.session.show(.all)
+        XCTAssertNil(h.session.searchOrigin, "picking a place ends the search")
+        h.session.switchTo(MailScope(place: .search("design")))
+        h.session.open(h.model.rows[0].id)
+        h.session.goBack()
+        XCTAssertTrue(h.session.isSearching)
+        h.session.leaveSearch()
+        XCTAssertEqual(h.session.scope, MailScope(place: .mailbox(.all)))
+        h.session.leaveSearch()
+        XCTAssertEqual(h.session.scope, MailScope(place: .mailbox(.all)), "leaving when not searching changes nothing")
+
+        h.session.switchTo(MailScope(place: .search("review")))
+        h.session.compose()
+        XCTAssertNotNil(h.session.composer)
+        XCTAssertFalse(h.session.canGoBack, "⌘[ belongs to an open composer")
+        h.session.goBack()
+        XCTAssertTrue(h.session.isSearching)
+    }
+
+    func testASearchRemembersOnlyThePlaceItWasEnteredFrom() {
+        let inbox = MailSearchOrigin(scope: MailSession.inbox)
+        let sent = MailSearchOrigin(scope: MailScope(place: .mailbox(.sent)), selection: MessagesAccountSelection(.all), lane: .secondary)
+        let search = MailScope(place: .search("plans"))
+        let searching = MailSearchOrigin(scope: search)
+        XCTAssertEqual(MailSearchOrigin.kept(entering: search, from: sent, keeping: nil), sent)
+        XCTAssertEqual(MailSearchOrigin.kept(entering: search, from: sent, keeping: inbox), sent)
+        XCTAssertEqual(MailSearchOrigin.kept(entering: MailScope(place: .search("more")), from: searching, keeping: sent), sent)
+        XCTAssertNil(MailSearchOrigin.kept(entering: MailScope(place: .search("more")), from: searching, keeping: nil))
+        XCTAssertNil(MailSearchOrigin.kept(entering: MailSession.inbox, from: searching, keeping: sent))
+        XCTAssertNil(MailSearchOrigin.kept(entering: MailScope(place: .mailbox(.all)), from: sent, keeping: nil))
+    }
+
     func testReturnOpensTheCursorsConversationAndEscapeClosesIt() {
         let h = Harness()
         _ = h.press("j")

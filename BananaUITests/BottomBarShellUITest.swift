@@ -464,12 +464,17 @@ final class BottomBarShellUITest: XCTestCase {
         capture.name = "Mail query and result count"
         capture.lifetime = .keepAlways
         add(capture)
+        XCTAssertEqual(field.value as? String, "the", "the field holds the words of the search on screen")
+        XCTAssertTrue(app.buttons["shell.field.clear"].exists)
         place.tap()
         let edit = app.buttons["Edit search"].firstMatch
         XCTAssertTrue(edit.waitForExistence(timeout: 3), app.debugDescription)
         edit.tap()
-        XCTAssertTrue(any(app, "shell.hit.mail").waitForExistence(timeout: 5), "the field opens on the same words")
         XCTAssertEqual(field.value as? String, "the")
+        XCTAssertFalse(any(app, "shell.hit.mail").waitForExistence(timeout: 1), "editing changes the mail search in place")
+        app.buttons["shell.field.clear"].tap()
+        XCTAssertTrue(any(app, "mail.search.close").waitForNonExistence(timeout: 5), "clearing the words leaves the search")
+        XCTAssertFalse(any(app, "mail.list.placeMenu").label.contains("“the”"))
     }
 
     func testLongMailSearchKeepsItsCountAndActionsVisibleAtLargeText() throws {

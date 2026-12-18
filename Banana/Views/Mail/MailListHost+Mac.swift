@@ -114,10 +114,13 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             switch command {
             case .reveal(let id, let beyond): self?.reveal(id, beyond: beyond)
             case .scrollToTop: self?.scrollToTop()
+            case .restore(let viewport): self?.restore(viewport)
             }
         }.store(in: &subscriptions)
 
-        if let cursor = session.model.cursor {
+        if let viewport = session.model.restorableViewport {
+            DispatchQueue.main.async { [weak self] in self?.restore(viewport) }
+        } else if let cursor = session.model.cursor {
             DispatchQueue.main.async { [weak self] in self?.reveal(cursor, beyond: nil) }
         }
         NotificationCenter.default.publisher(for: .NSCalendarDayChanged)
@@ -391,6 +394,15 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
 
     private func scrollToTop() {
         scrollView.contentView.scroll(to: .zero)
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+    }
+
+    private func restore(_ viewport: MailViewport) {
+        guard let row = order.firstIndex(of: viewport.firstRow) else { return }
+        let highest = max(0, table.bounds.height - scrollView.contentView.bounds.height)
+        let target = min(max(table.rect(ofRow: row).minY - CGFloat(viewport.offset), 0), highest)
+        guard abs(target - scrollView.contentView.bounds.minY) > 0.5 else { return }
+        scrollView.contentView.scroll(to: NSPoint(x: scrollView.contentView.bounds.minX, y: target))
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 

@@ -1049,6 +1049,7 @@ reserved from the start.
 | `⌃1`…`⌃9`, `⌃0` | Show only account *n*; all accounts | **Differs slightly**: Superhuman switches accounts; Banana's inbox is all of them, so the key narrows it |
 | ⌘+ · ⌘− · ⌘0 | Larger, smaller, normal text in a conversation (Mac) | Same |
 | `Esc` | Back one level (K9) | Same |
+| ⌘[ | Go › Back: close the open conversation, otherwise leave search for the place it started from. Off while a composer is open. | **Added**: the Mac's Back key |
 | ⌘1…⌘9, ⌘, | App sections; Settings | **Differs**: Superhuman uses ⌘-numbers for tabs; Banana's are the sidebar |
 | ⌥⌘S · ⌥⌘P · ⌥⌘I | Show or hide the control column · the reading pane · the details column (6.0.4) | **Added**: Superhuman has no columns. These are the Mac's own keys for a sidebar and an inspector |
 | `0` · `-` · `=` · `T` | The day, in the details column: show it, previous day, next day, today. *Later*; until then they do nothing. | Same |
@@ -2624,6 +2625,10 @@ is room for about three results, not two.
 - **Keys:** `/` or ⌘F with focus in the list focuses the field (K12 applies: what is typed
   next goes into it); `↵` or `↓` moves to the results with the cursor on the first; `Esc`
   from the results leaves search (K9).
+- **Leaving:** while results show, the shell field holds the words with its clear button.
+  `↵` in the field searches again with the edited words. Clearing the field, its clear
+  button, `Esc`, ⌘[ and the close button all return to the place the first search started
+  from, with its account choice, lane, cursor and scroll.
 - **What is searched:** all mail except Spam and Trash, unless the query says otherwise.
 
 #### 6.4.4 One grammar: search, filters, splits

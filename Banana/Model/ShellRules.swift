@@ -166,12 +166,28 @@ struct ShellPageSearch: Equatable, Sendable {
     let scope: String
     let prompt: String
 
+    static let mail = Self(scope: "mail", prompt: "Search mail")
+
     static func of(_ section: AppSection) -> Self? {
         switch section {
         case .notes: Self(scope: "notes", prompt: "Search notes")
         case .workouts: Self(scope: "workouts", prompt: "Search workouts")
         default: nil
         }
+    }
+
+    static func shown(section page: Self?, mailSearchShowing: Bool) -> Self? {
+        mailSearchShowing ? .mail : page
+    }
+
+    static func leavesMailSearch(page: Self?, text: String) -> Bool {
+        page == .mail && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    static func searchesMailAgain(page: Self?, text: String, showing words: String?) -> String? {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard page == .mail, !typed.isEmpty, typed != words?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        return typed
     }
 }
 

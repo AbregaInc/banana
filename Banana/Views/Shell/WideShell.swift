@@ -494,6 +494,12 @@ struct ShellField: View {
                     .onSubmit { search.submitSearch() }
                     #if os(macOS)
                     .onExitCommand { search.clear() }
+                    #else
+                    .onKeyPress(.escape) {
+                        guard search.mode != .idle else { return .ignored }
+                        search.clear()
+                        return .handled
+                    }
                     #endif
             }
             .padding(.leading, 12)
