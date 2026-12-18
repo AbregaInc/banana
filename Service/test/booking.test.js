@@ -735,6 +735,40 @@ test("bounded: an invite Google keeps refusing is given up after three tries, th
   assert.equal(s.google.booking.patch.length, 3, "no fourth try");
 });
 
+test("the host's Booked email goes out once a booking is confirmed, whether or not Google invited the guest", async () => {
+  const invited = await hostReady();
+  const [early] = await invited.slots();
+  await invited.book(early.start);
+  await invited.settle();
+  for (let i = 0; i < 3; i++) { invited.advance(5 * MIN); await invited.minute(); }
+  assert.equal((await invited.row()).invite, "sent");
+  const [sent] = invited.mails("hostConfirmed");
+  assert.equal(invited.mails("hostConfirmed").length, 1);
+  assert.equal(sent.to, "noor@example.com");
+  assert.doesNotMatch(sent.text, /couldn't add them/);
+  assert.match(invited.mails("confirmed")[0].text, /invite from Google Calendar is on its way/);
+  assert.equal(invited.alerts().filter((a) => /booked Meeting/.test(a.payload.aps.alert.body)).length, 1);
+
+  const refused = await hostReady();
+  const [first] = await refused.slots();
+  refused.google.failPatch = 10;
+  await refused.book(first.start);
+  await refused.settle();
+  for (let i = 0; i < 4; i++) { refused.advance(5 * MIN); await refused.minute(); }
+  assert.equal((await refused.row()).invite, "failed");
+  const hostMails = refused.mails("hostConfirmed");
+  assert.equal(hostMails.length, 1, "one email, not one per try");
+  assert.equal(hostMails[0].to, "noor@example.com");
+  assert.match(hostMails[0].subject, /^Booked: Sam Lee — Meeting, /);
+  assert.match(hostMails[0].text, /Banana couldn't add them to the Google Calendar event: reconnect Google Calendar in Banana\./);
+  assert.match(hostMails[0].html, /couldn't add them to the Google Calendar event/);
+  const guestMail = refused.mails("confirmed");
+  assert.equal(guestMail.length, 1);
+  assert.doesNotMatch(guestMail[0].text, /on its way/, "the guest isn't promised an invite that failed");
+  const bodies = refused.alerts().map((a) => a.payload.aps.alert.body);
+  assert.deepEqual(bodies.filter((b) => /booked Meeting/.test(b)), ["Sam Lee booked Meeting, but Banana couldn't invite them: reconnect Google Calendar in Banana"]);
+});
+
 test("bounded: a delete the host's token can't make stops at once, and the host is told", async () => {
   const s = await hostReady();
   const [first] = await s.slots();
