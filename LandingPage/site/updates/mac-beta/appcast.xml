@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (240)</title>
-      <description>Nearby devices are searched only while Banana is on screen.</description>
+      <title>Banana Beta 1.0.9 (241)</title>
+      <description>Settings opens from every page's options on the Duo, not only from Plan.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-240/Banana.dmg" length="421762055" type="application/octet-stream" sparkle:version="240" sparkle:shortVersionString="1.0.9" sparkle:edSignature="mnNzIZ8+dw1WBn0Cup3Jt9rU9HR6NEMueDcTJJGthTBAPI/WaEn/94HsPbICuOWqg4gN+OJR96IDFNEjRAODAg==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-241/Banana.dmg" length="421638737" type="application/octet-stream" sparkle:version="241" sparkle:shortVersionString="1.0.9" sparkle:edSignature="nj4lyIospwlWFB+gxXQqpi3mq/rSNUMaMbVpc00Hlm5uaGn+yOtHavfiA8TTCE8pmE4idRJ3GYknXVdBz6iLCg==" />
     </item>
   </channel>
 </rss>
