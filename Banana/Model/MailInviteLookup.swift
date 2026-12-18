@@ -33,15 +33,19 @@ final class MailInviteLookup: ObservableObject {
         }.map(\.id)).sorted()
     }
 
-    static func find(uid: String, calendars: [String],
+    static func find(uid: String, recurrenceID: String? = nil, calendars: [String],
                      cachedAfterFailure: @MainActor (String, Error) -> [GoogleEvent] = { _, _ in [] },
                      fetch: @MainActor (String) async throws -> [GoogleEvent]) async throws -> MailInviteEvent? {
         guard !uid.isEmpty else { return nil }
         var failures: [(calendar: String, error: Error)] = []
+        var cancelled: MailInviteEvent?
         for calendar in calendars {
             try Task.checkCancellation()
             do {
-                if let event = MailInviteEvent.pick(try await fetch(calendar), calendarID: calendar) { return event }
+                guard let event = MailInviteEvent.pick(try await fetch(calendar), calendarID: calendar,
+                                                       recurrenceID: recurrenceID) else { continue }
+                if !event.isCancelled { return event }
+                cancelled = cancelled ?? event
             } catch {
                 if Task.isCancelled || error is CancellationError { throw CancellationError() }
                 failures.append((calendar, error))
@@ -50,10 +54,12 @@ final class MailInviteLookup: ObservableObject {
         for (calendar, error) in failures {
             try Task.checkCancellation()
             let matches = cachedAfterFailure(calendar, error).filter { $0.iCalUID == uid }
-            if let event = MailInviteEvent.pick(matches, calendarID: calendar) { return event }
+            if let event = MailInviteEvent.pick(matches, calendarID: calendar, recurrenceID: recurrenceID), !event.isCancelled {
+                return event
+            }
         }
         if let failure = failures.first { throw failure.error }
-        return nil
+        return cancelled
     }
 }
 #endif

@@ -22,15 +22,16 @@ final class MailInviteDeliveryTests: XCTestCase {
     }
 
     private func invitation(_ response: GoogleCalendarRSVP = .accepted, uid: String = "call-1@host.example",
+                            recurrenceID: String? = nil,
                             copy: Data? = Data(#"{"iCalUID":"call-1@host.example"}"#.utf8)) -> CalendarChange.Invitation {
-        .init(account: "noor@plan.example", uid: uid, title: "Call", response: response,
+        .init(account: "noor@plan.example", uid: uid, recurrenceID: recurrenceID, title: "Call", response: response,
               attendee: "Noor@Plan.example", organizer: "sam@host.example", organizerName: "Sam Rivera",
               subject: "Accepted: Call", note: "Noor Haddad has accepted this invitation.",
               calendar: "BEGIN:VCALENDAR\r\nMETHOD:REPLY\r\nEND:VCALENDAR\r\n", copy: copy)
     }
 
     private func event(id: String, copy: Bool = false, guest: Bool = true, recurring: Bool = false,
-                       status: String = "confirmed") throws -> GoogleEvent {
+                       status: String = "confirmed", original: String? = nil) throws -> GoogleEvent {
         var fields = [#""id":"\#(id)""#, #""iCalUID":"call-1@host.example""#, #""status":"\#(status)""#,
                       #""start":{"dateTime":"2026-12-15T18:00:00Z"}"#, #""end":{"dateTime":"2026-12-15T18:30:00Z"}"#]
         if guest || copy {
@@ -39,10 +40,11 @@ final class MailInviteDeliveryTests: XCTestCase {
         }
         if copy { fields.append(#""extendedProperties":{"private":{"bananaInvitationCopy":"noor@plan.example"}}"#) }
         if recurring { fields.append(#""recurringEventId":"series""#) }
+        if let original { fields.append(#""originalStartTime":{"dateTime":"\#(original)"}"#) }
         return try JSONDecoder().decode(GoogleEvent.self, from: Data(("{" + fields.joined(separator: ",") + "}").utf8))
     }
 
-    private func delivery(_ record: Record, found: @escaping () throws -> MailInviteDelivery.Found = { [] },
+    private func delivery(_ record: Record, found: @escaping () throws -> MailInviteDelivery.Found? = { [] },
                           mailFailure: Error? = nil, copyFailure: Error? = nil) -> MailInviteDelivery {
         MailInviteDelivery(
             find: { account, uid in
@@ -70,19 +72,85 @@ final class MailInviteDeliveryTests: XCTestCase {
             calendarOutcome: { PendingChangeRules.result(of: $0) })
     }
 
-    func testTheRealInvitationIsPreferredOverBananasCopyAndCancelledEvents() throws {
-        XCTAssertEqual(MailInviteRoute.decide([]), .email(copy: nil))
-        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "gone", status: "cancelled")])]), .email(copy: nil))
-        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "not-mine", guest: false)])]), .email(copy: nil))
-        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "copy", copy: true, guest: false)])]),
+    func testTheRealInvitationIsPreferredOverBananasCopy() throws {
+        XCTAssertEqual(MailInviteRoute.decide([], recurrenceID: nil), .email(copy: nil))
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "not-mine", guest: false)])], recurrenceID: nil),
+                       .email(copy: nil))
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "copy", copy: true, guest: false)])], recurrenceID: nil),
                        .email(copy: .init(calendarID: calendarID, eventID: "copy")))
         XCTAssertEqual(MailInviteRoute.decide([
             (calendarID, [try event(id: "copy", copy: true, guest: false)]),
             ("work", [try event(id: "instance", recurring: true), try event(id: "series")]),
-        ]), .google(calendarID: "work", eventID: "series"))
-        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "copy", copy: true)])]),
+        ], recurrenceID: nil), .google(calendarID: "work", eventID: "series"))
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "copy", copy: true)])], recurrenceID: nil),
                        .email(copy: .init(calendarID: calendarID, eventID: "copy")),
                        "Google marks the calendar owner as self on an imported copy; it is still Banana's copy")
+    }
+
+    func testACancelledOrDeletedInvitationIsNeverAnswered() async throws {
+        let gone = try event(id: "gone", status: "cancelled")
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [gone])], recurrenceID: nil), .cancelled)
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [gone, try event(id: "copy", copy: true, guest: false)])],
+                                              recurrenceID: nil), .cancelled)
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [gone]), ("work", [try event(id: "live")])], recurrenceID: nil),
+                       .google(calendarID: "work", eventID: "live"), "a live copy of the invitation elsewhere still answers")
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "copy", copy: true, guest: false, status: "cancelled")])],
+                                              recurrenceID: nil), .email(copy: nil), "a deleted Banana copy is not a cancellation")
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "series"),
+                                                             try event(id: "skipped", recurring: true, status: "cancelled",
+                                                                       original: "2026-12-22T18:00:00Z")])], recurrenceID: nil),
+                       .google(calendarID: calendarID, eventID: "series"), "one cancelled week leaves the series answerable")
+        let record = Record()
+        let result = await delivery(record, found: { [(self.calendarID, [gone])] }).deliver(invitation(), id: answerID)
+        XCTAssertEqual(result, .refused("the event was cancelled"))
+        XCTAssertEqual(record.calls, ["find noor@plan.example call-1@host.example"])
+    }
+
+    func testAnOccurrenceIsAnsweredOnlyForThatOccurrence() async throws {
+        let occurrence = "RECURRENCE-ID:20261229T200000Z"
+        let series = try event(id: "series"), copy = try event(id: "copy", copy: true, guest: false)
+        let moved = try event(id: "moved", recurring: true, original: "2026-12-29T15:00:00-05:00")
+        let other = try event(id: "other", recurring: true, original: "2027-01-05T15:00:00-05:00")
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [series, other, moved])], recurrenceID: occurrence),
+                       .google(calendarID: calendarID, eventID: "moved"))
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [series, other, copy])], recurrenceID: occurrence), .email(copy: nil),
+                       "neither the series nor Banana's series copy answers for one occurrence")
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "series", status: "cancelled"), moved])],
+                                              recurrenceID: occurrence), .google(calendarID: calendarID, eventID: "moved"))
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [try event(id: "series", status: "cancelled")])],
+                                              recurrenceID: occurrence), .cancelled)
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [series, try event(id: "moved", recurring: true, status: "cancelled",
+                                                                              original: "2026-12-29T20:00:00Z")])],
+                                              recurrenceID: occurrence), .cancelled)
+        XCTAssertEqual(MailInviteRoute.decide([(calendarID, [series, moved])],
+                                              recurrenceID: "RECURRENCE-ID;TZID=Custom:20261229T150000"), .email(copy: nil))
+        let record = Record()
+        let result = await delivery(record, found: { [(self.calendarID, [series, copy])] })
+            .deliver(invitation(.declined, recurrenceID: occurrence, copy: nil), id: answerID)
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(record.calls, ["find noor@plan.example call-1@host.example", "mail noor@plan.example create",
+                                      "mail noor@plan.example send"])
+    }
+
+    func testAnAccountWithoutACalendarStillEmailsTheOrganizer() async {
+        let record = Record()
+        let result = await delivery(record, found: { nil }).deliver(invitation(), id: answerID)
+        XCTAssertEqual(result, .done)
+        XCTAssertEqual(record.calls, ["find noor@plan.example call-1@host.example", "mail noor@plan.example create",
+                                      "mail noor@plan.example send"])
+    }
+
+    func testAnOccurrenceAndItsSeriesAreSeparateAnswers() {
+        let series = CalendarChange.invitation(invitation(.accepted))
+        let occurrence = CalendarChange.invitation(invitation(.declined, recurrenceID: "RECURRENCE-ID:20261229T200000Z"))
+        XCTAssertFalse(CalendarChangeRules.supersedes(occurrence)(series))
+        XCTAssertFalse(CalendarChangeRules.supersedes(series)(occurrence))
+        let entries = [series, occurrence].map { PendingChange(id: UUID(), change: $0, createdAt: Date()) }
+        XCTAssertEqual(CalendarChangeRules.answer(account: "noor@plan.example", uid: "call-1@host.example", recurrenceID: nil,
+                                                  eventID: nil, in: entries), .accepted)
+        XCTAssertEqual(CalendarChangeRules.answer(account: "noor@plan.example", uid: "call-1@host.example",
+                                                  recurrenceID: "RECURRENCE-ID:20261229T200000Z", eventID: nil, in: entries),
+                       .declined)
     }
 
     func testAnInvitationInGoogleIsAnsweredThereWithoutAnEmail() async throws {
@@ -176,19 +244,39 @@ final class MailInviteDeliveryTests: XCTestCase {
             if case .temporary = MailInviteDelivery.mailOutcome(error) { return true }
             return false
         }
-        for error in [rejection(503), rejection(429), rejection(409), rejection(401), GmailError.unknownOutcome,
-                      GmailError.neverLeft, GmailError.networkDisabled, GmailError.server(500), URLError(.timedOut)] {
+        func conflict(_ message: String) -> Error {
+            rejection(409, #"{"error":{"code":409,"message":"\#(message)"}}"#)
+        }
+        for error in [rejection(503), rejection(429), rejection(401), GmailError.unknownOutcome,
+                      GmailError.neverLeft, GmailError.networkDisabled, GmailError.server(500), URLError(.timedOut),
+                      conflict("Operation is still running. Retry with the same operation identity."),
+                      conflict("An earlier operation on this item is still unresolved."),
+                      conflict("Outcome changed; read the operation again."),
+                      conflict("Operation ownership changed before dispatch.")] {
             XCTAssertTrue(isTemporary(error), "\(error)")
         }
-        for error in [rejection(400, #"{"error":"bad_request"}"#), rejection(403), rejection(404),
+        for error in [rejection(400, #"{"error":"bad_request"}"#), rejection(403), rejection(404), rejection(409),
                       rejection(503, #"{"bananaOperation":{"state":"done"}}"#), GmailError.unauthorized,
-                      GmailError.refused(.invalidTo)] {
+                      GmailError.refused(.invalidTo),
+                      conflict("This operation identity belongs to a different request."),
+                      conflict("Outcome is not confirmed. The saved operation has not been repeated."),
+                      conflict("The Gmail draft changed. Keep your local edit and refresh before continuing.")] {
             XCTAssertFalse(isTemporary(error), "\(error)")
         }
         XCTAssertEqual(MailInviteDelivery.mailOutcome(rejection(403, #"{"error":{"message":"Sending is turned off"}}"#)),
                        .refused("the email couldn\u{2019}t be sent (Sending is turned off)"))
         XCTAssertEqual(MailInviteDelivery.mailOutcome(DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: ""))),
                        .refused("the email service answered unexpectedly"))
+    }
+
+    func testAnAnswerStopsRetryingAfterAWeek() {
+        let queued = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let waiting = PendingChangeResult.temporary("offline")
+        XCTAssertEqual(MailInviteDelivery.settled(waiting, queuedAt: queued, now: queued.addingTimeInterval(6 * 86_400)), waiting)
+        XCTAssertEqual(MailInviteDelivery.settled(waiting, queuedAt: queued, now: queued.addingTimeInterval(7 * 86_400)),
+                       .refused("it kept failing for a week (offline)"))
+        XCTAssertEqual(MailInviteDelivery.settled(.done, queuedAt: queued, now: queued.addingTimeInterval(30 * 86_400)), .done)
+        XCTAssertEqual(MailInviteDelivery.settled(.refused("no"), queuedAt: queued, now: queued), .refused("no"))
     }
 
     func testBananasCopyReadsAsTheInvitationWithItsAnswer() throws {
@@ -211,14 +299,14 @@ final class MailInviteDeliveryTests: XCTestCase {
         try queue.enqueue(other, replacing: CalendarChangeRules.supersedes(other))
         let relaunched = PendingChangeQueue<CalendarChange>(file: file)
         XCTAssertEqual(relaunched.changes.map(\.change), [declined, other])
-        XCTAssertEqual(CalendarChangeRules.answer(account: "NOOR@plan.example", uid: "call-1@host.example", eventID: nil,
+        XCTAssertEqual(CalendarChangeRules.answer(account: "NOOR@plan.example", uid: "call-1@host.example", recurrenceID: nil, eventID: nil,
                                                   in: relaunched.changes), .declined)
-        XCTAssertNil(CalendarChangeRules.answer(account: "other@plan.example", uid: "call-1@host.example", eventID: nil,
+        XCTAssertNil(CalendarChangeRules.answer(account: "other@plan.example", uid: "call-1@host.example", recurrenceID: nil, eventID: nil,
                                                 in: relaunched.changes))
         var failed = relaunched.changes[0]
         failed.state = .failed
-        XCTAssertNil(CalendarChangeRules.answer(account: "noor@plan.example", uid: "call-1@host.example", eventID: nil,
-                                                in: [failed]))
+        XCTAssertNil(CalendarChangeRules.answer(account: "noor@plan.example", uid: "call-1@host.example", recurrenceID: nil,
+                                                eventID: nil, in: [failed]))
         XCTAssertEqual(CalendarChangeRules.failure(declined, reason: "the email couldn\u{2019}t be sent"),
                        "Couldn\u{2019}t finish replying to \u{201C}Call\u{201D}: the email couldn\u{2019}t be sent")
         XCTAssertEqual(CalendarChangeRules.hidden(relaunched.changes), [])

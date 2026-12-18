@@ -59,10 +59,11 @@ final class MailInviteReplyTests: XCTestCase {
     }
 
     func testAllDayOccurrenceAndLongLinesFollowTheFormat() throws {
-        let day = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15)))
         let reply = try XCTUnwrap(MailInviteReply(invite: invite {
-            $0.start = day
-            $0.end = Calendar.current.date(byAdding: .day, value: 1, to: day)
+            $0.start = Date(timeIntervalSince1970: 0)
+            $0.end = Date(timeIntervalSince1970: 86_400)
+            $0.startDay = "20261215"
+            $0.endDay = "20261216"
             $0.isAllDay = true
             $0.recurrenceID = "RECURRENCE-ID;VALUE=DATE:20261215"
             $0.summary = String(repeating: "é", count: 60)
@@ -131,7 +132,74 @@ final class MailInviteReplyTests: XCTestCase {
         XCTAssertEqual(answer.subject, "Declined: Call: Sam Rivera, Noor Haddad; weekly")
         XCTAssertTrue(answer.calendar.contains("PARTSTAT=DECLINED"))
         XCTAssertNotNil(answer.copy)
+        XCTAssertNil(answer.recurrenceID)
         XCTAssertNil(CalendarChange.Invitation(account: "other@plan.example", invite: invite(), me: [],
                                                response: .declined, at: stamp))
+        let occurrence = try XCTUnwrap(CalendarChange.Invitation(
+            account: "noor@plan.example", invite: invite { $0.recurrenceID = "RECURRENCE-ID:20261229T200000Z" }, me: [],
+            response: .accepted, at: stamp))
+        XCTAssertEqual(occurrence.recurrenceID, "RECURRENCE-ID:20261229T200000Z")
+        XCTAssertNotEqual(occurrence.key, answer.key)
+        XCTAssertNil(occurrence.copy)
+    }
+
+    func testLineBreaksInNamesCannotReachTheMailHeaders() throws {
+        let answer = try XCTUnwrap(CalendarChange.Invitation(account: "noor@plan.example", invite: invite {
+            $0.summary = "Quarterly\r\nplanning\t review "
+            $0.organizer?.name = "Sam\nRivera"
+            $0.attendees[1].name = "Noor\u{2028}Haddad"
+        }, me: [], response: .accepted, at: stamp))
+        XCTAssertEqual(answer.subject, "Accepted: Quarterly planning review")
+        XCTAssertEqual(answer.title, "Quarterly planning review")
+        XCTAssertEqual(answer.organizerName, "Sam Rivera")
+        XCTAssertEqual(answer.note, "Noor Haddad has accepted this invitation.")
+        XCTAssertTrue(answer.calendar.contains("\r\nORGANIZER;CN=Sam Rivera:mailto:sam@host.example\r\n"))
+    }
+
+    func testAllDayDatesStayTheDatesTheOrganizerSent() throws {
+        let reply = try XCTUnwrap(MailInviteReply(invite: invite {
+            $0.start = Date(timeIntervalSince1970: 0)
+            $0.end = nil
+            $0.startDay = "20261231"
+            $0.endDay = nil
+            $0.isAllDay = true
+            $0.timeZone = nil
+        }, me: me, response: .accepted, at: stamp))
+        XCTAssertTrue(reply.calendar.contains("\r\nDTSTART;VALUE=DATE:20261231\r\n"))
+        XCTAssertFalse(reply.calendar.contains("DTEND"))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(reply.copy)) as? [String: Any])
+        XCTAssertEqual(body["start"] as? [String: String], ["date": "2026-12-31"])
+        XCTAssertEqual(body["end"] as? [String: String], ["date": "2027-01-01"])
+    }
+
+    func testTimesInAnUnknownZoneAreLeftOutAndNoCopyIsMade() throws {
+        let reply = try XCTUnwrap(MailInviteReply(invite: invite {
+            $0.timesUncertain = true
+            $0.timeZone = nil
+        }, me: me, response: .accepted, at: stamp))
+        XCTAssertFalse(reply.calendar.contains("DTSTART"))
+        XCTAssertFalse(reply.calendar.contains("DTEND"))
+        XCTAssertTrue(reply.calendar.contains("\r\nUID:call-1@google.com\r\n"))
+        XCTAssertNil(reply.copy)
+        let verbatim = try XCTUnwrap(MailInviteReply(invite: invite {
+            $0.timesUncertain = true
+            $0.recurrenceID = "RECURRENCE-ID;TZID=Customized Time Zone:20261229T150000"
+        }, me: me, response: .accepted, at: stamp))
+        XCTAssertTrue(verbatim.calendar.contains("\r\nRECURRENCE-ID;TZID=Customized Time Zone:20261229T150000\r\n"))
+    }
+
+    func testASeriesCopyNeedsAZoneGoogleCanRepeatItIn() throws {
+        XCTAssertNil(MailInviteReply(invite: invite {
+            $0.recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=TU"]
+            $0.timeZone = nil
+        }, me: me, response: .accepted, at: stamp)?.copy)
+        XCTAssertNil(MailInviteReply(invite: invite {
+            $0.recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE;TZID=Romance Standard Time:20261222T150000"]
+        }, me: me, response: .accepted, at: stamp)?.copy)
+        XCTAssertNotNil(MailInviteReply(invite: invite {
+            $0.recurrence = ["RRULE:FREQ=WEEKLY;BYDAY=TU", "EXDATE;TZID=America/New_York:20261222T130000"]
+        }, me: me, response: .accepted, at: stamp)?.copy)
+        XCTAssertNotNil(MailInviteReply(invite: invite { $0.timeZone = nil }, me: me, response: .accepted, at: stamp)?.copy,
+                        "a single meeting needs only its instant")
     }
 }

@@ -68,8 +68,8 @@ final class CalendarChanges: ObservableObject {
         return try queue.enqueue(change, replacing: CalendarChangeRules.supersedes(change))
     }
 
-    func answer(account: String, uid: String, eventID: String?) -> GoogleCalendarRSVP? {
-        CalendarChangeRules.answer(account: account, uid: uid, eventID: eventID, in: entries)
+    func answer(account: String, uid: String, recurrenceID: String?, eventID: String?) -> GoogleCalendarRSVP? {
+        CalendarChangeRules.answer(account: account, uid: uid, recurrenceID: recurrenceID, eventID: eventID, in: entries)
     }
 
     @discardableResult
@@ -130,7 +130,8 @@ final class CalendarChanges: ObservableObject {
             #if BANANA_PUBLIC
             return .refused("This build can\u{2019}t answer invitations by email.")
             #else
-            let result = await MailInviteDelivery.live.deliver(invitation, id: entry.id)
+            let result = MailInviteDelivery.settled(await MailInviteDelivery.live.deliver(invitation, id: entry.id),
+                                                    queuedAt: entry.createdAt, now: Date())
             if result == .done { await settle("answered an invitation") }
             return result
             #endif
@@ -187,6 +188,7 @@ extension MailInviteDelivery {
         return MailInviteDelivery(
             find: { account, uid in
                 await service.restoreIfNeeded()
+                guard service.accounts.contains(where: { $0.id == account.lowercased() }) else { return nil }
                 var found: Found = []
                 for calendar in MailInviteLookup.calendarIDs(account: account, calendars: service.calendars) {
                     found.append((calendar, try await service.events(calendarID: calendar, iCalUID: uid, accountEmail: account)))

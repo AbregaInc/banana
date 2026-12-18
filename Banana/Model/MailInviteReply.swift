@@ -13,11 +13,17 @@ struct MailInviteReply: Equatable, Sendable {
         guard invite.method == .request, let attendee = invite.attendee(among: me), let organizer = invite.organizer else { return nil }
         self.attendee = attendee
         self.organizer = organizer
-        let title = invite.summary ?? ""
+        let title = Self.oneLine(invite.summary ?? "")
         subject = Self.subjectPrefix(response) + (title.isEmpty ? "Invitation" : title)
-        note = "\(attendee.name ?? attendee.address) \(Self.verb(response)) this invitation."
+        let name = Self.oneLine(attendee.name ?? "")
+        note = "\(name.isEmpty ? attendee.address : name) \(Self.verb(response)) this invitation."
         calendar = Self.calendar(invite: invite, attendee: attendee, organizer: organizer, response: response, stamp: stamp)
         copy = Self.copy(invite: invite, attendee: attendee, organizer: organizer, response: response)
+    }
+
+    static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace || $0.unicodeScalars.allSatisfy(CharacterSet.controlCharacters.contains) })
+            .joined(separator: " ")
     }
 
     static func partStat(_ response: GoogleCalendarRSVP) -> String {
@@ -58,9 +64,12 @@ struct MailInviteReply: Equatable, Sendable {
         if let recurrenceID = invite.recurrenceID { lines.append(recurrenceID) }
         lines.append("SEQUENCE:\(invite.sequence)")
         lines.append("DTSTAMP:" + utc(stamp))
-        if let start = invite.start {
-            lines.append(dateLine("DTSTART", start, allDay: invite.isAllDay))
-            if let end = invite.end { lines.append(dateLine("DTEND", end, allDay: invite.isAllDay)) }
+        if invite.isAllDay, let day = invite.startDay {
+            lines.append("DTSTART;VALUE=DATE:" + day)
+            if let end = invite.endDay { lines.append("DTEND;VALUE=DATE:" + end) }
+        } else if !invite.isAllDay, !invite.timesUncertain, let start = invite.start {
+            lines.append("DTSTART:" + utc(start))
+            if let end = invite.end { lines.append("DTEND:" + utc(end)) }
         }
         if let summary = invite.summary, !summary.isEmpty { lines.append("SUMMARY:" + escapeText(summary)) }
         lines.append("ORGANIZER" + nameParameter(organizer.name) + ":mailto:" + organizer.address)
@@ -71,13 +80,26 @@ struct MailInviteReply: Equatable, Sendable {
 
     private static func copy(invite: MailInvite, attendee: MailInviteParty, organizer: MailInviteParty,
                              response: GoogleCalendarRSVP) -> Data? {
-        guard invite.recurrenceID == nil, let start = invite.start else { return nil }
-        let end = invite.end ?? (invite.isAllDay ? start.addingTimeInterval(86_400) : start)
-        func when(_ date: Date) -> [String: String] {
-            if invite.isAllDay { return ["date": day(date)] }
-            var value = ["dateTime": iso(date)]
-            if let zone = invite.timeZone { value["timeZone"] = zone }
-            return value
+        let recurrenceReadable = invite.recurrence.allSatisfy { line in
+            guard let tzid = ICSContentLine(line)?.parameters["TZID"] else { return true }
+            return TimeZone(identifier: tzid) != nil
+        }
+        guard invite.recurrenceID == nil, !invite.timesUncertain, recurrenceReadable,
+              invite.isAllDay || invite.recurrence.isEmpty || invite.timeZone != nil else { return nil }
+        let start: [String: String], end: [String: String]
+        if invite.isAllDay {
+            guard let first = invite.startDay.flatMap(day), let last = invite.endDay.flatMap(day) ?? nextDay(first) else { return nil }
+            start = ["date": first]
+            end = ["date": last]
+        } else {
+            guard let from = invite.start else { return nil }
+            func when(_ date: Date) -> [String: String] {
+                var value = ["dateTime": iso(date)]
+                if let zone = invite.timeZone { value["timeZone"] = zone }
+                return value
+            }
+            start = when(from)
+            end = when(invite.end ?? from)
         }
         let mine = attendee.address.lowercased()
         let attendees: [[String: String]] = invite.attendees.map { party in
@@ -90,8 +112,8 @@ struct MailInviteReply: Equatable, Sendable {
         if let name = organizer.name { organizerEntry["displayName"] = name }
         var body: [String: Any] = [
             "iCalUID": invite.uid,
-            "start": when(start),
-            "end": when(end),
+            "start": start,
+            "end": end,
             "sequence": invite.sequence,
             "organizer": organizerEntry,
             "attendees": attendees,
@@ -113,13 +135,9 @@ struct MailInviteReply: Equatable, Sendable {
         }
     }
 
-    private static func dateLine(_ name: String, _ date: Date, allDay: Bool) -> String {
-        allDay ? name + ";VALUE=DATE:" + day(date).replacingOccurrences(of: "-", with: "") : name + ":" + utc(date)
-    }
-
     private static func nameParameter(_ name: String?) -> String {
         guard let name else { return "" }
-        let clean = String(name.unicodeScalars.filter { $0 != "\"" && !CharacterSet.controlCharacters.contains($0) })
+        let clean = oneLine(name).filter { $0 != "\"" }
         guard !clean.isEmpty else { return "" }
         return clean.contains(where: { ":;,".contains($0) }) ? ";CN=\"" + clean + "\"" : ";CN=" + clean
     }
@@ -162,16 +180,25 @@ struct MailInviteReply: Equatable, Sendable {
         formatter("yyyy-MM-dd'T'HH:mm:ss'Z'", TimeZone(secondsFromGMT: 0)!).string(from: date)
     }
 
-    private static func day(_ date: Date) -> String {
-        formatter("yyyy-MM-dd", .current).string(from: date)
+    private static func day(_ compact: String) -> String? {
+        guard compact.count == 8, compact.allSatisfy { $0.isASCII && $0.isNumber } else { return nil }
+        return String(compact.prefix(4)) + "-" + String(compact.dropFirst(4).prefix(2)) + "-" + String(compact.suffix(2))
+    }
+
+    private static func nextDay(_ day: String) -> String? {
+        let calendar = ICSZoneRules.utcCalendar
+        let format = formatter("yyyy-MM-dd", TimeZone(secondsFromGMT: 0)!)
+        return format.date(from: day).flatMap { calendar.date(byAdding: .day, value: 1, to: $0) }.map(format.string(from:))
     }
 }
 
 extension CalendarChange.Invitation {
     init?(account: String, invite: MailInvite, me: Set<String>, response: GoogleCalendarRSVP, at stamp: Date) {
         guard let reply = MailInviteReply(invite: invite, me: me.union([account]), response: response, at: stamp) else { return nil }
-        self.init(account: account.lowercased(), uid: invite.uid, title: invite.summary ?? "", response: response,
-                  attendee: reply.attendee.address, organizer: reply.organizer.address, organizerName: reply.organizer.name,
+        let organizerName = reply.organizer.name.map(MailInviteReply.oneLine).flatMap { $0.isEmpty ? nil : $0 }
+        self.init(account: account.lowercased(), uid: invite.uid, recurrenceID: invite.recurrenceID,
+                  title: MailInviteReply.oneLine(invite.summary ?? ""), response: response,
+                  attendee: reply.attendee.address, organizer: reply.organizer.address, organizerName: organizerName,
                   subject: reply.subject, note: reply.note, calendar: reply.calendar, copy: reply.copy)
     }
 }

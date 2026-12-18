@@ -10,12 +10,13 @@ enum MailInviteRoute: Equatable {
 
     case google(calendarID: String, eventID: String)
     case email(copy: Copy?)
+    case cancelled
 
-    static func decide(_ found: [(calendarID: String, events: [GoogleEvent])]) -> MailInviteRoute {
+    static func decide(_ found: [(calendarID: String, events: [GoogleEvent])], recurrenceID: String?) -> MailInviteRoute {
         var copy: Copy?
+        var cancelled = false
         for (calendarID, events) in found {
-            let live = events.filter { $0.status != "cancelled" }
-            for event in live.filter({ $0.recurringEventId == nil }) + live.filter({ $0.recurringEventId != nil }) {
+            for event in MailInviteEvent.candidates(events, recurrenceID: recurrenceID) where event.status != "cancelled" {
                 guard let id = event.id else { continue }
                 if MailInviteEvent.isCopy(event) {
                     if copy == nil { copy = Copy(calendarID: calendarID, eventID: id) }
@@ -23,15 +24,16 @@ enum MailInviteRoute: Equatable {
                     return .google(calendarID: calendarID, eventID: id)
                 }
             }
+            if MailInviteEvent.cancellation(events, recurrenceID: recurrenceID) != nil { cancelled = true }
         }
-        return .email(copy: copy)
+        return cancelled ? .cancelled : .email(copy: copy)
     }
 }
 
 struct MailInviteDelivery {
     typealias Found = [(calendarID: String, events: [GoogleEvent])]
 
-    var find: @MainActor (_ account: String, _ uid: String) async throws -> Found
+    var find: @MainActor (_ account: String, _ uid: String) async throws -> Found?
     var respond: @MainActor (_ account: String, _ calendarID: String, _ eventID: String,
                              _ response: GoogleCalendarRSVP) async throws -> Void
     var mail: @MainActor (_ account: String, _ request: GmailDraftMutation) async throws -> Data
@@ -42,15 +44,17 @@ struct MailInviteDelivery {
 
     @MainActor
     func deliver(_ answer: CalendarChange.Invitation, id: UUID) async -> PendingChangeResult {
-        let found: Found
+        let found: Found?
         do { found = try await find(answer.account, answer.uid) } catch { return calendarOutcome(error) }
-        switch MailInviteRoute.decide(found) {
+        switch found.map({ MailInviteRoute.decide($0, recurrenceID: answer.recurrenceID) }) ?? .email(copy: nil) {
+        case .cancelled:
+            return .refused("the event was cancelled")
         case .google(let calendarID, let eventID):
             do { try await respond(answer.account, calendarID, eventID, answer.response) } catch { return calendarOutcome(error) }
             return .done
         case .email(let copy):
             let replied = await sendReply(answer, id: id)
-            guard replied == .done else { return replied }
+            guard replied == .done, found != nil else { return replied }
             do {
                 if let copy {
                     try await answerCopy(answer.account, copy.calendarID, copy.eventID, answer.attendee, answer.response)
@@ -82,16 +86,31 @@ struct MailInviteDelivery {
             .uuidString.lowercased()
     }
 
+    static let retryWindow: TimeInterval = 7 * 24 * 60 * 60
+
+    static let retryableConflicts = [
+        "Operation is still running.",
+        "An earlier operation on this item is still unresolved.",
+        "Outcome changed; read the operation again.",
+        "Operation ownership changed before dispatch.",
+    ]
+
+    static func settled(_ result: PendingChangeResult, queuedAt: Date, now: Date) -> PendingChangeResult {
+        guard case .temporary(let reason) = result, now.timeIntervalSince(queuedAt) >= retryWindow else { return result }
+        return .refused("it kept failing for a week (\(reason))")
+    }
+
     static func mailOutcome(_ error: Error) -> PendingChangeResult {
         if let rejection = error as? GmailDraftRejection {
             struct Envelope: Decodable { struct Detail: Decodable { var message: String? }; var error: Detail? }
             let detail = (try? JSONDecoder().decode(Envelope.self, from: rejection.body))?.error?.message
             let reason = "the email couldn\u{2019}t be sent" + (detail.map { " (\($0))" } ?? "")
-            if rejection.terminal || rejection.badRequest || (400..<500).contains(rejection.status)
-                && ![401, 408, 409, 429].contains(rejection.status) {
-                return .refused(reason)
+            if rejection.terminal || rejection.badRequest { return .refused(reason) }
+            if rejection.status == 409 {
+                return retryableConflicts.contains(where: { detail?.hasPrefix($0) == true }) ? .temporary(reason) : .refused(reason)
             }
-            return .temporary(reason)
+            return (400..<500).contains(rejection.status) && ![401, 408, 429].contains(rejection.status)
+                ? .refused(reason) : .temporary(reason)
         }
         if let failure = error as? GmailError {
             switch failure {

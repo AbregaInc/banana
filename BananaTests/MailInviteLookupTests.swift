@@ -76,17 +76,62 @@ final class MailInviteLookupTests: XCTestCase {
         XCTAssertEqual(live?.calendarID, "other")
     }
 
-    func testInvitationLookupQueryIncludesShowHiddenInvitations() {
+    func testInvitationLookupQueryIncludesHiddenAndDeletedEvents() {
         let base = MailInviteEvent.lookupQueryItems(iCalUID: "invite-1@plan.example")
         XCTAssertEqual(base, [
             URLQueryItem(name: "iCalUID", value: "invite-1@plan.example"),
             URLQueryItem(name: "showHiddenInvitations", value: "true"),
+            URLQueryItem(name: "showDeleted", value: "true"),
         ])
         let paged = MailInviteEvent.lookupQueryItems(iCalUID: "invite-1@plan.example", pageToken: "next-page")
         XCTAssertEqual(paged, [
             URLQueryItem(name: "iCalUID", value: "invite-1@plan.example"),
             URLQueryItem(name: "showHiddenInvitations", value: "true"),
+            URLQueryItem(name: "showDeleted", value: "true"),
             URLQueryItem(name: "pageToken", value: "next-page"),
         ])
+    }
+
+    private func decoded(_ json: String) throws -> GoogleEvent {
+        try JSONDecoder().decode(GoogleEvent.self, from: Data(json.utf8))
+    }
+
+    func testACancelledInvitationIsReportedUnlessALiveCopyExistsElsewhere() async throws {
+        let uid = "meeting@plan.example"
+        let cancelled = try decoded(#"{"id":"gone","iCalUID":"meeting@plan.example","status":"cancelled"}"#)
+        let live = try decoded(#"""
+            {"id":"live","iCalUID":"meeting@plan.example","status":"confirmed",
+             "start":{"date":"2026-11-11"},"end":{"date":"2026-11-12"},
+             "attendees":[{"email":"noor@plan.example","self":true}]}
+            """#)
+        let onlyCancelled = try await MailInviteLookup.find(uid: uid, calendars: ["a", "b"]) { $0 == "a" ? [cancelled] : [] }
+        XCTAssertEqual(onlyCancelled?.isCancelled, true)
+        XCTAssertEqual(onlyCancelled?.eventID, "gone")
+        let liveElsewhere = try await MailInviteLookup.find(uid: uid, calendars: ["a", "b"]) { $0 == "a" ? [cancelled] : [live] }
+        XCTAssertEqual(liveElsewhere?.eventID, "live")
+        XCTAssertEqual(liveElsewhere?.isCancelled, false)
+    }
+
+    func testAnOccurrenceInvitationFindsOnlyThatOccurrence() async throws {
+        let series = try decoded(#"""
+            {"id":"series","iCalUID":"weekly@plan.example","status":"confirmed",
+             "start":{"dateTime":"2026-12-15T15:00:00-05:00"},"end":{"dateTime":"2026-12-15T15:30:00-05:00"},
+             "attendees":[{"email":"noor@plan.example","self":true,"responseStatus":"accepted"}]}
+            """#)
+        let moved = try decoded(#"""
+            {"id":"series_20261229T200000Z","iCalUID":"weekly@plan.example","status":"confirmed","recurringEventId":"series",
+             "originalStartTime":{"dateTime":"2026-12-29T15:00:00-05:00"},
+             "start":{"dateTime":"2026-12-29T16:00:00-05:00"},"end":{"dateTime":"2026-12-29T16:30:00-05:00"},
+             "attendees":[{"email":"noor@plan.example","self":true,"responseStatus":"needsAction"}]}
+            """#)
+        let found = try await MailInviteLookup.find(uid: "weekly@plan.example", recurrenceID: "RECURRENCE-ID:20261229T200000Z",
+                                                    calendars: ["a"]) { _ in [series, moved] }
+        XCTAssertEqual(found?.eventID, "series_20261229T200000Z")
+        XCTAssertNil(found?.response)
+        let missing = try await MailInviteLookup.find(uid: "weekly@plan.example", recurrenceID: "RECURRENCE-ID:20270105T200000Z",
+                                                      calendars: ["a"]) { _ in [series, moved] }
+        XCTAssertNil(missing, "an occurrence Google holds no exception for is answered by email, not on the series")
+        let seriesAnswer = try await MailInviteLookup.find(uid: "weekly@plan.example", calendars: ["a"]) { _ in [series, moved] }
+        XCTAssertEqual(seriesAnswer?.eventID, "series")
     }
 }

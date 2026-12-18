@@ -2,21 +2,23 @@
 import SwiftUI
 
 struct MailInviteCalendar {
-    var find: @MainActor (_ account: String, _ uid: String) async throws -> MailInviteEvent?
+    var find: @MainActor (_ account: String, _ uid: String, _ recurrenceID: String?) async throws -> MailInviteEvent?
     var answer: @MainActor (_ account: String, _ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
     var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async -> Void
     var answerByEmail: @MainActor (_ account: String, _ invite: MailInvite, _ me: Set<String>,
                                    _ response: GoogleCalendarRSVP) throws -> Void
-    var pendingAnswer: @MainActor (_ account: String, _ uid: String, _ eventID: String?) -> GoogleCalendarRSVP?
+    var pendingAnswer: @MainActor (_ account: String, _ uid: String, _ recurrenceID: String?,
+                                   _ eventID: String?) -> GoogleCalendarRSVP?
     var acceptProposal: @MainActor (_ event: MailInviteEvent, _ start: Date, _ end: Date?) async throws -> Void
 
     static let live = MailInviteCalendar(
-        find: { account, uid in
+        find: { account, uid, recurrenceID in
             let service = GoogleCalendarService.shared
             await service.restoreIfNeeded()
             try Task.checkCancellation()
             let ids = MailInviteLookup.calendarIDs(account: account, calendars: service.calendars)
-            let found = try await MailInviteLookup.find(uid: uid, calendars: ids, cachedAfterFailure: { calendar, error in
+            let found = try await MailInviteLookup.find(uid: uid, recurrenceID: recurrenceID, calendars: ids,
+                                                        cachedAfterFailure: { calendar, error in
                 PlaybackDiagnostics.shared.log("mail invitation",
                     "lookup failed: " + GoogleCalendarService.invitationLookupFailureReason(error))
                 return service.cachedInvitationEvents(calendarID: calendar, accountEmail: account, after: error)
@@ -35,7 +37,9 @@ struct MailInviteCalendar {
                                                          at: Date()) else { throw MailInviteAnswerError.notAGuest }
             try CalendarChanges.shared.answer(answer)
         },
-        pendingAnswer: { account, uid, eventID in CalendarChanges.shared.answer(account: account, uid: uid, eventID: eventID) },
+        pendingAnswer: { account, uid, recurrenceID, eventID in
+            CalendarChanges.shared.answer(account: account, uid: uid, recurrenceID: recurrenceID, eventID: eventID)
+        },
         acceptProposal: { event, start, end in
             let service = GoogleCalendarService.shared
             var calendarEvent = try await service.event(infoID: event.infoID)
@@ -47,7 +51,7 @@ struct MailInviteCalendar {
         })
 
     static let sample = MailInviteCalendar(
-        find: { _, _ in
+        find: { _, _, _ in
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-missing") { return nil }
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-failed") { throw URLError(.notConnectedToInternet) }
@@ -59,7 +63,7 @@ struct MailInviteCalendar {
         answer: { _, _, _ in },
         decline: { _, _ in },
         answerByEmail: { _, _, _, _ in },
-        pendingAnswer: { _, _, _ in nil },
+        pendingAnswer: { _, _, _, _ in nil },
         acceptProposal: { _, _, _ in })
 
     @MainActor private static func meeting(_ event: MailInviteEvent) -> MeetingInfo {
@@ -98,6 +102,7 @@ struct MailInviteCard: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(DS.Space.m)
             } else {
             switch lookup.phase {
+            case .ready(let event) where event.isCancelled: cancelledCard
             case .ready(let event) where event.isCopy && answersByEmail: emailCard(event)
             case .ready(let event): card(event)
             case .loading:
@@ -113,11 +118,14 @@ struct MailInviteCard: View {
             chosen = nil
             acceptedProposal = false
             acceptingProposal = false
-            await lookup.load(account: account, uid: invite.uid, find: calendar.find)
+            let recurrenceID = invite.recurrenceID
+            await lookup.load(account: account, uid: invite.uid) { account, uid in
+                try await calendar.find(account, uid, recurrenceID)
+            }
             guard !Task.isCancelled else { return }
             completedKey = requestKey
-            let found: MailInviteEvent? = if case .ready(let event) = lookup.phase { event } else { nil }
-            chosen = calendar.pendingAnswer(account, invite.uid, found?.infoID) ?? found?.response
+            let found: MailInviteEvent? = if case .ready(let event) = lookup.phase, !event.isCancelled { event } else { nil }
+            chosen = calendar.pendingAnswer(account, invite.uid, recurrenceID, found?.infoID) ?? found?.response
         }
     }
 
@@ -147,6 +155,11 @@ struct MailInviteCard: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+                if lookup.phase == .failed {
+                    Spacer(minLength: DS.Space.s)
+                    Button("Retry") { retry += 1 }
+                        .accessibilityIdentifier("mail.invite.retry")
+                }
             }
             HStack(spacing: DS.Space.s) {
                 answer("Yes", .accepted) { sendByEmail(.accepted, title: title) }
@@ -173,6 +186,38 @@ struct MailInviteCard: View {
             chosen = before
             ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
         }
+    }
+
+    @ViewBuilder
+    private var cancelledCard: some View {
+        let title = invite.summary?.isEmpty == false ? invite.summary : nil
+        let whenText = invite.start.map { when(start: $0, end: invite.end, isAllDay: invite.isAllDay) }
+        HStack(alignment: .top, spacing: DS.Space.s) {
+            Image(systemName: "calendar.badge.minus")
+                .foregroundStyle(.secondary)
+                .frame(width: DS.Mail.face)
+            VStack(alignment: .leading, spacing: DS.Space.hair) {
+                if let title {
+                    Text(title)
+                        .font(.subheadline.weight(.semibold))
+                        .lineLimit(2)
+                }
+                if let whenText {
+                    Text(whenText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Cancelled")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(DS.Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(DS.Tint.wash),
+                    in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("mail.invite.cancelled")
     }
 
     @ViewBuilder

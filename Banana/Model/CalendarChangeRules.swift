@@ -44,6 +44,7 @@ enum CalendarChange: Codable, Sendable, Equatable {
     struct Invitation: Codable, Sendable, Equatable {
         var account: String
         var uid: String
+        var recurrenceID: String?
         var title: String
         var response: GoogleCalendarRSVP
         var attendee: String
@@ -54,10 +55,10 @@ enum CalendarChange: Codable, Sendable, Equatable {
         var calendar: String
         var copy: Data?
 
-        var key: String { Self.key(account: account, uid: uid) }
+        var key: String { Self.key(account: account, uid: uid, recurrenceID: recurrenceID) }
 
-        static func key(account: String, uid: String) -> String {
-            "invitation:" + account.lowercased() + "\n" + uid
+        static func key(account: String, uid: String, recurrenceID: String?) -> String {
+            "invitation:" + account.lowercased() + "\n" + uid + (recurrenceID.map { "\n" + $0 } ?? "")
         }
     }
 
@@ -153,8 +154,9 @@ enum CalendarChangeRules {
         }
     }
 
-    static func answer(account: String, uid: String, eventID: String?, in entries: [Entry]) -> GoogleCalendarRSVP? {
-        let key = CalendarChange.Invitation.key(account: account, uid: uid)
+    static func answer(account: String, uid: String, recurrenceID: String?, eventID: String?,
+                       in entries: [Entry]) -> GoogleCalendarRSVP? {
+        let key = CalendarChange.Invitation.key(account: account, uid: uid, recurrenceID: recurrenceID)
         return entries.last { entry in
             guard !entry.isFailed else { return false }
             return switch entry.change {

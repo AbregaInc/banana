@@ -2009,7 +2009,7 @@ final class GoogleCalendarService: ObservableObject {
             try Task.checkCancellation()
             components.queryItems = MailInviteEvent.lookupQueryItems(iCalUID: iCalUID, pageToken: token)
             let page: GoogleEventsResponse = try await request(url: components.url!, account: credential)
-            events.append(contentsOf: (page.items ?? []).filter { $0.status != "cancelled" })
+            events.append(contentsOf: page.items ?? [])
             token = page.nextPageToken
             if let token, !seen.insert(token).inserted { throw GoogleCalendarError.malformedResponse }
         } while token != nil
