@@ -87,6 +87,7 @@ struct BananaApp: App {
             .apportionsSegmentWidthsByContent = true
         #endif
         #if BANANA_FEATURE_VOICE
+        VoiceSession.diagnostics = { event, detail in PlaybackDiagnostics.shared.log(event, detail) }
         VoiceSession.prepareAudio = {
             #if os(iOS) && BANANA_MODULE_NOTES
             guard !VoiceNoteStore.shared.isRecording else { throw VoiceFailure.busy }

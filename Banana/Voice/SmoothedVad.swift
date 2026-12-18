@@ -19,10 +19,13 @@ struct SmoothedVadState: Sendable {
     let sampleRate: Int
     let prefillFrames: Int
     let hangoverFrames: Int
+    let tailFrames: Int
     let onsetFrames: Int
     let emptyTimeout: TimeInterval
 
     private var buffer: [BufferedFrame] = []
+    private var pendingGap: [Float] = []
+    private var silentRun = 0
     private var hangoverCounter = 0
     private var onsetCounter = 0
     private(set) var inSpeech = false
@@ -37,6 +40,7 @@ struct SmoothedVadState: Sendable {
         sampleRate: Int = defaultSampleRate,
         prefillMs: Int = defaultPrefillMs,
         hangoverMs: Int = defaultOfflineHangoverMs,
+        tailMs: Int = defaultOfflineHangoverMs,
         onsetMs: Int = defaultOnsetMs,
         emptyTimeout: TimeInterval = 12
     ) {
@@ -45,6 +49,10 @@ struct SmoothedVadState: Sendable {
         self.sampleRate = max(1, sampleRate)
         self.prefillFrames = Self.frames(forDurationMs: prefillMs, frameSamples: safeFrame, sampleRate: self.sampleRate)
         self.hangoverFrames = Self.frames(forDurationMs: hangoverMs, frameSamples: safeFrame, sampleRate: self.sampleRate)
+        self.tailFrames = min(
+            self.hangoverFrames,
+            Self.frames(forDurationMs: tailMs, frameSamples: safeFrame, sampleRate: self.sampleRate)
+        )
         self.onsetFrames = max(1, Self.frames(forDurationMs: onsetMs, frameSamples: safeFrame, sampleRate: self.sampleRate))
         self.emptyTimeout = emptyTimeout
     }
@@ -73,6 +81,7 @@ struct SmoothedVadState: Sendable {
                 heardSpeech = true
                 hangoverCounter = hangoverFrames
                 onsetCounter = 0
+                silentRun = 0
                 lastSpeechFrame = totalFrames
                 for index in buffer.indices where !buffer[index].emitted {
                     emitted.append(contentsOf: buffer[index].samples)
@@ -84,6 +93,9 @@ struct SmoothedVadState: Sendable {
         case (true, true):
             hangoverCounter = hangoverFrames
             lastSpeechFrame = totalFrames
+            silentRun = 0
+            emitted.append(contentsOf: pendingGap)
+            pendingGap.removeAll(keepingCapacity: true)
             if !buffer.isEmpty {
                 emitted.append(contentsOf: buffer[buffer.count - 1].samples)
                 buffer[buffer.count - 1].emitted = true
@@ -91,12 +103,18 @@ struct SmoothedVadState: Sendable {
         case (true, false):
             if hangoverCounter > 0 {
                 hangoverCounter -= 1
+                silentRun += 1
                 if !buffer.isEmpty {
-                    emitted.append(contentsOf: buffer[buffer.count - 1].samples)
+                    if silentRun <= tailFrames {
+                        emitted.append(contentsOf: buffer[buffer.count - 1].samples)
+                    } else {
+                        pendingGap.append(contentsOf: buffer[buffer.count - 1].samples)
+                    }
                     buffer[buffer.count - 1].emitted = true
                 }
             } else {
                 inSpeech = false
+                pendingGap.removeAll(keepingCapacity: false)
             }
         }
 
@@ -110,6 +128,23 @@ struct SmoothedVadState: Sendable {
 
     var trimmedAudio: [Float] {
         speechSamples
+    }
+
+    var settled: Bool {
+        heardSpeech && (!inSpeech || silentRun >= tailFrames)
+    }
+
+    var pausing: Bool {
+        heardSpeech && (!inSpeech || silentRun > 0)
+    }
+
+    mutating func pushFinalTail(_ tail: [Float], probability: Float?, threshold: Float = 0.5) {
+        guard !tail.isEmpty else { return }
+        if let probability {
+            _ = push(frame: tail, probability: probability, threshold: threshold)
+        } else if inSpeech {
+            _ = push(frame: tail, probability: 1.0, threshold: threshold)
+        }
     }
 
     func decision(elapsedSeconds: TimeInterval) -> TurnDetector.Decision {
@@ -129,6 +164,8 @@ struct SmoothedVadState: Sendable {
 
     mutating func reset() {
         buffer.removeAll(keepingCapacity: false)
+        pendingGap.removeAll(keepingCapacity: false)
+        silentRun = 0
         hangoverCounter = 0
         onsetCounter = 0
         inSpeech = false
@@ -372,10 +409,15 @@ actor SpeechVadEngine {
     private func scheduleEviction() {
         eviction?.cancel()
         eviction = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(90))
+            try? await Task.sleep(for: DictationResidency.idleUnload)
             guard !Task.isCancelled else { return }
             await self?.unload()
         }
+    }
+
+    func prepareIfCached() async {
+        guard Self.isCachedLocally(in: baseDirectory) else { return }
+        _ = await ensureAvailable()
     }
 
     private nonisolated static func excludeFromBackup(_ url: URL) {

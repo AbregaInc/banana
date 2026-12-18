@@ -40,7 +40,6 @@ final class SystemDictationController: ObservableObject {
     private var finishRequested = false
     private var activeHandsFree = false
     private var isDownloadingModel = false
-    private var partialRunning = false
 
     private init() {
         accessibilityGranted = AXIsProcessTrusted()
@@ -267,16 +266,13 @@ final class SystemDictationController: ObservableObject {
             let hints = VoiceVocabulary.shared.effectiveTerms(
                 hints: targetProbe.snapshot.map { VoiceVocabulary.extractContextHints(from: $0.value) } ?? []
             )
+            Task(priority: .userInitiated) { try? await DictationModel.shared.prepare(hints: hints) }
 
             playCue(named: "Tink")
             duckingController.beginDucking(enabled: duckAudioEnabled)
 
             VoiceSession.systemCaptureActive = true
-            partialRunning = false
-            defer {
-                VoiceSession.systemCaptureActive = false
-                partialRunning = false
-            }
+            defer { VoiceSession.systemCaptureActive = false }
 
             let preferredMic = MacAudioDeviceManager.preferredInputDeviceIDForCapture()
             let capture = VoiceCapture()
@@ -287,11 +283,15 @@ final class SystemDictationController: ObservableObject {
             hud.show(controller: self)
 
             let startedAt = Date()
-            var lastPartialSeconds = 0
-            var partialTask: Task<Void, Never>?
-            var chunkTask: Task<[String], Error>?
+            let live = LiveDictation(hints: hints) { [weak self] partial in
+                guard let self, case .listening = self.hudPhase else { return }
+                self.partialTranscript = partial
+                self.hud.repositionIfVisible()
+            }
+            defer { live.cancel() }
 
             let finish: VoiceCaptureFinish
+            let stoppedAt: ContinuousClock.Instant
             do {
                 while !finishRequested {
                     try Task.checkCancellation()
@@ -309,45 +309,18 @@ final class SystemDictationController: ObservableObject {
                         hud.repositionIfVisible()
                     }
 
-                    let settled = await capture.drainSettledChunks()
-                    for chunk in settled {
-                        let prev = chunkTask
-                        chunkTask = Task {
-                            var out = try await prev?.value ?? []
-                            let part = try await DictationModel.shared.transcribeSamples(chunk, hints: hints)
-                            if !part.isEmpty { out.append(part) }
-                            return out
-                        }
-                    }
-
-                    if seconds >= 1 && seconds - lastPartialSeconds >= 1 && !partialRunning && chunkTask == nil {
-                        lastPartialSeconds = seconds
-                        partialRunning = true
-                        partialTask = Task { [weak self] in
-                            defer {
-                                Task { @MainActor [weak self] in
-                                    self?.partialRunning = false
-                                }
-                            }
-                            guard let snap = try? await capture.snapshotWAV() else { return }
-                            defer { try? FileManager.default.removeItem(at: snap) }
-                            if let partial = try? await DictationModel.shared.transcribePartial(snap, hints: hints),
-                               !partial.isEmpty,
-                               !Task.isCancelled {
-                                await MainActor.run { [weak self] in
-                                    guard let self, case .listening = self.hudPhase else { return }
-                                    self.partialTranscript = partial
-                                    self.hud.repositionIfVisible()
-                                }
-                            }
-                        }
-                    }
+                    live.observe(
+                        seconds: seconds,
+                        chunks: await capture.drainSettledChunks(),
+                        speechPaused: await capture.speechPaused(),
+                        settledSpeech: await capture.settledSpeech(),
+                        liveSamples: { await capture.liveSamples() }
+                    )
 
                     if decision == .finish { break }
                 }
 
-                partialTask?.cancel()
-                partialTask = nil
+                stoppedAt = .now
                 try Task.checkCancellation()
 
                 duckingController.restore()
@@ -357,8 +330,7 @@ final class SystemDictationController: ObservableObject {
 
                 finish = try await capture.finishDetailed()
             } catch {
-                partialTask?.cancel()
-                chunkTask?.cancel()
+                live.cancel()
                 await capture.cancel()
                 throw error
             }
@@ -366,20 +338,14 @@ final class SystemDictationController: ObservableObject {
 
             do {
                 let rawTranscript: String
-                if chunkTask != nil || finish.chunkedRemainingSamples != nil {
-                    var parts = try await chunkTask?.value ?? []
-                    if let rem = finish.chunkedRemainingSamples, !rem.isEmpty {
-                        let tail = try await DictationModel.shared.transcribeSamples(rem, hints: hints)
-                        if !tail.isEmpty { parts.append(tail) }
-                    }
-                    rawTranscript = CohereChunkJoiner.join(parts)
-                } else if let samples = finish.samples {
-                    let fromSamples = try await DictationModel.shared.transcribeSamples(samples, hints: hints)
-                    if !fromSamples.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        rawTranscript = fromSamples
-                    } else {
-                        rawTranscript = try await DictationModel.shared.transcribe(finish.wavURL, hints: hints)
-                    }
+                let result = try await live.finalText(
+                    samples: finish.samples,
+                    chunkedRemaining: finish.chunkedRemainingSamples,
+                    stoppedAt: stoppedAt
+                )
+                if let result { VoiceSession.diagnostics("🎙 system dictation", result.report.line) }
+                if let result, result.report.source == .chunked || !result.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    rawTranscript = result.text
                 } else {
                     rawTranscript = try await DictationModel.shared.transcribe(finish.wavURL, hints: hints)
                 }

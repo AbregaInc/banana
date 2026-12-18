@@ -340,6 +340,7 @@ actor VoiceCapture {
     static let targetSampleRate: Double = 16_000
     static let maxCaptureSeconds: TimeInterval = 300
     static let noAudioWarningSeconds: TimeInterval = 3.0
+    static let minimumTrimmedSamples = 1_600
 
     private var engine: AVAudioEngine?
     private var recordingURL: URL?
@@ -563,14 +564,19 @@ actor VoiceCapture {
         return drained
     }
 
-    func snapshotWAV() throws -> URL? {
-        guard isCapturing, let sourceURL = recordingURL else { return nil }
-        writerQueue.sync {}
-        guard var data = try? Data(contentsOf: sourceURL), data.count > 44 else { return nil }
-        patchWAVHeaderSizes(&data)
-        let copyURL = FileManager.default.temporaryDirectory.appending(path: "partial-\(UUID()).wav")
-        try data.write(to: copyURL, options: .atomic)
-        return copyURL
+    func liveSamples() -> [Float]? {
+        guard isCapturing else { return nil }
+        return bufferBox.allSamples()
+    }
+
+    func speechPaused() -> Bool {
+        vadUsed && smoothedVad.pausing
+    }
+
+    func settledSpeech() -> [Float]? {
+        guard isCapturing, vadUsed, !didEmitChunk, settledChunks.isEmpty,
+              smoothedVad.settled, smoothedVad.trimmedAudio.count >= Self.minimumTrimmedSamples else { return nil }
+        return smoothedVad.trimmedAudio
     }
 
     func finish() async throws -> URL {
@@ -620,7 +626,7 @@ actor VoiceCapture {
         }
 
         let trimmed: [Float]?
-        if vadUsed && smoothedVad.heardSpeech && smoothedVad.trimmedAudio.count >= 1_600 {
+        if vadUsed && smoothedVad.heardSpeech && smoothedVad.trimmedAudio.count >= Self.minimumTrimmedSamples {
             trimmed = smoothedVad.trimmedAudio
         } else {
             trimmed = allSamples.isEmpty ? nil : allSamples
@@ -687,37 +693,13 @@ actor VoiceCapture {
 
     private func processFinalTail(_ tail: [Float], using manager: VadManager) async {
         guard !tail.isEmpty else { return }
-        if tail.count >= 400, var state = vadStreamState {
-            if let result = try? await manager.processStreamingChunk(tail, state: state) {
-                state = result.state
-                vadStreamState = state
-                _ = smoothedVad.push(frame: tail, probability: result.probability, threshold: 0.5)
-                return
-            }
+        var probability: Float?
+        if tail.count >= 400, let state = vadStreamState,
+           let result = try? await manager.processStreamingChunk(tail, state: state) {
+            vadStreamState = result.state
+            probability = result.probability
         }
-        if smoothedVad.inSpeech || smoothedVad.heardSpeech {
-            _ = smoothedVad.push(frame: tail, probability: 1.0, threshold: 0.5)
-        }
-    }
-
-    private func patchWAVHeaderSizes(_ data: inout Data) {
-        guard data.count >= 44, String(data: data.subdata(in: 0..<4), encoding: .ascii) == "RIFF" else { return }
-        let riffSize = UInt32(clamping: data.count - 8).littleEndian
-        withUnsafeBytes(of: riffSize) { data.replaceSubrange(4..<8, with: $0) }
-        var offset = 12
-        let scanLimit = min(data.count - 8, 512)
-        while offset <= scanLimit {
-            let chunkID = String(data: data.subdata(in: offset..<(offset + 4)), encoding: .ascii)
-            if chunkID == "data" {
-                let payloadSize = UInt32(clamping: data.count - (offset + 8)).littleEndian
-                withUnsafeBytes(of: payloadSize) { data.replaceSubrange((offset + 4)..<(offset + 8), with: $0) }
-                return
-            }
-            let chunkSize = Int(data.subdata(in: (offset + 4)..<(offset + 8)).withUnsafeBytes {
-                UInt32(littleEndian: $0.load(as: UInt32.self))
-            })
-            offset += 8 + max(0, chunkSize)
-        }
+        smoothedVad.pushFinalTail(tail, probability: probability)
     }
 
     private func restore() {

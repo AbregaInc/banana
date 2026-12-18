@@ -66,10 +66,15 @@ actor ParakeetVocabularyBooster {
     private func scheduleEviction() {
         eviction?.cancel()
         eviction = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(90))
+            try? await Task.sleep(for: DictationResidency.idleUnload)
             guard !Task.isCancelled else { return }
             await self?.unload()
         }
+    }
+
+    func prepare(terms: [String], mode: Mode) async {
+        guard !terms.isEmpty, Self.isCachedLocally(at: cacheDirectory) else { return }
+        _ = await boostingSession(for: Array(terms.prefix(250)), mode: mode)
     }
 
     private nonisolated static func excludeFromBackup(_ url: URL) {
