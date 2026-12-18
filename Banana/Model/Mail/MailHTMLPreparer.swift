@@ -99,66 +99,76 @@ enum MailHTMLPreparer {
     enum Failure: Error { case tooLarge, tooComplex }
 
     static func editableDraftHTML(_ html: String) throws -> (body: String, signature: MailDraftPart?, quote: MailDraftPart?)? {
-        guard html.utf8.count <= 384 * 1024 else { return nil }
+        guard html.utf8.count <= maximumBytes, cutAtTagLimit(html) == nil else { return nil }
         let document = try SwiftSoup.parse(html)
-        guard withinBounds(document), let body = document.body(),
-              document.head()?.children().isEmpty() != false else { return nil }
-        let plain: Set<String> = ["body", "div", "p", "span", "br", "b", "strong", "i", "em", "u", "blockquote", "ul", "ol", "li"]
-        let gmailClasses: Set<String> = ["gmail_signature", "gmail_quote", "gmail_quote_container", "gmail_attr"]
-        func classes(_ element: Element) throws -> Set<String> {
-            Set(try element.attr("class").split(whereSeparator: \.isWhitespace).map(String.init))
+        guard withinBounds(document), let body = document.body() else { return nil }
+        document.outputSettings().prettyPrint(pretty: false)
+        func classes(_ element: Element) -> Set<String> {
+            Set(((try? element.attr("class")) ?? "").split(whereSeparator: \.isWhitespace).map { $0.lowercased() })
         }
-        var stack = [body]
-        while let element = stack.popLast() {
-            let tag = element.tagNameNormal()
-            let keys = Set(element.getAttributes()?.asList().map { $0.getKey() } ?? [])
-            if tag == "a" {
-                guard keys == ["href"], safeHref(try element.attr("href")) != nil else { return nil }
-            } else {
-                guard plain.contains(tag) else { return nil }
-                if keys.contains("dir"), try element.attr("dir") != "ltr" { return nil }
-                if keys.contains("class"), try !classes(element).isSubset(of: gmailClasses) { return nil }
-                if keys.contains("data-smartmail"), try element.attr("data-smartmail") != "gmail_signature" { return nil }
-                if keys.contains("type"), tag != "blockquote" { return nil }
-                if keys.contains("type"), try element.attr("type") != "cite" { return nil }
-                if keys.contains("style") {
-                    guard tag == "blockquote", try element.attr("style").filter({ !$0.isWhitespace })
-                        == "margin:000.8ex;border-left:1px#cccsolid;padding-left:1ex" else { return nil }
-                }
-                guard keys.isSubset(of: ["dir", "class", "data-smartmail", "type", "style"]) else { return nil }
-            }
-            stack.append(contentsOf: elements(element))
+        func isQuote(_ element: Element) -> Bool {
+            element.tagNameNormal() == "blockquote" || !classes(element).isDisjoint(with: draftQuoteClasses)
         }
-        func fragment(_ element: Element) throws -> MailDraftPart {
-            let html = try element.outerHtml()
+        func isSignature(_ element: Element) -> Bool {
+            classes(element).contains("gmail_signature") || (try? element.attr("data-smartmail")) == "gmail_signature"
+        }
+        func isSignaturePrefix(_ element: Element) -> Bool { classes(element).contains("gmail_signature_prefix") }
+        func part(_ run: [Node]) throws -> MailDraftPart? {
+            guard !run.isEmpty else { return nil }
+            let html = try run.map { try $0.outerHtml() }.joined()
+            for node in run { try node.remove() }
             return MailDraftPart(fragment: MailFragment(html: html), body: try prepare(plain: nil, html: html).body)
         }
-        var signature: MailDraftPart?, quote: MailDraftPart?
-        func split(_ container: Element, depth: Int) throws -> Bool {
-            guard depth <= maximumDepth else { return false }
-            for node in container.getChildNodes() {
-                guard let element = node as? Element else {
-                    if let text = node as? TextNode, signature != nil || quote != nil,
-                       !text.getWholeText().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return false }
-                    continue
-                }
-                let names = try classes(element)
-                if names.contains("gmail_signature") {
-                    guard signature == nil, quote == nil else { return false }
-                    signature = try fragment(element)
-                } else if names.contains("gmail_quote") || names.contains("gmail_quote_container") || element.tagNameNormal() == "blockquote" {
-                    guard quote == nil else { return false }
-                    quote = try fragment(element)
-                } else {
-                    guard try split(element, depth: depth + 1) else { return false }
-                    continue
-                }
-                try element.remove()
-            }
-            return true
+        var quote: MailDraftPart?, signature: MailDraftPart?
+        if let last = trailingElement(in: body, depth: 0, where: isQuote) {
+            quote = try part(leadingRun(ending: last, where: isQuote))
         }
-        guard try split(body, depth: 0) else { return nil }
+        if let last = trailingElement(in: body, depth: 0, where: isSignature) {
+            signature = try part(leadingRun(ending: last, where: isSignaturePrefix))
+        }
         return (try body.html(), signature, quote)
+    }
+
+    private static let draftQuoteClasses: Set<String> = ["gmail_quote", "gmail_quote_container", "gmail_attr", "moz-cite-prefix", "yahoo_quoted"]
+    private static let draftMediaTags: Set<String> = ["img", "hr", "table", "iframe", "svg", "video", "audio", "object", "embed", "input", "picture"]
+
+    private static func isBlank(_ node: Node) -> Bool {
+        var stack = [node]
+        while let next = stack.popLast() {
+            if let text = next as? TextNode {
+                guard text.getWholeText().allSatisfy(\.isWhitespace) else { return false }
+            } else if let element = next as? Element {
+                guard !draftMediaTags.contains(element.tagNameNormal()) else { return false }
+                stack.append(contentsOf: element.getChildNodes())
+            }
+        }
+        return true
+    }
+
+    private static func trailingElement(in container: Element, depth: Int, where marked: (Element) -> Bool) -> Element? {
+        guard depth <= maximumDepth else { return nil }
+        for node in container.getChildNodes().reversed() where !isBlank(node) {
+            guard let element = node as? Element else { return nil }
+            return marked(element) ? element : trailingElement(in: element, depth: depth + 1, where: marked)
+        }
+        return nil
+    }
+
+    private static func leadingRun(ending last: Element, where joins: (Element) -> Bool) -> [Node] {
+        var run: [Node] = [last], pending: [Node] = []
+        var cursor = last.previousSibling()
+        while let node = cursor {
+            if isBlank(node) {
+                pending.insert(node, at: 0)
+            } else if let element = node as? Element, joins(element) {
+                run.insert(contentsOf: [element] + pending, at: 0)
+                pending = []
+            } else {
+                break
+            }
+            cursor = node.previousSibling()
+        }
+        return run
     }
 
     static func prepare(plain: String?, html: String?, preserveBlankLines: Bool = false,
@@ -710,6 +720,11 @@ enum MailHTMLPreparer {
         case 0x20, 0x09, 0x0A, 0x0D, 0x0C, 0xA0, 0x1680, 0x2000...0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000: return true
         default: return false
         }
+    }
+
+    static func collapse(_ value: String, keepingFixedSpaces: Bool) -> String {
+        guard keepingFixedSpaces, value.unicodeScalars.contains(where: { $0.value == 0xA0 }) else { return collapse(value) }
+        return value.split(separator: "\u{00A0}", omittingEmptySubsequences: false).map { collapse(String($0)) }.joined(separator: " ")
     }
 
     static func collapse(_ value: String) -> String {
@@ -1762,7 +1777,7 @@ enum MailHTMLPreparer {
                     let value = stripInvisible(text.getWholeText())
                     if !value.isEmpty { append(value, style: style, link: link) }
                 } else {
-                    var value = collapse(text.getWholeText())
+                    var value = collapse(text.getWholeText(), keepingFixedSpaces: preserveBlankLines)
                     if link != nil, value.hasPrefix("http") || value.hasPrefix(" http") { value = shortened(value.trimmingCharacters(in: .whitespaces)) }
                     if !value.isEmpty { append(value, style: style, link: link) }
                 }

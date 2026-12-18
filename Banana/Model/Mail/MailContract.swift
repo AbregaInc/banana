@@ -440,6 +440,7 @@ struct MailDraftAttachment: Identifiable, Equatable, Codable, Sendable {
     var file: URL?
     var isExecutable: Bool
     var mimeType: String? = nil
+    var contentID: String? = nil
 }
 
 enum MailDraftKind: Equatable, Sendable {
@@ -915,7 +916,7 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func removeAttachment(_ id: String, from draft: MailDraftID)
     func addAttachment(_ file: URL, to draft: MailDraftID, basedOn editToken: String?) async -> MailDraftAttachment?
     func removeAttachment(_ id: String, from draft: MailDraftID, basedOn editToken: String?)
-    func rewriteAsText(_ draft: MailDraftID) async -> MailDraft?
+    func makeEditable(_ draft: MailDraftID) async -> MailDraft?
     func quoteAsText(in draft: MailDraftID) async -> MailDraft?
     func changeIdentity(of draft: MailDraftID, to address: String) async -> MailDraft?
     func resource(_ url: URL, forDraft draft: MailDraftID,

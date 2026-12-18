@@ -5606,7 +5606,7 @@ shows nothing), so the two cannot disagree about them; the test gains those rows
     func addAttachment(_ file: URL, to draft: MailDraftID) async -> MailDraftAttachment?
     func removeAttachment(_ id: String, from draft: MailDraftID)
     /// A foreign draft, made editable.
-    func rewriteAsText(_ draft: MailDraftID) async -> MailDraft?
+    func makeEditable(_ draft: MailDraftID) async -> MailDraft?
     /// "Edit the quote": its text joins `body` as quoted blocks and `quote` becomes nil. Its
     /// design and pictures are lost, and the UI says so before calling.
     func quoteAsText(in draft: MailDraftID) async -> MailDraft?
@@ -5715,7 +5715,7 @@ concrete type, pass. Three things turn that into a failure someone sees:
 | `observeAccounts`, `observePlaces`, `observeList`, `observeConversation`, `observeEvents` | Nothing is ever delivered; the observation returned does nothing |
 | `accounts`, `suggestions`, `people`, `queryTokens`, `pictureRules` | `[]` |
 | `saveSplits` | The id of every split it was given: none was saved |
-| `cachedFirstPage`, `conversation`, `draft`, both `resource`s, `addAttachment`, `rewriteAsText`, `quoteAsText`, `changeIdentity` | `nil` |
+| `cachedFirstPage`, `conversation`, `draft`, both `resource`s, `addAttachment`, `makeEditable`, `quoteAsText`, `changeIdentity` | `nil` |
 | `syncLimit` | `.sixMonths` |
 | `conversationsBeyond` | `0` |
 | `body` | `.notOnDevice` |
@@ -8329,7 +8329,7 @@ are the engineering review's forty (E-8), by its numbers.
 
 Also new to the UX: `activate()`, `setVisible(_:)`, `body(_:)`, `resource(_:for:presentation:)`,
 `queryTokens(_:)`, `retry` and `discard` of a receipt, `answer(_:_:)`, `addAttachment`,
-`removeAttachment`, `rewriteAsText`, `hasUnfinishedSends`, `finishSends(within:)`,
+`removeAttachment`, `makeEditable`, `hasUnfinishedSends`, `finishSends(within:)`,
 `forgetPermission`, `decideLink(_:in:)` with `MailLinkRules`, `MailLinkDecision` and
 `MailLinkWarning` now declared in the contract, `MailEvent.draftNotSaved`, and `cancelSend`
 being `async`. Added at the UX's request after it conformed (22.2, last table):

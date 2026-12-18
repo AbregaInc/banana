@@ -16,7 +16,7 @@ final class MailComposerFiles: ObservableObject {
     }
 
     @Published private(set) var items: [MailDraftAttachment] = [] {
-        didSet { shown = items.map(MailDraftAttachmentDisplay.init) }
+        didSet { shown = items.filter { $0.contentID == nil }.map(MailDraftAttachmentDisplay.init) }
     }
     @Published private(set) var shown: [MailDraftAttachmentDisplay] = []
     @Published private(set) var pending: [Pending] = []
@@ -37,15 +37,15 @@ final class MailComposerFiles: ObservableObject {
         self.source = source
     }
 
-    var isEmpty: Bool { items.isEmpty && pending.isEmpty }
+    var isEmpty: Bool { shown.isEmpty && pending.isEmpty }
     var bytes: Int { items.reduce(0) { $0 + $1.bytes } }
     var encodedBytes: Int { MailAttachmentSize.encoded(items.map(\.bytes)) }
     var isOver: Bool { encodedBytes > MailTuning.maxEncodedBytes }
 
     var summary: String? {
-        guard !items.isEmpty else { return nil }
+        guard !shown.isEmpty else { return nil }
         return isOver ? MailAttachmentText.overTheLimit(bytes: bytes)
-            : MailAttachmentText.summary(count: items.count, bytes: bytes)
+            : MailAttachmentText.summary(count: shown.count, bytes: bytes)
     }
 
     var isChanged: Bool { touched }

@@ -51,8 +51,13 @@ provider listing followed by a structured not-found response removes a clean cac
 local changes survive a disappearance and require an explicit choice. Unknown sends
 reuse their original operation identity. Cached draft views are bounded and backed by disk pages.
 The live composer is wired behind both Email eligibility and a connected provider grant. It supports
-new drafts, replies, forwarding, attachments and explicit conflict recovery. Imported Gmail MIME is
-read-only until the user chooses Edit as text; that conversion downloads and retains attachments.
+new drafts, replies, forwarding, attachments and explicit conflict recovery. Every imported Gmail draft
+opens editable, whoever wrote it. The importer splits the HTML into the author's words, the trailing
+Gmail signature and the trailing quote by structure, not by a list of allowed tags. The signature and
+quote keep their original HTML; the words become editable text. An unchanged draft is saved with its
+original MIME. Inline pictures keep their Content-ID and Reply-To is carried through a save. Drafts
+imported read-only by earlier builds convert on the next draft scan or when opened. Only a draft from
+an address Banana cannot send as, or with recipients it cannot parse, stays with Gmail.
 An editor baseline token prevents an old open editor from silently overwriting a background import.
 Scheduled send and cross-account From switching are unavailable in live Mail. A new draft uses the
 selected account; fixture-only controls do not imply provider support.

@@ -24,7 +24,8 @@ struct MailDraftRecord: Codable, Equatable, Sendable {
         var originalPlain: String?
         var originalHTML: String?
         var attachmentMessageID: String?
-        var checkedDraftFormat: Bool?
+        var importRules: Int?
+        var replyTo: [MailPerson]?
         var replyToMessage: MailMessageID?
         var editToken: String?
         var forwardMessageID: String?

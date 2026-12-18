@@ -1,8 +1,11 @@
 #if !BANANA_PUBLIC
 import Foundation
+import SwiftSoup
 
 actor MailDraftDriver {
     enum Failure: Error { case notFound, changed, notEditable, unsupportedSchedule, attachmentsNotReady }
+    static let importRules = 2
+    static let maximumReferences = 100
     let scope: String
     private let store: MailIntentStore
     private let api: any GmailDraftAPI
@@ -122,7 +125,7 @@ actor MailDraftDriver {
             let existing = try await store.draftRecord(scope: scope, account: account, remoteID: remoteID)
             if let scan { try await store.markDraftSeen(scope: scope, account: account, remoteID: remoteID, scan: scan) }
             if existing?.remote?.message.id == messageID,
-               existing?.snapshot.format != .foreign || existing?.snapshot.checkedDraftFormat == true { continue }
+               existing?.snapshot.format != .foreign || existing?.snapshot.importRules == Self.importRules { continue }
             if existing?.pending != nil { continue }
             let wire = try await api.draft(token: reference, id: remoteID)
             guard wire.id == remoteID, await allowed(account) else { continue }
@@ -203,27 +206,16 @@ actor MailDraftDriver {
         }
         let editable = extracted.html.flatMap { try? MailHTMLPreparer.editableDraftHTML($0) }
         let references = headers.value("References")?.split(whereSeparator: \.isWhitespace).map(String.init)
-        let canEditDirectly = (extracted.html == nil || editable != nil)
-            && Self.editableDraftMIME(payload)
-            && headers.value("Reply-To") == nil
-            && (headers.value("From") == nil || headers.sender != nil)
-            && (headers.sender?.key ?? account.lowercased()) == account.lowercased()
-            && extracted.structure.attachments.allSatisfy {
-                !$0.isInline && $0.contentID == nil && !$0.isInvite && $0.size != nil
-            }
-            && ["To", "Cc", "Bcc"].allSatisfy {
-                let list = headers.addresses($0)
-                return list.isComplete && !list.hasGroup
-            }
-            && (references ?? []).count <= 100
+        let canEditDirectly = Self.editableDraftMIME(payload) && Self.bananaCanWrite(headers, account: account)
         func people(_ name: String) -> [MailPerson] {
             headers.addresses(name).mailboxes.map {
                 MailPerson(name: MailAddressRules.displayName($0.name, address: $0.address), address: $0.address,
                     isMe: $0.key == account.lowercased(), isKnown: false, fromTheirMail: false)
             }
         }
-        if canEditDirectly, let editable, editable.signature != nil || editable.quote != nil {
-            body = try preparedText(plain: nil, html: editable.body)
+        if canEditDirectly, let editable {
+            let written = try preparedText(plain: nil, html: editable.body)
+            if editable.signature != nil || editable.quote != nil || Self.writtenByBanana(written, html: editable.body) { body = written }
         }
         let id = existing?.snapshot.id ?? MailDraftID(raw: UUID().uuidString.lowercased())
         let from = headers.sender
@@ -234,13 +226,15 @@ actor MailDraftDriver {
             signature: canEditDirectly ? editable?.signature : nil, quote: canEditDirectly ? editable?.quote : nil,
             attachments: extracted.structure.attachments.map {
                 MailDraftAttachment(id: $0.partID, name: $0.name, bytes: $0.size ?? 0,
-                                    file: nil, isExecutable: false, mimeType: $0.mimeType)
+                                    file: nil, isExecutable: false, mimeType: $0.mimeType, contentID: $0.contentID)
             }, format: canEditDirectly ? .banana : .foreign, schedule: nil, remindIfNoReply: nil, delivery: nil,
             encodedBytes: wire.message.sizeEstimate ?? 0, editedAt: Date(timeIntervalSince1970: Double(wire.message.internalDate ?? 0) / 1000))
         var value = MailDraftRecord(scope: scope, snapshot: .init(draft))
-        value.snapshot.checkedDraftFormat = true
+        value.snapshot.importRules = Self.importRules
         value.snapshot.inReplyTo = headers.value("In-Reply-To")
-        value.snapshot.references = references
+        value.snapshot.references = references.map(Self.keptReferences)
+        let replyTo = people("Reply-To")
+        value.snapshot.replyTo = replyTo.isEmpty ? nil : replyTo
         if canEditDirectly {
             value.snapshot.originalPlain = extracted.plain
             value.snapshot.originalHTML = extracted.html
@@ -260,13 +254,32 @@ actor MailDraftDriver {
     private static func editableDraftMIME(_ part: GmailPart) -> Bool {
         let type = part.mimeType?.lowercased()
         if let name = part.filename, !name.isEmpty {
-            return name == MailFileName.safe(name) && (part.parts ?? []).isEmpty
-                && type?.hasPrefix("message/") != true && type?.hasPrefix("multipart/") != true
+            return (part.parts ?? []).isEmpty && type?.hasPrefix("message/") != true && type?.hasPrefix("multipart/") != true
         }
-        if type == "multipart/mixed" || type == "multipart/alternative" {
+        if type == "multipart/mixed" || type == "multipart/alternative" || type == "multipart/related" {
             return (part.parts ?? []).allSatisfy(editableDraftMIME)
         }
-        return (type == "text/plain" || type == "text/html") && (part.parts ?? []).isEmpty
+        return (part.parts ?? []).isEmpty && type?.hasPrefix("message/") != true && type?.hasPrefix("multipart/") != true
+    }
+
+    static func writtenByBanana(_ text: MailText, html: String) -> Bool {
+        guard let written = try? SwiftSoup.parseBodyFragment(MailBodyHTML.html(text)).body()?.html(),
+              let found = try? SwiftSoup.parseBodyFragment(html).body()?.html() else { return false }
+        return written == found
+    }
+
+    static func bananaCanWrite(_ headers: MessageHeaders, account: String) -> Bool {
+        (headers.value("From") == nil || headers.sender != nil)
+            && (headers.sender?.key ?? account.lowercased()) == account.lowercased()
+            && ["To", "Cc", "Bcc", "Reply-To"].allSatisfy {
+                let list = headers.addresses($0)
+                return list.isComplete && !list.hasGroup
+            }
+    }
+
+    static func keptReferences(_ references: [String]) -> [String] {
+        guard references.count > maximumReferences, let first = references.first else { return references }
+        return [first] + references.suffix(maximumReferences - 1)
     }
     func keepLegacyAsDraft(_ id: MailDraftID) async throws {
         _ = try await mutate(id) { value in
@@ -327,7 +340,8 @@ actor MailDraftDriver {
             incoming.references = value.snapshot.references
             let sameVersion = draft.editToken == (value.snapshot.editToken ?? "local")
             if sameVersion { incoming.attachmentMessageID = value.snapshot.attachmentMessageID }
-            incoming.checkedDraftFormat = value.snapshot.checkedDraftFormat
+            incoming.importRules = value.snapshot.importRules
+            incoming.replyTo = value.snapshot.replyTo
             if incoming.body == value.snapshot.body, incoming.signature == value.snapshot.signature, incoming.quote == value.snapshot.quote {
                 incoming.originalPlain = value.snapshot.originalPlain
                 incoming.originalHTML = value.snapshot.originalHTML
@@ -349,32 +363,16 @@ actor MailDraftDriver {
 
         }
     }
-    func rewriteAsText(_ id: MailDraftID) async throws -> MailDraft {
+    func makeEditable(_ id: MailDraftID) async throws -> MailDraft {
         guard let before = try await record(id), before.state == .editing, !before.conflict,
               before.pending == nil, before.snapshot.format == .foreign, let remote = before.remote,
               await allowed(before.snapshot.account) else { throw Failure.notEditable }
         let reference = try await token(before.snapshot.account)
         let wire = try await api.draft(token: reference, id: remote.id)
-        guard wire.id == remote.id, wire.message.id == remote.message.id else {
-            _ = try await mutate(id) { $0.conflict = true }
-            throw Failure.changed
-        }
-        var files: [MailDraftAttachment] = []
-        if !before.snapshot.attachments.isEmpty {
-            guard let downloadAPI = api as? any GmailAPI else { throw Failure.attachmentsNotReady }
-            files = try await MailDraftFiles.download(wire.message, token: reference, api: downloadAPI, directory: store.attachmentDirectory)
-        }
-        do {
-            guard await allowed(before.snapshot.account) else { throw Failure.notEditable }
-            let saved = try await mutate(id) { value in
-                guard value.generation == before.generation else { throw Failure.changed }
-                value.snapshot.format = .banana; value.snapshot.attachments = files; value.revision += 1
-            }
-            return saved.snapshot.value
-        } catch {
-            for file in files { if let url = file.file { try? FileManager.default.removeItem(at: url) } }
-            throw error
-        }
+        guard wire.id == remote.id, await allowed(before.snapshot.account) else { throw Failure.changed }
+        try await importDraft(wire, account: before.snapshot.account)
+        guard let after = try await record(id), after.snapshot.format == .banana else { throw Failure.notEditable }
+        return after.snapshot.value
     }
     func addAttachment(_ url: URL, to id: MailDraftID, basedOn editToken: String? = nil) async throws -> MailDraftAttachment {
         guard let record = try await record(id), record.state == .editing, record.snapshot.format == .banana else { throw Failure.notEditable }

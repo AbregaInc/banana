@@ -645,7 +645,7 @@ final class MessagesCompositeSource: MailSource {
     func removeAttachment(_ id: String, from draft: MailDraftID, basedOn editToken: String?) {
         email.removeAttachment(id, from: draft, basedOn: editToken)
     }
-    func rewriteAsText(_ draft: MailDraftID) async -> MailDraft? { await email.rewriteAsText(draft) }
+    func makeEditable(_ draft: MailDraftID) async -> MailDraft? { await email.makeEditable(draft) }
     func quoteAsText(in draft: MailDraftID) async -> MailDraft? { await email.quoteAsText(in: draft) }
     func changeIdentity(of draft: MailDraftID, to address: String) async -> MailDraft? {
         await email.changeIdentity(of: draft, to: address)

@@ -21,9 +21,8 @@ struct MailComposerView: View {
             if frame == .sheet {
                 Text(model.title).font(.headline)
             }
-            if model.isForeign {
-                if let url = model.gmailDraftsURL { Link("Continue in Gmail", destination: url) }
-                Button("Edit as text") { Task { await model.rewriteAsText() } }
+            if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
+                Link("Continue in Gmail", destination: url)
             }
             if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
             MailRecipientsView(model: model, focused: $focused).disabled(model.isForeign)
