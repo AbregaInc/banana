@@ -134,6 +134,10 @@ struct SmoothedVadState: Sendable {
         heardSpeech && (!inSpeech || silentRun >= tailFrames)
     }
 
+    var pausing: Bool {
+        heardSpeech && (!inSpeech || silentRun > 0)
+    }
+
     mutating func pushFinalTail(_ tail: [Float], probability: Float?, threshold: Float = 0.5) {
         guard !tail.isEmpty else { return }
         if let probability {

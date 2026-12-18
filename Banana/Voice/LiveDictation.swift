@@ -52,6 +52,7 @@ final class LiveDictation {
     func observe(
         seconds: Int,
         chunks: [[Float]],
+        speechPaused: Bool = false,
         settledSpeech: [Float]?,
         liveSamples: @escaping @Sendable () async -> [Float]?
     ) {
@@ -70,7 +71,7 @@ final class LiveDictation {
             speculate(on: settledSpeech)
             return
         }
-        guard seconds >= 1, seconds - lastPartialSeconds >= 1, partialTask == nil else { return }
+        guard !speechPaused, seconds >= 1, seconds - lastPartialSeconds >= 1, partialTask == nil else { return }
         lastPartialSeconds = seconds
         let decoder = decoder, hints = hints
         partialTask = Task { [weak self] in

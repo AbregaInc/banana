@@ -312,6 +312,7 @@ final class SystemDictationController: ObservableObject {
                     live.observe(
                         seconds: seconds,
                         chunks: await capture.drainSettledChunks(),
+                        speechPaused: await capture.speechPaused(),
                         settledSpeech: await capture.settledSpeech(),
                         liveSamples: { await capture.liveSamples() }
                     )

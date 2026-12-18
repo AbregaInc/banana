@@ -569,6 +569,10 @@ actor VoiceCapture {
         return bufferBox.allSamples()
     }
 
+    func speechPaused() -> Bool {
+        vadUsed && smoothedVad.pausing
+    }
+
     func settledSpeech() -> [Float]? {
         guard isCapturing, vadUsed, !didEmitChunk, settledChunks.isEmpty,
               smoothedVad.settled, smoothedVad.trimmedAudio.count >= Self.minimumTrimmedSamples else { return nil }

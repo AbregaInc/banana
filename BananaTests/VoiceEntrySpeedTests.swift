@@ -34,11 +34,13 @@ private final class DecoderProbe: @unchecked Sendable {
     func decoder(delay: Duration = .zero) -> DictationDecoder {
         DictationDecoder(
             final: { [self] samples, _ in
+                try Task.checkCancellation()
                 lock.withLock { finalsValue.append(samples) }
                 if delay > .zero { try await Task.sleep(for: delay) }
                 return DictationOutcome(text: "final \(samples.count)")
             },
             partial: { [self] samples, _ in
+                try Task.checkCancellation()
                 lock.withLock { partialsValue.append(samples) }
                 return "partial \(samples.count)"
             }
@@ -171,7 +173,7 @@ final class VoiceEntrySpeedTests: XCTestCase {
         let result = try await live.finalText(samples: longer + [0.1], chunkedRemaining: nil, stoppedAt: .now)
         XCTAssertEqual(result?.report.source, .decoded)
         XCTAssertEqual(result?.text, "final 32001")
-        XCTAssertEqual(probe.finals.last?.count, 32_001)
+        XCTAssertEqual(probe.finals.filter { $0.count == 32_001 }.count, 1)
         XCTAssertEqual(live.speculationsStarted, 2)
     }
 
@@ -188,10 +190,18 @@ final class VoiceEntrySpeedTests: XCTestCase {
         XCTAssertEqual(probe.partials.count, 1)
         XCTAssertEqual(shown, ["partial 16000"])
 
-        live.observe(seconds: 2, chunks: [], settledSpeech: samples, liveSamples: { samples })
+        live.observe(seconds: 2, chunks: [], speechPaused: true, settledSpeech: nil, liveSamples: { samples })
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(probe.partials.count, 1, "a pause holds the partial so the final decode can start")
+
+        live.observe(seconds: 2, chunks: [], speechPaused: true, settledSpeech: samples, liveSamples: { samples })
         try await Task.sleep(for: .milliseconds(100))
         XCTAssertEqual(probe.partials.count, 1)
         XCTAssertEqual(probe.finals.count, 1)
+
+        live.observe(seconds: 3, chunks: [], settledSpeech: nil, liveSamples: { samples })
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(probe.partials.count, 2)
     }
 
     @MainActor
@@ -222,8 +232,10 @@ final class VoiceEntrySpeedTests: XCTestCase {
         _ = vad.push(frame: voiced, probability: 0.9)
         _ = vad.push(frame: voiced, probability: 0.9)
         XCTAssertFalse(vad.settled)
+        XCTAssertFalse(vad.pausing)
         _ = vad.push(frame: quiet, probability: 0.1)
         XCTAssertFalse(vad.settled)
+        XCTAssertTrue(vad.pausing)
         _ = vad.push(frame: quiet, probability: 0.1)
         XCTAssertTrue(vad.settled)
         let afterTail = vad.trimmedAudio
