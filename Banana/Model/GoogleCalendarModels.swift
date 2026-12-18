@@ -183,6 +183,21 @@ enum GoogleRSVPPatch {
             return mine
         }
     }
+
+    static func attendees(_ attendees: [[String: Any]], address: String,
+                          replying response: GoogleCalendarRSVP) -> [[String: Any]]? {
+        let address = address.lowercased()
+        func isMine(_ attendee: [String: Any]) -> Bool {
+            attendee["self"] as? Bool == true || (attendee["email"] as? String)?.lowercased() == address
+        }
+        guard attendees.contains(where: isMine) else { return nil }
+        return attendees.map { attendee in
+            guard isMine(attendee) else { return attendee }
+            var mine = attendee
+            mine["responseStatus"] = response.rawValue
+            return mine
+        }
+    }
 }
 
 enum GoogleCalendarIDs {

@@ -63,6 +63,16 @@ final class CalendarChanges: ObservableObject {
     }
 
     @discardableResult
+    func answer(_ invitation: CalendarChange.Invitation) throws -> UUID {
+        let change = CalendarChange.invitation(invitation)
+        return try queue.enqueue(change, replacing: CalendarChangeRules.supersedes(change))
+    }
+
+    func answer(account: String, uid: String, eventID: String?) -> GoogleCalendarRSVP? {
+        CalendarChangeRules.answer(account: account, uid: uid, eventID: eventID, in: entries)
+    }
+
+    @discardableResult
     func edit(_ edit: SmartScheduleStore.EventEdit) throws -> UUID {
         let change = CalendarChange.edit(.init(
             eventID: edit.edited.id, title: edit.edited.title, start: edit.edited.start, end: edit.edited.end,
@@ -116,6 +126,14 @@ final class CalendarChanges: ObservableObject {
             }
             await settle("replied to an invitation")
             return .done
+        case .invitation(let invitation):
+            #if BANANA_PUBLIC
+            return .refused("This build can\u{2019}t answer invitations by email.")
+            #else
+            let result = await MailInviteDelivery.live.deliver(invitation, id: entry.id)
+            if result == .done { await settle("answered an invitation") }
+            return result
+            #endif
         case .edit(let change):
             guard let edit = try? JSONDecoder().decode(SmartScheduleStore.EventEdit.self, from: change.request) else {
                 return .refused("This change could not be read back.")
@@ -156,6 +174,42 @@ final class CalendarChanges: ObservableObject {
         }
     }
 }
+
+#if !BANANA_PUBLIC
+extension MailInviteDelivery {
+    private static let draftAPI = GmailHTTP(draftTransport: { reference, body in
+        try await BananaAccount.shared.mailDraftRequest(reference: reference, body: body)
+    }, networkAllowed: { FeatureAccessStore.network.allows("email") })
+
+    @MainActor static var live: MailInviteDelivery {
+        let service = GoogleCalendarService.shared
+        return MailInviteDelivery(
+            find: { account, uid in
+                await service.restoreIfNeeded()
+                var found: Found = []
+                for calendar in MailInviteLookup.calendarIDs(account: account, calendars: service.calendars) {
+                    found.append((calendar, try await service.events(calendarID: calendar, iCalUID: uid, accountEmail: account)))
+                }
+                return found
+            },
+            respond: { account, calendarID, eventID, response in
+                try await service.respondToInvite(calendarID: calendarID, eventID: eventID, with: response, accountEmail: account)
+            },
+            mail: { account, request in
+                let reference = try await MailCloudAccess().mailAccessToken(accountID: account).value
+                return try await draftAPI.mutateDraft(token: reference, request: request)
+            },
+            importCopy: { account, calendarID, body in
+                try await service.importEvent(calendarID: calendarID, body: body, accountEmail: account)
+            },
+            answerCopy: { account, calendarID, eventID, attendee, response in
+                try await service.answerCopy(calendarID: calendarID, eventID: eventID, attendee: attendee,
+                                             with: response, accountEmail: account)
+            },
+            calendarOutcome: { GoogleCalendarService.pendingResult(of: $0) })
+    }
+}
+#endif
 
 private extension Duration {
     var timeInterval: TimeInterval {

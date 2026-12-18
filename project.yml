@@ -738,6 +738,8 @@ targets:
       - path: Banana/Model/GoogleCalendarModels.swift
       - path: Banana/Model/MailInviteEvent.swift
       - path: Banana/Model/MailInviteLookup.swift
+      - path: Banana/Model/MailInviteReply.swift
+      - path: Banana/Model/MailInviteDelivery.swift
       - path: Banana/Model/CloudCalendarSnapshot.swift
       - path: Banana/Model/CloudCalendarRequest.swift
       - path: Banana/Model/CloudCalendarOperation.swift

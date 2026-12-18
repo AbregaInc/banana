@@ -1,6 +1,8 @@
 import Foundation
 
 struct MailInviteEvent: Equatable, Sendable {
+    static let copyMarker = "bananaInvitationCopy"
+
     var calendarID: String
     var eventID: String
     var title: String
@@ -8,6 +10,7 @@ struct MailInviteEvent: Equatable, Sendable {
     var end: Date
     var isAllDay: Bool
     var response: GoogleCalendarRSVP?
+    var isCopy = false
 
     var infoID: String { GoogleCalendarIDs.eventInfoID(calendarID: calendarID, eventID: eventID) }
 
@@ -23,8 +26,10 @@ struct MailInviteEvent: Equatable, Sendable {
     }
 
     init?(_ event: GoogleEvent, calendarID: String) {
+        let copiedFor = event.extendedProperties?.private?[Self.copyMarker]?.lowercased()
         guard let id = event.id, event.status != "cancelled",
-              let me = event.attendees?.first(where: { $0.selfAttendee == true }),
+              let me = event.attendees?.first(where: { $0.selfAttendee == true })
+                ?? copiedFor.flatMap({ address in event.attendees?.first { $0.email?.lowercased() == address } }),
               let range = GoogleCalendarDates.range(of: event) else { return nil }
         self.calendarID = calendarID
         eventID = id
@@ -33,6 +38,11 @@ struct MailInviteEvent: Equatable, Sendable {
         end = range.end
         isAllDay = range.isAllDay
         response = me.responseStatus.flatMap(GoogleCalendarRSVP.init(rawValue:))
+        isCopy = copiedFor != nil
+    }
+
+    static func isCopy(_ event: GoogleEvent) -> Bool {
+        event.extendedProperties?.private?[copyMarker] != nil
     }
 
     static func pick(_ events: [GoogleEvent], calendarID: String) -> MailInviteEvent? {

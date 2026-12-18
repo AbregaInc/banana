@@ -1873,6 +1873,39 @@ final class GoogleCalendarService: ObservableObject {
         invalidateEventCache()
     }
 
+    func importEvent(calendarID: String, body: Data, accountEmail: String) async throws {
+        await restoreIfNeeded()
+        guard let credential = accounts.first(where: { $0.id == accountEmail.lowercased() }) else {
+            throw GoogleCalendarError.notConnected
+        }
+        let url = Self.eventsURL(calendarID: calendarID).appendingPathComponent("import")
+        let imported: GoogleEvent = try await request(url: url, method: "POST", body: body, account: credential)
+        noteOwnWrite(imported.id)
+        lastError = nil
+        invalidateEventCache()
+    }
+
+    func answerCopy(calendarID: String, eventID: String, attendee: String, with response: GoogleCalendarRSVP,
+                    accountEmail: String) async throws {
+        await restoreIfNeeded()
+        guard let credential = accounts.first(where: { $0.id == accountEmail.lowercased() }) else {
+            throw GoogleCalendarError.notConnected
+        }
+        let data = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID), method: "GET", body: nil,
+                                  account: credential)
+        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let attendees = json["attendees"] as? [[String: Any]],
+              let updated = GoogleRSVPPatch.attendees(attendees, address: attendee, replying: response) else {
+            throw GoogleCalendarError.api(status: 400, message: "You aren\u{2019}t a guest on this event, so there is nothing to reply to.")
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["attendees": updated])
+        noteOwnWrite(eventID)
+        _ = try await send(url: Self.eventURL(calendarID: calendarID, eventID: eventID, notify: false),
+                           method: "PATCH", body: body, account: credential)
+        lastError = nil
+        invalidateEventCache()
+    }
+
     func createBusyBlock(calendarID: String, title: String, start: Date, end: Date, isAllDay: Bool = false,
                          appItemID: String, variant: String) async throws -> String {
         try await createBusyBlockWithVersion(calendarID: calendarID, title: title, start: start,

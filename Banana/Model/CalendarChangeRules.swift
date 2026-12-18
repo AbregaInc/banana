@@ -15,6 +15,7 @@ enum CalendarChange: Codable, Sendable, Equatable {
     case delete(Delete)
     case reply(Reply)
     case edit(Edit)
+    case invitation(Invitation)
 
     struct Delete: Codable, Sendable, Equatable {
         var eventID: String
@@ -40,11 +41,32 @@ enum CalendarChange: Codable, Sendable, Equatable {
         var request: Data
     }
 
+    struct Invitation: Codable, Sendable, Equatable {
+        var account: String
+        var uid: String
+        var title: String
+        var response: GoogleCalendarRSVP
+        var attendee: String
+        var organizer: String
+        var organizerName: String?
+        var subject: String
+        var note: String
+        var calendar: String
+        var copy: Data?
+
+        var key: String { Self.key(account: account, uid: uid) }
+
+        static func key(account: String, uid: String) -> String {
+            "invitation:" + account.lowercased() + "\n" + uid
+        }
+    }
+
     var eventID: String {
         switch self {
         case .delete(let delete): delete.eventID
         case .reply(let reply): reply.eventID
         case .edit(let edit): edit.eventID
+        case .invitation(let invitation): invitation.key
         }
     }
 
@@ -53,6 +75,7 @@ enum CalendarChange: Codable, Sendable, Equatable {
         case .delete(let delete): delete.title
         case .reply(let reply): reply.title
         case .edit(let edit): edit.title
+        case .invitation(let invitation): invitation.title
         }
     }
 }
@@ -66,7 +89,7 @@ enum CalendarChangeRules {
             switch entry.change {
             case .delete(let delete): return delete.span.hiding(delete.eventID, start: delete.start)
             case .reply(let reply): return reply.response == .declined ? reply.eventID : nil
-            case .edit: return nil
+            case .edit, .invitation: return nil
             }
         })
     }
@@ -79,6 +102,8 @@ enum CalendarChangeRules {
             switch entry.change {
             case .delete:
                 guard entry.isFailed else { continue }
+            case .invitation:
+                continue
             case .reply(let reply) where reply.response == .declined:
                 guard entry.isFailed else { continue }
             case .reply(let reply):
@@ -100,7 +125,7 @@ enum CalendarChangeRules {
         { existing in
             guard existing.eventID == incoming.eventID else { return false }
             switch (existing, incoming) {
-            case (.reply, .reply), (.edit, .edit): return true
+            case (.reply, .reply), (.edit, .edit), (.invitation, .invitation): return true
             default: return false
             }
         }
@@ -114,13 +139,35 @@ enum CalendarChangeRules {
         switch change {
         case .delete(let delete):
             delete.span == .futureEvents ? "Delete this and following" : "Delete"
-        case .reply(let reply):
-            switch reply.response {
-            case .accepted: "Reply Yes"
-            case .tentative: "Reply Maybe"
-            case .declined: "Reply No"
-            }
+        case .reply(let reply): describe(reply.response)
+        case .invitation(let invitation): describe(invitation.response)
         case .edit: "Save changes"
+        }
+    }
+
+    private static func describe(_ response: GoogleCalendarRSVP) -> String {
+        switch response {
+        case .accepted: "Reply Yes"
+        case .tentative: "Reply Maybe"
+        case .declined: "Reply No"
+        }
+    }
+
+    static func answer(account: String, uid: String, eventID: String?, in entries: [Entry]) -> GoogleCalendarRSVP? {
+        let key = CalendarChange.Invitation.key(account: account, uid: uid)
+        return entries.last { entry in
+            guard !entry.isFailed else { return false }
+            return switch entry.change {
+            case .invitation(let invitation): invitation.key == key
+            case .reply(let reply): eventID != nil && reply.eventID == eventID
+            case .delete, .edit: false
+            }
+        }.flatMap { entry in
+            switch entry.change {
+            case .invitation(let invitation): invitation.response
+            case .reply(let reply): reply.response
+            case .delete, .edit: nil
+            }
         }
     }
 
@@ -129,6 +176,7 @@ enum CalendarChangeRules {
         switch change {
         case .delete: return "Couldn\u{2019}t delete \(name): \(reason)"
         case .reply: return "Couldn\u{2019}t reply to \(name): \(reason)"
+        case .invitation: return "Couldn\u{2019}t finish replying to \(name): \(reason)"
         case .edit: return "Couldn\u{2019}t save \(name): \(reason)"
         }
     }

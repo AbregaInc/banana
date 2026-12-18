@@ -49,10 +49,12 @@ actor CloudProviderOperationJournal {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         let move = method == "POST" && parts.percentEncodedPath.hasSuffix("/move")
         if move { parts.percentEncodedPath.removeLast(5) }
+        let isImport = method == "POST" && parts.percentEncodedPath.hasSuffix("/events/import")
+        if isImport { parts.percentEncodedPath.removeLast(7) }
         let read = try CloudCalendarRequest(url: parts.url!, email: email)
         let action: String
         switch (method, read.resource, move) {
-        case ("POST", "events", false): action = "insert"
+        case ("POST", "events", false): action = isImport ? "import" : "insert"
         case ("PATCH", "event", false): action = "patch"
         case ("DELETE", "event", false): action = "delete"
         case ("POST", "event", true): action = "move"

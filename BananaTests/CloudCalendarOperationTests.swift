@@ -54,6 +54,25 @@ final class CloudCalendarOperationTests: XCTestCase {
         XCTAssertNil(json["token"])
     }
 
+    func testImportIsItsOwnProviderActionOnTheCalendar() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let journal = CloudProviderOperationJournal(directory: root)
+        let url = try XCTUnwrap(URL(string: "https://www.googleapis.com/calendar/v3/calendars/noor%40plan.example/events/import"))
+        let body = Data(#"{"iCalUID":"call-1@host.example"}"#.utf8)
+        let ticket = try await journal.prepare(url: url, method: "POST", body: body, ifMatch: nil,
+                                               email: "noor@plan.example", context: "context")
+        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: ticket.body) as? [String: Any])
+        XCTAssertEqual(json["action"] as? String, "import")
+        XCTAssertEqual(json["calendarID"] as? String, "noor@plan.example")
+        XCTAssertNil(json["eventID"])
+        XCTAssertEqual((json["body"] as? [String: Any])?["iCalUID"] as? String, "call-1@host.example")
+        let insert = try await journal.prepare(url: try XCTUnwrap(URL(string: "https://www.googleapis.com/calendar/v3/calendars/noor%40plan.example/events")),
+                                               method: "POST", body: body, ifMatch: nil, email: "noor@plan.example", context: "context")
+        let inserted = try XCTUnwrap(JSONSerialization.jsonObject(with: insert.body) as? [String: Any])
+        XCTAssertEqual(inserted["action"] as? String, "insert")
+    }
+
     func testCloudOwnershipSurvivesRelaunchAndIsScopedToProviderAndEnvironment() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

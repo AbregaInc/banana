@@ -27,6 +27,8 @@ struct GmailDraftComposition: Codable, Equatable, Sendable {
     var subject: String; var plain: String; var html: String
     var attachments: [Attachment]
     var inReplyTo: String?; var references: [String]?; var threadID: String?
+    struct CalendarPart: Codable, Equatable, Sendable { var method: String; var content: String }
+    var calendar: CalendarPart? = nil
 }
 extension GmailDraftComposition {
     init(snapshot: MailDraftRecord.Snapshot) throws {

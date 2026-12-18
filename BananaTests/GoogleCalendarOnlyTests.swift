@@ -1152,6 +1152,18 @@ final class GoogleRSVPPatchTests: XCTestCase {
     func testNotAGuestMeansNothingToReplyTo() {
         XCTAssertNil(GoogleRSVPPatch.attendees([["email": "someone@example.com"]], replying: .declined))
     }
+
+    func testACopyAnswersForTheGuestItWasAddedFor() {
+        let attendees: [[String: Any]] = [
+            ["email": "sam@host.example", "organizer": true, "responseStatus": "accepted"],
+            ["email": "Noor@Plan.example", "responseStatus": "accepted", "comment": "kept"],
+        ]
+        let patched = GoogleRSVPPatch.attendees(attendees, address: "noor@plan.example", replying: .declined)
+        XCTAssertEqual(patched?[0]["responseStatus"] as? String, "accepted")
+        XCTAssertEqual(patched?[1]["responseStatus"] as? String, "declined")
+        XCTAssertEqual(patched?[1]["comment"] as? String, "kept")
+        XCTAssertNil(GoogleRSVPPatch.attendees(attendees, address: "other@plan.example", replying: .declined))
+    }
 }
 
 final class SharedCalendarBusyCopyTests: XCTestCase {
