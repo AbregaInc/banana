@@ -5426,7 +5426,7 @@ struct WeekView: View {
         case .allDay:
             EmptyView()
         case .event:
-            if occ.syncState != nil || occ.pendingWriteID != nil {
+            if occ.pendingWriteID != nil {
                 gridBlockContent(occ, height: height)
             } else if let meeting = occ.meeting {
                 Button {

@@ -32,6 +32,8 @@ struct GoogleCalendarEventView: View {
     @EnvironmentObject private var smart: SmartScheduleStore
     @StateObject private var google = GoogleCalendarService.shared
     @State private var source: GoogleCalendarEvent?
+    @State private var shown: GoogleCalendarEvent?
+    @State private var savingElsewhere = false
     @State private var title = ""
     @State private var start = Date()
     @State private var displayedEnd = Date().addingTimeInterval(3_600)
@@ -199,9 +201,14 @@ struct GoogleCalendarEventView: View {
                 }
             }
             Section("Event") {
-                TextField("Event title", text: $title, prompt: Text("What’s happening?"))
-                    .labelsHidden()
-                    .disabled(!canEdit)
+                HStack {
+                    TextField("Event title", text: $title, prompt: Text("What’s happening?"))
+                        .labelsHidden()
+                        .disabled(!canEdit)
+                    if savingElsewhere {
+                        EventSyncBadge(state: .syncing)
+                    }
+                }
                 if let source, source.access == .personalOnly {
                     #if os(macOS) && BANANA_UNRELEASED
                     if let organizer = source.attendees.first(where: \.isOrganizer) {
@@ -536,9 +543,20 @@ struct GoogleCalendarEventView: View {
         loading = true
         errorMessage = nil
         do {
-            let event: GoogleCalendarEvent
-            if let preloaded { event = preloaded } else { event = try await google.event(for: meeting) }
-            source = event
+            let loaded: GoogleCalendarEvent
+            if let preloaded { loaded = preloaded } else { loaded = try await google.event(for: meeting) }
+            source = loaded
+            let pending = meeting.eventID.flatMap { OccurrenceStore.shared.pendingEdits.edits[$0] }
+            savingElsewhere = pending?.isPending == true
+            var event = loaded
+            if let pending {
+                let fields = pending.applied(to: loaded.currentFields)
+                event.title = fields.title
+                event.start = fields.start
+                event.end = fields.end
+                event.location = fields.location
+            }
+            shown = event
             title = event.title
             start = event.start
             displayedEnd = event.isAllDay
@@ -563,6 +581,7 @@ struct GoogleCalendarEventView: View {
             }
         } catch {
             source = nil
+            shown = nil
             errorMessage = error.localizedDescription
         }
         loading = false
@@ -594,8 +613,8 @@ struct GoogleCalendarEventView: View {
     }
 
     private var fieldsChanged: Bool {
-        guard let source, let edited else { return false }
-        return edited.patchFields != source.patchFields || destinationCalendarInfoID != source.calendarInfoID
+        guard let source, let shown, let edited else { return false }
+        return edited.patchFields != shown.patchFields || destinationCalendarInfoID != source.calendarInfoID
     }
 
     private func requestSave() {

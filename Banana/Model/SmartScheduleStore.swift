@@ -188,28 +188,14 @@ final class SmartScheduleStore: ObservableObject {
         guard GoogleCalendarService.isGoogleEventInfoID(meeting.eventID) else {
             return "That event is no longer in your calendar."
         }
-        if span == .futureEvents {
-            do { try await GoogleCalendarService.shared.moveEvent(meeting, to: newStart, scope: span.googleScope) }
-            catch { return error.localizedDescription }
-        } else {
-            let intent = CalendarMoveIntent(eventID: meeting.eventID!, title: meeting.title,
-                originalStart: meeting.start, originalEnd: meeting.end, destination: newStart,
-                scope: span == .allEvents ? .series : .occurrence)
-            if let failure = await performMoveIntent(intent) { return failure }
-        }
-        await refreshAgenda()
-        OccurrenceStore.shared.requestRecompute(reason: "Google Calendar event moved")
-        return nil
-    }
-
-    private func performMoveIntent(_ intent: CalendarMoveIntent) async -> String? {
-        await CalendarMoveRecoveryStore.shared.perform(intent)
+        let intent = CalendarMoveIntent(eventID: meeting.eventID!, title: meeting.title,
+            originalStart: meeting.start, originalEnd: meeting.end, destination: newStart,
+            scope: CalendarMoveIntent.Scope(span))
+        return await CalendarMoveRecoveryStore.shared.perform(intent).error
     }
 
     func retryMoveIntent(_ intent: CalendarMoveIntent) async {
-        guard await CalendarMoveRecoveryStore.shared.retry(intent.id) == nil else { return }
-        await refreshAgenda()
-        await OccurrenceStore.shared.recompute(reason: "pending calendar move recovered")
+        _ = await CalendarMoveRecoveryStore.shared.retry(intent.id)
     }
 
     struct EventEdit: Codable, Equatable, Sendable {

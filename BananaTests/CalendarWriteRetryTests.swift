@@ -183,4 +183,61 @@ final class CalendarWriteRetryTests: XCTestCase {
         XCTAssertEqual(BananaService.operationForLog(.mailOperation(mail)), "archive op abcdef12")
         XCTAssertNil(BananaService.operationForLog(.account))
     }
+
+    func testAFailureStoredByAnOlderBuildIsReadByTodaysRules() {
+        for (name, error) in Self.temporary {
+            XCTAssertTrue(CalendarWriteOutcome.isTemporary(stored: error.localizedDescription), name)
+        }
+        let system = [
+            "The Internet connection appears to be offline.",
+            "The request timed out.",
+            "The network connection was lost.",
+            "Could not connect to the server.",
+            "A server with the specified hostname could not be found.",
+        ]
+        for text in system { XCTAssertTrue(CalendarWriteOutcome.isTemporary(stored: text), "what URLSession said: \(text)") }
+        XCTAssertEqual(CalendarWriteOutcome.systemText(.notConnectedToInternet), "The Internet connection appears to be offline.")
+        let unsettled = [
+            "Operation is still running. Retry with the same operation identity.",
+            "An earlier operation on this item is still unresolved.",
+            "Outcome is not confirmed. The saved operation has not been repeated.",
+            "Outcome is not confirmed. Retry with the same operation identity to reconcile.",
+            CalendarWriteOutcome.interrupted,
+        ]
+        for text in unsettled { XCTAssertTrue(CalendarWriteOutcome.isTemporary(stored: text), text) }
+        let refusals: [Error] = [
+            GoogleCalendarError.api(status: 403, message: "Forbidden"),
+            GoogleCalendarError.api(status: 400, message: nil),
+            GoogleCalendarError.api(status: 404, message: nil),
+            GoogleCalendarError.api(status: 409, message: nil),
+            GoogleCalendarError.changedElsewhere,
+            GoogleCalendarError.notYours,
+            CloudCalendarSnapshot.Failure.signedOut,
+        ]
+        for error in refusals {
+            XCTAssertFalse(CalendarWriteOutcome.isTemporary(stored: error.localizedDescription), error.localizedDescription)
+        }
+    }
+
+    func testAnUnsettledRetryIsJournaledAtMostOncePerHour() {
+        var quiet = CalendarWriteJournal.Quiet()
+        let operation = UUID()
+        let t = clock.now
+        func line(_ phase: CalendarWriteJournal.Phase, _ status: String? = nil) -> CalendarWriteJournal.Line {
+            CalendarWriteJournal.line(phase, kind: "edit", operation: operation, event: "standup", status: status, now: t)
+        }
+        XCTAssertTrue(quiet.admits(line(.saved), now: t))
+        XCTAssertTrue(quiet.admits(line(.sending), now: t))
+        XCTAssertTrue(quiet.admits(line(.retry, "409"), now: t))
+        XCTAssertFalse(quiet.admits(line(.sending), now: t.addingTimeInterval(65)))
+        XCTAssertFalse(quiet.admits(line(.retry, "409"), now: t.addingTimeInterval(65)))
+        XCTAssertFalse(quiet.admits(line(.retry, "held"), now: t.addingTimeInterval(1_800)))
+        XCTAssertTrue(quiet.admits(line(.retry, "409"), now: t.addingTimeInterval(3_600)), "an hour later it is noted again")
+        let other = CalendarWriteJournal.line(.retry, kind: "move", operation: UUID(), event: "lunch", status: "409", now: t)
+        XCTAssertTrue(quiet.admits(other, now: t.addingTimeInterval(3_700)), "each operation has its own hour")
+        XCTAssertTrue(quiet.admits(line(.retry, "503"), now: t.addingTimeInterval(3_700)), "other retries are always noted")
+        XCTAssertTrue(quiet.admits(line(.retry, "409"), now: t.addingTimeInterval(3_701)))
+        XCTAssertTrue(quiet.admits(line(.sent, "ok"), now: t.addingTimeInterval(4_000)))
+    }
 }
+

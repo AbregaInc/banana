@@ -11,6 +11,20 @@ struct PendingEventEdit: Equatable {
     var isFailed: Bool = false
 }
 
+extension PendingEventEdit {
+    var isPending: Bool { !isFailed && !isWritten }
+
+    func applied(to fields: GoogleEventPatch.Fields) -> GoogleEventPatch.Fields {
+        guard !isFailed else { return fields }
+        var shown = fields
+        if let title { shown.title = title }
+        if let start { shown.start = start }
+        if let end { shown.end = end }
+        if let location { shown.location = location }
+        return shown
+    }
+}
+
 enum CalendarChange: Codable, Sendable, Equatable {
     case delete(Delete)
     case reply(Reply)
@@ -96,31 +110,55 @@ enum CalendarChangeRules {
         })
     }
 
-    static func overlays(_ entries: [Entry], written: Set<UUID> = []) -> [String: PendingEventEdit] {
+    static func overlays(_ entries: [Entry], written: Set<UUID> = [], moves: [CalendarMoveIntent] = [],
+                         refusedMoves: Set<UUID> = []) -> [String: PendingEventEdit] {
+        enum Step { case change(Entry), move(CalendarMoveIntent) }
+        let steps = entries.map { ($0.createdAt, Step.change($0)) } + moves.map { ($0.createdAt, Step.move($0)) }
+        let ordered = steps.enumerated().sorted { ($0.element.0, $0.offset) < ($1.element.0, $1.offset) }
         var result: [String: PendingEventEdit] = [:]
-        for entry in entries {
-            let id = entry.change.eventID
-            var overlay = result[id] ?? PendingEventEdit(eventID: id, isWritten: true)
-            switch entry.change {
-            case .delete:
-                guard entry.isFailed else { continue }
-            case .invitation:
-                continue
-            case .reply(let reply) where reply.response == .declined:
-                guard entry.isFailed else { continue }
-            case .reply(let reply):
-                overlay.response = reply.response == .accepted ? .accepted : .tentative
-            case .edit(let edit):
-                overlay.title = edit.title
-                overlay.start = edit.start
-                overlay.end = edit.end
-                overlay.location = edit.location
+        for (_, (_, step)) in ordered {
+            switch step {
+            case .change(let entry): apply(entry, written: written, to: &result)
+            case .move(let move): apply(move, refused: refusedMoves.contains(move.id), to: &result)
             }
-            overlay.isFailed = overlay.isFailed || entry.isFailed
-            overlay.isWritten = overlay.isWritten && !entry.isFailed && written.contains(entry.id)
-            result[id] = overlay
         }
         return result
+    }
+
+    private static func apply(_ entry: Entry, written: Set<UUID>, to result: inout [String: PendingEventEdit]) {
+        let id = entry.change.eventID
+        var overlay = result[id] ?? PendingEventEdit(eventID: id, isWritten: true)
+        switch entry.change {
+        case .delete:
+            guard entry.isFailed else { return }
+        case .invitation:
+            return
+        case .reply(let reply) where reply.response == .declined:
+            guard entry.isFailed else { return }
+        case .reply(let reply):
+            overlay.response = reply.response == .accepted ? .accepted : .tentative
+        case .edit(let edit):
+            guard !entry.isFailed else { break }
+            overlay.title = edit.title
+            overlay.start = edit.start
+            overlay.end = edit.end
+            overlay.location = edit.location
+        }
+        overlay.isFailed = overlay.isFailed || entry.isFailed
+        overlay.isWritten = overlay.isWritten && !entry.isFailed && written.contains(entry.id)
+        result[id] = overlay
+    }
+
+    private static func apply(_ move: CalendarMoveIntent, refused: Bool, to result: inout [String: PendingEventEdit]) {
+        var overlay = result[move.eventID] ?? PendingEventEdit(eventID: move.eventID)
+        if refused {
+            overlay.isFailed = true
+        } else {
+            overlay.start = move.destination
+            overlay.end = move.originalEnd.map { move.destination.addingTimeInterval($0.timeIntervalSince(move.originalStart)) }
+        }
+        overlay.isWritten = false
+        result[move.eventID] = overlay
     }
 
     static func supersedes(_ incoming: CalendarChange) -> (CalendarChange) -> Bool {

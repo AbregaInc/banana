@@ -22,18 +22,19 @@ import Foundation
             prepared += 1
             throw Failure.offline
         }, apply: { _ in applied += 1 })
-        check(offline != nil && prepared == 1 && applied == 0, "offline preparation not dispatched")
-        check(store.pending == [intent] && store.unsaved.isEmpty, "offline intent retained")
+        check(offline.error != nil && prepared == 1 && applied == 0, "offline preparation not dispatched")
+        check(store.pending.map(\.id) == [intent.id] && store.unsaved.isEmpty, "offline intent retained")
         let relaunched = CalendarMoveRecoveryStore(directory: root)
         try await relaunched.load()
-        check(relaunched.pending == [intent], "relaunch restores failed move")
+        check(relaunched.pending.map(\.id) == [intent.id], "relaunch restores failed move")
+        check(relaunched.refused.contains(intent.id) && relaunched.errors[intent.id] != nil, "relaunch keeps the refusal")
         let lost = await relaunched.perform(intent, prepare: { _ in prepared += 1; return target }, apply: { value in
             let disk = try await journal.pending()
             check(disk.first?.prepared == value, "exact target durable before mutation")
             applied += 1
             throw Failure.offline
         })
-        check(lost != nil && applied == 1, "uncertain outcome retained")
+        check(lost.error != nil && applied == 1, "uncertain outcome retained")
         let again = CalendarMoveRecoveryStore(directory: root)
         try await again.load()
         let saved = again.pending[0]
@@ -43,7 +44,7 @@ import Foundation
                                   etag: "v2") == .alreadyApplied, "lost response needs no second write")
             applied += 1
         })
-        check(completed == nil && again.pending.isEmpty, "successful reconciliation retires intent")
+        check(completed == .sent && again.pending.isEmpty, "successful reconciliation retires intent")
         check(try await journal.pending().isEmpty, "acknowledgement durable")
 
         let blocked = root.appendingPathComponent("blocked")
@@ -51,7 +52,7 @@ import Foundation
         let unwritable = CalendarMoveRecoveryStore(directory: blocked)
         let localFailure = await unwritable.perform(intent, prepare: { _ in fatalError("provider called before local persistence") },
                                                    apply: { _ in fatalError("provider called before local persistence") })
-        check(localFailure != nil && unwritable.pending == [intent], "local failure retains draft")
+        check(localFailure.error != nil && unwritable.pending == [intent], "local failure retains draft")
         check(unwritable.unsaved.contains(intent.id), "local failure labelled unsaved")
 
         _ = await again.perform(intent, prepare: { _ in throw Failure.offline }, apply: { _ in })
@@ -63,11 +64,11 @@ import Foundation
             check(value.alsoFrom == [intent.destination], "newer move remembers where the stuck one would land")
             return target
         }, apply: { replacedBy = $0 })
-        check(newer == nil && replacedBy == target && again.pending.isEmpty, "newer move replaces a stuck one")
+        check(newer == .sent && replacedBy == target && again.pending.isEmpty, "newer move replaces a stuck one")
         check(try await journal.pending().isEmpty, "replaced move leaves the journal")
 
         _ = await again.perform(intent, prepare: { _ in throw Failure.offline }, apply: { _ in })
-        check(again.pending == [intent], "a move that cannot be sent stays")
+        check(again.pending.map(\.id) == [intent.id], "a move that cannot be sent stays")
         await again.discard(intent.id)
         let remaining = try await journal.pending()
         check(again.pending.isEmpty && remaining.isEmpty, "explicit discard durable")

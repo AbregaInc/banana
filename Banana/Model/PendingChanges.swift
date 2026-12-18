@@ -37,6 +37,13 @@ enum PendingChangeResult: Sendable, Equatable {
         case .done, .refused: false
         }
     }
+
+    func retryDelay(streak: Int, jitter: Double) -> TimeInterval {
+        if case .held(_, let seconds) = self {
+            return RetryPause.delay(streak: streak, hint: seconds, jitter: jitter, cap: RetryPause.heldCap)
+        }
+        return RetryPause.delay(streak: streak, jitter: jitter)
+    }
 }
 
 enum PendingChangeRules {
@@ -56,14 +63,10 @@ enum PendingChangeRules {
         switch result {
         case .done:
             return nil
-        case .temporary(let message):
+        case .temporary(let message), .held(let message, _):
             next.state = .waiting
             next.lastError = message
-            next.retryAt = now.addingTimeInterval(RetryPause.delay(streak: next.attempts, jitter: jitter))
-        case .held(let message, let seconds):
-            next.state = .waiting
-            next.lastError = message
-            next.retryAt = now.addingTimeInterval(RetryPause.delay(streak: next.attempts, hint: seconds, jitter: jitter))
+            next.retryAt = now.addingTimeInterval(result.retryDelay(streak: next.attempts, jitter: jitter))
         case .refused(let message):
             next.state = .failed
             next.lastError = message
@@ -81,17 +84,16 @@ enum PendingChangeRules {
         temporary(error) ? .temporary(error.localizedDescription) : .refused(error.localizedDescription)
     }
 
+    static let temporaryURLCodes: Set<URLError.Code> = [
+        .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
+        .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive, .cannotLoadFromNetwork,
+        .backgroundSessionWasDisconnected, .secureConnectionFailed, .cancelled, .resourceUnavailable,
+    ]
+
     static func isTemporary(_ error: Error) -> Bool {
         if error is CancellationError { return true }
         guard let failure = error as? URLError else { return false }
-        switch failure.code {
-        case .notConnectedToInternet, .networkConnectionLost, .timedOut, .cannotFindHost, .cannotConnectToHost,
-             .dnsLookupFailed, .internationalRoamingOff, .dataNotAllowed, .callIsActive, .cannotLoadFromNetwork,
-             .backgroundSessionWasDisconnected, .secureConnectionFailed, .cancelled, .resourceUnavailable:
-            return true
-        default:
-            return false
-        }
+        return temporaryURLCodes.contains(failure.code)
     }
 }
 

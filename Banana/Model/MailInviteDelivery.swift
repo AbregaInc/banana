@@ -101,14 +101,9 @@ struct MailInviteDelivery {
 
     static let retryWindow: TimeInterval = 7 * 24 * 60 * 60
 
-    static let unconfirmed = "Outcome is not confirmed."
+    static let unconfirmed = CloudOperationHolds.unconfirmed
 
-    static let retryableConflicts = [
-        "Operation is still running.",
-        "An earlier operation on this item is still unresolved.",
-        "Outcome changed; read the operation again.",
-        "Operation ownership changed before dispatch.",
-    ]
+    static let retryableConflicts = CloudOperationHolds.retryableConflicts
 
     static func settled(_ result: PendingChangeResult, age: TimeInterval) -> PendingChangeResult {
         guard age >= retryWindow else { return result }

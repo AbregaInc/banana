@@ -58,6 +58,14 @@ enum PendingCalendarWriteRules {
         return confirmedSignatures.contains(signature)
     }
 
+    static let requeued = "requeued"
+
+    static func requeuesStoredFailure(state: PendingWriteState, status: String?, lastError: String?,
+                                      retriesSafely: Bool, isTemporary: (String) -> Bool) -> Bool {
+        guard state == .failed, status == nil, retriesSafely, let lastError else { return false }
+        return isTemporary(lastError)
+    }
+
     static func stateAfterRelaunch(state: PendingWriteState, retriesSafely: Bool) -> PendingWriteState {
         state == .writing && !retriesSafely ? .failed : state
     }

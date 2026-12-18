@@ -11,6 +11,27 @@ final class CalendarMoveRecoveryStore: ObservableObject {
         case failed(status: String)
     }
 
+    enum Feedback: Equatable {
+        case sent
+        case waiting
+        case refused(String)
+
+        init(_ result: PendingChangeResult, message: String) {
+            switch result {
+            case .done: self = .sent
+            case .temporary, .held: self = .waiting
+            case .refused: self = .refused(message)
+            }
+        }
+
+        var error: String? {
+            if case .refused(let message) = self { return message }
+            return nil
+        }
+    }
+
+    static let seriesBusy = "This series is still being changed. Try again once it has saved."
+
     struct Mover {
         var prepare: (CalendarMoveIntent) async throws -> CalendarMoveIntent.PreparedMove
         var apply: (CalendarMoveIntent.PreparedMove) async throws -> Void
@@ -57,6 +78,11 @@ final class CalendarMoveRecoveryStore: ObservableObject {
             let restored = try await initial.value
             guard !loaded else { return }
             pending = restored
+            for intent in restored {
+                guard let refusal = intent.refusal else { continue }
+                refused.insert(intent.id)
+                errors[intent.id] = refusal
+            }
             loaded = true
             loadError = nil
         } catch {
@@ -65,13 +91,17 @@ final class CalendarMoveRecoveryStore: ObservableObject {
         }
     }
 
+    var needingAttention: [CalendarMoveIntent] {
+        pending.filter { !active.contains($0.id) || retryAt[$0.id] != nil || refused.contains($0.id) }
+    }
+
     func start(_ mover: Mover) {
         self.mover = mover
         resume()
     }
 
-    func perform(_ requested: CalendarMoveIntent) async -> String? {
-        guard let mover else { return "Calendar moves aren\u{2019}t ready yet." }
+    func perform(_ requested: CalendarMoveIntent) async -> Feedback {
+        guard let mover else { return .refused("Calendar moves aren\u{2019}t ready yet.") }
         return await perform(requested, prepare: mover.prepare, apply: mover.apply, isStale: mover.isStale,
                              outcome: mover.outcome)
     }
@@ -80,23 +110,31 @@ final class CalendarMoveRecoveryStore: ObservableObject {
                  prepare: (CalendarMoveIntent) async throws -> CalendarMoveIntent.PreparedMove,
                  apply: (CalendarMoveIntent.PreparedMove) async throws -> Void,
                  isStale: (Error) -> Bool = { _ in false },
-                 outcome: (Error) -> PendingChangeResult = { .refused($0.localizedDescription) }) async -> String? {
+                 outcome: (Error) -> PendingChangeResult = { .refused($0.localizedDescription) }) async -> Feedback {
         guard !active.contains(requested.id), activeEvents.insert(requested.eventID).inserted else {
-            return "A move for this event is already in progress."
+            return .refused("A move for this event is already in progress.")
         }
         active.insert(requested.id)
         defer { active.remove(requested.id); activeEvents.remove(requested.eventID) }
         var intent = requested
         do {
             try await load()
+            if let stored = pending.first(where: { $0.id == intent.id }) { intent = stored }
+            if intent.refusal != nil {
+                intent.refusal = nil
+                refused.remove(intent.id)
+                try await journal.replace(intent)
+                replace(intent)
+            }
             let others = pending.filter { $0.eventID == intent.eventID && $0.id != intent.id }
             if others.contains(where: { $0.createdAt > intent.createdAt }) {
                 try await journal.acknowledge(intent.id)
                 pending.removeAll { $0.id == intent.id }
                 forget(intent.id)
-                return nil
+                return .sent
             }
             let isNew = !pending.contains(where: { $0.id == intent.id })
+            if isNew, others.contains(where: { splitsSeries($0) }) { return .refused(Self.seriesBusy) }
             let earlier = isNew ? others : []
             intent = earlier.reduce(intent) { $0.superseding($1) }
             if isNew { pending.append(intent) }
@@ -126,24 +164,35 @@ final class CalendarMoveRecoveryStore: ObservableObject {
                 try await apply(target)
             }
             try await journal.acknowledge(intent.id)
+            mover?.report(.sent, intent)
+            await mover?.landed(intent)
             pending.removeAll { $0.id == intent.id }
             forget(intent.id)
-            mover?.report(.sent, intent)
-            return nil
+            return .sent
         } catch {
             if !pending.contains(where: { $0.id == intent.id }) {
                 pending.append(intent)
                 unsaved.insert(intent.id)
             }
-            return settle(intent, after: error, outcome: outcome)
+            let feedback = settle(intent, after: error, outcome: outcome)
+            if case .refused(let message) = feedback, !unsaved.contains(intent.id) {
+                intent.refusal = message
+                replace(intent)
+                try? await journal.replace(intent)
+            }
+            return feedback
         }
     }
 
-    func retry(_ id: UUID) async -> String? {
-        guard let intent = pending.first(where: { $0.id == id }) else { return nil }
+    func retry(_ id: UUID) async -> Feedback {
+        guard let intent = pending.first(where: { $0.id == id }) else { return .sent }
         refused.remove(id)
         retryAt[id] = nil
         return await perform(intent)
+    }
+
+    private func splitsSeries(_ other: CalendarMoveIntent) -> Bool {
+        other.scope == .following && other.prepared?.following != nil && !refused.contains(other.id)
     }
 
     func resume() {
@@ -182,9 +231,9 @@ final class CalendarMoveRecoveryStore: ObservableObject {
     private func drainDue() async {
         guard (try? await load()) != nil else { return }
         var tried: Set<UUID> = []
-        while let mover, let next = pending.first(where: { isDue($0) && !tried.contains($0.id) }) {
+        while mover != nil, let next = pending.first(where: { isDue($0) && !tried.contains($0.id) }) {
             tried.insert(next.id)
-            if await perform(next) == nil { await mover.landed(next) }
+            _ = await perform(next)
         }
     }
 
@@ -201,20 +250,18 @@ final class CalendarMoveRecoveryStore: ObservableObject {
     }
 
     private func settle(_ intent: CalendarMoveIntent, after error: Error,
-                        outcome: (Error) -> PendingChangeResult) -> String {
+                        outcome: (Error) -> PendingChangeResult) -> Feedback {
         let status = mover?.status(error) ?? "error"
+        let verdict = unsaved.contains(intent.id) ? .refused(error.localizedDescription) : outcome(error)
         let message = unsaved.contains(intent.id)
             ? "This move could not be saved locally. Keep the app open and retry. \(error.localizedDescription)"
-            : "This move is kept for retry. \(error.localizedDescription)"
+            : error.localizedDescription
         errors[intent.id] = message
-        let verdict = unsaved.contains(intent.id) ? .refused(error.localizedDescription) : outcome(error)
         switch verdict {
         case .temporary, .held:
             let streak = (attempts[intent.id] ?? 0) + 1
             attempts[intent.id] = streak
-            var hint: TimeInterval?
-            if case .held(_, let seconds) = verdict { hint = seconds }
-            let next = now().addingTimeInterval(RetryPause.delay(streak: streak, hint: hint, jitter: jitter()))
+            let next = now().addingTimeInterval(verdict.retryDelay(streak: streak, jitter: jitter()))
             retryAt[intent.id] = next
             refused.remove(intent.id)
             mover?.report(.retry(status: status, next: next), intent)
@@ -224,7 +271,7 @@ final class CalendarMoveRecoveryStore: ObservableObject {
             mover?.report(.failed(status: status), intent)
         }
         if draining == nil { scheduleWake() }
-        return message
+        return Feedback(verdict == .done ? .refused(message) : verdict, message: message)
     }
 
     private func replace(_ intent: CalendarMoveIntent) {

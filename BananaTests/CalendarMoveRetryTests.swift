@@ -84,10 +84,15 @@ final class CalendarMoveRetryTests: XCTestCase {
         return store
     }
 
-    private func move(from: Date, to: Date, after earlier: CalendarMoveIntent? = nil) -> CalendarMoveIntent {
+    private func move(from: Date, to: Date, after earlier: CalendarMoveIntent? = nil,
+                      scope: CalendarMoveIntent.Scope = .occurrence) -> CalendarMoveIntent {
         CalendarMoveIntent(eventID: "plan-review", title: "Plan review", originalStart: from,
-                           originalEnd: from.addingTimeInterval(hour), destination: to, scope: .occurrence,
+                           originalEnd: from.addingTimeInterval(hour), destination: to, scope: scope,
                            createdAt: (earlier?.createdAt ?? clock.now).addingTimeInterval(1))
+    }
+
+    private func shown(_ store: CalendarMoveRecoveryStore) -> PendingEventEdit? {
+        CalendarChangeRules.overlays([], moves: store.pending, refusedMoves: store.refused)["plan-review"]
     }
 
     private func journalOnDisk() async throws -> [CalendarMoveIntent] {
@@ -100,7 +105,7 @@ final class CalendarMoveRetryTests: XCTestCase {
         remote.changeBeforeNextApply = { _ in }
         let first = move(from: nine, to: nine.addingTimeInterval(hour))
         let message = await store.perform(first)
-        XCTAssertNil(message)
+        XCTAssertEqual(message, .sent)
         XCTAssertEqual(remote.applied, ["v2"], "the second attempt carries the fresh version")
         XCTAssertEqual(remote.start, nine.addingTimeInterval(hour))
         XCTAssertTrue(store.pending.isEmpty)
@@ -116,7 +121,7 @@ final class CalendarMoveRetryTests: XCTestCase {
         _ = await store.perform(first)
         let second = move(from: nine.addingTimeInterval(hour), to: nine.addingTimeInterval(2 * hour), after: first)
         let message = await store.perform(second)
-        XCTAssertNil(message)
+        XCTAssertEqual(message, .sent)
         XCTAssertEqual(remote.start, nine.addingTimeInterval(2 * hour))
         XCTAssertTrue(store.pending.isEmpty)
     }
@@ -128,14 +133,14 @@ final class CalendarMoveRetryTests: XCTestCase {
         remote.changeBeforeNextApply = { $0.start = elsewhere }
         let first = move(from: nine, to: nine.addingTimeInterval(hour))
         let refused = await store.perform(first)
-        XCTAssertNotNil(refused)
+        XCTAssertEqual(refused, .refused(GoogleCalendarError.changedElsewhere.localizedDescription))
         XCTAssertEqual(store.pending.map(\.id), [first.id])
         XCTAssertTrue(store.refused.contains(first.id))
         XCTAssertNil(store.retryAt[first.id], "a real conflict is not retried on its own")
 
         let second = move(from: nine.addingTimeInterval(1_800), to: nine.addingTimeInterval(3 * hour), after: first)
         let message = await store.perform(second)
-        XCTAssertNil(message)
+        XCTAssertEqual(message, .sent)
         XCTAssertEqual(remote.start, nine.addingTimeInterval(3 * hour))
         XCTAssertTrue(store.pending.isEmpty, "the newer move replaces the conflicted one")
         let journal = try await journalOnDisk()
@@ -150,7 +155,7 @@ final class CalendarMoveRetryTests: XCTestCase {
             remote.failures = [error]
             let intent = move(from: from, to: from.addingTimeInterval(hour))
             let message = await store.perform(intent)
-            XCTAssertNotNil(message, name)
+            XCTAssertEqual(message, .waiting, name)
             let due = try XCTUnwrap(store.retryAt[intent.id], name)
             XCTAssertFalse(store.refused.contains(intent.id), name)
             clock.now = due.addingTimeInterval(-1)
@@ -174,7 +179,7 @@ final class CalendarMoveRetryTests: XCTestCase {
 
         let second = move(from: nine.addingTimeInterval(hour), to: nine.addingTimeInterval(2 * hour), after: first)
         let message = await store.perform(second)
-        XCTAssertNil(message)
+        XCTAssertEqual(message, .sent)
         XCTAssertEqual(remote.start, nine.addingTimeInterval(2 * hour))
         XCTAssertEqual(remote.applied.count, 1, "only the newer move is written")
         XCTAssertTrue(store.pending.isEmpty)
@@ -191,7 +196,7 @@ final class CalendarMoveRetryTests: XCTestCase {
         _ = await store.perform(second)
         XCTAssertEqual(store.pending.map(\.id), [second.id])
         let dropped = await store.perform(first)
-        XCTAssertNil(dropped)
+        XCTAssertEqual(dropped, .sent)
         XCTAssertEqual(store.pending.map(\.id), [second.id])
         XCTAssertEqual(remote.applied.count, 0)
     }
@@ -220,5 +225,181 @@ final class CalendarMoveRetryTests: XCTestCase {
         XCTAssertEqual(second.basis(currentStart: nine.addingTimeInterval(hour)), .from(nine.addingTimeInterval(hour)))
         XCTAssertEqual(second.basis(currentStart: nine.addingTimeInterval(2 * hour)), .applied)
         XCTAssertEqual(second.basis(currentStart: nine.addingTimeInterval(1_800)), .conflict)
+    }
+
+    func testOnlyARefusalPutsAMoveBack() {
+        typealias Feedback = CalendarMoveRecoveryStore.Feedback
+        XCTAssertEqual(Feedback(.done, message: "Saved"), .sent)
+        XCTAssertEqual(Feedback(.temporary("offline"), message: "offline"), .waiting)
+        XCTAssertEqual(Feedback(.held("still running", seconds: 65), message: "still running"), .waiting)
+        XCTAssertEqual(Feedback(.refused("403"), message: "Only the organizer can move it."),
+                       .refused("Only the organizer can move it."))
+        XCTAssertNil(Feedback.sent.error)
+        XCTAssertNil(Feedback.waiting.error)
+        XCTAssertEqual(Feedback.refused("Not yours").error, "Not yours")
+    }
+
+    func testAMoveIsShownAtItsNewPlaceWhileSavedHeldOrWaitingAndBackOnlyWhenRefused() async throws {
+        let cases: [(String, Error?, CalendarMoveRecoveryStore.Feedback)] = [
+            ("saved", nil, .sent),
+            ("held", CloudOperationHeld(seconds: 65, reason: "409"), .waiting),
+            ("offline", URLError(.notConnectedToInternet), .waiting),
+            ("503", GoogleCalendarError.api(status: 503, message: nil), .waiting),
+            ("not the organizer", GoogleCalendarError.notYours, .refused(GoogleCalendarError.notYours.localizedDescription)),
+        ]
+        for (name, failure, expected) in cases {
+            let remote = Remote(start: nine, length: hour)
+            remote.failures = failure.map { [$0] } ?? []
+            let store = CalendarMoveRecoveryStore(
+                directory: folder.appendingPathComponent(name), now: { [clock] in clock.now }, jitter: { 1 })
+            let intent = move(from: nine, to: nine.addingTimeInterval(2 * hour))
+            let feedback = await store.perform(intent, prepare: { try remote.prepare($0) },
+                                               apply: { try remote.apply($0) },
+                                               isStale: GoogleCalendarError.isStale,
+                                               outcome: { CalendarWriteOutcome.result(of: $0) })
+            XCTAssertEqual(feedback, expected, name)
+            XCTAssertEqual(store.needingAttention.map(\.id), expected == .sent ? [] : [intent.id],
+                           "\(name): the changes bar counts it only once it did not land")
+            let overlay = shown(store)
+            switch expected {
+            case .sent:
+                XCTAssertNil(overlay, "\(name): the calendar itself now has it")
+                XCTAssertEqual(remote.start, intent.destination, name)
+            case .waiting:
+                XCTAssertEqual(overlay?.start, intent.destination, name)
+                XCTAssertEqual(overlay?.end, intent.destination.addingTimeInterval(hour), name)
+                XCTAssertEqual(overlay?.isFailed, false, name)
+                XCTAssertEqual(overlay?.isPending, true, name)
+            case .refused:
+                XCTAssertNil(overlay?.start, "\(name) goes back")
+                XCTAssertEqual(overlay?.isFailed, true, name)
+                XCTAssertEqual(store.errors[intent.id], GoogleCalendarError.notYours.localizedDescription, name)
+            }
+        }
+    }
+
+    func testAMoveSavedByAnOlderBuildIsTriedOnLaunchAndLands() async throws {
+        let remote = Remote(start: nine, length: hour)
+        let intent = move(from: nine, to: nine.addingTimeInterval(hour))
+        try await CalendarMoveJournal(directory: folder).enqueue(intent)
+        let store = await store(remote)
+        XCTAssertEqual(remote.start, nine.addingTimeInterval(hour))
+        XCTAssertTrue(store.pending.isEmpty)
+    }
+
+    func testARefusalIsKeptAcrossRelaunchesAndNotSentAgainOnItsOwn() async throws {
+        let remote = Remote(start: nine, length: hour)
+        let intent = move(from: nine, to: nine.addingTimeInterval(hour))
+        try await CalendarMoveJournal(directory: folder).enqueue(intent)
+        remote.failures = [GoogleCalendarError.notYours]
+        let first = await store(remote)
+        XCTAssertTrue(first.refused.contains(intent.id))
+        let stored = try await journalOnDisk()
+        XCTAssertEqual(stored.map(\.refusal), [GoogleCalendarError.notYours.localizedDescription])
+
+        let relaunched = await store(remote)
+        XCTAssertTrue(relaunched.refused.contains(intent.id))
+        XCTAssertEqual(relaunched.errors[intent.id], GoogleCalendarError.notYours.localizedDescription)
+        XCTAssertEqual(remote.progress.filter { $0 == .sending }.count, 1, "a stored refusal waits for the person")
+        XCTAssertEqual(shown(relaunched)?.isFailed, true)
+
+        let retried = await relaunched.retry(intent.id)
+        XCTAssertEqual(retried, .sent)
+        XCTAssertEqual(remote.start, nine.addingTimeInterval(hour))
+        let journal = try await journalOnDisk()
+        XCTAssertTrue(journal.isEmpty)
+    }
+
+    func testAMoveStoredBeforeSeriesSplitsStillReads() throws {
+        let id = UUID()
+        let json = """
+        {"id":"\(id.uuidString)","eventID":"plan-review","title":"Plan review","originalStart":800000000,
+        "originalEnd":800003600,"destination":800007200,"scope":"occurrence","createdAt":800000000,
+        "prepared":{"accountEmail":"noor@plan.example","calendarID":"noor@plan.example","eventID":"plan-review",
+        "expectedETag":"v1","destinationStart":800007200,"destinationEnd":800010800,"isAllDay":false,
+        "timeZoneID":"Europe/London","notifyGuests":false}}
+        """
+        let intent = try JSONDecoder().decode(CalendarMoveIntent.self, from: Data(json.utf8))
+        XCTAssertNil(intent.refusal)
+        XCTAssertNil(intent.prepared?.following)
+        XCTAssertEqual(intent.prepared?.expectedETag, "v1")
+    }
+
+    func testEachDragSpanBecomesTheMatchingMove() {
+        XCTAssertEqual(CalendarMoveIntent.Scope(.thisEvent), .occurrence)
+        XCTAssertEqual(CalendarMoveIntent.Scope(.futureEvents), .following)
+        XCTAssertEqual(CalendarMoveIntent.Scope(.allEvents), .series)
+    }
+
+    private final class Series {
+        var lines = ["RRULE:FREQ=WEEKLY;BYDAY=MO"]
+        var made: [String: Data] = [:]
+        var ends = 0
+        var failures: [Error] = []
+        var lostAnswers: [Error] = []
+
+        func prepare(_ intent: CalendarMoveIntent) -> CalendarMoveIntent.PreparedMove {
+            .init(accountEmail: "noor@plan.example", calendarID: "noor@plan.example", eventID: "standup",
+                  expectedETag: "s1", destinationStart: intent.destination,
+                  destinationEnd: intent.destination.addingTimeInterval(1_800), isAllDay: false,
+                  timeZoneID: "Europe/London", notifyGuests: false,
+                  following: .init(seriesID: intent.followingSeriesID, series: Data(#"{"summary":"Standup"}"#.utf8),
+                                   linesBefore: lines, linesAfter: ["RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20270104"]))
+        }
+
+        func apply(_ move: CalendarMoveIntent.PreparedMove) throws {
+            let following = try XCTUnwrap(move.following)
+            if !failures.isEmpty { throw failures.removeFirst() }
+            made[following.seriesID] = following.series
+            switch GoogleEventRebase.endSeries(base: following.linesBefore, current: lines,
+                                               cut: { _ in following.linesAfter }) {
+            case .alreadyThere: break
+            case .conflict: throw GoogleCalendarError.changedElsewhere
+            case .send(let ended):
+                lines = ended
+                ends += 1
+            }
+            if !lostAnswers.isEmpty { throw lostAnswers.removeFirst() }
+        }
+    }
+
+    private func store(_ series: Series) async -> CalendarMoveRecoveryStore {
+        let store = CalendarMoveRecoveryStore(directory: folder, now: { [clock] in clock.now }, jitter: { 1 })
+        store.start(.init(prepare: { series.prepare($0) }, apply: { try series.apply($0) },
+                          outcome: { CalendarWriteOutcome.result(of: $0) }, isStale: GoogleCalendarError.isStale))
+        await store.drain()
+        return store
+    }
+
+    func testAThisAndFollowingDragWaitsInTheSameDurableQueueAndSplitsTheSeriesOnce() async throws {
+        let series = Series()
+        series.failures = [URLError(.notConnectedToInternet)]
+        let store = await store(series)
+        let intent = move(from: nine, to: nine.addingTimeInterval(hour), scope: .following)
+        let feedback = await store.perform(intent)
+        XCTAssertEqual(feedback, .waiting)
+        XCTAssertEqual(shown(store)?.start, intent.destination)
+        let saved = try await journalOnDisk()
+        XCTAssertEqual(saved.first?.prepared?.following?.seriesID, intent.followingSeriesID)
+        XCTAssertEqual(intent.followingSeriesID.count, 32)
+        XCTAssertTrue(intent.followingSeriesID.allSatisfy { "0123456789abcdef".contains($0) })
+
+        let newer = move(from: intent.destination, to: nine.addingTimeInterval(3 * hour), after: intent)
+        let blocked = await store.perform(newer)
+        XCTAssertEqual(blocked, .refused(CalendarMoveRecoveryStore.seriesBusy))
+        XCTAssertEqual(store.pending.map(\.id), [intent.id], "the split in flight is never replaced halfway")
+
+        series.lostAnswers = [URLError(.networkConnectionLost)]
+        clock.now = try XCTUnwrap(store.retryAt[intent.id])
+        let relaunched = await self.store(series)
+        XCTAssertEqual(relaunched.pending.map(\.id), [intent.id], "the answer was lost, so it is still owed")
+        XCTAssertEqual(shown(relaunched)?.start, intent.destination)
+        clock.now = try XCTUnwrap(relaunched.retryAt[intent.id])
+        await relaunched.drain()
+        XCTAssertTrue(relaunched.pending.isEmpty)
+        XCTAssertEqual(series.made.keys.sorted(), [intent.followingSeriesID], "one new series, however many tries")
+        XCTAssertEqual(series.ends, 1, "the old series is ended once")
+        let journal = try await journalOnDisk()
+        XCTAssertTrue(journal.isEmpty)
     }
 }

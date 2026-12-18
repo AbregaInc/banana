@@ -13,6 +13,8 @@ final class CalendarChanges: ObservableObject {
     @Published private(set) var entries: [PendingChange<CalendarChange>] = []
     let queue: PendingChangeQueue<CalendarChange>
     private var written: Set<UUID> = []
+    private var moves: [CalendarMoveIntent] = []
+    private var refusedMoves: Set<UUID> = []
     private var shownOverlays: [String: PendingEventEdit] = [:]
     private var reported: Set<UUID> = []
     private var statuses: [UUID: String] = [:]
@@ -35,6 +37,13 @@ final class CalendarChanges: ObservableObject {
             guard let self else { return .temporary("Banana closed before saving.") }
             return await self.send(entry)
         }
+        let recovery = CalendarMoveRecoveryStore.shared
+        watchers.append(recovery.$pending.combineLatest(recovery.$refused).sink { [weak self] pending, refused in
+            guard let self else { return }
+            moves = pending
+            refusedMoves = refused
+            publish(queue.changes)
+        })
         watchers.append(NetworkMonitor.shared.$isOnline.removeDuplicates().filter { $0 }
             .sink { [weak self] _ in self?.resumeAll() })
         #if os(iOS)
@@ -194,7 +203,7 @@ final class CalendarChanges: ObservableObject {
         entries = next
         written.formIntersection(next.map(\.id))
         ToastCenter.shared.holdHidden(CalendarChangeRules.hidden(next), for: "calendar")
-        let overlays = CalendarChangeRules.overlays(next, written: written)
+        let overlays = CalendarChangeRules.overlays(next, written: written, moves: moves, refusedMoves: refusedMoves)
         if overlays != shownOverlays {
             let occurrences = OccurrenceStore.shared
             for id in shownOverlays.keys where overlays[id] == nil { occurrences.endEventEdit(id) }
@@ -216,7 +225,21 @@ final class CalendarChanges: ObservableObject {
 }
 
 extension CalendarWriteJournal {
+    private final class Gate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var quiet = Quiet()
+
+        func admits(_ line: Line) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return quiet.admits(line, now: Date())
+        }
+    }
+
+    private static let gate = Gate()
+
     static func record(_ line: Line) {
+        guard gate.admits(line) else { return }
         PlaybackDiagnostics.shared.log(line.event, line.detail)
     }
 }

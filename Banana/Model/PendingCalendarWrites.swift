@@ -13,6 +13,7 @@ struct PendingCalendarWrite: Codable, Identifiable, Sendable {
     var lastError: String?
     var attempts: Int = 0
     var retryAt: Date?
+    var status: String?
 
     var isFailed: Bool { state == .failed }
 
@@ -87,10 +88,23 @@ final class PendingCalendarWriteStore: ObservableObject {
                 }
                 var recovered = entry
                 recovered.retryAt = nil
+                if PendingCalendarWriteRules.requeuesStoredFailure(
+                    state: recoveredState, status: entry.status, lastError: entry.lastError,
+                    retriesSafely: entry.providerEventID != nil, isTemporary: CalendarWriteOutcome.isTemporary(stored:)) {
+                    recovered.state = .writing
+                    recovered.status = PendingCalendarWriteRules.requeued
+                    recovered.lastError = nil
+                    return recovered
+                }
                 guard recoveredState != entry.state else { return recovered }
                 recovered.state = recoveredState
-                recovered.lastError = recoveredState == .failed ? "Interrupted before it finished saving." : nil
+                recovered.lastError = recoveredState == .failed ? CalendarWriteOutcome.interrupted : nil
                 return recovered
+            }
+            let requeued = pending.filter { $0.state == .writing && $0.status == PendingCalendarWriteRules.requeued }
+            if !requeued.isEmpty {
+                save()
+                log.notice("[pending-events] requeued \(requeued.count, privacy: .public) failed event(s) that can retry")
             }
             if !pending.isEmpty {
                 log.notice("[pending-events] restored \(self.pending.count, privacy: .public) unconfirmed event(s)")
@@ -193,16 +207,14 @@ final class PendingCalendarWriteStore: ObservableObject {
         let status = writer.status(error)
         let verdict = writer.outcome(error)
         guard verdict.waitsToRetry else {
-            markFailed(id, error: error)
+            markFailed(id, error: error, status: status)
             if let failed = entry(id) { writer.journal(line(.failed, failed, status: status)) }
             return
         }
-        var hint: TimeInterval?
-        if case .held(_, let seconds) = verdict { hint = seconds }
         update(id) {
             $0.attempts += 1
             $0.lastError = error.localizedDescription
-            $0.retryAt = clock().addingTimeInterval(RetryPause.delay(streak: $0.attempts, hint: hint, jitter: jitter()))
+            $0.retryAt = clock().addingTimeInterval(verdict.retryDelay(streak: $0.attempts, jitter: jitter()))
         }
         if let waiting = entry(id) { writer.journal(line(.retry, waiting, status: status, next: waiting.retryAt)) }
     }
@@ -248,11 +260,12 @@ final class PendingCalendarWriteStore: ObservableObject {
         }
     }
 
-    func markFailed(_ id: UUID, error: Error) {
+    func markFailed(_ id: UUID, error: Error, status: String = "error") {
         log.notice("[pending-events] write failed: \(error.localizedDescription, privacy: .public)")
         update(id) {
             $0.state = .failed
             $0.lastError = error.localizedDescription
+            $0.status = status
             $0.attempts += 1
         }
     }

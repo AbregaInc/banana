@@ -122,6 +122,110 @@ final class PendingCalendarWriteRetryTests: XCTestCase {
         XCTAssertEqual(store.entry(id)?.retryAt, clock.now.addingTimeInterval(65))
     }
 
+    func testANeverConfirmedOperationBacksOffToHalfAnHourAndIsJournaledOncePerHour() async throws {
+        let calendar = Provider()
+        calendar.failBeforeArriving = Array(repeating: CloudOperationHeld(seconds: 65, reason: "409"), count: 12)
+        let store = store(calendar)
+        let id = try store.enqueue(input: input, calendarID: "noor@plan.example", now: clock.now)
+        let began = clock.now
+        var waits: [TimeInterval] = []
+        var quiet = CalendarWriteJournal.Quiet()
+        var noted: [CalendarWriteJournal.Phase: [TimeInterval]] = [:]
+        var read = 0
+        func note() {
+            for line in calendar.journal[read...] where quiet.admits(line, now: clock.now) {
+                noted[line.phase, default: []].append(clock.now.timeIntervalSince(began))
+            }
+            read = calendar.journal.count
+        }
+        for _ in 0..<12 {
+            await store.drain()
+            note()
+            let due = try XCTUnwrap(store.entry(id)?.retryAt)
+            waits.append(due.timeIntervalSince(clock.now))
+            clock.now = due
+        }
+        XCTAssertEqual(waits, [65, 65, 65, 65, 80, 160, 320, 640, 1_280, 1_800, 1_800, 1_800])
+        XCTAssertEqual(noted[.retry], [0, 4_540], "nearly two hours of retries leave two lines")
+        XCTAssertEqual(noted[.sending], [0], "the quiet resends are not noted either")
+        await store.drain()
+        note()
+        XCTAssertEqual(noted[.sending], [0])
+        XCTAssertEqual(noted[.sent], [8_140])
+        XCTAssertEqual(store.entry(id)?.state, .awaitingReadBack)
+        XCTAssertEqual(calendar.events.count, 1)
+    }
+
+    private func olderBuildFailure(_ error: String) -> PendingCalendarWrite {
+        var entry = PendingCalendarWrite(input: input, calendarID: "noor@plan.example", createdAt: clock.now)
+        entry.input.clientOperationID = entry.id
+        entry.state = .failed
+        entry.lastError = error
+        entry.attempts = 1
+        return entry
+    }
+
+    private func saveAsOlderBuild(_ entries: [PendingCalendarWrite]) throws {
+        try JSONEncoder().encode(entries).write(to: folder.appendingPathComponent("pending-calendar-writes.json"))
+    }
+
+    func testFailuresAnOlderBuildSavedThatCanStillSucceedAreSentAgainOnLaunch() async throws {
+        let temporary = [
+            "The Internet connection appears to be offline.",
+            "The request timed out.",
+            CloudCalendarSnapshot.Failure.unavailable.localizedDescription,
+            GoogleCalendarError.api(status: 503, message: nil).localizedDescription,
+            "Operation is still running. Retry with the same operation identity.",
+            CalendarWriteOutcome.interrupted,
+        ]
+        let refusals = [
+            GoogleCalendarError.notYours.localizedDescription,
+            GoogleCalendarError.api(status: 400, message: "Bad request").localizedDescription,
+        ]
+        let retried = temporary.map { olderBuildFailure($0) }
+        let left = refusals.map { olderBuildFailure($0) }
+        try saveAsOlderBuild(retried + left)
+        let calendar = Provider()
+        let store = store(calendar)
+        await store.drain()
+        for entry in retried {
+            XCTAssertEqual(store.entry(entry.id)?.state, .awaitingReadBack, entry.lastError ?? "")
+        }
+        for entry in left {
+            XCTAssertEqual(store.entry(entry.id)?.state, .failed, entry.lastError ?? "")
+            XCTAssertEqual(store.entry(entry.id)?.lastError, entry.lastError)
+        }
+        XCTAssertEqual(calendar.events.count, temporary.count)
+        XCTAssertEqual(calendar.sentIDs.count, temporary.count, "each is sent once")
+    }
+
+    func testAnOlderFailureIsPutBackOnceAndARefusalAfterThatIsLeftForThePerson() async throws {
+        let entry = olderBuildFailure("The request timed out.")
+        try saveAsOlderBuild([entry])
+        let calendar = Provider()
+        calendar.failBeforeArriving = [GoogleCalendarError.notYours]
+        let first = store(calendar)
+        await first.drain()
+        XCTAssertEqual(first.entry(entry.id)?.state, .failed)
+        XCTAssertEqual(first.entry(entry.id)?.status, "not-allowed")
+
+        let relaunched = store(calendar)
+        await relaunched.drain()
+        XCTAssertEqual(relaunched.entry(entry.id)?.state, .failed)
+        XCTAssertEqual(calendar.sentIDs.count, 1)
+    }
+
+    func testAnOlderFailureWithoutAStableIdIsNotSentAgain() async throws {
+        var entry = olderBuildFailure(URLError(.timedOut).localizedDescription)
+        entry.input.clientOperationID = nil
+        try saveAsOlderBuild([entry])
+        let calendar = Provider()
+        let store = store(calendar)
+        await store.drain()
+        XCTAssertEqual(store.entry(entry.id)?.state, .failed, "a resend could make a second event")
+        XCTAssertTrue(calendar.sentIDs.isEmpty)
+    }
+
     func testARefusedEventWaitsForTheirRetry() async throws {
         let calendar = Provider()
         calendar.failBeforeArriving = [GoogleCalendarError.api(status: 400, message: "Bad request")]

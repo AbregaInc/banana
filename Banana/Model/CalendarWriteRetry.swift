@@ -54,6 +54,13 @@ struct CloudOperationHeld: LocalizedError, Equatable {
 struct CloudOperationHolds: Equatable {
     static let serviceLease: TimeInterval = 60
     static let margin: TimeInterval = 5
+    static let unconfirmed = "Outcome is not confirmed."
+    static let retryableConflicts = [
+        "Operation is still running.",
+        "An earlier operation on this item is still unresolved.",
+        "Outcome changed; read the operation again.",
+        "Operation ownership changed before dispatch.",
+    ]
 
     private var until: [String: Date] = [:]
 
@@ -118,6 +125,43 @@ enum CalendarWriteOutcome {
     }
 }
 
+extension CalendarWriteOutcome {
+    static let interrupted = "Interrupted before it finished saving."
+
+    static func isTemporary(stored description: String) -> Bool {
+        let unsettled = CloudOperationHolds.retryableConflicts + [CloudOperationHolds.unconfirmed]
+        if unsettled.contains(where: { description.hasPrefix($0) }) { return true }
+        if description.localizedCaseInsensitiveContains("rate limit") { return true }
+        return temporaryDescriptions.contains(description)
+    }
+
+    static let temporaryDescriptions: Set<String> = {
+        let network = PendingChangeRules.temporaryURLCodes.flatMap { code in
+            [URLError(code).localizedDescription] + [systemText(code)].compactMap { $0 }
+        }
+        let service: [Error] = [CancellationError(), CloudCalendarSnapshot.Failure.unavailable,
+                                CloudCalendarSnapshot.Failure.contextChanged, CloudOperationHeld(seconds: 0, reason: "")]
+        let google: [Error] = ([408, 429] + Array(500...599)).map { GoogleCalendarError.api(status: $0, message: nil) }
+        return Set(network + (service + google).map(\.localizedDescription)).union([CalendarWriteOutcome.interrupted])
+    }()
+
+    static func systemText(_ code: URLError.Code) -> String? {
+        let key = "Err\(code.rawValue)"
+        let text = Bundle(identifier: "com.apple.CFNetwork")?.localizedString(forKey: key, value: nil, table: nil)
+        return text == key ? nil : text
+    }
+}
+
+extension CalendarMoveIntent.Scope {
+    init(_ span: CalendarEditSpan) {
+        switch span {
+        case .thisEvent: self = .occurrence
+        case .futureEvents: self = .following
+        case .allEvents: self = .series
+        }
+    }
+}
+
 extension CloudCalendarSnapshot.Failure {
     static func withoutSession(signedIn: Bool, provingAgain: Bool) -> Self {
         if signedIn { return .unavailable }
@@ -131,6 +175,30 @@ enum CalendarWriteJournal {
     struct Line: Equatable {
         var event: String
         var detail: String
+        var phase: Phase = .saved
+        var operation = ""
+        var status: String?
+    }
+
+    struct Quiet: Equatable {
+        static let window: TimeInterval = 3_600
+        static let unsettled: Set<String> = ["409", "held"]
+
+        private var logged: [String: Date] = [:]
+
+        mutating func admits(_ line: Line, now: Date) -> Bool {
+            switch line.phase {
+            case .retry where line.status.map(Self.unsettled.contains) == true:
+                if let last = logged[line.operation], now.timeIntervalSince(last) < Self.window { return false }
+                logged[line.operation] = now
+                return true
+            case .sending:
+                return logged[line.operation] == nil
+            case .saved, .sent, .failed, .retry:
+                logged[line.operation] = nil
+                return true
+            }
+        }
     }
 
     static func line(_ phase: Phase, kind: String, operation: UUID, event: String?,
@@ -138,7 +206,8 @@ enum CalendarWriteJournal {
         var parts = [kind, "op", short(operation), "event", shortEvent(event)]
         if let status { parts.append(status) }
         if let next { parts.append("next \(max(0, Int(next.timeIntervalSince(now).rounded())))s") }
-        return Line(event: "📅 change \(phase.rawValue)", detail: parts.joined(separator: " "))
+        return Line(event: "📅 change \(phase.rawValue)", detail: parts.joined(separator: " "), phase: phase,
+                    operation: short(operation), status: status)
     }
 
     static func line(after result: PendingChangeResult, kind: String, operation: UUID, event: String?,

@@ -19,7 +19,7 @@ struct CalendarMoveRecoveryModifier: ViewModifier {
     }
 
     private var title: String? {
-        CalendarChangeRules.barTitle(moves: recovery.pending.count, entries: changes.entries,
+        CalendarChangeRules.barTitle(moves: recovery.needingAttention.count, entries: changes.entries,
                                      moveProblem: recovery.loadError != nil || !recovery.refused.isEmpty)
     }
 

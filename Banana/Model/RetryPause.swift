@@ -3,8 +3,10 @@ import Foundation
 enum RetryPause {
     static let first: TimeInterval = 5
     static let cap: TimeInterval = 300
+    static let heldCap: TimeInterval = 1_800
 
-    static func delay(streak: Int, hint: TimeInterval? = nil, jitter: Double = 1) -> TimeInterval {
+    static func delay(streak: Int, hint: TimeInterval? = nil, jitter: Double = 1,
+                      cap: TimeInterval = RetryPause.cap) -> TimeInterval {
         let steps = max(0, min(streak, 32) - 1)
         let base = min(cap, first * pow(2, Double(steps)))
         let wait = min(cap, max(base, hint.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 0))

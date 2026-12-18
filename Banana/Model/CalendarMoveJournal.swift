@@ -12,6 +12,9 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
     let createdAt: Date
     var prepared: PreparedMove?
     var alsoFrom: [Date]?
+    var refusal: String?
+
+    var followingSeriesID: String { id.uuidString.lowercased().replacingOccurrences(of: "-", with: "") }
 
     enum Basis: Equatable {
         case from(Date)
@@ -46,6 +49,14 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
         let isAllDay: Bool
         let timeZoneID: String?
         let notifyGuests: Bool
+        var following: Following? = nil
+
+        struct Following: Codable, Equatable, Sendable {
+            let seriesID: String
+            let series: Data
+            let linesBefore: [String]
+            let linesAfter: [String]
+        }
 
         enum Reconciliation: Equatable { case alreadyApplied, sendIfUnchanged, conflict }
         func reconcile(start: Date, end: Date, etag: String?) -> Reconciliation {
@@ -66,6 +77,7 @@ struct CalendarMoveIntent: Codable, Equatable, Identifiable, Sendable {
         self.createdAt = createdAt
         self.prepared = nil
         self.alsoFrom = nil
+        self.refusal = nil
     }
 }
 
@@ -120,6 +132,12 @@ actor CalendarMoveJournal {
         intent.prepared = mutation
         try JSONEncoder().encode(intent).write(to: file, options: .atomic)
         return intent
+    }
+
+    func replace(_ intent: CalendarMoveIntent) throws {
+        let file = url(intent.id)
+        _ = try read(file)
+        try JSONEncoder().encode(intent).write(to: file, options: .atomic)
     }
 
     func reprepare(_ id: UUID, mutation: CalendarMoveIntent.PreparedMove) throws -> CalendarMoveIntent {

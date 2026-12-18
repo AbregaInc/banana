@@ -1768,7 +1768,6 @@ final class GoogleCalendarService: ObservableObject {
     }
 
     func prepareMove(_ intent: CalendarMoveIntent) async throws -> CalendarMoveIntent.PreparedMove {
-        guard intent.scope != .following else { throw GoogleCalendarError.notEditable }
         let event = try await event(infoID: intent.eventID)
         guard event.canEdit else { throw GoogleCalendarError.notYours }
         guard let route = Self.rawEventRoute(from: intent.eventID),
@@ -1781,6 +1780,10 @@ final class GoogleCalendarService: ObservableObject {
             throw GoogleCalendarError.notEditable
         }
         guard source.etag == event.etag else { throw GoogleCalendarError.changedElsewhere }
+        if intent.scope == .following, source.recurringEventId != nil {
+            return try await prepareFollowingMove(intent, event: event, source: source, calendarID: route.calendarID,
+                                                  owner: owner)
+        }
         let target = try await mutationTarget(source: source, calendarID: route.calendarID,
                                              scope: intent.scope == .series ? .series : .occurrence)
         guard let range = Self.eventRange(target.event), let etag = target.event.etag,
@@ -1809,6 +1812,84 @@ final class GoogleCalendarService: ObservableObject {
             notifyGuests: event.notifiesGuests)
     }
 
+    private func prepareFollowingMove(_ intent: CalendarMoveIntent, event: GoogleCalendarEvent, source: GoogleEvent,
+                                      calendarID: String,
+                                      owner: GoogleAccountCredential) async throws -> CalendarMoveIntent.PreparedMove {
+        guard let masterID = source.recurringEventId, let range = Self.eventRange(source),
+              event.otherGuestCount == 0 else {
+            throw GoogleCalendarError.eventUnavailable
+        }
+        if case .conflict = intent.basis(currentStart: event.start) { throw GoogleCalendarError.changedElsewhere }
+        let masterData = try await send(url: Self.eventURL(calendarID: calendarID, eventID: masterID),
+                                        method: "GET", body: nil, account: owner)
+        guard let masterJSON = try JSONSerialization.jsonObject(with: masterData) as? [String: Any],
+              let master = try? JSONDecoder().decode(GoogleEvent.self, from: masterData),
+              let etag = master.etag, !etag.isEmpty else {
+            throw GoogleCalendarError.malformedResponse
+        }
+        let existing = master.recurrence ?? []
+        guard !existing.isEmpty, !existing.contains(where: { $0.uppercased().contains("COUNT=") }) else {
+            throw GoogleCalendarError.eventUnavailable
+        }
+        func canonical(_ date: Date) -> Date {
+            if range.isAllDay { return GoogleCalendarDates.parseDate(GoogleCalendarDates.dateString(date)) ?? date }
+            return GoogleCalendarDates.parseRFC3339(GoogleCalendarDates.rfc3339(date)) ?? date
+        }
+        var fields = event.patchFields
+        fields.start = canonical(intent.destination)
+        fields.end = canonical(intent.destination.addingTimeInterval(event.end.timeIntervalSince(event.start)))
+        fields.reminders = event.reminders
+        var series = GoogleEventPatch.followingSeriesBody(master: masterJSON, fields: fields, rule: existing)
+        series["id"] = intent.followingSeriesID
+        let body = try JSONSerialization.data(withJSONObject: series)
+        return CalendarMoveIntent.PreparedMove(
+            accountEmail: owner.email, calendarID: calendarID, eventID: masterID,
+            expectedETag: etag, destinationStart: fields.start, destinationEnd: fields.end,
+            isAllDay: range.isAllDay, timeZoneID: event.timeZoneID ?? TimeZone.current.identifier,
+            notifyGuests: false,
+            following: .init(seriesID: intent.followingSeriesID, series: body, linesBefore: existing,
+                             linesAfter: GoogleRecurrenceRule.truncated(existing, before: range.start,
+                                                                        allDay: range.isAllDay)))
+    }
+
+    private func applyFollowingMove(_ move: CalendarMoveIntent.PreparedMove,
+                                    _ following: CalendarMoveIntent.PreparedMove.Following,
+                                    owner: GoogleAccountCredential) async throws {
+        noteOwnWrite(following.seriesID)
+        do {
+            let _: GoogleEvent = try await request(url: Self.eventsURL(calendarID: move.calendarID), method: "POST",
+                                                   body: following.series, account: owner)
+        } catch GoogleCalendarError.api(status: 409, message: _) {
+            let made: GoogleEvent = try await request(
+                url: Self.eventURL(calendarID: move.calendarID, eventID: following.seriesID), account: owner)
+            guard made.status != "cancelled" else { throw GoogleCalendarError.changedElsewhere }
+        }
+        let ended = try await GoogleEventRebase.once(isStale: GoogleCalendarError.isStale) { () async throws -> Bool in
+            let master: GoogleEvent = try await request(
+                url: Self.eventURL(calendarID: move.calendarID, eventID: move.eventID), account: owner)
+            switch GoogleEventRebase.endSeries(base: following.linesBefore, current: master.recurrence ?? [],
+                                               cut: { _ in following.linesAfter }) {
+            case .alreadyThere:
+                return true
+            case .conflict:
+                return false
+            case .send(let lines):
+                noteOwnWrite(move.eventID)
+                let _: GoogleEvent = try await request(
+                    url: Self.eventURL(calendarID: move.calendarID, eventID: move.eventID, notify: false),
+                    method: "PATCH", body: try JSONSerialization.data(withJSONObject: ["recurrence": lines]),
+                    account: owner, ifMatch: master.etag)
+                return true
+            }
+        }
+        guard ended else {
+            try? await requestVoid(url: Self.eventURL(calendarID: move.calendarID, eventID: following.seriesID,
+                                                      notify: false),
+                                   method: "DELETE", account: owner)
+            throw GoogleCalendarError.changedElsewhere
+        }
+    }
+
     func applyPreparedMove(_ move: CalendarMoveIntent.PreparedMove) async throws {
         #if DEBUG && (targetEnvironment(simulator) || os(macOS) || STRESS_DEVICE_AUDIT)
         if ScaleStress.calendarActionsEnabled { throw GoogleCalendarError.eventUnavailable }
@@ -1819,6 +1900,12 @@ final class GoogleCalendarService: ObservableObject {
               calendars.contains(where: { $0.id == move.calendarID && $0.isWritable
                   && $0.accountEmail.lowercased() == move.accountEmail.lowercased() }) else {
             throw CalendarEventCreationError.calendarUnavailable
+        }
+        if let following = move.following {
+            try await applyFollowingMove(move, following, owner: owner)
+            invalidateEventCache()
+            lastError = nil
+            return
         }
         let url = Self.eventURL(calendarID: move.calendarID, eventID: move.eventID,
                                 notify: move.notifyGuests)
@@ -1848,20 +1935,6 @@ final class GoogleCalendarService: ObservableObject {
         }
         invalidateEventCache()
         lastError = nil
-    }
-
-    func moveEvent(
-        _ meeting: MeetingInfo,
-        to newStart: Date,
-        scope: GoogleCalendarEventScope = .occurrence
-    ) async throws {
-        let loaded = try await event(for: meeting)
-        guard loaded.canEdit else { throw GoogleCalendarError.notYours }
-        var event = loaded
-        let duration = event.end.timeIntervalSince(event.start)
-        event.start = newStart
-        event.end = newStart.addingTimeInterval(duration)
-        try await updateEvent(event, base: loaded, scope: scope)
     }
 
     func deleteEvent(

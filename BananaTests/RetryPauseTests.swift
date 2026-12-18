@@ -43,4 +43,15 @@ final class RetryPauseTests: XCTestCase {
         gate.refused(at: t.addingTimeInterval(6))
         XCTAssertEqual(gate.remaining(at: t.addingTimeInterval(6)), 5, "the streak started over")
     }
+
+    func testAnUnsettledOperationKeepsBackingOffUpToHalfAnHour() {
+        let held = PendingChangeResult.held("still running", seconds: 65)
+        let waits = (1...12).map { held.retryDelay(streak: $0, jitter: 1) }
+        XCTAssertEqual(waits, [65, 65, 65, 65, 80, 160, 320, 640, 1_280, 1_800, 1_800, 1_800])
+        XCTAssertEqual(held.retryDelay(streak: 99, jitter: 1.25), 2_250)
+        XCTAssertEqual(PendingChangeResult.temporary("offline").retryDelay(streak: 12, jitter: 1), 300,
+                       "other temporary failures keep the five-minute cap")
+        XCTAssertEqual(RetryPause.delay(streak: 9, cap: RetryPause.heldCap), 1_280)
+    }
 }
+
