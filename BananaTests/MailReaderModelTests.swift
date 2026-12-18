@@ -248,23 +248,25 @@ import Combine
         XCTAssertEqual(MailMessageDisplay(message).sender, "Noor")
     }
 
-    func testInlineImagesDoNotCrowdTheAttachmentHeaderButRemainAvailable() {
+    func testBodyImagesStayInTheBodyAndOnlyDocumentsAreListed() {
         var message = conversation(body: .text).messages[0]
-        func file(_ part: String, inline: Bool, mime: String = "image/jpeg",
+        func file(_ part: String, bodyImage: Bool, mime: String = "image/jpeg",
                   mismatch: Bool = false, executable: Bool = false) -> MailAttachment {
             MailAttachment(id: MailAttachmentID(message: message.id, part: part), name: part + ".jpg",
                 mimeType: mime, typeMismatch: mismatch, bytes: 100, localFile: nil,
-                isInline: inline, isExecutable: executable)
+                isBodyImage: bodyImage, isExecutable: executable)
         }
-        message.attachments = [file("inline", inline: true), file("photo", inline: false),
-                               file("document", inline: true, mime: "application/pdf"),
-                               file("mismatch", inline: true, mismatch: true),
-                               file("program", inline: true, executable: true)]
+        message.attachments = [file("logo", bodyImage: true), file("photo", bodyImage: false),
+                               file("document", bodyImage: false, mime: "application/pdf"),
+                               file("mismatch", bodyImage: true, mismatch: true),
+                               file("program", bodyImage: true, executable: true)]
         let display = MailMessageDisplay(message)
-        XCTAssertEqual(display.inlineImages.map(\.id.part), ["inline"])
         XCTAssertEqual(display.files.map(\.id.part), ["photo", "document", "mismatch", "program"])
         XCTAssertEqual(display.attachments.count, 4)
         XCTAssertEqual(display.files.last?.isProgram, true)
+        var thread = conversation(body: .text)
+        thread.messages[0] = message
+        XCTAssertEqual(MailConversationFacts(thread).attachments.map(\.id.part), ["photo", "document", "mismatch", "program"])
     }
 
     func testReportHTMLDispatchCanKeepRawMarkupSeparateFromTheSafeOriginal() async throws {

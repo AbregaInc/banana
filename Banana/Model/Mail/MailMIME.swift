@@ -1,6 +1,7 @@
 #if !BANANA_PUBLIC
 import Foundation
 import CryptoKit
+import UniformTypeIdentifiers
 
 struct MIMELimits: Sendable {
     var depth = 20
@@ -22,6 +23,54 @@ extension MIMEStructure {
         return attachments.filter { attachment in
             guard attachment.isCalendarFile, let hash = attachment.contentSHA256 else { return true }
             return seen.insert(hash).inserted
+        }
+    }
+
+    var documents: [Attachment] { displayAttachments.filter { !isBodyImage($0) } }
+
+    func isBodyImage(_ attachment: Attachment) -> Bool {
+        attachment.isBodyImage ?? (bodyResourcePartIDs.contains(attachment.partID) && Self.isImage(attachment))
+    }
+
+    var bodyResourcePartIDs: Set<String> {
+        guard let htmlPartID else { return [] }
+        func ancestors(of id: String, in part: Part) -> [Part]? {
+            if part.partID == id { return [] }
+            for child in part.children {
+                if let path = ancestors(of: id, in: child) { return [part] + path }
+            }
+            return nil
+        }
+        guard let path = ancestors(of: htmlPartID, in: root) else { return [] }
+        let onPath = Set(path.map(\.partID) + [htmlPartID])
+        return Set(path.filter { $0.mimeType == "multipart/related" }.flatMap(\.children).map(\.partID).filter { !onPath.contains($0) })
+    }
+
+    static func isImage(_ attachment: Attachment) -> Bool {
+        let kind = MailAttachmentKind.of(name: attachment.name, mimeType: attachment.mimeType)
+        return !kind.isProgram && kind.type?.conforms(to: .image) == true
+    }
+
+    static func referencedContentIDs(in html: String) -> Set<String> {
+        var found = Set<String>()
+        var rest = html[...]
+        while let range = rest.range(of: "cid:", options: .caseInsensitive) {
+            let tail = rest[range.upperBound...]
+            let end = tail.firstIndex { $0 == "\"" || $0 == "'" || $0 == ")" || $0 == ">" || $0.isWhitespace } ?? tail.endIndex
+            let id = MailInlinePictures.clean(String(tail[..<end])).lowercased()
+            if !id.isEmpty { found.insert(id) }
+            rest = tail[end...]
+        }
+        return found
+    }
+
+    mutating func markBodyImages(html: String?) {
+        let resources = bodyResourcePartIDs
+        let referenced = html.map(Self.referencedContentIDs) ?? []
+        for index in attachments.indices {
+            let file = attachments[index]
+            let placed = file.contentID.map { referenced.contains(MailInlinePictures.clean($0).lowercased()) } ?? false
+            attachments[index].isBodyImage = Self.isImage(file) && (placed || resources.contains(file.partID))
         }
     }
 
@@ -295,8 +344,10 @@ extension MIMEStructure {
             }
         }
 
-        return MIMEExtraction(structure: MIMEStructure(root: root, attachments: attachments,
-            htmlPartID: body.htmlID, plainPartID: body.plainID, invite: invite, cut: cut), html: body.html, plain: body.plain,
+        var structure = MIMEStructure(root: root, attachments: attachments,
+            htmlPartID: body.htmlID, plainPartID: body.plainID, invite: invite, cut: cut)
+        structure.markBodyImages(html: body.html)
+        return MIMEExtraction(structure: structure, html: body.html, plain: body.plain,
             missingBodyPartIDs: missing, bodyTooLarge: tooLarge, malformedBody: malformed)
     }
 }

@@ -320,8 +320,10 @@ struct MailAttachment: Identifiable, Equatable, Sendable {
     var typeMismatch: Bool
     var bytes: Int
     var localFile: URL?
-    var isInline: Bool
+    var isBodyImage: Bool
     var isExecutable: Bool
+
+    var isDocument: Bool { !isBodyImage || typeMismatch || isExecutable }
 }
 
 struct MailMessage: Identifiable, Equatable, Sendable {

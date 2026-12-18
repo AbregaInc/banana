@@ -107,7 +107,7 @@ struct MailConversationReader: Sendable {
                     MailAttachment(id: MailAttachmentID(message: messageID, part: $0.partID), name: $0.name,
                         mimeType: $0.mimeType, typeMismatch: false, bytes: $0.size ?? 0,
                         localFile: stored.files[$0.partID].flatMap(localFile),
-                        isInline: $0.isInline, isExecutable: MailAttachmentKind.of(name: $0.name, mimeType: $0.mimeType).isProgram)
+                        isBodyImage: stored.structure.isBodyImage($0), isExecutable: MailAttachmentKind.of(name: $0.name, mimeType: $0.mimeType).isProgram)
                 }
                 if let invite = stored.structure.invite, let uid = invite.uid, !uid.isEmpty {
                     value.invite = MailInvite(

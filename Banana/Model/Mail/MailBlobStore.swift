@@ -99,6 +99,14 @@ struct MailBlobStore: Sendable {
         }
     }
 
+    func hasDocuments(account: String, messageID: String) async throws -> Bool? {
+        try await stores.blobs.read { db in
+            guard let data = try Data.fetchOne(db, sql: "SELECT structure FROM content WHERE account=? AND gmail_id=? AND level=2",
+                                               arguments: [account.lowercased(), messageID]) else { return nil }
+            return !(try JSONDecoder().decode(MIMEStructure.self, from: MailBlobCodec.decode(data))).documents.isEmpty
+        }
+    }
+
     func prepare(account: String, messageID: String, at: Int64) async throws -> MailPreparedBody? {
         guard let content = try await content(account: account, messageID: messageID) else { return nil }
         try Task.checkCancellation()

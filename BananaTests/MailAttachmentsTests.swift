@@ -119,14 +119,14 @@ final class MailAttachmentsTests: XCTestCase {
         let attachment = MailAttachment(
             id: MailAttachmentID(message: MailMessageID(account: account, message: "m"), part: "0"),
             name: "invoice\u{202E}fdp.exe", mimeType: "image/png", typeMismatch: true, bytes: 52_000,
-            localFile: nil, isInline: false, isExecutable: false)
+            localFile: nil, isBodyImage: false, isExecutable: false)
         let display = MailAttachmentDisplay(attachment)
         XCTAssertEqual(display.name, "invoicefdp.exe", "the name is made safe once more before it is shown")
         XCTAssertFalse(display.name.contains("\u{202E}"))
 
         let lie = MailAttachment(
             id: attachment.id, name: "invoice.pdf", mimeType: "image/png", typeMismatch: true, bytes: 52_000,
-            localFile: nil, isInline: false, isExecutable: false)
+            localFile: nil, isBodyImage: false, isExecutable: false)
         let shown = MailAttachmentDisplay(lie)
         XCTAssertEqual(shown.symbol, "photo")
         XCTAssertTrue(shown.kindText.lowercased().contains("png"), shown.kindText)
@@ -710,7 +710,7 @@ final class MailAttachmentsTests: XCTestCase {
         let id = MailAttachmentID(message: MailMessageID(account: account, message: "q3~1"), part: "0")
         let program = MailAttachmentDisplay(MailAttachment(
             id: id, name: "setup.pkg", mimeType: "application/octet-stream", typeMismatch: false, bytes: 1_000,
-            localFile: URL(fileURLWithPath: "/tmp/setup.pkg"), isInline: false, isExecutable: false))
+            localFile: URL(fileURLWithPath: "/tmp/setup.pkg"), isBodyImage: false, isExecutable: false))
         XCTAssertTrue(program.isProgram)
         opener.open(program)
         XCTAssertNil(opener.preview, "not even a file that is here")

@@ -713,7 +713,7 @@ final class MailFixtureSource: MailSource {
             messageCount: messages.count, subject: sample.subject,
             snippet: newest.firstLine,
             isUnread: messages.contains(where: \.isUnread), isStarred: sample.starred,
-            isImportant: sample.important, hasAttachment: messages.contains { !$0.attachments.isEmpty },
+            isImportant: sample.important, hasAttachment: messages.contains { $0.attachments.contains(where: \.isDocument) },
             isInvitation: sample.invite != nil, inInbox: true, isMuted: false,
             hasPendingChange: false, fromGmailSearch: false, labels: sample.labels, reason: nil)
         let conversation = MailConversation(

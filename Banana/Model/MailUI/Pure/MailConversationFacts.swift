@@ -62,7 +62,7 @@ struct MailConversationFacts: Equatable, Sendable {
         messageLine = unreadCount > 0 ? "\(count), \(unreadCount) unread" : count
         firstText = first.map(formatDate)
         lastText = last.map(formatDate)
-        attachments = conversation.messages.flatMap(\.attachments).map {
+        attachments = conversation.messages.flatMap(\.attachments).filter(\.isDocument).map {
             Attachment(id: $0.id, name: $0.name, bytes: $0.bytes,
                        sizeText: ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .file))
         }

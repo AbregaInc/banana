@@ -59,7 +59,7 @@ enum MailMessageImporter {
             if parsed != nil && !authenticated { flags.insert(.unverifiedSender) }
             else { flags.remove(.unverifiedSender) }
             if let structure = fetched.structure {
-                if structure.attachments.isEmpty { flags.remove(.hasAttachment) } else { flags.insert(.hasAttachment) }
+                if structure.documents.isEmpty { flags.remove(.hasAttachment) } else { flags.insert(.hasAttachment) }
                 if structure.invite == nil { flags.remove(.hasInvite) } else { flags.insert(.hasInvite) }
             }
             let recipients = Recipients(to: headers.to.mailboxes.map(\.key), cc: headers.cc.mailboxes.map(\.key),

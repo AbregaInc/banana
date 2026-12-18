@@ -17,6 +17,49 @@ final class MailMIMETests: XCTestCase {
         XCTAssertEqual(result.structure.attachments.map(\.partID), ["file"])
         XCTAssertEqual(result.structure.plainPartID, "plain")
     }
+    private func image(_ id: String, name: String, contentID: String?, inline: Bool, size: Int = 900,
+                       mime: String = "image/png") -> GmailPart {
+        var headers = [GmailHeader(name: "Content-Disposition", value: (inline ? "inline" : "attachment") + "; filename=\"\(name)\"")]
+        if let contentID { headers.append(GmailHeader(name: "Content-ID", value: "<\(contentID)>")) }
+        return GmailPart(partId: id, mimeType: mime, filename: name, headers: headers, body: GmailPartBody(attachmentId: "file-" + id, size: size))
+    }
+    func testOnlyFilesTheBodyDoesNotShowAreDocuments() throws {
+        let html = "<p>Thanks</p><img src=\"cid:logo@sig\" width=120><img src='CID:banner%40news'>"
+        let payload = GmailPart(partId: "root", mimeType: "multipart/mixed", parts: [
+            GmailPart(partId: "related", mimeType: "multipart/related", parts: [
+                GmailPart(partId: "alternative", mimeType: "multipart/alternative", parts: [
+                    part("plain", "text/plain", "Thanks"), part("html", "text/html", html)]),
+                image("logo", name: "image001.png", contentID: "logo@sig", inline: false),
+                image("banner", name: "banner.png", contentID: "banner@news", inline: true),
+                image("icon", name: "icon.gif", contentID: "unused@template", inline: true, mime: "image/gif"),
+                image("guide", name: "guide.pdf", contentID: "guide@template", inline: true, mime: "application/pdf"),
+                image("disguised", name: "viewer.exe", contentID: "viewer@template", inline: true)]),
+            image("photo", name: "IMG_0001.jpg", contentID: "f_photo", inline: false, size: 2_000_000, mime: "image/jpeg"),
+            part("receipt", "application/pdf", "%PDF", filename: "receipt.pdf")])
+        let structure = MIMEStructure.extract(payload).structure
+        XCTAssertEqual(structure.attachments.filter { $0.isBodyImage == true }.map(\.partID), ["logo", "banner", "icon"])
+        XCTAssertEqual(structure.documents.map(\.partID), ["guide", "disguised", "photo", "receipt"])
+
+        var stored = try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(structure)) as? [String: Any])
+        let files = try XCTUnwrap(stored["attachments"] as? [[String: Any]])
+        stored["attachments"] = files.map { $0.filter { $0.key != "isBodyImage" } }
+        let older = try JSONDecoder().decode(MIMEStructure.self, from: JSONSerialization.data(withJSONObject: stored))
+        XCTAssertTrue(older.attachments.allSatisfy { $0.isBodyImage == nil })
+        XCTAssertEqual(older.documents.map(\.partID), ["guide", "disguised", "photo", "receipt"],
+                       "A structure stored before the classification still keeps the HTML's own resources out of the files")
+    }
+    func testAPictureTheMessagePlacesBetweenItsSectionsStaysInTheBody() {
+        let placed = GmailPart(partId: "root", mimeType: "multipart/mixed", parts: [
+            part("intro", "text/html", "<p>Look at this</p><img src=\"cid:picture-1\">"),
+            image("picture", name: "IMG_0002.jpeg", contentID: "picture-1", inline: true, size: 3_000_000, mime: "image/jpeg"),
+            part("outro", "text/html", "<p>See you</p>")])
+        XCTAssertTrue(MIMEStructure.extract(placed).structure.documents.isEmpty)
+
+        let sentAlongside = GmailPart(partId: "root", mimeType: "multipart/mixed", parts: [
+            part("text", "text/plain", "Photo attached"),
+            image("picture", name: "IMG_0003.jpeg", contentID: "picture-2", inline: true, size: 3_000_000, mime: "image/jpeg")])
+        XCTAssertEqual(MIMEStructure.extract(sentAlongside).structure.documents.map(\.partID), ["picture"])
+    }
     func testCharsetAndNulHandling() {
         let payload = GmailPart(partId: "latin", mimeType: "text/plain",
             headers: [GmailHeader(name: "Content-Type", value: "text/plain; charset=\"iso-8859-1\"")],

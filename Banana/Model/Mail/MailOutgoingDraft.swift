@@ -20,7 +20,7 @@ enum MailOutgoingDraft {
             attachments: draft.attachments.map { file in
                 MailAttachment(id: MailAttachmentID(message: id, part: file.id), name: file.name,
                     mimeType: UTType(filenameExtension: (file.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream",
-                    typeMismatch: false, bytes: file.bytes, localFile: file.file, isInline: false, isExecutable: file.isExecutable)
+                    typeMismatch: false, bytes: file.bytes, localFile: file.file, isBodyImage: false, isExecutable: file.isExecutable)
             }, delivery: draft.delivery, draft: scheduledDraft)
     }
     static func body(_ draft: MailDraft) -> MailBody {

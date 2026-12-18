@@ -41,7 +41,7 @@ enum MailSampleFiles {
         let real = actually.flatMap { UTType(filenameExtension: $0) } ?? MailAttachmentKind.type(ofName: name)
         return MailAttachment(id: id, name: name, mimeType: real?.preferredMIMEType ?? "application/octet-stream",
                               typeMismatch: actually != nil, bytes: bytes, localFile: nil,
-                              isInline: false, isExecutable: false)
+                              isBodyImage: false, isExecutable: false)
     }
 
     nonisolated static func standIn(named name: String, actually: String? = nil) -> (data: Data, type: UTType) {

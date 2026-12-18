@@ -60,7 +60,7 @@ extension MailFixtureSource {
             return MailAttachment(id: MailAttachmentID(message: message, part: String(part)), name: attached.name,
                                   mimeType: type?.preferredMIMEType ?? "application/octet-stream",
                                   typeMismatch: false, bytes: attached.bytes, localFile: attached.file,
-                                  isInline: false, isExecutable: attached.isExecutable)
+                                  isBodyImage: false, isExecutable: attached.isExecutable)
         }
     }
 

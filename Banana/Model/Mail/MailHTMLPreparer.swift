@@ -79,7 +79,7 @@ struct MailPreparedBody: Codable, Equatable, Sendable {
 }
 
 enum MailHTMLPreparer {
-    static let version = 19
+    static let version = 20
     static let maximumBytes = 2 * 1024 * 1024
     static let maximumNodes = 50_000
     static let maximumTags = 100_000

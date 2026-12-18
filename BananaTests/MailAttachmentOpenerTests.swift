@@ -17,7 +17,7 @@ import XCTest
     private let id = MailAttachmentID(message: MailMessageID(account: "a@example.com", message: "m1"), part: "2")
     private func display(file: URL? = nil) -> MailAttachmentDisplay {
         MailAttachmentDisplay(MailAttachment(id: id, name: "Report.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                             typeMismatch: false, bytes: 82_000, localFile: file, isInline: false, isExecutable: false))
+                                             typeMismatch: false, bytes: 82_000, localFile: file, isBodyImage: false, isExecutable: false))
     }
 
     func testAFailedFetchStopsTheSpinnerAndOffersARetry() async throws {
@@ -49,7 +49,7 @@ import XCTest
         message.attachments[0].localFile = url
         let asked = MailAttachmentDisplay(message.attachments[0])
         opener.open(MailAttachmentDisplay(MailAttachment(id: asked.id, name: asked.name, mimeType: "application/pdf", typeMismatch: false, bytes: 1,
-                                                         localFile: nil, isInline: false, isExecutable: false)))
+                                                         localFile: nil, isBodyImage: false, isExecutable: false)))
         opener.update([MailMessageDisplay(message)])
         XCTAssertEqual(opener.preview, url)
         XCTAssertNil(opener.waiting)

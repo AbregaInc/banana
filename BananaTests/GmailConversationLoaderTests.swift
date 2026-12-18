@@ -47,6 +47,16 @@ final class GmailConversationLoaderTests: XCTestCase {
                     + "spf=pass smtp.mailfrom=bounce@bounce.news.plan.example; dmarc=pass header.from=plan.example"),
             ]
         }
+        func signatureOnly() {
+            let html = Data("<p>Hi</p><img src=\"cid:logo@sig\">".utf8)
+            full.payload?.mimeType = "multipart/related"
+            full.payload?.parts = [
+                GmailPart(partId: "html", mimeType: "text/html", body: GmailPartBody(size: html.count, data: html.base64EncodedString())),
+                GmailPart(partId: "logo", mimeType: "image/png", filename: "image001.png", headers: [
+                    GmailHeader(name: "Content-ID", value: "<logo@sig>"),
+                    GmailHeader(name: "Content-Disposition", value: "attachment; filename=\"image001.png\"")],
+                    body: GmailPartBody(attachmentId: "logo-part", size: 900))]
+        }
         func wrongAccount() { account = "other@example.com" }
         func malformedBody() { attachmentBody.data = "not base64!" }
         func profile(token: String) async throws -> GmailProfile { GmailProfile(emailAddress: account, messagesTotal: 1, historyId: 100) }
@@ -96,6 +106,46 @@ final class GmailConversationLoaderTests: XCTestCase {
         try await loader.body(message)
         let reads = await api.fullReads
         XCTAssertEqual(reads, 1)
+    }
+    func testOnlyDocumentsMarkAConversationAsHavingFilesAndStoredMailCatchesUp() async throws {
+        let (stores, api, loader) = try await setup()
+        await api.signatureOnly()
+        _ = try await loader.thread(conversation)
+        try await loader.body(message)
+        func paperclip() async throws -> (message: Bool, thread: Bool) {
+            try await stores.index.read { db in
+                let own = try XCTUnwrap(Int.fetchOne(db, sql: "SELECT flags FROM message"))
+                let whole = try XCTUnwrap(Int.fetchOne(db, sql: "SELECT flags FROM thread"))
+                return (MailMessageFlags(rawValue: own).contains(.hasAttachment), MailThreadFlags(rawValue: whole).contains(.hasAttachment))
+            }
+        }
+        var flags = try await paperclip()
+        XCTAssertFalse(flags.message)
+        XCTAssertFalse(flags.thread)
+        let read = try await MailConversationReader(stores: stores).conversation(conversation)
+        XCTAssertEqual(read?.messages.first?.attachments.map(\.isBodyImage), [true])
+
+        try await stores.blobs.write { db in
+            let data = try XCTUnwrap(Data.fetchOne(db, sql: "SELECT structure FROM content"))
+            var structure = try JSONDecoder().decode(MIMEStructure.self, from: MailBlobCodec.decode(data))
+            for index in structure.attachments.indices { structure.attachments[index].isBodyImage = nil }
+            try db.execute(sql: "UPDATE content SET structure=?", arguments: [try MailBlobCodec.encode(JSONEncoder().encode(structure))])
+        }
+        let account = message.account
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET flags=flags|?", arguments: [MailMessageFlags.hasAttachment.rawValue])
+            let thread = try XCTUnwrap(Int64.fetchOne(db, sql: "SELECT thread_pk FROM message"))
+            try MailIndexWriter.rebuildThread(thread, facts: MailMessageImporter.facts(threadPK: thread, in: db), myAddresses: [account], in: db)
+        }
+        flags = try await paperclip()
+        XCTAssertTrue(flags.thread)
+        let promoted = try await loader.prepareStored(message)
+        XCTAssertTrue(promoted)
+        flags = try await paperclip()
+        XCTAssertFalse(flags.message, "Mail stored before documents were told apart loses a signature's paperclip when it is prepared again")
+        XCTAssertFalse(flags.thread)
+        let reread = try await MailConversationReader(stores: stores).conversation(conversation)
+        XCTAssertEqual(reread?.messages.first?.attachments.map(\.isBodyImage), [true])
     }
     func testOriginalCacheRecoversPreparationAndIndexWithoutNetwork() async throws {
         let (stores, api, loader) = try await setup()

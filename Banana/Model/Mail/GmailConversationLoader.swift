@@ -370,8 +370,19 @@ actor GmailConversationLoader {
         }
         let recovered = needsSender ? try? await MailBlobStore(stores: stores).parsedSender(account: account, messageID: id.message) : nil
         let name = recovered.flatMap { MailAddressRules.displayName($0.address.name, address: $0.address.address) }
+        let documents = try? await MailBlobStore(stores: stores).hasDocuments(account: account, messageID: id.message)
         _ = try await writer.transact { db in
             var change = MailStoreChange(conversations: [MailConversationID(account: account, thread: thread)])
+            if let documents, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=?",
+                                                                arguments: [rowID, id.message]) {
+                let flag = MailMessageFlags.hasAttachment.rawValue
+                try db.execute(sql: "UPDATE message SET flags=(flags&~?)|? WHERE msg_pk=? AND (flags&?)!=?",
+                               arguments: [flag, documents ? flag : 0, rowID, flag, documents ? flag : 0])
+                if db.changesCount > 0 {
+                    change.formUnion(try MailIndexWriter.rebuildThread(threadPK,
+                        facts: MailMessageImporter.facts(threadPK: threadPK, in: db), myAddresses: [account], in: db))
+                }
+            }
             if let recovered, let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM message WHERE msg_pk=? AND gmail_id=? AND from_addr IS NULL",
                                                             arguments: [rowID, id.message]) {
                 let sender = recovered.address

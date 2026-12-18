@@ -583,6 +583,7 @@ struct MIMEStructure: Codable, Equatable, Sendable {
         var isInline: Bool
         var isInvite: Bool
         var contentSHA256: String?
+        var isBodyImage: Bool?
 
         var isCalendarFile: Bool {
             mimeType == "text/calendar" || (name.lowercased().hasSuffix(".ics") &&

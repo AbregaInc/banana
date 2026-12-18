@@ -44,7 +44,6 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
     var firstLine: String
     var attachments: [String]
     var files: [MailAttachmentDisplay]
-    var inlineImages: [MailAttachmentDisplay]
     var sampleNote: String?
     var scheduled: Scheduled?
 
@@ -80,17 +79,7 @@ struct MailMessageDisplay: Equatable, Identifiable, Sendable {
         date = formattedDate ?? MailDateText.full(message.date, calendar: calendar, locale: locale)
         shortDate = formattedDay ?? MailDateText.day(message.date, now: now, calendar: calendar, locale: locale)
         firstLine = message.firstLine
-        var standalone: [MailAttachment] = []
-        var inline: [MailAttachmentDisplay] = []
-        for file in message.attachments {
-            if file.isInline, file.mimeType.lowercased().hasPrefix("image/"),
-               !file.typeMismatch, !file.isExecutable {
-                inline.append(MailAttachmentDisplay(file))
-            } else {
-                standalone.append(file)
-            }
-        }
-        inlineImages = inline
+        let standalone = message.attachments.filter(\.isDocument)
         attachments = standalone.map {
             "\($0.name) \u{00B7} " + ByteCountFormatter.string(fromByteCount: Int64($0.bytes), countStyle: .file)
         }
