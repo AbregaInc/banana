@@ -344,7 +344,7 @@ struct MacRootView: View {
                         BananaAccount.shared.start()
                         Telemetry.shared.cameForward()
                         DiagnosticReports.shared.send()
-                        ProblemReporter.shared.flush()
+                        ProblemReporter.shared.cameForward()
                     }
                     .task {
                         #if BANANA_UNRELEASED

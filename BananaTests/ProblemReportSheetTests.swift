@@ -60,6 +60,30 @@ final class ProblemReportSheetTests: XCTestCase {
         XCTAssertTrue(ios.contains("ToolbarItem(placement: .confirmationAction)"))
     }
 
+    func testSendSaysWhatHappenedToTheReport() throws {
+        let center = try text("Banana/Views/ProblemReports/ProblemReportCenter.swift")
+        let start = try XCTUnwrap(center.range(of: "func send(_ draft: ProblemReportDraft) -> Bool"))
+        let end = try XCTUnwrap(center.range(of: "func dismiss()", range: start.upperBound..<center.endIndex))
+        let send = String(center[start.upperBound..<end.lowerBound])
+        let saved = try XCTUnwrap(send.range(of: "let delivery = ProblemReporter.shared.send(report, preparing: parts)"))
+        let closed = try XCTUnwrap(send.range(of: "dismiss()"))
+        let sending = try XCTUnwrap(send.range(of: "ToastCenter.shared.notify(\"Sending report…\")"))
+        let answered = try XCTUnwrap(send.range(of: "await delivery.value"))
+        XCTAssertLessThan(saved.lowerBound, closed.lowerBound, "the sheet closes once the report is on disk")
+        XCTAssertLessThan(sending.lowerBound, answered.lowerBound)
+        XCTAssertTrue(send.contains("case .sent: ToastCenter.shared.notify(\"Report sent\")"))
+        XCTAssertTrue(send.contains("case .queued: ToastCenter.shared.notify(\"Report saved, it will send when you're online\")"))
+        XCTAssertEqual(send.components(separatedBy: "\"Report sent\"").count - 1, 1, "sent is said only when the service has it")
+
+        let open = try XCTUnwrap(center.range(of: "private func openNow"))
+        let opening = String(center[open.lowerBound..<start.lowerBound])
+        XCTAssertTrue(opening.contains("ProblemReportPreparation.start("), "the slow parts are made while the person types")
+
+        let sheet = try text("Banana/Views/ProblemReports/ProblemReportSheet.swift")
+        XCTAssertEqual(sheet.components(separatedBy: "unsaved = !send(draft)").count - 1, 2, "both layouts")
+        XCTAssertTrue(sheet.contains(".alert(\"Report Not Saved\", isPresented: $unsaved)"))
+    }
+
     func testTheReportStillOpensWhenNoWindowIsInFront() throws {
         let center = try text("Banana/Views/ProblemReports/ProblemReportCenter.swift")
         XCTAssertTrue(center.contains("makeKeyAndOrderFront"), "with no window to attach to, the Mac report opens as a window of its own")

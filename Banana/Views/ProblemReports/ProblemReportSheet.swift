@@ -2,16 +2,20 @@ import SwiftUI
 
 struct ProblemReportSheet: View {
     @State var draft: ProblemReportDraft
-    let send: (ProblemReportDraft) -> Void
+    let send: (ProblemReportDraft) -> Bool
     let cancel: () -> Void
     @FocusState private var noteFocused: Bool
+    @State private var unsaved = false
 
     var body: some View {
-        #if os(macOS)
-        macSheet
-        #else
-        iosSheet
-        #endif
+        Group {
+            #if os(macOS)
+            macSheet
+            #else
+            iosSheet
+            #endif
+        }
+        .alert("Report Not Saved", isPresented: $unsaved) {}
     }
 
     @ViewBuilder private var attachmentRows: some View {
@@ -55,7 +59,7 @@ struct ProblemReportSheet: View {
             .toolbar {
                 SheetCancel(id: "report.cancel", cancel)
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Send") { send(draft) }
+                    Button("Send") { unsaved = !send(draft) }
                         .sheetConfirm()
                         .accessibilityIdentifier("report.send")
                 }
@@ -80,7 +84,7 @@ struct ProblemReportSheet: View {
                 Button("Cancel", action: cancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("report.cancel")
-                Button("Send") { send(draft) }
+                Button("Send") { unsaved = !send(draft) }
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("report.send")
             }

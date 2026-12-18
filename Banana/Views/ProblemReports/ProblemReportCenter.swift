@@ -20,6 +20,7 @@ struct ProblemReportDraft: Identifiable {
     var page: String
     var screenshot: PlatformImage?
     var pageContext: ProblemReportPageContext?
+    var preparation = ProblemReportPreparation()
     var note = ""
     var includeScreenshot = true
     var includePage = true
@@ -82,6 +83,7 @@ final class ProblemReportCenter: ObservableObject {
     #else
     private var presented: NSWindow?
     #endif
+    private var preparing: ProblemReportPreparation?
 
     func open(context: ProblemReportPageContext? = nil, page: AppSection? = nil) {
         openNow(context: context, page: page)
@@ -98,37 +100,65 @@ final class ProblemReportCenter: ObservableObject {
         }
         #endif
         let captured = DispatchTime.now().uptimeNanoseconds
-        var draft = ProblemReportDraft(page: name, screenshot: screenshot,
-                                       pageContext: context ?? providers[name]?.make())
+        let pageContext = context ?? providers[name]?.make()
+        let preparation = ProblemReportPreparation.start(
+            screenshot: screenshot.map { image in { @Sendable in Self.attachment(image) } },
+            log: { await ProblemReporter.scrubbedLog() },
+            page: pageContext?.attachments)
+        let prepared = DispatchTime.now().uptimeNanoseconds
+        var draft = ProblemReportDraft(page: name, screenshot: screenshot, pageContext: pageContext, preparation: preparation)
         if case .toggle(_, let on)? = draft.pageContext?.row { draft.includePage = on }
+        preparing = preparation
         present(draft)
+        if presented == nil { abandon() }
         let done = DispatchTime.now().uptimeNanoseconds
         PlaybackDiagnostics.shared.log("📝 report opened",
-            "page=\(name) screenshot=\((captured - began) / 1_000_000)ms total=\((done - began) / 1_000_000)ms leftOut=\(Self.leftOut)")
+            "page=\(name) screenshot=\(Self.milliseconds(captured - began))ms prepare=\(Self.milliseconds(prepared - captured))ms total=\(Self.milliseconds(done - began))ms leftOut=\(Self.leftOut)")
     }
 
-    func send(_ draft: ProblemReportDraft) {
-        dismiss()
-        let page = draft.page
-        let note = draft.note
-        let screenshot = draft.includeScreenshot ? draft.screenshot : nil
-        let pageContext = draft.pageContext
-        let includePage = draft.includePage
-        Task.detached(priority: .userInitiated) {
-            var report = ProblemReport(kind: .problem, page: page, note: note)
-            report.context = pageContext?.context ?? [:]
-            if let screenshot, let jpeg = Self.jpeg(screenshot) {
-                report.attachments.append(ProblemReport.Attachment(name: .screenshot, type: "image/jpeg", data: jpeg))
+    private static func milliseconds(_ nanoseconds: UInt64) -> String {
+        String(format: "%.1f", Double(nanoseconds) / 1_000_000)
+    }
+
+    private func abandon() {
+        preparing?.cancel()
+        preparing = nil
+    }
+
+    @discardableResult
+    func send(_ draft: ProblemReportDraft) -> Bool {
+        let began = DispatchTime.now().uptimeNanoseconds
+        var report = ProblemReport(kind: .problem, page: draft.page, note: draft.note)
+        report.context = draft.pageContext?.context ?? [:]
+        report.context["included"] = .flag(draft.includePage)
+        let parts = draft.preparation.choosing(screenshot: draft.includeScreenshot, page: draft.includePage)
+        preparing = nil
+        let delivery = ProblemReporter.shared.send(report, preparing: parts)
+        let saved = DispatchTime.now().uptimeNanoseconds
+        if let delivery {
+            dismiss()
+            ToastCenter.shared.notify("Sending report…")
+            let preparation = draft.preparation
+            Task { @MainActor in
+                let result = await delivery.value
+                preparation.cancel()
+                switch result {
+                case .sent: ToastCenter.shared.notify("Report sent")
+                case .queued: ToastCenter.shared.notify("Report saved, it will send when you're online")
+                case .refused: ToastCenter.shared.notify("Report not sent")
+                }
             }
-            if let pageContext, includePage { report.attachments += await pageContext.attachments() }
-            report.context["included"] = .flag(includePage)
-            let finished = report
-            await MainActor.run { ProblemReporter.shared.send(finished) }
+        } else {
+            preparing = draft.preparation
         }
-        ToastCenter.shared.notify("Report sent")
+        let done = DispatchTime.now().uptimeNanoseconds
+        PlaybackDiagnostics.shared.log("📝 report send",
+            "page=\(draft.page) saved=\(delivery != nil) save=\(Self.milliseconds(saved - began))ms total=\(Self.milliseconds(done - began))ms")
+        return delivery != nil
     }
 
     func dismiss() {
+        abandon()
         #if os(iOS)
         presented?.dismiss(animated: true)
         #else
@@ -140,7 +170,7 @@ final class ProblemReportCenter: ObservableObject {
     }
 
     private func present(_ draft: ProblemReportDraft) {
-        let sheet = ProblemReportSheet(draft: draft, send: { [weak self] in self?.send($0) },
+        let sheet = ProblemReportSheet(draft: draft, send: { [weak self] in self?.send($0) ?? false },
                                        cancel: { [weak self] in self?.dismiss() })
         #if os(iOS)
         guard let top = Self.topController() else { return }
@@ -169,7 +199,10 @@ final class ProblemReportCenter: ObservableObject {
     private final class Coordinator: NSObject, UIAdaptivePresentationControllerDelegate {
         static let shared = Coordinator()
         func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
-            MainActor.assumeIsolated { ProblemReportCenter.shared.presented = nil }
+            MainActor.assumeIsolated {
+                ProblemReportCenter.shared.presented = nil
+                ProblemReportCenter.shared.abandon()
+            }
         }
     }
 
@@ -217,6 +250,10 @@ final class ProblemReportCenter: ObservableObject {
         image.addRepresentation(rep)
         return image
         #endif
+    }
+
+    nonisolated static func attachment(_ screenshot: PlatformImage) -> ProblemReport.Attachment? {
+        jpeg(screenshot).map { ProblemReport.Attachment(name: .screenshot, type: "image/jpeg", data: $0) }
     }
 
     nonisolated static func jpeg(_ image: PlatformImage) -> Data? {

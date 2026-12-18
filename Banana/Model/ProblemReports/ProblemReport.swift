@@ -32,9 +32,9 @@ struct ProblemReport: Codable, Equatable, Sendable {
             }
         }
 
-        var json: Any {
+        var json: Any? {
             switch self {
-            case .number(let v): return v
+            case .number(let v): return v.isFinite ? v : nil
             case .flag(let v): return v
             case .text(let v): return v
             case .list(let v): return v
@@ -54,10 +54,22 @@ struct ProblemReport: Codable, Equatable, Sendable {
                 case .ai: 512 * 1024
                 }
             }
+
+            var types: [String] {
+                switch self {
+                case .screenshot: ["image/jpeg", "image/png"]
+                case .log, .mailPlain: ["text/plain"]
+                case .stack: ["text/plain", "application/json"]
+                case .mailHTML: ["text/html"]
+                case .mailPrepared, .ai, .metricKit: ["application/json"]
+                }
+            }
         }
         var name: Name
         var type: String
         var data: Data
+
+        var isAccepted: Bool { !data.isEmpty && data.count <= name.most && name.types.contains(type) }
 
         static func text(_ name: Name, _ text: String, type: String = "text/plain") -> Attachment? {
             let data = Data(text.utf8)
@@ -97,21 +109,71 @@ struct ProblemReport: Codable, Equatable, Sendable {
     static let pages: Set<String> = ["plan", "mail", "workouts", "sleep", "trends", "nutrition", "notes", "routines",
                                      "library", "review", "assistant", "settings", "other"]
 
+    static let withoutAttachments = "withoutAttachments"
+
+    var sendable: (attachments: [Attachment], leftOut: [String]) {
+        var kept: [Attachment] = []
+        var leftOut: [String] = []
+        for attachment in attachments {
+            if attachment.isAccepted, !kept.contains(where: { $0.name == attachment.name }) {
+                kept.append(attachment)
+            } else {
+                leftOut.append(attachment.name.rawValue)
+            }
+        }
+        return (kept, leftOut)
+    }
+
+    func withoutAttachments(_ names: [String]) -> ProblemReport {
+        guard !names.isEmpty else { return self }
+        var report = self
+        var listed: [String] = []
+        if case .list(let earlier)? = context[Self.withoutAttachments] { listed = earlier }
+        for name in names where !listed.contains(name) { listed.append(name) }
+        report.context[Self.withoutAttachments] = .list(listed)
+        return report
+    }
+
     func body(device: Device) -> Data? {
+        let sendable = sendable
+        let report = withoutAttachments(sendable.leftOut)
         var json: [String: Any] = [
             "id": id, "kind": kind.rawValue, "page": Self.pages.contains(page) ? page : "other",
             "platform": device.platform, "channel": device.channel, "variant": device.variant,
             "version": device.version, "os": device.os, "device": String(device.model.prefix(80)),
-            "numbers": numbers.mapValues(\.json), "context": context.mapValues(\.json),
+            "numbers": numbers.compactMapValues(\.json), "context": report.context.compactMapValues(\.json),
         ]
         if let detector { json["detector"] = detector.rawValue }
         if let signature { json["signature"] = String(signature.prefix(300)) }
         if let rating { json["rating"] = rating.rawValue }
-        if let note = note?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { json["note"] = String(note.prefix(4000)) }
-        if !attachments.isEmpty {
-            json["attachments"] = attachments.map { ["name": $0.name.rawValue, "type": $0.type, "data": $0.data.base64EncodedString()] }
+        if let note = note.map(Self.serviceNote), !note.isEmpty { json["note"] = note }
+        if !sendable.attachments.isEmpty {
+            json["attachments"] = sendable.attachments.map { ["name": $0.name.rawValue, "type": $0.type, "data": $0.data.base64EncodedString()] }
         }
+        guard JSONSerialization.isValidJSONObject(json) else { return nil }
         return try? JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+    }
+
+    static let mostNote = 4000
+
+    static func serviceNote(_ note: String) -> String {
+        let allowed = note.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || !refusedByService($0) }
+        let text = String(String.UnicodeScalarView(allowed)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var units = 0
+        var end = text.startIndex
+        for index in text.indices {
+            units += text[index].utf16.count
+            guard units <= mostNote else { break }
+            end = text.index(after: index)
+        }
+        return String(text[..<end])
+    }
+
+    private static func refusedByService(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x00...0x1F, 0x7F...0x9F, 0x200B...0x200F, 0x202A...0x202E, 0x2066...0x2069, 0xFEFF: true
+        default: false
+        }
     }
 
     var size: Int { attachments.reduce(0) { $0 + $1.data.count } + (note?.utf8.count ?? 0) + 512 }

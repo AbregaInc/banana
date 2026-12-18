@@ -1,4 +1,5 @@
 import Foundation
+import Network
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -9,8 +10,12 @@ import AppKit
 final class ProblemReporter {
     static let shared = ProblemReporter()
 
-    let outbox = ProblemReportOutbox(folder: AppSupport.directory.appendingPathComponent("problem-reports", isDirectory: true))
+    let outbox = ProblemReportOutbox(folder: AppSupport.directory.appendingPathComponent("problem-reports", isDirectory: true),
+                                     journal: { PlaybackDiagnostics.shared.log($0, $1) })
     private var started = false
+    private let path = NWPathMonitor()
+    private lazy var retry = ProblemReportRetry(isActive: { ProblemReporter.onScreen }, waiting: { [outbox] in await !outbox.isEmpty() },
+                                                flush: { ProblemReporter.shared.flush(promptly: $0) })
 
     var automatic: Bool { !ProblemReportOutbox.isAutomatedTestProcess() && Telemetry.shared.enabled }
 
@@ -24,6 +29,16 @@ final class ProblemReporter {
         HangDetector.shared.install { ProblemReporter.shared.automatic }
         DiagnosticReports.onDiagnostics = { reports in ProblemReporter.shared.metricKit(reports) }
         reporter.flush()
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
+        reporter.path.pathUpdateHandler = { path in
+            let satisfied = path.status == .satisfied
+            Task { @MainActor in ProblemReporter.shared.retry.network(satisfied: satisfied) }
+        }
+        reporter.path.start(queue: DispatchQueue(label: "com.boris.banana.problem-reports.path", qos: .utility))
+    }
+
+    func cameForward() {
+        retry.cameForward()
     }
 
     func spike(_ detector: ProblemReport.Detector, signature: String?, numbers: [String: ProblemReport.Value],
@@ -74,17 +89,31 @@ final class ProblemReporter {
         }
     }
 
-    func send(_ report: ProblemReport) {
-        guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
-        let device = Self.device
-        let outbox = outbox
-        Task.detached(priority: .userInitiated) {
-            var report = report
-            if !report.attachments.contains(where: { $0.name == .log }), let log = await Self.scrubbedLog() {
-                report.attachments.append(log)
-            }
-            await outbox.add(report, device: device)
-            await MainActor.run { ProblemReporter.shared.flush() }
+    @discardableResult
+    func send(_ report: ProblemReport,
+              preparing parts: ProblemReportPreparation = .start(screenshot: nil, log: { await ProblemReporter.scrubbedLog() }, page: nil))
+        -> Task<ProblemReportOutbox.Delivery, Never>? {
+        guard !ProblemReportOutbox.isAutomatedTestProcess() else {
+            parts.cancel()
+            return Task { .sent }
+        }
+        var parts = parts
+        if report.attachments.contains(where: { $0.name == .log }) {
+            parts.log?.cancel()
+            parts.log = nil
+        }
+        guard let delivery = outbox.submit(report, device: Self.device, preparing: parts,
+                                           host: BananaService.host, transport: Self.transport) else { return nil }
+        #if os(iOS)
+        let background = AppBackgroundTask(named: "problem report")
+        #endif
+        return Task { @MainActor in
+            let result = await delivery.value
+            if result == .queued { retry.keepTrying() }
+            #if os(iOS)
+            background.end()
+            #endif
+            return result
         }
     }
 
@@ -102,13 +131,14 @@ final class ProblemReporter {
         }
     }
 
-    func flush() {
+    func flush(promptly: Bool = false) {
         guard !ProblemReportOutbox.isAutomatedTestProcess() else { return }
         guard let host = BananaService.host else { return }
         let automatic = automatic
         let outbox = outbox
         Task.detached(priority: .utility) {
-            await outbox.send(host: host, transport: Self.transport, automatic: automatic)
+            _ = await outbox.send(host: host, transport: Self.transport, automatic: automatic, promptly: promptly)?.value
+            if await !outbox.isEmpty() { await ProblemReporter.shared.retry.keepTrying() }
         }
     }
 

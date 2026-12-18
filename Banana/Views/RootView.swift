@@ -404,7 +404,7 @@ struct RootView: View {
                 #endif
                 Telemetry.shared.cameForward()
                 DiagnosticReports.shared.send()
-                ProblemReporter.shared.flush()
+                ProblemReporter.shared.cameForward()
                 #if BANANA_MODULE_WORKOUTS
                 Task {
                     await WorkoutRevertInbox.shared.settle()
