@@ -18,7 +18,12 @@ Offline dictation also supports installation and removal. Use Application
 Support, excluded from backup, so cache eviction doesn't strand an offline
 user. Each file has a pinned revision, length and SHA-256. Partial installs
 resume at file boundaries. Only a verified complete model gets a ready stamp.
-The loaded model expires after 90 seconds of inactivity or a memory warning.
+The microphone prompt appears as the download starts. The download ends by
+compiling and warming the model, then listening starts on its own when the
+microphone is allowed and the app is in front; otherwise the mic waits ready.
+Tapping the mic loads and warms an unloaded model while the microphone starts.
+The model, CTC 110M and Silero stay loaded for 10 minutes after their last use
+and unload on a memory warning or when the iOS app moves to the background.
 
 Spoken questions use the same selected conversation, event scope, tool
 permissions, action review and model route as typed questions. A paired Mac
@@ -109,8 +114,10 @@ rate. The priority here is intelligible text with competing voices.
     `cohere_alignment_head`) and feeds final-pass `tokenTimings` to
     `ParakeetVocabularyBooster.shared` (`.cohereDictation`: `cbw = 1.0`,
     `minSimilarity = 0.65`, `itnDefaultConfig`), followed by
-    `VoiceVocabulary.correct`. Both Cohere and CTC 110M unload after 90 seconds
-    of inactivity; offline download failures back off for `600` seconds, and
+    `VoiceVocabulary.correct`. Cohere loads with FluidAudio's default compute
+    units (`DictationModelConfiguration.fastPath`, encoder and decoder on the
+    Neural Engine). Cohere, CTC 110M and Silero unload after 10 minutes of
+    inactivity (`DictationResidency.idleUnload`); offline download failures back off for `600` seconds, and
     removing dictation clears CTC 110M when Parakeet v3 is absent.
   - `VoiceNoteStore` computes `VoiceVocabulary.meetingBoostTerms(eventTitle:attendees:)`
     (prioritizing terms linked to attendee/event `contactKeys`), passes them to
@@ -277,9 +284,20 @@ Implemented on December 14, 2026 across `Banana/Voice/`:
   `SpeechVadEngine` loads FluidAudio's Silero `VadManager` (`16 kHz`) in the
   background and wraps it in `SmoothedVadState` (`450 ms` prefill, `60 ms`
   onset, `450 ms` offline / `1,650 ms` streaming hangover, `0.5` voice
-  probability threshold). `VoiceCapture` falls back to RMS `TurnDetector`
-  if Silero is not yet cached and surfaces a 3-second no-audio health warning
-  via `VoiceSession.healthWarning`.
+  probability threshold). The decoded audio keeps a `450 ms` tail after speech
+  in both modes; a conversation turn still waits the `1,650 ms` hangover, and
+  speech resuming inside it restores the pause. `VoiceCapture` falls back to
+  RMS `TurnDetector` if Silero is not yet cached and surfaces a 3-second
+  no-audio health warning via `VoiceSession.healthWarning`.
+- **Decode before stop (`LiveDictation.swift`)**: `VoiceSession` and
+  `SystemDictationController` share one capture loop. Once speech has been
+  quiet for the tail, the final decode of the trimmed audio starts and its
+  text shows as the live words; Insert, or a conversation's turn end, reuses it
+  when no speech followed. Partials decode the captured samples in memory once
+  a second while speech continues. Cohere Transcribe has no streaming decoder
+  in FluidAudio, so every partial is a full pass over the 35 s window. Each
+  dictation logs one `🎙 dictation` line (reused or decoded, stop→text, load,
+  recognize, refine) to the diagnostics log.
 - **Pause-cut chunking (`SmoothedVad.swift`, `VoiceSession.swift`)**:
   `VadChunkPlanner` (`20 s` target, `30 s` max, `5 s` min, `5 s` lookahead)
   splits long recordings at VAD silence valleys so `VoiceSession` decodes
