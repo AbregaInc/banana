@@ -1096,6 +1096,11 @@ final class MailListModel {
         return viewport.firstRow == first.id || viewport.key >= first.key
     }
 
+    var restorableViewport: MailViewport? {
+        guard visited, let viewport, !rows.isEmpty else { return nil }
+        return resolved(viewport)
+    }
+
     private func resolved(_ viewport: MailViewport) -> MailViewport {
         if let index = indexByKey(viewport.key), rows[index].id == viewport.firstRow { return viewport }
         if let index = indexOf(viewport.firstRow) {

@@ -630,6 +630,10 @@ struct MacCommands: Commands {
             Divider()
         }
         CommandMenu("Go") {
+            #if BANANA_UNRELEASED
+            MailBackCommand(inMail: nav.section == .mail)
+            Divider()
+            #endif
             ForEach(MacMenuCommands.go, id: \.title) { item in
                 Button(item.title) { MacCommandCenter.shared.perform(item.action) }
                     .keyboardShortcut(item.key, modifiers: item.modifiers)
@@ -654,6 +658,33 @@ struct MacCommands: Commands {
         }
     }
 }
+
+#if BANANA_UNRELEASED
+private struct MailBackCommand: View {
+    let inMail: Bool
+    @ObservedObject private var application = MailApplication.shared
+
+    var body: some View {
+        if let session = application.session {
+            Item(session: session, navigation: session.navigation, inMail: inMail)
+        } else {
+            Button("Back") {}.keyboardShortcut("[", modifiers: .command).disabled(true)
+        }
+    }
+
+    private struct Item: View {
+        let session: MailSession
+        @ObservedObject var navigation: MailNavigation
+        let inMail: Bool
+
+        var body: some View {
+            Button("Back") { session.goBack() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!inMail || !session.canGoBack)
+        }
+    }
+}
+#endif
 
 enum MacMenuCommands {
     struct Item {

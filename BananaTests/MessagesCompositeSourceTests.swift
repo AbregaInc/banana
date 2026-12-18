@@ -261,6 +261,39 @@ final class MessagesCompositeSourceTests: XCTestCase {
         XCTAssertTrue(email.cachedFirstPage(MailSession.inbox)?.rows.contains { $0.id == mail } == true)
     }
 
+    func testLeavingAnEmailOnlySearchRestoresTheAccountChoiceLaneAndPlaceItStartedFrom() {
+        let email = MailFixtureSource()
+        let controller = MessagesInboxController(defaults: nil, lane: .secondary)
+        let source = MessagesCompositeSource(email: email, controller: controller, whatsApp: MockWhatsAppFeed(chats: [chat(1)]))
+        let session = MailSession(source: source, now: email.now, deviceName: "Test", present: { _, _ in })
+        session.enter()
+        defer { session.leave() }
+        session.show(.all)
+        let all = session.model
+        session.step(.older)
+        session.step(.older)
+        let cursor = session.model.cursor
+        XCTAssertNotNil(cursor)
+        session.search(MailScope(place: .search("review")), emailOnly: true)
+        XCTAssertEqual(controller.accountScope, .email)
+        XCTAssertTrue(session.isSearching)
+        controller.lane = .main
+        session.leaveSearch()
+        XCTAssertEqual(session.scope, MailScope(place: .mailbox(.all)))
+        XCTAssertEqual(controller.selection, MessagesAccountSelection(.all))
+        XCTAssertEqual(controller.lane, .secondary)
+        XCTAssertTrue(session.model === all)
+        XCTAssertEqual(session.model.cursor, cursor, "the account choice is back before the list reads again")
+
+        controller.selection = MessagesAccountSelection(.email, account: MailFixtureConversations.account)
+        session.search(MailScope(place: .search("review")), emailOnly: true)
+        XCTAssertEqual(controller.selection, MessagesAccountSelection(.email, account: MailFixtureConversations.account),
+                       "an account already chosen stays chosen")
+        controller.accountScope = .all
+        session.leaveSearch()
+        XCTAssertEqual(controller.selection, MessagesAccountSelection(.email, account: MailFixtureConversations.account))
+    }
+
     func testSelectAllTargetsOnlyTheChosenAccountOrTheShownConversations() throws {
         let email = MailFixtureSource()
         let feed = MockWhatsAppFeed(chats: [chat(1)])

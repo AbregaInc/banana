@@ -171,6 +171,40 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertFalse(ShellFieldMode.add.asks)
     }
 
+    func testAMailSearchHoldsItsWordsInTheFieldAndClearingThemLeavesIt() {
+        let notes = ShellPageSearch.of(.notes)
+        XCTAssertEqual(ShellPageSearch.shown(section: notes, mailSearchShowing: true), .mail)
+        XCTAssertEqual(ShellPageSearch.shown(section: nil, mailSearchShowing: true), .mail)
+        XCTAssertEqual(ShellPageSearch.shown(section: notes, mailSearchShowing: false), notes)
+        XCTAssertNil(ShellPageSearch.shown(section: nil, mailSearchShowing: false))
+        XCTAssertEqual(ShellFieldMode.of(text: "budget", focused: false, searchesPage: true), .filtered,
+                       "the field shows the words with its clear button while the results show")
+        XCTAssertNotEqual(ShellFieldMode.of(text: "budget", focused: false, searchesPage: true), .idle)
+        XCTAssertTrue(ShellPageSearch.leavesMailSearch(page: .mail, text: ""))
+        XCTAssertTrue(ShellPageSearch.leavesMailSearch(page: .mail, text: "  "))
+        XCTAssertFalse(ShellPageSearch.leavesMailSearch(page: .mail, text: "b"))
+        XCTAssertFalse(ShellPageSearch.leavesMailSearch(page: notes, text: ""))
+        XCTAssertFalse(ShellPageSearch.leavesMailSearch(page: nil, text: ""))
+        XCTAssertEqual(ShellPageSearch.searchesMailAgain(page: .mail, text: " budget plans ", showing: "budget"), "budget plans")
+        XCTAssertNil(ShellPageSearch.searchesMailAgain(page: .mail, text: "budget", showing: "budget"))
+        XCTAssertNil(ShellPageSearch.searchesMailAgain(page: .mail, text: "", showing: "budget"))
+        XCTAssertNil(ShellPageSearch.searchesMailAgain(page: notes, text: "budget plans", showing: nil))
+    }
+
+    @MainActor func testTheFieldWordsForAMailSearchAreNeverEmpty() {
+        let typed = LiveFilterParser.parse("budget from Noor", scope: "mail").searchExpression
+        XCTAssertEqual(MailPlacesModel.searchWords(typed, typed: "budget from Noor"), "budget from Noor")
+        XCTAssertEqual(MailPlacesModel.searchWords("budget", typed: nil), "budget")
+        let textOnly = LiveFilter(scope: "mail", terms: [.init(field: "text", op: "contains", value: "budget")]).searchExpression
+        XCTAssertEqual(MailPlacesModel.searchWords(textOnly, typed: nil), "budget")
+        let unread = LiveFilter(scope: "mail", terms: [.init(field: "unread", op: "is", value: "true")]).searchExpression
+        XCTAssertEqual(MailPlacesModel.searchWords(unread, typed: nil), MailPlacesModel.searchTitle(unread))
+        XCTAssertEqual(MailPlacesModel.searchWords(" ", typed: "  "), "Search results")
+        for expression in [typed, "budget", textOnly, unread, "", "banana-filter:broken"] {
+            XCTAssertFalse(MailPlacesModel.searchWords(expression, typed: nil).trimmingCharacters(in: .whitespaces).isEmpty, expression)
+        }
+    }
+
     func testEachPageKeepsItsOwnSearchWords() {
         var words = ShellPageWords()
         let notes = ShellPageSearch.of(.notes), workouts = ShellPageSearch.of(.workouts)

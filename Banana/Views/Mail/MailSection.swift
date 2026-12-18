@@ -413,8 +413,13 @@ private struct MailScreen: View {
     }
 
     private func handleMailKey(_ press: KeyPress) -> KeyPress.Result {
-        guard sectionInFront, scenePhase == .active, navigation.composer == nil,
-              !UIResponder.isTyping, press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+        guard sectionInFront, scenePhase == .active, navigation.composer == nil, !UIResponder.isTyping else { return .ignored }
+        if press.modifiers == .command, press.characters == "[" {
+            guard session.canGoBack else { return .ignored }
+            session.goBack()
+            return .handled
+        }
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
         let key: MailKey
         switch press.key {
         case .upArrow: key = .up
@@ -600,9 +605,8 @@ private struct MailScreen: View {
             case let .mail(id):
                 session.openFromPush(id)
             case let .mailResults(words):
-                MessagesInboxController.shared.accountScope = .email
                 let expression = LiveFilterParser.parse(words, scope: "mail").searchExpression
-                session.switchTo(MailScope(place: .search(expression)))
+                session.search(MailScope(place: .search(expression)), emailOnly: true)
             }
             mobileWhatsApp.destination = nil
         }

@@ -110,7 +110,7 @@ private struct MailListHeader: View {
                 }
                 Spacer(minLength: 0)
                 if bottomBarShell {
-                    Button { session.show(.inbox) } label: {
+                    Button { session.leaveSearch() } label: {
                         Image(systemName: "xmark.circle.fill")
                             #if os(iOS)
                             .font(.system(size: 20))
@@ -337,9 +337,10 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
                     if case .search = scope.place {
                         HStack(spacing: DS.Space.s) {
                             MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
-                            Button { session.show(.inbox) } label: {
+                            Button { session.leaveSearch() } label: {
                                 Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
                             }
+                            .keyboardShortcut("[", modifiers: .command)
                             .accessibilityLabel("Close search")
                             .accessibilityIdentifier("mail.search.close")
                         }
@@ -713,7 +714,6 @@ private struct MailSearchField: View {
     let session: MailSession
     let scope: MailScope
     @State private var filter = LiveFilter(scope: "mail")
-    @State private var returnScope: MailScope?
     private static var typed: String? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
@@ -727,9 +727,8 @@ private struct MailSearchField: View {
             .padding(.horizontal, DS.Space.l).padding(.vertical, DS.Space.s)
             .onChange(of: filter) { _, value in
                 if value.isEmpty {
-                    if case .search = scope.place { session.switchTo(returnScope ?? MailSession.inbox) }
+                    session.leaveSearch()
                 } else {
-                    if case .search = scope.place {} else { returnScope = scope }
                     session.switchTo(MailScope(place: .search(value.searchExpression), filters: scope.filters, account: scope.account))
                 }
             }

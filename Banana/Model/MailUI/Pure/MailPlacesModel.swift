@@ -43,6 +43,16 @@ final class MailPlacesModel: ObservableObject {
         return "Mail"
     }
 
+    static func searchWords(_ expression: String, typed: String?) -> String {
+        if let typed, !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return typed }
+        guard let filter = LiveFilter.fromSearchExpression(expression, scope: "mail") else {
+            let words = expression.trimmingCharacters(in: .whitespacesAndNewlines)
+            return words.isEmpty ? searchTitle(expression) : words
+        }
+        return filter.issues.isEmpty && !filter.text.isEmpty && filter.terms.allSatisfy({ $0.field == "text" })
+            ? filter.text : searchTitle(expression)
+    }
+
     static func searchTitle(_ expression: String) -> String {
         guard let filter = LiveFilter.fromSearchExpression(expression, scope: "mail") else {
             let words = expression.trimmingCharacters(in: .whitespacesAndNewlines)
