@@ -47,10 +47,11 @@ actor SpaceSync {
     let mirror: RecordMirror
     let transport: SyncTransport
     let config: Configuration
+    nonisolated let journal: LocalEditJournal?
 
     private var clock: HLCClock
     private var adapters: [String: AdapterRef] = [:]
-    private nonisolated let intents = LocalIntents()
+    private nonisolated let intents: LocalIntents
     private var hub: HubPresence = .unknown
     private(set) var healthConsent = false
     private var consentWithdrawnAt: Int64?
@@ -83,10 +84,12 @@ actor SpaceSync {
 
     private static let logger = Logger(subsystem: "com.boris.banana", category: "space-sync")
 
-    init(mirror: RecordMirror, transport: SyncTransport, config: Configuration) throws {
+    init(mirror: RecordMirror, transport: SyncTransport, config: Configuration, journal: LocalEditJournal? = nil) throws {
         self.mirror = mirror
         self.transport = transport
         self.config = config
+        self.journal = journal
+        intents = LocalIntents(journal: journal)
         let health = config.catalog.healthTypes
         let saved = try mirror.read { tx -> SavedState in
             SavedState(
@@ -231,7 +234,7 @@ actor SpaceSync {
         let before = pullsCompleted
         await pass(reason: reason)
         guard pullsCompleted > before else { return nil }
-        guard intents.pendingIDs(type).isDisjoint(with: sent) else { return nil }
+        guard intents.pendingIDs(type).union(journal?.ids(type: type) ?? []).isDisjoint(with: sent) else { return nil }
         let unsent = read { tx in try sent.contains { try tx.pending(RecordKey(type: type, id: $0)) != nil } } ?? true
         return unsent ? nil : accountOrder(type: type)
     }
@@ -329,7 +332,7 @@ actor SpaceSync {
                 }
                 continue
             } catch {
-                log("\(reason): sync failed, \(changes.count) record(s) wait: \(error)")
+                log(Self.failureLine(reason: reason, changes: changes, error: error))
                 return
             }
             recordsSent += answer.applied.count
@@ -689,10 +692,11 @@ actor SpaceSync {
             return 0
         }
         let intents = self.intents
+        let kept = journal?.ids(type: type) ?? []
         let visible = stored.filter(\.state.isVisible).map { (id: $0.key.id, fields: $0.state.fields) }
         let gone = stored.filter { !$0.state.isVisible }.map(\.key.id)
         let outcome = await MainActor.run { () -> DeliveryOutcome in
-            let editedHere = intents.pendingIDs(type)
+            let editedHere = intents.pendingIDs(type).union(kept)
             let applying = visible.filter { !editedHere.contains($0.id) }
             let removing = gone.filter { !editedHere.contains($0) }
             intents.suppress(type, Set(applying.map(\.id)).union(removing))
@@ -863,24 +867,43 @@ actor SpaceSync {
         }
     }
 
+    private struct LocalWork: @unchecked Sendable {
+        var type: String
+        var intents: [String: LocalIntents.Entry]
+        var items: [String: any Encodable & Sendable]
+    }
+
+    private struct TakenEdits: @unchecked Sendable {
+        var work: [LocalWork]
+        var touched: [String: Set<String>]
+        var settled: [String: [String: LocalIntents.Entry]]
+    }
+
     private func collectLocalEdits() async {
         let writable = Set(adapters.keys.filter { seeded.contains($0) && mayWrite($0) })
         let unseeded = Set(adapters.keys.filter { !seeded.contains($0) })
+        let neverSent = Set(adapters.keys.filter { seeded.contains($0) && !mayWrite($0) })
+        let healthHeld = healthConsent ? [] : config.catalog.healthTypes
         let awaiting = awaitingPhoneSet
         let adapters = self.adapters
         let intents = self.intents
-        let taken = await MainActor.run { () -> (work: [(type: String, intents: [String: LocalIntents.Intent], items: [String: any Encodable & Sendable])], touched: [String: Set<String>]) in
+        let catalog = config.catalog
+        let kept = journal?.entries() ?? [:]
+        let taken = await MainActor.run { () -> TakenEdits in
             var touched: [String: Set<String>] = [:]
-            let work = intents.takeAll().sorted { $0.key < $1.key }.compactMap { type, byID -> (type: String, intents: [String: LocalIntents.Intent], items: [String: any Encodable & Sendable])? in
+            var settled: [String: [String: LocalIntents.Entry]] = [:]
+            let all = LocalIntents.merged(intents.takeAll(), kept)
+            let work = all.sorted { $0.key < $1.key }.compactMap { type, byID -> LocalWork? in
                 guard writable.contains(type), let adapter = adapters[type] else {
                     if unseeded.contains(type) { intents.restore(type, byID) }
                     if awaiting.contains(type) { touched[type, default: []].formUnion(byID.keys) }
+                    if catalog[type] == nil || neverSent.contains(type) || healthHeld.contains(type) { settled[type] = byID }
                     return nil
                 }
-                let wanted = Set(byID.filter { $0.value != .deleted }.map(\.key))
-                return (type, byID, wanted.isEmpty ? [:] : adapter.adapter.items(type, ids: wanted))
+                let wanted = Set(byID.filter { $0.value.intent != .deleted }.map(\.key))
+                return LocalWork(type: type, intents: byID, items: wanted.isEmpty ? [:] : adapter.adapter.items(type, ids: wanted))
             }
-            return (work, touched)
+            return TakenEdits(work: work, touched: touched, settled: settled)
         }
         let work = taken.work
         if !taken.touched.isEmpty {
@@ -890,11 +913,13 @@ actor SpaceSync {
                 try tx.setMeta(Meta.touchedAwaiting, kept)
             }
         }
+        for (type, byID) in taken.settled { journal?.resolve(type, byID.mapValues(\.gen)) }
         for unit in work {
             let kind = config.catalog[unit.type]?.merge ?? .field
             let ids = unit.intents.keys.sorted()
             for start in stride(from: 0, to: ids.count, by: config.batchSize) {
                 let chunk = Array(ids[start..<min(start + config.batchSize, ids.count)])
+                let inChunk = Set(chunk)
                 let encodings = Dictionary(uniqueKeysWithValues: chunk.compactMap { id -> (String, [String: JSONValue])? in
                     guard let item = unit.items[id], let fields = encode(item, RecordKey(type: unit.type, id: id)) else { return nil }
                     return (id, fields)
@@ -902,14 +927,15 @@ actor SpaceSync {
                 do {
                     try mirror.write { tx in
                         for id in chunk {
-                            try self.collect(RecordKey(type: unit.type, id: id), intent: unit.intents[id]!,
+                            try self.collect(RecordKey(type: unit.type, id: id), intent: unit.intents[id]!.intent,
                                              encoding: encodings[id], kind: kind, tx: tx)
                         }
                         try tx.setMeta(Meta.hlc, self.clock.state)
                     }
+                    journal?.resolve(unit.type, unit.intents.filter { inChunk.contains($0.key) }.mapValues(\.gen))
                 } catch {
                     log("couldn't write \(chunk.count) \(unit.type) edit(s) to the mirror, kept for the next pass: \(error)")
-                    intents.restore(unit.type, unit.intents.filter { chunk.contains($0.key) })
+                    intents.restore(unit.type, unit.intents.filter { inChunk.contains($0.key) })
                 }
             }
         }
@@ -1109,7 +1135,8 @@ actor SpaceSync {
                 continue
             }
             let intents = self.intents
-            let keptTouched = (read({ try $0.meta(Meta.touchedAwaiting, as: [String: Set<String>].self) }) ?? nil)?[type] ?? []
+            let keptTouched = ((read({ try $0.meta(Meta.touchedAwaiting, as: [String: Set<String>].self) }) ?? nil)?[type] ?? [])
+                .union(journal?.ids(type: type) ?? [])
             let (drop, touched) = await MainActor.run { () -> ([String], Set<String>) in
                 let touched = intents.pendingIDs(type).union(keptTouched)
                 let drop = Set(adapter.adapter.snapshot(type).keys).subtracting(serverIDs).subtracting(touched).sorted()
@@ -1186,6 +1213,28 @@ actor SpaceSync {
         }
     }
 
+    nonisolated static func failureLine(reason: String, changes: [SyncRequest.Change], error: Error) -> String {
+        let status = failureStatus(error)
+        guard !changes.isEmpty else { return "\(reason): sync failed (\(status)); nothing was waiting to go up" }
+        let byType = Dictionary(grouping: changes, by: \.type)
+        let kinds = byType.keys.sorted().map { type -> String in
+            let ids = byType[type]!.map { String($0.id.prefix(8)) }.sorted()
+            let more = ids.count > 5 ? " +\(ids.count - 5)" : ""
+            return "\(type) ×\(ids.count) (\(ids.prefix(5).joined(separator: ", "))\(more))"
+        }
+        return "\(reason): sync failed (\(status)); \(changes.count) record(s) wait: \(kinds.joined(separator: "; "))"
+    }
+
+    nonisolated static func failureStatus(_ error: Error) -> String {
+        if let failure = error as? URLError { return "network error \(failure.code.rawValue)" }
+        guard let failure = error as? SyncTransportError else { return String(describing: error) }
+        switch failure {
+        case .noSession: return "no session"
+        case .malformed: return "unreadable answer"
+        case .status(let code, let reason): return "HTTP \(code)" + (reason.map { " \($0)" } ?? "")
+        }
+    }
+
     private nonisolated func log(_ text: String) {
         Self.logger.notice("\(text, privacy: .public)")
         config.log(text)
@@ -1198,24 +1247,50 @@ struct AdapterRef: @unchecked Sendable {
 }
 
 final class LocalIntents: @unchecked Sendable {
-    enum Intent: Sendable { case changed, deleted, offered }
+    enum Intent: String, Sendable { case changed, deleted, offered }
+
+    struct Entry: Equatable, Sendable {
+        var intent: Intent
+        var gen: Int64
+    }
 
     private let lock = NSLock()
-    private var byType: [String: [String: Intent]] = [:]
+    private let journal: LocalEditJournal?
+    private var byType: [String: [String: Entry]] = [:]
     private var suppressed: (type: String, ids: Set<String>)?
+
+    init(journal: LocalEditJournal? = nil) { self.journal = journal }
 
     @discardableResult
     func note(_ type: String, _ ids: [String], _ intent: Intent) -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        var noted = false
+        var noted: [String] = []
         for id in ids {
             if let suppressed, suppressed.type == type, suppressed.ids.contains(id) { continue }
-            if intent == .offered, let current = byType[type]?[id], current != .offered { continue }
-            byType[type, default: [:]][id] = intent
-            noted = true
+            if intent == .offered, let current = byType[type]?[id], current.intent != .offered { continue }
+            noted.append(id)
         }
-        return noted
+        guard !noted.isEmpty else { return false }
+        let gen = journal?.note(type, noted, intent) ?? 0
+        for id in noted { byType[type, default: [:]][id] = Entry(intent: intent, gen: gen) }
+        return true
+    }
+
+    static func merged(_ memory: [String: [String: Entry]], _ kept: [String: [String: Entry]]) -> [String: [String: Entry]] {
+        var out = kept
+        for (type, byID) in memory {
+            for (id, entry) in byID {
+                out[type, default: [:]][id] = out[type]?[id].map { combine(entry, $0) } ?? entry
+            }
+        }
+        return out
+    }
+
+    static func combine(_ memory: Entry, _ kept: Entry) -> Entry {
+        let (older, newer) = memory.gen > kept.gen ? (kept, memory) : (memory, kept)
+        let intent = newer.intent == .offered && older.intent != .offered ? older.intent : newer.intent
+        return Entry(intent: intent, gen: newer.gen)
     }
 
     func isSuppressed(_ type: String, _ id: String) -> Bool {
@@ -1231,13 +1306,13 @@ final class LocalIntents: @unchecked Sendable {
         suppressed = ids.isEmpty ? nil : (type, ids)
     }
 
-    func restore(_ type: String, _ intents: [String: Intent]) {
+    func restore(_ type: String, _ intents: [String: Entry]) {
         lock.lock()
         defer { lock.unlock() }
-        for (id, intent) in intents where byType[type]?[id] == nil { byType[type, default: [:]][id] = intent }
+        for (id, entry) in intents where byType[type]?[id] == nil { byType[type, default: [:]][id] = entry }
     }
 
-    func takeAll() -> [String: [String: Intent]] {
+    func takeAll() -> [String: [String: Entry]] {
         lock.lock()
         defer { lock.unlock() }
         let taken = byType

@@ -908,15 +908,7 @@ final class BananaAccount: ObservableObject {
         do {
             let (data, response) = try await URLSession.shared.data(for: request)
             let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if status == 401, let requestSession, session == requestSession, BananaService.failure(in: data) == "signed_out" {
-                if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
-                else if BananaService.wasDeleted(in: data) {
-                    staysSignedOut = true
-                    signedOut(removing: Data(requestSession.utf8), includeSynced: true)
-                } else {
-                    refused(requestSession)
-                }
-            }
+            if status == 401, let requestSession { sessionRefused(requestSession, answer: data) }
             if status >= 400 {
                 PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") answered \(status) \(BananaService.failureForLog(in: data) ?? "")")
             }
@@ -930,6 +922,17 @@ final class BananaAccount: ObservableObject {
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
             PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") failed: \(error.localizedDescription)")
             return nil
+        }
+    }
+
+    func sessionRefused(_ requestSession: String, answer data: Data) {
+        guard session == requestSession, BananaService.failure(in: data) == "signed_out" else { return }
+        if BananaService.reproves(in: data) { proveAgain(after: requestSession) }
+        else if BananaService.wasDeleted(in: data) {
+            staysSignedOut = true
+            signedOut(removing: Data(requestSession.utf8), includeSynced: true)
+        } else {
+            refused(requestSession)
         }
     }
 

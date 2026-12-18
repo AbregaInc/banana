@@ -393,6 +393,15 @@ enum MessagingSyncAdapter {
         "act:" + actionID
     }
 
+    static func pendingActionRecordIDs<Actions: Sequence>(_ actions: Actions) -> [String] where Actions.Element == MessagingRelayAction {
+        actions.filter { $0.status == .pending }.map { actionRecordID($0.id) }.sorted()
+    }
+
+    @MainActor
+    static func notePendingActions<Actions: Sequence>(_ actions: Actions) where Actions.Element == MessagingRelayAction {
+        SyncReport.changed(actionType, pendingActionRecordIDs(actions))
+    }
+
     static func claimRecordID(actionID: String, device: String) -> String {
         "claim:" + actionID + ":" + device
     }

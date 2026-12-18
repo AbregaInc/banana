@@ -112,6 +112,8 @@ final class MoveOver {
 
     static var onHealthConsentChanged: ((Bool) -> Void)?
 
+    static var journal: @MainActor () -> LocalEditJournal? = { LocalEditJournal.forBoundAccount() }
+
     static func grantHealthConsent() async {
         guard let current else { return }
         await current.deps.engine.setHealthConsent(true)
@@ -145,6 +147,7 @@ final class MoveOver {
     func start(listening: Bool = true) async {
         if Self.current !== self { Self.progress.setActivity(nil) }
         Self.current = self
+        holdKeptDeletes()
         if listening {
             await deps.engine.setSeedAcknowledgedHandler { [weak self] in await self?.kick() }
             await deps.engine.setHealthConsentHandler { [weak self] granted in await self?.consentChanged(granted) }
@@ -465,16 +468,30 @@ final class MoveOver {
         let (arriving, own) = split(type, ids)
         arrived(type: type, ids: arriving)
         guard !own.isEmpty else { return }
-        current?.unhold(type, own)
-        current?.deps.engine.changed(type: type, ids: own)
+        guard let current else { return keepForLater(type, own, .changed) }
+        current.unhold(type, own)
+        current.deps.engine.changed(type: type, ids: own)
     }
 
     static func offered(type: String, ids: [String]) {
         let (arriving, own) = split(type, ids)
         arrived(type: type, ids: arriving)
         guard !own.isEmpty else { return }
-        current?.unhold(type, own)
-        current?.deps.engine.offered(type: type, ids: own)
+        guard let current else { return keepForLater(type, own, .offered) }
+        current.unhold(type, own)
+        current.deps.engine.offered(type: type, ids: own)
+    }
+
+    private static func keepForLater(_ type: String, _ ids: [String], _ intent: LocalIntents.Intent) {
+        journal()?.note(type, ids, intent)
+    }
+
+    private func holdKeptDeletes() {
+        guard let kept = deps.engine.journal?.entries() else { return }
+        for (type, byID) in kept.sorted(by: { $0.key < $1.key }) {
+            let deletes = byID.filter { $0.value.intent == .deleted }.keys.sorted()
+            if !deletes.isEmpty { hold(type, deletes) }
+        }
     }
 
     private static func split(_ type: String, _ ids: [String]) -> (arriving: [String], own: [String]) {
@@ -490,8 +507,9 @@ final class MoveOver {
         let (legacy, own) = split(type, ids)
         if !legacy.isEmpty { current?.log("\(type): \(legacy.count) delete(s) from an old build not carried to the space") }
         guard !own.isEmpty else { return }
-        current?.hold(type, own)
-        current?.deps.engine.deleted(type: type, ids: own)
+        guard let current else { return keepForLater(type, own, .deleted) }
+        current.hold(type, own)
+        current.deps.engine.deleted(type: type, ids: own)
     }
 
     private func hold(_ type: String, _ ids: [String]) {

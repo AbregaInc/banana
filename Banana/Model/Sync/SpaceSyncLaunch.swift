@@ -14,6 +14,8 @@ enum SpaceSyncLaunch {
     private static var watching: AnyCancellable?
     private static var ticking: Task<Void, Never>?
     private static var observers: [NSObjectProtocol] = []
+    private static var networkBack: AnyCancellable?
+    static let quitLimit: Duration = .seconds(5)
     static let tick: Duration = .seconds(60)
     private static let boundKey = LegacyCloud.boundAccountKey
     private static var stores: SyncStores?
@@ -26,9 +28,14 @@ enum SpaceSyncLaunch {
 
     static func startIfAsked() {
         guard SpaceSyncFlag.isOn, BananaService.isAvailable, watching == nil else { return }
+        LocalEditJournal.report = { PlaybackDiagnostics.shared.log("☁️ space", $0) }
+        if let bound = boundAccount {
+            DispatchQueue.global(qos: .userInitiated).async { _ = LocalEditJournal.shared(account: bound) }
+        }
         watching = BananaAccount.shared.$account.map { $0?.id }.removeDuplicates()
             .sink { accountSeen($0) }
         Task { _ = await engineStarted() }
+        networkBack = SyncTriggers.whenNetworkReturns(NetworkMonitor.shared.$isOnline) { sync(reason: "network back") }
         #if os(iOS)
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
@@ -113,6 +120,7 @@ enum SpaceSyncLaunch {
             for path in [url.path, url.path + "-wal", url.path + "-shm", url.path + "-journal"] {
                 if (try? FileManager.default.removeItem(atPath: path)) != nil { removed = true }
             }
+            LocalEditJournal.discard(account: account)
             if removed { PlaybackDiagnostics.shared.log("☁️ space", "the deleted account's mirror is gone") }
         }
     }
@@ -139,11 +147,15 @@ enum SpaceSyncLaunch {
                         return { await MainActor.run { task.end() } }
                     }
                     #endif
-                    let transport = HTTPSyncTransport(host: host, account: account, credentials: {
+                    var transport = HTTPSyncTransport(host: host, account: account, credentials: {
                         await MainActor.run { (BananaAccount.shared.authorization, BananaAccount.shared.account?.id) }
                     })
+                    transport.sessionRefused = { session, answer in
+                        await MainActor.run { BananaAccount.shared.sessionRefused(session, answer: answer) }
+                    }
                     return try SpaceSync(mirror: RecordMirror(url: RecordMirror.url(account: account)),
-                                         transport: transport, config: config)
+                                         transport: transport, config: config,
+                                         journal: LocalEditJournal.shared(account: account))
                 }.value
                 guard !Task.isCancelled, boundAccount == account, startingToken == token else {
                     await built.stop()
@@ -204,6 +216,10 @@ enum SpaceSyncLaunch {
         SpaceSyncQuestions.shared.engineStarted(account: account, consent: await engine.healthConsent)
         await move.start()
         askForConsentIfWaiting(move)
+        if let kept = engine.journal?.count, kept > 0 {
+            PlaybackDiagnostics.shared.log("☁️ space", "\(kept) edit(s) kept from before haven't reached the outbox: sending")
+            sync(reason: "kept edits")
+        }
     }
 
     private static func seedNewTypes(_ engine: SpaceSync, adapters: [any RecordAdapter]) async {
@@ -252,6 +268,31 @@ enum SpaceSyncLaunch {
         await engine.syncNow(reason: reason)
         await move?.advance()
         askForConsentIfWaiting(move)
+    }
+
+    static func flush(reason: String) {
+        #if os(iOS)
+        let background = AppBackgroundTask(named: "space-sync \(reason)")
+        #endif
+        Task { @MainActor in
+            if let engine = await engineStarted() { await engine.syncNow(reason: reason) }
+            #if os(iOS)
+            background.end()
+            #endif
+        }
+    }
+
+    static var flushesBeforeQuit: Bool { engine != nil }
+
+    static func flushBeforeQuit() async {
+        guard let engine else { return }
+        let kept = engine.journal?.count ?? 0
+        let waiting = await engine.status().pendingRecords
+        guard kept > 0 || waiting > 0 else { return }
+        let sent = await SyncTriggers.finish(within: quitLimit) { await engine.syncNow(reason: "quit") }
+        PlaybackDiagnostics.shared.logImmediately("☁️ space", sent
+            ? "quit: \(kept) edit(s) and \(waiting) waiting record(s) had a pass before closing"
+            : "quit: the pass didn't finish in \(quitLimit); what's left goes at the next launch")
     }
 
     private static var lastStepAway: Date?

@@ -788,6 +788,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         if let data = try? Data(contentsOf: Self.actionsURL),
            let loaded = try? decoder.decode([String: MessagingRelayAction].self, from: data) {
             actions = loaded
+            MessagingSyncAdapter.notePendingActions(loaded.values)
         }
         if let data = try? Data(contentsOf: Self.mediaIndexURL),
            let loaded = try? decoder.decode([String: String].self, from: data) {

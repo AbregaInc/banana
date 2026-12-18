@@ -83,16 +83,18 @@ final class MoveOverTests: XCTestCase {
 
     override func tearDown() async throws {
         MoveOver.onHealthConsentChanged = nil
+        MoveOver.journal = { LocalEditJournal.forBoundAccount() }
     }
 
-    private func engine(_ device: String, hub: Bool, store: TestStore, file: URL? = nil) async throws -> SpaceSync {
+    private func engine(_ device: String, hub: Bool, store: TestStore, file: URL? = nil,
+                        journal: LocalEditJournal? = nil) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
         config.debounce = .seconds(3_600)
         let events = self.events!
         config.log = { events.add("\(device): \($0)") }
         let mirror = try file.map { try RecordMirror(url: $0) } ?? RecordMirror()
         let engine = try SpaceSync(mirror: mirror, transport: MemoryTransport(server: server, device: device),
-                                   config: config)
+                                   config: config, journal: journal)
         await engine.registerAdapter(store)
         store.engine = engine
         return engine
@@ -620,6 +622,39 @@ final class MoveOverTests: XCTestCase {
         XCTAssertNotNil(server.visible(type: extra)["z"])
         await phoneEngine.syncNow(reason: "test")
         XCTAssertNil(phoneStore.items[extra]?["x"], "the iPhone has it gone too")
+    }
+
+    func testADeleteMadeBeforeTheMoveStartedIsHeldLikeOneMadeDuringIt() async throws {
+        devices = ["phone", "mac"]
+        let phoneStore = TestStore(types: [extra])
+        phoneStore.items[extra] = ["x": item("X"), "y": item("Y")]
+        let phoneEngine = try await engine("phone", hub: true, store: phoneStore)
+
+        let macStore = TestStore(types: [extra])
+        macStore.items[extra] = ["x": item("X"), "y": item("Y")]
+        let macModes = modes("mac")
+        let channel = FakeLegacyChannel("m", tier: .personal, types: [extra], modes: macModes, events: events)
+        let journal = try LocalEditJournal()
+        MoveOver.current?.stop()
+        MoveOver.journal = { journal }
+        macStore.viaMoveOver = true
+        macStore.delete(extra, "x")
+        XCTAssertEqual(journal.entries()[extra]?["x"]?.intent, .deleted, "no move yet: kept on disk")
+
+        let mac = move("mac", hub: false, engine: try await engine("mac", hub: false, store: macStore, journal: journal),
+                       channels: [channel], adapters: [macStore], modes: macModes)
+        await mac.start(listening: false)
+        XCTAssertEqual(mac.state.personal.phase, .waiting, "the iPhone hasn't seeded")
+        XCTAssertEqual(mac.state.personal.pendingDeletes, [extra: ["x"]], "held as if made while the move ran")
+
+        await phoneEngine.seed(types: [extra])
+        try await phoneEngine.reportSyncState(seededAt: Date(), flippedAt: nil)
+        await mac.advance()
+        XCTAssertEqual(mac.state.personal.phase, .flipped)
+        XCTAssertNotNil(server.record(extra, "x")?.deleted, "the Mac's delete reached the space")
+        XCTAssertNil(macStore.items[extra]?["x"], "and the iPhone's seed didn't bring it back here")
+        XCTAssertNotNil(server.visible(type: extra)["y"])
+        mac.stop()
     }
 
     func testAUserDeleteDuringAnAsyncLegacyBatchIsCarried() async throws {

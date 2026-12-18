@@ -452,8 +452,8 @@ struct RootView: View {
                 player.setInterfaceActive(false)
                 PlaybackDiagnostics.shared.log("app → background", "playing=\(player.isPlaying)")
                 player.commitProgress()
-                SpaceSyncLaunch.sync(reason: "playback background")
                 #endif
+                SpaceSyncLaunch.flush(reason: "background")
                 CalendarWriteBackRefresh.schedule()
             @unknown default:
                 break

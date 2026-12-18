@@ -384,6 +384,17 @@ Tiers:
   records and meta (cursor, HLC state, offset).
   - The file is `sync/<account>.sqlite` in Application Support, excluded from backup.
   - It never prunes.
+- **`LocalEditJournal`** keeps every local change a store reports, as `(type, id, intent)`, from the
+  moment it is reported until that record's fields are in the outbox.
+  - The file is `sync/<account>.edits.sqlite`, beside the mirror. It has its own connection in WAL
+    mode, so a note on the main thread never waits behind the engine's mirror writes.
+  - A change reported while no move is running (early in a launch, in a background launch, after
+    sign-out) goes into the journal instead of being dropped.
+  - Every pass reads it with the in-memory notes. An entry clears only after its record was written to
+    the outbox, or found unchanged, gone from its store, or of a kind this device never sends; a note
+    made after the collection keeps its entry. A delivery from the space waits while the record has
+    an entry, so a kept edit isn't overwritten.
+  - When a move starts, its kept deletes are held like deletes made during the move.
 - **`SpaceSync`** is the engine, an actor. It:
   - sends what's waiting, then pulls after the cursor until `more` is false;
   - hands merged records to adapters on the main actor, one batch per type;
@@ -392,6 +403,9 @@ Tiers:
 - **When it syncs:**
   - a local change, after 2 seconds of quiet;
   - coming to the foreground;
+  - going to the background, under a background task on iOS, and on quitting the Mac (at most 5 s);
+  - the network coming back;
+  - after the stores join, when the journal holds edits from before;
   - the `sync` push, also in the background under a background task;
   - every 60 seconds while open (`CloudSyncPoll` keeps running for the legacy readers until the retire
     release);
@@ -428,6 +442,8 @@ Tiers:
 - **Returning person.** The first pull that finds a non-empty space completes onboarding.
 - **Recovery.** Devices recover synced records through the Banana service. The app no longer
   creates or restores iCloud snapshots.
+- **A refused session.** A 401 from any sync call goes through the account's sign-in handling, as
+  account calls do. A failed pass journals its status and the kinds and short ids that wait.
 
 ## 7. Health consent (GDPR Art. 9)
 

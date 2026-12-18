@@ -42,6 +42,17 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard SpaceSyncLaunch.flushesBeforeQuit else { return .terminateNow }
+            Task { @MainActor in
+                await SpaceSyncLaunch.flushBeforeQuit()
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+    }
+
     func application(_ application: NSApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
         MainActor.assumeIsolated { BananaAccount.shared.pushTokenArrived(deviceToken) }
     }

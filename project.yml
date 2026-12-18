@@ -878,6 +878,8 @@ targets:
       - path: Banana/Model/Sync/RecordAdapter.swift
       - path: Banana/Model/Sync/SyncTransport.swift
       - path: Banana/Model/Sync/SpaceSync.swift
+      - path: Banana/Model/Sync/LocalEditJournal.swift
+      - path: Banana/Model/Sync/SyncTriggers.swift
       - path: Banana/Model/Sync/LegacyCloud.swift
       - path: Banana/Model/Sync/SpaceSyncFlag.swift
       - path: Banana/Model/Sync/MoveOver.swift

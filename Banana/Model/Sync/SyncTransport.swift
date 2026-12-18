@@ -123,65 +123,72 @@ struct HTTPSyncTransport: SyncTransport {
     let host: String
     let account: String
     let credentials: @Sendable () async -> (session: String?, account: String?)
+    var sessionRefused: @Sendable (_ session: String, _ answer: Data) async -> Void = { _, _ in }
     var urlSession: URLSession = .shared
     var timeout: TimeInterval = 60
 
-    private func request(_ call: BananaService.Call) async throws -> URLRequest {
+    private func request(_ call: BananaService.Call) async throws -> (URLRequest, session: String) {
         let current = await credentials()
         guard let session = current.session, current.account == account else { throw SyncTransportError.noSession }
         var request = BananaService.request(call, host: host, session: session)
         request.timeoutInterval = timeout
-        return request
+        return (request, session)
     }
 
-    private func check(_ response: URLResponse, _ data: Data?, ok: Set<Int>) throws {
+    private func check(_ response: URLResponse, _ data: Data?, ok: Set<Int>, session: String) async throws {
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard ok.contains(status) else {
+            if status == 401 { await sessionRefused(session, data ?? Data()) }
             throw SyncTransportError.status(status, data.flatMap(BananaService.failure(in:)))
         }
     }
 
     func sync(_ body: SyncRequest) async throws -> SyncAnswer {
-        var request = try await request(.sync(try body.body()))
+        let (prepared, session) = try await request(.sync(try body.body()))
+        var request = prepared
         request.setValue("1", forHTTPHeaderField: "X-Banana-Storage-Retry")
         let (data, response) = try await urlSession.data(for: request)
-        try check(response, data, ok: [200])
+        try await check(response, data, ok: [200], session: session)
         do { return try JSONDecoder().decode(SyncAnswer.self, from: data) }
         catch { throw SyncTransportError.malformed }
     }
 
     func putBlob(sha256: String, file: URL, type: String) async throws {
-        var request = try await request(.blob(method: "PUT", sha256: sha256))
+        let (prepared, session) = try await request(.blob(method: "PUT", sha256: sha256))
+        var request = prepared
         request.setValue(type, forHTTPHeaderField: "X-Banana-Type")
         let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
         request.setValue(String(size), forHTTPHeaderField: "Content-Length")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await urlSession.upload(for: request, fromFile: file)
-        try check(response, data, ok: [200, 201, 204])
+        try await check(response, data, ok: [200, 201, 204], session: session)
     }
 
     func getBlob(sha256: String) async throws -> URL {
-        let request = try await request(.blob(method: "GET", sha256: sha256))
+        let (request, session) = try await request(.blob(method: "GET", sha256: sha256))
         let (downloaded, response) = try await urlSession.download(for: request)
-        try check(response, nil, ok: [200])
+        try await check(response, nil, ok: [200], session: session)
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent("blob-\(sha256)-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: downloaded, to: kept)
         return kept
     }
 
     func hasBlob(sha256: String) async throws -> Bool {
-        let request = try await request(.blob(method: "HEAD", sha256: sha256))
-        let (_, response) = try await urlSession.data(for: request)
+        let (request, session) = try await request(.blob(method: "HEAD", sha256: sha256))
+        let (data, response) = try await urlSession.data(for: request)
         switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
         case 200, 204: return true
         case 404: return false
+        case 401:
+            await sessionRefused(session, data)
+            throw SyncTransportError.status(401, nil)
         case let status: throw SyncTransportError.status(status, nil)
         }
     }
 
     func reportSyncState(device: String, seededAt: Date?, flippedAt: Date?, seeded: [String]?) async throws {
-        let request = try await request(.syncState(device: device, seededAt: seededAt, flippedAt: flippedAt, seeded: seeded))
+        let (request, session) = try await request(.syncState(device: device, seededAt: seededAt, flippedAt: flippedAt, seeded: seeded))
         let (data, response) = try await urlSession.data(for: request)
-        try check(response, data, ok: [200, 204])
+        try await check(response, data, ok: [200, 204], session: session)
     }
 }
