@@ -96,6 +96,9 @@ final class VoiceNoteStore: ObservableObject {
     private init() {
         load()
         Task { [weak self] in
+            #if os(iOS)
+            self?.ingestWatchInbox()
+            #endif
             await self?.resumePendingTranscriptions()
             await self?.refreshFromCloud()
         }
@@ -870,80 +873,87 @@ final class VoiceNoteStore: ObservableObject {
                                               timestamp: player.preciseTime(), transcriptExcerpt: nil)
     }
 
-    func ingestWatchNote(audio staged: URL, meta: [String: Any]) {
+    nonisolated static let watchInbox = VoiceNoteHandoff(
+        folder: AppSupport.directory.appendingPathComponent("WatchVoiceNotes", isDirectory: true))
+
+    func ingestWatchInbox() {
+        guard previewNotes == nil, repository != nil else { return }
+        for item in Self.watchInbox.items() { ingestWatchNote(item) }
+    }
+
+    private func ingestWatchNote(_ item: VoiceNoteHandoff.Item) {
+        let meta = item.meta
         let parent = (meta["traceparent"] as? String)
             .flatMap(DiagnosticTraceContext.init(traceparent:))
         let trace = DiagnosticJournal.shared.startSpan(
             "voiceNote.ingest",
             parent: parent,
             attributes: ["source": "watchOS"])
-        let inspection = VoiceCaptureResult.inspect(
-            url: staged,
-            reportedDuration: meta["reportedDuration"] as? TimeInterval ?? 0)
-        let filename = "\(UUID().uuidString).m4a"
-        let destination = Self.audioDirectory.appendingPathComponent(filename)
-        do { try FileManager.default.moveItem(at: staged, to: destination) }
-        catch {
+        var saved: (id: UUID, playable: Bool, attributes: [String: String], excerpt: Task<String?, Never>?)?
+        let delivery = Self.watchInbox.deliver(item, into: Self.audioDirectory, known: { note($0) != nil }) { id, audio in
+            let inspection = VoiceCaptureResult.inspect(
+                url: audio,
+                reportedDuration: meta["reportedDuration"] as? TimeInterval ?? 0)
+            var context: VoiceNote.Context?
+            if let episodeID = meta["episodeID"] as? String, !episodeID.isEmpty {
+                context = VoiceNote.Context(
+                    episodeID: episodeID,
+                    episodeTitle: (meta["episodeTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 },
+                    podcastTitle: nil,
+                    timestamp: meta["timestamp"] as? TimeInterval,
+                    transcriptExcerpt: nil)
+            } else {
+                context = remoteNoteContext
+            }
+            let createdAt = (meta["recordedAt"] as? TimeInterval)
+                .map { Date(timeIntervalSince1970: $0) } ?? Date()
+            let playable = inspection.containsPlayableAudio
+            let note = VoiceNote(
+                id: id,
+                createdAt: createdAt,
+                updatedAt: Date(),
+                audioFilename: audio.lastPathComponent,
+                kind: .podcastCapture,
+                source: .watch,
+                context: context,
+                status: playable ? .pendingTranscription : .failed,
+                traceparent: trace.context.traceparent)
+            guard persist(note) else { return false }
+            remoteNoteContext = nil
+            var excerpt: Task<String?, Never>?
+            if let episodeID = context?.episodeID, let timestamp = context?.timestamp {
+                excerpt = Task {
+                    let excerpt = await TranscriptStore.shared.localTranscriptAsync(for: episodeID)?
+                        .excerpt(around: timestamp)
+                    return excerpt?.isEmpty == false ? excerpt : nil
+                }
+            }
+            saved = (id, playable, inspection.diagnosticAttributes, excerpt)
+            PlaybackDiagnostics.shared.log(
+                "voice note: ingested from Watch",
+                note.context?.anchorLine.map(PlaybackDiagnostics.personal) ?? "no context")
+            return true
+        }
+        switch delivery {
+        case .stored:
+            guard let saved else { return }
+            if saved.playable { Task { await self.transcribe(saved.id) } }
             DiagnosticJournal.shared.finish(
                 trace,
-                status: .failed,
-                reason: "staging_move_failed",
-                attributes: ["error": error.localizedDescription])
-            return
+                status: saved.playable ? .succeeded : .failed,
+                reason: saved.playable
+                    ? "audio_validated_and_note_persisted"
+                    : "received_file_has_no_playable_audio",
+                attributes: saved.attributes)
+            applyExcerptWhenReady(saved.excerpt, toNoteID: saved.id)
+        case .duplicate:
+            DiagnosticJournal.shared.finish(trace, status: .succeeded, reason: "already_ingested")
+        case .arriving:
+            DiagnosticJournal.shared.finish(trace, status: .cancelled, reason: "audio_still_arriving")
+        case .failed:
+            PlaybackDiagnostics.shared.log("voice note", "a Watch note could not be saved yet; it stays in the inbox for the next launch")
+            DiagnosticJournal.shared.finish(trace, status: .failed, reason: "persist_failed_kept_in_inbox")
         }
-
-        var context: VoiceNote.Context?
-        var excerptTask: Task<String?, Never>?
-        if let episodeID = meta["episodeID"] as? String, !episodeID.isEmpty {
-            context = VoiceNote.Context(
-                episodeID: episodeID,
-                episodeTitle: (meta["episodeTitle"] as? String).flatMap { $0.isEmpty ? nil : $0 },
-                podcastTitle: nil,
-                timestamp: meta["timestamp"] as? TimeInterval,
-                transcriptExcerpt: nil)
-        } else {
-            context = remoteNoteContext
-        }
-        remoteNoteContext = nil
-        if let episodeID = context?.episodeID, let timestamp = context?.timestamp {
-            excerptTask = Task {
-                let excerpt = await TranscriptStore.shared.localTranscriptAsync(for: episodeID)?
-                    .excerpt(around: timestamp)
-                return excerpt?.isEmpty == false ? excerpt : nil
-            }
-        }
-
-        let createdAt = (meta["recordedAt"] as? TimeInterval)
-            .map { Date(timeIntervalSince1970: $0) } ?? Date()
-        let playable = inspection.containsPlayableAudio
-        let diagnosticAttributes = inspection.diagnosticAttributes
-
-        let note = VoiceNote(
-            createdAt: createdAt,
-            updatedAt: Date(),
-            audioFilename: filename,
-            kind: .podcastCapture,
-            source: .watch,
-            context: context,
-            status: playable ? .pendingTranscription : .failed,
-            traceparent: trace.context.traceparent)
-
-        let noteID = note.id
-        persist(note)
-        if playable {
-            Task { await self.transcribe(noteID) }
-        }
-        PlaybackDiagnostics.shared.log(
-            "voice note: ingested from Watch",
-            note.context?.anchorLine.map(PlaybackDiagnostics.personal) ?? "no context")
-        DiagnosticJournal.shared.finish(
-            trace,
-            status: playable ? .succeeded : .failed,
-            reason: playable
-                ? "audio_validated_and_note_persisted"
-                : "received_file_has_no_playable_audio",
-            attributes: diagnosticAttributes)
-        applyExcerptWhenReady(excerptTask, toNoteID: noteID)
     }
     #endif
 

@@ -3,9 +3,27 @@ import MetricKit
 
 @MainActor
 final class DiagnosticReports: NSObject, MXMetricManagerSubscriber {
+    typealias Report = DiagnosticReport
+
     static let shared = DiagnosticReports()
     private var started = false
-    private var sending = false
+
+    nonisolated let outbox = DiagnosticOutbox(
+        file: AppSupport.directory.appendingPathComponent("diagnostics-outbox.json"),
+        journal: { PlaybackDiagnostics.shared.log("📊 diagnostics", $0) })
+
+    private lazy var retry = UploadRetry { [outbox] in
+        guard Telemetry.shared.enabled, let host = BananaService.host else { return true }
+        let platform = Telemetry.platform, channel = Telemetry.channel, version = Telemetry.version, os = Self.osVersion
+        return await Task.detached(priority: .utility) {
+            await outbox.drain(
+                post: { body in
+                    let request = BananaService.request(.diagnostics(body), host: host, session: nil)
+                    return (try? await URLSession.shared.data(for: request)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+                },
+                body: { DiagnosticOutbox.body($0, platform: platform, channel: channel, version: version, os: os) })
+        }.value
+    }
 
     static func start() {
         guard !shared.started else { return }
@@ -16,23 +34,27 @@ final class DiagnosticReports: NSObject, MXMetricManagerSubscriber {
 
     nonisolated func didReceive(_ payloads: [MXDiagnosticPayload]) {
         let reports = payloads.flatMap(Self.reports(from:))
+        keep(reports)
         Task { @MainActor in
-            self.add(reports)
             Self.onDiagnostics?(reports)
+            self.send()
         }
     }
 
     static var onDiagnostics: (([Report]) -> Void)?
 
     nonisolated func didReceive(_ payloads: [MXMetricPayload]) {
-        let reports = payloads.map { Report(kind: "metrics", signature: nil, payload: $0.jsonRepresentation()) }
-        Task { @MainActor in self.add(reports) }
+        keep(payloads.map { Report(kind: "metrics", signature: nil, payload: $0.jsonRepresentation()) })
+        Task { @MainActor in self.send() }
     }
 
-    struct Report: Codable, Equatable {
-        var kind: String
-        var signature: String?
-        var payload: Data
+    private nonisolated func keep(_ reports: [Report]) {
+        guard !reports.isEmpty else { return }
+        guard Telemetry.sharesUsage() else {
+            PlaybackDiagnostics.shared.log("📊 diagnostics", "not saved \(reports.count) (\(DiagnosticOutbox.kinds(reports))): sharing is off")
+            return
+        }
+        outbox.add(reports)
     }
 
     nonisolated static func reports(from payload: MXDiagnosticPayload) -> [Report] {
@@ -56,60 +78,13 @@ final class DiagnosticReports: NSObject, MXMetricManagerSubscriber {
         return out
     }
 
-    nonisolated static let mostWaiting = 20
-    nonisolated static let mostPayload = 60_000
-
-    private var outbox: URL { AppSupport.directory.appendingPathComponent("diagnostics-outbox.json") }
-
-    private func waiting() -> [Report] {
-        (try? Data(contentsOf: outbox)).flatMap { try? JSONDecoder().decode([Report].self, from: $0) } ?? []
-    }
-
-    private func keep(_ reports: [Report]) {
-        if reports.isEmpty { try? FileManager.default.removeItem(at: outbox); return }
-        if let data = try? JSONEncoder().encode(reports) { try? data.write(to: outbox, options: .atomic) }
-    }
-
-    private func add(_ reports: [Report]) {
-        guard Telemetry.shared.enabled else { return }
-        keep(Self.trimmed(waiting() + reports))
-        send()
-    }
-
-    nonisolated static func trimmed(_ reports: [Report]) -> [Report] {
-        Array(reports.filter { $0.payload.count <= mostPayload }.suffix(mostWaiting))
-    }
-
     func send() {
-        guard Telemetry.shared.enabled, !sending, let host = BananaService.host else { return }
-        let batch = Array(waiting().prefix(10))
-        guard !batch.isEmpty, let body = Self.body(batch, platform: Telemetry.platform, channel: Telemetry.channel,
-                                                   version: Telemetry.version, os: Self.osVersion) else { return }
-        let request = BananaService.request(.diagnostics(body), host: host, session: nil)
-        sending = true
-        Task {
-            let status = (try? await URLSession.shared.data(for: request)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
-            sending = false
-            guard let status, [204, 400, 413].contains(status) else { return }
-            var left = waiting()
-            for report in batch { if let i = left.firstIndex(of: report) { left.remove(at: i) } }
-            keep(left)
-            if status == 204, !left.isEmpty { send() }
-        }
+        retry.now()
     }
 
-    func turnedOff() { keep([]) }
-
-    nonisolated static func body(_ reports: [Report], platform: String, channel: String, version: String, os: String) -> Data? {
-        let items: [[String: Any]] = reports.compactMap { report in
-            guard let payload = try? JSONSerialization.jsonObject(with: report.payload) as? [String: Any] else { return nil }
-            var item: [String: Any] = ["kind": report.kind, "payload": payload]
-            if let signature = report.signature { item["signature"] = signature }
-            return item
-        }
-        guard !items.isEmpty else { return nil }
-        let batch: [String: Any] = ["platform": platform, "channel": channel, "version": version, "os": os, "reports": items]
-        return try? JSONSerialization.data(withJSONObject: batch, options: [.sortedKeys])
+    func turnedOff() {
+        retry.stop()
+        outbox.clear(reason: "sharing turned off")
     }
 
     nonisolated static var osVersion: String {

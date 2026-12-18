@@ -389,7 +389,7 @@ final class BananaServiceTests: XCTestCase {
         let registrar = BananaService.DeviceRegistrar()
         var firstDevice = device
         firstDevice.push = "token-1"
-        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var continuations: [CheckedContinuation<BananaService.Registration, Never>] = []
         var sendStarted: CheckedContinuation<Void, Never>?
         var sent: [BananaService.Device] = []
         var registered: [BananaService.Device] = []
@@ -405,6 +405,7 @@ final class BananaServiceTests: XCTestCase {
                         sendStarted = nil
                     }
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -418,14 +419,15 @@ final class BananaServiceTests: XCTestCase {
                 current: { ("s1", firstDevice) },
                 send: { candidate in
                     sent.append(candidate)
-                    return true
+                    return .registered
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
         await Task.yield()
 
-        continuations.removeFirst().resume(returning: true)
+        continuations.removeFirst().resume(returning: .registered)
         await first.value
         await waiter.value
 
@@ -437,7 +439,7 @@ final class BananaServiceTests: XCTestCase {
     func testDeviceChangeMidFlightTriggersFollowUpRegistrationAfterInFlightCompletes() async {
         let registrar = BananaService.DeviceRegistrar()
         var currentDevice = device
-        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var continuations: [CheckedContinuation<BananaService.Registration, Never>] = []
         var sendStarted: CheckedContinuation<Void, Never>?
         var sent: [BananaService.Device] = []
         var registered: [BananaService.Device] = []
@@ -453,6 +455,7 @@ final class BananaServiceTests: XCTestCase {
                         sendStarted = nil
                     }
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -466,14 +469,15 @@ final class BananaServiceTests: XCTestCase {
                 current: { ("s1", currentDevice) },
                 send: { candidate in
                     sent.append(candidate)
-                    return true
+                    return .registered
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
         await Task.yield()
 
-        continuations.removeFirst().resume(returning: true)
+        continuations.removeFirst().resume(returning: .registered)
         await first.value
         await waiter.value
 
@@ -484,7 +488,7 @@ final class BananaServiceTests: XCTestCase {
     @MainActor
     func testManyConcurrentDeviceRegistrationsCompleteWithOneRequest() async {
         let registrar = BananaService.DeviceRegistrar()
-        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var continuations: [CheckedContinuation<BananaService.Registration, Never>] = []
         var sendStarted: CheckedContinuation<Void, Never>?
         var sent: [BananaService.Device] = []
         var registered: [BananaService.Device] = []
@@ -500,6 +504,7 @@ final class BananaServiceTests: XCTestCase {
                         sendStarted = nil
                     }
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -513,15 +518,16 @@ final class BananaServiceTests: XCTestCase {
                     current: { ("s1", self.device) },
                     send: { candidate in
                         sent.append(candidate)
-                        return true
+                        return .registered
                     },
-                    onRegistered: { registered.append($0) }
+                    renew: {},
+                onRegistered: { registered.append($0) }
                 )
             }
         }
         await Task.yield()
 
-        continuations.removeFirst().resume(returning: true)
+        continuations.removeFirst().resume(returning: .registered)
         await first.value
         for waiter in waiters { await waiter.value }
 
@@ -533,7 +539,7 @@ final class BananaServiceTests: XCTestCase {
     func testSignOutMidFlightIgnoresLateRegistrationSuccess() async {
         let registrar = BananaService.DeviceRegistrar()
         var signedIn = true
-        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var continuations: [CheckedContinuation<BananaService.Registration, Never>] = []
         var sendStarted: CheckedContinuation<Void, Never>?
         var sent: [BananaService.Device] = []
         var registered: [BananaService.Device] = []
@@ -549,6 +555,7 @@ final class BananaServiceTests: XCTestCase {
                         sendStarted = nil
                     }
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -558,7 +565,7 @@ final class BananaServiceTests: XCTestCase {
 
         signedIn = false
         registrar.reset()
-        continuations.removeFirst().resume(returning: true)
+        continuations.removeFirst().resume(returning: .registered)
         await first.value
 
         XCTAssertEqual(sent.count, 1)
@@ -570,7 +577,7 @@ final class BananaServiceTests: XCTestCase {
     func testCancelledCreatorStillClearsInFlightForWaiters() async {
         let registrar = BananaService.DeviceRegistrar()
         var currentDevice = device
-        var continuations: [CheckedContinuation<Bool, Never>] = []
+        var continuations: [CheckedContinuation<BananaService.Registration, Never>] = []
         var sendStarted: CheckedContinuation<Void, Never>?
         var sent: [BananaService.Device] = []
         var registered: [BananaService.Device] = []
@@ -586,6 +593,7 @@ final class BananaServiceTests: XCTestCase {
                         sendStarted = nil
                     }
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -599,8 +607,9 @@ final class BananaServiceTests: XCTestCase {
                 current: { ("s1", currentDevice) },
                 send: { candidate in
                     sent.append(candidate)
-                    return true
+                    return .registered
                 },
+                renew: {},
                 onRegistered: { registered.append($0) }
             )
         }
@@ -609,12 +618,63 @@ final class BananaServiceTests: XCTestCase {
         first.cancel()
         await Task.yield()
 
-        continuations.removeFirst().resume(returning: true)
+        continuations.removeFirst().resume(returning: .registered)
         await first.value
         await waiter.value
 
         XCTAssertEqual(sent.map(\.push), [nil, "new-token"])
         XCTAssertEqual(registered.map(\.push), [nil, "new-token"])
+    }
+
+    @MainActor
+    func testATakenDeviceIDIsReplacedAndRegisteredAgainOnce() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var current = device
+        var sent: [String] = []
+        var renewed = 0
+        var registered: [BananaService.Device] = []
+        await registrar.registerIfDue(
+            current: { ("s1", current) },
+            send: { candidate in
+                sent.append(candidate.id)
+                return candidate.id == self.device.id ? .taken : .registered
+            },
+            renew: {
+                renewed += 1
+                current.id = "6F1C2E0A-0000-4000-8000-000000000002"
+                current.secret = "fresh-secret"
+            },
+            onRegistered: { registered.append($0) })
+        XCTAssertEqual(sent, [device.id, "6F1C2E0A-0000-4000-8000-000000000002"])
+        XCTAssertEqual(renewed, 1)
+        XCTAssertEqual(registered.map(\.id), ["6F1C2E0A-0000-4000-8000-000000000002"])
+        XCTAssertEqual(registrar.last?.device.secret, "fresh-secret")
+    }
+
+    @MainActor
+    func testADeviceTakenAgainIsRenewedOncePerAttempt() async {
+        let registrar = BananaService.DeviceRegistrar()
+        var current = device
+        var sent = 0
+        var renewed = 0
+        for _ in 0..<2 {
+            await registrar.registerIfDue(
+                current: { ("s1", current) },
+                send: { _ in sent += 1; return .taken },
+                renew: { renewed += 1; current.id = UUID().uuidString },
+                onRegistered: { _ in XCTFail("nothing was registered") })
+        }
+        XCTAssertEqual(sent, 4)
+        XCTAssertEqual(renewed, 2)
+        XCTAssertNil(registrar.last)
+    }
+
+    func testOnlyADeviceTakenAnswerMintsANewIdentity() {
+        XCTAssertEqual(BananaService.registration(status: 204, failure: nil), .registered)
+        XCTAssertEqual(BananaService.registration(status: 409, failure: "device_taken"), .taken)
+        XCTAssertEqual(BananaService.registration(status: 409, failure: "other_account"), .failed)
+        XCTAssertEqual(BananaService.registration(status: 409, failure: "too_many_devices"), .failed)
+        XCTAssertEqual(BananaService.registration(status: 500, failure: nil), .failed)
     }
 
     func testSessionKeychainAccountScopesByNormalizedHost() {

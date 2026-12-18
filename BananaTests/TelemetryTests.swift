@@ -95,4 +95,90 @@ final class TelemetryTests: XCTestCase {
         XCTAssertNil(Telemetry.Signal.setup(.language, code: "en-US"))
         XCTAssertNil(Telemetry.Signal.setup(.calendars, code: "4"), "a count goes as a range")
     }
+
+    private final class Posts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var requests = 0
+        var events: [[String: Any]] = []
+        var count: Int { lock.withLock { requests } }
+        func take(_ body: Data) {
+            let decoded = ((try? JSONSerialization.jsonObject(with: body)) as? [String: Any])?["events"] as? [[String: Any]] ?? []
+            lock.withLock { requests += 1; events.append(contentsOf: decoded) }
+        }
+    }
+
+    private func pendingDefaults(_ pending: [String: Int]) -> (UserDefaults, String) {
+        let name = "telemetry-send-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.set(pending, forKey: TelemetryBatch.pendingKey)
+        return (defaults, name)
+    }
+
+    private func deliver(_ defaults: UserDefaults, answer: Int? = 204, lines: inout [String], posts: Posts) async {
+        var said: [String] = []
+        await TelemetryBatch.deliver(from: defaults, platform: "iphone", channel: "testflight", version: "1.0 (61)",
+                                     now: date(2026, 10, 15), calendar: true,
+                                     post: { posts.take($0); return answer }, journal: { said.append($0) })
+        lines += said
+    }
+
+    func testCountsAboveTheCapAreSentInMoreRequestsNotSubtracted() async {
+        let (defaults, name) = pendingDefaults(["feature|podcastPlayed|": 1_234])
+        defer { defaults.removePersistentDomain(forName: name) }
+        let posts = Posts()
+        var lines: [String] = []
+        await deliver(defaults, lines: &lines, posts: posts)
+        XCTAssertEqual(posts.events.compactMap { $0["count"] as? Int }, [500, 500, 234])
+        XCTAssertNil(defaults.dictionary(forKey: TelemetryBatch.pendingKey)?.first { $0.value as? Int ?? 0 > 0 })
+        XCTAssertEqual(lines.filter { $0.hasPrefix("sent") }.count, 3)
+    }
+
+    func testMoreKindsThanOneRequestTakesGoInTheNext() async {
+        let pending = Dictionary(uniqueKeysWithValues: (0..<70).map { ("setup|region|\(String(UnicodeScalar(65 + $0 / 26)!))\(String(UnicodeScalar(65 + $0 % 26)!))", 1) })
+        let (defaults, name) = pendingDefaults(pending)
+        defer { defaults.removePersistentDomain(forName: name) }
+        let posts = Posts()
+        var lines: [String] = []
+        await deliver(defaults, lines: &lines, posts: posts)
+        XCTAssertEqual(posts.count, 2)
+        XCTAssertEqual(posts.events.count, 70)
+        XCTAssertEqual(Set(posts.events.compactMap { $0["detail"] as? String }).count, 70)
+        XCTAssertTrue((defaults.dictionary(forKey: TelemetryBatch.pendingKey) ?? [:]).isEmpty)
+    }
+
+    func testRetiredKindsAreDroppedWithAJournalLine() async {
+        let (defaults, name) = pendingDefaults(["setup|meals7d|3-5": 2, "active||": 1])
+        defer { defaults.removePersistentDomain(forName: name) }
+        let posts = Posts()
+        var lines: [String] = []
+        await deliver(defaults, lines: &lines, posts: posts)
+        XCTAssertEqual(posts.events.count, 1)
+        XCTAssertTrue(lines.contains { $0.hasPrefix("dropped 2 count(s) of retired kind(s): setup|meals7d|3-5") }, "\(lines)")
+    }
+
+    func testAFailedSendKeepsEveryCount() async {
+        let (defaults, name) = pendingDefaults(["feature|mealLogged|scan": 3])
+        defer { defaults.removePersistentDomain(forName: name) }
+        for answer: Int? in [nil, 429, 400, 503] {
+            var lines: [String] = []
+            await deliver(defaults, answer: answer, lines: &lines, posts: Posts())
+            XCTAssertEqual(defaults.dictionary(forKey: TelemetryBatch.pendingKey) as? [String: Int], ["feature|mealLogged|scan": 3])
+            XCTAssertTrue(lines.contains { $0.hasPrefix("failed") }, "\(lines)")
+        }
+    }
+
+    func testCountsMadeWhileSendingAreKept() async {
+        let (defaults, name) = pendingDefaults(["feature|mealLogged|scan": 3])
+        defer { defaults.removePersistentDomain(forName: name) }
+        var lines: [String] = []
+        let posts = Posts()
+        await TelemetryBatch.deliver(from: defaults, platform: "iphone", channel: "testflight", version: "1.0 (61)",
+                                     now: date(2026, 10, 15), calendar: true, post: { body in
+            posts.take(body)
+            if posts.count == 1 { defaults.set(["feature|mealLogged|scan": 5], forKey: TelemetryBatch.pendingKey) }
+            return 204
+        }, journal: { lines.append($0) })
+        XCTAssertTrue((defaults.dictionary(forKey: TelemetryBatch.pendingKey) ?? [:]).isEmpty, "the two made mid-send went in the next request")
+        XCTAssertEqual(lines.filter { $0.hasPrefix("sent") }, ["sent 3 count(s) of 1 kind(s), 2 left", "sent 2 count(s) of 1 kind(s), 0 left"])
+    }
 }

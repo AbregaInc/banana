@@ -238,6 +238,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
         WCSession.default.delegate = self
         WCSession.default.activate()
         Log.sync.notice("phone: WCSession activate() called")
+        VoiceNoteStore.shared.ingestWatchInbox()
     }
 
     var isActivated: Bool {
@@ -487,11 +488,32 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             return
         }
 
-        if (file.metadata?["type"] as? String) == "voiceNote" {
-            let staged = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).m4a")
-            try? FileManager.default.moveItem(at: file.fileURL, to: staged)
+        if (file.metadata?["type"] as? String) == VoiceNoteHandoff.type {
             let meta = file.metadata ?? [:]
-            Task { @MainActor in VoiceNoteStore.shared.ingestWatchNote(audio: staged, meta: meta) }
+            let parent = (meta["traceparent"] as? String).flatMap(DiagnosticTraceContext.init(traceparent:))
+            do {
+                let id = try VoiceNoteStore.watchInbox.take(file.fileURL, meta: meta)
+                if VoiceNoteHandoff.id(in: meta) != nil {
+                    session.transferUserInfo([
+                        "type": VoiceNoteHandoff.acknowledgement,
+                        VoiceNoteHandoff.idKey: id,
+                        "traceparent": parent?.traceparent ?? "",
+                    ])
+                }
+                DiagnosticJournal.shared.record(
+                    operation: "voiceNote.transfer",
+                    parent: parent,
+                    name: "stored_on_phone",
+                    attributes: ["note_id": id.lowercased()])
+            } catch {
+                DiagnosticJournal.shared.record(
+                    operation: "voiceNote.transfer",
+                    parent: parent,
+                    name: "store_on_phone_failed",
+                    attributes: ["error": error.localizedDescription])
+                PlaybackDiagnostics.shared.log("voice note", "a Watch note could not be stored, the Watch keeps it: \(error.localizedDescription)")
+            }
+            Task { @MainActor in VoiceNoteStore.shared.ingestWatchInbox() }
             return
         }
 

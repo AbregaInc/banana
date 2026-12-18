@@ -13,15 +13,34 @@ final class SpaceSyncQuestions: ObservableObject {
     @Published private(set) var engineRunning = false
     @Published private(set) var declinedChange: (from: String, to: String)?
     @Published private(set) var sending = false
+    @Published private(set) var pendingConsent: Bool?
     @Published var askingAccountChange = false
 
     private let defaults: UserDefaults
     private var account: String?
     var hasHealthData: () -> Bool = { false }
+    private lazy var consent: HealthConsentSender = {
+        let sender = HealthConsentSender(
+            defaults: defaults,
+            send: { on in await BananaAccount.shared.setHealthConsent(on, version: SpaceSyncQuestions.consentVersion) },
+            confirmed: { [weak self] on in
+                if on { await MoveOver.grantHealthConsent() } else { await MoveOver.withdrawHealthConsent() }
+                self?.consentGiven = on
+            },
+            journal: { PlaybackDiagnostics.shared.log("☁️ space", $0) })
+        sender.changed = { [weak self, weak sender] in
+            guard let self, let sender else { return }
+            if self.sending != sender.sending { self.sending = sender.sending }
+            if self.pendingConsent != sender.pending { self.pendingConsent = sender.pending }
+        }
+        return sender
+    }()
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
     }
+
+    var consentShown: Bool { pendingConsent ?? consentGiven }
 
     func engineStarted(account: String, consent: Bool) {
         self.account = account
@@ -35,12 +54,18 @@ final class SpaceSyncQuestions: ObservableObject {
                 if granted { self?.askingConsent = false }
             }
         }
+        self.consent.use(account: account)
     }
 
     func engineStopped() {
         account = nil
         engineRunning = false
         askingConsent = false
+        consent.use(account: nil)
+    }
+
+    func resendConsent() {
+        consent.resend()
     }
 
     nonisolated static func appliesToBuild() -> Bool { AppModule.healthConsentApplies() }
@@ -58,7 +83,7 @@ final class SpaceSyncQuestions: ObservableObject {
 
     private func askIfDue() {
         guard SpaceSyncFlag.isOn, Self.appliesToBuild(), let account, !consentGiven, !sending, !askingConsent,
-              !defaults.bool(forKey: askedKey(account)) else { return }
+              consent.pending(for: account) == nil, !defaults.bool(forKey: askedKey(account)) else { return }
         askingConsent = true
     }
 
@@ -69,22 +94,8 @@ final class SpaceSyncQuestions: ObservableObject {
     }
 
     func setConsent(_ on: Bool) {
-        guard !sending, account != nil else { return }
-        sending = true
-        Task { @MainActor in
-            defer { sending = false }
-            guard await BananaAccount.shared.setHealthConsent(on, version: Self.consentVersion) else {
-                PlaybackDiagnostics.shared.log("☁️ space", "the Health consent didn't reach the service; nothing changed")
-                return
-            }
-            if on {
-                await MoveOver.grantHealthConsent()
-            } else {
-                await MoveOver.withdrawHealthConsent()
-            }
-            consentGiven = on
-            PlaybackDiagnostics.shared.log("☁️ space", on ? "Health consent given" : "Health consent withdrawn")
-        }
+        guard let account else { return }
+        consent.answer(on, account: account)
     }
 
     private(set) var accountChange: (from: String, to: String)?

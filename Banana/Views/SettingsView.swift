@@ -1855,7 +1855,7 @@ struct SettingsView: View {
                     .accessibilityIdentifier("settings.bananaAccount.updates")
                 if SpaceSyncFlag.isOn { MigrationProgressLine() }
                 if SpaceSyncFlag.isOn, spaceQuestions.engineRunning, SpaceSyncQuestions.appliesToBuild() {
-                    Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentGiven },
+                    Toggle("Sync Health", isOn: Binding(get: { spaceQuestions.consentShown },
                                                         set: { spaceQuestions.setConsent($0) }))
                         .disabled(spaceQuestions.sending)
                         .accessibilityIdentifier("settings.bananaAccount.healthSync")

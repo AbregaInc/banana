@@ -72,7 +72,7 @@ final class Telemetry {
         }
     }
 
-    static let shareUsageKey = "shareAnonymousUsage"
+    nonisolated static let shareUsageKey = "shareAnonymousUsage"
     static let privacyURL = URL(string: "https://bananatheapp.com/privacy")!
     static let termsURL = URL(string: "https://bananatheapp.com/terms")!
 
@@ -89,14 +89,20 @@ final class Telemetry {
 
     var canSend: Bool { host != nil }
 
-    static let sharesUsageByDefault = true
-    static func hasUsageConsent(in defaults: UserDefaults) -> Bool {
+    nonisolated static let sharesUsageByDefault = true
+    nonisolated static func hasUsageConsent(in defaults: UserDefaults) -> Bool {
         defaults.object(forKey: shareUsageKey) as? Bool ?? sharesUsageByDefault
     }
 
     var enabled: Bool { performanceEnabled && Self.hasUsageConsent(in: defaults) }
 
-    var performanceEnabled: Bool {
+    var performanceEnabled: Bool { Self.mayCollect(host: host) }
+
+    nonisolated static func sharesUsage(in defaults: UserDefaults = .standard) -> Bool {
+        mayCollect(host: BananaService.host) && hasUsageConsent(in: defaults)
+    }
+
+    nonisolated private static func mayCollect(host: String?) -> Bool {
         guard host != nil else { return false }
         #if targetEnvironment(simulator)
         return false
@@ -106,11 +112,13 @@ final class Telemetry {
         #endif
     }
 
+    var journal: @MainActor (String) -> Void = { _ in }
+
     func record(_ signal: Signal) {
         guard enabled else { return }
-        var pending = defaults.dictionary(forKey: "telemetryPending") as? [String: Int] ?? [:]
+        var pending = defaults.dictionary(forKey: TelemetryBatch.pendingKey) as? [String: Int] ?? [:]
         pending[signal.key, default: 0] += 1
-        defaults.set(pending, forKey: "telemetryPending")
+        defaults.set(pending, forKey: TelemetryBatch.pendingKey)
     }
 
     func cameForward(now: Date = Date()) {
@@ -129,28 +137,24 @@ final class Telemetry {
 
     func send(now: Date = Date()) {
         PerformanceTelemetry.shared.send()
-        guard enabled, !sending, let host,
-              let pending = defaults.dictionary(forKey: "telemetryPending") as? [String: Int], !pending.isEmpty
-        else { return }
-        let firstOpened = defaults.object(forKey: "telemetryFirstOpened") as? Date ?? now
-        let batch = TelemetryBatch(platform: Self.platform, channel: Self.channel, version: Self.version,
-                                   firstOpened: firstOpened, now: now, calendar: calendarConnected(),
-                                   pending: pending)
-        guard let body = try? JSONEncoder().encode(batch) else { return }
-        let request = BananaService.request(.usage(body), host: host, session: nil)
+        guard enabled, !sending, let host, defaults.dictionary(forKey: TelemetryBatch.pendingKey)?.isEmpty == false else { return }
+        let post: TelemetryBatch.Post = { body in
+            let request = BananaService.request(.usage(body), host: host, session: nil)
+            return (try? await URLSession.shared.data(for: request)).flatMap { ($0.1 as? HTTPURLResponse)?.statusCode }
+        }
         sending = true
         Task {
-            let sent = (try? await URLSession.shared.data(for: request)).map { ($0.1 as? HTTPURLResponse)?.statusCode == 204 } ?? false
+            await TelemetryBatch.deliver(from: defaults, platform: Self.platform, channel: Self.channel, version: Self.version,
+                                         now: now, calendar: calendarConnected(), post: post, journal: journal)
             sending = false
-            guard sent else { return }
-            var left = defaults.dictionary(forKey: "telemetryPending") as? [String: Int] ?? [:]
-            for (key, count) in pending { left[key] = max(0, (left[key] ?? 0) - count) }
-            defaults.set(left.filter { $0.value > 0 }, forKey: "telemetryPending")
         }
     }
 
     func turnedOff() {
-        defaults.removeObject(forKey: "telemetryPending")
+        let pending = defaults.dictionary(forKey: TelemetryBatch.pendingKey) as? [String: Int] ?? [:]
+        let total = pending.values.reduce(0) { $0 + max(0, $1) }
+        defaults.removeObject(forKey: TelemetryBatch.pendingKey)
+        if total > 0 { journal("dropped \(total) count(s) of \(pending.count) kind(s): sharing turned off") }
     }
 
     nonisolated static func bucket(_ count: Int) -> Signal.Answer {
@@ -194,11 +198,19 @@ final class Telemetry {
 }
 
 struct TelemetryBatch: Encodable, Equatable {
+    typealias Post = @Sendable (Data) async -> Int?
+
+    static let pendingKey = "telemetryPending"
+    static let mostEvents = 64
+    static let mostCount = 500
+
     struct Event: Encodable, Equatable {
         var event: String
         var name: String
         var detail: String
         var count: Int
+
+        var key: String { [event, name, detail].joined(separator: "|") }
     }
 
     var platform: String
@@ -218,11 +230,50 @@ struct TelemetryBatch: Encodable, Equatable {
         cohort = String(format: "%04d-W%02d", week.yearForWeekOfYear ?? 2026, week.weekOfYear ?? 1)
         since = max(0, utc.dateComponents([.day], from: utc.startOfDay(for: firstOpened), to: utc.startOfDay(for: now)).day ?? 0)
         self.calendar = calendar
-        events = pending.compactMap { key, count in
+        events = Array(pending.compactMap { key, count in
             guard count > 0, let signal = Telemetry.Signal(key: key) else { return nil }
-            return Event(event: signal.event, name: signal.name, detail: signal.detail, count: min(count, 500))
+            return Event(event: signal.event, name: signal.name, detail: signal.detail, count: min(count, Self.mostCount))
         }
         .sorted { ($0.event, $0.name, $0.detail) < ($1.event, $1.name, $1.detail) }
+        .prefix(Self.mostEvents))
+    }
+
+    static func unsendable(_ pending: [String: Int]) -> [String: Int] {
+        pending.filter { $0.value > 0 && Telemetry.Signal(key: $0.key) == nil }
+    }
+
+    static func left(_ pending: [String: Int], after sent: [Event]) -> [String: Int] {
+        var left = pending
+        for event in sent { left[event.key] = (left[event.key] ?? 0) - event.count }
+        return left.filter { $0.value > 0 }
+    }
+
+    @MainActor
+    static func deliver(from defaults: UserDefaults, platform: String, channel: String, version: String, now: Date,
+                        calendar: Bool, post: Post, journal: @MainActor (String) -> Void) async {
+        while true {
+            let pending = (defaults.dictionary(forKey: pendingKey) as? [String: Int] ?? [:]).filter { $0.value > 0 }
+            let unsendable = unsendable(pending)
+            if !unsendable.isEmpty {
+                defaults.set(pending.filter { unsendable[$0.key] == nil }, forKey: pendingKey)
+                journal("dropped \(unsendable.values.reduce(0, +)) count(s) of retired kind(s): \(unsendable.keys.sorted().joined(separator: ", "))")
+                continue
+            }
+            guard !pending.isEmpty else { return }
+            let firstOpened = defaults.object(forKey: "telemetryFirstOpened") as? Date ?? now
+            let batch = TelemetryBatch(platform: platform, channel: channel, version: version, firstOpened: firstOpened,
+                                       now: now, calendar: calendar, pending: pending)
+            guard !batch.events.isEmpty, let body = try? JSONEncoder().encode(batch) else { return }
+            let status = await post(body)
+            guard status == 204 else {
+                journal("failed (\(status.map { "answered \($0)" } ?? "no answer")), keeping \(pending.values.reduce(0, +)) count(s)")
+                return
+            }
+            let current = defaults.dictionary(forKey: pendingKey) as? [String: Int] ?? [:]
+            let left = Self.left(current, after: batch.events)
+            defaults.set(left, forKey: pendingKey)
+            journal("sent \(batch.events.reduce(0) { $0 + $1.count }) count(s) of \(batch.events.count) kind(s), \(left.values.reduce(0, +)) left")
+        }
     }
 
     static let utc: Calendar = {

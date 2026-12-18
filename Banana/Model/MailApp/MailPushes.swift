@@ -97,14 +97,8 @@ enum MailPushes {
             }
             if !gone.isEmpty { NotificationWrites.removeDelivered(gone) }
         }
-        if tellService {
-            Task {
-                await BananaAccount.shared.clearMailAlert(
-                    account: target.account,
-                    thread: target.thread,
-                    message: target.message
-                )
-            }
+        if tellService, target.thread != nil || target.message != nil {
+            ServiceUploads.clear(.mail(account: target.account, thread: target.thread, message: target.message))
         }
     }
 

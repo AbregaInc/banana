@@ -343,7 +343,7 @@ struct MacRootView: View {
                         Telemetry.shared.session = { BananaAccount.shared.authorization }
                         BananaAccount.shared.start()
                         Telemetry.shared.cameForward()
-                        DiagnosticReports.shared.send()
+                        ServiceUploads.cameForward()
                         ProblemReporter.shared.cameForward()
                     }
                     .task {

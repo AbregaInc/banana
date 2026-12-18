@@ -403,7 +403,7 @@ struct RootView: View {
                 DesktopAssistantLink.shared.start()
                 #endif
                 Telemetry.shared.cameForward()
-                DiagnosticReports.shared.send()
+                ServiceUploads.cameForward()
                 ProblemReporter.shared.cameForward()
                 #if BANANA_MODULE_WORKOUTS
                 Task {

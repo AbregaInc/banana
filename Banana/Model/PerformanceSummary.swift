@@ -75,13 +75,18 @@ struct PerformanceSummary: Codable, Equatable, Sendable {
         return name
     }
 
-    static func merged(_ pending: [PerformanceSummary], _ item: PerformanceSummary) -> [PerformanceSummary] {
+    static let mostKinds = 128
+    static let mostCount = 10000
+
+    static func merged(_ pending: [PerformanceSummary], _ item: PerformanceSummary) -> (summaries: [PerformanceSummary], lost: Int) {
         var result = pending
         if let index = result.firstIndex(where: { $0.fields == item.fields }) {
-            result[index].count = min(10000, result[index].count + item.count)
-        } else if result.count < 128 {
-            result.append(item)
+            let total = result[index].count + item.count
+            result[index].count = min(mostCount, total)
+            return (result, total - result[index].count)
         }
-        return result
+        guard result.count < mostKinds else { return (result, item.count) }
+        result.append(item)
+        return (result, 0)
     }
 }

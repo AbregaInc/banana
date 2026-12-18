@@ -160,6 +160,7 @@ struct BananaApp: App {
         #endif
         MainActor.assumeIsolated { ProblemReporter.start() }
         MainActor.assumeIsolated { DiagnosticReports.start() }
+        MainActor.assumeIsolated { ServiceUploads.start() }
         #if DEBUG && os(iOS)
         if FrameProbe.isRequested {
             MainActor.assumeIsolated { FrameProbe.start(label: "session") }

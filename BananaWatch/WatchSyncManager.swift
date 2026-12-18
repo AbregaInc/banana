@@ -14,6 +14,40 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     @MainActor private var lastCalendarItems: [WatchCalendarItem]?
 
+    static let voiceNotes = VoiceNoteHandoff(
+        folder: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("VoiceNoteOutbox", isDirectory: true))
+
+    func sendVoiceNote(id: String, audio: URL, meta: [String: Any]) {
+        do {
+            try Self.voiceNotes.save(meta, for: id)
+        } catch {
+            syncLog.error("watch: voice note \(id) kept without its details: \(error.localizedDescription)")
+        }
+        guard WCSession.isSupported() else { return }
+        WCSession.default.transferFile(audio, metadata: meta)
+    }
+
+    private func resendVoiceNotes() {
+        guard WCSession.default.activationState == .activated else { return }
+        let inFlight = Set(WCSession.default.outstandingFileTransfers.compactMap {
+            $0.file.metadata?[VoiceNoteHandoff.idKey] as? String
+        })
+        for item in Self.voiceNotes.items() where !inFlight.contains(item.id) {
+            guard VoiceNoteHandoff.id(in: item.meta) != nil,
+                  FileManager.default.fileExists(atPath: item.audio.path) else { continue }
+            var meta = item.meta
+            meta["type"] = VoiceNoteHandoff.type
+            syncLog.notice("watch: re-sending voice note \(item.id) the phone has not stored yet")
+            DiagnosticJournal.shared.record(
+                operation: "voiceNote.transfer",
+                parent: (meta["traceparent"] as? String).flatMap(DiagnosticTraceContext.init(traceparent:)),
+                name: "resent_awaiting_phone",
+                attributes: ["note_id": item.id.lowercased()])
+            WCSession.default.transferFile(item.audio, metadata: meta)
+        }
+    }
+
     func activate() {
         guard WCSession.isSupported() else { syncLog.error("watch: WCSession unsupported"); return }
         recoverDiagnosticOutbox()
@@ -181,6 +215,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         syncLog.notice("watch: activation completed state=\(activationState.rawValue) error=\(error?.localizedDescription ?? "none")")
         flushResend()
         flushDiagnosticSnapshots()
+        resendVoiceNotes()
         let ctx = session.receivedApplicationContext
         if !ctx.isEmpty { apply(context: ctx) }
         reportInventory()
@@ -371,6 +406,16 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
                     name: "phone_acknowledged",
                     attributes: ["session_id": id.lowercased()])
             }
+        case VoiceNoteHandoff.acknowledgement:
+            if let id = userInfo[VoiceNoteHandoff.idKey] as? String {
+                Self.voiceNotes.remove(id)
+                syncLog.notice("watch: voice note \(id) stored by phone — deleted local file")
+                DiagnosticJournal.shared.record(
+                    operation: "voiceNote.transfer",
+                    parent: (userInfo["traceparent"] as? String).flatMap(DiagnosticTraceContext.init(traceparent:)),
+                    name: "phone_acknowledged",
+                    attributes: ["note_id": id.lowercased()])
+            }
         case "listenProgress":
             if let id = userInfo["episodeID"] as? String {
                 let position = userInfo["position"] as? Double ?? 0
@@ -399,12 +444,14 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         } else if (fileTransfer.file.metadata?["type"] as? String) == "voiceNote" {
             let parent = (fileTransfer.file.metadata?["traceparent"] as? String)
                 .flatMap(DiagnosticTraceContext.init(traceparent:))
+            let acknowledged = VoiceNoteHandoff.id(in: fileTransfer.file.metadata ?? [:]) != nil
             DiagnosticJournal.shared.record(
                 operation: "voiceNote.transfer",
                 parent: parent,
-                name: error == nil ? "transport_finished" : "transport_failed",
+                name: error != nil ? "transport_failed_kept_for_resend"
+                    : acknowledged ? "transport_finished_awaiting_phone" : "transport_finished",
                 attributes: error.map { ["error": $0.localizedDescription] } ?? [:])
-            if error == nil {
+            if error == nil, !acknowledged {
                 try? FileManager.default.removeItem(at: fileTransfer.file.fileURL)
             }
         } else if (fileTransfer.file.metadata?["type"] as? String) == "diagnostics" {

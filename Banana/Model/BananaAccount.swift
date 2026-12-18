@@ -378,9 +378,10 @@ final class BananaAccount: ObservableObject {
                 return (session, self.device())
             },
             send: { [weak self] device in
-                guard let self, case let (_, status)? = await self.send(.device(device)) else { return false }
-                return status == 204
+                guard let self, case let (data, status)? = await self.send(.device(device)) else { return .failed }
+                return BananaService.registration(status: status, failure: BananaService.failure(in: data))
             },
+            renew: { [weak self] in self?.newDeviceIdentity() },
             onRegistered: { [weak self] device in
                 guard let self else { return }
                 self.pushRegistered = device.push != nil
@@ -412,7 +413,7 @@ final class BananaAccount: ObservableObject {
     private func newDeviceIdentity() {
         defaults.removeObject(forKey: "bananaDeviceID")
         DeviceKeychain.delete(service: AppVariant.current.googleKeychainService, account: Self.deviceSecretAccount)
-        PlaybackDiagnostics.shared.log("☁️ account", "this device's id was taken: a new one")
+        PlaybackDiagnostics.shared.log("☁️ account", "this device's id was taken (409 device_taken): registering again with a new id and secret")
     }
 
     private var pushEnvironment: String {
@@ -768,15 +769,17 @@ final class BananaAccount: ObservableObject {
         return result
     }
 
-    func clearAlert(_ id: String) async {
-        guard isSignedIn else { return }
-        _ = await send(.clearAlert(id: id, device: deviceID))
-    }
-
-    func clearMailAlert(account: String, thread: String?, message: String?) async {
-        guard isSignedIn else { return }
-        guard thread != nil || message != nil else { return }
-        _ = await send(.clearMailAlert(account: account, thread: thread, message: message, device: deviceID))
+    func deliverAlertClear(_ target: AlertClear.Target) async -> AlertClearOutbox.Answer {
+        guard isSignedIn else { return .later }
+        let call: BananaService.Call
+        switch target {
+        case .event(let id):
+            call = .clearAlert(id: id, device: deviceID)
+        case .mail(let account, let thread, let message):
+            guard thread != nil || message != nil else { return .refused(400) }
+            call = .clearMailAlert(account: account, thread: thread, message: message, device: deviceID)
+        }
+        return AlertClearOutbox.answer(status: await send(call)?.1)
     }
 
     private func keep(session new: String) {

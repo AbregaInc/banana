@@ -843,7 +843,11 @@ targets:
       - path: Banana/Model/CalendarReadProblems.swift
       - path: Banana/Model/PushEnvironment.swift
       - path: BananaTests/PushEnvironmentTests.swift
-      - path: Banana/Model/DiagnosticReports.swift
+      - path: Banana/Model/DiagnosticOutbox.swift
+      - path: Banana/Model/UploadRetry.swift
+      - path: Banana/Model/AlertClearOutbox.swift
+      - path: Banana/Model/Sync/HealthConsentSender.swift
+      - path: Shared/VoiceNoteHandoff.swift
       - path: Banana/Model/ProblemReports/ProblemReport.swift
       - path: Banana/Model/ProblemReports/ReportScrubber.swift
       - path: Banana/Model/ProblemReports/ReportedConversation.swift
@@ -990,6 +994,7 @@ targets:
       - path: Shared/RotationVector.swift
       - path: Shared/PodcastSkipPlan.swift
       - path: Shared/PodcastSkipCorrections.swift
+      - path: Shared/VoiceNoteHandoff.swift
     info:
       path: BananaWatch/Info.plist
       properties:

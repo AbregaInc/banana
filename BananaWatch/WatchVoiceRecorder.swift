@@ -57,10 +57,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         isRecording || diagnosticSpan != nil || WatchPhoneRemote.shared.isRecordingNote
     }
 
-    private var fileURL: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("watch-note-\(UUID().uuidString).m4a")
-    }
+    private var recordingID: String?
 
     func start() {
         guard !isRecording else { return }
@@ -92,7 +89,8 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         }
         WatchPhoneRemote.shared.send("noteStart", parent: diagnostic.context)
 
-        let url = fileURL
+        let recording = WatchSyncManager.voiceNotes.newRecording()
+        let url = recording.audio
         let settings: [String: Any] = [
             AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
             AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
@@ -113,6 +111,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         }
         r.delegate = self
         guard r.record() else {
+            WatchSyncManager.voiceNotes.remove(recording.id)
             if resumeLocalAudio {
                 WatchAudioPlayer.shared.togglePlayPause()
                 resumeLocalAudio = false
@@ -127,6 +126,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             return
         }
         recorder = r
+        recordingID = recording.id
         startedAt = Date()
         isRecording = true
     }
@@ -134,6 +134,8 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
     func stop() {
         guard isRecording, let recorder else { return }
         let url = recorder.url
+        let id = recordingID ?? url.deletingPathExtension().lastPathComponent
+        recordingID = nil
         let reportedDuration = recorder.currentTime
         recorder.stop()
         self.recorder = nil
@@ -174,13 +176,14 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         self.diagnosticSpan = nil
 
         guard !tooShort else {
-            try? FileManager.default.removeItem(at: url)
+            WatchSyncManager.voiceNotes.remove(id)
             startedAt = nil
             return
         }
 
         var meta: [String: Any] = [
-            "type": "voiceNote",
+            "type": VoiceNoteHandoff.type,
+            VoiceNoteHandoff.idKey: id,
             "recordedAt": (startedAt ?? Date()).timeIntervalSince1970,
             "reportedDuration": reportedDuration,
             "playableDuration": playableDuration,
@@ -189,14 +192,12 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
             "audioValid": validAudio,
         ]
         if let traceparent { meta["traceparent"] = traceparent }
-        if let id = WatchAudioPlayer.shared.currentID {
-            meta["episodeID"] = id
+        if let episodeID = WatchAudioPlayer.shared.currentID {
+            meta["episodeID"] = episodeID
             meta["episodeTitle"] = WatchAudioPlayer.shared.currentTitle ?? ""
             meta["timestamp"] = WatchAudioPlayer.shared.currentTime
         }
-        if WCSession.isSupported() {
-            WCSession.default.transferFile(url, metadata: meta)
-        }
+        WatchSyncManager.shared.sendVoiceNote(id: id, audio: url, meta: meta)
         startedAt = nil
     }
 

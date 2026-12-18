@@ -63,7 +63,7 @@ enum EventAlerts {
             }.map(\.request.identifier)
             if !gone.isEmpty { NotificationWrites.removeDelivered(gone) }
         }
-        if tellService { Task { await BananaAccount.shared.clearAlert(id) } }
+        if tellService { ServiceUploads.clear(.event(id: id)) }
         else { PlaybackDiagnostics.shared.log("🔔 alert", "cleared from another device") }
     }
 

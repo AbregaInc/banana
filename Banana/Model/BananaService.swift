@@ -34,6 +34,17 @@ enum BananaService {
         return now.timeIntervalSince(last.at) >= registrationLasts
     }
 
+    enum Registration: Equatable, Sendable {
+        case registered
+        case failed
+        case taken
+    }
+
+    static func registration(status: Int, failure: String?) -> Registration {
+        if status == 204 { return .registered }
+        return status == 409 && failure == "device_taken" ? .taken : .failed
+    }
+
     @MainActor
     final class DeviceRegistrar {
         private(set) var last: (device: Device, session: String, at: Date)?
@@ -48,7 +59,8 @@ enum BananaService {
         func registerIfDue(
             current: @escaping @MainActor () -> (session: String, device: Device)?,
             now: @escaping @MainActor () -> Date = Date.init,
-            send: @escaping @MainActor (Device) async -> Bool,
+            send: @escaping @MainActor (Device) async -> Registration,
+            renew: @escaping @MainActor () -> Void,
             onRegistered: @escaping @MainActor (Device) -> Void
         ) async {
             while let running = inFlight {
@@ -62,10 +74,18 @@ enum BananaService {
                 defer {
                     if self?.inFlight?.id == id { self?.inFlight = nil }
                 }
-                guard await send(device) else { return }
+                var sent = device
+                var outcome = await send(sent)
+                if outcome == .taken {
+                    renew()
+                    guard let fresh = current(), fresh.session == session else { return }
+                    sent = fresh.device
+                    outcome = await send(sent)
+                }
+                guard outcome == .registered else { return }
                 guard let self, self.generation == startGeneration, current()?.session == session else { return }
-                self.last = (device, session, now())
-                onRegistered(device)
+                self.last = (sent, session, now())
+                onRegistered(sent)
             }
             inFlight = (id, task)
             await task.value
