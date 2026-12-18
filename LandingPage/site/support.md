@@ -6,6 +6,20 @@ Write to [support@abrega.com](mailto:support@abrega.com).
 
 Banana works with Google Calendar. Connect it at the first start, or in Settings › Accounts & calendars. Add as many Google accounts as you use.
 
+## Email
+
+To use Email, connect your Gmail or Google Workspace account in Settings › Accounts & calendars. Then choose Email in the module switcher.
+
+To opt in to overnight drafts, open the Email accounts menu and turn on **Prepare reply drafts overnight** for your connected account. Banana prepares replies for review while it runs on your Mac between 10 p.m. and 6 a.m.
+
+If Email is missing, check that you’re on the latest version of Banana. If Google permissions are missing, reconnect the account and review the requested permissions. For a work or school account, ask your Google Workspace administrator whether they allow Banana.
+
+To disconnect Email, disconnect that Google account in Settings › Accounts & calendars. This also disconnects its calendars. See the [Privacy Policy](https://bananatheapp.com/privacy.md) for what happens to stored data.
+
+## Local AI
+
+Banana can run its model on a supported device or your paired Mac. See [how local AI works](https://bananatheapp.com/local-ai/index.md) and where your requests are processed.
+
 ## Your Banana account
 
 Connecting Google makes your Banana account, so a change to your calendar reaches all your devices. There's no password.

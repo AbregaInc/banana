@@ -1,0 +1,16 @@
+Run your day with email, calendars, and local AI in Banana.
+
+KEEP UP WITH EMAIL
+Connect a Gmail or Google Workspace account to read, organize, and reply to conversations. Search messages, open attachments, snooze replies for later, and use labels to keep track of what matters. Your drafts sync with Gmail so you can keep writing wherever you left off.
+
+GIVE YOUR INBOX A HEAD START
+On your Mac, Banana can use a local AI model to prepare reply drafts overnight. Review and edit drafts before you send them.
+
+SEE YOUR DAY TOGETHER
+Put your Google calendars alongside reminders, routines, weather, and travel time. Choose which calendars should block time for each other so an appointment on one calendar can keep another calendar from getting double booked. The original event title stays on its own calendar.
+
+SHARE A BOOKING LINK
+Let guests pick a time that works across the calendars you include. Banana adds the booking to your calendar.
+
+ASK BANANA
+Use local AI to find an opening in your schedule, see what is coming up, or prepare a reminder. The model runs on your Mac. Pair your iPhone or iPad with that Mac through Desktop Link to ask from those devices.

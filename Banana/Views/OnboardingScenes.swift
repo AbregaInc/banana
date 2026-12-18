@@ -175,19 +175,29 @@ extension ArtSpace {
 
 struct WelcomeScene: View {
     let art: ArtSpace
+    var mail = false
 
     var body: some View {
         BandShape(top: [CGPoint(x: 0, y: 525), CGPoint(x: 330, y: 432), CGPoint(x: 700, y: 440), CGPoint(x: 1024, y: 585)],
                   bottom: [CGPoint(x: 1024, y: 985), CGPoint(x: 820, y: 878), CGPoint(x: 330, y: 885), CGPoint(x: 0, y: 968)],
                   art: art)
             .fill(FirstRun.yellow)
-        RoundedRectangle(cornerRadius: art.length(26), style: .continuous)
-            .fill(FirstRun.card)
-            .shadow(color: .black.opacity(0.08), radius: 8, y: 4)
-            .placed(art.rect(110, 527, 578, 942))
-        row("Team meeting", minutes: 9 * 60, colours: FirstRun.lilac, top: 548)
-        row("Lunch", minutes: 12 * 60 + 30, colours: FirstRun.mint, top: 676)
-        row("Time for you", minutes: 16 * 60, colours: FirstRun.coral, top: 804)
+        if mail {
+            CalendarPanel(title: "Calendar", dot: FirstRun.lilac.dot, text: FirstRun.lilac.text, art: art,
+                          frame: art.rect(53, 549, 313, 942)) {
+                PanelBlock(art: art, rect: art.local(38, 138, 163, 198), fill: FirstRun.lilac.block)
+                PanelBlock(art: art, rect: art.local(92, 265, 226, 325), fill: FirstRun.coral.block)
+            }
+            MailPanel(art: art, frame: art.rect(327, 549, 581, 942))
+        } else {
+            RoundedRectangle(cornerRadius: art.length(26), style: .continuous)
+                .fill(FirstRun.card)
+                .shadow(color: .black.opacity(0.08), radius: 8, y: 4)
+                .placed(art.rect(110, 527, 578, 942))
+            row("Team meeting", minutes: 9 * 60, colours: FirstRun.lilac, top: 548)
+            row("Lunch", minutes: 12 * 60 + 30, colours: FirstRun.mint, top: 676)
+            row("Time for you", minutes: 16 * 60, colours: FirstRun.coral, top: 804)
+        }
         MascotPicture(name: "MascotWelcome", rect: art.rect(FirstRunArt.welcome.mascot))
     }
 

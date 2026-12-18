@@ -1,0 +1,66 @@
+{
+  "freshPlatforms": {
+    "mac": {
+      "capturedAtUTC": "2026-12-10T15:04:54.567037+00:00",
+      "binarySHA256": "7cdd593ef4ffbbd041cd5c167a37180e6c4d931a26d2f83f2fd11d3a8f30405e",
+      "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
+      "rawSHA256": {
+        "01-plan.png": "e0fa21476ec7aa6ed0a20259773f441bd6769a21521a2d900edd01a4781d1c22",
+        "02-email.png": "d82af27e13a9097861c9a51f4006dacb7ccb94ca2699d54b0dfc9b167e8fc202",
+        "03-reply.png": "1680bcada43105cb792a5fd8c6b761e8ece9dbdb248c9b17919611d3dee9d864",
+        "05-assistant.png": "d58653f362627c84eacb2f8857b241965e8b77941a7f2f3826e792a12d3dd607"
+      }
+    },
+    "iphone": {
+      "capturedAtUTC": "2026-12-10T15:03:22.436422+00:00",
+      "binarySHA256": "522508731d2e794561dac0e259d21b1cd2743d316056c190ca31481cbcfd182a",
+      "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
+      "rawSHA256": {
+        "01-plan.png": "1d6a03ac3810f6e3155c68934080160aafbc95729a6fad97475bf406aa35d879",
+        "02-email.png": "466775991db18a544ea8a7c1a8fe66a22d2a77844650226ea0bd18b0c788705f",
+        "03-reply.png": "76dc9fbe39fafa57d6c5b0d095d4f0b242e98797bcff2ee22f96c74eb6eba505",
+        "04-busy.png": "8227c365acece0e182d8c57e65692ab6a91a9429ea8ff23ffd5d758035184c94",
+        "05-assistant.png": "c5039e8550c0ef836ee359cf10e588e9277b343f4460a35b846458acaaeb0988",
+        "06-booking.png": "3765e095b07be62cb9d1f97292d24b0e246f333f80aaccd4e136b47bfed2f0ba"
+      }
+    },
+    "ipad": {
+      "capturedAtUTC": "2026-12-10T15:09:05.621479+00:00",
+      "binarySHA256": "522508731d2e794561dac0e259d21b1cd2743d316056c190ca31481cbcfd182a",
+      "sourceNote": "Actual product hash. A provided product need not match the current checkout.",
+      "rawSHA256": {
+        "01-plan.png": "a3b1c42f7bb0bc9a716bff35d7f580c93d5bda9b266e8408deba667062751e74",
+        "02-email.png": "3b05bc42bf3c749f16504011fe75eb3dfa9924db3a727730d9dc48c58195cb24",
+        "03-reply.png": "a90f525bcda8dcb1d5cade046011f625d96f0077c60cfe4ddd38778599bafa52",
+        "04-busy.png": "8f4d28fc306de1fe4b5d74c93f0931b3aa8a29bd4d463dce054fed771e3923de",
+        "05-assistant.png": "9f919b7e278c83b8c7cb8312e5053cbc78c2c042610d9257f67d4059d68bd7c0",
+        "06-event.png": "d152587f4a6ad5b0eaa55511c8ee2e439b08a7d8839b647cc26d0104326d9d74"
+      }
+    }
+  },
+  "submissionReady": false,
+  "rawCaptureStatus": "Fresh captures recorded for: ipad, iphone, mac",
+  "rawSHA256": {
+    "raw/ipad/01-plan.png": "a3b1c42f7bb0bc9a716bff35d7f580c93d5bda9b266e8408deba667062751e74",
+    "raw/ipad/02-email.png": "3b05bc42bf3c749f16504011fe75eb3dfa9924db3a727730d9dc48c58195cb24",
+    "raw/ipad/03-reply.png": "a90f525bcda8dcb1d5cade046011f625d96f0077c60cfe4ddd38778599bafa52",
+    "raw/ipad/04-busy.png": "8f4d28fc306de1fe4b5d74c93f0931b3aa8a29bd4d463dce054fed771e3923de",
+    "raw/ipad/05-assistant.png": "9f919b7e278c83b8c7cb8312e5053cbc78c2c042610d9257f67d4059d68bd7c0",
+    "raw/ipad/06-event.png": "d152587f4a6ad5b0eaa55511c8ee2e439b08a7d8839b647cc26d0104326d9d74",
+    "raw/iphone/01-plan.png": "1d6a03ac3810f6e3155c68934080160aafbc95729a6fad97475bf406aa35d879",
+    "raw/iphone/02-email.png": "466775991db18a544ea8a7c1a8fe66a22d2a77844650226ea0bd18b0c788705f",
+    "raw/iphone/03-reply.png": "76dc9fbe39fafa57d6c5b0d095d4f0b242e98797bcff2ee22f96c74eb6eba505",
+    "raw/iphone/04-busy.png": "8227c365acece0e182d8c57e65692ab6a91a9429ea8ff23ffd5d758035184c94",
+    "raw/iphone/05-assistant.png": "c5039e8550c0ef836ee359cf10e588e9277b343f4460a35b846458acaaeb0988",
+    "raw/iphone/06-booking.png": "3765e095b07be62cb9d1f97292d24b0e246f333f80aaccd4e136b47bfed2f0ba",
+    "raw/mac/01-plan.png": "e0fa21476ec7aa6ed0a20259773f441bd6769a21521a2d900edd01a4781d1c22",
+    "raw/mac/02-email.png": "d82af27e13a9097861c9a51f4006dacb7ccb94ca2699d54b0dfc9b167e8fc202",
+    "raw/mac/03-reply.png": "1680bcada43105cb792a5fd8c6b761e8ece9dbdb248c9b17919611d3dee9d864",
+    "raw/mac/05-assistant.png": "d58653f362627c84eacb2f8857b241965e8b77941a7f2f3826e792a12d3dd607"
+  },
+  "source": {
+    "integratedMain": "a9cd4dd7d00673021913255377c83cb8d6dbfaf9",
+    "captureSourceRevision": "98ffd76a376ac57850c9046b69a96235ae7e88ea",
+    "configuration": "Debug with Email and local AI, using sample accounts"
+  }
+}

@@ -17,7 +17,7 @@ def export_readers(out: Path, origin: str) -> None:
         file = out / filename.lstrip("/")
         if file.exists():
             pages[path] = (file, filename.removesuffix(".html") + ".md")
-    index = ["# Banana", "> Banana is a daily planner for Google calendars on iPhone, iPad and Mac."]
+    index = ["# Banana", "> Banana is a daily planner with local AI for Google calendars on iPhone, iPad and Mac. Banana also includes Email, with local reply drafting on Mac."]
     entries = {}
     for path, (file, md_path) in pages.items():
         html = file.read_text()
@@ -43,7 +43,7 @@ def export_readers(out: Path, origin: str) -> None:
         output.write_text(content + f"\n\n[Canonical HTML page]({origin}{path})\n")
         title = soup.title.get_text(strip=True).split(" · ")[0]
         desc = soup.find("meta", attrs={"name": "description"})["content"]
-        group = next((label for prefix, label in [("/compare/", "Comparisons"), ("/guides/", "Guides"), ("/blog/", "Engineering")] if path.startswith(prefix)), "Product" if path in ("/", "/calendar/") else "Company and support")
+        group = next((label for prefix, label in [("/compare/", "Comparisons"), ("/guides/", "Guides"), ("/blog/", "Engineering")] if path.startswith(prefix)), "Product" if path in ("/", "/calendar/", "/email/", "/local-ai/") else "Company and support")
         entries.setdefault(group, []).append(f"- [{title}]({origin}{md_path}): {desc}")
         directory = footer(pages)
         html = re.sub(r"<!--directory-->.*?<!--/directory-->", lambda _: "<!--directory-->" + directory + "<!--/directory-->", html, flags=re.S)
@@ -72,8 +72,9 @@ def export_readers(out: Path, origin: str) -> None:
 
 def footer(pages: dict) -> str:
     groups = {
-        "Calendar": [("Calendar overview", "/calendar/"), ("Calendar guides", "/guides/"), ("Compare apps", "/compare/")],
-        "Banana": [("About", "/about"), ("Engineering blog", "/blog/"), ("Support", "/support"), ("FAQ", "/#faq"), ("TestFlight", "https://testflight.apple.com/join/47yxmU8U")],
+        "Calendar": [("Calendar overview", "/calendar/"), ("Calendar guides", "/guides/"), ("Compare calendar apps", "/compare/#calendar")],
+        "Email": [("Email overview", "/email/"), ("Compare AI email apps", "/compare/#email")],
+        "Banana": [("Local AI", "/local-ai/"), ("Assistant", "/#ask-banana"), ("Booking", "/#booking-feature"), ("About", "/about"), ("Engineering blog", "/blog/"), ("Support", "/support"), ("FAQ", "/#faq"), ("TestFlight", "https://testflight.apple.com/join/47yxmU8U")],
         "Resources": [("RSS", "/blog/feed.xml"), ("Privacy", "/privacy"), ("Terms", "/terms")],
     }
     for path, (file, _) in pages.items():

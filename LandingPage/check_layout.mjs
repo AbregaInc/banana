@@ -3,23 +3,59 @@ import { mkdirSync,writeFileSync } from 'node:fs';
 const base=process.argv[2] || 'http://127.0.0.1:8897';
 const out=new URL(process.argv[3] || '../docs/blog/calendar-renderer/evidence/',import.meta.url);
 mkdirSync(out,{recursive:true});
-const browser=await chromium.launch({channel:'chromium-headless-shell'});
+const browser=await chromium.launch({channel:process.env.BANANA_CHROMIUM_CHANNEL || 'chromium-headless-shell'});
 const results=[];
 try{
  for(const width of [375,768,1440]){
   const context=await browser.newContext({viewport:{width,height:1000},reducedMotion:'reduce'});
-  for(const path of ['/','/blog/','/blog/optimizing-calendar-rendering-with-ai/','/about','/support','/privacy','/terms']){
+  for(const path of ['/','/email/','/calendar/','/local-ai/','/compare/','/compare/banana-vs-superhuman/','/compare/banana-vs-sunsama/','/blog/','/blog/optimizing-calendar-rendering-with-ai/','/about','/support','/privacy','/terms']){
    const page=await context.newPage(); const errors=[];
    page.on('pageerror',e=>errors.push(e.message));
    const response=await page.goto(base+path,{waitUntil:'networkidle'});
-   await page.evaluate(()=>document.fonts.ready);
+   await page.evaluate(async()=>{
+    await document.fonts.ready;
+    const images=[...document.images];
+    images.forEach(img=>{if(img.loading==='lazy')img.loading='eager'});
+    await Promise.allSettled(images.map(img=>img.decode()));
+   });
    const check=await page.evaluate(()=>({width:innerWidth,scrollWidth:document.documentElement.scrollWidth,h1:document.querySelectorAll('h1').length,main:document.querySelectorAll('main').length,images:[...document.images].filter(i=>!i.complete||!i.naturalWidth).map(i=>i.src),navVisible:[...document.querySelectorAll('header nav a')].filter(a=>a.getClientRects().length).map(a=>a.textContent)}));
-   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length;
+   const scene=path!=='/'||await page.evaluate(()=>{
+    const chrome=document.querySelector('.scene > .app-chrome');
+    const email=document.querySelector('.scene > .panel-mail').getBoundingClientRect();
+    const calendar=document.querySelector('.scene > .panel-calendar').getBoundingClientRect();
+    const requestCard=document.querySelector('.thread-message.request');
+    const request=getComputedStyle(requestCard);
+    const replyCard=document.querySelector('.thread-message.reply');
+    const reply=getComputedStyle(replyCard);
+    const lanes=document.querySelector('.calendar .lanes').getBoundingClientRect();
+    const aligned=innerWidth<=680 ? Math.abs(email.bottom-calendar.top)<1
+     : Math.abs(email.right-calendar.left)<1&&Math.abs(email.top-calendar.top)<1&&
+       Math.abs(requestCard.getBoundingClientRect().top-lanes.top)<1&&Math.abs(replyCard.getBoundingClientRect().bottom-lanes.bottom)<1;
+    return chrome.getBoundingClientRect().height>0&&chrome.textContent.trim()==='Banana'&&aligned&&
+     ['border','borderRadius','padding','backgroundColor'].every(property=>request[property]===reply[property]);
+   });
+   const calendarSync=path!=='/'||await page.locator('.busy-pair tbody tr').evaluateAll(rows=>
+    rows.length===2&&rows.every((row,index)=>{
+     const cells=[...row.cells];
+     const blockerColumn=1-index;
+     const times=cells.map(cell=>cell.querySelector('.busy-time')?.textContent);
+     const labels=cells.map(cell=>cell.querySelector('strong')?.textContent);
+     return cells.length===2&&times[0]&&times[0]===times[1]&&
+      labels.every((label,column)=>label&&(label==='Busy')===(column===blockerColumn));
+    }));
+   const bookingLayout=path!=='/'||await page.locator('#booking-feature').evaluate(section=>{
+    const illustration=section.querySelector('.booking-art').getBoundingClientRect();
+    const copy=section.querySelector('.feature-copy').getBoundingClientRect();
+    return section.querySelector('h2').textContent==='Scheduling built in'&&
+     (matchMedia('(max-width:680px)').matches ? copy.bottom<=illustration.top : illustration.right<=copy.left);
+   });
+   const passed=response.status()===200&&check.scrollWidth<=width&&check.h1===1&&check.main===1&&!check.images.length&&!errors.length&&scene&&calendarSync&&bookingLayout;
    results.push({width,path,status:response.status(),passed,...check,errors});
    if(['/blog/','/blog/optimizing-calendar-rendering-with-ai/'].includes(path)&&(width===375||width===1440))await page.screenshot({path:new URL(`blog${path==='/blog/'?'-index':'-article'}-${width}.png`,out).pathname,fullPage:true});
    if(path==='/blog/'){
-    await page.locator('.post-row h2 a').first().click();
-    if(!page.url().endsWith('/blog/optimizing-calendar-rendering-with-ai/'))throw new Error('Blog article navigation failed');
+    const article='/blog/optimizing-calendar-rendering-with-ai/';
+    await page.locator(`.post-row h2 a[href="${article}"]`).click();
+    await page.waitForURL(url=>url.pathname===article);
    }
    await page.close();
   }
@@ -27,7 +63,174 @@ try{
  }
  const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:375,height:900}});
  const page=await context.newPage();await page.goto(base+'/blog/optimizing-calendar-rendering-with-ai/');
- results.push({case:'no-javascript',passed:await page.getByRole('heading',{level:1,name:'15 ms to 2.3 ms: an AI-driven hill climb on our calendar renderer'}).isVisible()});await context.close();
+ results.push({case:'blog-no-javascript',passed:await page.getByRole('heading',{level:1,name:'From 15 ms to 2.3 ms in our calendar renderer'}).isVisible()});
+ await page.goto(base);
+ results.push({case:'homepage-no-javascript',passed:
+  await page.getByText('Reply sent',{exact:true}).isVisible() &&
+  await page.getByText('✓ Booked at 11:00 AM',{exact:true}).isVisible() &&
+  !await page.getByRole('button',{name:'Replay'}).isVisible()});
+ await context.close();
+ const homepage=await browser.newPage({viewport:{width:390,height:900}});
+ await homepage.goto(base);
+ const launchLayout=await homepage.evaluate(()=>{
+  const buttons=document.querySelector('.intro .download-actions');
+  const beta=document.querySelector('.intro .beta-link');
+  return beta.getBoundingClientRect().top>=buttons.getBoundingClientRect().bottom&&
+   getComputedStyle(beta).fontSize==='12px';
+ });
+ const scene=homepage.locator('.scene');
+ await scene.getByText('Drafted by Banana',{exact:true}).waitFor();
+ await homepage.waitForFunction(()=>document.querySelector('.scene').dataset.stage==='moving');
+ const manualMove=(await homepage.locator('#status').textContent())==='You move Design review on Work to 2 PM.';
+ const chromeTitle=(await scene.locator('.app-chrome').textContent()).trim()==='Banana';
+ await homepage.waitForFunction(()=>{
+  const offset=name=>new DOMMatrixReadOnly(getComputedStyle(document.querySelector('.'+name+' .block')).transform).m41;
+  return offset('work')>0&&offset('personal')===0&&offset('studio')===0;
+ });
+ const hasSendPointer=await scene.locator('.send-cursor').count()===1;
+ await homepage.waitForFunction(()=>document.querySelector('.scene').dataset.stage==='synced');
+ await homepage.getByRole('button',{name:'Replay',exact:true}).click();
+ await homepage.getByRole('button',{name:'Skip animation',exact:true}).click();
+ const skipped=await scene.getAttribute('data-stage')==='synced';
+ const gallery=homepage.getByRole('group',{name:'Calendar screenshot device'});
+ await gallery.getByRole('button',{name:'Mac',exact:true}).click();
+ const currentSlide=homepage.locator('.plan-slide[data-position="current"]');
+ await homepage.locator('.plan-slide[data-position="current"][data-device="Mac"]').waitFor();
+ const macShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/mac-plan.webp'&&
+  await gallery.getByRole('button',{name:'Mac',exact:true}).getAttribute('aria-pressed')==='true';
+ await gallery.getByRole('button',{name:'iPad',exact:true}).click();
+ await homepage.locator('.plan-slide[data-position="current"][data-device="iPad"]').waitFor();
+ const ipadShown=await currentSlide.locator('a').getAttribute('href')==='/assets/img/ipad-day.webp'&&
+  await currentSlide.locator('img').getAttribute('height')==='1090';
+ await homepage.getByRole('navigation',{name:'Features'}).getByRole('link',{name:'Booking',exact:true}).click();
+ await homepage.getByText('✓ Booked at 11:00 AM',{exact:true}).waitFor();
+ results.push({case:'homepage-story',passed:launchLayout&&manualMove&&chromeTitle&&hasSendPointer&&skipped&&macShown&&ipadShown&&
+  homepage.url().endsWith('#booking-feature')&&
+  await homepage.getByText('2 PM · 30-minute intro',{exact:true}).isVisible()});
+ await homepage.close();
+ for(const width of [320,390,1440]){
+  const touch=width<500;
+  const carouselPage=await browser.newPage({viewport:{width,height:900},hasTouch:touch,reducedMotion:touch?'reduce':'no-preference'});
+  await carouselPage.goto(base.replace(/\/$/,'')+'/#screenshots');
+  const carousel=carouselPage.getByRole('region',{name:'Calendar app screenshots'});
+  const stage=carousel.locator('.plan-stage');
+  const selected=carousel.locator('.plan-slide[data-position="current"]');
+  async function shows(device){
+   await stage.evaluate(el=>Promise.all(el.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>{}))));
+   return carousel.evaluate((el,device)=>{
+    const stage=el.querySelector('.plan-stage').getBoundingClientRect();
+    const current=el.querySelector('.plan-slide[data-position="current"]');
+    const left=el.querySelector('.plan-slide[data-position="previous"]').getBoundingClientRect();
+    const right=el.querySelector('.plan-slide[data-position="next"]').getBoundingClientRect();
+    const center=current.getBoundingClientRect();
+    const picker=el.querySelector('.plan-device-picker button[aria-pressed="true"]');
+    const buttons=[...el.querySelectorAll('.plan-device-controls button')].map(button=>button.getBoundingClientRect());
+    return current.dataset.device===device&&picker.dataset.device===device&&
+     Math.abs((center.left+center.right-stage.left-stage.right)/2)<1&&
+     left.left<stage.left&&left.right-stage.left>=18&&right.right>stage.right&&stage.right-right.left>=18&&
+     center.left>=left.right&&center.right<=right.left&&
+     buttons.every(button=>button.left>=stage.left&&button.right<=stage.right)&&
+     [...el.querySelectorAll('.plan-slide[aria-hidden="true"] a')].every(link=>link.tabIndex===-1);
+   },device);
+  }
+  let passed=true;
+  for(const device of ['Mac','iPhone','iPad']){
+   await carousel.getByRole('button',{name:'Next device'}).click();
+   passed=await shows(device)&&passed;
+  }
+  const previous=carousel.getByRole('button',{name:'Previous device'});
+  await previous.click();
+  passed=await shows('iPhone')&&passed;
+  await previous.press('ArrowLeft');
+  passed=await shows('Mac')&&passed;
+  await stage.scrollIntoViewIfNeeded();
+  const bounds=await stage.boundingBox();
+  if(touch){
+   const cdp=await carouselPage.context().newCDPSession(carouselPage);
+   const y=Math.round(bounds.y+bounds.height/2), x=Math.round(bounds.x+bounds.width/2);
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:x-95,y}]});
+   await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }else{
+   await carouselPage.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+   await carouselPage.mouse.wheel(80,0);
+  }
+  await carouselPage.waitForFunction(()=>document.querySelector('.plan-slide[data-position="current"]').dataset.device==='iPhone');
+  passed=await shows('iPhone')&&passed;
+  await carousel.getByRole('button',{name:'Previous device'}).click();
+  passed=await shows('Mac')&&await selected.locator('a').getAttribute('href')==='/assets/img/mac-plan.webp'&&passed;
+  results.push({case:'device-carousel',width,passed});
+  await carouselPage.close();
+ }
+ const carouselUrl=base.replace(/\/$/,'')+'/#screenshots';
+ const autoplayPage=await browser.newPage({viewport:{width:1440,height:900}});
+ await autoplayPage.clock.install();
+ await autoplayPage.goto(base);
+ const autoplayStage=autoplayPage.locator('.plan-stage');
+ const autoplaySlide=autoplayStage.locator('[data-position="current"]');
+ await autoplayPage.clock.fastForward(11000);
+ const holdsOffscreen=await autoplaySlide.getAttribute('data-device')==='iPad';
+ await autoplayPage.locator('#screenshots').scrollIntoViewIfNeeded();
+ await autoplayPage.getByRole('button',{name:'Stop carousel autoplay'}).waitFor();
+ await autoplayPage.clock.fastForward(5100);
+ await autoplayStage.locator('[data-position="current"][data-device="Mac"]').waitFor();
+ await autoplayPage.clock.fastForward(5100);
+ await autoplayStage.locator('[data-position="current"][data-device="iPhone"]').waitFor();
+ await autoplayPage.getByRole('button',{name:'Next device'}).click();
+ await autoplayStage.locator('[data-position="current"][data-device="iPad"]').waitFor();
+ await autoplayPage.evaluate(()=>scrollTo(0,0));
+ await autoplayPage.clock.fastForward(11000);
+ await autoplayStage.scrollIntoViewIfNeeded();
+ await autoplayPage.clock.fastForward(11000);
+ results.push({case:'carousel-autoplay-stays-stopped',passed:holdsOffscreen&&
+  await autoplaySlide.getAttribute('data-device')==='iPad'&&
+  await autoplayPage.locator('#plan-stop').isHidden()});
+ const queue=await autoplayStage.evaluate(el=>{
+  const next=document.querySelector('[data-step="1"]');
+  next.click();
+  const motion=el.getAnimations({subtree:true});
+  next.click();
+  next.click();
+  return motion.length===4&&motion.every(animation=>animation.playState==='running');
+ });
+ await autoplayStage.locator('[data-position="current"][data-device="iPad"]').waitFor();
+ await autoplayStage.evaluate(el=>Promise.allSettled(el.getAnimations({subtree:true}).map(animation=>animation.finished)));
+ results.push({case:'carousel-input-preserves-motion',passed:queue&&
+  await autoplayStage.locator('.plan-buffer:not([data-position="parked"])').count()===0});
+ await autoplayPage.close();
+
+ const touchAutoplay=await browser.newPage({viewport:{width:390,height:900},hasTouch:true});
+ await touchAutoplay.clock.install();
+ await touchAutoplay.goto(carouselUrl);
+ await touchAutoplay.getByRole('button',{name:'Stop carousel autoplay'}).waitFor();
+ await touchAutoplay.clock.fastForward(5100);
+ await touchAutoplay.locator('.plan-slide[data-position="current"][data-device="Mac"]').waitFor();
+ await touchAutoplay.getByRole('button',{name:'Next device'}).tap();
+ const touchSlide=touchAutoplay.locator('.plan-slide[data-position="current"][data-device="iPhone"]');
+ await touchSlide.waitFor();
+ await touchAutoplay.clock.fastForward(16000);
+ results.push({case:'carousel-touch-stops-autoplay',passed:await touchSlide.count()===1&&
+  await touchAutoplay.locator('#plan-stop').isHidden()});
+ await touchAutoplay.close();
+
+ const reducedCarousel=await browser.newPage({viewport:{width:390,height:900},reducedMotion:'reduce'});
+ await reducedCarousel.clock.install();
+ await reducedCarousel.goto(carouselUrl);
+ await reducedCarousel.clock.fastForward(16000);
+ results.push({case:'carousel-reduced-motion',passed:
+  await reducedCarousel.locator('#plan-stop').isHidden()&&
+  await reducedCarousel.locator('.plan-slide[data-position="current"]').getAttribute('data-device')==='iPad'});
+ await reducedCarousel.close();
+ const compare=await browser.newPage({viewport:{width:320,height:850},reducedMotion:'reduce'});
+ await compare.goto(base+'/compare/');
+ const comparisons=await compare.locator('.compare-list a').evaluateAll(links=>links.map(link=>link.href));
+ for(const url of comparisons){
+  const reply=await compare.goto(url);
+  const fits=await compare.evaluate(()=>document.documentElement.scrollWidth<=innerWidth);
+  results.push({case:'comparison-mobile',path:new URL(url).pathname,passed:reply.status()===200&&fits&&
+   await compare.getByRole('heading',{name:'Local AI in Banana'}).isVisible()});
+ }
+ await compare.close();
  writeFileSync(new URL('layout.json',out),JSON.stringify(results,null,2)+'\n');
  console.log(JSON.stringify({checks:results.length,failures:results.filter(r=>!r.passed)},null,2));
  if(results.some(r=>!r.passed))process.exitCode=1;

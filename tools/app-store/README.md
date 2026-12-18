@@ -64,13 +64,26 @@ python3 -u tools/app-store/generate.py --flavour calendar-only --platform ipad -
 python3 -u tools/app-store/generate.py --flavour calendar-only --platform mac --keep-output
 ```
 
+## Email launch media
+
+The Email launch flavour captures Calendar, Email, and local AI in the native app with sample data. The package contains raw captures and composed store screenshots for iPhone, iPad, and Mac, English listing copy, header and search artwork, and recorded iPhone and iPad App Previews. [Email launch package](../../AppStore/Generated/email-launch/) · [Capture configuration](flavours/email-launch.json)
+
+Use the existing test simulators and keep the output directory when refreshing individual platforms. The Email flavour captures the Mac app offscreen.
+
+```sh
+python3 tools/app-store/generate.py --flavour email-launch --platform iphone --ios-udid <phone-udid> --keep-output
+python3 tools/app-store/generate.py --flavour email-launch --platform ipad --ios-udid <ipad-udid> --keep-output
+python3 tools/app-store/generate.py --flavour email-launch --platform mac --keep-output
+python3 LandingPage/build_site.py captures
+```
+
+The App Previews are recorded from real app interactions driven by the Email launch UI test. The storyboard describes that capture. Review the prepared package against the exact release build before placement. [Preview storyboard](metadata/email-launch/app-preview-storyboard.md) · [UI test](../../BananaUITests/EmailLaunchMediaUITest.swift) · [Submission checklist](metadata/email-launch/submission-checklist.md)
+
 ## Requirements
 
 - Xcode with the simulator runtimes named in `manifest.json`.
 - Python 3 and Pillow.
-- Mac captures use the visible WindowServer window so sidebar and toolbar materials composite
-  correctly. The login session must be unlocked and `screencapture` needs Screen Recording access.
-  Five windows open and close on the desktop, so run it when the screen is free.
+- The default Mac capture uses the visible WindowServer window so sidebar and toolbar materials composite correctly. It requires an unlocked login session, Screen Recording access for `screencapture`, and an idle desktop. The Email launch flavour uses the offscreen Debug capture route.
 - The Mac capture runs the **Beta** variant (`BananaMacBeta`, signed), never the daily app's
   target: Beta has its own bundle id and its own data folder, so a capture cannot read or change
   the data of the Banana installed on the Mac. Signing may need the developer portal; pass the
@@ -97,8 +110,7 @@ required for deterministic exports. The site remains the visual reference. Scree
 same IBM Plex Mono (bundled under its OFL license), cream/ink/yellow and pastel accents.
 
 `generate.py` reuses `.build/sim`; pass the repository's existing phone/iPad UDIDs as shown in
-AGENTS.md. Shut down each simulator after capture. Mac captures open visible windows: wait for an
-idle desktop. Never substitute old raw captures for fresh capture evidence without labeling them.
+AGENTS.md. Shut down each simulator after capture. Wait for an idle desktop when running a visible Mac capture. Record the source of the raw captures when reusing images.
 
 The validator rejects alpha channels and PNG transparency, including otherwise opaque RGBA Watch
 captures. Raw evidence stays untouched; Watch upload copies are flattened against black.

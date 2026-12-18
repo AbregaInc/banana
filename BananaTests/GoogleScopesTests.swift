@@ -1,7 +1,7 @@
 import XCTest
 
 final class GoogleScopesTests: XCTestCase {
-    func testEveryConsentAsksForExactlyTheVerifiedSet() {
+    func testCalendarAndEmailConsentAsksForExactlyTheVerifiedSet() {
         XCTAssertEqual(GoogleScopes.all, [
             "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
             "https://www.googleapis.com/auth/calendar.events",
@@ -9,12 +9,13 @@ final class GoogleScopesTests: XCTestCase {
             "https://www.googleapis.com/auth/contacts.readonly",
             "https://www.googleapis.com/auth/gmail.modify",
         ])
+        XCTAssertEqual(GoogleScopes.SignInRequest.calendarAndEmail.scopes, GoogleScopes.all)
     }
     func testItCarriesWhatCalendarAndMailEachNeed() {
         let all = Set(GoogleScopes.all)
         XCTAssertTrue(all.isSuperset(of: [GoogleScopes.calendarEvents, GoogleScopes.calendarList]))
         XCTAssertTrue(all.isSuperset(of: [MailScopes.gmailModify] + MailScopes.senderPhotos))
-        XCTAssertEqual(EmailSetup.gmailScope, MailScopes.gmailModify)
+        XCTAssertEqual(GoogleScopes.Permission.gmail.scopes, [MailScopes.gmailModify])
     }
 }
 

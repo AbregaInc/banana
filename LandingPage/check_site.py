@@ -48,14 +48,16 @@ AVOID = ["ai-powered", "ai powered", "automatically organi", "never miss", "batt
          "no data collected", "replaces calendar", "replaces your calendar", "skip ads", "ad skip",
          "skips ads", "ad-free", "accurate", "precise", "adherence", "diagnos", "treat"]
 PRICE = re.compile(r"[$€£]\s?\d|\bfree\b|\bpricing\b|\bsubscription\b|\bper month\b", re.I)
-MUST_SAY = ["does not give medical advice", "Apple Intelligence", "Google account", "approximate"]
+MEAL_CLAIM = re.compile(r"\b(?:food|meals?|nutrition)\b", re.I)
+MEAL_QUALIFICATIONS = ("does not give medical advice", "Apple Intelligence", "approximate")
 NO_WATCH = ["apple watch", "watchos"]
 PRODUCT_PAGES = ["index.html", "about.html", "support.html"]
 
 FRONT_PAGE_BUDGET = 900_000
 ABOVE_THE_FOLD_BUDGET = 320_000
 PREVIEW_BUDGET = 10_000_000
-SOCIAL_VIDEO = "/assets/video/social.mp4"
+SOCIAL_IMAGE = "/assets/img/social-email-calendar.png"
+SOCIAL_VIDEO = "/assets/video/social-email-calendar.mp4"
 
 
 class Page(HTMLParser):
@@ -84,6 +86,8 @@ class Page(HTMLParser):
                 self.meta["canonical"] = a["href"]
             else:
                 self.refs.append(a["href"])
+        if tag == "script" and a.get("src"):
+            self.refs.append(a["src"])
         if tag == "a" and a.get("href"):
             self.links.append(a["href"])
         if tag == "meta":
@@ -114,11 +118,13 @@ def local(ref: str) -> Path | None:
 def check() -> list[str]:
     faults: list[str] = []
     from mac_release import validate as validate_mac_release
-    download_ready = False
-    try:
-        download_ready = validate_mac_release(SITE) is not None
-    except (AssertionError, ValueError, KeyError, OSError, TypeError) as error:
-        faults.append(f"Mac download configuration is invalid: {error}")
+    downloads = set()
+    for channel, route in (("stable", "/download/mac"), ("beta", "/download/mac-beta")):
+        try:
+            if validate_mac_release(SITE, channel):
+                downloads.add(route)
+        except (AssertionError, ValueError, KeyError, OSError, TypeError) as error:
+            faults.append(f"{route} configuration is invalid: {error}")
     css = (SITE / "styles.css").read_text(encoding="utf-8")
     css_files = [SITE / u.lstrip("/") for u in re.findall(r'url\("(/[^"]+)"\)', css)]
     for file in css_files:
@@ -184,7 +190,7 @@ def check() -> list[str]:
                     faults.append(f"{name}: {link} leads nowhere on the page")
             elif link.startswith("/"):
                 path = link.split("#")[0]
-                if path == "/download/mac" and download_ready:
+                if path in downloads:
                     continue
                 if not (local(path).exists() or (path != "/" and local(path + ".html").exists())):
                     faults.append(f"{name}: {link} isn't a page of the site")
@@ -218,7 +224,8 @@ def check() -> list[str]:
     found = PRICE.search(text)
     if found:
         faults.append(f"the page talks about price (“{found.group(0)}”); pricing is undecided")
-    for words in MUST_SAY:
+    required = ("Google account", *MEAL_QUALIFICATIONS) if MEAL_CLAIM.search(lowered) else ("Google account",)
+    for words in required:
         if words.lower() not in lowered:
             faults.append(f"the page no longer says “{words}”")
     if app_store and app_store not in front.links:
@@ -227,16 +234,20 @@ def check() -> list[str]:
         faults.append("the page has no link to the TestFlight")
     if front.meta.get("canonical") != "https://bananatheapp.com/":
         faults.append("the canonical address isn't https://bananatheapp.com/")
-    if front.meta.get("og:image", "").replace("https://bananatheapp.com", "") != "/assets/img/social.png":
-        faults.append("the social preview image isn't the one in assets/img")
+    if front.meta.get("og:image") != f"https://bananatheapp.com{SOCIAL_IMAGE}":
+        faults.append(f"the homepage preview image isn't {SOCIAL_IMAGE}")
+    elif not local(SOCIAL_IMAGE).is_file():
+        faults.append(f"missing homepage preview image {SOCIAL_IMAGE}")
+    elif Image and Image.open(local(SOCIAL_IMAGE)).size != (1200, 630):
+        faults.append("the homepage preview image isn't 1200×630")
     faults += check_preview_video(front.meta)
 
-    scene_files = [SITE / f"assets/img/room-{name}.png" for name in ("work", "personal", "studio")]
-    for file in scene_files:
-        if not file.is_file(): faults.append(f"scene image missing: {file.name}")
+    homepage_code = {file for ref in front.refs if (file := local(ref)) and file.suffix in {".css", ".js"} and file.is_file()}
+    for file in homepage_code:
+        home_files.extend(local(ref) for ref in re.findall(r'url\("(/[^"]+)"\)', file.read_text()))
     eager = [local(i["src"]) for i in front.images if i.get("loading") != "lazy"]
     lazy = [local(i["src"]) for i in front.images if i.get("loading") == "lazy"]
-    shell = [SITE / "index.html", *home_files, *scene_files]
+    shell = [SITE / "index.html", *home_files, *homepage_code]
     first = sum(f.stat().st_size for f in {*shell, *eager} if f and f.exists())
     whole = first + sum(f.stat().st_size for f in set(lazy) - set(eager) if f and f.exists())
     print(f"first screen {first / 1000:.0f} KB (budget {ABOVE_THE_FOLD_BUDGET // 1000}), "

@@ -34,8 +34,12 @@ final class OnboardingStore: NSObject, ObservableObject {
     @Published private(set) var copies: CopiesState = .idle
 
     @Published private(set) var connectProblem: String?
-    @Published private(set) var settlingEmail = false
     @Published private(set) var emailOutcome: EmailSetup.Outcome?
+    #if DEBUG
+    @Published private(set) var sampleConnected = !ProcessInfo.processInfo.arguments.contains("--onboarding-start-disconnected")
+    #endif
+    private let pendingEmailKey = "onboardingPendingEmailAccounts"
+    private var emailPolicyWatch: AnyCancellable?
 
     static var emailInBuild: Bool {
         #if DEBUG
@@ -59,6 +63,10 @@ final class OnboardingStore: NSObject, ObservableObject {
             guard let self, self.locationStatus != status else { return }
             self.locationStatus = status
         }
+        let access = FeatureAccessStore.shared
+        emailPolicyWatch = access.$policyLoaded.combineLatest(access.$emailAvailable)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _, _ in self?.reconcilePendingEmail() }
     }
 
     func finish() {
@@ -69,9 +77,16 @@ final class OnboardingStore: NSObject, ObservableObject {
 
     func connectCalendarAndEmail() async -> ConnectAttempt {
         connectProblem = nil
+        #if DEBUG
+        if OnboardingView.isSample {
+            sampleConnected = true
+            settleEmail()
+            return .connected
+        }
+        #endif
         let google = GoogleCalendarService.shared
         await google.restoreIfNeeded()
-        let granted = await google.connect()
+        let granted = await google.connect(request: EmailSetup.signInRequest(inBuild: Self.emailInBuild))
         tick += 1
         guard granted != nil, calendarGranted else {
             let attempt: ConnectAttempt = google.lastError.map { .failed($0) } ?? .cancelled
@@ -80,26 +95,32 @@ final class OnboardingStore: NSObject, ObservableObject {
         }
         CalendarWriteBack.shared.refreshCalendars()
         Log.sync.notice("google calendar connect finished connected=true")
-        await settleEmail()
+        settleEmail()
         return .connected
     }
 
-    func settleEmail(waiting timeout: Duration = .seconds(6)) async {
-        settlingEmail = true
-        defer { settlingEmail = false }
-        let gmailGranted = Self.gmailGrantedAccounts.isEmpty == false
-        var eligible: Bool? = Self.sampleEligibility
-        if eligible == nil, Self.emailInBuild, gmailGranted {
-            let access = FeatureAccessStore.shared
-            let deadline = ContinuousClock.now + timeout
-            while !access.policyLoaded, ContinuousClock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(200))
-            }
-            eligible = access.policyLoaded ? access.emailAvailable : nil
-        }
+    func settleEmail() {
+        let accounts = Self.gmailGrantedAccounts
         let outcome = EmailSetup.outcome(inBuild: Self.emailInBuild,
-                                         gmailGranted: gmailGranted, eligible: eligible)
-        emailOutcome = outcome
+                                         gmailGranted: !accounts.isEmpty, eligible: Self.emailEligibility)
+        applyEmail(outcome, accounts: accounts)
+    }
+
+    private func reconcilePendingEmail() {
+        guard let pending = UserDefaults.standard.stringArray(forKey: pendingEmailKey),
+              let eligible = Self.emailEligibility else { return }
+        let accounts = Self.gmailGrantedAccounts.filter { pending.contains($0) }
+        guard !accounts.isEmpty else { return }
+        applyEmail(EmailSetup.outcome(inBuild: Self.emailInBuild, gmailGranted: true, eligible: eligible), accounts: accounts)
+    }
+
+    private func applyEmail(_ outcome: EmailSetup.Outcome, accounts: [String]) {
+        if emailOutcome != outcome { emailOutcome = outcome }
+        if outcome == .off(.eligibilityUnknown) {
+            UserDefaults.standard.set(accounts, forKey: pendingEmailKey)
+        } else {
+            UserDefaults.standard.removeObject(forKey: pendingEmailKey)
+        }
     }
 
     private static var gmailGrantedAccounts: [String] {
@@ -108,17 +129,21 @@ final class OnboardingStore: NSObject, ObservableObject {
             return ProcessInfo.processInfo.arguments.contains("--onboarding-gmail-unticked") ? [] : ["noor@plan.example"]
         }
         #endif
-        guard !EmailSetup.gmailScope.isEmpty else { return [] }
-        return GoogleCalendarService.shared.accounts
-            .filter { $0.grantedScopes.contains(EmailSetup.gmailScope) }.map(\.email)
+        let scopes = GoogleScopes.Permission.gmail.scopes
+        guard !scopes.isEmpty else { return [] }
+        let restored = GoogleCalendarService.shared.accounts
+            .filter { Set(scopes).isSubset(of: Set($0.grantedScopes)) }.map(\.email)
+        let cloud = FeatureAccessStore.shared.cachedMailAccounts ?? []
+        return Array(Set((restored + cloud).map { $0.lowercased() })).sorted()
     }
 
-    private static var sampleEligibility: Bool? {
+    private static var emailEligibility: Bool? {
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if arguments.contains("--onboarding-sample") { return arguments.contains("--onboarding-email-eligible") }
         #endif
-        return nil
+        let access = FeatureAccessStore.shared
+        return access.policyLoaded ? access.emailAvailable : nil
     }
 
     func loadCopyPreview() async {
@@ -148,6 +173,12 @@ final class OnboardingStore: NSObject, ObservableObject {
     }
 
     func keepViewingOnly() {
+        #if DEBUG
+        if OnboardingView.isSample {
+            copiesAnswer = .off
+            return
+        }
+        #endif
         CalendarWriteBack.shared.keepViewingOnly()
         copiesAnswer = .off
     }
@@ -180,6 +211,7 @@ final class OnboardingStore: NSObject, ObservableObject {
         if !notificationsKnown { notificationsKnown = true }
         LocationAccess.shared.recheck()
         await GoogleCalendarService.shared.restoreIfNeeded()
+        reconcilePendingEmail()
         refreshEventKitAuthorization()
         let allowed = notificationsGranted
         HubStatusStore.shared.update { $0.notificationsAllowed = allowed }

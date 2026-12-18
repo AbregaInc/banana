@@ -100,7 +100,7 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertTrue(open.waitForExistence(timeout: 6), "the yes did not lead to the receipt")
         XCTAssertTrue(text(containing: "12 on Work", in: app).exists, "the receipt doesn't list the copies")
         let email = app.descendants(matching: .any)["onboarding.receipt.email"]
-        XCTAssertTrue(email.label.contains("On"), "an eligible account with Gmail granted doesn't get Email: \(email.label)")
+        XCTAssertTrue(email.label.contains("Connected"), "an eligible account with Gmail granted doesn't get Email: \(email.label)")
         XCTAssertFalse(app.buttons["Back"].exists, "Back from a receipt of what was applied")
         pause(0.6)
         keep(app, "receipt")
@@ -143,7 +143,7 @@ final class OnboardingWalkUITest: XCTestCase {
         app.buttons["onboarding.copies.keep"].firstMatch.waitForExistence(timeout: 6) ? app.buttons["onboarding.copies.keep"].tap() : ()
         XCTAssertTrue(app.buttons["onboarding.open"].waitForExistence(timeout: 6))
         let email = app.descendants(matching: .any)["onboarding.receipt.email"]
-        XCTAssertTrue(email.label.contains("Off"), "Email came on for an account not offered it: \(email.label)")
+        XCTAssertTrue(email.label.contains("Unavailable"), "Email came on for an account not offered it: \(email.label)")
         keep(app, "receipt-without-email")
     }
 
@@ -258,6 +258,7 @@ final class OnboardingWalkUITest: XCTestCase {
         walk = "first"
         let app = XCUIApplication()
         app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan",
+                               "--onboarding-stable",
                                "-onboardingCompleted", "NO", "-onboardingStep", "welcome", "-finishSetupDismissed", "NO",
                                "-remindersAskedNotAllowed", "NO"]
         app.withoutSpaceSync()
@@ -482,6 +483,101 @@ final class OnboardingWalkUITest: XCTestCase {
         pause(0.8)
         keep(app, "plan-menu")
         XCTAssertTrue(app.buttons["Finish setup"].firstMatch.waitForExistence(timeout: 3), "the plan's menu has no Finish setup")
+    }
+
+    func testEmailOnboardingScreenshots() {
+        continueAfterFailure = false
+        walk = "email-onboarding"
+        let app = launchConnectionSample(at: "welcome")
+        let go = app.buttons["onboarding.continue"]
+        XCTAssertTrue(go.waitForExistence(timeout: 25))
+        keep(app, "welcome")
+        go.tap()
+
+        let modules = app.buttons["onboarding.module.everything"]
+        if modules.waitForExistence(timeout: 3) {
+            pause(0.5)
+            keep(app, "modules")
+            go.tap()
+        }
+
+        let skip = app.buttons["onboarding.skip"]
+        XCTAssertTrue(text(containing: "When do you wake up?", in: app).waitForExistence(timeout: 6))
+        pause(0.5)
+        keep(app, "wake")
+        skip.tap()
+        XCTAssertTrue(text(containing: "When do you wind down?", in: app).waitForExistence(timeout: 6))
+        pause(0.5)
+        keep(app, "wind-down")
+        skip.tap()
+
+        let google = app.buttons["google.continue"]
+        XCTAssertTrue(google.waitForExistence(timeout: 6))
+        XCTAssertFalse(app.buttons["onboarding.connect.calendarAndEmail"].exists)
+        XCTAssertFalse(app.buttons["onboarding.connect.calendarOnly"].exists)
+        XCTAssertFalse(app.buttons["onboarding.notNow"].exists)
+        pause(0.5)
+        keep(app, "connect-google")
+        google.tap()
+
+        XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8))
+        pause(0.5)
+        keep(app, "which-calendars-make-you-busy")
+        go.tap()
+
+        let copies = app.buttons["onboarding.copies.create"]
+        XCTAssertTrue(copies.waitForExistence(timeout: 8))
+        XCTAssertTrue(waitUntil(timeout: 10) { copies.isEnabled })
+        XCTAssertEqual(copies.label, "Create 12 Busy events")
+        pause(0.5)
+        keep(app, "review-busy-copies")
+        copies.tap()
+
+        let openEmail = app.buttons["onboarding.openEmail"]
+        XCTAssertTrue(openEmail.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.receipt.email"].label.contains("Connected"))
+        pause(0.5)
+        keep(app, "setup-complete")
+        openEmail.tap()
+
+        XCTAssertTrue(app.collectionViews["mail.list"].firstMatch.waitForExistence(timeout: 20))
+        pause(0.8)
+        keep(app, "first-inbox")
+    }
+
+    func testDecliningEmailInGoogleStillSetsUpCalendar() {
+        continueAfterFailure = false
+        walk = "email-declined"
+        let app = launchConnectionSample(at: "connect", gmailGranted: false)
+        let google = app.buttons["google.continue"]
+        XCTAssertTrue(google.waitForExistence(timeout: 25))
+        XCTAssertFalse(app.buttons["onboarding.notNow"].exists)
+        google.tap()
+
+        XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8))
+        app.buttons["onboarding.continue"].tap()
+        let viewingOnly = app.buttons["onboarding.copies.keep"]
+        XCTAssertTrue(viewingOnly.waitForExistence(timeout: 8))
+        viewingOnly.tap()
+
+        XCTAssertTrue(app.buttons["onboarding.open"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["onboarding.receipt.email"].label.contains("Not connected"))
+        XCTAssertFalse(app.buttons["onboarding.openEmail"].exists)
+        pause(0.5)
+        keep(app, "calendar-connected")
+    }
+
+    private func launchConnectionSample(at stage: String, gmailGranted: Bool = true) -> XCUIApplication {
+        XCUIDevice.shared.orientation = device == "ipad" ? .landscapeLeft : .portrait
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "--no-space-sync", "--modules", "plan", "-onboardingCompleted", "NO",
+                               "-calendarWriteBack.questionAnswered", "NO", "-calendarWriteBack.userConfigured", "NO",
+                               "--onboarding-sample", "--onboarding-email-eligible", "--onboarding-start-disconnected",
+                               "--mail-fresh", "--onboarding-step", stage]
+        if !gmailGranted { app.launchArguments.append("--onboarding-gmail-unticked") }
+        app.withoutSpaceSync()
+        app.launch()
+        return app
     }
 
     func test2WhatThePlanAsksAndTheSetupLine() {

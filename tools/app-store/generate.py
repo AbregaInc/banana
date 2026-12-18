@@ -15,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 import wave
 from pathlib import Path
@@ -69,7 +70,13 @@ def run(command: list[str], *, check: bool = True, capture: bool = False) -> str
 
 
 def binary_hash(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def product_code(executable: Path) -> Path:
+    debug_library = executable.with_name(executable.name + ".debug.dylib")
+    return debug_library if debug_library.is_file() else executable
 
 
 def record_captures(output: Path, platform: str, executable: Path, before: str) -> None:
@@ -171,15 +178,16 @@ def check_modules(manifest: dict, info_plist: Path) -> None:
     """A flavour's capture must come from a build with exactly its modules, never a leftover
     build of the full app: its screens would show what the listed app doesn't have."""
     setting = manifest["flavour"].get("modules_setting")
-    if not setting:
+    modules = manifest["flavour"].get("modules")
+    if setting is None and modules is None:
         return
-    expected = set(base_setting(setting).split())
+    expected = set(base_setting(setting).split() if setting else modules)
     with info_plist.open("rb") as handle:
         carried = set(str(plistlib.load(handle).get("BananaModules", "")).split())
     if carried != expected:
         raise RuntimeError(
             f"{info_plist.parent}: the build carries {sorted(carried) or 'no modules'}, the "
-            f"{manifest['flavour']['name']} set needs {sorted(expected) or 'no modules'} ({setting}). "
+            f"{manifest['flavour']['name']} set needs {sorted(expected) or 'no modules'}. "
             "Build it with the flavour (drop --skip-build / --ios-app / --mac-app)."
         )
 
@@ -363,7 +371,7 @@ def capture_ios(manifest: dict, output: Path, skip_build: bool, ios_app: Path | 
     if not app.exists():
         raise RuntimeError(f"Missing iOS simulator build: {app}")
     check_modules(manifest, app / "Info.plist")
-    executable = app / "Banana"
+    executable = product_code(app / "Banana")
     captured_binary = binary_hash(executable)
     run(["xcrun", "simctl", "uninstall", udid, BUNDLE_ID], check=False)
     run(["xcrun", "simctl", "install", udid, str(app)])
@@ -454,6 +462,36 @@ def capture_watch(manifest: dict, output: Path, skip_build: bool) -> None:
     record_captures(output, "watch", executable, captured_binary)
 
 
+def capture_mac_offscreen(manifest: dict, output: Path, app: Path) -> None:
+    executable = mac_executable(app)
+    product = product_code(executable)
+    captured_binary = binary_hash(product)
+    with tempfile.TemporaryDirectory(prefix="banana-store-mac-") as folder:
+        work = Path(folder)
+        script = work / "capture.txt"
+        for scene in manifest["mac_scenes"]:
+            scene_id = scene["id"]
+            destination = work / scene_id
+            settle = scene.get("settle_seconds", manifest["capture"]["settle_seconds"])
+            width, height = scene.get("window", manifest["capture"]["mac_window"]).split("x")
+            script.write_text(f"size {width} {height}\nwait {settle}\nshot store\n")
+            run([
+                str(executable), "--ui-audit", "--ui-preview", "--disable-icloud", "--no-space-sync", STORE_CAPTURE,
+                "--mail-key-never-ordered", "--mail-key-script", str(script), "--mail-key-out", str(destination),
+                "--appearance", manifest["capture"]["mac_appearance"], "--mac-section", scene["section"],
+                "--modules", manifest["capture"]["mac_modules"], "-onboardingCompleted", "YES",
+                "-planBusyCalendarsLater", "YES", *scene["route"],
+            ])
+            steps = json.loads((destination / "log.json").read_text())
+            shot = next(step["step"] for step in steps if step["label"] == "shot store")
+            raw = output / "raw/mac" / f"{scene_id}.png"
+            shutil.copyfile(destination / f"{shot:03d}.png", raw)
+            run([sys.executable, str(TOOL / "compose.py"), "--platform", "mac",
+                 "--manifest", str(output / "manifest.json"), "--raw", str(raw),
+                 "--output", str(output / "screenshots/mac" / raw.name), "--scene", scene_id])
+    record_captures(output, "mac", product, captured_binary)
+
+
 def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | None = None) -> None:
     if mac_app is not None:
         app = mac_app
@@ -472,7 +510,11 @@ def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | 
     raw_dir.mkdir(parents=True, exist_ok=True)
     final_dir.mkdir(parents=True, exist_ok=True)
     forget_retired_scenes(manifest["mac_scenes"], raw_dir, final_dir)
-    captured_binary = binary_hash(mac_executable(app))
+    if manifest["capture"].get("mac_offscreen"):
+        capture_mac_offscreen(manifest, output, app)
+        return
+    product = product_code(mac_executable(app))
+    captured_binary = binary_hash(product)
     wake_assertion = subprocess.Popen(
         ["caffeinate", "-d", "-u", "-t", "120"],
         stdout=subprocess.DEVNULL,
@@ -512,7 +554,7 @@ def capture_mac(manifest: dict, output: Path, skip_build: bool, mac_app: Path | 
         wake_assertion.terminate()
         wake_assertion.wait()
 
-    record_captures(output, "mac", mac_executable(app), captured_binary)
+    record_captures(output, "mac", product, captured_binary)
 
 
 def write_metadata(output: Path, manifest: dict) -> None:
@@ -523,8 +565,11 @@ def write_metadata(output: Path, manifest: dict) -> None:
         if path.is_file():
             shutil.copy2(path, destination / path.name)
     for filename in ("submission-checklist.md", "app-preview-storyboard.md"):
-        shutil.copy2(TOOL / filename, output / filename)
+        override = source.parent / filename
+        shutil.copy2(override if override.is_file() else TOOL / filename, output / filename)
     for extra in sorted(source.parent.glob("*.md")) if manifest["flavour"].get("metadata") else []:
+        if extra.name in ("submission-checklist.md", "app-preview-storyboard.md"):
+            continue
         shutil.copy2(extra, output / extra.name)
     (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
 

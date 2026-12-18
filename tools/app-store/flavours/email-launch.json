@@ -1,0 +1,384 @@
+{
+  "xcconfig": "tools/app-store/flavours/email-launch.xcconfig",
+  "modules": [
+    "BANANA_MODULE_EMAIL"
+  ],
+  "metadata": "metadata/email-launch/en-US",
+  "output": "AppStore/Generated/email-launch",
+  "landing": "LandingPage/assets/screenshots/email-launch",
+  "capture": {
+    "mac_modules": "email",
+    "mac_appearance": "light",
+    "headline_only": true,
+    "mac_offscreen": true
+  },
+  "iphone_scenes": [
+    {
+      "id": "01-plan",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--mail-fixtures"
+      ],
+      "headline": "Every calendar\nin one place",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.795
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "yellow",
+      "align": "right"
+    },
+    {
+      "id": "02-email",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "mail",
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-pane",
+        "off"
+      ],
+      "headline": "Make time\nfor email",
+      "mode": "feature",
+      "crop": [
+        0,
+        0.045,
+        1,
+        0.9
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "coral",
+      "align": "right"
+    },
+    {
+      "id": "03-reply",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "mail",
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-open",
+        "q3",
+        "--mail-state",
+        "reply"
+      ],
+      "headline": "Reply in\ncontext",
+      "mode": "feature",
+      "crop": [
+        0,
+        0.045,
+        1,
+        0.91
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "align": "right"
+    },
+    {
+      "id": "04-busy",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--busy-question-preview",
+        "--busy-setup-preview",
+        "--mail-fixtures"
+      ],
+      "headline": "No more\ndouble bookings",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.86
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "coral",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "day",
+        "--assistant-canned",
+        "--mail-fixtures"
+      ],
+      "headline": "Plan with\nlocal AI",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.065,
+        1.0,
+        0.82
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "right",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-booking",
+      "route": [
+        "--booking-preview",
+        "--booking-linked",
+        "--mail-fixtures"
+      ],
+      "headline": "Let people\nbook you",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.06,
+        1.0,
+        0.595
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "orange",
+      "align": "left"
+    }
+  ],
+  "ipad_scenes": [
+    {
+      "id": "01-plan",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--mail-fixtures"
+      ],
+      "headline": "Every calendar\nin one place",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "yellow"
+    },
+    {
+      "id": "02-email",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "mail",
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-pane",
+        "off"
+      ],
+      "headline": "Make time\nfor email",
+      "crop": [
+        0,
+        0.045,
+        1,
+        0.9
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "coral"
+    },
+    {
+      "id": "03-reply",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "mail",
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-open",
+        "q3",
+        "--mail-state",
+        "reply"
+      ],
+      "headline": "Reply in\ncontext",
+      "crop": [
+        0,
+        0.045,
+        1,
+        0.91
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple"
+    },
+    {
+      "id": "04-busy",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--busy-question-preview",
+        "--busy-setup-preview",
+        "--mail-fixtures"
+      ],
+      "headline": "No more\ndouble bookings",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "coral",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "05-assistant",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--assistant-canned",
+        "--mail-fixtures"
+      ],
+      "headline": "Plan with\nlocal AI",
+      "mode": "feature",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue",
+      "align": "left",
+      "settle_seconds": 10
+    },
+    {
+      "id": "06-event",
+      "route": [
+        "--ui-preview",
+        "--tab",
+        "plan",
+        "--plan",
+        "-planMode",
+        "week",
+        "--open-event",
+        "--mail-fixtures"
+      ],
+      "headline": "Every detail\nbeside your day",
+      "crop": [
+        0.0,
+        0.021,
+        1.0,
+        0.979
+      ],
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    }
+  ],
+  "mac_scenes": [
+    {
+      "id": "01-plan",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--mail-fixtures",
+        "--plan"
+      ],
+      "headline": "Every calendar\nin one place",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "yellow"
+    },
+    {
+      "id": "02-email",
+      "section": "mail",
+      "route": [
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-pane",
+        "off"
+      ],
+      "headline": "Make time\nfor email",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "coral"
+    },
+    {
+      "id": "03-reply",
+      "section": "mail",
+      "route": [
+        "--mail-fixtures",
+        "--mail-fresh",
+        "--mail-open",
+        "review-time",
+        "--mail-state",
+        "ai-scheduling-draft"
+      ],
+      "headline": "Review local\nAI drafts",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "purple",
+      "window": "1000x540"
+    },
+    {
+      "id": "05-assistant",
+      "section": "plan",
+      "route": [
+        "-planMode",
+        "week",
+        "-macWeekSpan",
+        "5",
+        "--assistant-canned",
+        "--mail-fixtures",
+        "--plan",
+        "--open-chat"
+      ],
+      "headline": "Plan with\nlocal AI",
+      "background": "ivory",
+      "foreground": "ink",
+      "accent": "blue"
+    }
+  ],
+  "creative": {
+    "headline": [
+      "Run your day",
+      "with local AI."
+    ],
+    "mac": "03-reply.png",
+    "iphone": "01-plan.png"
+  }
+}

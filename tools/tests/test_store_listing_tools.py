@@ -32,6 +32,12 @@ class ListingTests(unittest.TestCase):
         self.assertEqual(calendar["metadata"], TOOL / "metadata/calendar-only/en-US")
         self.assertTrue((calendar["metadata"] / "review_notes.txt").exists())
 
+    def test_email_launch_has_its_own_three_platform_package(self):
+        launch = listing.load("email-launch")
+        self.assertEqual(launch["platforms"], ["iphone", "ipad", "mac"])
+        self.assertEqual(launch["package"], listing.ROOT / "AppStore/Generated/email-launch")
+        self.assertEqual(launch["metadata"], TOOL / "metadata/email-launch/en-US")
+
 
 class UploadPlanTests(unittest.TestCase):
     def test_platforms_follow_the_listing(self):

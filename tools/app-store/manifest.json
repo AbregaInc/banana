@@ -16,8 +16,6 @@
     }
   },
   "capture": {
-    "bundle_id": "com.boris.banana",
-    "watch_bundle_id": "com.boris.banana.watchkitapp",
     "iphone_device": "iPhone 17 Pro Max",
     "ipad_device": "iPad Pro 13-inch (M5)",
     "watch_device": "Apple Watch Series 11 (46mm)",

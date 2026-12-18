@@ -55,6 +55,12 @@
 /calendar/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/calendar/>; rel="canonical"
+/email/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/email/>; rel="canonical"
+/local-ai/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/local-ai/>; rel="canonical"
 /guides/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/guides/>; rel="canonical"
@@ -88,6 +94,9 @@
 /compare/banana-vs-calendly/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/banana-vs-calendly/>; rel="canonical"
+/compare/banana-vs-canary-mail/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/compare/banana-vs-canary-mail/>; rel="canonical"
 /compare/banana-vs-fantastical/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/banana-vs-fantastical/>; rel="canonical"
@@ -106,9 +115,21 @@
 /compare/banana-vs-reclaim/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/banana-vs-reclaim/>; rel="canonical"
+/compare/banana-vs-shortwave/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/compare/banana-vs-shortwave/>; rel="canonical"
+/compare/banana-vs-slashy/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/compare/banana-vs-slashy/>; rel="canonical"
+/compare/banana-vs-spark/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/compare/banana-vs-spark/>; rel="canonical"
 /compare/banana-vs-sunsama/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/banana-vs-sunsama/>; rel="canonical"
+/compare/banana-vs-superhuman/index.md
+  Content-Type: text/markdown; charset=utf-8
+  Link: <https://bananatheapp.com/compare/banana-vs-superhuman/>; rel="canonical"
 /compare/banana-vs-vimcal/index.md
   Content-Type: text/markdown; charset=utf-8
   Link: <https://bananatheapp.com/compare/banana-vs-vimcal/>; rel="canonical"

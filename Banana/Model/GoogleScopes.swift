@@ -55,6 +55,19 @@ extension GoogleScopes {
 
     static var permissions: [Permission] { Permission.allCases.filter { !$0.scopes.isEmpty } }
 
+    enum SignInRequest {
+        case standard
+        case calendarAndEmail
+        case calendarOnly
+
+        var scopes: [String] {
+            switch self {
+            case .standard, .calendarAndEmail: GoogleScopes.all
+            case .calendarOnly: Permission.calendar.scopes.sorted()
+            }
+        }
+    }
+
     static var connectTitle: String { permissions == [.calendar] ? "Connect Google Calendar" : "Connect Google" }
 
     static func missing(granted: Set<String>) -> [Permission] {

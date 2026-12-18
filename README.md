@@ -1,41 +1,51 @@
 # Banana
 
-Banana is a daily planner and assistant for iPhone, iPad, Mac, and Apple Watch, paired with an AGPL-3.0 backend and web companion in [`Service/`](Service/README.md). The native clients are built in Swift with UIKit, AppKit, and SwiftUI around multi-account Google Calendar coordination, fast timeline rendering at large event counts, local MLX tool execution with `pi-durable`, and self-hostable sync.
+Banana brings email, Google calendars, and a local AI assistant into one workspace on iPhone, iPad, and Mac. See your day across accounts, keep them from double-booking you, and review replies Banana prepares on your Mac. The Swift apps pair with an optional Apple Watch companion and a self-hostable backend. [Backend and web companion](Service/README.md)
 
 [App Store](https://apps.apple.com/us/app/banana-daily-planner/id6792318022) | [Mac Stable](https://bananatheapp.com/download/mac) | [Mac Beta](https://bananatheapp.com/download/mac-beta) | [TestFlight](https://testflight.apple.com/join/47yxmU8U) | [Web app](https://app.bananatheapp.com/) | [Site](https://bananatheapp.com/)
 
+## Screenshots
+
 <p align="center">
-  <img src="docs/readme/assets/mac-assistant.png" width="820" alt="Banana for Mac showing five-day calendar across three Google accounts with travel-time blocks and the Ask or add assistant panel">
+  <a href="LandingPage/site/assets/img/ipad-assistant.webp"><img src="LandingPage/site/assets/img/ipad-assistant.webp" width="820" alt="Banana on iPad with the calendar and Ask Banana chat open side by side"></a>
   <br>
-  <sub>Five-day Plan view across three Google accounts on macOS with travel buffers and the Ask or add assistant panel.</sub>
+  <sub>Ask Banana alongside the iPad calendar.</sub>
 </p>
 
 <table>
   <tr>
-    <td align="center" width="25%">
-      <img src="docs/readme/assets/phone-plan.png" width="200" alt="Banana iPhone Day view showing events, overdue reminders, and travel buffers">
+    <td align="center" width="33%">
+      <a href="LandingPage/site/assets/img/phone-plan.webp"><img src="LandingPage/site/assets/img/phone-plan.webp" width="200" alt="Banana on iPhone showing a day of meetings, reminders, and travel time"></a>
       <br>
-      <sub>Day timeline, reminders, and transit buffers</sub>
+      <sub>Day view</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="docs/readme/assets/phone-busy.png" width="200" alt="Banana iPhone onboarding showing cross-calendar Busy copies across three Google accounts">
+    <td align="center" width="33%">
+      <a href="AppStore/Generated/email-launch/raw/iphone/02-email.png"><img src="AppStore/Generated/email-launch/raw/iphone/02-email.png" width="200" alt="Banana on iPhone showing a sample email inbox"></a>
       <br>
-      <sub>Cross-calendar Busy block setup</sub>
+      <sub>Email inbox</sub>
     </td>
-    <td align="center" width="25%">
-      <img src="docs/readme/assets/phone-assistant.png" width="200" alt="Banana iPhone Ask or add assistant showing schedule summary routed to a paired Mac">
+    <td align="center" width="33%">
+      <a href="AppStore/Generated/email-launch/raw/iphone/04-busy.png"><img src="AppStore/Generated/email-launch/raw/iphone/04-busy.png" width="200" alt="Banana on iPhone showing how to choose which calendars receive Busy copies"></a>
       <br>
-      <sub>Assistant queries routed to your Mac</sub>
-    </td>
-    <td align="center" width="25%">
-      <img src="docs/readme/assets/phone-desktop-link.png" width="200" alt="Banana Desktop Link settings showing local network and Tailscale status">
-      <br>
-      <sub>Desktop Link over LAN or Tailscale</sub>
+      <sub>Busy block setup</sub>
     </td>
   </tr>
 </table>
 
+These are native captures from the Email launch build using sample data. [Release channels](#channels-and-build-flags)
+
 ## What it does
+
+### Email and local reply drafts
+
+- Connect a Gmail or Google Workspace account to read, search, and reply to conversations. Use labels, snooze messages, or mark them Done to archive them. Drafts you write or edit sync with Gmail Drafts.
+- On Mac, enable overnight drafting for a connected account. While Banana runs, its local model can prepare replies and check your calendars for scheduling questions. Review, edit, and send the drafts from the conversation.
+
+<p align="center">
+  <a href="LandingPage/site/assets/img/mac-email-draft.webp"><img src="LandingPage/site/assets/img/mac-email-draft.webp" width="820" alt="Banana on Mac with a scheduling email and an editable reply draft beneath it"></a>
+  <br>
+  <sub>Reviewing a scheduling reply on Mac.</sub>
+</p>
 
 ### Multi-account Google Calendar and Busy blocks
 
@@ -43,8 +53,9 @@ Banana is a daily planner and assistant for iPhone, iPad, Mac, and Apple Watch, 
 - [Busy blocks](https://bananatheapp.com/guides/how-busy-blocks-work/) mirror your occupied windows onto other selected calendars as generic `Busy` events without exposing event titles, deduplicate existing third-party busy copies such as Reclaim copies, and add walking or driving buffers around located events.
 - Includes 1-on-1 scheduling links served through [`Service/`](Service/README.md) at `book.bananatheapp.com/<slug>`.
 
-### Local AI and Desktop Link
+### Ask Banana and Desktop Link
 
+- Open a conversation with the Banana button. Ask about your schedule, find free time across calendars, or prepare a reminder for review.
 - Natural-language search, schedule Q&A, and calendar edits run through structured native tool calls backed by `pi-durable` (`1.7.0`, pinned in [`Config/Package.resolved`](Config/Package.resolved)).
 - On Apple silicon Macs running macOS 26.2 or later, Banana bundles [`mlx-serve`](docs/design/PI-LOCAL-MODEL.md) (`26.11.4`) and picks a quantized MLX model sized to your Mac's unified memory in [`PinnedModelFiles.swift`](Banana/Pi/PinnedModelFiles.swift) (`MacInferenceTier.select`). Downloads run only when you start them (`LocalModelDownloadPolicy`) and verify every file with SHA-256:
 
@@ -62,6 +73,26 @@ Banana is a daily planner and assistant for iPhone, iPad, Mac, and Apple Watch, 
 - Banana includes `AlarmKit` wake alarms. Beta adds optional podcast and music playback when you open the app.
 - [Module definitions](Config/Modules.json) control the frameworks, entitlements, usage descriptions, background modes and privacy disclosures that travel with each feature.
 
+### Google setup
+
+Continue with Google, choose which calendars make you busy, and review which calendars receive Busy copies. Granting Email access adds an inbox shortcut when setup is complete. If you decline Email access in Google's consent screen, Banana still finishes Calendar setup when Calendar permission is granted. [Onboarding UI tests](BananaUITests/OnboardingWalkUITest.swift)
+
+<details>
+<summary>Google setup screenshots</summary>
+
+<table>
+  <tr>
+    <td align="center"><a href="docs/readme/assets/onboarding-connect-google.webp"><img src="docs/readme/assets/onboarding-connect-google.webp" width="160" alt="The Continue with Google button on Banana’s calendar and email connection screen"></a><br><sub>Connect Google</sub></td>
+    <td align="center"><a href="docs/readme/assets/onboarding-busy-calendars.webp"><img src="docs/readme/assets/onboarding-busy-calendars.webp" width="160" alt="Choosing which personal, work, and family calendars are shown and make you busy"></a><br><sub>Choose busy calendars</sub></td>
+    <td align="center"><a href="docs/readme/assets/onboarding-busy-copies.webp"><img src="docs/readme/assets/onboarding-busy-copies.webp" width="160" alt="Review the sample Busy copies before creating them on the work calendar"></a><br><sub>Review Busy copies</sub></td>
+    <td align="center"><a href="docs/readme/assets/onboarding-email-ready.webp"><img src="docs/readme/assets/onboarding-email-ready.webp" width="160" alt="Setup complete with Calendar and Email connected and a button to open the inbox"></a><br><sub>Open Email</sub></td>
+  </tr>
+</table>
+
+[Calendar setup when Email permission is declined](docs/readme/assets/onboarding-calendar-ready.webp)
+
+</details>
+
 ## Channels and build flags
 
 Both channels ship from `main`. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
@@ -72,6 +103,16 @@ Both channels ship from `main`. See [build settings](Config/Base.xcconfig) and t
 | Beta | TestFlight for iOS, iPadOS and Mac, device builds and the direct Mac Beta download | Stable features plus Watch, Workouts, Food, Notes, Podcasts, trip learning, Mail and WhatsApp | Beta |
 
 Stable uses the primary app identity. TestFlight uses the separate Beta identity and cloud container. Account permissions still govern access to services. Only direct Mac downloads use Sparkle.
+
+### Email launch website and App Store media
+
+The launch homepage shows Banana using Email and Calendar together, then features Busy blocks, Ask Banana, and booking links. The iPhone, iPad, and Mac screenshot carousel advances every five seconds while visible and stops autoplay for the rest of the visit after interaction. [Website sources and preview instructions](LandingPage/README.md)
+
+<p align="center">
+  <a href="docs/readme/assets/website-device-carousel.webp"><img src="docs/readme/assets/website-device-carousel.webp" width="820" alt="The homepage device carousel with the iPad day view centered between the iPhone and Mac screenshots"></a>
+</p>
+
+The prepared Email launch package includes native captures, composed screenshots for iPhone, iPad, and Mac, and updated listing artwork and copy. Store placement and release use the release approval process. [App Store media package](AppStore/Generated/email-launch/) · [iPhone App Preview](AppStore/Generated/email-launch/previews/iphone-6.9.mp4) · [iPad App Preview](AppStore/Generated/email-launch/previews/ipad-13.mp4) · [Release process](docs/release/RELEASE-PROCESS.md)
 
 ## Engineering and measured performance
 
@@ -85,7 +126,7 @@ Stable uses the primary app identity. TestFlight uses the separate Beta identity
 
 ## Privacy, sync, and self-hosting
 
-- Native calendar and email traffic talks directly to Google unless you turn on web access, booking links, cross-device module sync, or the Desktop Link cloud relay ([`docs/design/ACCOUNTS.md`](docs/design/ACCOUNTS.md)).
+- Gmail and Calendar sync with Google. The Banana service handles features such as mailbox sync and booking pages. [Accounts and sync](docs/design/ACCOUNTS.md)
 - Web/sync sign-in exchanges a Google `serverAuthCode`, shares sessions on Apple hardware via iCloud Keychain, and encrypts provider tokens at rest in `Service/` using `AES-256-GCM` bound to `google_sub` ([`Service/src/crypto.js`](Service/src/crypto.js)).
 - Account deletion requires a fresh Google sign-in check, revokes stored Google tokens, and deletes all database rows for the account.
 - Health data sync stays off unless explicit consent is recorded, and non-App-Store health/audio/photo privacy keys are omitted from the App Store `PrivacyInfo.xcprivacy` ([`Config/Modules.json`](Config/Modules.json)).
@@ -151,7 +192,6 @@ xcodegen generate
 - **Apple platforms only for native UI**: native clients target `iOS 26.1+`, `iPadOS 26.1+`, `macOS 26.0+`, and `watchOS`. Android, Linux, and Windows have no native app.
 - **Web companion scope**: `app.bananatheapp.com` handles account settings, calendar selection, busy-block alerts, booking links, and account deletion rather than full timeline editing.
 - **Google Calendar only**: CalDAV, iCloud Calendar, and Microsoft 365 calendar accounts are not supported yet.
-- **Email module availability**: Gmail support (`BANANA_MODULE_EMAIL`) is compiled only in Beta builds and source (`BANANA_UNRELEASED = YES`), not App Store or Stable releases.
 - **Local MLX and Xcode requirements**: embedded `mlx-serve` inference requires an Apple silicon Mac on `macOS 26.2+` with sufficient unified memory for the chosen model tier; building the full Xcode project requires Apple's watchOS platform component installed.
 
 ## Project layout

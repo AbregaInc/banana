@@ -1,11 +1,13 @@
 # Banana
 
-> Banana is a daily planner for Google calendars on iPhone, iPad and Mac.
+> Banana is a daily planner with local AI for Google calendars on iPhone, iPad and Mac. Banana also includes Email, with local reply drafting on Mac.
 
 ## Product
 
-- [Banana](https://bananatheapp.com/index.md): Plan across Google calendars with Banana. See events, reminders, routines, weather and travel time together on iPhone, iPad and Apple silicon Mac.
+- [Banana](https://bananatheapp.com/index.md): Banana brings email, calendars, and local AI together. Prepare reply drafts on your Mac, find open time, and keep work and personal calendars in sync.
 - [Google Calendar planner for multiple accounts](https://bananatheapp.com/calendar/index.md): Plan across Google accounts with Apple Reminders, travel time and private Busy blocks on iPhone, iPad and Mac.
+- [Email with local AI](https://bananatheapp.com/email/index.md): Read, organize, and reply in Banana. Local AI can check your calendars and prepare overnight drafts on your Mac.
+- [Local AI for email and calendar](https://bananatheapp.com/local-ai/index.md): See where Banana runs its models, how Desktop Link works, and how to use local AI for Email, Calendar, and reminders.
 
 ## Guides
 
@@ -15,16 +17,21 @@
 
 ## Comparisons
 
-- [Compare calendar apps](https://bananatheapp.com/compare/index.md): Compare calendar providers, sharing controls and prices with Banana Calendar.
+- [Compare calendar and AI email apps](https://bananatheapp.com/compare/index.md): Compare Banana with calendar and AI email apps. See how each handles availability, drafts, and where AI runs.
 - [Banana vs CalendarBridge](https://bananatheapp.com/compare/banana-vs-calendarbridge/index.md): Compare Banana’s Google Calendar planner with CalendarBridge Basic for cross-calendar availability, event detail controls and scheduling pages.
 - [Banana vs Calendly](https://bananatheapp.com/compare/banana-vs-calendly/index.md): Compare Banana and Calendly for personal booking links, calendar availability and team routing. See which fits your calendar, how booking works and what each costs.
+- [Banana vs Canary Mail](https://bananatheapp.com/compare/banana-vs-canary-mail/index.md): Compare Banana and Canary Mail for where email drafts run, local inbox triage, and calendar support.
 - [Banana vs Fantastical](https://bananatheapp.com/compare/banana-vs-fantastical/index.md): Compare Banana and Fantastical for Apple calendar planning, account support and personal scheduling. See which fits your calendar, how booking works and what each costs.
 - [Banana vs Google Calendar](https://bananatheapp.com/compare/banana-vs-google-calendar/index.md): Compare Banana and Google Calendar for Google accounts, reminders and appointment schedules. See which fits your calendar, how booking works and what each costs.
 - [Banana vs Morgen](https://bananatheapp.com/compare/banana-vs-morgen/index.md): Compare Banana and Morgen for time blocking, routines and task planning. See which fits your calendar, how booking works and what each costs.
 - [Banana vs Notion Calendar](https://bananatheapp.com/compare/banana-vs-notion-calendar/index.md): Compare Banana and Notion Calendar for Google calendars, project deadlines and sharing availability. See which fits your calendar, how booking works and what each costs.
 - [Banana vs OneCal](https://bananatheapp.com/compare/banana-vs-onecal/index.md): Compare Banana and OneCal for booking links, calendar sync, event editing and daily planning. See what Banana includes for free and when OneCal Starter fits.
 - [Banana vs Reclaim](https://bananatheapp.com/compare/banana-vs-reclaim/index.md): Compare Banana and Reclaim for protecting time, booking meetings and automatic scheduling. See which fits your calendar, how booking works and what each costs.
+- [Banana vs Shortwave](https://bananatheapp.com/compare/banana-vs-shortwave/index.md): Compare Banana and Shortwave for local AI, email drafting, assistant tools, and calendar workflows.
+- [Banana vs Slashy](https://bananatheapp.com/compare/banana-vs-slashy/index.md): Compare Banana and Slashy for local AI, assisted replies, inbox automation, and multi-calendar planning.
+- [Banana vs Spark](https://bananatheapp.com/compare/banana-vs-spark/index.md): Compare Banana and Spark for on-device reply drafting, inbox triage, and built-in calendar features.
 - [Banana vs Sunsama](https://bananatheapp.com/compare/banana-vs-sunsama/index.md): Compare Banana and Sunsama for guided daily planning, task estimates and calendar time blocks. See which fits your calendar, how booking works and what each costs.
+- [Banana vs Superhuman Mail](https://bananatheapp.com/compare/banana-vs-superhuman/index.md): Compare Banana and Superhuman Mail for local AI, overnight drafts, calendar scheduling, and email collaboration.
 - [Banana vs Vimcal](https://bananatheapp.com/compare/banana-vs-vimcal/index.md): Compare Banana and Vimcal for sharing available times and coordinating meetings across time zones. See which fits your calendar, how booking works and what each costs.
 
 ## Engineering

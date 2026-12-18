@@ -3,19 +3,20 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Banana · Google Calendar planner for iPhone, iPad &amp; Mac</title><meta name="description" content="Plan across Google calendars with Banana. See events, reminders, routines, weather and travel time together on iPhone, iPad and Apple silicon Mac.">
+  <title>Banana · Run your day with local AI</title>
+  <meta name="description" content="Banana brings email, calendars, and local AI together. Prepare reply drafts on your Mac, find open time, and keep work and personal calendars in sync.">
   <link rel="canonical" href="https://bananatheapp.com/">
   <meta name="theme-color" content="#fbf6ea">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Banana">
-  <meta property="og:title" content="Banana · Google Calendar planner for iPhone, iPad &amp; Mac">
-  <meta property="og:description" content="Every plan blocks the others, travel time included. On iPhone, iPad and Mac.">
+  <meta property="og:title" content="Banana · Run your day with local AI">
+  <meta property="og:description" content="Get a head start on replies and find time across your calendars with local AI.">
   <meta property="og:url" content="https://bananatheapp.com/">
-  <meta property="og:image" content="https://bananatheapp.com/assets/img/social.png">
+  <meta property="og:image" content="https://bananatheapp.com/assets/img/social-email-calendar.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:video" content="https://bananatheapp.com/assets/video/social.mp4">
-  <meta property="og:video:secure_url" content="https://bananatheapp.com/assets/video/social.mp4">
+  <meta property="og:video" content="https://bananatheapp.com/assets/video/social-email-calendar.mp4">
+  <meta property="og:video:secure_url" content="https://bananatheapp.com/assets/video/social-email-calendar.mp4">
   <meta property="og:video:type" content="video/mp4">
   <meta property="og:video:width" content="1200">
   <meta property="og:video:height" content="630">
@@ -24,565 +25,168 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=cf254d244c07">
   <link rel="preload" href="/assets/fonts/IBMPlexMono-700.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/IBMPlexMono-400.woff2" as="font" type="font/woff2" crossorigin>
-  <style>
-  @font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("/assets/fonts/IBMPlexMono-400.woff2") format("woff2"); }
-  @font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("/assets/fonts/IBMPlexMono-500.woff2") format("woff2"); }
-  @font-face { font-family: "IBM Plex Mono"; font-weight: 600; font-display: swap; src: url("/assets/fonts/IBMPlexMono-600.woff2") format("woff2"); }
-  @font-face { font-family: "IBM Plex Mono"; font-weight: 700; font-display: swap; src: url("/assets/fonts/IBMPlexMono-700.woff2") format("woff2"); }
-  :root {
-    color-scheme: light;
-    --cream: #fbf6ea; --ink: #221d38; --dim: #625a78; --line: #e6dccb;
-    --banana: #ffd84a; --banana-deep: #efbd2a;
-    --display: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-    --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  }
-  body { margin: 0; background: var(--cream); color: var(--ink); font: 15px/1.5 var(--mono); }
-  a { color: inherit; }
-  .pad { padding-inline: 20px; max-width: 1180px; margin-inline: auto; }
-
-  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 16px; border-bottom: 2px solid var(--line); }
-  .brand { display: flex; align-items: center; gap: 10px; font: 700 23px/1 var(--display); text-decoration: none; }
-  .brand img { width: 36px; height: 36px; display: block; }
-  .links { display: flex; align-items: center; gap: 22px; font-size: 14px; }
-  .links a:not(.btn) { text-decoration: none; }
-  @media (max-width: 560px) { .links a[href="#how"], .links a[href="#faq"] { display: none; } .links { gap: 12px; flex-wrap: wrap; justify-content: flex-end; } }
-
-  .btn { display: inline-block; font: 600 16px/1 var(--mono); text-decoration: none; background: var(--banana); color: var(--ink); cursor: pointer;
-         padding: 13px 22px; border: 2px solid var(--ink); border-radius: 4px; box-shadow: 3px 3px 0 var(--ink); transition: transform .08s, box-shadow .08s; }
-  .btn:hover { transform: translate(-1px, -1px); box-shadow: 4px 4px 0 var(--ink); }
-  .btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--ink); }
-  .btn.small { font-size: 13px; padding: 8px 14px; box-shadow: 2px 2px 0 var(--ink); }
-
-  .hero { text-align: center; padding-block: 44px 26px; display: grid; gap: 16px; justify-items: center; }
-  h1 { font: 700 clamp(36px, 6.4vw, 78px)/1.05 var(--display); margin: 0; letter-spacing: -.03em; text-wrap: balance; }
-  .sub { margin: 0; font-size: clamp(15px, 1.7vw, 19px); text-wrap: balance; }
-  .also { margin: 0; font-size: 13px; color: var(--dim); text-wrap: balance; }
-
-  /* the house: a fixed-size stage, scaled to fit */
-  .wrap { position: relative; overflow: hidden; border-block: 10px solid #c8bfe3; }
-  .wrap.scrolls { -webkit-mask-image: linear-gradient(90deg, transparent, #000 7%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 7%, #000 88%, transparent);
-                  overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none; }
-  .wrap.scrolls::-webkit-scrollbar { display: none; }
-  .sizer { position: relative; margin-inline: auto; }
-  .wrap.scrolls .sizer { margin-inline: 0; }
-  .stage { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
-  .snap { position: absolute; top: 0; height: 1px; width: 420px; scroll-snap-align: center; }
-  /* each room is a small dithered picture, shown at twice its size with its pixels kept sharp */
-  .room { position: absolute; top: 0; display: block; image-rendering: pixelated; }
-  .pillar { position: absolute; top: 0; width: 16px; background: linear-gradient(90deg, #d6cfec 0 3px, #bdb3d9 3px 13px, #a99fca 13px); }
-  svg.layer { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
-  /* at rest the cables stay plain to see over the rooms' detail: soft, with a light edge */
-  .cable { fill: none; stroke-width: 2.6; stroke-linecap: round; opacity: .72; transition: opacity .25s, stroke-width .25s; }
-  #cables, #feed { filter: drop-shadow(0 0 1.5px rgba(255, 255, 255, .95)); }
-  /* every calendar feeds the one day in Banana below: a line down from each card, and a pulse
-     running along it as a plan arrives */
-  .feedline { fill: none; stroke-width: 2.6; stroke-linecap: round; opacity: .72; }
-  .pulse { fill: none; stroke-width: 5; stroke-linecap: round; stroke-dasharray: 22 4000; stroke-dashoffset: 22; }
-  .feed { display: block; width: 100%; height: 92px; overflow: hidden; pointer-events: none; }
-  .plan-wrap { display: grid; justify-items: center; }
-  /* Banana's day is drawn like the calendars above and shown at their size (fit()) */
-  .plan-box { position: relative; }
-  .card.plan { position: absolute; left: 0; top: 0; width: 236px; transform-origin: 0 0; }
-  .plan .blk.real small { margin-left: auto; font-size: 9.5px; font-weight: 400; color: var(--dim); }
-  .plan .rems { gap: 5px; height: auto; min-height: 30px; flex-wrap: wrap; padding-block: 5px; }
-  .plan .rem { font-size: 10px; padding-inline: 3px 7px; gap: 5px; }
-  .dot { fill: #fff; stroke-width: 2; opacity: .75; transition: opacity .25s; }
-  .stage.focus .cable { opacity: .12; }
-  .stage.focus .dot { opacity: .1; }
-  .stage.focus .cable.on { opacity: 1; stroke-width: 3; }
-  .stage.focus .dot.on { opacity: 1; }
-
-  .card { position: absolute; width: 236px; background: var(--paper); border-radius: 6px;
-          box-shadow: 0 0 0 2px rgba(255,255,255,.9), 0 0 0 4px rgba(70,55,110,.12), 0 10px 0 rgba(70,55,110,.07); }
-  .card header { height: 34px; display: flex; align-items: center; gap: 6px; padding-inline: 12px; background: var(--tint); border-radius: 6px 6px 0 0; }
-  .card header i { width: 7px; height: 7px; border-radius: 50%; display: block; }
-  .card header b { margin-left: 6px; font: 700 14px/1 var(--display); }
-  /* the day's weather sits in the header, as on the app's date line */
-  .hwx { margin-left: auto; display: flex; align-items: center; gap: 4px; font: 600 12px/1 var(--mono); font-variant-numeric: tabular-nums; }
-  .hwx svg { width: 11px; height: 11px; }
-  /* reminders with no time: a line of pills above the hours, as on the Plan screen */
-  .rems { height: 30px; display: flex; align-items: center; gap: 6px; padding-inline: 8px; border-bottom: 1px solid rgba(70,55,110,.09); }
-  .rem { display: flex; align-items: center; gap: 6px; height: 20px; padding-inline: 4px 9px; border-radius: 10px; background: rgba(70,55,110,.06); font-size: 11px; white-space: nowrap; }
-  .ring { position: relative; width: 11px; height: 11px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px #41b488; flex: none; }
-  .ring .tick { position: absolute; inset: 0; border-radius: 50%; background: #41b488; display: grid; place-items: center; }
-  .ring .tick::after { content: ""; width: 3px; height: 5px; margin-top: -1px; border: solid #fff; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
-  .rem.done .txt { opacity: .45; text-decoration: line-through; }
-  .body { position: relative; margin: 8px 10px 10px 0; }
-  .hr { position: absolute; left: 0; width: 100%; display: flex; align-items: center; gap: 6px; }
-  .hr span { width: 44px; text-align: right; font-size: 10px; color: var(--dim); font-variant-numeric: tabular-nums; flex: none; }
-  .hr::after { content: ""; flex: 1; border-top: 1px solid rgba(70,55,110,.09); }
-  .blk { position: absolute; left: 50px; right: 0; border-radius: 3px; font-size: 11.5px; line-height: 1; display: flex; align-items: center; gap: 6px;
-         padding-inline: 8px; white-space: nowrap; overflow: hidden; transition: opacity .25s; }
-  .blk.real { background: var(--tint); font-weight: 500; cursor: pointer; }
-  .blk.real::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--strong); flex: none; }
-  .blk.busy { background: var(--banana); box-shadow: inset 0 0 0 1px var(--banana-deep); font-weight: 500; cursor: pointer; }
-  /* the drive on either side of a plan is hatched, so "travel time included" can be seen */
-  .blk.busy.trav { background:
-      linear-gradient(transparent var(--a), var(--banana) var(--a) var(--b), transparent var(--b)),
-      repeating-linear-gradient(135deg, var(--banana) 0 3px, var(--banana-deep) 3px 5px); }
-  .blk.trip { background: none; border: 1px dashed rgba(70,55,110,.25); font-size: 9px; color: var(--dim); gap: 4px; padding-inline: 6px; }
-  .blk.trip svg { width: 13px; height: 9px; flex: none; }
-  .blk.free { background: none; border: 1px dashed #c9bdd2; color: var(--dim); }
-  .stage.focus .blk:not(.on), .plan.focus .blk:not(.on) { opacity: .4; }
-
-
-  section.block { padding-block: 64px 0; display: grid; gap: 28px; justify-items: center; text-align: center; }
-  h2 { font: 700 clamp(26px, 3.6vw, 40px)/1.15 var(--display); letter-spacing: -.02em; margin: 0; text-wrap: balance; }
-  .lede { margin: -12px 0 0; color: var(--dim); text-wrap: balance; }
-  .mini { position: relative; display: grid; grid-template-columns: 1fr minmax(36px, 110px) 1fr; align-items: start; width: 100%; max-width: 560px; text-align: left; }
-  .mini .card { position: relative; width: auto; }
-  .mini > svg { width: 100%; height: 172px; overflow: visible; }
-  .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; width: 100%; max-width: 760px; }
-  @media (max-width: 620px) { .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-  .tile { display: grid; justify-items: center; gap: 8px; padding: 16px 10px 18px; border-radius: 6px; background: var(--t); font-size: 14px; }
-  /* small dithered pictures, shown at twice their size with their pixels kept sharp */
-  .tile img { width: 80px; height: 80px; image-rendering: pixelated; }
-  .end { padding-block: 72px 48px; display: grid; gap: 22px; justify-items: center; text-align: center; }
-  .end small { color: var(--dim); font-size: 12px; display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; }
-  .skip { position: absolute; left: -9999px; top: 8px; background: var(--banana); padding: 8px 12px; border: 2px solid var(--ink); z-index: 9; }
-  .skip:focus { left: 8px; }
-  a:focus-visible, button:focus-visible, summary:focus-visible { outline: 3px solid var(--banana-deep); outline-offset: 2px; }
-  h3 { font: 700 17px/1.25 var(--display); margin: 0; }
-  .more { margin: 0; font-size: 14px; }
-  .faq { width: 100%; max-width: 760px; text-align: left; display: grid; border-top: 2px solid var(--line); }
-  .faq details { border-bottom: 2px solid var(--line); }
-  .faq summary { cursor: pointer; padding-block: 16px; font-weight: 600; list-style: none; display: flex; justify-content: space-between; gap: 16px; }
-  .faq summary::-webkit-details-marker { display: none; }
-  .faq summary::after { content: "+"; font: 600 20px/1 var(--display); }
-  .faq details[open] summary::after { content: "–"; }
-  .faq details p { margin: 0 0 18px; color: var(--dim); max-width: 64ch; }
-  .fine { margin: 0; font-size: 12px; color: var(--dim); max-width: 60ch; text-wrap: balance; }
-  .end .legal { max-width: 70ch; }
-
-.github-link{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.github-link svg{flex:none;width:16px;height:16px}
-
-.download-actions{display:flex;flex-wrap:wrap;gap:14px;justify-content:center}.btn.secondary{background:transparent;box-shadow:none}.compatibility{font-size:12px;color:var(--dim);margin:18px 0 0}@media(max-width:560px){.hero .download-actions{flex-direction:column;align-items:stretch}.download-actions .btn{text-align:center}.links .small{font-size:12px;padding:8px 10px}}
-  .hero .download-actions { align-items: center; }
-  .app-store-badge { display: inline-block; }
-  .app-store-badge img { display: block; object-fit: contain; }
-  .app-store-badge:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 6px; }
-  .inception-badge { display: inline-block; }
-  .inception-badge img { display: block; }
-  .inception-badge:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; border-radius: 6px; }
-
-
-.screens-in-context{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,3fr);gap:42px;align-items:center;padding:48px 0 64px;scroll-margin-top:40px}.screens-in-context figure{margin:0;min-width:0}.screens-in-context a{display:block;cursor:zoom-in;border:2px solid var(--ink);border-radius:12px;background:#fff;box-shadow:6px 6px 0 #e4d9be;overflow:hidden}.screens-in-context img{display:block;width:100%;height:auto}.screens-in-context figcaption{font:500 13px var(--mono);text-align:center;margin-top:22px;min-height:30px}.phone-capture{padding-left:8px}.phone-capture a{border-radius:24px!important}.screen-switch{display:flex;justify-content:center;align-items:center;gap:14px}.screen-switch button{border:0;border-bottom:2px solid transparent;padding:0 0 5px;font:inherit;color:var(--dim);background:transparent;cursor:pointer}.screen-switch button[aria-pressed="true"]{color:var(--ink);border-bottom-color:var(--ink)}.screen-switch button:hover{color:var(--ink)}.screen-switch span{color:#bcb19d}.screens-in-context a:focus-visible,.screen-switch button:focus-visible{outline:3px solid var(--ink);outline-offset:6px}@media(max-width:650px){.screens-in-context{grid-template-columns:minmax(0,1fr);gap:32px;padding:32px 0 32px}.phone-capture{width:78%;max-width:290px;justify-self:center;padding:0}.screens-in-context figcaption{margin-top:18px}.screens-in-context a{box-shadow:4px 4px 0 #e4d9be}.wide-capture{width:100%}}
-
-.screenshot-dialog{border:0;padding:0;background:transparent;color:var(--ink);width:calc(100vw - 48px);max-width:1500px;max-height:calc(100dvh - 32px);overflow:visible}.screenshot-dialog::backdrop{background:rgba(34,29,56,.8)}.screenshot-dialog .lightbox-body{display:flex;flex-direction:column;align-items:center;gap:12px}.lightbox-controls{display:flex;justify-content:space-between;align-items:center;gap:24px;width:100%;color:var(--cream);font:500 14px var(--mono)}.lightbox-controls h2{font:inherit;margin:0}.lightbox-controls button{background:var(--banana);color:var(--ink);border:2px solid var(--ink);border-radius:4px;padding:10px 16px;font:600 13px var(--mono);cursor:pointer}.lightbox-controls button:focus-visible{outline:3px solid white;outline-offset:3px}.screenshot-dialog img{display:block;max-width:100%;max-height:calc(100dvh - 110px);width:auto;height:auto;object-fit:contain;border-radius:8px}@media(max-width:650px){.screenshot-dialog{width:calc(100vw - 24px)}}
-</style>
-<link rel="alternate" type="application/rss+xml" title="Banana blog" href="/blog/feed.xml">
-<meta property="og:image:alt" content="Work, personal and studio calendars brought together into one Banana daily plan.">
-<!--store:schema--><script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://bananatheapp.com/#organization", "name": "Abrega, Inc.", "url": "https://bananatheapp.com/about", "logo": "https://bananatheapp.com/apple-touch-icon.png"}, {"@type": "WebSite", "@id": "https://bananatheapp.com/#website", "url": "https://bananatheapp.com/", "name": "Banana", "publisher": {"@id": "https://bananatheapp.com/#organization"}, "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://bananatheapp.com/#application", "name": "Banana", "url": "https://bananatheapp.com/", "applicationCategory": "ProductivityApplication", "operatingSystem": "iOS 26.1+, iPadOS 26.1+, macOS 26+ (Apple silicon)", "description": "A daily planner for Google calendars, reminders, routines, weather and travel time.", "publisher": {"@id": "https://bananatheapp.com/#organization"}, "downloadUrl": ["https://apps.apple.com/us/app/banana-daily-planner/id6792318022", "https://bananatheapp.com/download/mac"]}]}</script><!--/store-->
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:alt" content="A reply in Banana beside a calendar showing the moved meeting and private Busy blocks.">
+  <meta name="twitter:title" content="Banana · Run your day with local AI">
+  <meta name="twitter:description" content="Get a head start on replies and find time across your calendars with local AI.">
+  <meta name="twitter:image" content="https://bananatheapp.com/assets/img/social-email-calendar.png">
+  <meta name="twitter:image:alt" content="A reply in Banana beside a calendar showing the moved meeting and private Busy blocks.">
+  <link rel="stylesheet" href="/home.css">
+  <script src="/home.js" defer></script>
+<!--store:schema--><script type="application/ld+json">{"@context": "https://schema.org", "@graph": [{"@type": "Organization", "@id": "https://bananatheapp.com/#organization", "name": "Abrega, Inc.", "url": "https://bananatheapp.com/about", "logo": "https://bananatheapp.com/apple-touch-icon.png"}, {"@type": "WebSite", "@id": "https://bananatheapp.com/#website", "url": "https://bananatheapp.com/", "name": "Banana", "publisher": {"@id": "https://bananatheapp.com/#organization"}, "inLanguage": "en"}, {"@type": "SoftwareApplication", "@id": "https://bananatheapp.com/#application", "name": "Banana", "url": "https://bananatheapp.com/", "applicationCategory": "ProductivityApplication", "operatingSystem": "iOS 26.1+, iPadOS 26.1+, macOS 26+ (Apple silicon)", "description": "Email, calendar planning, reminders, travel time, and local AI for iPhone, iPad, and Mac.", "publisher": {"@id": "https://bananatheapp.com/#organization"}, "downloadUrl": ["https://apps.apple.com/us/app/banana-daily-planner/id6792318022", "https://bananatheapp.com/download/mac"]}]}</script><!--/store-->
 <!--reader-links--><link rel="alternate" type="text/markdown" href="/index.md">
 <link rel="describedby" href="/llms.txt">
 <link rel="stylesheet" href="/directory.css"><!--/reader-links-->
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<div class="pad">
-  <header class="top">
-    <a class="brand" href="/" aria-label="Banana, home"><img src="/assets/img/mark-192.webp?v=cf254d244c07" width="36" height="36" alt="">Banana</a>
-    <nav class="links" aria-label="Sections">
-      <a href="/calendar/">Calendar</a>
-      <a href="/blog/">Blog</a>
-      <a class="github-link" href="https://github.com/AbregaInc/banana"><svg aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span>GitHub</span></a>
-      <a href="#faq">FAQ</a>
-      <!--store:header--><a class="btn small" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022">App Store</a><!--/store-->
-    </nav>
-  </header>
-</div>
+<header>
+<a class="brand" href="/" aria-label="Banana, home"><img src="/assets/img/mark-192.webp" alt="" width="36" height="36">Banana</a>
+<nav aria-label="Features"><a href="/email/">Email</a><a href="/calendar/">Calendar</a><a href="#ask-banana">Assistant</a><a href="#booking-feature">Booking</a></nav>
+<!--store:header--><a class="btn small" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022">App Store</a><!--/store-->
+</header>
 <main id="main">
-<div class="pad">
-  <div class="hero">
-    <h1>Many calendars. One you.</h1>
-    <p class="sub">Your Google calendars, reminders and routines. One daily plan.</p>
-    <p class="also">Busy blocks help keep your enabled calendars in step, travel time included.</p>
-    <!--store:hero--><div class="download-actions"><a class="app-store-badge" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022"><img src="/assets/img/download-on-the-app-store.svg" alt="Download on the App Store" width="132" height="44"></a><a class="btn secondary" href="/download/mac">Download for Mac</a><a class="btn secondary" href="https://testflight.apple.com/join/47yxmU8U">Join TestFlight beta</a></div>
+<div class="intro">
+<h1>Run your day with local AI.</h1>
+<p>Banana drafts replies on your Mac and helps you find time across your calendars.</p>
+<!--store:hero--><div class="download-actions"><a class="app-store-badge" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022"><img src="/assets/img/download-on-the-app-store.svg" alt="Download on the App Store" width="132" height="44"></a><a class="btn secondary" href="/download/mac">Download for Mac</a></div>
+    <p class="beta-link"><a href="https://testflight.apple.com/join/47yxmU8U">Join TestFlight beta</a></p>
     <p class="compatibility">iPhone · iPad · Mac</p><!--/store-->
-  </div>
 </div>
-
-<div id="scene" role="img" aria-label="A Monday on three calendars, Work, Personal and Studio. Each plan, with its travel time, shows up as Busy on the other two, and all of them come together in one day in Banana.">
-<div class="wrap" id="wrap">
-  <div class="sizer" id="sizer"><div class="stage" id="stage" aria-hidden="true"></div></div>
+<div class="stage-shell">
+<div class="rooms" aria-hidden="true"><div class="room room-work"></div><div class="room room-personal"></div><div class="room room-studio"></div></div>
+<div class="scene" data-stage="synced">
+<div class="app-chrome" aria-hidden="true"><img src="/assets/img/mark-192.webp" width="26" height="26" alt=""><strong>Banana</strong></div>
+<section class="panel panel-mail" aria-labelledby="mail">
+<div class="bar"><h2 id="mail">Email</h2></div>
+<div class="thread">
+<p class="subject">Design review</p>
+<div class="messages">
+<div class="thread-message request">
+<div class="sender"><span class="avatar" aria-hidden="true">NH</span>Noor Haddad</div>
+<p class="message">Can we move the review to 2 PM?</p>
 </div>
-<div aria-hidden="true">
-  <svg class="feed" id="feed"></svg>
-  <div class="pad plan-wrap"><div class="plan-box" id="planBox"><div class="card plan" id="plan"></div></div></div>
+<div class="thread-message reply">
+<div class="sender"><span class="avatar avatar-you" aria-hidden="true">Y</span>You <span id="reply-title">Reply sent</span></div>
+<p class="message">2 PM works. See you then!</p>
+<div class="reply-actions">
+<p id="planned-change">Design review moved to 2 PM.</p>
+<span class="send-label" id="send" hidden>Send<svg class="send-cursor" aria-hidden="true" viewBox="0 0 20 25"><path d="M2 2v18l4-4 3 7 4-2-3-6h7z" fill="white" stroke="#221d38" stroke-width="1.6" stroke-linejoin="round"/></svg></span>
+<span class="sent-label" id="sent">✓ Sent</span>
 </div>
 </div>
-
-<div class="pad">
-  <section class="block" id="how">
-    <h2>Busy crosses over. The details don't.</h2>
-    <p class="lede">The other calendars get the hour, never the title. <a href="/guides/how-busy-blocks-work/">See what coworkers can see</a>.</p>
-    <div class="mini" id="mini" role="img" aria-label="A dentist visit on the Personal calendar shows up on Work as one Busy block, drive included."></div>
-  </section>
-
-  <section class="block">
-    <h2>Also on your plan</h2>
-    <div class="tiles">
-      <div class="tile" style="--t:#cbe4f6"><img src="/assets/img/icon-car.png" width="80" height="80" alt="" loading="lazy">Travel time</div>
-      <div class="tile" style="--t:#fdf0c4"><img src="/assets/img/icon-sun.png" width="80" height="80" alt="" loading="lazy">Weather</div>
-      <div class="tile" style="--t:#d3f0e2"><img src="/assets/img/icon-check.png" width="80" height="80" alt="" loading="lazy">Reminders</div>
-      <div class="tile" style="--t:#e4dbf6"><img src="/assets/img/icon-clock.png" width="80" height="80" alt="" loading="lazy">Routines</div>
-    </div>
-  </section>
-
-<section class="screens-in-context" id="screenshots" aria-label="Banana app screenshots">
-  <figure class="phone-capture"><a href="/assets/img/phone-plan.webp" aria-label="Enlarge iPhone screenshot"><img src="/assets/img/phone-plan.webp" width="780" height="1696" loading="lazy" alt="Banana on iPhone showing today’s reminders, travel time and meetings."></a><figcaption>iPhone</figcaption></figure>
-  <figure class="wide-capture"><a id="wide-shot-link" href="/assets/img/ipad-plan.webp" aria-label="Enlarge iPad screenshot"><img id="wide-shot" src="/assets/img/ipad-plan.webp" width="1500" height="1125" loading="lazy" alt="Banana on iPad showing a week of appointments, reminders and routines."></a><figcaption><div class="screen-switch" role="group" aria-label="Choose large screen"><button type="button" data-screen="ipad" aria-pressed="true">iPad</button><span aria-hidden="true">/</span><button type="button" data-screen="mac" aria-pressed="false">Mac</button></div></figcaption></figure>
+</div>
+</div>
 </section>
-
-  <section class="block" id="soon">
-    <h2>Coming later</h2>
-    <div class="tiles">
-      <div class="tile" style="--t:#f9d0dc"><img src="/assets/img/icon-workout.png" width="80" height="80" alt="" loading="lazy">Workouts and sleep</div>
-      <div class="tile" style="--t:#fbd9bb"><img src="/assets/img/icon-food.png" width="80" height="80" alt="" loading="lazy">Food</div>
-      <div class="tile" style="--t:#fff0b3"><img src="/assets/img/icon-note.png" width="80" height="80" alt="" loading="lazy">Notes</div>
-      <div class="tile" style="--t:#ddd2f6"><img src="/assets/img/icon-podcast.png" width="80" height="80" alt="" loading="lazy">Podcasts</div>
-    </div>
-  </section>
-
-  <section class="block" id="faq">
+<section class="panel panel-calendar" aria-labelledby="calendar-pane">
+<div class="bar"><h2 id="calendar-pane">Calendar</h2><span>Monday · 3 calendars</span></div>
+<div class="calendar" aria-hidden="true">
+<div class="hours"><span></span><span>1 PM</span><span>2 PM</span></div>
+<div class="lanes">
+<div class="lane work"><h3>Work</h3><div class="slot"></div><div class="slot"></div><div class="previous"></div><div class="block">Design review</div></div>
+<div class="lane personal"><h3>Personal</h3><div class="slot"></div><div class="slot"></div><div class="previous"></div><div class="block">Busy</div></div>
+<div class="lane studio"><h3>Studio</h3><div class="slot"></div><div class="slot"></div><div class="previous"></div><div class="block">Busy</div></div>
+</div>
+</div>
+</section>
+<div class="bridge" aria-hidden="true">
+<svg><path class="trail-line trail-halo" pathLength="1"/><path class="trail-line trail-warm" pathLength="1"/><path class="trail-line trail-core" pathLength="1"/></svg>
+<img class="traveler" src="/assets/img/mark-192.webp" width="37" height="37" alt="">
+</div>
+</div>
+</div>
+<div class="playback-bar">
+<span id="status" role="status">Design review moved to 2 PM. Personal and Studio show Busy at 2 PM.</span>
+<button type="button" id="playback" hidden>Replay</button>
+</div>
+<div class="features">
+<section class="feature email-feature" id="email-feature" aria-labelledby="email-heading">
+<div class="feature-copy"><p class="feature-label">Email</p><h2 id="email-heading">Open your inbox to a head start.</h2><p>Turn on overnight drafts and Banana prepares replies for review while it runs on your Mac. Edit and send them when you’re ready. Archive, snooze, or label the rest as you go.</p><p><a href="/email/">Explore Email</a></p></div>
+<figure class="feature-art email-art"><a href="/assets/img/mac-email-draft.webp"><img src="/assets/img/mac-email-draft.webp" width="1320" height="713" loading="lazy" alt="Banana on Mac with a reply draft open beneath the original calendar invitation"></a></figure>
+</section>
+<section class="feature plan-feature" id="calendar-feature" aria-labelledby="calendar-heading">
+<div class="feature-copy"><p class="feature-label">Calendar</p><h2 id="calendar-heading">One plan for all your calendars.</h2><p>See meetings, reminders, routines, weather, and travel time together. Choose which Google calendars should block time for each other.</p><p><a href="/calendar/">Explore Calendar</a></p></div>
+<figure class="feature-art plan-art" id="how">
+<table class="busy-pair" aria-label="Personal and Work calendar sync example">
+<thead><tr><th scope="col">Personal</th><th scope="col">Work</th></tr></thead>
+<tbody>
+<tr>
+<td><div class="busy-item busy-personal"><strong>Dentist</strong> <span class="busy-time">11 AM–noon</span><span class="busy-arrow" aria-hidden="true">→</span></div></td>
+<td><div class="busy-item busy-private"><strong>Busy</strong> <span class="busy-time">11 AM–noon</span></div></td>
+</tr>
+<tr>
+<td><div class="busy-item busy-private"><strong>Busy</strong> <span class="busy-time">2–3 PM</span></div></td>
+<td><div class="busy-item busy-work"><strong>Team sync</strong> <span class="busy-time">2–3 PM</span><span class="busy-arrow busy-arrow-back" aria-hidden="true">←</span></div></td>
+</tr>
+</tbody>
+</table>
+<figcaption>Event titles stay on their original calendars. <a href="/guides/how-busy-blocks-work/">How Busy blocks work</a></figcaption>
+</figure>
+</section>
+<section class="plan-gallery" id="screenshots" aria-labelledby="screenshots-heading">
+<h2 id="screenshots-heading">See your day on any screen.</h2>
+<ul class="plan-context">
+<li><img src="/assets/img/icon-car.png" width="80" height="80" loading="lazy" alt="">Travel time</li>
+<li><img src="/assets/img/icon-sun.png" width="80" height="80" loading="lazy" alt="">Weather</li>
+<li><img src="/assets/img/icon-check.png" width="80" height="80" loading="lazy" alt="">Reminders</li>
+<li><img src="/assets/img/icon-clock.png" width="80" height="80" loading="lazy" alt="">Routines</li>
+</ul>
+<div id="plan-carousel" class="plan-carousel" role="region" aria-label="Calendar app screenshots" aria-roledescription="carousel">
+<div class="plan-stage">
+<figure class="plan-slide" data-device="iPhone"><a href="/assets/img/phone-plan.webp" draggable="false"><img src="/assets/img/phone-plan.webp" width="780" height="1696" loading="lazy" alt="Banana’s day view on iPhone with reminders, appointments, and travel time" draggable="false"></a><figcaption>iPhone</figcaption></figure>
+<figure class="plan-slide" data-device="iPad"><a href="/assets/img/ipad-day.webp" draggable="false"><img src="/assets/img/ipad-day.webp" width="1500" height="1090" loading="lazy" alt="Banana’s iPad day view with appointments, reminders, and travel time" draggable="false"></a><figcaption>iPad</figcaption></figure>
+<figure class="plan-slide" data-device="Mac"><a href="/assets/img/mac-plan.webp" draggable="false"><img src="/assets/img/mac-plan.webp" width="1320" height="840" loading="lazy" alt="Banana’s five-day Mac calendar with work and personal events, travel time, and reminders" draggable="false"></a><figcaption>Mac</figcaption></figure>
+<button type="button" id="plan-stop" class="plan-stop" aria-label="Stop carousel autoplay" hidden></button>
+</div>
+<div id="plan-device-controls" class="plan-device-controls" aria-hidden="true" hidden>
+<button type="button" class="plan-arrow" data-step="-1" aria-label="Previous device"></button>
+<div class="plan-device-picker" role="group" aria-label="Calendar screenshot device">
+<button type="button" data-device="iPhone" aria-pressed="false">iPhone</button>
+<button type="button" data-device="iPad" aria-pressed="true">iPad</button>
+<button type="button" data-device="Mac" aria-pressed="false">Mac</button>
+</div>
+<button type="button" class="plan-arrow" data-step="1" aria-label="Next device"></button>
+</div>
+<span id="plan-carousel-status" class="plan-carousel-status" aria-live="polite" aria-atomic="true"></span>
+</div>
+</section>
+<section class="feature ask-feature" id="ask-banana" aria-labelledby="ask-heading">
+<div class="feature-copy"><p class="feature-label">Assistant</p><h2 id="ask-heading">Ask Banana</h2><p>Open a conversation with the Banana button. Use local AI to check your schedule, find time across calendars, or prepare a reminder. <a href="/local-ai/">How local AI works</a>.</p>
+<ul class="ask-prompts"><li>“What’s on my schedule today?”</li><li>“Find an open half hour tomorrow.”</li><li>“Remind me to send the deck on Friday.”</li></ul></div>
+<figure class="feature-art ask-art">
+<picture>
+<source media="(min-width:1024px)" srcset="/assets/img/ipad-assistant.webp" width="1500" height="1125">
+<img src="/assets/img/phone-assistant.webp" width="660" height="1435" loading="lazy" alt="A conversation with Banana showing tomorrow’s schedule and available times">
+</picture>
+</figure>
+</section>
+<section class="feature booking-feature" id="booking-feature" aria-labelledby="booking-heading">
+<div class="feature-copy"><p class="feature-label">Booking</p><h2 id="booking-heading">Scheduling built in</h2><p>Your booking page offers available times from the calendars you include. Guests see times in their own time zone, and the booking goes straight onto your calendar.</p></div>
+<figure class="feature-art booking-art">
+<div class="booking-story" data-booking-stage="confirmed">
+<div class="booking-window"><strong>30-minute intro</strong><p class="booking-zone">Tuesday · Los Angeles time</p><div class="booking-slots"><span>9:30 AM</span><span class="selected">11:00 AM</span><span>11:30 AM</span></div><p class="booking-confirmation">✓ Booked at 11:00 AM</p></div>
+<div class="booking-result"><strong>Tuesday in Banana</strong><p class="booking-event">2 PM · 30-minute intro</p><p class="booking-busy">Personal · Busy</p></div>
+</div>
+<figcaption>Guest in Los Angeles · Host in New York</figcaption>
+</figure>
+</section>
+</div>
+<section class="home-faq" id="faq">
     <h2>Good to know</h2>
     <div class="faq">
-      <details><summary>Why does Banana ask for my Google account?</summary><p>To show your Google Calendar events in your plan, to save the events you make or change in Banana, and to add Busy blocks across your own calendars so one plan blocks the others. Banana uses what it reads from Google only for that, and never for advertising.</p></details>
+      <details><summary>Which email accounts can I use?</summary><p>Connect Gmail or a Google Workspace account with Gmail enabled. Overnight reply drafts run on your Mac. <a href="/support#email">Email setup and help</a>.</p></details>
+      <details><summary>Why does Banana ask for my Google account?</summary><p>To show your Google Calendar events in your plan, to save the events you make or change in Banana, and to add Busy blocks across your own calendars so one plan blocks the others. Email asks for Google permissions to read, sync, and send messages. See the <a href="/privacy">Privacy Policy</a> for how Banana uses Google data.</p></details>
       <details><summary>Does it copy my events between calendars?</summary><p>Banana can add private Busy blocks without event titles or details. Choose which calendars block time in Settings. Other people’s calendars are visible but don’t block time by default.</p></details>
       <details><summary>Does Banana replace my calendar?</summary><p>No. Your events stay in Google Calendar. Banana shows them with your reminders, routines, travel and weather, and what you add in Banana is saved to Google Calendar.</p></details>
       <details><summary>Which calendars does it work with?</summary><p>Google Calendar, with as many Google accounts as you use. Calendars that live only in iCloud or Outlook aren't shown.</p></details>
-      <details><summary>What else is coming?</summary><p>Calendar is available now. Email, workouts and sleep, food, notes and podcasts are planned for future releases. Meal estimates are approximate and use Apple Intelligence where your device supports it. Banana does not give medical advice.</p></details>
       <details><summary>Why does Banana need location?</summary><p>For local weather and travel times. Forecasts come from Apple Weather and travel times from Apple Maps.</p></details>
     </div>
   </section>
-
-  <section class="end">
-    <!--store:end--><div class="download-actions"><a class="btn" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022">App Store</a><a class="btn secondary" href="/download/mac">Download for Mac</a></div>
-    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Beta: <a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a>. Calendar features need a Google account.</p><!--/store-->
-    <a class="inception-badge" href="https://www.nvidia.com/en-us/startups/"><img src="/assets/img/nvidia-inception-badge.svg" width="176" height="76" loading="lazy" alt="Member of NVIDIA Inception"></a>
-    <small class="legal">© 2026 Abrega, Inc. Apple, iPhone, iPad, Mac, iCloud and TestFlight are trademarks of Apple Inc. Google Calendar is a trademark of Google LLC.</small>
-  </section>
-</div>
+<section class="home-download"><!--store:end--><div class="download-actions"><a class="btn" href="https://apps.apple.com/us/app/banana-daily-planner/id6792318022">App Store</a><a class="btn secondary" href="/download/mac">Download for Mac</a></div>
+    <p class="beta-link"><a href="https://testflight.apple.com/join/47yxmU8U">Join TestFlight beta</a></p>
+    <p class="fine">iPhone and iPad: iOS 26.1+. Mac: Apple silicon, macOS 26+. Calendar and Email require a Google account.</p><!--/store-->    <a class="inception-badge" href="https://www.nvidia.com/en-us/startups/"><img src="/assets/img/nvidia-inception-badge.svg" width="176" height="76" loading="lazy" alt="Member of NVIDIA Inception"></a>
+    <small class="legal">© 2026 Abrega, Inc. Apple, iPhone, iPad, Mac, iCloud and TestFlight are trademarks of Apple Inc. Google Calendar is a trademark of Google LLC.</small></section>
 </main>
-<footer><!--directory--><nav class="site-directory" aria-label="Footer"><div><strong>Calendar</strong><ul><li><a href="/calendar/">Calendar overview</a></li><li><a href="/guides/">Calendar guides</a></li><li><a href="/compare/">Compare apps</a></li></ul></div><div><strong>Banana</strong><ul><li><a href="/about">About</a></li><li><a href="/blog/">Engineering blog</a></li><li><a href="/support">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a></li></ul></div><div><strong>Resources</strong><ul><li><a href="/blog/feed.xml">RSS</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/terms">Terms</a></li></ul></div><div><strong>Comparisons</strong><ul><li><a href="/compare/banana-vs-calendarbridge/">Banana vs CalendarBridge</a></li><li><a href="/compare/banana-vs-calendly/">Banana vs Calendly</a></li><li><a href="/compare/banana-vs-fantastical/">Banana vs Fantastical</a></li><li><a href="/compare/banana-vs-google-calendar/">Banana vs Google Calendar</a></li><li><a href="/compare/banana-vs-morgen/">Banana vs Morgen</a></li><li><a href="/compare/banana-vs-notion-calendar/">Banana vs Notion Calendar</a></li><li><a href="/compare/banana-vs-onecal/">Banana vs OneCal</a></li><li><a href="/compare/banana-vs-reclaim/">Banana vs Reclaim</a></li><li><a href="/compare/banana-vs-sunsama/">Banana vs Sunsama</a></li><li><a href="/compare/banana-vs-vimcal/">Banana vs Vimcal</a></li></ul></div></nav><!--/directory--></footer>
-<script>
-(() => {
-/* ------------------------------------------------------------------
-   The story: an empty Monday gets booked, one plan at a time.
-   Each plan lands on its own calendar (its drive grows out around it),
-   then a cable carries it room to room, and a Busy appears on each
-   calendar the moment the cable reaches it. When the day is full, the
-   one open hour shows up as Free and the reminder gets ticked.
-
-   The page is written in its finished state. The animation only hides
-   things until their moment (fill: "backwards"), so with no animation
-   support, reduced motion, or any error, the full day is what shows.
-   ------------------------------------------------------------------ */
-const RW = 420, RH = 616, ROW = 40, H0 = 9, H1 = 17;
-const CARD = { left: 92, top: 14, w: 236, head: 34, rems: 30, pad: 8 };
-// The calendars are drawn at full size and shown at K of it, so more of each room shows around them.
-const K = .8;
-const BODY_TOP = CARD.head + CARD.rems + CARD.pad;   // from the card's top, before K
-const WEATHER = "18°";
-const CAL = [
-  { id: "work", name: "Work", tint: "#c3ead6", paper: "#f3fbf7", strong: "#41b488", wall: "#d3f0e2",
-    events: [{ id: "standup", t: "Standup", s: 9, e: 9.5 }, { id: "call", t: "Client call", s: 14, e: 15 }],
-    rem: "Send deck", done: true },
-  { id: "personal", name: "Personal", tint: "#f9d0dc", paper: "#fff5f8", strong: "#e27399", wall: "#fad9e2",
-    events: [{ id: "dentist", t: "Dentist", s: 10, e: 11, pre: 1/3, post: 1/3, preL: "20 min", postL: "20 min" },
-             { id: "pickup", t: "School pickup", s: 16, e: 16.5, pre: 1/3, post: 1/3, preL: "Leave 3:40", postL: "20 min" }],
-    rem: "Call the plumber" },
-  { id: "studio", name: "Studio", tint: "#ddd2f6", paper: "#f8f5ff", strong: "#8e74da", wall: "#e4dbf6",
-    events: [{ id: "pottery", t: "Pottery class", s: 12, e: 13 }], rem: "Buy glaze" },
-];
-const SW = RW * CAL.length;
-// The order the day gets booked in, and when (seconds from the start).
-const BEATS = [["standup", .8], ["dentist", 2.6], ["pottery", 4.4], ["call", 6.0], ["pickup", 7.6]];
-const HOP = .42;                       // seconds for a cable to cross to the next calendar
-const FEED = .8;                       // seconds for a plan to run down into the day in Banana
-const FINALE = 9.9;                    // the day's one free hour, then Send deck gets ticked
-// Banana's own day: every calendar's plans together, and the hour free across all of them.
-const PLAN = { name: "Banana", tint: "#fff0b3", paper: "#fffdf4", strong: "#efbd2a", free: { s: 13, e: 14 } };
-
-const EVENTS = CAL.flatMap((c, ci) => c.events.map(e => ({ ...e, ci, from: e.s - (e.pre || 0), to: e.e + (e.post || 0) })));
-const byId = Object.fromEntries(EVENTS.map(e => [e.id, e]));
-const y = t => (t - H0) * ROW;
-const cardX = i => i * RW + CARD.left + CARD.w / 2;   // the card's centre line
-const cardLeft = i => cardX(i) - CARD.w * K / 2, cardRight = i => cardX(i) + CARD.w * K / 2;
-const midY = (s, e) => CARD.top + (BODY_TOP + y(s) + (e - s) * ROW / 2) * K;
-const hourLabel = h => (h > 12 ? h - 12 : h) + (h >= 12 ? " PM" : " AM");
-
-// ---------- pixel art ----------
-const R = (x, y, w, h, c) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}"/>`;
-function spr(x, y, rows, pal) {
-  let s = "";
-  rows.forEach((row, j) => {
-    for (let i = 0; i < row.length;) {
-      const ch = row[i]; let n = 1;
-      while (row[i + n] === ch) n++;
-      if (pal[ch]) s += R(x + i, y + j, n, 1, pal[ch]);
-      i += n;
-    }
-  });
-  return s;
-}
-let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-const ICON = {
-  car: [["...kkkkkk...", "..kwwkkwwk..", ".kwwwkkwwwk.", "kkkkkkkkkkkk", "kpppppppppyk", "kppppppppppk", ".kk......kk.", ".kk......kk."], { k: "#221d38", w: "#cbe4f6", p: "#ea84a5", y: "#ffd84a" }],
-  sun: [[".....y.....", "..y..y..y..", "...y...y...", "....yyy....", ".y.yyyyy.y.", "yy.yyyyy.yy", ".y.yyyyy.y.", "....yyy....", "...y...y...", "..y..y..y..", ".....y....."], { y: "#efbd2a" }],
-};
-function icon(name, el) {
-  const [rows, pal] = ICON[name];
-  el.setAttribute("viewBox", `0 0 ${Math.max(...rows.map(r => r.length))} ${rows.length}`);
-  el.setAttribute("shape-rendering", "crispEdges");
-  el.innerHTML = spr(0, 0, rows, pal);
-}
-
-// ---------- build the finished day ----------
-const stage = document.getElementById("stage"), sizer = document.getElementById("sizer"), wrap = document.getElementById("wrap");
-stage.style.width = SW + "px"; stage.style.height = RH + "px";
-const blockStyle = (s, e) => `top:${y(s) + 1}px;height:${(e - s) * ROW - 2}px`;
-let html = "";
-CAL.forEach((c, i) => {
-  const x = i * RW;
-  // The rooms in view first load at once; the ones past the edge wait. Until a picture arrives
-  // the room is its wall colour, so nothing jumps.
-  html += `<img class="room" src="/assets/img/room-${c.id}.png" width="${RW}" height="${RH}" alt="" decoding="async" style="left:${x}px;background:${c.wall}"><div class="snap" style="left:${x}px"></div>`;
-  if (i) html += `<div class="pillar" style="left:${x - 8}px;height:${RH}px"></div>`;
-});
-html += `<svg class="layer" width="${SW}" height="${RH}" id="cables"></svg>`;
-CAL.forEach((c, i) => {
-  let b = "";
-  for (let h = H0; h <= H1; h++) b += `<div class="hr" style="top:${y(h) - 6}px"><span>${hourLabel(h)}</span></div>`;
-  for (const e of c.events) {
-    if (e.pre) b += `<div class="blk trip" data-trip="${e.id}" data-side="pre" style="${blockStyle(e.s - e.pre, e.s)}"><svg data-icon="car"></svg>${e.preL}</div>`;
-    if (e.post) b += `<div class="blk trip" data-trip="${e.id}" data-side="post" style="${blockStyle(e.e, e.e + e.post)}"><svg data-icon="car"></svg>${e.postL}</div>`;
-    b += `<div class="blk real" data-ev="${e.id}" style="${blockStyle(e.s, e.e)}">${e.t}</div>`;
-  }
-  for (const e of EVENTS) {
-    if (e.ci === i) continue;
-    const len = e.to - e.from, trav = e.pre || e.post;
-    b += `<div class="blk busy${trav ? " trav" : ""}" data-ev="${e.id}" data-cal="${i}" style="${blockStyle(e.from, e.to)}${trav ? `;--a:${e.pre / len * 100}%;--b:${100 - e.post / len * 100}%` : ""}">Busy</div>`;
-  }
-  html += `<div class="card" style="left:${i * RW + CARD.left}px;top:${CARD.top}px;transform:scale(${K});transform-origin:50% 0;--tint:${c.tint};--paper:${c.paper};--strong:${c.strong}">
-    <header><i style="background:#f3a0b5"></i><i style="background:#ffd84a"></i><i style="background:#8fd6b5"></i><b>${c.name}</b><span class="hwx"><svg data-icon="sun"></svg>${WEATHER}</span></header>
-    <div class="rems">${c.rem ? `<span class="rem${c.done ? " done" : ""}"><span class="ring">${c.done ? `<span class="tick"></span>` : ""}</span><span class="txt">${c.rem}</span></span>` : ""}</div>
-    <div class="body" style="height:${y(H1) + 14}px">${b}</div></div>`;
-});
-html += `<svg class="layer" width="${SW}" height="${RH}" id="dots"></svg>`;
-stage.innerHTML = html;
-
-// The day in Banana: each plan once, in its calendar's colour, with its drive; the reminders of
-// every calendar; the day's weather; and the one hour free across all of them.
-const CARD_BOTTOM = CARD.top + (BODY_TOP + y(H1) + 14 + 10) * K;
-const plan = document.getElementById("plan"), planBox = document.getElementById("planBox"), feed = document.getElementById("feed"), scene = document.getElementById("scene");
-{
-  let b = "";
-  for (let h = H0; h <= H1; h++) b += `<div class="hr" style="top:${y(h) - 6}px"><span>${hourLabel(h)}</span></div>`;
-  b += `<div class="blk free" data-beat="finale" style="${blockStyle(PLAN.free.s, PLAN.free.e)}">Free</div>`;
-  for (const e of EVENTS) {
-    const c = CAL[e.ci], tone = `--tint:${c.tint};--strong:${c.strong}`;
-    if (e.pre) b += `<div class="blk trip" data-utrip="${e.id}" data-side="pre" style="${blockStyle(e.s - e.pre, e.s)}"><svg data-icon="car"></svg>${e.preL}</div>`;
-    if (e.post) b += `<div class="blk trip" data-utrip="${e.id}" data-side="post" style="${blockStyle(e.e, e.e + e.post)}"><svg data-icon="car"></svg>${e.postL}</div>`;
-    b += `<div class="blk real" data-ev="${e.id}" data-u style="${blockStyle(e.s, e.e)};${tone}">${e.t}<small>${c.name}</small></div>`;
-  }
-  const pill = c => `<span class="rem${c.done ? " done" : ""}"><span class="ring">${c.done ? `<span class="tick"></span>` : ""}</span><span class="txt">${c.rem}</span></span>`;
-  plan.style.cssText = `--tint:${PLAN.tint};--paper:${PLAN.paper};--strong:${PLAN.strong}`;
-  plan.innerHTML = `<header><i style="background:#f3a0b5"></i><i style="background:#ffd84a"></i><i style="background:#8fd6b5"></i><b>${PLAN.name}</b><span class="hwx"><svg data-icon="sun"></svg>${WEATHER}</span></header>
-    <div class="rems">${CAL.filter(c => c.rem).map(pill).join("")}</div>
-    <div class="body" style="height:${y(H1) + 14}px">${b}</div>`;
-  plan.querySelectorAll("svg[data-icon]").forEach(s => icon(s.dataset.icon, s));
-}
-stage.querySelectorAll("svg[data-icon]").forEach(s => icon(s.dataset.icon, s));
-
-// Cables hop from calendar to neighbouring calendar, so each one is short and level:
-// a plan's cable leaves its own card and passes through every Busy copy in turn.
-const hops = [];   // {ev, n, dir, to, d, x1, y1, x2, y2}
-for (const e of EVENTS) {
-  for (const dir of [1, -1]) {
-    let prevY = midY(e.s, e.e);
-    for (let n = 1, j = e.ci + dir; j >= 0 && j < CAL.length; n++, j += dir) {
-      const x1 = dir > 0 ? cardRight(j - dir) : cardLeft(j - dir), x2 = dir > 0 ? cardLeft(j) : cardRight(j);
-      const y1 = prevY, y2 = midY(e.from, e.to), dx = x2 - x1, sag = 18;
-      hops.push({ ev: e.id, n, dir, to: j, x1, y1, x2, y2,
-        d: `M${x1},${y1} C${x1 + dx * .3},${y1 + sag} ${x2 - dx * .3},${y2 + sag} ${x2},${y2}` });
-      prevY = y2;
-    }
-  }
-}
-const color = id => CAL[byId[id].ci].strong;
-const dropX = cardX;
-document.getElementById("cables").innerHTML = hops.map((h, k) => `<path class="cable" data-ev="${h.ev}" data-k="${k}" d="${h.d}" stroke="${color(h.ev)}"/>`).join("") +
-  CAL.map((c, i) => `<path class="feedline" d="M${dropX(i)},${CARD_BOTTOM} V${RH + 12}" stroke="${c.strong}"/><path class="pulse" data-drop="${i}" d="M${dropX(i)},${CARD_BOTTOM} V${RH + 12}" stroke="${c.strong}"/>`).join("");
-feed.innerHTML = CAL.map((c, i) => `<path class="feedline" data-feed="${i}" stroke="${c.strong}"/><path class="pulse" data-feed="${i}" stroke="${c.strong}"/>`).join("");
-
-// The lines below the rooms run from under each card to the top of Banana's day. On a phone the
-// rooms scroll, so they follow; a room off screen feeds in from the edge.
-function layFeed() {
-  // Banana's day at the calendars' size above; on a phone, where those are tiny, never below
-  // a readable size.
-  const ps = Math.max(fit.scale * K, .95);
-  plan.style.transform = `scale(${ps})`;
-  planBox.style.width = CARD.w * ps + "px"; planBox.style.height = plan.offsetHeight * ps + "px";
-  const s = fit.scale, fr = feed.getBoundingClientRect(), pr = planBox.getBoundingClientRect();
-  const sr = sizer.getBoundingClientRect();
-  CAL.forEach((c, i) => {
-    const x1 = sr.left - fr.left + dropX(i) * s, x2 = pr.left - fr.left + pr.width / 2 + (i - (CAL.length - 1) / 2) * pr.width * .3;
-    const h = fr.height, d = `M${x1},-2 C${x1},${h * .55} ${x2},${h * .45} ${x2},${h + 2}`;
-    feed.querySelectorAll(`[data-feed="${i}"]`).forEach(p => p.setAttribute("d", d));
-  });
-}
-document.getElementById("dots").innerHTML = hops.map((h, k) =>
-  `<circle class="dot" data-ev="${h.ev}" data-k="${k}" data-end="a" cx="${h.x1}" cy="${h.y1}" r="3.5" stroke="${color(h.ev)}"/>` +
-  `<circle class="dot" data-ev="${h.ev}" data-k="${k}" data-end="b" cx="${h.x2}" cy="${h.y2}" r="3.5" stroke="${color(h.ev)}"/>`).join("");
-
-// ---------- fit the stage to the window ----------
-function fit() {
-  const w = wrap.clientWidth;
-  const rooms = w >= 1000 ? 3 : w >= 640 ? 2.1 : 1.45;
-  const s = Math.min(1.15, w / (RW * rooms));
-  stage.style.transform = `scale(${s})`;
-  fit.scale = s;
-  sizer.style.width = SW * s + "px"; sizer.style.height = RH * s + "px";
-  const scrolls = w < 1000;
-  wrap.classList.toggle("scrolls", scrolls);
-  // On a narrow screen, start on Personal, where the story's drive and both directions of cables are.
-  if (scrolls && !fit.placed) { wrap.scrollLeft = RW * 1.5 * s - w / 2; fit.placed = true; }
-  layFeed();
-}
-fit();
-let feedFrame = 0;
-wrap.addEventListener("scroll", () => { cancelAnimationFrame(feedFrame); feedFrame = requestAnimationFrame(layFeed); }, { passive: true });
-// Re-fit whenever the scene's own width changes: window resizes, rotation, a scrollbar coming or going.
-let lastW = wrap.clientWidth;
-const refit = () => { if (wrap.clientWidth !== lastW) { lastW = wrap.clientWidth; fit(); } };
-if ("ResizeObserver" in window) { new ResizeObserver(refit).observe(wrap); new ResizeObserver(layFeed).observe(plan); }
-else addEventListener("resize", refit);
-
-// ---------- point at a plan to follow it ----------
-function focus(id) {
-  stage.classList.toggle("focus", !!id);
-  plan.classList.toggle("focus", !!id);
-  scene.querySelectorAll("[data-ev]").forEach(el => el.classList.toggle("on", el.dataset.ev === id));
-}
-let pinned = null;
-scene.addEventListener("pointerover", e => { if (e.pointerType === "mouse") { const b = e.target.closest(".blk[data-ev]"); focus(b ? b.dataset.ev : pinned); } });
-scene.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") focus(pinned); });
-scene.addEventListener("click", e => { const b = e.target.closest(".blk[data-ev]"); pinned = b && b.dataset.ev !== pinned ? b.dataset.ev : null; focus(pinned); });
-
-// ---------- the story, as one timeline ----------
-const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-const canAnimate = typeof Element.prototype.animate === "function";
-let running = [], playing = false, played = false, storyEnd = 0, endTimer = 0;
-const q = sel => [...scene.querySelectorAll(sel)];
-function at(el, frames, start, dur, opts = {}) {
-  // fill "backwards": hidden until its moment; afterwards the element's own (finished) style shows.
-  const { origin, ...rest } = opts;
-  if (origin) el.style.transformOrigin = origin;
-  running.push(el.animate(frames, { delay: start * 1000, duration: dur * 1000, fill: "backwards", easing: "cubic-bezier(.3,.7,.4,1)", ...rest }));
-  storyEnd = Math.max(storyEnd, start + dur);
-}
-const appear = (dy = -6) => [{ opacity: 0, transform: `translateY(${dy}px)` }, { opacity: 1, transform: "none" }];
-function stop() { clearTimeout(loopTimer); clearTimeout(endTimer); running.forEach(a => a.cancel()); running = []; playing = false; storyEnd = 0; }
-function play() {
-  if (!canAnimate || reduce.matches) return;
-  stop();
-  try {
-    playing = true; played = true;
-    for (const [id, t] of BEATS) {
-      const e = byId[id], real = stage.querySelector(`.blk.real[data-ev="${id}"]`), mine = plan.querySelector(`.blk.real[data-ev="${id}"]`);
-      // 1. the plan lands on its own calendar, with a small ping
-      at(real, appear(-10), t, .45, { easing: "cubic-bezier(.3,1.5,.5,1)" });
-      at(real, [{ boxShadow: `0 0 0 0 ${CAL[e.ci].strong}` }, { boxShadow: "0 0 0 9px rgba(255,255,255,0)" }], t + .3, .6, { fill: "none" });
-      // 2. its drive grows out before and after it
-      let go = t + .5;
-      q(`[data-trip="${id}"]`).forEach(el => at(el, [{ opacity: 0, transform: "scaleY(0)" }, { opacity: 1, transform: "none" }], t + .45, .35,
-        { origin: el.dataset.side === "pre" ? "50% 100%" : "50% 0" }));
-      if (e.pre || e.post) go = t + .9;
-      // 3. it runs down from its calendar into the day in Banana, and appears there
-      const down = go, drop = stage.querySelector(`[data-drop="${e.ci}"]`), into = feed.querySelector(`.pulse[data-feed="${e.ci}"]`);
-      const dropL = RH + 12 - CARD_BOTTOM, intoL = Math.ceil(into.getTotalLength()) + 22;
-      at(drop, [{ strokeDashoffset: 22 }, { strokeDashoffset: -dropL }], down, FEED * .45, { easing: "linear" });
-      at(into, [{ strokeDashoffset: 22 }, { strokeDashoffset: -intoL }], down + FEED * .4, FEED * .6, { easing: "ease-in" });
-      at(mine, appear(-10), down + FEED, .4, { easing: "cubic-bezier(.3,1.5,.5,1)" });
-      at(mine, [{ boxShadow: `0 0 0 0 ${CAL[e.ci].strong}` }, { boxShadow: "0 0 0 9px rgba(255,255,255,0)" }], down + FEED + .25, .6, { fill: "none" });
-      plan.querySelectorAll(`[data-utrip="${id}"]`).forEach(el => at(el, [{ opacity: 0, transform: "scaleY(0)" }, { opacity: 1, transform: "none" }], down + FEED + .3, .35,
-        { origin: el.dataset.side === "pre" ? "50% 100%" : "50% 0" }));
-      // 4. the cable crosses room to room; each Busy appears as the cable reaches it
-      hops.forEach((h, k) => {
-        if (h.ev !== id) return;
-        const start = go + (h.n - 1) * HOP * .92;
-        const path = stage.querySelector(`#cables [data-k="${k}"]`), L = Math.ceil(path.getTotalLength()) + 2;
-        const end = start + HOP, settle = end + 1.1;
-        at(path, [
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: L, opacity: 1, strokeWidth: 3, offset: 0 },
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: 0, opacity: 1, strokeWidth: 3, offset: HOP / (settle + .6 - start) },
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: 0, opacity: 1, strokeWidth: 3, offset: (settle - start) / (settle + .6 - start) },
-          { strokeDasharray: `${L} ${L}`, strokeDashoffset: 0, opacity: .72, strokeWidth: 2.6, offset: 1 },
-        ], start, settle + .6 - start, { easing: "linear" });
-        const dots = q(`#dots [data-k="${k}"]`);
-        at(dots[0], [{ opacity: 0 }, { opacity: 1 }], start - .05, .12);
-        at(dots[1], [{ opacity: 0, r: 0 }, { opacity: 1, r: 5 }, { opacity: .75, r: 3.5 }], end - .04, .35);
-        const busy = stage.querySelector(`.blk.busy[data-ev="${id}"][data-cal="${h.to}"]`);
-        at(busy, [{ opacity: 0, transform: "scaleX(.35)" }, { opacity: 1, transform: "scaleX(1.04)", offset: .7 }, { opacity: 1, transform: "none" }], end - .02, .36,
-          { origin: h.dir > 0 ? "0 50%" : "100% 50%" });
-      });
-    }
-    // 5. the day is booked: the one hour free across all of them shows, and Send deck gets ticked
-    q('[data-beat="finale"]').forEach(el => at(el, appear(4), FINALE, .5));
-    q(".rem.done .tick").forEach(el => at(el, [{ transform: "scale(0)" }, { transform: "scale(1.25)", offset: .6 }, { transform: "none" }], FINALE + .7, .4));
-    q(".rem.done .txt").forEach(el => at(el, [{ opacity: 1, textDecorationColor: "transparent" }, { opacity: .45, textDecorationColor: "currentColor" }], FINALE + .95, .4));
-    // The story's end, by the clock: an animation's "finished" isn't reported everywhere.
-    endTimer = setTimeout(() => { playing = false; scheduleLoop(); }, storyEnd * 1000 + 50);
-  } catch (err) {
-    stop();   // anything unexpected: show the finished day
-  }
-}
-
-// Plays when the house comes into view, then loops: the finished day holds for a moment, fades,
-// and the story starts again. Only while the house is on screen and the page is in front; with
-// reduced motion it stays the finished day.
-const HOLD = 4000;
-let inView = false, loopTimer = 0;
-function scheduleLoop() {
-  clearTimeout(loopTimer);
-  loopTimer = setTimeout(() => { if (inView && !document.hidden && !reduce.matches) fadeThenPlay(); }, HOLD);
-}
-const again = () => { if (!playing && inView && !document.hidden && !reduce.matches) (played ? fadeThenPlay() : play()); };
-if (canAnimate && !reduce.matches) {
-  const r = wrap.getBoundingClientRect();
-  inView = r.top < innerHeight * .8 && r.bottom > innerHeight * .2;
-  if (inView && !document.hidden) play();   // before the first paint, so the finished day never flashes
-  if ("IntersectionObserver" in window) {
-    new IntersectionObserver(([en]) => { inView = en.isIntersecting; again(); }, { threshold: .35 }).observe(wrap);
-  }
-  document.addEventListener("visibilitychange", again);
-}
-reduce.addEventListener?.("change", () => { if (reduce.matches) stop(); else again(); });
-function fadeThenPlay() {
-  // a short fade back to an empty day, then the story again
-  stop();
-  const parts = q(".blk.real, .blk.busy, .blk.trip, [data-beat], .cable, .dot");
-  const fades = parts.map(el => el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 300, fill: "forwards" }));
-  setTimeout(() => { fades.forEach(f => f.cancel()); play(); }, 320);
-}
-
-// ---------- the small privacy picture ----------
-const mini = document.getElementById("mini");
-const MY = 36, M0 = 9.25, my = t => (t - M0) * MY, mBody = 34 + 8;
-const miniCard = (c, inner) => `<div class="card" style="--tint:${c.tint};--paper:${c.paper};--strong:${c.strong}"><header><i style="background:#f3a0b5"></i><i style="background:#ffd84a"></i><i style="background:#8fd6b5"></i><b>${c.name}</b></header>
-  <div class="body" style="height:120px">${[10, 11, 12].map(h => `<div class="hr" style="top:${my(h) - 6}px"><span>${hourLabel(h)}</span></div>`).join("")}${inner}</div></div>`;
-const mid = mBody + my(10.5);
-mini.innerHTML =
-  miniCard(CAL[1], `<div class="blk trip" style="top:${my(9 + 2/3) + 1}px;height:${MY / 3 - 2}px"><svg data-icon="car"></svg>20 min</div>
-    <div class="blk real" style="top:${my(10) + 1}px;height:${MY - 2}px">Dentist</div>
-    <div class="blk trip" style="top:${my(11) + 1}px;height:${MY / 3 - 2}px"><svg data-icon="car"></svg>20 min</div>`) +
-  `<svg viewBox="0 0 100 172" preserveAspectRatio="none"><path d="M0,${mid} C30,${mid + 22} 70,${mid + 22} 100,${mid}" fill="none" stroke="${CAL[1].strong}" stroke-width="2.5" stroke-linecap="round" vector-effect="non-scaling-stroke"/></svg>` +
-  miniCard(CAL[0], `<div class="blk busy trav" style="--a:16.7%;--b:83.3%;top:${my(9 + 2/3) + 1}px;height:${(1 + 2/3) * MY - 2}px">Busy</div>`);
-mini.querySelectorAll("svg[data-icon]").forEach(s => icon(s.dataset.icon, s));
-
-})();
-</script>
-<script>(()=>{const img=document.querySelector('#wide-shot'),link=document.querySelector('#wide-shot-link');document.querySelectorAll('[data-screen]').forEach(button=>button.addEventListener('click',()=>{const mac=button.dataset.screen==='mac',label=mac?'Mac':'iPad';img.src=mac?'/assets/img/mac-plan.webp':'/assets/img/ipad-plan.webp';img.width=mac?1320:1500;img.height=mac?840:1125;img.alt='Banana on '+label+' showing appointments, reminders, routines and travel time.';link.href=img.getAttribute('src');link.setAttribute('aria-label','Enlarge '+label+' screenshot');document.querySelectorAll('[data-screen]').forEach(b=>b.setAttribute('aria-pressed',String(b===button)))}))})();</script><dialog class="screenshot-dialog" id="screenshot-dialog" aria-labelledby="screenshot-dialog-title"><div class="lightbox-body"><div class="lightbox-controls"><h2 id="screenshot-dialog-title">App screenshot</h2><form method="dialog"><button autofocus aria-label="Close screenshot">Close ×</button></form></div><img id="expanded-screenshot" src="/assets/img/phone-plan.webp" width="780" height="1696" loading="lazy" alt=""></div></dialog>
-<script>(()=>{const dialog=document.querySelector('#screenshot-dialog'),image=document.querySelector('#expanded-screenshot'),title=document.querySelector('#screenshot-dialog-title');let overflow;document.querySelectorAll('.screens-in-context a').forEach(link=>{link.removeAttribute('target');link.setAttribute('aria-haspopup','dialog');link.addEventListener('click',event=>{event.preventDefault();const source=link.querySelector('img');image.src=source.src;image.width=source.naturalWidth;image.height=source.naturalHeight;image.alt=source.alt;title.textContent=link.getAttribute('aria-label').replace('Enlarge ','');overflow=document.body.style.overflow;document.body.style.overflow='hidden';dialog.showModal()})});dialog.addEventListener('close',()=>{document.body.style.overflow=overflow||''});dialog.addEventListener('click',event=>{if(event.target!==dialog)return;const r=dialog.getBoundingClientRect();if(event.clientX<r.left||event.clientX>r.right||event.clientY<r.top||event.clientY>r.bottom)dialog.close()})})();</script></body>
+<footer><!--directory--><nav class="site-directory" aria-label="Footer"><div><strong>Calendar</strong><ul><li><a href="/calendar/">Calendar overview</a></li><li><a href="/guides/">Calendar guides</a></li><li><a href="/compare/#calendar">Compare calendar apps</a></li></ul></div><div><strong>Email</strong><ul><li><a href="/email/">Email overview</a></li><li><a href="/compare/#email">Compare AI email apps</a></li></ul></div><div><strong>Banana</strong><ul><li><a href="/local-ai/">Local AI</a></li><li><a href="/#ask-banana">Assistant</a></li><li><a href="/#booking-feature">Booking</a></li><li><a href="/about">About</a></li><li><a href="/blog/">Engineering blog</a></li><li><a href="/support">Support</a></li><li><a href="/#faq">FAQ</a></li><li><a href="https://testflight.apple.com/join/47yxmU8U">TestFlight</a></li></ul></div><div><strong>Resources</strong><ul><li><a href="/blog/feed.xml">RSS</a></li><li><a href="/privacy">Privacy</a></li><li><a href="/terms">Terms</a></li></ul></div><div><strong>Comparisons</strong><ul><li><a href="/compare/banana-vs-calendarbridge/">Banana vs CalendarBridge</a></li><li><a href="/compare/banana-vs-calendly/">Banana vs Calendly</a></li><li><a href="/compare/banana-vs-canary-mail/">Banana vs Canary Mail</a></li><li><a href="/compare/banana-vs-fantastical/">Banana vs Fantastical</a></li><li><a href="/compare/banana-vs-google-calendar/">Banana vs Google Calendar</a></li><li><a href="/compare/banana-vs-morgen/">Banana vs Morgen</a></li><li><a href="/compare/banana-vs-notion-calendar/">Banana vs Notion Calendar</a></li><li><a href="/compare/banana-vs-onecal/">Banana vs OneCal</a></li><li><a href="/compare/banana-vs-reclaim/">Banana vs Reclaim</a></li><li><a href="/compare/banana-vs-shortwave/">Banana vs Shortwave</a></li><li><a href="/compare/banana-vs-slashy/">Banana vs Slashy</a></li><li><a href="/compare/banana-vs-spark/">Banana vs Spark</a></li><li><a href="/compare/banana-vs-sunsama/">Banana vs Sunsama</a></li><li><a href="/compare/banana-vs-superhuman/">Banana vs Superhuman Mail</a></li><li><a href="/compare/banana-vs-vimcal/">Banana vs Vimcal</a></li></ul></div></nav><!--/directory--></footer>
+</body>
 </html>
