@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.9 (239)</title>
-      <description>More accurate background CPU diagnostics.</description>
+      <title>Banana Beta 1.0.9 (240)</title>
+      <description>Nearby devices are searched only while Banana is on screen.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-239/Banana.dmg" length="421757720" type="application/octet-stream" sparkle:version="239" sparkle:shortVersionString="1.0.9" sparkle:edSignature="okF5EQE1T3OoYf7nybjbA7sd/jnJh2KGjDk76e9ewr681DCd7iDOQVznr4Y+OwTOI03MZMK3XRq5qY34XA6KCw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.9-240/Banana.dmg" length="421762055" type="application/octet-stream" sparkle:version="240" sparkle:shortVersionString="1.0.9" sparkle:edSignature="mnNzIZ8+dw1WBn0Cup3Jt9rU9HR6NEMueDcTJJGthTBAPI/WaEn/94HsPbICuOWqg4gN+OJR96IDFNEjRAODAg==" />
     </item>
   </channel>
 </rss>
