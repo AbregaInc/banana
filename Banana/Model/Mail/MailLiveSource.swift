@@ -543,18 +543,20 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         accounts: Set<String>
     ) async throws -> (rows: [IndexRow], hasMore: Bool, nextCursor: String?) {
         guard !accounts.isEmpty else { return ([], false, nil) }
-        var ftsParts: [String] = []
+        var queryMatch: String?
         if let q = request.query {
-            guard let bodyMatch = AssistantMailQuery.ftsMatch(for: q) else { return ([], false, nil) }
-            ftsParts.append(bodyMatch.contains(" OR ") ? "(" + bodyMatch + ")" : bodyMatch)
+            guard let match = AssistantMailQuery.ftsMatch(for: q) else { return ([], false, nil) }
+            queryMatch = match.contains(" OR ") ? "(" + match + ")" : match
         }
+        var senderMatch: String?
         if let s = request.sender {
             let senderFilter = LiveFilter(scope: "mail", terms: [.init(field: "person", op: "contains", value: s)])
             let senderQuery = MailLocalSearchQuery(text: senderFilter.searchExpression, account: nil, limit: request.limit, allowedAccounts: accounts)
-            guard let senderMatch = senderQuery.senderMatch else { return ([], false, nil) }
-            ftsParts.append(senderMatch)
+            guard let match = senderQuery.senderMatch else { return ([], false, nil) }
+            senderMatch = match
         }
-        let combinedFTSMatch = ftsParts.isEmpty ? nil : ftsParts.joined(separator: " AND ")
+        let headerParts = [queryMatch, senderMatch].compactMap { $0 }
+        let headerMatch = headerParts.isEmpty ? nil : headerParts.joined(separator: " AND ")
         let dateInterval: DateInterval?
         if let p = request.period {
             let periodFilter = LiveFilter(scope: "mail", terms: [.init(field: "date", op: "in", value: p)])
@@ -563,65 +565,20 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             dateInterval = nil
         }
         let targetViewKey = try MailIndexReader.viewKey(Self.viewKey(for: request.mailbox ?? .all))
+        var bodyThreads: [Int64] = []
+        if let queryMatch {
+            bodyThreads = try await stores.searchReader.read { db in
+                try MailLocalSearch.threads(matching: queryMatch, senderMatch: senderMatch, viewKey: targetViewKey,
+                                            accounts: accounts, interval: dateInterval, in: db)
+            }
+        }
         return try await stores.index.read { db in
             guard let viewPK = try Int64.fetchOne(db, sql: "SELECT view_pk FROM view WHERE key=?", arguments: [targetViewKey]) else {
                 return ([], false, nil)
             }
-            var predicates = ["v.view_pk = ?", "v.sort_key > 0"]
-            var arguments: [(any DatabaseValueConvertible)?] = [viewPK]
-            MailIndexReader.constrainAccounts(accounts, predicates: &predicates, arguments: &arguments)
-            if let ftsMatch = combinedFTSMatch {
-                predicates.append("""
-                    t.thread_pk IN (
-                        SELECT DISTINCT m_fts.thread_pk
-                        FROM mail_header_search
-                        JOIN message m_fts ON m_fts.msg_pk = mail_header_search.rowid
-                        WHERE mail_header_search MATCH ? AND m_fts.vis = 0
-                    )
-                    """)
-                arguments.append(ftsMatch)
-            }
-            if let dateInterval {
-                predicates.append("t.last_date >= ? AND t.last_date < ?")
-                arguments += [Int64(dateInterval.start.timeIntervalSince1970 * 1000), Int64(dateInterval.end.timeIntervalSince1970 * 1000)]
-            }
-            if let unread = request.unread {
-                predicates.append(unread ? "v.unread = 1" : "v.unread = 0")
-            }
-            if request.hasAttachment == true {
-                predicates.append("(t.flags & ?) != 0")
-                arguments.append(MailThreadFlags.hasAttachment.rawValue)
-            }
-            if let label = request.label {
-                predicates.append("""
-                    EXISTS (
-                        SELECT 1 FROM message m_lbl
-                        JOIN message_label ml_lbl ON ml_lbl.msg_pk = m_lbl.msg_pk
-                        JOIN label l_lbl ON l_lbl.label_pk = ml_lbl.label_pk
-                        WHERE m_lbl.thread_pk = t.thread_pk AND m_lbl.vis = 0
-                          AND upper(l_lbl.gmail_id) NOT IN ('SPAM', 'TRASH')
-                          AND (lower(l_lbl.name) = lower(?) OR lower(l_lbl.gmail_id) = lower(?))
-                    )
-                    """)
-                arguments += [label, label]
-            }
-            if let before = request.before {
-                predicates.append("(v.sort_key, v.tie) < (?, ?)")
-                arguments += [before.sortKey, before.tie]
-            }
-            arguments.append(request.limit + 1)
-            let fetched = try Row.fetchAll(db, sql: """
-                SELECT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
-                       t.message_count, t.flags, t.subject, t.snippet, t.people, t.people_total,
-                       t.labels, t.wake_at, t.returned_at, t.waiting_until, t.pending,
-                       t.last_date, t.recipients, t.recipients_total, t.arrival_seq
-                FROM view_thread v
-                JOIN thread t ON t.thread_pk = v.thread_pk
-                JOIN account a ON a.account_pk = t.account_pk
-                WHERE \(predicates.joined(separator: " AND "))
-                ORDER BY v.sort_key DESC, v.tie DESC
-                LIMIT ?
-                """, arguments: StatementArguments(arguments)).map(MailIndexReader.decode)
+            let statement = Self.assistantListStatement(request, viewPK: viewPK, accounts: accounts, headerMatch: headerMatch,
+                                                        bodyThreads: bodyThreads, dateInterval: dateInterval)
+            let fetched = try Row.fetchAll(db, sql: statement.sql, arguments: statement.arguments).map(MailIndexReader.decode)
             let hasMore = fetched.count > request.limit
             var slice = Array(fetched.prefix(request.limit))
             if !hasMore && request.before == nil, request.query != nil {
@@ -630,6 +587,73 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             let nextCursor = hasMore ? slice.last.map { AssistantMailQuery.encodeKeysetCursor(sortKey: $0.sortKey, tie: $0.tie) } : nil
             return (slice, hasMore, nextCursor)
         }
+    }
+
+    nonisolated static func assistantListStatement(
+        _ request: AssistantMailQuery.ListRequest, viewPK: Int64, accounts: Set<String>,
+        headerMatch: String?, bodyThreads: [Int64], dateInterval: DateInterval?
+    ) -> (sql: String, arguments: StatementArguments) {
+        var predicates = ["v.view_pk = ?", "v.sort_key > 0"]
+        var arguments: [(any DatabaseValueConvertible)?] = [viewPK]
+        MailIndexReader.constrainAccounts(accounts, predicates: &predicates, arguments: &arguments)
+        if let headerMatch {
+            let header = """
+                t.thread_pk IN (
+                    SELECT DISTINCT m_fts.thread_pk
+                    FROM mail_header_search
+                    JOIN message m_fts ON m_fts.msg_pk = mail_header_search.rowid
+                    WHERE mail_header_search MATCH ? AND m_fts.vis = 0
+                )
+                """
+            arguments.append(headerMatch)
+            if bodyThreads.isEmpty {
+                predicates.append(header)
+            } else {
+                predicates.append("(" + header + " OR t.thread_pk IN (" + sqlSlots(bodyThreads.count) + "))")
+                arguments += bodyThreads.map { $0 as (any DatabaseValueConvertible)? }
+            }
+        }
+        if let dateInterval {
+            predicates.append("t.last_date >= ? AND t.last_date < ?")
+            arguments += [Int64(dateInterval.start.timeIntervalSince1970 * 1000), Int64(dateInterval.end.timeIntervalSince1970 * 1000)]
+        }
+        if let unread = request.unread {
+            predicates.append(unread ? "v.unread = 1" : "v.unread = 0")
+        }
+        if request.hasAttachment == true {
+            predicates.append("(t.flags & ?) != 0")
+            arguments.append(MailThreadFlags.hasAttachment.rawValue)
+        }
+        if let label = request.label {
+            predicates.append("""
+                EXISTS (
+                    SELECT 1 FROM message m_lbl
+                    JOIN message_label ml_lbl ON ml_lbl.msg_pk = m_lbl.msg_pk
+                    JOIN label l_lbl ON l_lbl.label_pk = ml_lbl.label_pk
+                    WHERE m_lbl.thread_pk = t.thread_pk AND m_lbl.vis = 0
+                      AND upper(l_lbl.gmail_id) NOT IN ('SPAM', 'TRASH')
+                      AND (lower(l_lbl.name) = lower(?) OR lower(l_lbl.gmail_id) = lower(?))
+                )
+                """)
+            arguments += [label, label]
+        }
+        if let before = request.before {
+            predicates.append("(v.sort_key, v.tie) < (?, ?)")
+            arguments += [before.sortKey, before.tie]
+        }
+        arguments.append(request.limit + 1)
+        return ("""
+            SELECT t.thread_pk, a.email, t.gmail_id, v.sort_key, v.tie, v.unread,
+                   t.message_count, t.flags, t.subject, t.snippet, t.people, t.people_total,
+                   t.labels, t.wake_at, t.returned_at, t.waiting_until, t.pending,
+                   t.last_date, t.recipients, t.recipients_total, t.arrival_seq
+            FROM view_thread v
+            JOIN thread t ON t.thread_pk = v.thread_pk
+            JOIN account a ON a.account_pk = t.account_pk
+            WHERE \(predicates.joined(separator: " AND "))
+            ORDER BY v.sort_key DESC, v.tie DESC
+            LIMIT ?
+            """, StatementArguments(arguments))
     }
 
     func assistantSearch(_ filter: LiveFilter) async throws -> [IndexRow] {

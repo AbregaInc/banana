@@ -173,6 +173,44 @@ enum MailLocalSearch {
         }
     }
 
+    static func threads(matching match: String, senderMatch: String?, viewKey: String, accounts: Set<String>,
+                        interval: DateInterval?, in db: Database) throws -> [Int64] {
+        let statement = threadsStatement(matching: match, senderMatch: senderMatch, viewKey: viewKey,
+                                         accounts: accounts, interval: interval)
+        var seen = Set<Int64>(), threads: [Int64] = []
+        for pk in try Int64.fetchAll(db, sql: statement.sql, arguments: statement.arguments) where seen.insert(pk).inserted {
+            threads.append(pk)
+        }
+        return threads
+    }
+
+    static func threadsStatement(matching match: String, senderMatch: String?, viewKey: String, accounts: Set<String>,
+                                 interval: DateInterval?) -> (sql: String, arguments: StatementArguments) {
+        let index = MailStores.attachedIndexName
+        var predicates = ["msg_fts MATCH ?", "m.vis=0", "v.sort_key>0"]
+        var arguments: [(any DatabaseValueConvertible)?] = [viewKey, match]
+        MailIndexReader.constrainAccounts(accounts, predicates: &predicates, arguments: &arguments)
+        if let interval {
+            predicates.append("t.last_date >= ? AND t.last_date < ?")
+            arguments += [Int64(interval.start.timeIntervalSince1970 * 1000), Int64(interval.end.timeIntervalSince1970 * 1000)]
+        }
+        if let senderMatch {
+            predicates.append("m.msg_pk IN (SELECT rowid FROM \(index).mail_header_search WHERE mail_header_search MATCH ?)")
+            arguments.append(senderMatch)
+        }
+        arguments.append(bodyScan)
+        return ("""
+            SELECT t.thread_pk FROM msg_fts f
+            JOIN body_doc d ON d.rowid=f.rowid
+            JOIN \(index).message m ON m.msg_pk=d.msg_pk AND m.fts_state=2
+            JOIN \(index).thread t ON t.thread_pk=m.thread_pk
+            JOIN \(index).account a ON a.account_pk=t.account_pk
+            JOIN \(index).view_thread v ON v.thread_pk=t.thread_pk AND v.view_pk=(SELECT view_pk FROM \(index).view WHERE key=?)
+            WHERE \(predicates.joined(separator: " AND "))
+            ORDER BY f.rowid DESC LIMIT ?
+            """, StatementArguments(arguments))
+    }
+
     static func bodyThreads(_ query: MailLocalSearchQuery, in db: Database) throws -> (threads: [Int64], more: Bool) {
         guard let match = query.bodyMatch else { return ([], false) }
         var predicates = ["msg_fts MATCH ?", "t.last_date > 0"]

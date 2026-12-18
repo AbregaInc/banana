@@ -2483,6 +2483,114 @@ import CoreText
         XCTAssertEqual(Set(disjunctiveMulti.matches), Set(["Kyoto Trip", "Lunch"]))
     }
 
+    private func indexBody(_ body: String, message: String, account: String, stores: MailStores) async throws {
+        let (pk, date) = try await stores.index.write { db -> (Int64, Int64) in
+            let row = try XCTUnwrap(Row.fetchOne(db, sql: """
+                SELECT m.msg_pk,m.internal_date FROM message m JOIN account a ON a.account_pk=m.account_pk
+                WHERE a.email=? AND m.gmail_id=?
+                """, arguments: [account, message]))
+            try db.execute(sql: "UPDATE message SET fts_state=2 WHERE msg_pk=?", arguments: [row[0] as Int64])
+            return (row[0], row[1])
+        }
+        let rowID = MailBodySearchSchema.rowID(date: date, message: pk)
+        try await stores.searchWriter.write { db in
+            try db.execute(sql: "INSERT INTO msg_fts(rowid,body) VALUES(?,?)", arguments: [rowID, body])
+            try db.execute(sql: "INSERT INTO body_doc(rowid,msg_pk) VALUES(?,?)", arguments: [rowID, pk])
+        }
+    }
+
+    func testAssistantSearchFindsAnOrganizationNamedOnlyInAMessageBody() async throws {
+        let stores = try await stores()
+        let writer = MailWriter(stores: stores, sink: nil)
+        let access = Access()
+        let owner = try XCTUnwrap(access.connectedAccountIDs.first)
+        let other = "other@plan.example"
+        func wire(_ id: String, subject: String, from: String, labels: [String], date: Int64) -> GmailMessage {
+            GmailMessage(id: id, threadId: id + "-thread", labelIds: labels, snippet: "See you then", historyId: 1, internalDate: date,
+                         payload: GmailPart(headers: [GmailHeader(name: "Subject", value: subject), GmailHeader(name: "From", value: from)]))
+        }
+        let messages: [(GmailMessage, String, String?)] = [
+            (wire("signature", subject: "Thursday", from: "Noor Haddad <noor@plan.example>", labels: ["INBOX"], date: 40_000), owner,
+             "Works for me.\nNoor Haddad\nOrganizer, Lantern Builders"),
+            (wire("titled", subject: "Lantern Builders meetup", from: "Sam <sam@plan.example>", labels: ["INBOX"], date: 20_000), owner, nil),
+            (wire("mentioned", subject: "Dinner", from: "Sam <sam@plan.example>", labels: ["INBOX"], date: 30_000), owner,
+             "Noor from Lantern Builders is coming too."),
+            (wire("unrelated", subject: "Groceries", from: "Noor Haddad <noor@plan.example>", labels: ["INBOX"], date: 50_000), owner,
+             "Bread and lanterns for the porch."),
+            (wire("elsewhere", subject: "Thursday", from: "Noor Haddad <noor@plan.example>", labels: ["INBOX"], date: 60_000), other,
+             "Organizer, Lantern Builders"),
+        ]
+        _ = try await writer.transact { db in
+            var change = MailStoreChange()
+            for (message, account, _) in messages {
+                change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: message, floor: 1,
+                    headers: MessageHeaders(payload: message.payload), structure: nil),
+                    account: account, myAddresses: [account], in: db))
+            }
+            return change
+        }
+        for (message, account, body) in messages {
+            if let body { try await indexBody(body, message: try XCTUnwrap(message.id), account: account, stores: stores) }
+        }
+        let source = MailLiveSource(stores: stores, access: access, api: GmailPageLoaderTests.Provider(count: 0))
+
+        let found = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Lantern Builders", "includeRemote": false]))
+        XCTAssertEqual(found.rows.map(\.thread), ["titled-thread", "signature-thread", "mentioned-thread"],
+                       "A subject match ranks first; body matches follow newest first.")
+        XCTAssertFalse(found.rows.contains { $0.account == other })
+
+        let fromNoor = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Lantern Builders", "sender": "Noor", "includeRemote": false]))
+        XCTAssertEqual(fromNoor.rows.map(\.thread), ["signature-thread"])
+
+        let sentOnly = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Lantern Builders", "mailbox": "sent", "includeRemote": false]))
+        XCTAssertTrue(sentOnly.rows.isEmpty)
+
+        let paged = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Lantern Builders", "limit": 1, "includeRemote": false]))
+        XCTAssertEqual(paged.rows.map(\.thread), ["signature-thread"])
+        let rest = try await source.assistantSearchMail(try AssistantMailQuery.ListRequest.parseSearch([
+            "query": "Lantern Builders", "limit": 5, "cursor": try XCTUnwrap(paged.nextCursor), "includeRemote": false]))
+        XCTAssertEqual(rest.rows.map(\.thread), ["mentioned-thread", "titled-thread"])
+
+        let thread = try await source.assistantThreadEvidence(try AssistantMailQuery.ThreadRequest.parse([
+            "query": "Lantern Builders", "sender": "Noor", "includeRemote": false]))
+        XCTAssertEqual(thread.matches, ["Thursday"])
+        XCTAssertNil(thread.searchedRemote)
+    }
+
+    func testAssistantBodyAndListQueriesUseTheirIndexes() async throws {
+        let stores = try await stores()
+        let accounts: Set<String> = ["a@example.com", "b@example.com"]
+        let viewKey = try MailIndexReader.viewKey(.allMail(account: nil))
+        let bodyPlan = try await stores.searchReader.read { db in
+            let statement = MailLocalSearch.threadsStatement(matching: "\"lantern\"*", senderMatch: "sender : (\"noor\"*)",
+                                                             viewKey: viewKey, accounts: accounts, interval: nil)
+            return try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+                .map { $0["detail"] as String }.joined(separator: "\n")
+        }
+        XCTAssertTrue(bodyPlan.contains("SCAN f VIRTUAL TABLE INDEX"), bodyPlan)
+        XCTAssertTrue(bodyPlan.contains("SEARCH m USING INTEGER PRIMARY KEY"), bodyPlan)
+        XCTAssertTrue(bodyPlan.contains("view_thread_by_thread"), bodyPlan)
+        XCTAssertFalse(bodyPlan.contains("TEMP B-TREE"), bodyPlan)
+        let request = try AssistantMailQuery.ListRequest.parseSearch(["query": "lantern"])
+        let plans = try await stores.index.read { db in
+            try [[], [Int64(3), 5, 8]].map { body -> String in
+                let statement = MailLiveSource.assistantListStatement(request, viewPK: 1, accounts: accounts,
+                                                                      headerMatch: "\"lantern\"*", bodyThreads: body, dateInterval: nil)
+                return try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+                    .map { $0["detail"] as String }.joined(separator: "\n")
+            }
+        }
+        for plan in plans {
+            XCTAssertTrue(plan.contains("SEARCH v USING PRIMARY KEY (view_pk=? AND sort_key>?)"), plan)
+            XCTAssertTrue(plan.contains("SEARCH t USING INTEGER PRIMARY KEY"), plan)
+            XCTAssertFalse(plan.contains("TEMP B-TREE FOR ORDER BY"), plan)
+        }
+    }
+
     func testAssistantThreadEvidenceSelectionKeyComparePaginationDraftsAndAttachments() async throws {
         let stores = try await stores()
         let writer = MailWriter(stores: stores, sink: nil)
