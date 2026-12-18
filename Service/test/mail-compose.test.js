@@ -55,3 +55,23 @@ test('ordinary drafts carry no calendar part and malformed calendar replies are 
   {method:'REPLY',content:reply+'X'.repeat(65536)},{method:'REPLY'},'REPLY'])
   assert.equal(parseMailComposition({...input(),calendar},'noor@plan.example'),null,JSON.stringify(calendar).slice(0,60));
 });
+test('an imported draft keeps its Reply-To and inline pictures when Banana saves it again',async()=>{
+ const data=Buffer.from([137,80,78,71]);
+ const draft=parseMailComposition({...input(),html:'<p>Rich body</p><img src="cid:logo@plan.example">',replyTo:[{address:'desk@plan.example',name:'Front desk'}],
+  attachments:[{name:'logo.png',mimeType:'image/png',bytes:data.length,chunks:['b'.repeat(64)],contentID:'logo@plan.example'}]},'noor@plan.example');
+ assert.deepEqual(draft.replyTo,[{address:'desk@plan.example',name:'Front desk'}]);
+ assert.equal(draft.attachments[0].contentID,'logo@plan.example');
+ const raw=await new Response(composeMail(draft,{messageID:'<inline@plan.example>',date:0,attachment:async function*(){yield data;}})).text();
+ assert.match(raw,/Reply-To: Front desk <desk@plan.example>/);
+ assert.match(raw,/multipart\/related/);assert.match(raw,/Content-ID: <logo@plan.example>/);
+});
+test('drafts without Reply-To or inline pictures compose as before and malformed values are refused',async()=>{
+ const plain=parseMailComposition({...input(),replyTo:[]},'noor@plan.example');
+ assert.equal(plain.replyTo,undefined);
+ const raw=await new Response(composeMail(plain,{messageID:'<plain@plan.example>',date:0,attachment:async function*(){}})).text();
+ assert.doesNotMatch(raw,/Reply-To:/);assert.doesNotMatch(raw,/multipart\/related/);
+ for(const change of [{replyTo:[{address:'desk@plan.example\nBcc:x@y'}]},{replyTo:'desk@plan.example'},
+  {attachments:[{name:'logo.png',mimeType:'image/png',bytes:1,chunks:['b'.repeat(64)],contentID:'<logo>'}]},
+  {attachments:[{name:'logo.png',mimeType:'image/png',bytes:1,chunks:['b'.repeat(64)],contentID:'a b'}]}])
+  assert.equal(parseMailComposition({...input(),...change},'noor@plan.example'),null,JSON.stringify(change).slice(0,60));
+});

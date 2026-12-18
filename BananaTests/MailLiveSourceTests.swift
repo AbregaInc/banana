@@ -420,6 +420,34 @@ import CoreText
         XCTAssertEqual(afterRetries.count, 1)
     }
 
+    @available(iOS 26.0, macOS 26.0, *)
+    func testATimesheetSentToTheOwnerAndAColleagueIsDraftedOvernight() async throws {
+        let rig = try await overnightRig()
+        let timesheet = "Day Task Hours\nMon intake calls 2\nTotal 2\nHi,\nPlease see my timesheet for this week.\nThanks,\nSam"
+        try await rig.receive("timesheet", timesheet, minute: 0, to: [rig.account, "noor@plan.example"])
+        await rig.pass(minute: 5, model: OvernightRig.model(asking: "A question nobody asked?"), reply: "Thanks, Sam. I have your timesheet for this week.")
+        let drafts = try await rig.drafts()
+        XCTAssertEqual(drafts.map { $0.snapshot.replyToMessage?.message }, ["timesheet"])
+        XCTAssertEqual(drafts.first?.snapshot.to.map(\.address), ["colleague@plan.example", "noor@plan.example"])
+        XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    func testAnUnreadableTriageAnswerIsJournalledAndRetriedInsteadOfCountedAsNoReplyNeeded() async throws {
+        let rig = try await overnightRig()
+        try await rig.receive("garbled", "The session feed dropped three times when I shared the chart.", minute: 0)
+        var tries = 0
+        let garbled: ([String: Any]) async throws -> String = { _ in tries += 1; return "not json" }
+        await rig.pass(minute: 5, model: garbled)
+        XCTAssertEqual(rig.lines.count, 2)
+        XCTAssertTrue(rig.lines[0].hasPrefix("\(rig.account): one email failed · "), rig.lines[0])
+        XCTAssertTrue(rig.lines[0].contains("MailAutomaticReplyEligibility.Failure"), rig.lines[0])
+        XCTAssertEqual(rig.lines[1], "\(rig.account): failed 1 · apple-foundation")
+        for minute in [25, 45, 65, 85] { await rig.pass(minute: minute, model: garbled) }
+        XCTAssertEqual(tries, MailOvernightPass.attemptsPerMessage)
+        XCTAssertFalse(rig.lines.contains { $0.contains("no reply needed") })
+    }
+
     func testTheNightlyLineCountsOnlyWhatHappened() {
         XCTAssertNil(MailOvernightTally().line(account: "noor@plan.example", model: "gemma"))
         let tally = MailOvernightTally(drafted: 2, notNeeded: 9, needsOwner: 0, failed: 1)

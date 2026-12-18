@@ -52,6 +52,18 @@ final class MailHTMLPreparerTests: XCTestCase {
         XCTAssertEqual(text(prepared), "Hello\n<script>literal</script>")
         XCTAssertFalse(prepared.shownAsText)
     }
+    func testAnEditedDraftKeepsTheSpacesItsWriterTypedWhileReadingCollapsesThem() throws {
+        let html = "<p>Tuesday works. &nbsp;See you then. &nbsp;&nbsp;&nbsp;Noor</p>"
+        let edited = try MailHTMLPreparer.prepare(plain: nil, html: html, preserveBlankLines: true).text
+        XCTAssertEqual(MailPlainText.string(edited), "Tuesday works.  See you then.    Noor")
+        XCTAssertEqual(MailBodyHTML.html(edited), html)
+        let gmail = try MailHTMLPreparer.prepare(plain: nil, html: "<div>Room &nbsp; &nbsp;4</div>", preserveBlankLines: true).text
+        XCTAssertEqual(MailPlainText.string(gmail), "Room    4")
+        XCTAssertEqual(text(try MailHTMLPreparer.prepare(plain: nil, html: html)), "Tuesday works. See you then. Noor")
+        XCTAssertEqual(MailHTMLPreparer.collapse("a \u{00A0} b", keepingFixedSpaces: true), "a   b")
+        XCTAssertEqual(MailHTMLPreparer.collapse("a  \n b", keepingFixedSpaces: true), "a b")
+    }
+
     func testRemovesExecutableAndRemoteLoadingContent() throws {
         let input = #"<p onclick="steal()">Hello</p><script>alert(1)</script><style>body{background:url(https://tracker)}</style><img src="https://tracker/pixel"><iframe src="https://evil"></iframe><form action="https://evil"><input name="token"></form><svg onload="steal()"><script>bad()</script></svg>"#
         let prepared = try MailHTMLPreparer.prepare(plain: nil, html: input)

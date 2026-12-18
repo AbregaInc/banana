@@ -36,7 +36,7 @@ enum MailDraftFiles {
         }
         guard bytes == file.bytes else { throw MailDraftDriver.Failure.changed }
         let mime = file.mimeType ?? UTType(filenameExtension: (file.name as NSString).pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        return .init(name: file.name, mimeType: mime, bytes: bytes, chunks: hashes)
+        return .init(name: file.name, mimeType: mime, bytes: bytes, chunks: hashes, contentID: file.contentID)
     }
     static func readChunk(_ input: FileHandle) throws -> Data? {
         var result = Data()
@@ -77,7 +77,8 @@ enum MailDraftFiles {
                 try MailFiles.install(data, at: destination, protection: .completeUntilFirstUserAuthentication,
                                       quarantine: MailQuarantine(), durability: .synced)
                 files.append(.init(id: attachment.partID, name: attachment.name, bytes: data.count,
-                                   file: destination, isExecutable: false, mimeType: attachment.mimeType))
+                                   file: destination, isExecutable: false, mimeType: attachment.mimeType,
+                                   contentID: attachment.contentID))
             }
             return files
         } catch {

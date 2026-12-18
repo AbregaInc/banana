@@ -235,6 +235,7 @@ final class MailComposerModel: ObservableObject {
             }
             let typedWhileLoading = !self.rich.characters.isEmpty
             self.adopt(fetched.draft, fresh: fetched.fresh)
+            await self.makeEditable()
             if let recipient { self.accept(recipient, into: .to); self.askForFocus(.subject) }
             if typedWhileLoading { self.edited() }
             await self.refreshReplyChoices()
@@ -246,10 +247,10 @@ final class MailComposerModel: ObservableObject {
         await loading?.value
     }
 
-    func rewriteAsText() async {
+    private func makeEditable() async {
         guard isForeign, !isResolving, let id = draftID else { return }
         isResolving = true; defer { isResolving = false }
-        if let value = await source.rewriteAsText(id) { replaceAfterResolution(value) }
+        if let value = await source.makeEditable(id), value.format == .banana { replaceAfterResolution(value) }
     }
 
     func replaceAfterResolution(_ value: MailDraft) {

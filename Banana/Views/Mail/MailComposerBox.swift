@@ -112,9 +112,8 @@ struct MailComposerBox: View {
             MailSampleChip(text: "Sample \u{2014} nothing is really sent")
                 .accessibilityIdentifier(MailID.composerSampleNote)
         }
-        if model.isForeign {
-            if let url = model.gmailDraftsURL { Link("Continue in Gmail", destination: url) }
-            Button("Edit as text") { Task { await model.rewriteAsText() } }
+        if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
+            Link("Continue in Gmail", destination: url)
         }
         if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
         MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isForeign)

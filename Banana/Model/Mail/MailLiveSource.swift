@@ -4060,16 +4060,18 @@ extension MailLiveSource {
         guard let driver = await currentDraftDriver() else { return false }
         return (try? await driver.cancelSend(id)) ?? false
     }
-    func rewriteAsText(_ id: MailDraftID) async -> MailDraft? {
+    func makeEditable(_ id: MailDraftID) async -> MailDraft? {
         do {
             guard let driver = await currentDraftDriver() else { return nil }
-            var value = try await driver.rewriteAsText(id)
+            var value = try await driver.makeEditable(id)
             guard draftDriver === driver else { return nil }
             value.draftContext = driver.scope
             draftCache[id] = value
             resumeDraftDelivery()
             return value
-        } catch { emit(.draftNotSaved(id, .unavailable)); return nil }
+        } catch {
+            return nil
+        }
     }
     func addAttachment(_ file: URL, to id: MailDraftID) async -> MailDraftAttachment? {
         await addAttachment(file, to: id, basedOn: nil)

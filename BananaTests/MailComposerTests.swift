@@ -461,6 +461,85 @@ final class MailComposerTests: XCTestCase {
         XCTAssertFalse(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address], body: body, for: message.id))
     }
 
+    func testSomethingSentToTheOwnerForReviewGetsADraftWhateverTheModelSays() async throws {
+        let h = Harness()
+        let loaded = await h.conversation("q3")
+        var thread = try XCTUnwrap(loaded)
+        var message = try XCTUnwrap(thread.messages.last)
+        let owner = try XCTUnwrap(message.to.first(where: { $0.isMe }))
+        message.to = [owner, MailPerson(name: "Noor Haddad", address: "noor@plan.example", isMe: false, isKnown: true, fromTheirMail: false)]
+        message.cc = []
+        message.isAutoSubmitted = false
+        message.listName = nil
+        thread.messages = [message]
+        thread.unsubscribe = nil
+        thread.inInbox = true
+        thread.newestIsMine = false
+        var calls = 0
+        func decide(_ text: String) async throws -> MailAutomaticReplyEligibility.Decision {
+            let body = MailBody.text(MailPlainText.text(text), quoteStartsAt: nil, notices: [])
+            return try await MailAutomaticReplyEligibility.decide(thread, ownerAddresses: [owner.address], body: body, for: message.id) { _ in
+                calls += 1
+                let inner = String(decoding: try JSONSerialization.data(withJSONObject: ["action": "skip", "quote": ""]), as: UTF8.self)
+                return String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": inner]]]), as: UTF8.self)
+            }
+        }
+        let submissions = [
+            "Day Task Hours\nMon intake calls 2\nTue filing 1.5\nTotal 3.5\nHi,\nPlease see my timesheet for this week.\nThanks,\nSam",
+            "Hi,\nPlease find attached the signed lease.\nSam",
+            "Here is the report for the third quarter.",
+            "I've attached the corrected invoice for November.",
+        ]
+        for text in submissions {
+            let verdict = try await decide(text)
+            XCTAssertEqual(verdict, .candidate(message.id), text)
+            XCTAssertTrue(MailAutomaticReplyEligibility.canRevalidate(thread, ownerAddresses: [owner.address],
+                body: .text(MailPlainText.text(text), quoteStartsAt: nil, notices: []), for: message.id), text)
+        }
+        XCTAssertEqual(calls, 0, "a submission does not depend on the model")
+        for text in ["The furniture shipment has arrived.", "Here is the draft agenda; we want it final by Friday."] {
+            let verdict = try await decide(text)
+            XCTAssertEqual(verdict, .skip, text)
+        }
+        XCTAssertEqual(calls, 2)
+        thread.messages[0].listName = "Team updates"
+        let broadcast = try await decide(submissions[2])
+        XCTAssertEqual(broadcast, .skip)
+    }
+
+    func testAnUnreadableTriageAnswerIsAnErrorNotNoReplyNeeded() async throws {
+        let h = Harness()
+        let loaded = await h.conversation("q3")
+        var thread = try XCTUnwrap(loaded)
+        var message = try XCTUnwrap(thread.messages.last)
+        let owner = try XCTUnwrap(message.to.first(where: { $0.isMe }))
+        message.to = [owner]
+        message.isAutoSubmitted = false
+        message.listName = nil
+        thread.messages = [message]
+        thread.unsubscribe = nil
+        thread.inInbox = true
+        thread.newestIsMine = false
+        let body = MailBody.text(MailPlainText.text("The session feed dropped three times when I shared the chart."), quoteStartsAt: nil, notices: [])
+        func wrapped(_ inner: String) throws -> String {
+            String(decoding: try JSONSerialization.data(withJSONObject: ["content": [["type": "text", "text": inner]]]), as: UTF8.self)
+        }
+        for answer in ["not json", try wrapped("not json"), try wrapped(#"{"action":"maybe","quote":""}"#), try wrapped(#"{"action":"draft"}"#)] {
+            do {
+                _ = try await MailAutomaticReplyEligibility.decide(thread, ownerAddresses: [owner.address], body: body, for: message.id) { _ in answer }
+                XCTFail("Accepted an unreadable answer: \(answer)")
+            } catch MailAutomaticReplyEligibility.Failure.unreadableAnswer {}
+        }
+        let skipped = try await MailAutomaticReplyEligibility.decide(thread, ownerAddresses: [owner.address], body: body, for: message.id) { _ in
+            try wrapped(#"{"action":"skip","quote":""}"#)
+        }
+        XCTAssertEqual(skipped, .skip)
+        let owned = try await MailAutomaticReplyEligibility.decide(thread, ownerAddresses: [owner.address], body: body, for: message.id) { _ in
+            try wrapped(#"{"action":"decision","quote":""}"#)
+        }
+        XCTAssertEqual(owned, .abstain)
+    }
+
     func testAutomaticTriageInstructionsReflectCalendarAvailabilityAndOffThreadAction() async throws {
         let h = Harness()
         let loaded = await h.conversation("q3")

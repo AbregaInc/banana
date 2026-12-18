@@ -273,7 +273,7 @@ extension MailSource {
         throw MailDraftResolutionFailure.unavailable
     }
 
-    func rewriteAsText(_ draft: MailDraftID) async -> MailDraft? {
+    func makeEditable(_ draft: MailDraftID) async -> MailDraft? {
         MailNotYet.reached(#function)
         return nil
     }

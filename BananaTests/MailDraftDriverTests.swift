@@ -1,4 +1,5 @@
 import XCTest
+import SwiftSoup
 
 final class MailDraftDriverTests: XCTestCase {
     actor Provider: GmailDraftAPI, GmailAPI {
@@ -76,6 +77,33 @@ final class MailDraftDriverTests: XCTestCase {
         let payload = GmailPart(mimeType: "multipart/mixed", headers: [GmailHeader(name: "Subject", value: subject)],
             parts: attachment ? [body, GmailPart(partId: "file", mimeType: "application/pdf", filename: "notes.pdf", body: GmailPartBody(attachmentId: "file-id", size: 42))] : [body])
         return GmailDraftValue(id: "remote-draft", message: GmailMessage(id: version, threadId: "thread", internalDate: 1000, payload: payload))
+    }
+
+    private func gmailDraft(_ html: String, plain: String? = nil, headers extra: [GmailHeader] = [],
+                            from: String = "Noor Haddad <noor@plan.example>", to: String = "Sam Lee <sam@lee.example>",
+                            cc: String? = nil) -> GmailDraftValue {
+        func part(_ id: String, _ type: String, _ text: String) -> GmailPart {
+            GmailPart(partId: id, mimeType: type, headers: [GmailHeader(name: "Content-Type", value: type + "; charset=utf-8")],
+                      body: GmailPartBody(size: text.utf8.count, data: Data(text.utf8).base64EncodedString()))
+        }
+        var headers = [GmailHeader(name: "Subject", value: "Plans"), GmailHeader(name: "From", value: from),
+                       GmailHeader(name: "To", value: to)]
+        if let cc { headers.append(GmailHeader(name: "Cc", value: cc)) }
+        let payload = GmailPart(partId: "", mimeType: "multipart/alternative", headers: headers + extra,
+                                parts: [part("0.0", "text/plain", plain ?? ""), part("0.1", "text/html", html)])
+        return GmailDraftValue(id: "remote-draft", message: GmailMessage(id: "gmail-version", threadId: "thread", internalDate: 1000, payload: payload))
+    }
+    private func legacyReadOnly(_ wire: GmailDraftValue, source: MailDraftDriver, store: MailIntentStore) async throws -> MailDraftID {
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let records = try await source.records()
+        var record = try XCTUnwrap(records.first)
+        let generation = record.generation
+        record.snapshot.format = .foreign; record.snapshot.importRules = nil
+        record.snapshot.signature = nil; record.snapshot.quote = nil
+        record.snapshot.originalHTML = nil; record.snapshot.originalPlain = nil; record.snapshot.attachmentMessageID = nil
+        let replaced = try await store.putDraftRecord(record, expectedGeneration: generation)
+        XCTAssertTrue(replaced)
+        return record.snapshot.id
     }
 
     func testBananaSignatureRoundTripsWithTheProductionLinkBeforeTheQuote() throws {
@@ -381,24 +409,179 @@ final class MailDraftDriverTests: XCTestCase {
         let requests = await api.requests; XCTAssertTrue(requests.isEmpty)
     }
 
-    func testExplicitTextRewritePreservesProviderAttachments() async throws {
+    func testLegacyReadOnlyDraftBecomesEditableOnOpenAndKeepsProviderAttachments() async throws {
         let (_, store, api) = try await setup(); let source = driver(store, api)
         var wire = remote("v1", subject: "Imported", attachment: true)
         let html = "<table><tr><td>Keep this layout</td></tr></table>"
         wire.message.payload?.parts?[0].mimeType = "text/html"
         wire.message.payload?.parts?[0].body = .init(size: html.utf8.count, data: Data(html.utf8).base64EncodedString())
         await api.setFetched(wire)
-        try await source.importDraft(wire, account: "noor@plan.example")
-        let records = try await source.records(); let id = try XCTUnwrap(records.first?.snapshot.id)
-        let editable = try await source.rewriteAsText(id)
+        let id = try await legacyReadOnly(wire, source: source, store: store)
+        let editable = try await source.makeEditable(id)
         XCTAssertEqual(editable.format, .banana); XCTAssertEqual(editable.attachments.count, 1)
-        let file = try XCTUnwrap(editable.attachments.first?.file)
-        XCTAssertEqual(try Data(contentsOf: file), Data(repeating: 7, count: 42))
+        XCTAssertEqual(editable.id, id)
+        var edit = editable
+        edit.subject = "Edited after opening"
+        try await source.save(edit)
         try await source.flush(id)
         let requests = await api.requests, parts = await api.parts
         XCTAssertEqual(requests.map(\.action), [.update]); XCTAssertEqual(requests.first?.id, "remote-draft")
         XCTAssertEqual(requests.first?.content?.attachments.first?.bytes, 42)
+        XCTAssertEqual(requests.first?.content?.html, html)
         XCTAssertEqual(parts.count, 1)
+    }
+
+    func testLegacyReadOnlyDraftBecomesEditableOnTheNextScanWithoutBeingOpened() async throws {
+        let (_, store, api) = try await setup(); let source = driver(store, api)
+        let wire = gmailDraft(##"<div dir="ltr">Hello <font color="#888">there</font></div>"##)
+        await api.setFetched(wire)
+        let id = try await legacyReadOnly(wire, source: source, store: store)
+        await api.setListing(GmailDraftPage(drafts: [GmailDraft(id: wire.id, message: GmailMessage(id: wire.message.id, threadId: wire.message.threadId))]))
+        _ = try await source.syncPage(account: "noor@plan.example")
+        let converted = try await source.record(id)
+        XCTAssertEqual(converted?.snapshot.format, .banana)
+        let reads = await api.reads
+        _ = try await source.syncPage(account: "noor@plan.example")
+        let readsAfter = await api.reads
+        XCTAssertEqual(readsAfter, reads, "a converted draft is not downloaded again")
+    }
+
+    func testGmailAuthoredReplyOpensEditableWithItsFormattingSignatureAndQuote() async throws {
+        let (_, store, api) = try await setup(); let source = driver(store, api)
+        let signature = #"<span class="gmail_signature_prefix">-- </span><br><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div dir="ltr"><b>Noor Haddad</b><div><img src="https://plan.example/logo.png" width="96" height="24"></div></div></div>"#
+        let quote = #"<div class="gmail_quote gmail_quote_container"><div dir="ltr" class="gmail_attr">On Tue, Dec 15, 2026 at 9:45 AM Sam Lee &lt;<a href="mailto:sam@lee.example" target="_blank">sam@lee.example</a>&gt; wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex"><table cellpadding="0" style="width:100%"><tbody><tr><td style="font-family:Arial">Hours <b>1.25</b></td></tr></tbody></table><p style="color:#333">Can you check the timesheet?</p></blockquote></div>"#
+        let html = #"<div dir="ltr"><div>Hi Sam,</div><div><br></div><div>Thanks, <i>this</i> looks <span style="color:rgb(0,0,255)">right</span>. Notes are <a href="https://plan.example/notes" target="_blank">here</a>.</div><div><br clear="all"></div><div><br></div>"# + signature + "</div><br>" + quote
+        let wire = gmailDraft(html, plain: "Hi Sam,\n\nThanks, this looks right.")
+        await api.setFetched(wire)
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let rows = try await source.records()
+        let imported = try XCTUnwrap(rows.first?.snapshot)
+        XCTAssertEqual(imported.format, .banana)
+        let words = imported.body.blocks.map { $0.runs.map(\.text).joined() }.joined(separator: "\n")
+        XCTAssertEqual(words.split(whereSeparator: \.isWhitespace).joined(separator: " "), "Hi Sam, Thanks, this looks right. Notes are here.")
+        XCTAssertTrue(imported.body.blocks.flatMap(\.runs).contains { $0.text == "this" && $0.style.contains(.italic) })
+        XCTAssertTrue(imported.body.blocks.flatMap(\.runs).contains { $0.text == "here" && $0.link?.absoluteString == "https://plan.example/notes" })
+        XCTAssertEqual(imported.signature?.fragment.html.contains(#"src="https://plan.example/logo.png""#), true)
+        XCTAssertEqual(imported.signature?.fragment.html.hasPrefix(#"<span class="gmail_signature_prefix">"#), true)
+        XCTAssertFalse(MailPlainText.string(imported.body).contains("Noor Haddad"))
+        XCTAssertFalse(MailPlainText.string(imported.body).contains("timesheet"))
+        let keptQuote = try XCTUnwrap(imported.quote?.fragment.html)
+        XCTAssertEqual(try SwiftSoup.parseBodyFragment(keptQuote).body()?.html(), try SwiftSoup.parseBodyFragment(quote).body()?.html())
+        XCTAssertTrue(MailPlainText.string(try XCTUnwrap(imported.quote?.text)).contains("Can you check the timesheet?"))
+
+        var edit = imported.value
+        edit.body = MailPlainText.text("Hi Sam,\n\nConfirmed, thank you.")
+        try await source.save(edit)
+        try await source.flush(edit.id)
+        let requests = await api.requests
+        let sent = try XCTUnwrap(requests.last?.content?.html)
+        XCTAssertTrue(sent.contains("Confirmed, thank you."))
+        XCTAssertTrue(sent.contains("Hours <b>1.25</b>"))
+        XCTAssertTrue(sent.contains(#"src="https://plan.example/logo.png""#))
+        XCTAssertTrue(sent.contains("gmail_quote"))
+        XCTAssertFalse(sent.contains("looks"))
+    }
+
+    func testBananaHTMLFromEveryComposingPathOpensOnAnotherDeviceExactlyAsWritten() async throws {
+        let (_, store, api) = try await setup(); let source = driver(store, api)
+        let sam = MailPerson(name: "Sam Lee", address: "sam@lee.example", isMe: false, isKnown: true, fromTheirMail: true)
+        let lin = MailPerson(name: "Lin", address: "lin@plan.example", isMe: false, isKnown: true, fromTheirMail: true)
+        let original = MailMessage(id: .init(account: "noor@plan.example", message: "incoming"), from: sam, to: [lin], cc: [],
+            bcc: [], replyTo: [], deliveredTo: nil, listName: nil, date: Date(timeIntervalSince1970: 0), isUnread: false,
+            isMine: false, firstLine: "Plans", body: .text, attachments: [], delivery: nil, draft: nil)
+        let originalBody = MailBody.text(MailText(blocks: [
+            .init(kind: .paragraph, runs: [.init(text: "Can we meet Tuesday? It's 5 < 6 & \"close\".")]),
+            .init(kind: .item(ordered: false, depth: 0, number: nil), runs: [.init(text: "Agenda")]),
+            .init(kind: .quote(depth: 1), runs: [.init(text: "Earlier note")]),
+        ]), quoteStartsAt: nil, notices: [])
+        let replyQuote = MailReplyRules.quote(message: original, body: originalBody, subject: "Plans", forward: false)
+        let forwardQuote = MailReplyRules.quote(message: original, body: originalBody, subject: "Plans", forward: true)
+        let handWritten = MailPlainText.text("Hi Sam,\n\nTuesday works.  See you then.\n\nNoor")
+        let assistant = MailText(blocks: [
+            .init(kind: .paragraph, runs: [.init(text: "Hi Sam,")]),
+            .init(kind: .paragraph, runs: []),
+            .init(kind: .paragraph, runs: [.init(text: "Here is the "), .init(text: "plan", style: [.bold]), .init(text: " with "),
+                                           .init(text: "notes", link: URL(string: "https://plan.example/notes")), .init(text: ":")]),
+            .init(kind: .item(ordered: true, depth: 0, number: 1), runs: [.init(text: "Arrive at 9")]),
+            .init(kind: .item(ordered: true, depth: 0, number: 2), runs: [.init(text: "Leave by "), .init(text: "noon", style: [.italic])]),
+            .init(kind: .quote(depth: 1), runs: [.init(text: "Quoted in my own words")]),
+            .init(kind: .paragraph, runs: [.init(text: "Best,\nNoor")]),
+        ])
+        let paths: [(name: String, body: MailText, signature: MailDraftPart?, quote: MailDraftPart?, isReply: Bool, isForward: Bool, cc: [MailPerson])] = [
+            ("new by hand", handWritten, MailBodyHTML.bananaSignature, nil, false, false, []),
+            ("new without signature", handWritten, nil, nil, false, false, []),
+            ("reply by hand", handWritten, MailBodyHTML.bananaSignature, replyQuote, true, false, []),
+            ("reply all", handWritten, MailBodyHTML.bananaSignature, replyQuote, true, false, [lin]),
+            ("reply without signature", handWritten, nil, replyQuote, true, false, []),
+            ("assistant reply", assistant, MailBodyHTML.bananaSignature, replyQuote, true, false, []),
+            ("assistant reply all", assistant, MailBodyHTML.bananaSignature, replyQuote, true, false, [lin]),
+            ("forward", handWritten, MailBodyHTML.bananaSignature, forwardQuote, false, true, []),
+            ("forward without words", MailText(blocks: []), nil, forwardQuote, false, true, []),
+        ]
+        for (index, path) in paths.enumerated() {
+            var written = draft()
+            written.body = path.body; written.signature = path.signature; written.quote = path.quote
+            written.isReply = path.isReply; written.isForward = path.isForward
+            written.to = [sam]; written.cc = path.cc
+            let composed = try GmailDraftComposition(snapshot: .init(written))
+            var wire = gmailDraft(composed.html, plain: composed.plain, to: "Sam Lee <sam@lee.example>",
+                                  cc: path.cc.isEmpty ? nil : "Lin <lin@plan.example>")
+            wire.id = "path-\(index)"; wire.message.id = "message-\(index)"
+            try await source.importDraft(wire, account: "noor@plan.example")
+            let rows = try await source.records()
+            let opened = try XCTUnwrap(rows.first { $0.remote?.id == wire.id }?.snapshot, path.name)
+            XCTAssertEqual(opened.format, .banana, path.name)
+            XCTAssertEqual(MailBodyHTML.html(opened.body), MailBodyHTML.html(path.body), path.name)
+            XCTAssertEqual(opened.signature?.fragment, path.signature?.fragment, path.name)
+            XCTAssertEqual(opened.signature?.text, path.signature.map(MailDraftRecord.Part.init)?.text, path.name)
+            XCTAssertEqual(opened.quote?.fragment, path.quote?.fragment, path.name)
+            XCTAssertEqual(opened.cc.map(\.address), path.cc.map(\.address), path.name)
+            let reopened = MailBodyHTML.message(body: opened.body, signature: opened.signature?.value, quote: opened.quote?.value)
+            XCTAssertEqual(reopened.html, composed.html, path.name)
+        }
+    }
+
+    func testInlinePicturesAndReplyToSurviveEditingAGmailDraft() async throws {
+        let (_, store, api) = try await setup(); let source = driver(store, api)
+        let html = #"<div dir="ltr">Price list below.<div class="gmail_signature"><img src="cid:logo@plan.example" alt="Plan"></div></div>"#
+        let picture = GmailPart(partId: "1", mimeType: "image/png", filename: "logo.png",
+            headers: [GmailHeader(name: "Content-ID", value: "<logo@plan.example>"), GmailHeader(name: "Content-Disposition", value: "inline; filename=logo.png")],
+            body: GmailPartBody(attachmentId: "logo-part", size: 42))
+        var wire = gmailDraft(html, plain: "Price list below.", headers: [GmailHeader(name: "Reply-To", value: "Front desk <desk@plan.example>")])
+        let alternative = try XCTUnwrap(wire.message.payload)
+        wire.message.payload = GmailPart(partId: "", mimeType: "multipart/related", headers: alternative.headers,
+            parts: [GmailPart(partId: "0", mimeType: alternative.mimeType, parts: alternative.parts), picture])
+        await api.setFetched(wire)
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let rows = try await source.records()
+        let imported = try XCTUnwrap(rows.first?.snapshot)
+        XCTAssertEqual(imported.format, .banana)
+        XCTAssertEqual(imported.attachments.map(\.contentID), ["logo@plan.example"])
+        XCTAssertEqual(imported.replyTo?.map(\.address), ["desk@plan.example"])
+        var edit = imported.value
+        edit.body = MailPlainText.text("Updated price list below.")
+        try await source.save(edit)
+        try await source.flush(edit.id)
+        let requests = await api.requests
+        let content = try XCTUnwrap(requests.last?.content)
+        XCTAssertEqual(content.replyTo, [.init(address: "desk@plan.example", name: "Front desk")])
+        XCTAssertEqual(content.attachments.map(\.contentID), ["logo@plan.example"])
+        XCTAssertTrue(content.html.contains("cid:logo@plan.example"))
+    }
+
+    func testOnlyADraftFromAnAddressBananaCannotSendFromStaysWithGmail() async throws {
+        let (_, store, api) = try await setup(); let source = driver(store, api)
+        let wire = gmailDraft("<div>From the team address</div>", from: "Team <team@plan.example>")
+        await api.setFetched(wire)
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let rows = try await source.records()
+        let imported = try XCTUnwrap(rows.first?.snapshot)
+        XCTAssertEqual(imported.format, .foreign)
+        do { _ = try await source.makeEditable(imported.id); XCTFail("Banana cannot write as another address") }
+        catch MailDraftDriver.Failure.notEditable {}
+        XCTAssertEqual(MailDraftDriver.keptReferences((0..<150).map { "<r\($0)@plan.example>" }).count, MailDraftDriver.maximumReferences)
+        XCTAssertEqual(MailDraftDriver.keptReferences((0..<150).map { "<r\($0)@plan.example>" }).first, "<r0@plan.example>")
+        XCTAssertEqual(MailDraftDriver.keptReferences((0..<150).map { "<r\($0)@plan.example>" }).last, "<r149@plan.example>")
     }
 
     func testGmailFormattedDraftEditsTheSameProviderDraftAndKeepsFiles() async throws {

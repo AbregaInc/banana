@@ -21,6 +21,7 @@ struct GmailDraftComposition: Codable, Equatable, Sendable {
     struct Person: Codable, Equatable, Sendable { var address: String; var name: String? }
     struct Attachment: Codable, Equatable, Sendable {
         var name: String; var mimeType: String; var bytes: Int; var chunks: [String]
+        var contentID: String? = nil
     }
     var from: Person
     var to: [Person]; var cc: [Person]; var bcc: [Person]
@@ -29,6 +30,7 @@ struct GmailDraftComposition: Codable, Equatable, Sendable {
     var inReplyTo: String?; var references: [String]?; var threadID: String?
     struct CalendarPart: Codable, Equatable, Sendable { var method: String; var content: String }
     var calendar: CalendarPart? = nil
+    var replyTo: [Person]? = nil
 }
 extension GmailDraftComposition {
     init(snapshot: MailDraftRecord.Snapshot) throws {
@@ -41,7 +43,8 @@ extension GmailDraftComposition {
                   subject: snapshot.subject, plain: snapshot.originalPlain ?? rendered.plain,
                   html: snapshot.originalHTML ?? rendered.html, attachments: [],
                   inReplyTo: snapshot.inReplyTo, references: snapshot.references ?? snapshot.inReplyTo.map { [$0] },
-                  threadID: snapshot.isReply ? snapshot.conversation.thread : nil)
+                  threadID: snapshot.isReply ? snapshot.conversation.thread : nil,
+                  replyTo: snapshot.replyTo.flatMap { $0.isEmpty ? nil : $0.map(person) })
     }
 }
 struct GmailDraftMutation: Codable, Equatable, Sendable {

@@ -14,7 +14,7 @@ enum MailSourceProbe {
         "attachmentProgress(_:)", "storageUsed()",
         "apply(_:to:)", "undo(_:)", "retry(_:)", "discard(_:) receipt",
         "newDraft(_:)", "save(_:)", "addAttachment(_:to:)", "removeAttachment(_:from:)",
-        "rewriteAsText(_:)", "quoteAsText(in:)", "changeIdentity(of:to:)",
+        "makeEditable(_:)", "quoteAsText(in:)", "changeIdentity(of:to:)",
         "resource(_:forDraft:presentation:)", "discard(_:) draft", "send(_:_:)",
         "cancelSend(_:)", "retrySend(_:)", "resolveDraftQuestion(_:choice:)", "hasUnfinishedSends", "finishSends(within:)",
         "answer(_:_:)",
@@ -97,7 +97,7 @@ enum MailSourceProbe {
         source.removeAttachment("probe-attachment", from: draft)
         _ = await source.addAttachment(URL(fileURLWithPath: "/dev/null"), to: draft, basedOn: "probe-version")
         source.removeAttachment("probe-attachment", from: draft, basedOn: "probe-version")
-        _ = await source.rewriteAsText(draft)
+        _ = await source.makeEditable(draft)
         _ = await source.quoteAsText(in: draft)
         _ = await source.changeIdentity(of: draft, to: account)
         _ = await source.resource(picture, forDraft: draft, presentation: .warming)
