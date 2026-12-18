@@ -397,11 +397,55 @@ final class PeerBrowsePacingTests: XCTestCase {
         let restart = now.addingTimeInterval(PeerBrowsePacing.startDelay(now: now, lastStopped: now))
         let timeout = now.addingTimeInterval(PeerBrowsePacing.requestTimeout)
         XCTAssertLessThan(timeout, restart)
-        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: nil, now: restart))
-        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: timeout, now: restart))
-        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: true, settingsUntil: nil, now: restart))
-        let settingsUntil = now.addingTimeInterval(PeerBrowsePacing.settingsWindow)
-        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: false, settingsUntil: settingsUntil, now: restart))
+        let idle = PeerSettingsDelivery()
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settings: idle, now: restart, inBackground: false))
+        var ended = PeerSettingsDelivery()
+        ended.broadcast(now: timeout.addingTimeInterval(-PeerBrowsePacing.settingsWindow), inBackground: false)
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settings: ended, now: restart, inBackground: false))
+        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: true, settings: idle, now: restart, inBackground: false))
+        var fresh = PeerSettingsDelivery()
+        fresh.broadcast(now: now, inBackground: false)
+        XCTAssertTrue(PeerBrowsePacing.needsBrowser(pending: false, settings: fresh, now: restart, inBackground: false))
+    }
+
+    func testNothingSearchesWhileTheAppIsInTheBackground() {
+        var settings = PeerSettingsDelivery()
+        settings.broadcast(now: now, inBackground: false)
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: true, settings: settings, now: now, inBackground: true))
+        XCTAssertFalse(PeerBrowsePacing.needsBrowser(pending: false, settings: settings, now: now, inBackground: true))
+    }
+
+    func testSettingsSentDuringABackgroundLaunchGoOutWhenTheAppOpens() {
+        var settings = PeerSettingsDelivery()
+        settings.broadcast(now: now, inBackground: true)
+        XCTAssertFalse(settings.wantsBrowser(now: now))
+        XCTAssertTrue(settings.owed)
+        let opened = now.addingTimeInterval(3_600)
+        XCTAssertTrue(settings.enteredForeground(now: opened))
+        XCTAssertTrue(settings.wantsBrowser(now: opened))
+        XCTAssertFalse(settings.wantsBrowser(now: opened.addingTimeInterval(PeerBrowsePacing.settingsWindow)))
+        XCTAssertFalse(settings.enteredForeground(now: opened.addingTimeInterval(60)), "delivered once")
+    }
+
+    func testLeavingMidDeliveryOwesItAgainButAFinishedOneIsNotRepeated() {
+        var cut = PeerSettingsDelivery()
+        cut.broadcast(now: now, inBackground: false)
+        cut.enteredBackground(now: now.addingTimeInterval(1))
+        XCTAssertFalse(cut.wantsBrowser(now: now.addingTimeInterval(2)))
+        XCTAssertTrue(cut.enteredForeground(now: now.addingTimeInterval(600)))
+
+        var done = PeerSettingsDelivery()
+        done.broadcast(now: now, inBackground: false)
+        done.enteredBackground(now: now.addingTimeInterval(PeerBrowsePacing.settingsWindow + 1))
+        XCTAssertFalse(done.enteredForeground(now: now.addingTimeInterval(600)))
+    }
+
+    func testAForegroundBroadcastClearsAnEarlierDebt() {
+        var settings = PeerSettingsDelivery()
+        settings.broadcast(now: now, inBackground: true)
+        settings.broadcast(now: now.addingTimeInterval(5), inBackground: false)
+        XCTAssertFalse(settings.owed)
+        XCTAssertTrue(settings.wantsBrowser(now: now.addingTimeInterval(6)))
     }
 
     func testABurstSharesOneBrowse() {

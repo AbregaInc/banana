@@ -1,6 +1,8 @@
 import Foundation
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
 
 @MainActor
@@ -43,7 +45,17 @@ final class ProblemReporter {
 
     private func hang(seconds: Double, stack: String?) {
         spike(.hang, signature: stack.flatMap(MainThreadSampler.signature(of:)),
-              numbers: ["seconds": .number((seconds * 10).rounded() / 10)], stack: stack)
+              numbers: ProblemReport.hangNumbers(seconds: seconds, onScreen: Self.onScreen), stack: stack)
+    }
+
+    static var onScreen: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .active
+        #elseif os(macOS)
+        NSApplication.shared.isActive
+        #else
+        true
+        #endif
     }
 
     func metricKit(_ reports: [DiagnosticReports.Report]) {

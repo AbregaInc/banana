@@ -836,17 +836,65 @@ private final class PodcastPeerTransfer: NSObject {
 
     var onSettingsReceived: ((Data) -> Void)?
     private var latestSettingsPayload: Data?
-    private var settingsDeliveryUntil: Date?
+    private var settingsDelivery = PeerSettingsDelivery()
+    private var sceneObservers: [NSObjectProtocol] = []
 
     func broadcastSettings(_ data: Data) {
         latestSettingsPayload = data
         sendSettings(to: Array(authenticated))
-        settingsDeliveryUntil = Date().addingTimeInterval(PeerBrowsePacing.settingsWindow)
+        settingsDelivery.broadcast(now: Date(), inBackground: Self.inBackground)
+        browseForSettings()
+    }
+
+    private func browseForSettings() {
         startBrowsingIfNeeded()
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(PeerBrowsePacing.settingsWindow + 1))
             self?.stopBrowsingIfIdle()
         }
+    }
+
+    private static var inBackground: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .background
+        #else
+        false
+        #endif
+    }
+
+    private func observeScenes() {
+        #if os(iOS)
+        let center = NotificationCenter.default
+        sceneObservers = [
+            center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.enteredForeground() }
+            },
+            center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.enteredBackground() }
+            },
+        ]
+        #endif
+    }
+
+    private func enteredForeground() {
+        guard settingsDelivery.enteredForeground(now: Date()) else { return }
+        browseForSettings()
+    }
+
+    private func enteredBackground() {
+        settingsDelivery.enteredBackground(now: Date())
+        startTask?.cancel()
+        startTask = nil
+        stopTask?.cancel()
+        stopTask = nil
+        stopBrowsing()
+    }
+
+    private func stopBrowsing() {
+        guard isBrowsing else { return }
+        isBrowsing = false
+        lastStopped = Date()
+        browser.stopBrowsingForPeers()
     }
 
     private func sendSettings(to peers: [MCPeerID]) {
@@ -873,6 +921,7 @@ private final class PodcastPeerTransfer: NSObject {
         session.delegate = self
         advertiser.delegate = self
         browser.delegate = self
+        observeScenes()
     }
 
     func startServing(from provider: DownloadManager) {
@@ -920,7 +969,7 @@ private final class PodcastPeerTransfer: NSObject {
     }
 
     private var needsBrowser: Bool {
-        PeerBrowsePacing.needsBrowser(pending: !pending.isEmpty, settingsUntil: settingsDeliveryUntil, now: Date())
+        PeerBrowsePacing.needsBrowser(pending: !pending.isEmpty, settings: settingsDelivery, now: Date(), inBackground: Self.inBackground)
     }
 
     private func startBrowsingIfNeeded() {
@@ -957,9 +1006,7 @@ private final class PodcastPeerTransfer: NSObject {
             self.stopTask = nil
             guard self.pending.isEmpty, self.isBrowsing else { return }
             if self.needsBrowser { return self.stopBrowsingIfIdle() }
-            self.isBrowsing = false
-            self.lastStopped = Date()
-            self.browser.stopBrowsingForPeers()
+            self.stopBrowsing()
         }
     }
 
@@ -1195,6 +1242,7 @@ extension PodcastPeerTransfer: MCNearbyServiceBrowserDelegate {
         didNotStartBrowsingForPeers error: Error
     ) {
         PlaybackDiagnostics.shared.log("peer audio: browse failed", error.localizedDescription)
+        Task { @MainActor [weak self] in self?.stopBrowsing() }
     }
 }
 

@@ -135,3 +135,9 @@ struct ProblemReportAllowance: Codable, Equatable, Sendable {
         return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
     }
 }
+
+extension ProblemReport {
+    static func hangNumbers(seconds: Double, onScreen: Bool) -> [String: Value] {
+        ["seconds": .number((seconds * 10).rounded() / 10), "foreground": .flag(onScreen)]
+    }
+}

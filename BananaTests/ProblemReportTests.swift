@@ -2,6 +2,13 @@ import XCTest
 
 final class ProblemReportTests: XCTestCase {
 
+    func testAHangSaysWhetherTheAppWasOnScreenWhenItEnded() {
+        XCTAssertEqual(ProblemReport.hangNumbers(seconds: 432.34, onScreen: false),
+                       ["seconds": .number(432.3), "foreground": .flag(false)])
+        XCTAssertEqual(ProblemReport.hangNumbers(seconds: 5.94, onScreen: true),
+                       ["seconds": .number(5.9), "foreground": .flag(true)])
+    }
+
     func testScrubbingTakesOutWhatIsTheirsAndKeepsTheReadings() {
         let line = #"11-08 09:14:02.118  PLAY "Dinner with Sam"  local playing@1.00x"#
         XCTAssertEqual(ReportScrubber.scrub(line), "11-08 09:14:02.118  PLAY ‹›  local playing@1.00x")
