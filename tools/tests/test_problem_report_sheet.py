@@ -70,12 +70,13 @@ class MacReportSheetTests(unittest.TestCase):
             "static let m: CGFloat = 12; static let l: CGFloat = 16; static let xl: CGFloat = 24 } }\n"
             "typealias PlatformImage = NSImage\nextension View { func sheetConfirm() -> some View { self } }\n" + types)
         shutil.copy(ROOT / "Banana/Model/ProblemReports/ProblemReport.swift", work / "ProblemReport.swift")
+        shutil.copy(ROOT / "Banana/Model/ProblemReports/ProblemReportPreparation.swift", work / "ProblemReportPreparation.swift")
         sheet = SHEET.read_text().replace("struct ProblemReportSheet: View", "struct SheetUnderTest: View")
         (work / "Sheet.swift").write_text(sheet)
-        view = "SheetUnderTest(draft: sample(), send: { _ in }, cancel: {})"
+        view = "SheetUnderTest(draft: sample(), send: { _ in true }, cancel: {})"
         (work / "main.swift").write_text(HARNESS.replace("SHEET_VIEW", view + ".frame(width: 440)" if "macSheet" not in sheet else view))
         build = subprocess.run(["swiftc", "-O", "-parse-as-library", "-o", str(work / "harness"), "main.swift", "stubs.swift",
-                                "Sheet.swift", "ProblemReport.swift"], cwd=work, capture_output=True, text=True, timeout=240)
+                                "Sheet.swift", "ProblemReport.swift", "ProblemReportPreparation.swift"], cwd=work, capture_output=True, text=True, timeout=240)
         if build.returncode != 0:
             raise RuntimeError(build.stderr[-1500:])
         out = subprocess.run([str(work / "harness")], capture_output=True, text=True, timeout=60).stdout
