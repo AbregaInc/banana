@@ -2,14 +2,24 @@ package main
 
 import "C"
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/openclaw/wacli/internal/app"
 	"github.com/openclaw/wacli/internal/store"
 	"github.com/openclaw/wacli/internal/wa"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
+	"image"
+	"image/draw"
+	"image/jpeg"
+	_ "image/png"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,10 +28,10 @@ import (
 )
 
 type request struct {
-	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner string
-	Limit                                                         int
-	Unread                                                        bool
-	Options                                                       []string
+	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner, File, Mime string
+	Limit                                                                     int
+	Unread                                                                    bool
+	Options                                                                   []string
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
@@ -77,6 +87,166 @@ func recordSent(db messageStore, message store.UpsertMessageParams, kind string)
 	messageErr := db.UpsertMessage(message)
 	chatErr := db.UpsertChat(message.ChatJID, kind, "", message.Timestamp)
 	return sendReceipt{ServerID: message.MsgID, LocalCopySaved: messageErr == nil && chatErr == nil}
+}
+
+func chatKind(jid types.JID) string {
+	if jid.Server == types.GroupServer {
+		return "group"
+	}
+	return "dm"
+}
+
+const maxMediaBytes = 100 << 20
+const mediaSendTimeout = 10 * time.Minute
+const thumbnailSide = 96
+const thumbnailMaxSourcePixels = 40_000_000
+
+type mediaClient interface {
+	Upload(context.Context, []byte, whatsmeow.MediaType) (whatsmeow.UploadResponse, error)
+	SendProtoMessage(context.Context, types.JID, *waE2E.Message) (types.MessageID, error)
+}
+
+type imagePreview struct {
+	width, height uint32
+	thumbnail     []byte
+}
+
+func readMedia(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("Not a file")
+	}
+	tooLarge := fmt.Errorf("File is larger than %d MB", maxMediaBytes>>20)
+	if info.Size() > maxMediaBytes {
+		return nil, tooLarge
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxMediaBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxMediaBytes {
+		return nil, tooLarge
+	}
+	if len(data) == 0 {
+		return nil, errors.New("Empty file")
+	}
+	return data, nil
+}
+
+func mediaKind(mimeType string) (string, whatsmeow.MediaType) {
+	switch {
+	case strings.HasPrefix(mimeType, "image/"):
+		return "image", whatsmeow.MediaImage
+	case strings.HasPrefix(mimeType, "video/"):
+		return "video", whatsmeow.MediaVideo
+	}
+	return "document", whatsmeow.MediaDocument
+}
+
+func previewImage(data []byte) (imagePreview, error) {
+	config, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width <= 0 || config.Height <= 0 {
+		return imagePreview{}, errors.New("Unsupported image format")
+	}
+	preview := imagePreview{width: uint32(config.Width), height: uint32(config.Height)}
+	if config.Width <= thumbnailMaxSourcePixels/config.Height {
+		preview.thumbnail = jpegThumbnail(data)
+	}
+	return preview, nil
+}
+
+func thumbnailSize(width, height int) (int, int) {
+	if width <= thumbnailSide && height <= thumbnailSide {
+		return width, height
+	}
+	if width >= height {
+		return thumbnailSide, max(1, height*thumbnailSide/width)
+	}
+	return max(1, width*thumbnailSide/height), thumbnailSide
+}
+
+func jpegThumbnail(data []byte) []byte {
+	source, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	bounds := source.Bounds()
+	width, height := thumbnailSize(bounds.Dx(), bounds.Dy())
+	frame := image.Rect(0, 0, width, height)
+	scaled := image.NewRGBA(frame)
+	for y := range height {
+		for x := range width {
+			scaled.Set(x, y, source.At(bounds.Min.X+x*bounds.Dx()/width, bounds.Min.Y+y*bounds.Dy()/height))
+		}
+	}
+	canvas := image.NewRGBA(frame)
+	draw.Draw(canvas, frame, image.White, image.Point{}, draw.Src)
+	draw.Draw(canvas, frame, scaled, image.Point{}, draw.Over)
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, canvas, &jpeg.Options{Quality: 75}); err != nil {
+		return nil
+	}
+	return out.Bytes()
+}
+
+func mediaMessage(kind string, upload whatsmeow.UploadResponse, mimeType, name, caption string, preview imagePreview) *waE2E.Message {
+	var captionField *string
+	if caption != "" {
+		captionField = new(caption)
+	}
+	switch kind {
+	case "image":
+		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, Width: new(preview.width), Height: new(preview.height), JPEGThumbnail: preview.thumbnail}}
+	case "video":
+		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField}}
+	}
+	return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, FileName: new(name), Title: new(name)}}
+}
+
+type notSent struct{ error }
+
+func (n notSent) Unwrap() error { return n.error }
+
+func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid types.JID, chat, linked, path, mimeType, caption string) (sendReceipt, error) {
+	data, err := readMedia(path)
+	if err != nil {
+		return sendReceipt{}, notSent{err}
+	}
+	mimeType = strings.ToLower(strings.TrimSpace(mimeType))
+	if mimeType == "" {
+		mimeType = http.DetectContentType(data)
+	}
+	if strings.TrimSpace(caption) == "" {
+		caption = ""
+	}
+	kind, uploadType := mediaKind(mimeType)
+	var preview imagePreview
+	if kind == "image" {
+		if preview, err = previewImage(data); err != nil {
+			return sendReceipt{}, notSent{err}
+		}
+	}
+	upload, err := whatsapp.Upload(ctx, data, uploadType)
+	if err != nil {
+		return sendReceipt{}, notSent{err}
+	}
+	name := filepath.Base(path)
+	id, err := whatsapp.SendProtoMessage(ctx, jid, mediaMessage(kind, upload, mimeType, name, caption, preview))
+	if err != nil {
+		return sendReceipt{}, err
+	}
+	if id == "" {
+		return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
+	}
+	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: caption, DisplayText: "Sent " + kind, MediaType: kind, MediaCaption: caption, Filename: name, MimeType: mimeType, DirectPath: upload.DirectPath, MediaKey: upload.MediaKey, FileSHA256: upload.FileSHA256, FileEncSHA256: upload.FileEncSHA256, FileLength: upload.FileLength}, chatKind(jid)), nil
 }
 
 var client *app.App
@@ -348,7 +518,11 @@ func call(r request) (any, error) {
 		if !r.allowsLinkedAccount(linked) {
 			return nil, errors.New("The linked WhatsApp account changed")
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		timeout := 30 * time.Second
+		if r.Op == "send" && r.File != "" {
+			timeout = mediaSendTimeout
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
 		if r.Op == "archive" || r.Op == "unarchive" {
 			return true, a.ArchiveChat(ctx, jid, r.Op == "archive")
@@ -391,6 +565,13 @@ func call(r request) (any, error) {
 			}
 			return id, a.DB().UpsertPollVote(store.PollVote{ChatJID: r.Chat, PollMsgID: msg.MsgID, VoterJID: a.WA().LinkedJID(), VoteMsgID: id, Selected: r.Options, VotedAt: time.Now()})
 		}
+		if r.File != "" {
+			receipt, err := sendMedia(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.File, r.Mime, r.Text)
+			if refused := (notSent{}); errors.As(err, &refused) {
+				return nil, refused.error
+			}
+			return receipt, err
+		}
 		if strings.TrimSpace(r.Text) == "" {
 			return nil, errors.New("Empty message")
 		}
@@ -401,11 +582,7 @@ func call(r request) (any, error) {
 		if id == "" {
 			return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
 		}
-		kind := "dm"
-		if jid.Server == types.GroupServer {
-			kind = "group"
-		}
-		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: r.Text, DisplayText: r.Text}, kind), nil
+		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: r.Text, DisplayText: r.Text}, chatKind(jid)), nil
 	}
 	return nil, errors.New("Unknown action")
 }
