@@ -377,6 +377,26 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
         }.value
     }
 
+    private static var uploads: WhatsAppRelayUploads {
+        WhatsAppRelayUploads(directory: hubDirectory.appending(path: "uploads", directoryHint: .isDirectory))
+    }
+
+    func receiveUpload(_ chunk: MessagingRelayUploadChunk) async throws -> MessagingRelayUploadReceipt {
+        guard isAccessAllowed else { throw WhatsAppRelayHostError.unavailable }
+        let account = MacWhatsAppAccount.shared
+        guard let accountID = account.accountID, !accountID.isEmpty,
+              account.connection != .revoked, account.connection != .failed else {
+            throw WhatsAppRelayHostError.unavailable
+        }
+        let owner = await resolvedOwnerJID(accountID: accountID)
+        guard account.accountID == accountID, chunk.ownerJID == owner else { throw WhatsAppRelayHostError.unavailable }
+        let uploads = Self.uploads
+        return try await Task.detached(priority: .userInitiated) {
+            if chunk.offset == 0 { uploads.sweep() }
+            return try uploads.receive(chunk)
+        }.value
+    }
+
     func executeLiveAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard isAccessAllowed else {
             throw WhatsAppRelayHostError.unavailable
@@ -411,6 +431,21 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 throw WhatsAppRelayHostError.unavailable
             }
             switch action.kind {
+            case .send where action.attachment != nil:
+                guard let attachment = action.attachment, let file = Self.uploads.file(for: attachment) else {
+                    throw WhatsAppRelayHostError.actionFailed(WhatsAppRelayUploadFailure.stalled.localizedDescription)
+                }
+                let caption = action.text.map { WhatsAppMention.outgoing($0, mentions: action.whatsAppMentions).0 } ?? ""
+                let send = WhatsAppAction.attach(chat: action.chatJID, file: file, caption: caption)
+                receipt = action.unconfirmedReceipt
+                let data = try await account.read(send, account: accountID)
+                await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
+                guard account.accountID == accountID, let serverID = send.acknowledgedID(data, in: action.chatJID, names: account.names) else {
+                    throw WhatsAppRelayHostError.invalidMessage
+                }
+                Self.uploads.remove(attachment.uploadID)
+                receipt.messageID = serverID
+                receipt.deliveryUnconfirmed = nil
             case .send:
                 guard let text = action.text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw WhatsAppRelayHostError.invalidMessage

@@ -5,6 +5,8 @@ import MobileWhatsAppBridge
 import SwiftUI
 import QuickLook
 import ImageIO
+import PhotosUI
+import UniformTypeIdentifiers
 
 private actor MobileWhatsAppTransport {
     struct Request: Encodable {
@@ -19,6 +21,8 @@ private actor MobileWhatsAppTransport {
         var limit = 100
         var unread = false
         var options: [String] = []
+        var file = ""
+        var mime = ""
     }
 
     func timeline(_ reader: inout WhatsAppInbox.HistoryReader, names: WhatsAppNames) throws -> WhatsAppInbox.Timeline? {
@@ -267,8 +271,14 @@ private actor MobileWhatsAppTransport {
         decoded.markInterruptedAsUnconfirmed()
         return decoded
     }() {
-        didSet { if outbox.items != oldValue.items { chatsSubject.send() } }
+        didSet {
+            guard outbox.items != oldValue.items else { return }
+            chatsSubject.send()
+            stagedMedia.release(before: oldValue.items.map(\.attachmentPath), after: outbox.items.map(\.attachmentPath))
+        }
     }
+    let stagedMedia = WhatsAppStagedMedia(root: URL.applicationSupportDirectory.appending(path: "WhatsApp", directoryHint: .isDirectory)
+        .appending(path: "outbox", directoryHint: .isDirectory))
     @Published private(set) var sendCompletionRevision = 0
     private var sendQueues: [String: Task<Void, Never>] = [:]
     private var reactionDeliveries = Set<String>()
@@ -413,6 +423,10 @@ private actor MobileWhatsAppTransport {
 
     private init() {
         syncSavedSessionFromDisk()
+        let staged = stagedMedia
+        let kept = outbox.items.map(\.attachmentPath)
+        let launched = Date()
+        Task.detached(priority: .utility) { staged.sweep(keeping: kept, stagedBefore: launched) }
         isPairedToMac = isAccessAllowed && relayClient.isPairedToMac
 
         relayClient.$state.combineLatest(relayClient.$macReachable)
@@ -969,11 +983,11 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func send(_ text: String, in chat: String, mentions: [WhatsAppMention] = []) async throws -> MobileWhatsAppDelivery {
+    func send(_ text: String, in chat: String, mentions: [WhatsAppMention] = [], media: (file: URL, attachment: MessagingRelayAttachment)? = nil) async throws -> MobileWhatsAppDelivery {
         guard let owner = ownerAccount else { throw MobileWhatsAppRelayError.unavailable }
         if isUsingMacHub {
             return try await relayClient.perform(kind: .send, chatJID: chat, text: text,
-                                                 mentions: mentions.isEmpty ? nil : mentions.map(MessagingRelayMention.init))
+                                                 mentions: mentions.isEmpty ? nil : mentions.map(MessagingRelayMention.init), media: media)
         }
         struct Result: Decodable {
             struct Receipt: Decodable { let serverID: String; let localCopySaved: Bool }
@@ -981,7 +995,9 @@ private actor MobileWhatsAppTransport {
             let data: Receipt?
             let error: String?
         }
-        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: text)),
+        let mime = media.flatMap { UTType(filenameExtension: $0.file.pathExtension)?.preferredMIMEType } ?? ""
+        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: text,
+                                                        file: media?.file.path ?? "", mime: mime)),
               let result = try? JSONDecoder().decode(Result.self, from: data) else { throw MobileWhatsAppRelayError.unconfirmed }
         if !result.success && result.data == nil {
             throw MobileWhatsAppRelayError.actionFailed(result.error ?? "WhatsApp could not send this message.")
@@ -1005,10 +1021,10 @@ private actor MobileWhatsAppTransport {
     }
 
     @discardableResult
-    func enqueueSend(_ text: String, in chatJID: String, mentions: [WhatsAppMention] = []) -> WhatsAppPendingMessage? {
+    func enqueueSend(_ text: String, in chatJID: String, mentions: [WhatsAppMention] = [], attachment: URL? = nil) -> WhatsAppPendingMessage? {
         guard let owner = ownerAccount else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        guard !trimmed.isEmpty || attachment != nil else { return nil }
         let (wire, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
         let item = WhatsAppPendingMessage(
             account: owner,
@@ -1016,6 +1032,8 @@ private actor MobileWhatsAppTransport {
             text: text,
             wireText: wire,
             createdAt: Date(),
+            attachmentPath: attachment?.path,
+            attachmentName: attachment?.lastPathComponent,
             mentionJIDs: mentionJIDs,
             mentions: mentionJIDs.isEmpty ? [] : mentions,
             status: .sending
@@ -1042,6 +1060,18 @@ private actor MobileWhatsAppTransport {
         publish(next)
         scheduleSend(item)
         return item
+    }
+
+    func holdReviewMedia(in chatJID: String) {
+        guard Self.reviewsMedia, let owner = ownerAccount,
+              !outbox.items.contains(where: { $0.chatJID == chatJID && $0.attachmentPath != nil }) else { return }
+        for (index, status) in [WhatsAppPendingMessage.Status.failed, .sending].enumerated() {
+            guard let file = try? stagedMedia.stage(Self.reviewPhoto(index), named: "photo-review-\(index).jpg") else { continue }
+            outbox.enqueue(WhatsAppPendingMessage(account: owner, chatJID: chatJID, text: status == .sending ? "Trail map for Saturday" : "",
+                                                  createdAt: Date().addingTimeInterval(Double(index)), attachmentPath: file.path,
+                                                  attachmentName: file.lastPathComponent, status: status,
+                                                  errorMessage: status == .failed ? "Mac is offline" : nil))
+        }
     }
 
     func retryPending(id: String) {
@@ -1182,8 +1212,17 @@ private actor MobileWhatsAppTransport {
             outbox.markUnconfirmed(id: id)
             return
         }
+        var media: (file: URL, attachment: MessagingRelayAttachment)?
+        if let path = item.attachmentPath {
+            guard let file = stagedMedia.current(path),
+                  let bytes = try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize else {
+                outbox.markFailed(id: id, message: WhatsAppRelayUploadFailure.invalid.localizedDescription)
+                return
+            }
+            media = (file, MessagingRelayAttachment(uploadID: item.id, filename: file.lastPathComponent, bytes: bytes))
+        }
         do {
-            switch try await send(item.text, in: item.chatJID, mentions: item.mentions) {
+            switch try await send(item.text, in: item.chatJID, mentions: item.mentions, media: media) {
             case .queued:
                 outbox.remove(id: id)
             case .sent(let serverID, let saved):
@@ -1370,6 +1409,8 @@ struct MobileWhatsAppReader: View {
     @AppStorage private var draft: String
     @State private var mentions: [WhatsAppMention] = []
     @State private var members: [String] = []
+    @State private var attachment: WhatsAppComposerAttachment?
+    @State private var picked: PhotosPickerItem?
     @Binding var anchor: String?
     var marksRead = true
     var onReading: (() -> Void)? = nil
@@ -1505,8 +1546,15 @@ struct MobileWhatsAppReader: View {
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
                             VStack(alignment: .trailing, spacing: 3) {
-                                Text(pending.text)
-                                    .textSelection(.enabled)
+                                if let path = pending.attachmentPath {
+                                    WhatsAppPendingMedia(file: account.stagedMedia.current(path), isVideo: pending.isVideo, preview: $preview)
+                                    if !pending.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                        Text(pending.text).textSelection(.enabled)
+                                    }
+                                } else {
+                                    Text(pending.text)
+                                        .textSelection(.enabled)
+                                }
                                 WhatsAppPendingFooter(
                                     pending: pending,
                                     onRetry: { account.retryPending(id: pending.id) },
@@ -1593,24 +1641,36 @@ struct MobileWhatsAppReader: View {
                 let prompt = account.status.Online
                     ? "Message via WhatsApp"
                     : (account.canSendNow ? "Queue for Mac" : (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline"))
-                TextField(prompt, text: Binding(get: { draft }, set: { value in
-                    mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
-                    draft = value
-                }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
-                    .focused($replyFocused)
-                    .onReceive(replyRequests) { replyFocused = true }
-                    .textFieldStyle(.plain)
-                    .lineLimit(1...5)
-                    .padding(.leading, DS.Space.l)
-                    .padding(.vertical, DS.Space.s)
-                    .frame(minHeight: 44, alignment: .center)
+                PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible) {
+                    Image(systemName: "plus")
+                        .font(.title3)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Add Photo or Video")
+                .accessibilityIdentifier("whatsapp.composer.attach")
+                VStack(alignment: .leading, spacing: 0) {
+                    if let attachment {
+                        WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
+                    }
+                    TextField(prompt, text: Binding(get: { draft }, set: { value in
+                        mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                        draft = value
+                    }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                        .focused($replyFocused)
+                        .onReceive(replyRequests) { replyFocused = true }
+                        .textFieldStyle(.plain)
+                        .lineLimit(1...5)
+                        .padding(.vertical, DS.Space.s)
+                        .frame(minHeight: 44, alignment: .center)
+                }
                 Button(action: send) {
                     Image(systemName: "arrow.up.circle.fill")
                         .font(.title2)
                         .frame(width: 44, height: 44)
                 }
                 .accessibilityLabel("Send")
-                .disabled(!account.canSendNow || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(!canSend)
             }
             .background(.background, in: RoundedRectangle(cornerRadius: 22))
             .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(.quaternary).allowsHitTesting(false) }
@@ -1618,6 +1678,18 @@ struct MobileWhatsAppReader: View {
             .padding(.bottom, bottomBarShell ? shellInset + DS.Space.xs : DS.Space.xs)
         }
         .modifier(MobileWhatsAppPhotos())
+        .onChange(of: picked) { _, item in
+            guard let item else { return }
+            attach(item)
+        }
+        .task {
+            guard MobileWhatsApp.reviewsMedia else { return }
+            account.holdReviewMedia(in: chat.id)
+            if attachment == nil, let file = try? account.stagedMedia.stage(MobileWhatsApp.reviewPhoto(2), named: "photo-review-composer.jpg") {
+                attachment = WhatsAppComposerAttachment(isVideo: false, file: file,
+                                                        thumbnail: await WhatsAppMediaPreparation.thumbnail(of: file, video: false))
+            }
+        }
         .environment(\.whatsAppChatOnScreen, chat.id)
         .modifier(ProvidesConversationReport(page: .mail) {
             ReportedConversation(service: "whatsapp", kind: chat.kind, transport: account.isUsingMacHub ? "mac" : "direct",
@@ -1747,12 +1819,52 @@ struct MobileWhatsAppReader: View {
         hold.showUnread(divider.band)
     }
 
+    private var canSend: Bool {
+        guard account.canSendNow else { return false }
+        if let attachment { return attachment.file != nil }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private func send() {
-        guard account.ownerAccount == owner, account.enqueueSend(draft, in: chat.id, mentions: mentions) != nil else { return }
+        guard canSend, account.ownerAccount == owner,
+              account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else { return }
         onReading?()
         draft = ""
         mentions = []
+        attachment = nil
+        picked = nil
         error = nil
+    }
+
+    private func attach(_ item: PhotosPickerItem) {
+        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        let preparing = WhatsAppComposerAttachment(isVideo: WhatsAppMediaPreparation.isVideo(item))
+        attachment = preparing
+        error = nil
+        let staging = account.stagedMedia
+        Task {
+            do {
+                let file = try await WhatsAppMediaPreparation.prepare(item, staging: staging)
+                let thumbnail = await WhatsAppMediaPreparation.thumbnail(of: file, video: preparing.isVideo)
+                guard attachment?.id == preparing.id else {
+                    staging.remove(file.path)
+                    return
+                }
+                attachment?.file = file
+                attachment?.thumbnail = thumbnail
+            } catch {
+                guard attachment?.id == preparing.id else { return }
+                attachment = nil
+                picked = nil
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    private func discardAttachment() {
+        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        attachment = nil
+        picked = nil
     }
 
     @ViewBuilder private var mentionSuggestions: some View {

@@ -1,15 +1,23 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/openclaw/wacli/internal/store"
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 	wastore "go.mau.fi/whatsmeow/store"
 	"go.mau.fi/whatsmeow/types"
 )
@@ -313,5 +321,258 @@ func TestReadReceiptsPassTheFailureBack(t *testing.T) {
 	fake := &fakeReceipts{err: errors.New("not connected")}
 	if _, err := readReceipts(context.Background(), fake, types.NewJID("15550001111", types.DefaultUserServer), "3EB0VISIBLE"); err == nil || err.Error() != "not connected" {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+type fakeMedia struct {
+	uploads            []whatsmeow.MediaType
+	sent               []*waE2E.Message
+	recipients         []types.JID
+	uploadErr, sendErr error
+	id                 types.MessageID
+}
+
+func (f *fakeMedia) Upload(_ context.Context, data []byte, kind whatsmeow.MediaType) (whatsmeow.UploadResponse, error) {
+	f.uploads = append(f.uploads, kind)
+	if f.uploadErr != nil {
+		return whatsmeow.UploadResponse{}, f.uploadErr
+	}
+	return whatsmeow.UploadResponse{URL: "https://media.example/1", DirectPath: "/v/1", MediaKey: []byte("key"), FileEncSHA256: []byte("enc"), FileSHA256: []byte("sha"), FileLength: uint64(len(data))}, nil
+}
+
+func (f *fakeMedia) SendProtoMessage(_ context.Context, to types.JID, message *waE2E.Message) (types.MessageID, error) {
+	f.recipients = append(f.recipients, to)
+	f.sent = append(f.sent, message)
+	if f.sendErr != nil {
+		return "", f.sendErr
+	}
+	return f.id, nil
+}
+
+type recordingStore struct {
+	messages []store.UpsertMessageParams
+	kinds    []string
+}
+
+func (db *recordingStore) UpsertMessage(message store.UpsertMessageParams) error {
+	db.messages = append(db.messages, message)
+	return nil
+}
+
+func (db *recordingStore) UpsertChat(_, kind, _ string, _ time.Time) error {
+	db.kinds = append(db.kinds, kind)
+	return nil
+}
+
+const mediaPeer = "100@s.whatsapp.net"
+const mediaGroup = "1@g.us"
+const mediaOwner = "200@s.whatsapp.net"
+
+func writeMedia(t *testing.T, name string, data []byte) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func photo(t *testing.T, width, height int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, width, height))
+	for y := range height {
+		for x := range width {
+			img.Set(x, y, color.RGBA{R: 200, G: 40, B: 40, A: 255})
+		}
+	}
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func sendTo(t *testing.T, chat string, whatsapp *fakeMedia, db *recordingStore, path, mimeType, caption string) (sendReceipt, error) {
+	t.Helper()
+	jid, err := types.ParseJID(chat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sendMedia(context.Background(), whatsapp, db, jid, chat, mediaOwner, path, mimeType, caption)
+}
+
+func TestSendRequestsCarryTheFileAndItsType(t *testing.T) {
+	var r request
+	if err := json.Unmarshal([]byte(`{"op":"send","chat":"100@s.whatsapp.net","text":"Look","file":"/tmp/photo.jpg","mime":"image/jpeg"}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.File != "/tmp/photo.jpg" || r.Mime != "image/jpeg" || r.Text != "Look" {
+		t.Fatalf("request = %+v", r)
+	}
+}
+
+func TestAPhotoSendsAnImageMessageWithItsCaptionSizeThumbnailAndUploadedKeys(t *testing.T) {
+	path := writeMedia(t, "photo.jpg", photo(t, 200, 100))
+	whatsapp := &fakeMedia{id: "server-1"}
+	db := &recordingStore{}
+	receipt, err := sendTo(t, mediaPeer, whatsapp, db, path, "", "Look")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt != (sendReceipt{ServerID: "server-1", LocalCopySaved: true}) {
+		t.Fatalf("receipt = %+v", receipt)
+	}
+	if len(whatsapp.uploads) != 1 || whatsapp.uploads[0] != whatsmeow.MediaImage {
+		t.Fatalf("uploads = %v", whatsapp.uploads)
+	}
+	if len(whatsapp.sent) != 1 || whatsapp.recipients[0].String() != mediaPeer {
+		t.Fatalf("sent %d to %v", len(whatsapp.sent), whatsapp.recipients)
+	}
+	message := whatsapp.sent[0].GetImageMessage()
+	if message == nil {
+		t.Fatalf("message = %v", whatsapp.sent[0])
+	}
+	if message.GetCaption() != "Look" || message.GetWidth() != 200 || message.GetHeight() != 100 || message.GetMimetype() != "image/jpeg" {
+		t.Fatalf("image = %v", message)
+	}
+	if message.GetURL() != "https://media.example/1" || message.GetDirectPath() != "/v/1" || string(message.GetMediaKey()) != "key" || string(message.GetFileEncSHA256()) != "enc" || string(message.GetFileSHA256()) != "sha" || message.GetFileLength() == 0 {
+		t.Fatalf("upload keys = %v", message)
+	}
+	thumbnail, err := jpeg.DecodeConfig(bytes.NewReader(message.GetJPEGThumbnail()))
+	if err != nil || thumbnail.Width != 96 || thumbnail.Height != 48 {
+		t.Fatalf("thumbnail = %+v, %v", thumbnail, err)
+	}
+	if len(db.messages) != 1 || len(db.kinds) != 1 || db.kinds[0] != "dm" {
+		t.Fatalf("recorded %+v as %v", db.messages, db.kinds)
+	}
+	saved := db.messages[0]
+	if saved.ChatJID != mediaPeer || saved.MsgID != "server-1" || !saved.FromMe || saved.SenderJID != mediaOwner || saved.Timestamp.IsZero() {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if saved.MediaType != "image" || saved.Filename != "photo.jpg" || saved.MimeType != "image/jpeg" || saved.Text != "Look" || saved.MediaCaption != "Look" || saved.DisplayText != "Sent image" {
+		t.Fatalf("saved = %+v", saved)
+	}
+	if saved.DirectPath != "/v/1" || string(saved.MediaKey) != "key" || string(saved.FileSHA256) != "sha" || string(saved.FileEncSHA256) != "enc" || saved.FileLength != message.GetFileLength() {
+		t.Fatalf("saved = %+v", saved)
+	}
+}
+
+func TestAVideoSendsAVideoMessageWithoutAnEmptyCaption(t *testing.T) {
+	path := writeMedia(t, "clip.mp4", []byte("stand-in video bytes"))
+	whatsapp := &fakeMedia{id: "server-2"}
+	db := &recordingStore{}
+	if _, err := sendTo(t, mediaPeer, whatsapp, db, path, "video/mp4", ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(whatsapp.uploads) != 1 || whatsapp.uploads[0] != whatsmeow.MediaVideo {
+		t.Fatalf("uploads = %v", whatsapp.uploads)
+	}
+	message := whatsapp.sent[0].GetVideoMessage()
+	if message == nil || message.Caption != nil || message.GetMimetype() != "video/mp4" || message.GetDirectPath() != "/v/1" || string(message.GetMediaKey()) != "key" {
+		t.Fatalf("message = %v", whatsapp.sent[0])
+	}
+	saved := db.messages[0]
+	if saved.MediaType != "video" || saved.Filename != "clip.mp4" || saved.MediaCaption != "" || saved.DisplayText != "Sent video" {
+		t.Fatalf("saved = %+v", saved)
+	}
+}
+
+func TestAnyOtherFileSendsADocumentNamedAfterIt(t *testing.T) {
+	path := writeMedia(t, "notes.pdf", []byte("%PDF-1.4 stand-in"))
+	whatsapp := &fakeMedia{id: "server-3"}
+	db := &recordingStore{}
+	if _, err := sendTo(t, mediaPeer, whatsapp, db, path, "", "  "); err != nil {
+		t.Fatal(err)
+	}
+	if len(whatsapp.uploads) != 1 || whatsapp.uploads[0] != whatsmeow.MediaDocument {
+		t.Fatalf("uploads = %v", whatsapp.uploads)
+	}
+	message := whatsapp.sent[0].GetDocumentMessage()
+	if message == nil || message.Caption != nil || message.GetFileName() != "notes.pdf" || message.GetTitle() != "notes.pdf" || message.GetMimetype() != "application/pdf" {
+		t.Fatalf("message = %v", whatsapp.sent[0])
+	}
+	if saved := db.messages[0]; saved.MediaType != "document" || saved.Filename != "notes.pdf" || saved.Text != "" {
+		t.Fatalf("saved = %+v", saved)
+	}
+}
+
+func TestMediaSentToAGroupIsRecordedAsAGroupChat(t *testing.T) {
+	path := writeMedia(t, "photo.jpg", photo(t, 4, 4))
+	whatsapp := &fakeMedia{id: "server-4"}
+	db := &recordingStore{}
+	if _, err := sendTo(t, mediaGroup, whatsapp, db, path, "image/jpeg", "Hi"); err != nil {
+		t.Fatal(err)
+	}
+	if whatsapp.recipients[0].String() != mediaGroup || db.messages[0].ChatJID != mediaGroup || len(db.kinds) != 1 || db.kinds[0] != "group" {
+		t.Fatalf("sent to %v, recorded %+v as %v", whatsapp.recipients, db.messages, db.kinds)
+	}
+}
+
+func TestATransparentImageGetsAWhiteThumbnail(t *testing.T) {
+	var transparent bytes.Buffer
+	if err := png.Encode(&transparent, image.NewNRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	whatsapp := &fakeMedia{id: "server-5"}
+	if _, err := sendTo(t, mediaPeer, whatsapp, &recordingStore{}, writeMedia(t, "clear.png", transparent.Bytes()), "", ""); err != nil {
+		t.Fatal(err)
+	}
+	thumbnail, err := jpeg.Decode(bytes.NewReader(whatsapp.sent[0].GetImageMessage().GetJPEGThumbnail()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, g, b, _ := thumbnail.At(4, 4).RGBA()
+	if r < 0xf000 || g < 0xf000 || b < 0xf000 {
+		t.Fatalf("thumbnail pixel = %d %d %d, want white", r, g, b)
+	}
+}
+
+func TestMediaThatCannotBeSentFailsBeforeUpload(t *testing.T) {
+	oversized := filepath.Join(t.TempDir(), "large.mp4")
+	if err := os.WriteFile(oversized, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(oversized, maxMediaBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	for name, file := range map[string]struct{ path, mime string }{
+		"missing":     {filepath.Join(t.TempDir(), "missing.jpg"), "image/jpeg"},
+		"empty":       {writeMedia(t, "empty.jpg", nil), "image/jpeg"},
+		"directory":   {t.TempDir(), "image/jpeg"},
+		"oversized":   {oversized, "video/mp4"},
+		"undecodable": {writeMedia(t, "broken.jpg", []byte("not an image")), "image/jpeg"},
+		"unsupported": {writeMedia(t, "photo.heic", []byte("stand-in heic bytes")), "image/heic"},
+	} {
+		whatsapp := &fakeMedia{id: "server-6"}
+		db := &recordingStore{}
+		if _, err := sendTo(t, mediaPeer, whatsapp, db, file.path, file.mime, "Look"); err == nil || !errors.As(err, new(notSent)) {
+			t.Fatal("sent or not reported as unsent", name, err)
+		}
+		if len(whatsapp.uploads) != 0 || len(whatsapp.sent) != 0 || len(db.messages) != 0 {
+			t.Fatal("reached WhatsApp", name)
+		}
+	}
+}
+
+func TestAFailedUploadSendsAndRecordsNothing(t *testing.T) {
+	whatsapp := &fakeMedia{id: "server-7", uploadErr: errors.New("upload refused")}
+	db := &recordingStore{}
+	if _, err := sendTo(t, mediaPeer, whatsapp, db, writeMedia(t, "photo.jpg", photo(t, 4, 4)), "", ""); err == nil || err.Error() != "upload refused" || !errors.As(err, new(notSent)) {
+		t.Fatalf("error = %v", err)
+	}
+	if len(whatsapp.sent) != 0 || len(db.messages) != 0 || len(db.kinds) != 0 {
+		t.Fatal("sent or recorded after a failed upload")
+	}
+}
+
+func TestAFailedOrUnconfirmedSendRecordsNothing(t *testing.T) {
+	for _, whatsapp := range []*fakeMedia{{sendErr: errors.New("not connected"), id: "server-8"}, {}} {
+		db := &recordingStore{}
+		if _, err := sendTo(t, mediaPeer, whatsapp, db, writeMedia(t, "clip.mp4", []byte("stand-in")), "video/mp4", "Look"); err == nil || errors.As(err, new(notSent)) {
+			t.Fatal("reported success or a certain failure", whatsapp.sendErr, err)
+		}
+		if len(whatsapp.sent) != 1 || len(db.messages) != 0 || len(db.kinds) != 0 {
+			t.Fatal("recorded an unsent message", whatsapp.sendErr)
+		}
 	}
 }

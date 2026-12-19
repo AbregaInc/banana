@@ -1256,6 +1256,14 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             return try await Task.detached(priority: .utility) {
                 String(decoding: try JSONEncoder().encode(portraits), as: UTF8.self)
             }.value
+        case MessagingRelayUploadChunk.operation:
+            guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+            guard let payload = request.payload,
+                  let chunk = try? JSONDecoder().decode(MessagingRelayUploadChunk.self, from: Data(payload.utf8)) else {
+                throw DesktopPeerLink.Failure.invalidMessage
+            }
+            let receipt = try await MacWhatsAppRelayHost.shared.receiveUpload(chunk)
+            return String(decoding: try JSONEncoder().encode(receipt), as: UTF8.self)
         case "whatsapp.hub.action.v1":
             guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
             guard let payload = request.payload,
@@ -1801,9 +1809,15 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
     }
 
+    func uploadWhatsAppMedia(_ chunk: MessagingRelayUploadChunk) async throws -> MessagingRelayUploadReceipt {
+        guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
+        return try await callJSON(MessagingRelayUploadChunk.operation, body: chunk, as: MessagingRelayUploadReceipt.self, timeout: .seconds(30))
+    }
+
     func performWhatsAppAction(_ action: MessagingRelayAction) async throws -> MessagingRelayAction {
         guard FeatureAccessStore.shared.whatsAppAvailable else { throw DesktopPeerLink.Failure.unavailable }
-        return try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20))
+        let upload = action.attachment.map { min(600, $0.bytes / 250_000) } ?? 0
+        return try await callJSON("whatsapp.hub.action.v1", body: action, as: MessagingRelayAction.self, timeout: .seconds(20 + upload))
     }
 
     private func callJSON<Body: Encodable, Output: Decodable>(

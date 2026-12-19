@@ -199,6 +199,7 @@ struct MessagingRelayAction: Codable, Equatable, Sendable {
     var deliveryUnconfirmed: Bool?
     var claimedBy: String?
     var mentions: [MessagingRelayMention]?
+    var attachment: MessagingRelayAttachment?
 
     var identity: String { ownerJID + "\n" + id }
 
