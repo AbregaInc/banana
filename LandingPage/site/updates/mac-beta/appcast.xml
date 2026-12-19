@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (251)</title>
-      <description>Pull down on the mail and WhatsApp list on iPhone and iPad to fetch new mail and messages.</description>
+      <title>Banana Beta 1.0.10 (252)</title>
+      <description>Add photos and videos to WhatsApp messages on iPhone and iPad with the + button beside the message field.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-251/Banana.dmg" length="422023351" type="application/octet-stream" sparkle:version="251" sparkle:shortVersionString="1.0.10" sparkle:edSignature="E33NynWrW36U1T5MwhflikZ82Hnc9FZ4U34peaQkRpxEMGYbTVVOZeFwDG7YtZqiBAw7Csfr4fuzkMoahgb6AQ==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-252/Banana.dmg" length="422090795" type="application/octet-stream" sparkle:version="252" sparkle:shortVersionString="1.0.10" sparkle:edSignature="pYGjSz9+Nrq/L/P7kOeBFvoowelyx5y8hySItaC8naMqrl+Vh7KrYimrsYtYOnJlsdBbOtAbPYlLfG07CD0lAA==" />
     </item>
   </channel>
 </rss>
