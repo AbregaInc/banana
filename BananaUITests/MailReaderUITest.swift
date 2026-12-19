@@ -235,17 +235,18 @@ final class MailReaderUITest: MailUITestCase {
     }
 
     func testTheOptionsMenuShowsTheOriginal() {
-        launch(open: "receipt")
-        let original = element("mail.body.original.receipt~1")
+        openInShell("newsletter")
+        let original = element("mail.body.original.newsletter~1")
         XCTAssertTrue(original.waitForExistence(timeout: 15), app.debugDescription)
         let shownAtFirst = isOn(original)
-        openDisposalMenu()
+        let more = app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "mail.pane.more", "mail.reader.more")).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { more.exists && more.isHittable }, app.debugDescription)
+        more.tap()
         let item = app.descendants(matching: .any).matching(
-            NSPredicate(format: "identifier == 'mail.action.original' OR label == 'Show original'")).allElementsBoundByIndex
-            .first { $0.identifier != "mail.body.original.receipt~1" && $0.isHittable }
-        XCTAssertNotNil(item, "Show original is in the options menu\n\(app.debugDescription)")
+            NSPredicate(format: "(identifier == 'mail.action.original' OR label == 'Show original') AND identifier != 'mail.body.original.newsletter~1'")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Show original is in the options menu\n\(app.debugDescription)")
         snap("options-menu-original")
-        item?.tap()
+        item.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { self.isOn(original) != shownAtFirst }, "the menu switches the same view")
         app.terminate()
     }
