@@ -32,9 +32,12 @@ final class MailBlobStoreTests: XCTestCase {
         let ms = Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000
         print("BODY_STORE_BUSY_READERS_MS \(ms)")
         await fulfillment(of: [released], timeout: 2)
-        XCTAssertLessThan(ms, 100)
+        XCTAssertLessThan(ms, 250, "the body store waited for the busy list readers")
+        let budget = CostBudget(self)
+        budget.expect(ms, below: 100)
         let content = try await MailBlobStore(stores: stores).content(account: "a@example.com", messageID: "m1")
         XCTAssertEqual(content?.plain, "Hello")
+        try budget.finish()
     }
 
     func testRemovalRecoveryRejectsLateBodiesAndPreservesOtherAccounts() async throws {

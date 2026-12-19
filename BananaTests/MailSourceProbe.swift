@@ -28,7 +28,7 @@ enum MailSourceProbe {
     ]
 
     nonisolated static let fallbackMembers: Set<String> = [
-        "liveMailSource", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
+        "liveMailSource", "refreshNow()", "reportHTML(_:)", "body(_:onOpening:)", "addAttachment(_:to:basedOn:)", "removeAttachment(_:from:basedOn:)"
     ]
 
     static func defaultsReached(by source: MailSource) async -> Set<String> {
