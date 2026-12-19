@@ -360,12 +360,12 @@ private struct ShellFieldRow: View {
         HStack(spacing: 0) {
             Button { session.reply(.replyAll) } label: {
                 HStack(spacing: DS.Space.s) {
-                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
+                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(DS.Palette.quietText)
                     ViewThatFits(in: .horizontal) {
                         Text("Reply or ask").fixedSize()
                         Text("Reply").fixedSize()
                         Color.clear.frame(width: 0, height: 1)
-                    }.foregroundStyle(.secondary)
+                    }.foregroundStyle(DS.Palette.quietText)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, DS.Space.l)
