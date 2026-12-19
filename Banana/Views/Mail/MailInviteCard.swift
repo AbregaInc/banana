@@ -72,7 +72,7 @@ struct MailInviteCalendar {
 
     private static var sampleMeeting: DateInterval {
         #if DEBUG || MAIL_FIXTURES
-        MailFixtureConversations.invitedMeeting
+        return MailFixtureConversations.invitedMeeting
         #else
         let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86_400)) ?? Date()
         return DateInterval(start: start, duration: 45 * 60)
