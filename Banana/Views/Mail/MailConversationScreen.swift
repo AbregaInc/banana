@@ -449,7 +449,7 @@ struct MailThreadStepControl: View {
             if showsCount {
                 Text("\(position.current + 1)/\(position.count)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, DS.Space.s)
@@ -733,7 +733,7 @@ struct MailMessageCard: View {
             if let delivery = message.deliveryText {
                 HStack(spacing: DS.Space.s) {
                     if message.deliveryIsWorking { ProgressView().controlSize(.small) }
-                    Text(delivery).font(.caption).foregroundStyle(.secondary)
+                    Text(delivery).font(.caption).foregroundStyle(DS.Palette.quietText)
                 }
                 .accessibilityIdentifier("mail.message.delivery." + message.id.message)
             }
@@ -830,7 +830,7 @@ struct MailMessageCard: View {
 
     private func dateLabel(_ text: String) -> some View {
         Text(text)
-            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .font(.caption).foregroundStyle(DS.Palette.quietText).monospacedDigit()
             .lineLimit(1)
             .fixedSize()
             .textSelection(.enabled)
@@ -890,10 +890,10 @@ struct MailMessageCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { session?.askForDetails(toggles: false) }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(DS.Palette.quietText)
         #else
         Text(message.recipients)
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .font(.caption).foregroundStyle(DS.Palette.quietText).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { session?.askForDetails(toggles: false) }
