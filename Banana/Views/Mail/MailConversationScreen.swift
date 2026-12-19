@@ -139,6 +139,7 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -324,7 +325,7 @@ struct MailConversationContent: View {
             return
         }
         guard !movedWhileAnswering, let newest = reader.messages.first?.id else { return }
-        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
     }
 
     private var steps: MailThreadSteps.Position? {
@@ -336,7 +337,7 @@ struct MailConversationContent: View {
         focusedMessageIndex = index
         let target = reader.messages[index].id
         reader.revealBody(target)
-        withAnimation(.snappy(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .top)
         }
     }

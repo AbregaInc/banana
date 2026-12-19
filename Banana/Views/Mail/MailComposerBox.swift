@@ -16,6 +16,7 @@ extension EnvironmentValues {
 struct MailComposerBox: View {
     private static let footerSpace = "mailComposerFooter"
     @Environment(\.layoutDirection) private var direction
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     @ObservedObject var navigation: MailNavigation
@@ -100,7 +101,7 @@ struct MailComposerBox: View {
             if session.composer == nil { ShellChrome.keyWindow?.endEditing(false) }
             #endif
         }
-        .animation(.snappy(duration: 0.25), value: style)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: style)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(MailID.composer)
     }
