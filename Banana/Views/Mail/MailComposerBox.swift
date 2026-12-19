@@ -522,13 +522,35 @@ private struct MailComposerFieldsBounds: Shape {
 struct MailSendSplitButton: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
+    @ObservedObject private var navigation: MailNavigation
     var sendIdentifier = MailID.send
     var laterIdentifier = MailID.composerSendLater
     var includeSendAndDone = true
     var beforeLater: (() -> Void)?
 
+    init(session: MailSession, model: MailComposerModel, sendIdentifier: String = MailID.send,
+         laterIdentifier: String = MailID.composerSendLater, includeSendAndDone: Bool = true,
+         beforeLater: (() -> Void)? = nil) {
+        self.session = session
+        _model = ObservedObject(wrappedValue: model)
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+        self.sendIdentifier = sendIdentifier
+        self.laterIdentifier = laterIdentifier
+        self.includeSendAndDone = includeSendAndDone
+        self.beforeLater = beforeLater
+    }
+
     private var showsArchiveToggle: Bool {
         includeSendAndDone && model.canSendAndDone && model.schedule == nil
+    }
+
+    private var canSend: Bool { model.isReady && !model.hasNothingToSay }
+
+    private var archives: Bool { session.sendWillArchive(model, thenDone: navigation.archiveOnSend) }
+
+    private var sendName: String {
+        if model.schedule != nil { return MailScheduleCopy.schedule }
+        return archives ? "Send and archive" : "Send"
     }
 
     var body: some View {
@@ -548,7 +570,7 @@ struct MailSendSplitButton: View {
             .background {
                 Button("") { session.sendComposer(thenDone: true) }
                     .composerShortcut(.return, [.command, .shift])
-                    .disabled(!model.isReady)
+                    .disabled(!canSend)
                     .opacity(0)
                     .frame(width: 0, height: 0)
                     .accessibilityHidden(true)
@@ -561,16 +583,19 @@ struct MailSendSplitButton: View {
     private var primarySendCapsule: some View {
         HStack(spacing: 0) {
             Button { session.sendComposer() } label: {
-                Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
-                    .font(.body.weight(.semibold))
-                    .padding(.leading, DS.Space.l)
-                    .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+                HStack(spacing: DS.Space.xs) {
+                    Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
+                    if archives { Image(systemName: "archivebox") }
+                }
+                .font(.body.weight(.semibold))
+                .padding(.leading, DS.Space.l)
+                .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
+                .frame(minHeight: 40)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .composerShortcut(.return, .command)
-            .accessibilityLabel(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
+            .accessibilityLabel(sendName)
             .accessibilityIdentifier(sendIdentifier)
             .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
             laterButton
@@ -578,8 +603,8 @@ struct MailSendSplitButton: View {
         .foregroundStyle(.white)
         .background(DS.Palette.accent, in: Capsule())
         .fixedSize()
-        .disabled(!model.isReady)
-        .opacity(model.isReady ? 1 : 0.5)
+        .disabled(!canSend)
+        .opacity(canSend ? 1 : 0.5)
     }
 
     @ViewBuilder private var laterButton: some View {

@@ -375,7 +375,7 @@ private struct ShellFieldRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!session.allowsComposing)
-            .accessibilityLabel("Reply")
+            .accessibilityLabel(MailReplyAudience.spoken(MailReplyAudience.answeringEveryone(in: session.navigation.reader?.conversation)))
             .accessibilityIdentifier("shell.reply")
             #if BANANA_MODULE_PODCASTS
             if showsChip { ShellPlayerChip().padding(.trailing, 4) }
