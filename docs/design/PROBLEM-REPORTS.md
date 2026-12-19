@@ -58,7 +58,9 @@ with the account's session; mail and answers are stored in our service only and 
 ### The service
 
 `POST /v1/reports` (`Service/src/reports.js`): one report, anonymous, allow-listed (kinds,
-detectors, pages, attachment names and types and sizes), whole or refused. The row is
+detectors, pages, attachment names and types and sizes), whole or refused. A person's problem
+report is never refused for a context fact the app attached: a fact that breaks a rule (a key, a
+type, a length, the 32 KB total) is trimmed or left out and named in `context.leftOut`. The row is
 `problem_reports` (migration 0025); the files are R2 objects `reports/<id>/<name>`. The app makes
 the id, so a retry is the same report. 5,000 reports or 2 GB a day across everyone; 60 a minute per
 address. The 15-minute job deletes reports and their objects after 90 days.

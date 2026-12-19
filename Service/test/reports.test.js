@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseReport, blobKey, MOST_NOTE, ATTACHMENTS } from "../src/reports.js";
+import { parseReport, blobKey, MOST_NOTE, MOST_CONTEXT, ATTACHMENTS } from "../src/reports.js";
 import { runJob } from "../src/job.js";
 import { setup, device, DAY } from "./helpers.js";
 
@@ -42,6 +42,33 @@ test("a report is whole or refused: the allow-lists, the pairing of kind with de
   assert.equal(parseReport({ ...mailReport(), note: "x".repeat(MOST_NOTE + 1) }), null);
   assert.equal(parseReport({ ...spike(), numbers: { "bad key!": 1 } }), null);
   assert.equal(parseReport({ ...spike(), numbers: { nested: { a: 1 } } }), null);
+});
+
+test("a person's report is kept when a fact the app attached breaks a rule; only that fact is left out", () => {
+  const longID = "ext:google-event:" + "A".repeat(189);
+  const planReport = (context) => parseReport({ ...base, id: "problem-plan-1", kind: "problem", page: "plan",
+    note: "The week picker moved", context, attachments: [{ name: "screenshot", type: "image/jpeg", data: b64("\xff\xd8\xff jpeg") }] });
+
+  const kept = planReport({ start: "2026-12-28T05:00:00Z", ids: ["travel-1", longID, "ext:google-event:short"], included: true });
+  assert.ok(kept, "an over-long event id does not cost the report");
+  assert.equal(kept.row.note, "The week picker moved");
+  assert.deepEqual(JSON.parse(kept.row.attachments).map((a) => a.name), ["screenshot"]);
+  assert.deepEqual(JSON.parse(kept.row.context),
+    { start: "2026-12-28T05:00:00Z", ids: ["travel-1", "ext:google-event:short"], included: true, leftOut: ["ids"] });
+
+  const odd = JSON.parse(planReport({ "bad key!": 1, nested: { a: 1 }, ratio: NaN, text: "x".repeat(2001), page: "week" }).row.context);
+  assert.deepEqual(odd, { text: "x".repeat(2000), page: "week", leftOut: ["?", "nested", "ratio", "text"] });
+
+  const huge = Object.fromEntries(Array.from({ length: 39 }, (_, i) => [`k${i}`, "y".repeat(1990)]));
+  assert.ok(JSON.stringify(huge).length > MOST_CONTEXT);
+  assert.deepEqual(JSON.parse(planReport(huge).row.context), { leftOut: ["*"] });
+  assert.deepEqual(JSON.parse(planReport("not an object").row.context), { leftOut: ["*"] });
+});
+
+test("automatic spikes stay whole or refused", () => {
+  assert.equal(parseReport(spike("spike-ctx-1", { context: { ids: ["x".repeat(201)] } })), null);
+  const huge = Object.fromEntries(Array.from({ length: 39 }, (_, i) => [`k${i}`, "y".repeat(1990)]));
+  assert.equal(parseReport(spike("spike-ctx-2", { context: huge })), null);
 });
 
 test("attachments: named, typed, sized, base64; one of each", () => {

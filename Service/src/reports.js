@@ -41,18 +41,46 @@ function base64Bytes(text) {
   return bytes;
 }
 
+function fact(v) {
+  if (typeof v === "number") return Number.isFinite(v) ? v : undefined;
+  if (typeof v === "boolean") return v;
+  if (typeof v === "string") return v.length <= 2000 ? v : undefined;
+  if (Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && x.length <= 200)) return v;
+  return undefined;
+}
+
 function facts(value, most = 40) {
   if (value === undefined || value === null) return {};
   if (typeof value !== "object" || Array.isArray(value)) return null;
   const out = {};
   for (const [key, v] of Object.entries(value).slice(0, most)) {
     if (!/^[A-Za-z0-9_.-]{1,40}$/.test(key)) return null;
-    if (typeof v === "number" && Number.isFinite(v)) out[key] = v;
-    else if (typeof v === "boolean") out[key] = v;
-    else if (typeof v === "string" && v.length <= 2000) out[key] = v;
-    else if (Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string" && x.length <= 200)) out[key] = v;
-    else return null;
+    const kept = fact(v);
+    if (kept === undefined) return null;
+    out[key] = kept;
   }
+  return out;
+}
+
+export const LEFT_OUT = "leftOut";
+
+function fittedFacts(value, most = 40) {
+  if (value === undefined || value === null) return {};
+  if (typeof value !== "object" || Array.isArray(value)) return { [LEFT_OUT]: ["*"] };
+  const out = {};
+  const leftOut = [];
+  for (const [key, v] of Object.entries(value)) {
+    const named = /^[A-Za-z0-9_.-]{1,40}$/.test(key);
+    if (!named || Object.keys(out).length >= most - 1) { leftOut.push(named ? key : "?"); continue; }
+    const whole = fact(v);
+    if (whole !== undefined) { out[key] = whole; continue; }
+    leftOut.push(key);
+    if (Array.isArray(v)) {
+      const fitting = v.filter((x) => typeof x === "string" && x.length <= 200).slice(0, 200);
+      if (fitting.length) out[key] = fitting;
+    } else if (typeof v === "string") out[key] = v.slice(0, 2000);
+  }
+  if (leftOut.length) out[LEFT_OUT] = [...new Set(leftOut)].slice(0, 200);
   return out;
 }
 
@@ -81,11 +109,14 @@ export function parseReport(body) {
     : (typeof body.note === "string" && body.note.length <= MOST_NOTE && !CONTROL.test(body.note.replace(/[\n\t]/g, "")) ? body.note : undefined);
   if (note === undefined) return null;
 
+  const personal = kind === "problem";
   const numbers = facts(body.numbers);
-  const context = facts(body.context);
+  let context = personal ? fittedFacts(body.context) : facts(body.context);
   if (!numbers || !context) return null;
-  const inline = JSON.stringify({ numbers, context });
-  if (inline.length > MOST_CONTEXT) return null;
+  if (JSON.stringify({ numbers, context }).length > MOST_CONTEXT) {
+    if (!personal) return null;
+    context = { [LEFT_OUT]: ["*"] };
+  }
 
   const list = body.attachments ?? [];
   if (!Array.isArray(list) || list.length > Object.keys(ATTACHMENTS).length) return null;
