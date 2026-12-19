@@ -74,6 +74,10 @@ extension MailFixtureSource {
     func fetchAttachment(_ id: MailAttachmentID) {
         let progress = attachmentProgress(id)
         progress.state = .queued
+        if ProcessInfo.processInfo.arguments.contains("--mail-attachment-missing") {
+            Task { @MainActor in progress.state = .failed(.missing) }
+            return
+        }
         let thread = MailConversationID(account: id.message.account,
                                         thread: String(id.message.message.prefix { $0 != "~" }))
         guard let stored = threads[thread],
