@@ -124,13 +124,16 @@ final class MailSwipeUITest: MailUITestCase {
     }
 
     func testTheLeftEdgeGoesBackOnItsSide() throws {
-        launch(landscape: true)
-        let window = app.windows.firstMatch
-        try XCTSkipUnless(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "this device stays upright")
+        launch()
         let keys = visibleRowKeys()
         guard keys.count >= 2 else { return XCTFail("no rows") }
         openConversation(keys[1])
         _ = subject()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        try XCTSkipUnless(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "this device stays upright")
+        XCTAssertTrue(element(MailID.conversation).waitForExistence(timeout: 5), "turned on its side, the open email stays on screen\n\(app.debugDescription)")
         let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
         edge.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
                    withVelocity: .default, thenHoldForDuration: 0)
