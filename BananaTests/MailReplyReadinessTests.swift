@@ -43,7 +43,7 @@ final class MailReplyReadinessTests: XCTestCase {
         h.session.navigation.setArchiveOnSend(false, persist: false)
         XCTAssertFalse(h.session.sendWillArchive(composer))
         XCTAssertTrue(h.session.sendWillArchive(composer, thenDone: true), "the send-and-archive shortcut still archives once")
-        XCTAssertFalse(h.session.navigation.archiveOnSend, "and leaves his choice as it was")
+        XCTAssertFalse(h.session.navigation.archiveOnSend, "and leaves the choice as it was")
         let fresh = MailWriteHarness()
         fresh.session.navigation.setArchiveOnSend(true, persist: false)
         let new = await fresh.newMessage()

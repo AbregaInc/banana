@@ -45,6 +45,37 @@ final class MailReplyFlowUITest: XCTestCase {
         try? picture.pngRepresentation.write(to: url.appendingPathComponent((isPad ? "ipad-" : "") + name + ".png"))
     }
 
+    private struct Ink {
+        let darkest: [Int]
+        let lightest: [Int]
+        var contrast: Double { (Self.luminance(lightest) + 0.05) / (Self.luminance(darkest) + 0.05) }
+        var darkestIsNeutral: Bool { (darkest.max() ?? 0) - (darkest.min() ?? 0) <= 24 }
+
+        static func luminance(_ rgb: [Int]) -> Double {
+            let linear = rgb.map { value -> Double in
+                let share = Double(value) / 255
+                return share <= 0.03928 ? share / 12.92 : pow((share + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+    }
+
+    private func ink(of element: XCUIElement) throws -> Ink {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try XCTUnwrap(CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        var darkest = [255, 255, 255], lightest = [0, 0, 0]
+        for start in stride(from: 0, to: bytes.count, by: 4) {
+            let pixel = [Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])]
+            if Ink.luminance(pixel) < Ink.luminance(darkest) { darkest = pixel }
+            if Ink.luminance(pixel) > Ink.luminance(lightest) { lightest = pixel }
+        }
+        return Ink(darkest: darkest, lightest: lightest)
+    }
+
     private func openReplyToTheNewestMessage() {
         let control = replyControls.firstMatch
         XCTAssertTrue(control.waitForExistence(timeout: 10), app.debugDescription)
@@ -55,7 +86,7 @@ final class MailReplyFlowUITest: XCTestCase {
         XCTAssertTrue(any(MailID.composerBody).waitForExistence(timeout: 10), app.debugDescription)
     }
 
-    func testAReplyWithNothingWrittenCannotBeSentAndSendSaysItArchives() {
+    func testAReplyWithNothingWrittenCannotBeSentAndSendSaysItArchives() throws {
         launch()
         openReplyToTheNewestMessage()
         let send = any(MailID.send)
@@ -63,6 +94,10 @@ final class MailReplyFlowUITest: XCTestCase {
         XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
         keep("reply-compact-blank")
         XCTAssertFalse(send.isEnabled, "Send waits until something is written")
+        let waiting = try ink(of: send)
+        print("disabled send ink \(waiting.darkest) on \(waiting.lightest): \(waiting.contrast)")
+        XCTAssertGreaterThanOrEqual(waiting.contrast, 4.5, "a Send that waits still reads")
+        XCTAssertEqual(send.label, "Send and archive", "VoiceOver names what Send will do, and reads it as dimmed")
         XCTAssertEqual(archive.value as? String, "1", "the archive-on-send preference is kept as it was")
         let expand = any(MailID.composerExpand)
         if expand.exists && expand.isHittable {
@@ -83,7 +118,7 @@ final class MailReplyFlowUITest: XCTestCase {
             XCTAssertEqual(send.label, "Send", "with Archive off, Send only sends")
             keep("reply-typed-not-archiving")
             archive.switches.firstMatch.exists ? archive.switches.firstMatch.tap() : archive.tap()
-            XCTAssertEqual(archive.value as? String, "1", "his preference is back as it was")
+            XCTAssertEqual(archive.value as? String, "1", "the preference is back as it was")
         }
     }
 
@@ -112,7 +147,7 @@ final class MailReplyFlowUITest: XCTestCase {
         keep("reply-field-draft-kept")
     }
 
-    private func checkReplyTargets(largeText: Bool) {
+    private func checkReplyTargets(largeText: Bool) throws {
         launch(largeText: largeText)
         let controls = replyControls
         XCTAssertTrue(controls.firstMatch.waitForExistence(timeout: 10), app.debugDescription)
@@ -126,6 +161,11 @@ final class MailReplyFlowUITest: XCTestCase {
             XCTAssertEqual(control.label, "Reply to this message")
         }
         guard let first = visible.first else { return }
+        let senderLine = app.descendants(matching: .any).matching(identifier: "mail.sender." + String(first.identifier.dropFirst("mail.message.reply.".count))).firstMatch
+        XCTAssertEqual(first.frame.midY, senderLine.frame.midY, accuracy: 2, "the reply control sits on the sender's line")
+        let icon = try ink(of: first)
+        print("reply icon ink \(icon.darkest)")
+        XCTAssertTrue(icon.darkestIsNeutral, "per-message actions use neutral ink, leaving the accent to selection")
         let message = String(first.identifier.dropFirst("mail.message.reply.".count))
         let ids = app.descendants(matching: .any).allElementsBoundByIndex.map(\.identifier)
         let sender = ids.firstIndex(of: "mail.sender." + message)
@@ -134,11 +174,11 @@ final class MailReplyFlowUITest: XCTestCase {
         if let sender, let reply { XCTAssertLessThan(sender, reply, "VoiceOver meets the sender before the reply control") }
     }
 
-    func testEachMessagesReplyControlIsAFullSizeLabelledTarget() {
-        checkReplyTargets(largeText: false)
+    func testEachMessagesReplyControlIsAFullSizeLabelledTarget() throws {
+        try checkReplyTargets(largeText: false)
     }
 
-    func testWithLargeTextEachMessagesReplyControlIsAFullSizeLabelledTarget() {
-        checkReplyTargets(largeText: true)
+    func testWithLargeTextEachMessagesReplyControlIsAFullSizeLabelledTarget() throws {
+        try checkReplyTargets(largeText: true)
     }
 }
