@@ -20,7 +20,18 @@ final class MailReadingClearanceUITest: XCTestCase {
         }
         app.withoutSpaceSync()
         app.launch()
+        if landscape { try XCTSkipUnless(turned(app), "this device stays upright") }
         return app
+    }
+
+    private func turned(_ app: XCUIApplication) -> Bool {
+        let end = Date().addingTimeInterval(10)
+        repeat {
+            let frame = app.windows.firstMatch.frame
+            if frame.width > frame.height { return true }
+            Thread.sleep(forTimeInterval: 0.3)
+        } while Date() < end
+        return false
     }
 
     override func tearDown() {

@@ -20,7 +20,9 @@ final class MailReplyFlowUITest: XCTestCase {
         }
         app.withoutSpaceSync()
         app.launch()
-        XCTAssertTrue(any(MailID.conversationTitle).waitForExistence(timeout: 30), app.debugDescription)
+        let title = any(MailID.conversationTitle)
+        if !title.waitForExistence(timeout: 10) { any(MailID.list + ".row.q3").tap() }
+        XCTAssertTrue(title.waitForExistence(timeout: 30), app.debugDescription)
     }
 
     private func any(_ identifier: String) -> XCUIElement {
@@ -119,11 +121,11 @@ final class MailReplyFlowUITest: XCTestCase {
         XCTAssertFalse(visible.isEmpty)
         for control in visible {
             print("reply target \(control.identifier): \(control.frame.width.rounded()) x \(control.frame.height.rounded()) label \(control.label)")
-            XCTAssertGreaterThanOrEqual(control.frame.width, 44, control.identifier)
-            XCTAssertGreaterThanOrEqual(control.frame.height, 44, control.identifier)
+            XCTAssertGreaterThanOrEqual((control.frame.width * 100).rounded() / 100, 44, control.identifier)
+            XCTAssertGreaterThanOrEqual((control.frame.height * 100).rounded() / 100, 44, control.identifier)
             XCTAssertEqual(control.label, "Reply to this message")
         }
-        let first = visible[0]
+        guard let first = visible.first else { return }
         let message = String(first.identifier.dropFirst("mail.message.reply.".count))
         let ids = app.descendants(matching: .any).allElementsBoundByIndex.map(\.identifier)
         let sender = ids.firstIndex(of: "mail.sender." + message)

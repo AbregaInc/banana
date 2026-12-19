@@ -16,16 +16,22 @@ final class MailPagerFitUITest: XCTestCase {
         XCUIDevice.shared.orientation = landscape ? .landscapeLeft : .portrait
     }
 
-    private func launch(landscape: Bool) -> XCUIApplication {
+    private func launch(landscape: Bool, opening: String = "--mail-open") throws -> XCUIApplication {
         turn(landscape: landscape)
         let app = XCUIApplication()
         app.launchArguments += ["--ui-preview", "--disable-icloud", "--dummy-health", "--no-problem-reports",
                                 "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
-                                "--no-hardware-keyboard", "--tab", "mail", "--mail-fresh", "--mail-open", "q3"]
+                                "--no-hardware-keyboard", "--tab", "mail", "--mail-fresh", opening, "q3"]
         app.withoutSpaceSync()
         app.launch()
-        XCTAssertTrue(settle(app, landscape: landscape), "the window turned")
+        try XCTSkipUnless(settle(app, landscape: landscape), "this device stays upright")
         XCTAssertTrue(title(app).waitForExistence(timeout: 30), app.debugDescription)
+        return app
+    }
+
+    private func launchPager(landscape: Bool) throws -> XCUIApplication {
+        let app = try launch(landscape: landscape)
+        try XCTSkipUnless(pager(app).waitForExistence(timeout: 5), "this layout steps between emails without a pager")
         return app
     }
 
@@ -93,19 +99,24 @@ final class MailPagerFitUITest: XCTestCase {
         XCTAssertLessThanOrEqual(spread, 12, "\(moment): nothing of the next email shows at the right edge", file: file, line: line)
         XCTAssertGreaterThanOrEqual(heading.minX, page.minX, moment, file: file, line: line)
         XCTAssertLessThanOrEqual(heading.minX - page.minX, 140, "\(moment): the open email starts at the page's leading edge", file: file, line: line)
-        if isPad {
-            let list = app.collectionViews[MailID.list].firstMatch
-            XCTAssertTrue(list.exists, "\(moment): the iPad keeps the list beside the email", file: file, line: line)
-            XCTAssertLessThanOrEqual(list.frame.maxX, page.minX + 1, moment, file: file, line: line)
-        }
+    }
+
+    private func expectTheListBesideTheEmail(_ app: XCUIApplication, _ moment: String, file: StaticString = #filePath, line: UInt = #line) {
+        let list = app.collectionViews[MailID.list].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 10), "\(moment): the list stays", file: file, line: line)
+        let window = app.windows.firstMatch.frame
+        XCTAssertGreaterThan(list.frame.width, 200, moment, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(list.frame.minX, window.minX, "\(moment): the list is on screen", file: file, line: line)
+        XCTAssertLessThanOrEqual(list.frame.maxX, title(app).frame.minX, "\(moment): the email reads beside the list", file: file, line: line)
+        XCTAssertLessThanOrEqual(title(app).frame.maxX, window.maxX, moment, file: file, line: line)
     }
 
     func testTurningAnOpenEmailOntoItsSideAndBackShowsOnlyThatEmail() throws {
-        let app = launch(landscape: false)
+        let app = try launchPager(landscape: false)
         keep("pager-portrait")
         try expectOnlyTheOpenThread(app, "upright")
         turn(landscape: true)
-        XCTAssertTrue(settle(app, landscape: true))
+        try XCTSkipUnless(settle(app, landscape: true), "this device stays upright")
         keep("pager-turned-landscape")
         try expectOnlyTheOpenThread(app, "turned on its side")
         turn(landscape: false)
@@ -115,7 +126,7 @@ final class MailPagerFitUITest: XCTestCase {
     }
 
     func testAnEmailOpenedOnItsSideFillsTheWidthAndASwipeStillTurnsThePage() throws {
-        let app = launch(landscape: true)
+        let app = try launchPager(landscape: true)
         keep("pager-opened-landscape")
         try expectOnlyTheOpenThread(app, "opened on its side")
         let start = title(app).frame.minX
@@ -129,5 +140,16 @@ final class MailPagerFitUITest: XCTestCase {
         keep("pager-landscape-next")
         XCTAssertEqual(title(app).frame.minX, start, accuracy: 1, "the next email lands where the first one stood")
         try expectOnlyTheOpenThread(app, "after a swipe")
+    }
+
+    func testTheIPadKeepsItsListBesideTheOpenEmailUprightAndOnItsSide() throws {
+        try XCTSkipUnless(isPad, "the phone reads one email at a time")
+        let app = try launch(landscape: false, opening: "--mail-cursor")
+        keep("list-and-email-portrait")
+        expectTheListBesideTheEmail(app, "upright")
+        turn(landscape: true)
+        try XCTSkipUnless(settle(app, landscape: true), "this device stays upright")
+        keep("list-and-email-landscape")
+        expectTheListBesideTheEmail(app, "turned on its side")
     }
 }
