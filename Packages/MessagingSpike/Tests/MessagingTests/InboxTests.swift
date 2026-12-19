@@ -1039,3 +1039,23 @@ private func mixedUnreadRun() -> [[String: Any]] {
     let data = try JSONSerialization.data(withJSONObject: ["success": true, "data": rows])
     #expect(try WhatsAppInbox.chats(data).map(\.unread_count) == [3, nil])
 }
+
+@Test func aPendingPhotoOrVideoShowsAsThatMediaWithItsCaption() {
+    let photo = WhatsAppPendingMessage(account: "acct-1", chatJID: "1@g.us", text: "Trail map",
+                                       attachmentPath: "/outbox/a/photo-1.jpg", attachmentName: "photo-1.jpg")
+    let shownPhoto = photo.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(shownPhoto.MediaType == "image")
+    #expect(shownPhoto.MediaCaption == "Trail map")
+    #expect(shownPhoto.BananaMediaFile == "/outbox/a/photo-1.jpg")
+    #expect(!photo.isVideo)
+
+    let video = WhatsAppPendingMessage(account: "acct-1", chatJID: "1@g.us", text: " ",
+                                       attachmentPath: "/outbox/b/video-1.mp4", attachmentName: "video-1.mp4")
+    let shownVideo = video.asWhatsAppText(senderJID: "15550009999@s.whatsapp.net")
+    #expect(shownVideo.MediaType == "video")
+    #expect(shownVideo.MediaCaption == nil)
+    #expect(video.isVideo)
+    #expect(video.previewText == "video-1.mp4")
+    #expect(WhatsAppPendingMessage.mediaType(of: "clip.MOV") == "video")
+    #expect(WhatsAppPendingMessage.mediaType(of: "notes.pdf") == "document")
+}

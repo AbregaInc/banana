@@ -182,6 +182,7 @@ def capture(device, name, output, accessibility):
         ("Inbox", "mail", [], "study group"),
         ("Focus", "mail", ["--messages-focus-settings"], "all inbox emails"),
         ("Conversation", "mail", ["--messages-open-chat", GROUP], "will read them today"),
+        ("Media", "mail", ["--messages-open-chat", GROUP, "--messages-review-media"], "trail map for saturday"),
         ("Newsletter", "mail", ["--mail-open", "newsletter"], "quiet return of plain text"),
         ("Secondary", "mail", ["-messagesInboxLane", "secondary"], "secondary is empty"),
         ("Search", "mail", ["--shell-query", "reading"], "weekly reading"),

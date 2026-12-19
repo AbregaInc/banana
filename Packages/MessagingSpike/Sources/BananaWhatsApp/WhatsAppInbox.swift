@@ -1066,17 +1066,24 @@ public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable
         return WhatsAppInbox.Quote(author: quoteAuthor, excerpt: excerpt, mentions: [])
     }
 
+    public static func mediaType(of name: String) -> String {
+        let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+        if ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) { return "image" }
+        if ["mp4", "mov", "m4v", "3gp"].contains(ext) { return "video" }
+        return "document"
+    }
+
+    public var isVideo: Bool { attachmentName.map { Self.mediaType(of: $0) == "video" } ?? false }
+
     public func asWhatsAppText(senderJID: String) -> WhatsAppText {
         let mediaType: String
         let mediaCaption: String?
         if let attachmentPath {
-            let ext = URL(fileURLWithPath: attachmentPath).pathExtension.lowercased()
-            mediaType = ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) ? "image" : "document"
+            mediaType = Self.mediaType(of: attachmentPath)
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             mediaCaption = trimmed.isEmpty ? nil : text
         } else if let attachmentName, !attachmentName.isEmpty {
-            let ext = URL(fileURLWithPath: attachmentName).pathExtension.lowercased()
-            mediaType = ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) ? "image" : "document"
+            mediaType = Self.mediaType(of: attachmentName)
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             mediaCaption = trimmed.isEmpty ? nil : text
         } else {

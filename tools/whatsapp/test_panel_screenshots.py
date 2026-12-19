@@ -82,6 +82,17 @@ class PanelScreenshots(unittest.TestCase):
                 last_message = next(word for word in words if "example.org/reading" in word["text"].lower())
                 self.assertGreater(int(composer["top"]), int(last_message["top"]) + int(last_message["height"]))
 
+    def test_pending_photos_keep_their_state_above_an_attached_composer(self):
+        for device in ["iPhone", "iPad"]:
+            with self.subTest(device=device):
+                words = self.words(device, "Media")
+                self.first(words, "Retry")
+                self.first(words, "Dismiss")
+                caption = self.first(words, "Saturday")
+                self.first(words, "offline")
+                composer = max((word for word in words if word["text"].strip().lower() == "offline"), key=lambda word: int(word["top"]))
+                self.assertGreater(int(composer["top"]), int(caption["top"]) + int(caption["height"]))
+
 
 if __name__ == "__main__":
     PanelScreenshots.folder = pathlib.Path(sys.argv.pop(1))

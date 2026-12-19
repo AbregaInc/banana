@@ -472,11 +472,13 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         messageID: String? = nil,
         senderJID: String? = nil,
         options: [String]? = nil,
-        mentions: [MessagingRelayMention]? = nil
+        mentions: [MessagingRelayMention]? = nil,
+        media: (file: URL, attachment: MessagingRelayAttachment)? = nil
     ) async throws -> MobileWhatsAppDelivery {
         guard isAccessAllowed, let owner = ownerJID else {
             throw MobileWhatsAppRelayError.unavailable
         }
+        if let media { try await upload(media.file, as: media.attachment, owner: owner) }
         let now = Self.nowMS()
         let action = MessagingRelayAction(
             id: UUID().uuidString,
@@ -491,7 +493,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
             updatedAtMS: now,
             status: .pending,
             error: nil,
-            mentions: mentions
+            mentions: mentions,
+            attachment: media?.attachment
         )
 
         var attemptedSend = false
@@ -519,7 +522,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         }
         #endif
 
-        guard AppSettings.currentWhatsAppCloudSyncEnabled else {
+        guard AppSettings.currentWhatsAppCloudSyncEnabled, media == nil else {
             if attemptedSend { throw MobileWhatsAppRelayError.unconfirmed }
             throw MobileWhatsAppRelayError.macOffline("Mac is offline")
         }
@@ -545,6 +548,31 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         SyncReport.changed(MessagingSyncAdapter.actionType, [MessagingSyncAdapter.actionRecordID(action.id)])
         SpaceSyncLaunch.sync(reason: "whatsapp-action-queued")
         return .queued(actionID: action.id)
+    }
+
+    private func upload(_ file: URL, as attachment: MessagingRelayAttachment, owner: String) async throws {
+        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        guard DesktopAssistantLink.shared.isPaired else { throw MobileWhatsAppRelayError.macOffline("Mac is offline") }
+        do {
+            try await WhatsAppRelayUploads.send(file: file, attachment: attachment, owner: owner) {
+                try await DesktopAssistantLink.shared.uploadWhatsAppMedia($0)
+            }
+            setReachability(true)
+        } catch let failure as WhatsAppRelayUploadFailure {
+            throw MobileWhatsAppRelayError.actionFailed(failure.localizedDescription)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch DesktopPeerLink.Failure.rejected(let reason) {
+            setReachability(true)
+            throw MobileWhatsAppRelayError.actionFailed(reason == DesktopPeerLink.Failure.incompatible.localizedDescription
+                ? "Update Banana on your Mac to send photos and videos." : reason)
+        } catch {
+            setReachability(false, error: error)
+            throw MobileWhatsAppRelayError.macOffline("Mac is offline")
+        }
+        #else
+        throw MobileWhatsAppRelayError.unavailable
+        #endif
     }
 
     func queuedActions(for chatJID: String) -> [MessagingRelayAction] {
