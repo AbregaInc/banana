@@ -82,6 +82,61 @@ final class MailSwipeUITest: MailUITestCase {
         XCTAssertTrue(row(keys[4]).isHittable)
     }
 
+    func testTwelveSwipesInARowEachSettleWithinTheBudget() {
+        launch()
+        guard let first = visibleRowKeys().first else { return XCTFail("no rows") }
+        openConversation(first)
+        var seen = [subject()]
+        var waits: [String] = []
+        var slowest: TimeInterval = 0
+        for step in 1...12 {
+            let started = Date()
+            swipe(left: true)
+            let next = subject(after: seen[seen.count - 1])
+            let took = Date().timeIntervalSince(started)
+            slowest = max(slowest, took)
+            waits.append(String(format: "swipe %d: %.2fs", step, took))
+            guard !seen.contains(next) else { break }
+            seen.append(next)
+        }
+        let timeline = XCTAttachment(string: waits.joined(separator: "\n"))
+        timeline.name = "Swipe settle timeline"
+        timeline.lifetime = .keepAlways
+        add(timeline)
+        XCTAssertGreaterThanOrEqual(seen.count, 13, "twelve swipes reach twelve more conversations\n" + waits.joined(separator: "\n"))
+        XCTAssertLessThan(slowest, 4, "no swipe waits on a busy app\n" + waits.joined(separator: "\n"))
+    }
+
+    func testFastFlingsTurnOnePageEach() {
+        launch()
+        guard let first = visibleRowKeys().first else { return XCTFail("no rows") }
+        openConversation(first)
+        let start = subject()
+        pager.swipeLeft(velocity: .fast)
+        let second = subject(after: start)
+        pager.swipeLeft(velocity: .fast)
+        let third = subject(after: second)
+        XCTAssertNotEqual(third, start)
+        swipe(left: false)
+        XCTAssertEqual(subject(after: third), second, "one page back from the second fling is the first fling's page")
+        swipe(left: false)
+        XCTAssertEqual(subject(after: second), start, "two pages back is where the flings began")
+    }
+
+    func testTheLeftEdgeGoesBackOnItsSide() throws {
+        launch(landscape: true)
+        let window = app.windows.firstMatch
+        try XCTSkipUnless(waitUntil(timeout: 5) { window.frame.width > window.frame.height }, "this device stays upright")
+        let keys = visibleRowKeys()
+        guard keys.count >= 2 else { return XCTFail("no rows") }
+        openConversation(keys[1])
+        _ = subject()
+        let edge = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+        edge.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)),
+                   withVelocity: .default, thenHoldForDuration: 0)
+        XCTAssertTrue(waitGone(element(MailID.conversation)), "the edge closed the conversation\n\(app.debugDescription)")
+    }
+
     func testTheNewestConversationRubberBandsAtTheTop() {
         launch()
         let keys = visibleRowKeys()
