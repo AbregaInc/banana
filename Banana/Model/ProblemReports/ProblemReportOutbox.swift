@@ -268,7 +268,9 @@ actor ProblemReportOutbox {
                 journal("📝 report failed", "id=\(Self.short(id)) status=\(code) retry=now without=\(Self.names(waiting.report.attachments))")
                 waiting.report = waiting.report.withoutAttachments(waiting.report.attachments.map(\.name.rawValue))
                 waiting.report.attachments = []
-                _ = write(waiting)
+            case let code? where code == 400 && person && waiting.report != waiting.report.wordsAlone:
+                journal("📝 report failed", "id=\(Self.short(id)) status=\(code) retry=now without=context")
+                waiting.report = waiting.report.wordsAlone
             case let code? where code == 400 || code == 413:
                 return refuse(url, person: person, id: id, status: code, reason: "refused")
             case 429? where !person:

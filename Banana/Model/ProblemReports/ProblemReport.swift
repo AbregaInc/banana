@@ -134,14 +134,85 @@ struct ProblemReport: Codable, Equatable, Sendable {
         return report
     }
 
+    static let leftOut = "leftOut"
+    static let mostFacts = 40
+    static let mostFactText = 2000
+    static let mostListItems = 200
+    static let mostListItem = 200
+    static let mostFactBytes = 32 * 1024
+
+    static func fitted(_ facts: [String: Value]) -> [String: Value] {
+        var kept: [String: Value] = [:]
+        var leftOut: [String] = []
+        for key in facts.keys.sorted() where key != Self.leftOut {
+            guard let value = facts[key] else { continue }
+            guard isServiceKey(key), kept.count < mostFacts - 1 else {
+                leftOut.append(isServiceKey(key) ? key : "?")
+                continue
+            }
+            switch value {
+            case .number(let number) where !number.isFinite:
+                leftOut.append(key)
+            case .text(let text) where text.utf16.count > mostFactText:
+                kept[key] = .text(prefix(text, utf16: mostFactText))
+                leftOut.append(key)
+            case .list(let items) where items.count > mostListItems || items.contains(where: { $0.utf16.count > mostListItem }):
+                let fitting = Array(items.filter { $0.utf16.count <= mostListItem }.prefix(mostListItems))
+                if !fitting.isEmpty { kept[key] = .list(fitting) }
+                leftOut.append(key)
+            default:
+                kept[key] = value
+            }
+        }
+        if case .list(let earlier)? = facts[Self.leftOut] { leftOut = earlier.filter { $0.utf16.count <= mostListItem } + leftOut }
+        var named: [String] = []
+        for name in leftOut where !named.contains(name) { named.append(name) }
+        if !named.isEmpty { kept[Self.leftOut] = .list(Array(named.prefix(mostListItems))) }
+        return kept
+    }
+
+    private static func isServiceKey(_ key: String) -> Bool {
+        (1...40).contains(key.utf16.count) && key.unicodeScalars.allSatisfy {
+            ("A"..."Z").contains($0) || ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "_" || $0 == "." || $0 == "-"
+        }
+    }
+
+    private static func prefix(_ text: String, utf16 limit: Int) -> String {
+        var out = String.UnicodeScalarView()
+        var units = 0
+        for scalar in text.unicodeScalars {
+            let width = scalar.utf16.count
+            guard units + width <= limit else { break }
+            out.append(scalar)
+            units += width
+        }
+        return String(out)
+    }
+
+    var wordsAlone: ProblemReport {
+        var report = withoutAttachments(attachments.map(\.name.rawValue))
+        report.attachments = []
+        report.numbers = [:]
+        var context: [String: Value] = [Self.leftOut: .list(["*"])]
+        context[Self.withoutAttachments] = report.context[Self.withoutAttachments]
+        report.context = context
+        return report
+    }
+
     func body(device: Device) -> Data? {
         let sendable = sendable
         let report = withoutAttachments(sendable.leftOut)
+        let numbers = Self.fitted(numbers).compactMapValues(\.json)
+        var context = Self.fitted(report.context).compactMapValues(\.json)
+        if let inline = try? JSONSerialization.data(withJSONObject: ["numbers": numbers, "context": context], options: [.sortedKeys]),
+           inline.count > Self.mostFactBytes {
+            context = [Self.leftOut: ["*"]]
+        }
         var json: [String: Any] = [
             "id": id, "kind": kind.rawValue, "page": Self.pages.contains(page) ? page : "other",
             "platform": device.platform, "channel": device.channel, "variant": device.variant,
             "version": device.version, "os": device.os, "device": String(device.model.prefix(80)),
-            "numbers": numbers.compactMapValues(\.json), "context": report.context.compactMapValues(\.json),
+            "numbers": numbers, "context": context,
         ]
         if let detector { json["detector"] = detector.rawValue }
         if let signature { json["signature"] = String(signature.prefix(300)) }

@@ -449,9 +449,10 @@ final class ProblemReportTests: XCTestCase {
         let journal = Journal()
         let outbox = ProblemReportOutbox(folder: place, journal: { journal.write($0, $1) })
         let service = FakeService()
-        service.answers = [400]
+        service.answers = [400, 400]
         let result = await outbox.deliver(personsReport, device: device, host: "service.test", transport: { service.take($0) })
         XCTAssertEqual(result, .refused)
+        XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=400 retry=now without=context"))
         XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=400 retry=next launch reason=refused"))
         let waiting = await outbox.waiting()
         XCTAssertEqual(waiting, ["mine-00001"], "kept")
@@ -461,7 +462,77 @@ final class ProblemReportTests: XCTestCase {
         let nextLaunch = ProblemReportOutbox(folder: place)
         let sent = await nextLaunch.send(host: "service.test", transport: { service.take($0) }, automatic: true)?.value
         XCTAssertEqual(sent, 1)
-        XCTAssertEqual(service.ids, ["mine-00001", "mine-00001"])
+        XCTAssertEqual(service.ids, ["mine-00001", "mine-00001", "mine-00001"])
+        XCTAssertEqual((service.bodies.last?["context"] as? [String: Any])?["ids"] as? [String], ["e1", "e2"], "kept whole for the next try")
+    }
+
+    func testARefusedReportKeepsItsScreenshotAndLogForTheNextLaunch() async throws {
+        let place = folder()
+        let outbox = ProblemReportOutbox(folder: place)
+        let service = FakeService()
+        service.answers = [400, 400, 400]
+        var report = personsReport
+        report.attachments = [shot, log]
+        let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(result, .refused)
+        XCTAssertEqual(service.bodies.count, 3)
+
+        let nextLaunch = ProblemReportOutbox(folder: place)
+        let sent = await nextLaunch.send(host: "service.test", transport: { service.take($0) }, automatic: true)?.value
+        XCTAssertEqual(sent, 1)
+        let delivered = try XCTUnwrap(service.bodies.last)
+        XCTAssertEqual(attachmentNames(delivered), ["screenshot", "log"])
+        XCTAssertEqual(delivered["note"] as? String, "The day starts an hour late")
+        XCTAssertNil((delivered["context"] as? [String: Any])?["withoutAttachments"])
+    }
+
+    func testAReportStillRefusedWithoutAttachmentsGoesWithItsWordsAlone() async throws {
+        let journal = Journal()
+        let outbox = ProblemReportOutbox(folder: folder(), journal: { journal.write($0, $1) })
+        let service = FakeService()
+        service.answers = [400, 400, 204]
+        var report = personsReport
+        report.numbers = ["seconds": .number(2)]
+        report.attachments = [shot, log]
+        let result = await outbox.deliver(report, device: device, host: "service.test", transport: { service.take($0) })
+        XCTAssertEqual(result, .sent)
+        let words = try XCTUnwrap(service.bodies.last)
+        XCTAssertEqual(words["note"] as? String, "The day starts an hour late")
+        XCTAssertEqual(words["page"] as? String, "plan")
+        XCTAssertEqual(attachmentNames(words), [])
+        XCTAssertEqual((words["numbers"] as? [String: Any])?.isEmpty, true)
+        let context = try XCTUnwrap(words["context"] as? [String: Any])
+        XCTAssertEqual(context["leftOut"] as? [String], ["*"])
+        XCTAssertEqual(context["withoutAttachments"] as? [String], ["screenshot", "log"])
+        XCTAssertEqual(context.count, 2)
+        XCTAssertTrue(journal.lines.contains("📝 report failed id=mine-000 status=400 retry=now without=context"))
+    }
+
+    func testEveryBodyFitsTheServiceRulesAndNamesWhatItLeftOut() throws {
+        func context(_ facts: [String: ProblemReport.Value]) throws -> [String: Any] {
+            var report = personsReport
+            report.context = facts
+            let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(report.body(device: device))) as? [String: Any])
+            return try XCTUnwrap(json["context"] as? [String: Any])
+        }
+        let longID = "ext:google-event:" + String(repeating: "A", count: 189)
+        let week = try context(["start": .text("2026-12-28T05:00:00Z"), "ids": .list(["travel-1", longID, "ext:google-event:short"]), "included": .flag(true)])
+        XCTAssertEqual(week["ids"] as? [String], ["travel-1", "ext:google-event:short"])
+        XCTAssertEqual(week["leftOut"] as? [String], ["ids"])
+        XCTAssertEqual(week["start"] as? String, "2026-12-28T05:00:00Z")
+        XCTAssertEqual(week["included"] as? Bool, true)
+
+        let odd = try context(["bad key!": .number(1), "text": .text(String(repeating: "x", count: 1999) + "😀"), "page": .text("week")])
+        XCTAssertEqual(odd["text"] as? String, String(repeating: "x", count: 1999), "a cut never splits a character")
+        XCTAssertEqual(odd["page"] as? String, "week")
+        XCTAssertEqual(odd["leftOut"] as? [String], ["?", "text"])
+
+        let many = try context(Dictionary(uniqueKeysWithValues: (0..<60).map { ("k\($0)", ProblemReport.Value.flag(true)) }))
+        XCTAssertEqual(many.count, ProblemReport.mostFacts)
+        XCTAssertEqual((many["leftOut"] as? [String])?.count, 60 - (ProblemReport.mostFacts - 1))
+
+        let huge = try context(Dictionary(uniqueKeysWithValues: (0..<39).map { ("k\($0)", ProblemReport.Value.text(String(repeating: "y", count: 1990))) }))
+        XCTAssertEqual(huge as? [String: [String]], ["leftOut": ["*"]])
     }
 
     func testABodyIsBuiltWhateverTheValuesAndNote() throws {
@@ -470,8 +541,11 @@ final class ProblemReportTests: XCTestCase {
         report.context["ratio"] = .number(.infinity)
         report.note = "Broken 👨‍💻\r\nsee\u{200B} here\t" + String(repeating: "😀", count: 2500)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(report.body(device: device))) as? [String: Any])
-        XCTAssertEqual(json["numbers"] as? [String: Double], ["count": 3])
+        let numbers = try XCTUnwrap(json["numbers"] as? [String: Any])
+        XCTAssertEqual(numbers["count"] as? Double, 3)
+        XCTAssertEqual(numbers["leftOut"] as? [String], ["seconds"])
         XCTAssertNil((json["context"] as? [String: Any])?["ratio"])
+        XCTAssertEqual((json["context"] as? [String: Any])?["leftOut"] as? [String], ["ratio"])
         let note = try XCTUnwrap(json["note"] as? String)
         XCTAssertTrue(note.hasPrefix("Broken 👨💻\nsee here\t😀"), note.prefix(30).description)
         XCTAssertLessThanOrEqual(note.utf16.count, ProblemReport.mostNote)
