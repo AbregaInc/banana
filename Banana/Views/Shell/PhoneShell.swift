@@ -394,7 +394,7 @@ private struct ShellFieldRow: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
-            .tint(DS.Palette.accent)
+            .tint(.primary)
             .disabled(!session.canPerform(.done))
             .accessibilityLabel("Archive")
             .accessibilityIdentifier("shell.archive")

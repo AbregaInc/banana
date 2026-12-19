@@ -460,6 +460,7 @@ struct MailThreadStepControl: View {
             button("chevron.down", "Next message", "mail.thread.older", to: position.older)
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .padding(.horizontal, DS.Space.xs)
         .frame(minHeight: height)
         .glassEffect(.regular.interactive(), in: .capsule)
@@ -575,7 +576,7 @@ private struct MailConversationHeader: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(DS.Palette.accent)
+            .foregroundStyle(.primary)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: DS.Space.s)
@@ -592,6 +593,7 @@ private struct MailConversationHeader: View {
             }
             .menuOrder(.fixed)
             .menuIndicator(.hidden)
+            .tint(.primary)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("More")
             .accessibilityIdentifier("mail.reader.more")
@@ -647,6 +649,14 @@ private struct MailConversationHeader: View {
 }
 
 private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, underSender }
+
+private extension VerticalAlignment {
+    enum SenderLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    static let senderLine = VerticalAlignment(SenderLine.self)
+}
 
 #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
 private struct MailRecipientScroller<Names: View>: View {
@@ -770,7 +780,7 @@ struct MailMessageCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: DS.Space.s) {
+        HStack(alignment: .senderLine, spacing: DS.Space.s) {
             ViewThatFits(in: .horizontal) {
                 headerLines(.senderLineFull)
                 headerLines(.senderLineShort)
@@ -816,6 +826,7 @@ struct MailMessageCard: View {
                     dateLabel(place == .senderLineFull ? message.date : message.shortDate)
                 }
             }
+            .alignmentGuide(.senderLine) { $0[VerticalAlignment.center] }
             .zIndex(1)
             if place == .underSender {
                 ViewThatFits(in: .horizontal) {
@@ -1013,7 +1024,7 @@ struct MailMessageHeaderActionLabel: View {
             .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             #else
-            .foregroundStyle(selected ? AnyShapeStyle(DS.Palette.accent) : AnyShapeStyle(.secondary))
+            .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.quietText)
             .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
             .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
             .frame(width: target, height: target)

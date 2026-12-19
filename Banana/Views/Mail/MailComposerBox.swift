@@ -600,16 +600,18 @@ struct MailSendSplitButton: View {
             .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
             laterButton
         }
-        .foregroundStyle(.white)
-        .background(DS.Palette.accent, in: Capsule())
+        .foregroundStyle(canSend ? Color.white : DS.Palette.quietText)
+        .background(canSend ? DS.Palette.accent : Color.primary.opacity(DS.Tint.wash), in: Capsule())
+        .overlay {
+            if !canSend { Capsule().strokeBorder(Color.primary.opacity(DS.Tint.soft)) }
+        }
         .fixedSize()
         .disabled(!canSend)
-        .opacity(canSend ? 1 : 0.5)
     }
 
     @ViewBuilder private var laterButton: some View {
         if model.allowsScheduling {
-            Rectangle().fill(.white.opacity(0.6)).frame(width: 1, height: 22)
+            Rectangle().fill(canSend ? Color.white.opacity(0.6) : Color.primary.opacity(DS.Tint.soft)).frame(width: 1, height: 22)
             Button {
                 beforeLater?()
                 model.toggleTimePicker()
