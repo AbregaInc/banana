@@ -84,6 +84,8 @@ final class MailReaderUITest: MailUITestCase {
         XCTAssertTrue(element("mail.invite.accepted").waitForExistence(timeout: 10))
         XCTAssertTrue(element("mail.invite.declined").exists)
         XCTAssertTrue(element("mail.invite.tentative").exists)
+        let when = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Tue, Oct 6'")).firstMatch
+        XCTAssertTrue(when.exists, "the card shows the meeting the sample invitation describes: \(app.debugDescription)")
     }
 
     func testUnreadableSenderHasAVisibleFallbackInListAndReader() {
