@@ -222,14 +222,14 @@ struct MailActionsMenu: View {
     }
 
     @ViewBuilder private func conversationItems(_ state: MailCommandState.Snapshot) -> some View {
-        Section {
-            Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-            if !state.targetIsWhatsApp {
-                Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+        if state.targetIsWhatsApp {
+            Section {
+                Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
             }
+            .disabled(!session.allowsChanges)
+        } else {
+            MailMessageMenuItems(session: session)
         }
-        .disabled(state.targetIsWhatsApp ? !session.allowsChanges : !session.allowsComposing)
         Section {
             let archive = MailArchiveCommand(archived: state.archiveArchived)
             Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
@@ -241,8 +241,8 @@ struct MailActionsMenu: View {
             Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }
                 .disabled(!state.canToggleRead)
             MailSnoozeMenu(session: session)
+            if !state.targetIsWhatsApp { MailTrashItem(session: session) }
         }
-        Section { MailSpamItems(session: session) }
     }
 }
 

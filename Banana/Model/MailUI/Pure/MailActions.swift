@@ -55,6 +55,34 @@ struct MailSenderBlockCommand: Equatable {
     var quickIdentifier: String { wantsBlocked ? "mail.quick.block" : "mail.quick.unblock" }
 }
 
+enum MailMessageAction: CaseIterable, Equatable, Hashable, Sendable {
+    case reply, showOriginal, blockSender, reportSpam
+
+    struct Offer: Equatable {
+        var canReply: Bool
+        var hasOriginal: Bool
+        var carriesSenderActions: Bool
+        var canBlockSender: Bool
+    }
+
+    static let menu = allCases
+
+    static func row(_ offer: Offer) -> [MailMessageAction] {
+        allCases.filter { action in
+            switch action {
+            case .reply: return offer.canReply
+            case .showOriginal: return offer.hasOriginal
+            case .blockSender: return offer.carriesSenderActions && offer.canBlockSender
+            case .reportSpam: return offer.carriesSenderActions
+            }
+        }
+    }
+
+    static func carrier(newestFirst messages: [(id: MailMessageID, senderIsMe: Bool)]) -> MailMessageID? {
+        (messages.first { !$0.senderIsMe } ?? messages.first)?.id
+    }
+}
+
 enum MailActionKind: Equatable, Sendable {
     case disposing
     case marking

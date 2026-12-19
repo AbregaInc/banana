@@ -133,7 +133,7 @@ final class MailReaderUITest: MailUITestCase {
         launch(open: "newsletter", extra: readOnly ? ["--mail-read-only"] : [])
         let original = element("mail.body.original.newsletter~1")
         XCTAssertTrue(original.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertEqual(original.label, "View original")
+        XCTAssertEqual(original.label, "Show original")
         XCTAssertTrue(original.isHittable)
         XCTAssertEqual(original.value as? String, "0", "the control says the original is off")
         XCTAssertFalse(app.webViews.firstMatch.exists)
@@ -192,23 +192,31 @@ final class MailReaderUITest: MailUITestCase {
                       "the simplified message takes its place")
     }
 
-    func testQuickSpamAndBlockSitAtTheTopOfTheConversation() {
+    func testTheMessageActionsSitTogetherOnTheSenderRowAndInTheMenu() {
         for blocking in [false, true] {
             openInShell("q3")
             let title = element(MailID.conversationTitle)
             XCTAssertTrue(title.waitForExistence(timeout: 15), app.debugDescription)
             XCTAssertEqual(title.label, "Q3 numbers before Thursday")
+            let reply = button("mail.message.reply.q3~3")
             let spam = button("mail.quick.spam"), block = button("mail.quick.block")
             XCTAssertTrue(spam.waitForExistence(timeout: 5), app.debugDescription)
-            XCTAssertTrue(block.exists)
+            XCTAssertTrue(block.exists && reply.exists, app.debugDescription)
             XCTAssertEqual(spam.label, "Mark as spam")
             XCTAssertEqual(block.label, "Block sender")
-            for control in [spam, block] {
+            for identifier in ["mail.quick.spam", "mail.quick.block", "mail.message.reply.q3~3"] {
+                XCTAssertEqual(app.buttons.matching(identifier: identifier).count, 1, "\(identifier) appears once")
+            }
+            let row = [reply, block, spam]
+            for control in row {
                 XCTAssertTrue(control.isHittable, "\(control.label) is one tap away")
-                XCTAssertLessThanOrEqual(control.frame.midY, title.frame.maxY, "\(control.label) sits at the top of the conversation")
+                XCTAssertGreaterThan(control.frame.minY, title.frame.maxY - 1, "\(control.label) sits under the subject")
+                XCTAssertEqual(control.frame.midY, reply.frame.midY, accuracy: 2, "one row")
                 XCTAssertGreaterThanOrEqual(min(control.frame.width, control.frame.height), 43.5)
             }
-            snap(blocking ? "quick-block" : "quick-spam")
+            XCTAssertLessThan(reply.frame.midX, block.frame.midX, "Reply, then Block sender")
+            XCTAssertLessThan(block.frame.midX, spam.frame.midX, "Block sender, then spam")
+            snap(blocking ? "message-actions-block" : "message-actions")
             if blocking {
                 block.tap()
                 let confirm = confirmation("Block sender")
@@ -224,6 +232,23 @@ final class MailReaderUITest: MailUITestCase {
             }, "both quick actions continue to the next conversation\n\(app.debugDescription)")
             app.terminate()
         }
+    }
+
+    func testTheOptionsMenuShowsTheOriginal() {
+        openInShell("newsletter")
+        let original = element("mail.body.original.newsletter~1")
+        XCTAssertTrue(original.waitForExistence(timeout: 15), app.debugDescription)
+        let shownAtFirst = isOn(original)
+        let more = app.buttons.matching(NSPredicate(format: "identifier == %@ OR identifier == %@", "mail.pane.more", "mail.reader.more")).firstMatch
+        XCTAssertTrue(waitUntil(timeout: 5) { more.exists && more.isHittable }, app.debugDescription)
+        more.tap()
+        let item = app.descendants(matching: .any).matching(
+            NSPredicate(format: "(identifier == 'mail.action.original' OR label == 'Show original') AND identifier != 'mail.body.original.newsletter~1'")).firstMatch
+        XCTAssertTrue(item.waitForExistence(timeout: 5), "Show original is in the options menu\n\(app.debugDescription)")
+        snap("options-menu-original")
+        item.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.isOn(original) != shownAtFirst }, "the menu switches the same view")
+        app.terminate()
     }
 
     func testANarrowHeaderPutsTheDateUnderTheSender() {

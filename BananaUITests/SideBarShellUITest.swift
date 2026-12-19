@@ -176,17 +176,16 @@ final class SideBarShellUITest: XCTestCase {
             XCTAssertLessThan(archive.frame.midY, reply.frame.midY)
             let title = app.descendants(matching: .any)[MailID.conversationTitle].firstMatch
             XCTAssertTrue(title.exists, app.debugDescription)
+            let messageReply = app.buttons["mail.message.reply.q3~3"]
             for (identifier, label) in [("mail.quick.spam", "Mark as spam"), ("mail.quick.block", "Block sender")] {
                 let control = app.buttons[identifier]
                 XCTAssertTrue(control.exists && control.isHittable,
-                              "\(identifier) sits at the top of the conversation, not in an overflow\n" + app.debugDescription)
+                              "\(identifier) sits on the message's sender row, not in an overflow\n" + app.debugDescription)
                 XCTAssertEqual(control.label, label)
                 XCTAssertLessThan(control.frame.maxX, back.frame.minX, "in the page, beside the side bar")
                 XCTAssertGreaterThanOrEqual(min(control.frame.width, control.frame.height), 43.5)
-                XCTAssertLessThanOrEqual(control.frame.midY, title.frame.maxY, "no lower than the title")
-                if !size.contains("Accessibility") {
-                    XCTAssertGreaterThanOrEqual(control.frame.midY, title.frame.minY, "on the title's row, with no band above it")
-                }
+                XCTAssertGreaterThan(control.frame.midY, title.frame.maxY, "under the subject, not beside it")
+                XCTAssertEqual(control.frame.midY, messageReply.frame.midY, accuracy: 2, "beside the message's Reply")
             }
             reply.tap()
             XCTAssertTrue(app.descendants(matching: .any)[MailID.composerBody].firstMatch.waitForExistence(timeout: 5),

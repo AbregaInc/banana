@@ -56,6 +56,10 @@ final class MailReaderModel: ObservableObject {
     @Published private(set) var facts: MailConversationFacts?
     @Published private(set) var messages: [MailMessageDisplay] = []
     var senderToBlock: MailMessageDisplay? { messages.first { !$0.senderIsMe } }
+    var senderActionsMessageID: MailMessageID? {
+        MailMessageAction.carrier(newestFirst: messages.map { ($0.id, $0.senderIsMe) })
+    }
+    var originalMessageID: MailMessageID? { messages.first { bodyLayout($0.id) != nil }?.id }
     private var heldBlockStates: (sender: String, states: [MailSenderPolicyStatus])?
     @Published private(set) var title = ""
     @Published private(set) var verificationCode: MailVerificationCode?
