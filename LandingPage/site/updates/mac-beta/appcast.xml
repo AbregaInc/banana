@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (249)</title>
-      <description>A WhatsApp message you send shows once, from the moment you press send.</description>
+      <title>Banana Beta 1.0.10 (250)</title>
+      <description>WhatsApp @mentions work from the phone and iPad: type @ in a group to pick a member, and they get a real mention.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-249/Banana.dmg" length="422018591" type="application/octet-stream" sparkle:version="249" sparkle:shortVersionString="1.0.10" sparkle:edSignature="SeRSQY3yF2xDqndAhipbA2sWwrNfm71c2KRB5axxH0AecPbdeWluIvhlvQYdrkQqWNTMosPjDbkBxyQXOdLuDA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-250/Banana.dmg" length="422021198" type="application/octet-stream" sparkle:version="250" sparkle:shortVersionString="1.0.10" sparkle:edSignature="ek4XZpISPPqZLliEafMTu8WmVkhweUSBTb9UDzySRQzWGCCpAg3OiwAywVb+dir3GmUyKV4TF4T4pwCcUapgBg==" />
     </item>
   </channel>
 </rss>
