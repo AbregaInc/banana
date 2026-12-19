@@ -89,7 +89,7 @@ private struct MailReceivedAttachmentChip: View {
             if let url = file.localFile, !file.isProgram { ShareLink(item: url) }
         }
         .accessibilityLabel("\(file.name), \(file.sizeText), \(file.kindText)")
-        .accessibilityValue(didFail ? "Couldn\u{2019}t download" : isWaiting ? "Downloading" : "")
+        .accessibilityValue(didFail ? "Couldn\u{2019}t download, retry" : isWaiting ? "Downloading" : "")
         .accessibilityIdentifier(MailID.receivedAttachment(file.name))
     }
 }
