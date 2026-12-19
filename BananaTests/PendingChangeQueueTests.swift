@@ -55,7 +55,9 @@ final class PendingChangeQueueTests: XCTestCase {
         durations.sort()
         let median = durations[durations.count / 2], p95 = durations[durations.count * 95 / 100]
         print("PENDING-CHANGE-SAVE ms median=\(String(format: "%.2f", median)) p95=\(String(format: "%.2f", p95)) max=\(String(format: "%.2f", durations.last ?? 0))")
-        XCTAssertLessThan(p95, 8.3)
+        let budget = CostBudget(self)
+        budget.expect(p95, below: 8.3, "p95 save")
+        try budget.finish()
     }
 
     func testAChangeIsOnDiskBeforeItIsShownAndSurvivesARelaunch() throws {

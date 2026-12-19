@@ -386,9 +386,11 @@ final class SyncDurabilityTests: XCTestCase {
         print("JOURNAL-COST with-journal \(quiet.line)")
         print("JOURNAL-COST with-journal-mirror-busy \(loaded.line)")
         print("JOURNAL-COST open-new \(firstOpen) open-existing \(reopen)")
-        XCTAssertLessThan(quiet.p95, 1_000, quiet.line)
-        XCTAssertLessThan(loaded.p95, 1_000, loaded.line)
         await kept.stop()
+        let budget = CostBudget(self)
+        budget.expect(quiet.p95 / 1_000, below: 1, quiet.line)
+        budget.expect(loaded.p95 / 1_000, below: 1, loaded.line)
+        try budget.finish()
     }
 
     private struct Timings {
