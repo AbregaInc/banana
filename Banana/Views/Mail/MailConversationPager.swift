@@ -14,6 +14,7 @@ struct MailConversationPager: View {
     @State private var phase: ScrollPhase = .idle
     @State private var swiped = false
     @State private var stale = false
+    @State private var pageGap: CGFloat = 0
 
     init(session: MailSession, reader: MailReaderModel, feed: MailListFeed, inlineComposer: Bool) {
         self.session = session
@@ -26,7 +27,7 @@ struct MailConversationPager: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            HStack(spacing: 0) {
+            HStack(spacing: pageGap) {
                 ForEach(pages, id: \.id) { page in
                     MailConversationContent(session: session, reader: page, inlineComposer: inlineComposer,
                                             isShown: page.id == reader.id)
@@ -36,7 +37,13 @@ struct MailConversationPager: View {
             }
             .scrollTargetLayout()
         }
-        .scrollTargetBehavior(.paging)
+        .scrollTargetBehavior(.viewAligned(limitBehavior: .alwaysByOne))
+        .onScrollGeometryChange(for: CGFloat.self) {
+            CGFloat(MailPagerFit.gap(leadingInset: Double($0.contentInsets.leading),
+                                     trailingInset: Double($0.contentInsets.trailing)))
+        } action: { _, gap in
+            pageGap = gap
+        }
         .scrollPosition($scroll)
         .scrollIndicators(.hidden)
         .accessibilityIdentifier(MailID.pager)
