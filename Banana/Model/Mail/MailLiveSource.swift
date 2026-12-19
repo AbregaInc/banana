@@ -2308,6 +2308,10 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         }
     }
 
+    func refreshNow() async -> Bool {
+        await catchUpFromPush(budget: MailTuning.refreshCap)
+    }
+
     func catchUpFromPush(budget: Duration = .seconds(20), includeContent: Bool = true,
                          account targetAccount: String? = nil,
                          thread targetThread: String? = nil,

@@ -153,9 +153,30 @@ extension MailSession {
                 window: toast.lasts.map { .seconds($0) }, action: toast.action == nil ? nil : undo)
             toastID = ToastCenter.shared.toast?.id
         }
+        #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        session.refreshWhatsApp = { [weak session] in await Self.refreshMobileWhatsApp(scope: session?.navigation.scope) }
+        #endif
         made = session
         return session
     }
+
+    #if os(iOS) && BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+    @MainActor private static func refreshMobileWhatsApp(scope: MailScope?) async -> MailRefreshReport.Part {
+        let access = FeatureAccessStore.shared, inbox = MessagesInboxController.shared, whatsApp = MobileWhatsApp.shared
+        guard MessagesInboxRefresh.mode(active: true, visible: true, enabled: access.whatsAppAvailable,
+                                        scope: inbox.accountScope, direct: whatsApp.hasSavedSession,
+                                        paired: whatsApp.isPairedToMac) != nil else { return .off }
+        let unreadOnly = scope.map {
+            inbox.filter(for: $0).hidesReadWhatsApp(scopeHasUnread: $0.filters.contains(.unread))
+        } ?? false
+        do {
+            try await whatsApp.refresh(unread: unreadOnly, limit: 50)
+            return .done
+        } catch {
+            return .failed
+        }
+    }
+    #endif
 
     @MainActor static var existing: MailSession? { made }
 

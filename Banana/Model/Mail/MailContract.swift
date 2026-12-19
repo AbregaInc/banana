@@ -932,6 +932,7 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
     func answer(_ question: MailQuestion.ID, _ choice: MailChoice)
 
     func checkNow()
+    func refreshNow() async -> Bool
     func askGmail(_ scope: MailScope)
     func wants(_ ids: [MailConversationID])
     func onScreen(_ ids: [MailConversationID])
@@ -953,9 +954,11 @@ typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
 extension MailSource {
     var liveMailSource: MailLiveSource? { self as? MailLiveSource }
+    func refreshNow() async -> Bool { false }
 }
 
 enum MailTuning {
+    static let refreshCap = Duration.seconds(10)
     static let readerOpeningBlocks = 256
     static let firstPageRows = 50
     static let listStep = 100

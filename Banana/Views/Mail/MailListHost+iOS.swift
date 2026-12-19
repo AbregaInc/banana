@@ -134,6 +134,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         super.init()
         swipes.coordinator = self
         collectionView.delegate = self
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(pulledToRefresh(_:)), for: .valueChanged)
+        collectionView.refreshControl = refresh
 
         let registration = UICollectionView.CellRegistration<MailFixedHeightCell, MailConversationID> {
             [unowned self] cell, _, id in
@@ -187,6 +190,15 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             .sink { [weak self] _ in
                 Task { @MainActor [weak self] in self?.refreshDatesIfNeeded() }
             }.store(in: &subscriptions)
+    }
+
+    @objc private func pulledToRefresh(_ control: UIRefreshControl) {
+        Task { @MainActor [session] in
+            if let report = await session.refreshNow() {
+                PlaybackDiagnostics.shared.log("📥 refresh", report.journal)
+            }
+            control.endRefreshing()
+        }
     }
 
     private func refreshDatesIfNeeded() {

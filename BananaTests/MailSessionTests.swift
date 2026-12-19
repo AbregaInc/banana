@@ -11,6 +11,85 @@ final class MailSessionTests: XCTestCase {
         MailConversationID(account: account, thread: key)
     }
 
+    @MainActor private final class RefreshLog {
+        var events: [String] = []
+        var mailCalls = 0
+    }
+
+    func testPullToRefreshFetchesMailAndWhatsAppAtTheSameTime() async throws {
+        let h = Harness(), log = RefreshLog()
+        h.source.onRefreshNow = {
+            log.mailCalls += 1
+            log.events.append("mail started")
+            try? await Task.sleep(for: .milliseconds(150))
+            log.events.append("mail finished")
+            return true
+        }
+        h.session.refreshWhatsApp = {
+            log.events.append("whatsApp started")
+            try? await Task.sleep(for: .milliseconds(150))
+            log.events.append("whatsApp finished")
+            return .done
+        }
+        let pulled = await h.session.refreshNow()
+        let report = try XCTUnwrap(pulled)
+        XCTAssertEqual(report.mail, .done)
+        XCTAssertEqual(report.whatsApp, .done)
+        XCTAssertEqual(Set(log.events.prefix(2)), ["mail started", "whatsApp started"])
+        XCTAssertEqual(Set(log.events.suffix(2)), ["mail finished", "whatsApp finished"])
+        XCTAssertLessThan(report.milliseconds, 2_000)
+        XCTAssertEqual(report.journal, "mail=done whatsapp=done ms=\(report.milliseconds)")
+        XCTAssertFalse(h.session.isRefreshing)
+    }
+
+    func testPullToRefreshEndsAtTheCapWhenAFetchHangs() async throws {
+        let h = Harness()
+        h.source.onRefreshNow = { true }
+        h.session.refreshWhatsApp = {
+            try? await Task.sleep(for: .seconds(30))
+            return .done
+        }
+        let started = ContinuousClock.now
+        let pulled = await h.session.refreshNow(cap: .milliseconds(200))
+        let report = try XCTUnwrap(pulled)
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(5))
+        XCTAssertEqual(report.mail, .done)
+        XCTAssertEqual(report.whatsApp, .late)
+        XCTAssertFalse(h.session.isRefreshing)
+    }
+
+    func testPullToRefreshEndsWhenOfflineAndWithoutWhatsApp() async throws {
+        let h = Harness()
+        h.source.onRefreshNow = { false }
+        let pulled = await h.session.refreshNow()
+        let report = try XCTUnwrap(pulled)
+        XCTAssertEqual(report.mail, .failed)
+        XCTAssertEqual(report.whatsApp, .off)
+        h.session.refreshWhatsApp = { .failed }
+        let pulledAgain = await h.session.refreshNow()
+        let failed = try XCTUnwrap(pulledAgain)
+        XCTAssertEqual(failed.whatsApp, .failed)
+    }
+
+    func testASecondPullDuringARefreshIsIgnored() async throws {
+        let h = Harness(), log = RefreshLog()
+        h.source.onRefreshNow = {
+            log.mailCalls += 1
+            try? await Task.sleep(for: .milliseconds(300))
+            return true
+        }
+        let first = Task { await h.session.refreshNow() }
+        while !h.session.isRefreshing { await Task.yield() }
+        let second = await h.session.refreshNow()
+        XCTAssertNil(second)
+        let firstReport = await first.value
+        XCTAssertEqual(firstReport?.mail, .done)
+        XCTAssertEqual(log.mailCalls, 1)
+        let third = await h.session.refreshNow()
+        XCTAssertNotNil(third)
+        XCTAssertEqual(log.mailCalls, 2)
+    }
+
     func testBlockingSenderAdvancesTheOpenConversationThroughSpamTriage() async throws {
         let h = Harness()
         let first = h.model.rows[0].id, next = h.model.rows[1].id

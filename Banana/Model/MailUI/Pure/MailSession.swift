@@ -315,6 +315,20 @@ final class MailSession {
     var onConversationNotificationClear: ((_ account: String, _ thread: String?, _ message: String?) -> Void)?
     var onRequestConversationLoad: ((_ id: MailConversationID, _ hintMessageID: String?, _ reader: MailReaderModel) -> Void)?
     var onVoiceFeedback: ((MailVoiceDraftEvent) -> Void)?
+    var refreshWhatsApp: (@MainActor @Sendable () async -> MailRefreshReport.Part)?
+    private var refreshRun: MailRefreshRun?
+    var isRefreshing: Bool { refreshRun != nil }
+
+    @discardableResult
+    func refreshNow(cap: Duration = MailTuning.refreshCap) async -> MailRefreshReport? {
+        guard refreshRun == nil else { return nil }
+        let run = MailRefreshRun()
+        refreshRun = run
+        let source = source
+        let report = await run.start(cap: cap, mail: { await source.refreshNow() }, whatsApp: refreshWhatsApp)
+        refreshRun = nil
+        return report
+    }
     let sentAndDone = PassthroughSubject<MailConversationID, Never>()
     let hostCommands = PassthroughSubject<MailHostCommand, Never>()
 
@@ -1084,6 +1098,54 @@ final class MailSession {
             self.cancelIdle = nil
             self.run(self.model.handle(.idle))
         }
+    }
+}
+
+struct MailRefreshReport: Equatable, Sendable {
+    enum Part: String, Sendable { case done, failed, late, off }
+    var mail: Part
+    var whatsApp: Part
+    var milliseconds: Int
+    var journal: String { "mail=\(mail.rawValue) whatsapp=\(whatsApp.rawValue) ms=\(milliseconds)" }
+}
+
+@MainActor
+private final class MailRefreshRun {
+    private let started = ContinuousClock.now
+    private var mail: MailRefreshReport.Part?
+    private var whatsApp: MailRefreshReport.Part?
+    private var waiter: CheckedContinuation<MailRefreshReport, Never>?
+    private var timer: Task<Void, Never>?
+
+    func start(cap: Duration, mail fetchMail: @escaping @MainActor @Sendable () async -> Bool,
+               whatsApp fetchWhatsApp: (@MainActor @Sendable () async -> MailRefreshReport.Part)?) async -> MailRefreshReport {
+        await withCheckedContinuation { continuation in
+            waiter = continuation
+            whatsApp = fetchWhatsApp == nil ? .off : nil
+            timer = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: cap)
+                guard !Task.isCancelled else { return }
+                self?.finish()
+            }
+            Task { @MainActor in self.settle(mail: await fetchMail() ? .done : .failed) }
+            if let fetchWhatsApp {
+                Task { @MainActor in self.settle(whatsApp: await fetchWhatsApp()) }
+            }
+        }
+    }
+
+    private func settle(mail: MailRefreshReport.Part? = nil, whatsApp: MailRefreshReport.Part? = nil) {
+        if let mail { self.mail = mail }
+        if let whatsApp { self.whatsApp = whatsApp }
+        if self.mail != nil, self.whatsApp != nil { finish() }
+    }
+
+    private func finish() {
+        guard let waiter else { return }
+        self.waiter = nil
+        timer?.cancel()
+        waiter.resume(returning: MailRefreshReport(mail: mail ?? .late, whatsApp: whatsApp ?? .late,
+                                                   milliseconds: Int((ContinuousClock.now - started) / .milliseconds(1))))
     }
 }
 

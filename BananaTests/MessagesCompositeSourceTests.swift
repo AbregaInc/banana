@@ -96,6 +96,16 @@ final class MessagesCompositeSourceTests: XCTestCase {
                             isUnread: true, isArchived: false, isGroup: true, isDraft: draft)
     }
 
+    func testRefreshNowReachesTheEmailSource() async {
+        let email = MailFixtureSource()
+        var refreshes = 0
+        email.onRefreshNow = { refreshes += 1; return true }
+        let source = MessagesCompositeSource(email: email, controller: MessagesInboxController(defaults: nil))
+        let reached = await source.refreshNow()
+        XCTAssertTrue(reached)
+        XCTAssertEqual(refreshes, 1)
+    }
+
     func testSelectionPublishesOneCompleteValueAndLoadsAnOlderSecondaryRow() async throws {
         let email = MailFixtureSource()
         let controller = MessagesInboxController(defaults: nil)

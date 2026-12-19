@@ -11,6 +11,7 @@ final class MailFixtureSource: MailSource {
     var nextUndoFailure: MailStoreProblem?
     var beforeSenderBlock: (() async throws -> Void)?
     var onApply: ((MailChange, MailTarget) -> Void)?
+    var onRefreshNow: (@MainActor () async -> Bool)?
     var onRetrySend: ((MailDraftID) -> Void)?
     func retrySend(_ draft: MailDraftID) { onRetrySend?(draft) }
 
@@ -239,6 +240,7 @@ final class MailFixtureSource: MailSource {
     }
 
     func activate() {}
+    func refreshNow() async -> Bool { await onRefreshNow?() ?? false }
     func setVisible(_ visible: Bool) {}
 
     var accounts: [MailAccount] {

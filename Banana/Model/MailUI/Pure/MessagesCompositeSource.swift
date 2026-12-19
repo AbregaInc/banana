@@ -668,6 +668,7 @@ final class MessagesCompositeSource: MailSource {
     func finishSends(within limit: TimeInterval) async { await email.finishSends(within: limit) }
     func answer(_ question: MailQuestion.ID, _ choice: MailChoice) { email.answer(question, choice) }
     func checkNow() { email.checkNow() }
+    func refreshNow() async -> Bool { await email.refreshNow() }
     func askGmail(_ scope: MailScope) { email.askGmail(emailScope(for: scope)) }
     func wants(_ ids: [MailConversationID]) {
         let filtered = ids.filter { !$0.isWhatsApp }

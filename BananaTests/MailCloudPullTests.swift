@@ -720,6 +720,20 @@ final class MailCloudPullTests: XCTestCase {
         XCTAssertFalse(BananaService.isCalendarPush(["b": ["k": "mail"]]))
     }
 
+    func testPullToRefreshRunsThePushCatchUpForEveryAccount() async throws {
+        let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
+        await cloud.set([Entry(id: "n1", thread: "t-n1", history: "100", date: 5000, labels: ["INBOX", "UNREAD"], deleted: nil, content: true)])
+        await cloud.hold([MailCloudPullTests.full("n1", date: 5000)])
+        let (_, source) = try await source(cloud: cloud, gmail: gmail)
+        XCTAssertNil(source.lastPushPull)
+        let reached = await source.refreshNow()
+        XCTAssertTrue(reached)
+        XCTAssertEqual(source.lastPushPull?.reached, true)
+        XCTAssertGreaterThan(source.lastPushPull?.feeds ?? 0, 0)
+        let body = await source.body(id("n1"))
+        XCTAssertNotEqual(body, .notOnDevice)
+    }
+
     func testAPushPullsTheFeedAndTheNewMessagesTextWithMailClosed() async throws {
         let cloud = MailCloudPullTests.Cloud(), gmail = MailCloudPullTests.Gmail()
         await cloud.set([Entry(id: "n1", thread: "t-n1", history: "100", date: 5000, labels: ["INBOX", "UNREAD"], deleted: nil, content: true)])
