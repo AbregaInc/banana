@@ -76,6 +76,26 @@ final class MailReplyFlowUITest: XCTestCase {
         return Ink(darkest: darkest, lightest: lightest)
     }
 
+    private func keepsItsGlyphInside(_ element: XCUIElement) throws -> Bool {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try XCTUnwrap(CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        let whole = try ink(of: element)
+        let edges = Set([0, 1, image.width - 2, image.width - 1])
+        var edgeDarkest = whole.lightest
+        for row in 0..<image.height {
+            for column in edges {
+                let start = (row * image.width + column) * 4
+                let pixel = [Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])]
+                if Ink.luminance(pixel) < Ink.luminance(edgeDarkest) { edgeDarkest = pixel }
+            }
+        }
+        return Ink(darkest: edgeDarkest, lightest: whole.lightest).contrast < 1.3
+    }
+
     private func openReplyToTheNewestMessage() {
         let control = replyControls.firstMatch
         XCTAssertTrue(control.waitForExistence(timeout: 10), app.debugDescription)
@@ -163,6 +183,15 @@ final class MailReplyFlowUITest: XCTestCase {
         guard let first = visible.first else { return }
         let senderLine = app.descendants(matching: .any).matching(identifier: "mail.sender." + String(first.identifier.dropFirst("mail.message.reply.".count))).firstMatch
         XCTAssertEqual(first.frame.midY, senderLine.frame.midY, accuracy: 2, "the reply control sits on the sender's line")
+        let actions = app.descendants(matching: .any).matching(identifier: "mail.message.actions." + String(first.identifier.dropFirst("mail.message.reply.".count))).firstMatch
+        let row = actions.descendants(matching: .button).allElementsBoundByIndex.filter(\.isHittable).sorted { $0.frame.minX < $1.frame.minX }
+        for (left, right) in zip(row, row.dropFirst()) {
+            XCTAssertLessThanOrEqual(left.frame.maxX, right.frame.minX + 0.5, "\(left.identifier) and \(right.identifier) do not share touch area")
+        }
+        for control in row {
+            print("action \(control.identifier) \(control.frame)")
+            XCTAssertTrue(try keepsItsGlyphInside(control), "\(control.identifier) draws inside its own target")
+        }
         let icon = try ink(of: first)
         print("reply icon ink \(icon.darkest)")
         XCTAssertTrue(icon.darkestIsNeutral, "per-message actions use neutral ink, leaving the accent to selection")
