@@ -1025,6 +1025,7 @@ struct MailMessageHeaderActionLabel: View {
             .contentShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             #else
             .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.quietText)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
             .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
             .frame(width: target, height: target)
