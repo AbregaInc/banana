@@ -142,8 +142,6 @@ private struct MailPaneHeader: View {
                     .disabled(!hasConversation)
                 button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
                     .disabled(!state.canArchive)
-                MailQuickSpamButton(session: session, look: .header)
-                MailQuickBlockButton(session: session, look: .header)
                 button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
                     .disabled(!state.canToggleStar)
             }
@@ -195,14 +193,8 @@ struct MailPaneTitleActions: View {
 
     var body: some View {
         let state = commands.snapshot
-        HStack(spacing: 0) {
-            button("arrowshape.turn.up.left", "Reply", "mail.pane.reply") { session.reply(.replyAll) }
-                .disabled(!session.allowsComposing)
-            button("archivebox", "Archive", MailID.done) { session.act(.done) }
-                .disabled(!state.canArchive)
-            MailQuickSpamButton(session: session, look: .square)
-            MailQuickBlockButton(session: session, look: .square)
-        }
+        button("archivebox", "Archive", MailID.done) { session.act(.done) }
+            .disabled(!state.canArchive)
     }
 
     private func button(_ symbol: String, _ label: String, _ identifier: String,
@@ -230,13 +222,7 @@ struct MailPaneMoreMenu: View {
     var body: some View {
         let state = commands.snapshot
         PageMenu {
-            Section {
-                Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-                Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-            }
-            .disabled(!session.allowsComposing)
-            Section { MailSpamItems(session: session) }
+            MailMessageMenuItems(session: session)
             Section {
                 Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
                     .disabled(!state.canArchive)
@@ -248,6 +234,7 @@ struct MailPaneMoreMenu: View {
                     .disabled(!state.canToggleRead)
                     .accessibilityIdentifier(MailID.unread)
                 MailSnoozeMenu(session: session)
+                MailTrashItem(session: session)
             }
             Section {
                 Button {
@@ -273,7 +260,7 @@ struct MailPaneMoreMenu: View {
     }
 }
 
-struct MailSpamItems: View {
+struct MailMessageMenuItems: View {
     let session: MailSession
     @ObservedObject private var commands: MailCommandState
 
@@ -282,17 +269,45 @@ struct MailSpamItems: View {
         _commands = ObservedObject(wrappedValue: session.commands)
     }
 
-    private var inTrash: Bool { commands.snapshot.scope.place == .mailbox(.trash) }
     var body: some View {
         let state = commands.snapshot
         let spam = MailSpamCommand(inSpam: state.scope.place == .mailbox(.spam))
-        Button {
-            session.act(spam.action)
-        } label: {
-            Label(spam.title, systemImage: spam.icon)
+        Section {
+            ForEach(MailMessageAction.menu, id: \.self) { action in
+                switch action {
+                case .reply:
+                    Group {
+                        Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                        Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
+                        Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                    }
+                    .disabled(!session.allowsComposing)
+                case .showOriginal:
+                    MailShowOriginalItem(session: session)
+                case .blockSender:
+                    MailCurrentSenderBlockItem(session: session)
+                case .reportSpam:
+                    Button { session.act(spam.action) } label: { Label(spam.title, systemImage: spam.icon) }
+                        .disabled(!state.canSpam)
+                        .accessibilityIdentifier(spam.menuIdentifier)
+                }
+            }
         }
-        .disabled(!state.canSpam)
-        .accessibilityIdentifier(spam.menuIdentifier)
+    }
+}
+
+struct MailTrashItem: View {
+    let session: MailSession
+    @ObservedObject private var commands: MailCommandState
+
+    init(session: MailSession) {
+        self.session = session
+        _commands = ObservedObject(wrappedValue: session.commands)
+    }
+
+    var body: some View {
+        let state = commands.snapshot
+        let inTrash = state.scope.place == .mailbox(.trash)
         Button {
             session.act(inTrash ? .restore : .trash)
         } label: {
@@ -300,7 +315,43 @@ struct MailSpamItems: View {
         }
         .disabled(!state.canTrash)
         .accessibilityIdentifier(inTrash ? "mail.action.restore" : "mail.action.trash")
-        MailCurrentSenderBlockItem(session: session)
+    }
+}
+
+struct MailShowOriginalItem: View {
+    let session: MailSession
+    @ObservedObject private var navigation: MailNavigation
+    @ObservedObject private var pane: MailPaneModel
+
+    init(session: MailSession) {
+        self.session = session
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+        _pane = ObservedObject(wrappedValue: session.pane)
+    }
+
+    var body: some View {
+        if let reader = navigation.reader ?? pane.reader {
+            MailReaderOriginalToggle(reader: reader)
+        } else {
+            Toggle(isOn: .constant(false)) { Label("Show original", systemImage: "doc.richtext") }
+                .disabled(true)
+                .accessibilityIdentifier("mail.action.original")
+        }
+    }
+}
+
+private struct MailReaderOriginalToggle: View {
+    @ObservedObject var reader: MailReaderModel
+
+    var body: some View {
+        let target = reader.originalMessageID
+        Toggle(isOn: Binding(
+            get: { target.map { reader.bodyLayout($0) == .original } ?? false },
+            set: { _ in if let target { reader.toggleBodyLayout(target) } })) {
+            Label("Show original", systemImage: "doc.richtext")
+        }
+        .disabled(target == nil)
+        .accessibilityIdentifier("mail.action.original")
     }
 }
 
@@ -367,44 +418,22 @@ extension MailSession {
     }
 }
 
-enum MailQuickLook {
-    case header, square
-}
-
-struct MailQuickLabel: View {
-    let symbol: String
-    let look: MailQuickLook
-
-    var body: some View {
-        switch look {
-        case .header:
-            Image(systemName: symbol)
-                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
-                .contentShape(Rectangle())
-        case .square:
-            Image(systemName: symbol)
-                .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
-                .contentShape(Rectangle())
-        }
-    }
-}
-
 struct MailQuickSpamButton: View {
     let session: MailSession
-    let look: MailQuickLook
     @ObservedObject private var commands: MailCommandState
+    @State private var hovering = false
 
-    init(session: MailSession, look: MailQuickLook) {
+    init(session: MailSession) {
         self.session = session
-        self.look = look
         _commands = ObservedObject(wrappedValue: session.commands)
     }
 
     var body: some View {
         let state = commands.snapshot
         let spam = MailSpamCommand(inSpam: state.scope.place == .mailbox(.spam))
-        Button { session.act(spam.action) } label: { MailQuickLabel(symbol: spam.icon, look: look) }
+        Button { session.act(spam.action) } label: { MailMessageHeaderActionLabel(symbol: spam.icon, hovering: hovering) }
             .buttonStyle(.borderless)
+            .onHover { hovering = $0 }
             .disabled(!state.canSpam)
             .accessibilityLabel(spam.title)
             .accessibilityIdentifier(spam.quickIdentifier)
@@ -414,71 +443,22 @@ struct MailQuickSpamButton: View {
 
 struct MailQuickBlockButton: View {
     let session: MailSession
-    let look: MailQuickLook
-    @ObservedObject private var navigation: MailNavigation
-    @ObservedObject private var pane: MailPaneModel
-
-    init(session: MailSession, look: MailQuickLook) {
-        self.session = session
-        self.look = look
-        _navigation = ObservedObject(wrappedValue: session.navigation)
-        _pane = ObservedObject(wrappedValue: session.pane)
-    }
-
-    var body: some View {
-        if session.source.supportsSenderBlocking {
-            if let reader = navigation.reader ?? pane.reader {
-                MailQuickBlockReader(session: session, reader: reader, look: look)
-            } else {
-                MailQuickBlockControl.unavailable(look)
-            }
-        }
-    }
-}
-
-private struct MailQuickBlockReader: View {
-    let session: MailSession
-    @ObservedObject var reader: MailReaderModel
-    let look: MailQuickLook
-
-    var body: some View {
-        if let message = reader.senderToBlock, MailSenderPolicyTarget.isValid(message.senderAddress) {
-            MailQuickBlockControl(session: session, message: message, look: look)
-                .id(message.id.account + "\0" + message.senderAddress.lowercased())
-        } else {
-            MailQuickBlockControl.unavailable(look)
-        }
-    }
-}
-
-private struct MailQuickBlockControl: View {
-    let session: MailSession
     let ask: MailSenderBlockAsk
-    let look: MailQuickLook
     @ObservedObject private var status: MailSenderPolicyStatus
+    @State private var hovering = false
 
-    init(session: MailSession, message: MailMessageDisplay, look: MailQuickLook) {
+    init(session: MailSession, message: MailMessageDisplay) {
         self.session = session
-        self.look = look
         ask = MailSenderBlockAsk(message: message, sender: message.senderAddress)
         _status = ObservedObject(wrappedValue: session.source.senderPolicyStatus(account: message.id.account,
                                                                                  sender: message.senderAddress))
     }
 
-    static func unavailable(_ look: MailQuickLook) -> some View {
-        let command = MailSenderBlockCommand(isDomain: false, label: "", blocked: false, pending: false,
-                                             desiredBlocked: false, failed: false)
-        return Button {} label: { MailQuickLabel(symbol: command.icon, look: look) }
-            .buttonStyle(.borderless)
-            .disabled(true)
-            .accessibilityLabel(command.title)
-            .accessibilityIdentifier(command.quickIdentifier)
-    }
-
     var body: some View {
         let command = ask.command(status)
-        Button { session.block(command, for: ask) } label: { MailQuickLabel(symbol: command.icon, look: look) }
+        Button { session.block(command, for: ask) } label: { MailMessageHeaderActionLabel(symbol: command.icon, hovering: hovering) }
             .buttonStyle(.borderless)
+            .onHover { hovering = $0 }
             .disabled(status.loading || !session.canPerform(.spam))
             .accessibilityLabel(command.title)
             .accessibilityIdentifier(command.quickIdentifier)

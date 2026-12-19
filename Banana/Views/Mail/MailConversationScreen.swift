@@ -139,7 +139,6 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
-    @Environment(\.verticalBarShell) private var verticalBarShell
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -176,9 +175,6 @@ struct MailConversationContent: View {
         if titleMenu {
             MailPaneTitleActions(session: session)
             MailPaneMoreMenu(session: session)
-        } else if bottomBarShell && verticalBarShell {
-            MailQuickSpamButton(session: session, look: .square)
-            MailQuickBlockButton(session: session, look: .square)
         }
     }
 
@@ -237,7 +233,8 @@ struct MailConversationContent: View {
                                                     layout: reader.bodyLayout(message.id),
                                                     toggleLayout: { reader.toggleBodyLayout(message.id) },
                                                     load: { reader.fetchBody(message.id) },
-                                                    reply: { session.reply($0, to: message.id, in: reader.id) })
+                                                    reply: { session.reply($0, to: message.id, in: reader.id) },
+                                                    carriesSenderActions: message.id == reader.senderActionsMessageID)
                                 }
                                 .onChange(of: isShown, initial: true) { _, visible in
                                     if visible { reader.revealBody(message.id) }
@@ -547,12 +544,7 @@ private struct MailConversationHeader: View {
                 .disabled(!state.canStepOlder)
                 .accessibilityIdentifier(MailID.older)
         }
-        Section {
-            Button { session.reply(.reply) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-            Button { session.reply(.replyAll) } label: { Label("Reply to all", systemImage: "arrowshape.turn.up.left.2") }
-            Button { session.reply(.forward) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-        }
-        .disabled(!session.allowsComposing)
+        MailMessageMenuItems(session: session)
         Section {
             Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
                 .disabled(!state.canToggleStar)
@@ -564,9 +556,9 @@ private struct MailConversationHeader: View {
                 .disabled(!state.canArchive)
                 .accessibilityIdentifier(MailID.done)
             MailSnoozeMenu(session: session)
+            MailTrashItem(session: session)
         }
         MailDiscardDraftItem(session: session)
-        Section { MailSpamItems(session: session) }
         Button { session.askForDetails(toggles: true) } label: { Label("Details", systemImage: "info.circle") }
             .accessibilityIdentifier("mail.more.details")
     }
@@ -590,12 +582,6 @@ private struct MailConversationHeader: View {
             if MailThreadSteps.place(bottomBar: bottomBarShell, bottomRowCarriesPages: !verticalBarShell) == .topRow {
                 MailThreadStepSlot().padding(.trailing, DS.Space.s)
             }
-            HStack(spacing: 0) {
-                MailQuickSpamButton(session: session, look: .square)
-                MailQuickBlockButton(session: session, look: .square)
-            }
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .padding(.trailing, DS.Space.s)
             PageMenu {
                 shellMenuItems(state)
             } label: {
@@ -624,17 +610,14 @@ private struct MailConversationHeader: View {
             .accessibilityIdentifier(MailID.back)
             .help("Back (Esc)")
             Spacer(minLength: DS.Space.s)
-            ViewThatFits(in: .horizontal) {
-                classicButtons(state, quick: true)
-                classicButtons(state, quick: false)
-            }
+            classicButtons(state)
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, DS.Space.l)
         .frame(height: DS.Mail.header)
     }
 
-    private func classicButtons(_ state: MailCommandState.Snapshot, quick: Bool) -> some View {
+    private func classicButtons(_ state: MailCommandState.Snapshot) -> some View {
         HStack(spacing: 0) {
             button("chevron.up", "Newer (K)", MailID.newer, enabled: state.canStepNewer) {
                 session.step(.newer)
@@ -644,10 +627,6 @@ private struct MailConversationHeader: View {
             }
             MailReplyMenu(session: session)
             button("archivebox", "Archive (E)", MailID.done, enabled: state.canArchive) { session.act(.done) }
-            if quick {
-                MailQuickSpamButton(session: session, look: .header)
-                MailQuickBlockButton(session: session, look: .header)
-            }
             MailPaneMoreMenu(session: session)
             button("envelope.badge", "Mark unread (U)", MailID.unread, enabled: state.canToggleRead) { session.act(.toggleRead) }
         }
@@ -722,10 +701,19 @@ struct MailMessageCard: View {
 
     var load: () -> Void = {}
     var reply: ((MailReplyStyle) -> Void)? = nil
+    var carriesSenderActions = false
     @Environment(\.mailSession) private var session
 
     private var canReply: Bool {
         message.canReply && reply != nil && session?.allowsComposing == true
+    }
+
+    private var actions: [MailMessageAction] {
+        guard session != nil else { return [] }
+        return MailMessageAction.row(.init(
+            canReply: canReply, hasOriginal: layout != nil, carriesSenderActions: carriesSenderActions,
+            canBlockSender: !message.senderIsMe && session?.source.supportsSenderBlocking == true
+                && MailSenderPolicyTarget.isValid(message.senderAddress)))
     }
 
     var body: some View {
@@ -788,17 +776,34 @@ struct MailMessageCard: View {
                 headerLines(.senderLineShort)
                 headerLines(.underSender)
             }
-            if layout != nil || canReply {
+            if !actions.isEmpty {
                 HStack(spacing: DS.Space.hair) {
-                    if let layout {
-                        MailMessageOriginalButton(messageID: message.id.message, showsOriginal: layout == .original,
-                                                  toggle: toggleLayout)
-                    }
-                    if canReply, let reply {
-                        MailMessageReplyMenu(messageID: message.id.message, reply: reply)
+                    ForEach(actions, id: \.self) { action in
+                        actionControl(action)
                     }
                 }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("mail.message.actions." + message.id.message)
             }
+        }
+    }
+
+    @ViewBuilder private func actionControl(_ action: MailMessageAction) -> some View {
+        switch action {
+        case .reply:
+            if let reply { MailMessageReplyMenu(messageID: message.id.message, reply: reply) }
+        case .showOriginal:
+            if let layout {
+                MailMessageOriginalButton(messageID: message.id.message, showsOriginal: layout == .original,
+                                          toggle: toggleLayout)
+            }
+        case .blockSender:
+            if let session {
+                MailQuickBlockButton(session: session, message: message)
+                    .id(message.id.account + "\0" + message.senderAddress.lowercased())
+            }
+        case .reportSpam:
+            if let session { MailQuickSpamButton(session: session) }
         }
     }
 
@@ -981,7 +986,7 @@ struct MailMessageCard: View {
     }
 }
 
-private struct MailMessageHeaderActionLabel: View {
+struct MailMessageHeaderActionLabel: View {
     let symbol: String
     let hovering: Bool
     var selected = false
@@ -1029,7 +1034,7 @@ private struct MailMessageOriginalButton: View {
         }
         .buttonStyle(.borderless)
         .onHover { hovering = $0 }
-        .accessibilityLabel("View original")
+        .accessibilityLabel("Show original")
         .accessibilityAddTraits(showsOriginal ? [.isToggle, .isSelected] : .isToggle)
         .accessibilityIdentifier("mail.body.original." + messageID)
         .help(showsOriginal ? "Show the simplified message" : "View the original email")
