@@ -586,7 +586,7 @@ struct MailSendSplitButton: View {
             Button { session.sendComposer() } label: {
                 HStack(spacing: DS.Space.xs) {
                     Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
-                    if archives { Image(systemName: "archivebox") }
+                    if archives { Image(systemName: "archivebox").imageScale(.small) }
                 }
                 .font(.body.weight(.semibold))
                 .padding(.leading, DS.Space.l)
@@ -594,7 +594,7 @@ struct MailSendSplitButton: View {
                 .frame(minHeight: 40)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MailSendCapsulePartStyle())
             .composerShortcut(.return, .command)
             .accessibilityLabel(sendName)
             .accessibilityIdentifier(sendIdentifier)
@@ -623,12 +623,18 @@ struct MailSendSplitButton: View {
                     .frame(minHeight: 40)
                     .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(MailSendCapsulePartStyle())
             .composerShortcut("l", [.command, .shift])
             .accessibilityLabel(MailScheduleCopy.sendLater)
             .accessibilityIdentifier(laterIdentifier)
             .help("\(MailScheduleCopy.sendLater) (\u{21E7}\u{2318}L)")
         }
+    }
+}
+
+private struct MailSendCapsulePartStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 

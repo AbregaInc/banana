@@ -9,11 +9,11 @@ final class MailReplyFlowUITest: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
     }
 
-    private func launch(largeText: Bool = false) {
+    private func launch(largeText: Bool = false, remembering: Bool = false) {
         app = XCUIApplication()
         app.launchArguments += ["--ui-preview", "--disable-icloud", "--dummy-health", "--no-problem-reports",
                                 "-finishSetupDismissed", "YES", "-onboardingCompleted", "YES", "--modules", "everything",
-                                "--no-hardware-keyboard", "--tab", "mail", "--mail-fresh",
+                                "--no-hardware-keyboard", "--tab", "mail", remembering ? "--mail-fixtures" : "--mail-fresh",
                                 isPad ? "--mail-cursor" : "--mail-open", "q3"]
         if largeText {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"]
@@ -83,17 +83,21 @@ final class MailReplyFlowUITest: XCTestCase {
                                               bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
                                               bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let whole = try ink(of: element)
+        var counts = [[Int]: Int]()
+        for start in stride(from: 0, to: bytes.count, by: 4) {
+            counts[[Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])], default: 0] += 1
+        }
+        let background = try XCTUnwrap(counts.max { $0.value < $1.value }?.key)
         let edges = Set([0, 1, image.width - 2, image.width - 1])
-        var edgeDarkest = whole.lightest
         for row in 0..<image.height {
             for column in edges {
                 let start = (row * image.width + column) * 4
                 let pixel = [Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])]
-                if Ink.luminance(pixel) < Ink.luminance(edgeDarkest) { edgeDarkest = pixel }
+                let ratio = Ink(darkest: pixel, lightest: background).contrast
+                if max(ratio, 1 / ratio) >= 1.3 { return false }
             }
         }
-        return Ink(darkest: edgeDarkest, lightest: whole.lightest).contrast < 1.3
+        return true
     }
 
     private func openReplyToTheNewestMessage() {
@@ -209,5 +213,140 @@ final class MailReplyFlowUITest: XCTestCase {
 
     func testWithLargeTextEachMessagesReplyControlIsAFullSizeLabelledTarget() throws {
         try checkReplyTargets(largeText: true)
+    }
+
+    private func whiteShapes(in element: XCUIElement) throws -> (shapes: [(columns: ClosedRange<Int>, rows: ClosedRange<Int>)], height: Int, scale: CGFloat) {
+        let image = try XCTUnwrap(element.screenshot().image.cgImage)
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try XCTUnwrap(CGContext(data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8,
+                                              bytesPerRow: image.width * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                              bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        func pixel(_ column: Int, _ row: Int) -> [Int] {
+            let start = (row * image.width + column) * 4
+            return [Int(bytes[start]), Int(bytes[start + 1]), Int(bytes[start + 2])]
+        }
+        func isFill(_ value: [Int]) -> Bool { value[2] > 180 && value[0] < 120 }
+        func isMark(_ value: [Int]) -> Bool { value.allSatisfy { $0 > 215 } }
+        var rowsByColumn = [Int: ClosedRange<Int>]()
+        for row in 0..<image.height {
+            let filled = (0..<image.width).filter { isFill(pixel($0, row)) }
+            guard let first = filled.first, let last = filled.last else { continue }
+            for column in first...last where isMark(pixel(column, row)) {
+                let span = rowsByColumn[column]
+                rowsByColumn[column] = min(span?.lowerBound ?? row, row)...max(span?.upperBound ?? row, row)
+            }
+        }
+        let scale = CGFloat(image.width) / element.frame.width
+        let gap = Int((5 * scale).rounded())
+        var shapes: [(columns: ClosedRange<Int>, rows: ClosedRange<Int>)] = []
+        for column in rowsByColumn.keys.sorted() {
+            guard let span = rowsByColumn[column] else { continue }
+            if let last = shapes.last, column - last.columns.upperBound <= gap {
+                shapes[shapes.count - 1] = (last.columns.lowerBound...column,
+                                            min(last.rows.lowerBound, span.lowerBound)...max(last.rows.upperBound, span.upperBound))
+            } else {
+                shapes.append((column...column, span))
+            }
+        }
+        return (shapes, image.height, scale)
+    }
+
+    private func checkTheArchiveSymbolSitsOnSendsWord(largeText: Bool) throws {
+        launch(largeText: largeText)
+        openReplyToTheNewestMessage()
+        let send = any(MailID.send)
+        let body = any(MailID.composerBody)
+        body.tap()
+        body.typeText("Thanks, I will look before eleven.")
+        XCTAssertTrue(send.isEnabled, "Send is ready once there are words")
+        XCTAssertEqual(send.label, "Send and archive")
+        var settled = send.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.15)
+            if send.frame == settled { break }
+            settled = send.frame
+        }
+        keep("send-archive-" + (largeText ? "large" : "default"))
+        var found = try whiteShapes(in: send)
+        for _ in 0..<10 {
+            Thread.sleep(forTimeInterval: 0.3)
+            let again = try whiteShapes(in: send)
+            let steady = again.shapes.map(\.rows) == found.shapes.map(\.rows)
+            found = again
+            if steady, found.shapes.count == 2 { break }
+        }
+        print("send shapes \(found.shapes) height \(found.height) scale \(found.scale)")
+        XCTAssertEqual(found.shapes.count, 2, "Send's word and its archive symbol")
+        guard found.shapes.count == 2 else { return }
+        let word = found.shapes[0].rows
+        let symbol = found.shapes[1].rows
+        let point = Int(found.scale.rounded())
+        let middle = { (range: ClosedRange<Int>) in Double(range.lowerBound + range.upperBound) / 2 }
+        XCTAssertGreaterThanOrEqual(symbol.lowerBound, word.lowerBound - point, "the symbol stays within the word's height: \(symbol) against \(word)")
+        XCTAssertLessThanOrEqual(symbol.upperBound, word.upperBound + point, "the symbol stays within the word's height: \(symbol) against \(word)")
+        XCTAssertEqual(middle(symbol), middle(word), accuracy: Double(point), "the symbol is centred on the word")
+        XCTAssertEqual(middle(word), Double(found.height - 1) / 2, accuracy: Double(point), "the label is centred in the button")
+    }
+
+    func testTheArchiveSymbolSitsOnSendsWord() throws {
+        try checkTheArchiveSymbolSitsOnSendsWord(largeText: false)
+    }
+
+    func testWithLargeTextTheArchiveSymbolSitsOnSendsWord() throws {
+        try checkTheArchiveSymbolSitsOnSendsWord(largeText: true)
+    }
+
+    private func flip(_ archive: XCUIElement) {
+        archive.switches.firstMatch.exists ? archive.switches.firstMatch.tap() : archive.tap()
+    }
+
+    func testTheArchiveSwitchIsALastingPreferenceNotAChoiceForOneMessage() throws {
+        launch(remembering: true)
+        openReplyToTheNewestMessage()
+        let archive = any(MailID.archiveOnSend)
+        XCTAssertTrue(archive.waitForExistence(timeout: 5), app.debugDescription)
+        let kept = try XCTUnwrap(archive.value as? String)
+        let flipped = kept == "1" ? "0" : "1"
+        flip(archive)
+        XCTAssertEqual(archive.value as? String, flipped)
+        app.terminate()
+        launch(remembering: true)
+        openReplyToTheNewestMessage()
+        let again = any(MailID.archiveOnSend)
+        XCTAssertTrue(again.waitForExistence(timeout: 5), app.debugDescription)
+        keep("archive-switch-after-relaunch")
+        XCTAssertEqual(again.value as? String, flipped, "the switch is remembered for the next reply and launch")
+        flip(again)
+        XCTAssertEqual(again.value as? String, kept, "the preference is back as it was")
+    }
+
+    func testSendsMenuOnlySchedulesAndASchedulePutsTheArchiveSwitchAway() throws {
+        launch()
+        openReplyToTheNewestMessage()
+        let body = any(MailID.composerBody)
+        body.tap()
+        body.typeText("Later")
+        let later = any(MailID.composerSendLater)
+        XCTAssertTrue(later.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(later.label, "Send later")
+        later.tap()
+        XCTAssertTrue(any(MailID.timePicker).waitForExistence(timeout: 5), app.debugDescription)
+        keep("send-menu-open")
+        let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH %@", MailID.timePickerRow(""))).allElementsBoundByIndex
+        print("send menu rows \(rows.map(\.identifier)) labels \(rows.map(\.label))")
+        XCTAssertFalse(rows.isEmpty, "the menu lists times")
+        XCTAssertFalse(rows.contains { $0.label.localizedCaseInsensitiveContains("archive") }, "the menu offers times, not archiving")
+        let tomorrow = any(MailID.timePickerRow("tomorrow"))
+        XCTAssertTrue(tomorrow.waitForExistence(timeout: 5), app.debugDescription)
+        tomorrow.tap()
+        let send = any(MailID.send)
+        XCTAssertTrue(send.waitForExistence(timeout: 5))
+        XCTAssertEqual(send.label, "Schedule")
+        XCTAssertFalse(any(MailID.archiveOnSend).exists, "a scheduled reply is not archived, so the switch steps away")
+        keep("send-scheduled")
+        any(MailID.composerScheduleClear).tap()
+        XCTAssertTrue(any(MailID.archiveOnSend).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(send.label, "Send and archive")
     }
 }
