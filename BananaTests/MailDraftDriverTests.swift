@@ -51,8 +51,7 @@ final class MailDraftDriverTests: XCTestCase {
             return try JSONEncoder().encode(GmailDraftReference(id: request.id ?? "gmail-draft", message: .init(id: request.operationID, threadId: "thread")))
         }
     }
-    private func draft() -> MailDraft {
-        let id = MailDraftID(raw: UUID().uuidString)
+    private func draft(id: MailDraftID = MailDraftID(raw: UUID().uuidString)) -> MailDraft {
         return MailDraft(id: id, conversation: .init(account: "noor@plan.example", thread: "local:" + id.raw),
             account: "noor@plan.example", isReply: false, isForward: false,
             from: .init(account: "noor@plan.example", address: "noor@plan.example", name: "Noor", isDefault: true, hasSignature: false),
@@ -971,8 +970,7 @@ extension MailDraftDriverTests {
 
         let aiConversation = MailConversationID(account: human.account, thread: "thread-overnight")
         let anchor = MailMessageID(account: human.account, message: "msg-1")
-        var ai = draft()
-        ai.id = MailOvernightDrafts.draftID(for: aiConversation, anchor: anchor)
+        var ai = draft(id: MailOvernightDrafts.draftID(for: aiConversation, anchor: anchor))
         ai.conversation = aiConversation
         try await source.create(ai)
 

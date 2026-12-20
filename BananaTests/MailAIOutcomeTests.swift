@@ -148,9 +148,16 @@ final class MailAIOutcomeTests: XCTestCase {
         await draftComposer.waitForDraft()
         let anchor = try XCTUnwrap(draftComposer.replyToMessage)
         let conversation = try XCTUnwrap(draftComposer.host)
-        var overnightDraft = try XCTUnwrap(draftComposer.currentDraft())
-        overnightDraft.id = MailOvernightDrafts.draftID(for: conversation, anchor: anchor)
-        overnightDraft.body = MailText(blocks: [.paragraph([MailTextRun(text: "Thursday after lunch works.")])])
+        let reply = try XCTUnwrap(draftComposer.currentDraft())
+        let overnightDraft = MailDraft(
+            id: MailOvernightDrafts.draftID(for: conversation, anchor: anchor),
+            conversation: conversation, account: reply.account, isReply: true, isForward: false,
+            from: reply.from, to: reply.to, cc: reply.cc, bcc: reply.bcc, subject: reply.subject,
+            body: MailText(blocks: [.init(kind: .paragraph, runs: [.init(text: "Thursday after lunch works.")])]),
+            signature: reply.signature, quote: reply.quote, attachments: [], format: .banana,
+            schedule: nil, remindIfNoReply: nil, delivery: nil, encodedBytes: 0, editedAt: source.now,
+            replyToMessage: anchor
+        )
         draftComposer.replaceAfterResolution(overnightDraft)
 
         let draftRun = MailAIRun(outcome: .draft("Thursday after lunch works."), model: "local", thinking: .low)
