@@ -36,7 +36,6 @@ enum TakenGuess {
 
     private static func guess(_ title: String) async -> Bool? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26, macOS 26, *) else { return nil }
         let availability = Intelligence.current
         guard Intelligence.route(.knowledge, given: availability) == .device,
               let (session, chosen) = Intelligence.session(for: .knowledge, instructions: instructions,
@@ -64,7 +63,6 @@ enum TakenGuess {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedTakenGuess {
     @Guide(description: "True only if the reminder is about taking a supplement, vitamin, medicine or similar")

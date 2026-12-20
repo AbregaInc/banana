@@ -13,18 +13,16 @@ struct WorkoutBuildResult: Sendable {
 enum WorkoutPlanBuilder {
     static var isAIAvailable: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            return SystemLanguageModel.default.availability == .available
-        }
-        #endif
+        return SystemLanguageModel.default.availability == .available
+        #else
         return false
+        #endif
     }
 
     static func build(preferences: WorkoutPreferences) async -> WorkoutBuildResult {
         let fallback = DeterministicWorkoutBuilder.build(preferences: preferences)
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *),
-           SystemLanguageModel.default.availability == .available {
+        if SystemLanguageModel.default.availability == .available {
             do {
                 let session = LanguageModelSession(instructions: instructions)
                 let response = try await session.respond(
@@ -76,7 +74,6 @@ enum WorkoutPlanBuilder {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedWorkoutPlan {
     @Guide(description: "A short workout title.")
@@ -103,7 +100,6 @@ private struct GeneratedWorkoutPlan {
     }
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedExercisePrescription {
     @Guide(description: "An exact exercise ID from the supplied catalog.")

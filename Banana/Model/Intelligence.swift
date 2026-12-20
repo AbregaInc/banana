@@ -66,7 +66,6 @@ extension Intelligence {
 extension Intelligence {
     static var current: Availability {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, macOS 26.0, *) else { return .nothing }
         var availability = Availability()
         availability.deviceAvailable = SystemLanguageModel.default.availability == .available
 
@@ -96,7 +95,6 @@ extension Intelligence {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, macOS 26.0, *)
 extension Intelligence {
     static func session(for need: Need,
                         instructions: String,

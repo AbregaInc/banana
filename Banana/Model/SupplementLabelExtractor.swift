@@ -33,9 +33,10 @@ enum SupplementLabelExtractor {
 
     static var modelAvailable: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26, *) { return SystemLanguageModel.default.availability == .available }
-        #endif
+        return SystemLanguageModel.default.availability == .available
+        #else
         return false
+        #endif
     }
 
     static func extract(from image: UIImage) async -> Outcome {
@@ -52,19 +53,18 @@ enum SupplementLabelExtractor {
         guard modelAvailable else { return .record(deterministicRecord(from: lines)) }
 
         #if canImport(FoundationModels)
-        if #available(iOS 26, *) {
-            do {
-                let session = LanguageModelSession(instructions: instructions)
-                let response = try await session.respond(to: promptPayload(from: lines),
-                                                         generating: GeneratedSupplementLabel.self)
-                return .record(structuredRecord(from: response.content, lines: lines))
-            } catch {
-                if isContextOverflow(error) { return .permanentlyUnavailable }
-                return .record(deterministicRecord(from: lines))
-            }
+        do {
+            let session = LanguageModelSession(instructions: instructions)
+            let response = try await session.respond(to: promptPayload(from: lines),
+                                                     generating: GeneratedSupplementLabel.self)
+            return .record(structuredRecord(from: response.content, lines: lines))
+        } catch {
+            if isContextOverflow(error) { return .permanentlyUnavailable }
+            return .record(deterministicRecord(from: lines))
         }
-        #endif
+        #else
         return .record(deterministicRecord(from: lines))
+        #endif
     }
 
     static func visionRecord(from image: UIImage, printed lines: [RecognizedLabelLine]) async -> SupplementLabelRecord? {
@@ -159,10 +159,8 @@ enum SupplementLabelExtractor {
             if let modelError = error as? LanguageModelError,
                case .contextSizeExceeded = modelError { return true }
         }
-        if #available(iOS 26, macOS 26, *) {
-            if let generationError = error as? LanguageModelSession.GenerationError,
-               case .exceededContextWindowSize = generationError { return true }
-        }
+        if let generationError = error as? LanguageModelSession.GenerationError,
+           case .exceededContextWindowSize = generationError { return true }
         #endif
         return false
     }
@@ -223,11 +221,10 @@ enum SupplementLabelExtractor {
 
     static var defaultPromptBudget: Int {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            return Intelligence.promptCharacterBudget(for: .device)
-        }
-        #endif
+        return Intelligence.promptCharacterBudget(for: .device)
+        #else
         return 3_600
+        #endif
     }
 
     static func looksLikeDose(_ text: String) -> Bool {
@@ -249,7 +246,6 @@ enum SupplementLabelExtractor {
         pattern: #"\d+\s*(mg|mcg|iu|billion|cfu|capsule|tablet|softgel|serving)"#, options: [.caseInsensitive])
 
     #if canImport(FoundationModels)
-    @available(iOS 26, *)
     private static func structuredRecord(from generated: GeneratedSupplementLabel, lines: [RecognizedLabelLine]) -> SupplementLabelRecord {
         func trimmed(_ value: String?) -> String? {
             guard let value else { return nil }
@@ -336,7 +332,6 @@ enum SupplementLabelExtractor {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, *)
 @Generable
 private struct GeneratedSupplementLabel {
     @Guide(description: "The product name as printed, without the brand name and without pack size or count — normally among the largest type on the label (a high size prefix), near the top. E.g. 'Zinc Picolinate'. Blank if not legible.")

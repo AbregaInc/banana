@@ -4,7 +4,6 @@ import BackgroundTasks
 import Foundation
 import UIKit
 
-@available(iOS 26, *)
 @MainActor
 enum ContinuedMealEstimates {
     private static let prefix = "com.boris.banana.meals.estimate"
