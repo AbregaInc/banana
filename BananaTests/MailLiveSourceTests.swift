@@ -334,11 +334,12 @@ import CoreText
         }
 
         var replies = 0
+        var lastSummary: MailOvernightRunSummary?
 
         func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.") async {
             let date = start.addingTimeInterval(Double(minute * 60))
             let pass = MailOvernightPass(suiteName: suite, clock: { date }, accounts: [account], isEnabled: { _ in true })
-            await pass.run(night: night, source: source, isEditing: { _ in false },
+            lastSummary = await pass.run(night: night, source: source, isEditing: { _ in false },
                 invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
                 makeProvider: { model }, makeWriter: { .wrapping(model) }, calendarAuthorized: { _ in true },
                 reply: { context, _, _, _ in
@@ -418,6 +419,21 @@ import CoreText
         XCTAssertEqual(troubleTries, MailOvernightPass.attemptsPerMessage)
         let afterRetries = try await rig.drafts()
         XCTAssertEqual(afterRetries.count, 1)
+    }
+
+    @available(iOS 26.0, macOS 26.0, *)
+    func testOvernightPassReturnsRunSummaryWithTalliesAndFailures() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("trouble", "Something the model chokes on. " + question, minute: 2)
+        try await rig.receive("fine", "The venue lists the room as Oak. " + question, minute: 1)
+        await rig.pass(minute: 5, model: OvernightRig.model(asking: question, failingOn: "chokes"))
+        let summary = try XCTUnwrap(rig.lastSummary)
+        XCTAssertEqual(summary.drafted, 1)
+        XCTAssertEqual(summary.failed, 1)
+        XCTAssertTrue(summary.hasFailures)
+        XCTAssertEqual(summary.statusText, "Overnight drafting: 1 draft · 1 failed")
+        XCTAssertEqual(summary.errors, ["\(rig.account): NSURLErrorDomain -1001"])
     }
 
     @available(iOS 26.0, macOS 26.0, *)

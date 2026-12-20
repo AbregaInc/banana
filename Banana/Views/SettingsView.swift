@@ -1972,6 +1972,26 @@ private struct MailOvernightDraftSettingsSection: View {
                     .accessibilityIdentifier("settings.mailOvernightDrafts.\(account.id)")
                 }
             }
+            if let summary = drafts.visibleRunSummary, let text = summary.statusText {
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: summary.hasFailures ? "exclamationmark.triangle.fill" : "sparkles")
+                        .foregroundStyle(summary.hasFailures ? DS.Palette.warning : DS.Palette.accent)
+                        .accessibilityHidden(true)
+                    Text(text)
+                        .font(.caption)
+                        .foregroundStyle(summary.hasFailures ? .primary : .secondary)
+                    Spacer(minLength: 0)
+                    Button { drafts.dismissRunSummary() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dismiss overnight status")
+                    .accessibilityIdentifier(MailID.overnightRunDismiss)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(MailID.overnightRunStatus)
+            }
         }
     }
 }

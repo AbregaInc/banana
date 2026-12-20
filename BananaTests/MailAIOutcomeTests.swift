@@ -135,5 +135,72 @@ final class MailAIOutcomeTests: XCTestCase {
         XCTAssertEqual(asked.answers, "Cancel the pickup too? → No")
         XCTAssertNil(asked.instruction)
     }
+
+    @MainActor
+    func testSharedComposerAssistantCoordinatorLoadsOvernightOutcomesAndSubmitsPickerAnswers() async throws {
+        let source = MailFixtureSource()
+        let session = MailSession(source: source, now: source.now, deviceName: "Mac", present: { _, _ in })
+        session.enter()
+        let target = try XCTUnwrap(session.model.rows.first?.id)
+
+        session.begin(.reply(target), requestFocus: false)
+        let draftComposer = try XCTUnwrap(session.composer)
+        await draftComposer.waitForDraft()
+        let anchor = try XCTUnwrap(draftComposer.replyToMessage)
+        let conversation = try XCTUnwrap(draftComposer.host)
+        var overnightDraft = try XCTUnwrap(draftComposer.currentDraft())
+        overnightDraft.id = MailOvernightDrafts.draftID(for: conversation, anchor: anchor)
+        overnightDraft.body = MailText(blocks: [.paragraph([MailTextRun(text: "Thursday after lunch works.")])])
+        draftComposer.replaceAfterResolution(overnightDraft)
+
+        let draftRun = MailAIRun(outcome: .draft("Thursday after lunch works."), model: "local", thinking: .low)
+        let draftPayload = try XCTUnwrap(MailAIStoredOutcome(draftRun, anchor: anchor.message).data)
+        let draftCoordinator = MailComposerAssistantCoordinator()
+        await draftCoordinator.showOvernightOutcome(session: session, model: draftComposer) { _ in
+            (anchor, draftPayload)
+        }
+        XCTAssertEqual(draftCoordinator.aiDisplay, .draft("Thursday after lunch works."))
+        XCTAssertEqual(draftCoordinator.aiFeedback?.overnight, true)
+        XCTAssertTrue(draftCoordinator.isCurrent(for: draftComposer))
+        XCTAssertTrue(draftComposer.canUndoAssistantDraft)
+        draftComposer.undoAssistantDraft()
+        XCTAssertEqual(draftComposer.body, "")
+
+        session.discardComposer()
+
+        session.begin(.reply(target), requestFocus: false)
+        let pickerComposer = try XCTUnwrap(session.composer)
+        await pickerComposer.waitForDraft()
+        let pickerAnchor = try XCTUnwrap(pickerComposer.replyToMessage)
+        let pickerRun = MailAIRun(outcome: .questions(picker), model: "local", thinking: .low)
+        let pickerPayload = try XCTUnwrap(MailAIStoredOutcome(pickerRun, anchor: pickerAnchor.message).data)
+        let pickerCoordinator = MailComposerAssistantCoordinator()
+        await pickerCoordinator.showOvernightOutcome(session: session, model: pickerComposer) { _ in
+            (pickerAnchor, pickerPayload)
+        }
+        XCTAssertEqual(pickerCoordinator.aiDisplay, .picker(picker))
+        XCTAssertEqual(pickerCoordinator.aiFeedback?.overnight, true)
+        pickerCoordinator.aiForm?.choose("Yes", at: 0)
+        var receivedInstruction: String?
+        pickerCoordinator.writeFromPicker(session: session, model: pickerComposer) { instruction, _, _, _ in
+            receivedInstruction = instruction
+            return MailAIRun(outcome: .draft("Yes, please cancel the pickup too."), model: "local", thinking: .off)
+        }
+        await pickerCoordinator.waitForAssistant()
+        XCTAssertEqual(receivedInstruction, "Write my reply. My answers: Cancel the pickup too? → Yes")
+        XCTAssertEqual(pickerComposer.body, "Yes, please cancel the pickup too.")
+        XCTAssertEqual(pickerCoordinator.aiDisplay, .draft("Yes, please cancel the pickup too."))
+        XCTAssertEqual(pickerCoordinator.aiFeedback?.overnight, false)
+
+        let noteCoordinator = MailComposerAssistantCoordinator()
+        let noteRun = MailAIRun(outcome: .note("They already paid on Monday."), model: "local", thinking: .low)
+        let notePayload = try XCTUnwrap(MailAIStoredOutcome(noteRun, anchor: pickerAnchor.message).data)
+        await noteCoordinator.showOvernightOutcome(session: session, model: pickerComposer) { _ in
+            (pickerAnchor, notePayload)
+        }
+        XCTAssertEqual(noteCoordinator.aiDisplay, .line("They already paid on Monday."))
+        noteCoordinator.dismissAIResult(session: session)
+        XCTAssertNil(noteCoordinator.aiDisplay)
+    }
 }
 #endif

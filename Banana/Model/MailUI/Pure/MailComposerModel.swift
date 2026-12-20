@@ -593,10 +593,14 @@ final class MailComposerModel: ObservableObject {
         register: String,
         inboundPrompt: String
     ) {
-        guard voiceDraftTracking == nil else { return }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if assistantUndo == nil, body.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed {
+            assistantUndo = MailAssistantUndo(before: AttributedString(), written: rich)
+        }
+        guard voiceDraftTracking == nil else { return }
         let normalizedAccount = MailVoiceFeedbackStore.normalizeAccount(account)
-        guard !trimmed.isEmpty, !normalizedAccount.isEmpty else { return }
+        guard !normalizedAccount.isEmpty else { return }
         voiceDraftTracking = MailVoiceDraftTracking(
             id: UUID().uuidString,
             account: normalizedAccount,

@@ -224,4 +224,24 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertEqual(MailDateText.row(arrived, now: moment(2026, 12, 8, 9, 0), calendar: utc, locale: us), "Yesterday")
         XCTAssertEqual(MailDateText.row(arrived, now: live.displayNow, calendar: utc, locale: us), "Mon")
     }
+
+    func testOvernightAIDraftProvenanceMapsToRowDisplaySeparatelyFromHumanDrafts() {
+        var human = row(snippet: "Original message")
+        human.reason = .draft(firstLine: "My own reply")
+        let humanDisplay = display(human)
+        XCTAssertEqual(humanDisplay.draft, "My own reply")
+        XCTAssertFalse(humanDisplay.isAIDraft)
+
+        var ai = row(snippet: "Original message")
+        ai.reason = .draft(firstLine: "Tuesday at 2 PM works.", isAI: true)
+        let aiDisplay = display(ai)
+        XCTAssertEqual(aiDisplay.draft, "Tuesday at 2 PM works.")
+        XCTAssertTrue(aiDisplay.isAIDraft)
+
+        let conversation = MailConversationID(account: "noor@plan.example", thread: "t1")
+        let anchor = MailMessageID(account: "noor@plan.example", message: "m1")
+        let overnightID = MailOvernightDrafts.draftID(for: conversation, anchor: anchor)
+        XCTAssertTrue(overnightID.isOvernightAI)
+        XCTAssertFalse(MailDraftID(raw: "human-draft-1").isOvernightAI)
+    }
 }

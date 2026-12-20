@@ -6,8 +6,12 @@ struct MailAIOutcomePanel: View {
     let feedback: MailAIFeedback
     @Binding var form: MailPickerForm?
     let writing: Bool
+    var noting: Bool = false
+    var canUndo: Bool = false
     let write: () -> Void
     let dismiss: () -> Void
+    var undo: (() -> Void)? = nil
+    var discard: (() -> Void)? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
@@ -25,8 +29,54 @@ struct MailAIOutcomePanel: View {
                 }
                 .accessibilityIdentifier(MailID.composerAssistantLine)
             case .draft:
-                MailAIFeedbackRow(feedback: feedback)
+                draftProvenanceBar
             }
+        }
+    }
+
+    private var draftProvenanceBar: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.s) {
+                draftProvenanceLeading
+                Spacer(minLength: 0)
+                MailAIFeedbackRow(feedback: feedback, noting: noting)
+            }
+            VStack(alignment: .leading, spacing: DS.Space.xs) {
+                HStack(spacing: DS.Space.s) {
+                    draftProvenanceLeading
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: DS.Space.s) {
+                    Spacer(minLength: 0)
+                    MailAIFeedbackRow(feedback: feedback, noting: noting)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var draftProvenanceLeading: some View {
+        Label(feedback.overnight ? "AI overnight draft" : "AI draft", systemImage: "sparkles")
+            .font(.caption.weight(.medium))
+            .foregroundStyle(DS.Palette.accent)
+            .padding(.horizontal, DS.Space.xs)
+            .padding(.vertical, DS.Space.hair)
+            .background(DS.Palette.accent.opacity(DS.Tint.soft), in: Capsule())
+            .accessibilityLabel(feedback.overnight ? "AI prepared overnight draft" : "AI prepared draft")
+            .accessibilityIdentifier(MailID.composerAssistantProvenance)
+        if canUndo, let undo {
+            Button("Undo", action: undo)
+                .buttonStyle(.plain)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier(MailID.composerAssistantUndo)
+        }
+        if feedback.overnight, let discard {
+            Button("Discard", role: .destructive, action: discard)
+                .buttonStyle(.plain)
+                .font(.subheadline)
+                .foregroundStyle(DS.Palette.danger)
+                .accessibilityIdentifier(MailID.composerAssistantDiscard)
         }
     }
 

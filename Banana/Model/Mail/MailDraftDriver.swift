@@ -104,7 +104,7 @@ actor MailDraftDriver {
     func conversationsWithDrafts(among conversations: [MailConversationID]) async throws -> Set<MailConversationID> {
         try await store.conversationsWithDrafts(scope: scope, among: conversations)
     }
-    func draftStates(among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
+    func draftStates(among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, aiActive: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
         try await store.draftStates(scope: scope, among: conversations)
     }
     func page(account: String?, outbox: Bool, before: MailOrderKey?, limit: Int) async throws -> [MailDraftRecord] {

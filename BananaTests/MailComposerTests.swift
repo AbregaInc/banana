@@ -1855,5 +1855,42 @@ final class MailComposerTests: XCTestCase {
         XCTAssertFalse(s2.model.rows.contains { $0.id == id("q3") })
     }
 
+    func testOvernightDraftRegistrationEnablesOneClickUndoWithoutBreakingVoiceTracking() async throws {
+        let h = Harness()
+        var events: [MailVoiceDraftEvent] = []
+        h.session.onVoiceFeedback = { events.append($0) }
+        let composer = await h.reply()
+        let aiBody = "Tuesday at 2 PM works for me."
+        composer.body = aiBody
+        XCTAssertFalse(composer.canUndoAssistantDraft)
+
+        composer.registerOvernightAssistantDraft(
+            aiBody,
+            account: account,
+            register: "external",
+            inboundPrompt: "Can we meet Tuesday?"
+        )
+        XCTAssertTrue(composer.canUndoAssistantDraft)
+
+        composer.undoAssistantDraft()
+        XCTAssertEqual(composer.body, "")
+        XCTAssertFalse(composer.canUndoAssistantDraft)
+
+        let hEdited = Harness()
+        let editedComposer = await hEdited.reply()
+        editedComposer.body = "I already rewrote this reply."
+        editedComposer.registerOvernightAssistantDraft(
+            aiBody,
+            account: account,
+            register: "external",
+            inboundPrompt: "Can we meet Tuesday?"
+        )
+        XCTAssertFalse(editedComposer.canUndoAssistantDraft)
+        XCTAssertEqual(editedComposer.body, "I already rewrote this reply.")
+
+        h.session.discardComposer()
+        XCTAssertEqual(events.map(\.outcome), [.deletedWithoutReply])
+    }
+
 }
 #endif

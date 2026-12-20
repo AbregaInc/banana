@@ -45,14 +45,29 @@ private struct MailDraftMarker: View {
     let draft: MailDraftID
     @State private var loaded: MailDraft?
 
+    private var isOvernightAI: Bool { draft.isOvernightAI }
+
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            Image(systemName: "square.and.pencil")
-                .foregroundStyle(DS.Palette.danger)
+            Image(systemName: isOvernightAI ? "sparkles" : "square.and.pencil")
+                .foregroundStyle(isOvernightAI ? DS.Palette.accent : DS.Palette.danger)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: DS.Space.hair) {
-                Text(headerTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(DS.Palette.danger)
+                HStack(spacing: DS.Space.xs) {
+                    Text(headerTitle)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(isOvernightAI ? DS.Palette.accent : DS.Palette.danger)
+                    if isOvernightAI {
+                        Label("AI draft", systemImage: "sparkles")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(DS.Palette.accent)
+                            .padding(.horizontal, DS.Space.xs)
+                            .padding(.vertical, DS.Space.hair)
+                            .background(DS.Palette.accent.opacity(DS.Tint.soft), in: Capsule())
+                            .accessibilityLabel("AI prepared draft")
+                            .accessibilityIdentifier(MailID.draftMarkerAIBadge)
+                    }
+                }
                 if let recipientLine {
                     Text(recipientLine)
                         .font(.caption)
@@ -115,11 +130,12 @@ private struct MailDraftMarker: View {
 struct MailComposerSheet: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
+    @StateObject private var assistant = MailComposerAssistantCoordinator()
 
     var body: some View {
         #if os(macOS)
         ScrollView {
-            MailComposerView(session: session, model: model, frame: .sheet)
+            MailComposerView(session: session, model: model, frame: .sheet, sharedAssistant: assistant)
                 .padding(DS.Space.l)
         }
         .toastHost(edge: .top)
@@ -127,7 +143,7 @@ struct MailComposerSheet: View {
         #else
         ScrollViewReader { proxy in
             ScrollView {
-                MailComposerView(session: session, model: model, frame: .sheet)
+                MailComposerView(session: session, model: model, frame: .sheet, sharedAssistant: assistant)
                     .padding(DS.Space.l)
                 Color.clear.frame(height: 1).id("composer.bottom")
             }
@@ -140,7 +156,12 @@ struct MailComposerSheet: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if model.timePicker == nil {
-                MailComposerFooter(session: session, model: model, showsTools: false)
+                MailComposerFooter(
+                    session: session,
+                    model: model,
+                    showsTools: false,
+                    onAsk: MailDraftAssistant.isAvailable ? { assistant.beginAsking() } : nil
+                )
                     .disabled(model.isResolving)
                     .padding(.horizontal, DS.Space.l)
                     .padding(.vertical, DS.Space.xs)

@@ -16,6 +16,7 @@ extension MailID {
     static let compose = "mail.list.compose"
     static let replyMenu = "mail.conversation.reply"
     static let draftMarker = "mail.conversation.draft"
+    static let draftMarkerAIBadge = "mail.conversation.draft.ai"
     static let continueDraft = "mail.conversation.draft.continue"
 
     static func suggestion(_ address: String) -> String {

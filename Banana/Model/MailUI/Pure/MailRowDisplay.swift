@@ -14,6 +14,7 @@ struct MailRowDisplay: Equatable, Sendable {
     var hasAttachment: Bool
     var isInvitation: Bool
     var draft: String?
+    var isAIDraft: Bool
     var isSending: Bool
     var scheduled: String?
     var isLate: Bool
@@ -42,8 +43,12 @@ struct MailRowDisplay: Equatable, Sendable {
         isInvitation = row.isInvitation
         if case .keptAfterRemoval? = row.reason { isKeptAfterRemoval = true } else { isKeptAfterRemoval = false }
         switch row.reason {
-        case .draft(let firstLine)?: draft = firstLine
-        default: draft = nil
+        case .draft(let firstLine, let isAI)?:
+            draft = firstLine
+            isAIDraft = isAI
+        default:
+            draft = nil
+            isAIDraft = false
         }
         if case .held? = row.reason { isSending = true } else { isSending = false }
         if case .scheduled(let at, _, let late)? = row.reason {

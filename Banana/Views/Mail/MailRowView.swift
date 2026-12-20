@@ -199,6 +199,10 @@ private struct MailRowFace: View {
 private enum MailRowSnippet {
     static func text(_ display: MailRowDisplay) -> Text {
         if let draft = display.draft {
+            if display.isAIDraft {
+                let badge = Text("\(Image(systemName: "sparkles")) AI draft").foregroundStyle(DS.Palette.accent)
+                return draft.isEmpty ? badge : Text("\(badge) \u{00B7} \(draft)")
+            }
             let word = Text("Draft").foregroundStyle(DS.Palette.danger)
             return draft.isEmpty ? word : Text("\(word) \u{00B7} \(draft)")
         }

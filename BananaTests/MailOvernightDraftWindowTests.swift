@@ -77,4 +77,28 @@ final class MailOvernightDraftWindowTests: XCTestCase {
         XCTAssertEqual(reenabled.enabledAccounts(from: ["a@plan.example", "b@plan.example"]),
                        ["a@plan.example", "b@plan.example"])
     }
+
+    func testOvernightRunSummaryFormatsCountsAndFailures() throws {
+        let finished = at(5, 2, 15)
+        let quiet = MailOvernightRunSummary(finishedAt: finished, drafted: 0, notNeeded: 3, needsOwner: 0, failed: 0, errors: [])
+        XCTAssertTrue(quiet.hasActivity)
+        XCTAssertFalse(quiet.hasFailures)
+        XCTAssertNil(quiet.statusText)
+
+        let drafted = MailOvernightRunSummary(finishedAt: finished, drafted: 2, notNeeded: 1, needsOwner: 1, failed: 0, errors: [])
+        XCTAssertFalse(drafted.hasFailures)
+        XCTAssertEqual(drafted.statusText, "Overnight drafts: 2 drafts · 1 needs review")
+
+        let failed = MailOvernightRunSummary(finishedAt: finished, drafted: 1, notNeeded: 0, needsOwner: 0, failed: 1, errors: ["noor@plan.example: NSURLErrorDomain -1001"])
+        XCTAssertTrue(failed.hasFailures)
+        XCTAssertEqual(failed.statusText, "Overnight drafting: 1 draft · 1 failed")
+
+        let listError = MailOvernightRunSummary(finishedAt: finished, drafted: 0, notNeeded: 0, needsOwner: 0, failed: 0, errors: ["noor@plan.example: couldn’t list mail (NSURLErrorDomain -1009)"])
+        XCTAssertTrue(listError.hasActivity)
+        XCTAssertTrue(listError.hasFailures)
+        XCTAssertEqual(listError.statusText, "Overnight drafting failed · noor@plan.example: couldn’t list mail (NSURLErrorDomain -1009)")
+
+        let encoded = try JSONEncoder().encode(failed)
+        XCTAssertEqual(try JSONDecoder().decode(MailOvernightRunSummary.self, from: encoded), failed)
+    }
 }
