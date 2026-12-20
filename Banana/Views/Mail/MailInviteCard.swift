@@ -60,15 +60,24 @@ struct MailInviteCalendar {
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-missing") { return nil }
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-failed") { throw URLError(.notConnectedToInternet) }
             #endif
-            let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86_400)) ?? Date()
+            let meeting = sampleMeeting
             return MailInviteEvent(calendarID: "sample", eventID: "sample", title: "Design review",
-                                   start: start, end: start.addingTimeInterval(45 * 60), isAllDay: false, response: nil)
+                                   start: meeting.start, end: meeting.end, isAllDay: false, response: nil)
         },
         answer: { _, _, _ in },
         decline: { _, _ in },
         answerByEmail: { _, _, _, _ in },
         pendingAnswer: { _, _, _, _ in nil },
         acceptProposal: { _, _, _ in })
+
+    private static var sampleMeeting: DateInterval {
+        #if DEBUG || MAIL_FIXTURES
+        return MailFixtureConversations.invitedMeeting
+        #else
+        let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86_400)) ?? Date()
+        return DateInterval(start: start, duration: 45 * 60)
+        #endif
+    }
 
     @MainActor private static func meeting(_ event: MailInviteEvent) -> MeetingInfo {
         MeetingInfo(start: event.start, end: event.end, coordinate: nil, address: nil, isVirtual: false,

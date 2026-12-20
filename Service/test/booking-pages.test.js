@@ -394,3 +394,16 @@ test("the code page carries the Turnstile site key and a place for it", () => {
   assert.match(html, /<div id="ts"><\/div>/);
   assert.equal(JSON.parse(/<script type="application\/json" id="bk">([\s\S]*?)<\/script>/.exec(pages.code({ email: "a@b.co" }).html)[1]).ts, null);
 });
+
+test("the booking script refreshes D.c from responses and restores the card on non-OK undo answers", () => {
+  const src = sources().times;
+  const apiSrc = src.slice(src.indexOf("const api ="), src.indexOf("const iso ="));
+  assert.match(apiSrc, /headers\.get\("x-csrf-token"\)/);
+  assert.match(apiSrc, /j\.csrf/);
+  assert.match(apiSrc, /D\.c\s*=/);
+  const undoSrc = src.slice(src.indexOf("const undoLate ="), src.indexOf("function revert("));
+  assert.match(undoSrc, /if \(ok\(r\)\) return;/);
+  assert.match(undoSrc, /shown\(o\)/);
+  assert.match(undoSrc, /follow\(o, 0\)/);
+  assert.match(undoSrc, /r\.s === 409 \? "Too late to undo" : oops\(r\)/);
+});
