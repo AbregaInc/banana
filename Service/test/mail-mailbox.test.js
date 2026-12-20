@@ -1156,3 +1156,169 @@ test("delayed mail uses topmost Received delivery time and minimal reads never r
   }, { floor: 250, now: wed + 4_000 });
   assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, wed);
 });
+
+test("senderPolicy and fresh feed do not stall behind active senderBackfill", async () => {
+  const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
+  for (let i = 1; i <= 6; i++) t.gmail.messages.get(`m${i}`).from = `sender${i}@shop.example`;
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+  const rawDb = new DatabaseSync(dbPath);
+  rawDb.exec("DELETE FROM meta WHERE key = 'sender_backfill'");
+  rawDb.close();
+  const realGet = t.s.deps.blobs.get.bind(t.s.deps.blobs);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let held = false;
+  t.s.deps.blobs.get = async (key) => {
+    if (!held && key.startsWith("mail/")) {
+      held = true;
+      startedResolve();
+      await gate;
+    }
+    return realGet(key);
+  };
+  await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+  const runTask = t.s.mailboxes.due();
+  await started;
+  const policyRes = await policyRequest(t, t.phone, "spam@shop.example", { blocked: true, revision: 0, operation: policyOperation(101) });
+  assert.equal(policyRes.status, 200);
+  assert.equal(policyRes.json.blocked, true);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  t.s.advance(3_000);
+  const feedRes = await t.feed(t.phone, { after: cursor, fresh: true });
+  assert.equal(feedRes.status, 200);
+  assert.deepEqual(t.latest(feedRes.json.entries).get("m1").labels, []);
+  t.gmail.remove("m2");
+  t.s.advance(3_000);
+  const dropRes = await t.feed(t.phone, { after: feedRes.json.cursor, fresh: true });
+  assert.equal(dropRes.status, 200);
+  assert.equal(t.latest(dropRes.json.entries).get("m2").deleted, true);
+  release();
+  await runTask;
+  t.s.deps.blobs.get = realGet;
+});
+
+test("senderPolicy and fresh feed do not stall behind active textStep and tolerate concurrent dropContent", async () => {
+  const t = await mailbox({ count: 3, labels: () => ["INBOX"] });
+  t.gmail.messages.get("m1").attachments = [{ filename: "report.pdf", text: "quarterly numbers" }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let held = false;
+  t.s.deps.ai = {
+    async toMarkdown(doc) {
+      if (!held) {
+        held = true;
+        startedResolve();
+        await gate;
+      }
+      return { name: doc.name, format: "markdown", data: "extracted text" };
+    },
+  };
+  assert.equal((await t.feed(t.phone)).status, 200);
+  const runTask = t.drain(async () => (await t.status())?.counts.textTodo === 0, 50);
+  await started;
+  const policyRes = await policyRequest(t, t.phone, "pdfspam@shop.example", { blocked: true, revision: 0, operation: policyOperation(102) });
+  assert.equal(policyRes.status, 200);
+  assert.equal(policyRes.json.blocked, true);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  t.gmail.remove("m1");
+  t.s.advance(3_000);
+  const feedRes = await t.feed(t.phone, { fresh: true });
+  assert.equal(feedRes.status, 200);
+  const entries = t.latest(feedRes.json.entries);
+  assert.deepEqual(entries.get("m2").labels, []);
+  assert.equal(entries.get("m1").deleted, true);
+  release();
+  await runTask;
+  const textKey = `mail/${await sha256Hex("sub-noor")}/${await sha256Hex("m1")}/a-${await sha256Hex("banana-attachment-text-v1")}`;
+  assert.equal(await t.s.deps.blobs.head(textKey), null);
+});
+
+test("fetchNext yields syncLock early when an interactive fresh feed arrives mid-batch", async () => {
+  const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  for (let i = 7; i <= 10; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+  t.s.advance(11_000);
+  assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+  const realRead = t.s.google.mailRead;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let fullCount = 0;
+  let freshDoneAtFullCount = null;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "message" && request.query.some((q) => q.name === "format" && q.value === "full")) {
+      fullCount++;
+      if (fullCount === 1) {
+        startedResolve();
+        await gate;
+      }
+    }
+    return realRead(token, request);
+  };
+  await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+  const runTask = t.s.mailboxes.due();
+  await started;
+  t.s.advance(3_000);
+  const feedTask = t.feed(t.phone, { fresh: true }).then((res) => {
+    freshDoneAtFullCount = fullCount;
+    return res;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [feedRes] = await Promise.all([feedTask, runTask]);
+  assert.equal(feedRes.status, 200);
+  assert.equal(freshDoneAtFullCount, 1);
+  t.s.google.mailRead = realRead;
+});
+
+test("background alarm steps throw Retry instead of sleeping when pacing is backed up", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  let sleepCalls = 0;
+  const realSleep = t.s.deps.sleep;
+  t.s.deps.sleep = async (ms) => { sleepCalls++; return realSleep(ms); };
+  const start = t.s.now();
+  await t.s.db.run("UPDATE mail_read_pacing SET next_at = ? WHERE google_sub = 'sub-noor'", start + 8_000);
+  await t.s.mailboxes.get("sub-noor").wake();
+  await t.s.mailboxes.due();
+  assert.equal(sleepCalls, 0);
+  assert.ok(t.s.mailboxes.wakes()["sub-noor"] >= start + 8_000);
+  t.s.deps.sleep = realSleep;
+});
+
+test("wipe during active maintenanceLock leaves no orphaned rows, blobs, or unhandled rejections", async () => {
+  const t = await mailbox({ count: 3, labels: () => ["INBOX"] });
+  t.gmail.messages.get("m1").attachments = [{ filename: "contract.pdf", text: "terms" }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  t.s.deps.ai = {
+    async toMarkdown(doc) {
+      startedResolve();
+      await gate;
+      return { name: doc.name, format: "markdown", data: "converted" };
+    },
+  };
+  assert.equal((await t.feed(t.phone)).status, 200);
+  const runTask = t.drain(async () => (await t.status()) === null, 50);
+  await started;
+  const wipeTask = t.s.mailboxes.get("sub-noor").wipe();
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await Promise.all([wipeTask, runTask]);
+  const prefix = `mail/${await sha256Hex("sub-noor")}/`;
+  assert.deepEqual(await t.s.deps.blobs.list(prefix, 100), []);
+  assert.equal(await t.status(), null);
+  assert.equal(await t.s.count("mail_mailboxes"), 0);
+});

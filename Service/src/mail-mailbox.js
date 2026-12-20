@@ -473,7 +473,7 @@ export function contentStates(port, ids) {
 }
 
 export function drop(port) {
-  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied", "sender_seen"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
+  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied", "sender_seen", "text", "text_todo"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
   banana.delete(port);
 }
 
