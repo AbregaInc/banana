@@ -32,6 +32,10 @@ final class GmailHTTP: GmailAPI, GmailDraftAPI, @unchecked Sendable {
     deinit { session.invalidateAndCancel() }
 
     func profile(token: String) async throws -> GmailProfile { try await get(["profile"], token: token) }
+    func sendAs(token: String) async throws -> [GmailSendAs] {
+        let list: GmailSendAsList = try await get(["settings", "sendAs"], token: token)
+        return list.sendAs ?? []
+    }
     func labels(token: String) async throws -> [GmailLabel] {
         let list: GmailLabelList = try await get(["labels"], token: token)
         guard let labels = list.labels else { throw GmailError.malformed }

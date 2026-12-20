@@ -223,7 +223,7 @@ export function createGoogle(config, fetchImpl, now = Date.now) {
     },
 
     async mailRead(accessToken, request) {
-      const resource = {drafts:'drafts',draft:'drafts',profile:'profile',labels:'labels',messages:'messages',history:'history',
+      const resource = {drafts:'drafts',draft:'drafts',profile:'profile',labels:'labels',sendAs:'settings/sendAs',messages:'messages',history:'history',
         message:'messages',thread:'threads',attachment:'messages'}[request.resource];
       let path = resource;
       if (request.id) path += '/' + encodeURIComponent(request.id);
