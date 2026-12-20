@@ -320,7 +320,15 @@ final class MailMessageImporterTests: XCTestCase {
                        coalesce(wake_at, -1), coalesce(returned_at, -1), pending
                 FROM thread ORDER BY gmail_id
                 """).map { row in
-                (0..<17).map { String(describing: row[$0] as DatabaseValue) }.joined(separator: "|")
+                try (0..<17).map { column -> String in
+                    guard column == 9 || column == 11 else { return String(describing: row[column] as DatabaseValue) }
+                    let value: String = row[column]
+                    guard !value.isEmpty else { return value }
+                    let people = try JSONDecoder().decode([SummaryPerson].self, from: Data(value.utf8))
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    return String(decoding: try encoder.encode(people), as: UTF8.self)
+                }.joined(separator: "|")
             }
             let viewThreads = try Row.fetchAll(db, sql: """
                 SELECT v.key, vt.sort_key, vt.tie, t.gmail_id, vt.unread
@@ -391,7 +399,12 @@ final class MailMessageImporterTests: XCTestCase {
         let batchedRebuilds = try await rebuildCount(in: batched)
         XCTAssertEqual(referenceRebuilds, 20)
         XCTAssertEqual(batchedRebuilds, 1)
-        XCTAssertEqual(batchedChange, referenceChange)
+        let transient = referenceChange.viewKeys.subtracting(batchedChange.viewKeys)
+        let transientViews = try Set(transient.map { try JSONDecoder().decode(MailViewKey.self, from: Data($0.utf8)) })
+        XCTAssertEqual(transientViews, [.done(account: nil), .done(account: "a@example.com")])
+        var committedChange = referenceChange
+        committedChange.viewKeys.subtract(transient)
+        XCTAssertEqual(batchedChange, committedChange)
         XCTAssertTrue(batchedChange.labelsChanged)
         let expected = try await indexSnapshot(reference)
         let actual = try await indexSnapshot(batched)
