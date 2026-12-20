@@ -435,6 +435,12 @@ actor MailRankedIndex {
     }
 
     nonisolated func page(_ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int) async throws -> Page? {
+        try await rankedPage(text, allowed: grants, before: before, limit: limit, additionalCandidates: 0)
+    }
+
+    private nonisolated func rankedPage(
+        _ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int, additionalCandidates: Int
+    ) async throws -> Page? {
         let allowed = Set(grants.map { $0.lowercased() })
         let tokens = Self.words(text)
         guard !allowed.isEmpty, !tokens.isEmpty else { return Page() }
@@ -460,7 +466,7 @@ actor MailRankedIndex {
         let access = accounts.map { "account:\($0)" }.joined(separator: " OR ")
         let expression = (scoped.all ? "" : "(\(access))^0 AND ") + "(" + clauses.joined(separator: " OR ") + ")"
         let query = TantivySearchQuery(
-            queryStr: expression, defaultFields: Self.fields.filter { $0 != "attachments" }, fuzzyFields: [], topDocLimit: 200, topDocOffset: 0)
+            queryStr: expression, defaultFields: Self.fields.filter { $0 != "attachments" }, fuzzyFields: [], topDocLimit: UInt32(200 + additionalCandidates), topDocOffset: 0)
         func matches(_ query: TantivySearchQuery) throws -> [Int64] {
             try engine.searchDocIds(query: query, idField: "id")
                 .sorted { $0.score == $1.score ? $0.docId < $1.docId : $0.score > $1.score }
@@ -473,13 +479,13 @@ actor MailRankedIndex {
             let filename = tokens.map { "filename:" + $0 }.joined(separator: " AND ")
             let fileQuery = TantivySearchQuery(
                 queryStr: (scoped.all ? "" : "(\(access))^0 AND ") + "(" + filename + ")",
-                defaultFields: ["filename"], fuzzyFields: [], topDocLimit: 50, topDocOffset: 0)
+                defaultFields: ["filename"], fuzzyFields: [], topDocLimit: UInt32(50 + additionalCandidates), topDocOffset: 0)
             fileMatches = try matches(fileQuery)
         }
         let fileIDs = fileMatches
         let attachQuery = TantivySearchQuery(
             queryStr: (scoped.all ? "" : "(\(access))^0 AND ") + "(" + tokens.map { "attachments:" + $0 }.joined(separator: " AND ") + ")",
-            defaultFields: ["attachments"], fuzzyFields: [], topDocLimit: 50, topDocOffset: 0)
+            defaultFields: ["attachments"], fuzzyFields: [], topDocLimit: UInt32(50 + additionalCandidates), topDocOffset: 0)
         let attachIDs = try matches(attachQuery)
         try Task.checkCancellation()
         let readerState = self.readerState
@@ -571,7 +577,12 @@ actor MailRankedIndex {
             let byThread = Dictionary(uniqueKeysWithValues: hydrated.map { ($0.threadPK, $0) })
             return Page(ids: result, rows: visible.compactMap { byThread[$0] }, offset: offset, needsSync: needsSync)
         }
-        return readerState.isCurrent(snapshot.revision) ? page : nil
+        guard readerState.isCurrent(snapshot.revision) else { return nil }
+        if additionalCandidates == 0, page?.needsSync == true, page?.ids.isEmpty == true,
+           candidates.count == 200 || fileIDs.count == 50 || attachIDs.count == 50 {
+            return try await rankedPage(text, allowed: grants, before: before, limit: limit, additionalCandidates: Self.commitBatch)
+        }
+        return page
     }
 }
 #endif
