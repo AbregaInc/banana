@@ -19,7 +19,7 @@ struct MailListColumn: View {
                 .id(scope)
                 .accessibilityIdentifier(MailID.list)
                 .overlay {
-                    MailEmptyState(feed: session.feed, scope: scope, isSample: session.isSample) {
+                    MailEmptyState(feed: session.feed, source: session.source, scope: scope, isSample: session.isSample) {
                         if case .search = scope.place { session.retrySearch() }
                         else { session.source.checkNow() }
                     }.id(scope)
@@ -545,9 +545,13 @@ struct MailSearchResultCount: View {
 
 private struct MailEmptyState: View {
     @ObservedObject var feed: MailListFeed
+    let source: any MailSource
     let scope: MailScope
     let isSample: Bool
     var retry: () -> Void
+    @State private var accounts: [MailAccount]?
+    @State private var observation: MailObservation?
+    @ObservedObject private var actions = MailAccountActions.shared
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
@@ -619,21 +623,52 @@ private struct MailEmptyState: View {
         }
     }
 
-    @ViewBuilder private var standardEmptyBody: some View {
-        if !isSample {
-            if feed.shown.remote == .pending {
+    private var standardEmptyBody: some View {
+        ZStack {
+            switch MailMailboxEmptyState(
+                accounts: accounts ?? source.accounts,
+                scope: scope,
+                remote: feed.shown.remote,
+                isSample: isSample
+            ) {
+            case .downloading:
                 ProgressView("Downloading mail…")
-            } else if feed.shown.remote == .failed {
+            case .failed:
                 VStack { Text("Mail couldn’t download."); Button("Retry", action: retry) }
-            } else {
-                ContentUnavailableView("No downloaded mail", systemImage: "tray",
-                    description: Text("Connect Google and allow Mail above. Downloaded messages will appear here."))
+            case .disconnected(let account):
+                ContentUnavailableView {
+                    Label("Mail isn’t connected", systemImage: "tray")
+                } description: {
+                    Text("Connect Google and allow Mail to download messages.")
+                } actions: {
+                    if let live = source.liveMailSource {
+                        Button("Connect Mail") {
+                            if let account {
+                                actions.allow(account, source: live)
+                            } else {
+                                actions.add(source: live)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(actions.busy)
+                    }
+                }
+            case .empty:
+                emptyCheckmark(
+                    scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))",
+                    showSampleReset: isSample && scope.mailbox == .inbox && scope.filters.isEmpty
+                )
             }
-        } else {
-            emptyCheckmark(
-                scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))",
-                showSampleReset: scope.mailbox == .inbox && scope.filters.isEmpty
-            )
+        }
+        .onAppear {
+            observation?.cancel()
+            observation = source.observeAccounts { new in
+                if accounts != new { accounts = new }
+            }
+        }
+        .onDisappear {
+            observation?.cancel()
+            observation = nil
         }
     }
 
