@@ -22,7 +22,7 @@ public enum WhatsAppAction {
     case contacts, groups, linkedAccount
     case vote(chat: String, poll: String, options: [String])
     case createPoll(chat: String, question: String, options: [String], multiple: Bool)
-    case attach(chat: String, file: URL, caption: String, quote: String = "", sender: String = "")
+    case attach(chat: String, file: URL, caption: String, quote: String = "", sender: String = "", mentions: [String] = [])
     case voice(chat: String, file: URL)
     case reply(chat: String, message: String, sender: String, text: String, mentions: [String] = [])
     case forward(chat: String, message: String, to: String)
@@ -43,6 +43,11 @@ extension WhatsAppAction {
     public static func message(_ chat: String, text: String, mentions: [WhatsAppMention]) -> Self {
         let (wire, jids) = WhatsAppMention.outgoing(text, mentions: mentions)
         return .send(chat, wire, mentions: jids)
+    }
+
+    public static func attachment(_ chat: String, file: URL, caption: String, quote: String = "", sender: String = "", mentions: [WhatsAppMention]) -> Self {
+        let (wire, jids) = WhatsAppMention.outgoing(caption, mentions: mentions)
+        return .attach(chat: chat, file: file, caption: wire, quote: quote, sender: sender, mentions: jids)
     }
 
     public func acknowledged(_ data: Data, in chat: String, names: WhatsAppNames) -> Bool {
@@ -198,7 +203,7 @@ public struct WhatsAppModule {
                   Set(options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }).count == options.count else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json","send","poll","--to",chat,"--question",question,"--multi",String(multiple ? options.count : 1)]
             arguments += options.flatMap { ["--option",$0] }
-        case let .attach(chat, file, caption, quote, sender):
+        case let .attach(chat, file, caption, quote, sender, mentions):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json","send","file","--to",chat,"--file",file.path]
@@ -207,6 +212,7 @@ public struct WhatsAppModule {
                 arguments += ["--reply-to", quote]
                 if !sender.isEmpty { try validate(sender); arguments += ["--reply-to-sender", sender] }
             }
+            for jid in mentions { try validate(jid); guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }; arguments += ["--mention", jid] }
         case let .voice(chat,file):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }

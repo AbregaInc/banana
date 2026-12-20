@@ -56,6 +56,10 @@ extension MessagingRelayAction {
     func whatsAppMessage(_ text: String) -> WhatsAppAction {
         .message(chatJID, text: text, mentions: whatsAppMentions)
     }
+
+    func whatsAppAttachment(file: URL) -> WhatsAppAction {
+        .attachment(chatJID, file: file, caption: text ?? "", mentions: whatsAppMentions)
+    }
     #endif
 }
 

@@ -709,7 +709,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let action: WhatsAppAction
         if let path = item.attachmentPath {
             action = .attach(chat: item.chatJID, file: URL(fileURLWithPath: path), caption: item.wireText,
-                             quote: item.quoteID, sender: item.quoteSender)
+                             quote: item.quoteID, sender: item.quoteSender, mentions: item.mentionJIDs)
         } else if !item.quoteID.isEmpty {
             action = .reply(chat: item.chatJID, message: item.quoteID, sender: item.quoteSender,
                             text: item.wireText, mentions: item.mentionJIDs)

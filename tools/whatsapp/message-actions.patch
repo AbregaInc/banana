@@ -251,6 +251,25 @@
  	case "edit":
  		return executeDelegatedEdit(ctx, a, req)
  	case markReadKind:
+@@ -647,6 +663,10 @@
+ 	if err != nil {
+ 		return sendDelegateResponse{}, err
+ 	}
++	mentionedJIDs, err := parseMentionedJIDs(req.Mentions)
++	if err != nil {
++		return sendDelegateResponse{}, err
++	}
+ 	toJID, err := resolveRecipient(a, req.To, recipientOptions{pick: req.Pick, asJSON: true})
+ 	if err != nil {
+ 		return sendDelegateResponse{}, err
+@@ -663,6 +683,7 @@
+ 			mediaAs:       mediaAs,
+ 			replyTo:       req.ReplyTo,
+ 			replyToSender: req.ReplyToSender,
++			mentions:      mentionedJIDs,
+ 			ptt:           req.PTT || req.Kind == "voice",
+ 			maxSize:       maxSize,
+ 		})
 --- a/cmd/wacli/messages_delete.go
 +++ b/cmd/wacli/messages_delete.go
 @@ -41,6 +41,15 @@
@@ -601,4 +620,156 @@
 +		return sendDelegateResponse{}, err
 +	}
 +	return sendDelegateResponse{OK: true, To: chat.String(), Action: "timer", Selected: []string{req.Message}}, nil
++}
+--- a/cmd/wacli/send_file_cmd.go
++++ b/cmd/wacli/send_file_cmd.go
+@@ -21,6 +21,7 @@
+ 	var mediaAs string
+ 	var replyTo string
+ 	var replyToSender string
++	var mentions []string
+ 	var ptt bool
+ 	maxSizeMB := int64(maxSendFileSize / (1024 * 1024))
+ 	postSendWait := postSendRetryReceiptWait
+@@ -67,6 +68,7 @@
+ 					As:             mediaAs,
+ 					ReplyTo:        replyTo,
+ 					ReplyToSender:  replyToSender,
++					Mentions:       mentions,
+ 					PTT:            ptt,
+ 					MaxSizeBytes:   maxSize,
+ 					PostSendWaitMS: durationMillis(postSendWait),
+@@ -97,6 +99,11 @@
+ 				return err
+ 			}
+ 
++			mentionedJIDs, err := parseMentionedJIDs(mentions)
++			if err != nil {
++				return err
++			}
++
+ 			res, err := runFileSendOperation(ctx, reconnectForSend(a), filePath, func(ctx context.Context) (sendFileOutcome, error) {
+ 				return sendFile(ctx, a, toJID, filePath, sendFileOptions{
+ 					filename:      filename,
+@@ -105,6 +112,7 @@
+ 					mediaAs:       mediaAs,
+ 					replyTo:       replyTo,
+ 					replyToSender: replyToSender,
++					mentions:      mentionedJIDs,
+ 					ptt:           ptt,
+ 					maxSize:       maxSize,
+ 				})
+@@ -138,6 +146,7 @@
+ 	cmd.Flags().StringVar(&mediaAs, "as", sendMediaTypeAuto, "force WhatsApp media type (auto|document|audio|image|video)")
+ 	cmd.Flags().StringVar(&replyTo, "reply-to", "", "message ID to quote/reply to")
+ 	cmd.Flags().StringVar(&replyToSender, "reply-to-sender", "", "sender JID of the quoted message (required for unsynced group replies)")
++	cmd.Flags().StringArrayVar(&mentions, "mention", nil, "phone number or user JID to mention (repeatable)")
+ 	cmd.Flags().BoolVar(&ptt, "ptt", false, "send OGG/Opus audio as a WhatsApp voice note")
+ 	cmd.Flags().Int64Var(&maxSizeMB, "max-size-mb", maxSizeMB, "largest file to send, in MiB; the file is read into memory (max 2048, WhatsApp's document limit)")
+ 	cmd.Flags().DurationVar(&postSendWait, "post-send-wait", postSendRetryReceiptWait, "keep the connection alive after send so retry receipts can be handled (0 disables)")
+--- a/cmd/wacli/send_file.go
++++ b/cmd/wacli/send_file.go
+@@ -52,6 +52,7 @@
+ 	mediaAs       string
+ 	replyTo       string
+ 	replyToSender string
++	mentions      []string
+ 	ptt           bool
+ 	// maxSize is the upload cap in bytes; 0 means maxSendFileSize.
+ 	maxSize int64
+@@ -113,8 +114,9 @@
+ 	if isNewsletter && (strings.TrimSpace(opts.replyTo) != "" || strings.TrimSpace(opts.replyToSender) != "") {
+ 		return sendFileOutcome{}, fmt.Errorf("quoted file replies are not supported for channels")
+ 	}
+-	// Quote before uploading, so a message that cannot be quoted is refused
+-	// without spending an upload.
++	if isNewsletter && len(opts.mentions) > 0 {
++		return sendFileOutcome{}, fmt.Errorf("mentions are not supported for channels")
++	}
+ 	var replyContext *waProto.ContextInfo
+ 	if !isNewsletter {
+ 		replyContext, err = buildReplyContextInfo(ctx, a.WA(), a.DB(), to, opts.replyTo, opts.replyToSender)
+@@ -122,6 +124,7 @@
+ 			return sendFileOutcome{}, err
+ 		}
+ 	}
++	fileContext := mergeSendFileContextInfo(replyContext, opts.mentions)
+ 
+ 	var up whatsmeow.UploadResponse
+ 	if isNewsletter {
+@@ -174,7 +177,7 @@
+ 			Title:         proto.String(name),
+ 		}
+ 	}
+-	attachSendFileReplyContext(msg, replyContext)
++	attachSendFileReplyContext(msg, fileContext)
+ 
+ 	var id types.MessageID
+ 	if isNewsletter {
+@@ -471,6 +474,20 @@
+ 	return mb * 1024 * 1024, nil
+ }
+ 
++func mergeSendFileContextInfo(reply *waProto.ContextInfo, mentions []string) *waProto.ContextInfo {
++	if len(mentions) == 0 {
++		return reply
++	}
++	var info *waProto.ContextInfo
++	if reply != nil {
++		info = proto.Clone(reply).(*waProto.ContextInfo)
++	} else {
++		info = &waProto.ContextInfo{}
++	}
++	info.MentionedJID = append([]string(nil), mentions...)
++	return info
++}
++
+ func attachSendFileReplyContext(msg *waProto.Message, info *waProto.ContextInfo) {
+ 	if info == nil {
+ 		return
+--- /dev/null
++++ b/cmd/wacli/banana_file_mentions_test.go
+@@ -0,0 +1,43 @@
++package main
++
++import (
++	"slices"
++	"testing"
++
++	waProto "go.mau.fi/whatsmeow/binary/proto"
++	"google.golang.org/protobuf/proto"
++)
++
++func TestBananaSendFileCommandExposesMentionFlag(t *testing.T) {
++	cmd := newSendFileCmd(&rootFlags{})
++	if cmd.Flags().Lookup("mention") == nil {
++		t.Fatal("missing --mention flag on send file")
++	}
++}
++
++func TestBananaSendFileContextInfoMergesMentionsAndReply(t *testing.T) {
++	mentions := []string{"15550100123@s.whatsapp.net", "42@lid"}
++
++	image := &waProto.Message{ImageMessage: &waProto.ImageMessage{Caption: proto.String("Look @42")}}
++	attachSendFileReplyContext(image, mergeSendFileContextInfo(nil, mentions))
++	if !slices.Equal(image.GetImageMessage().GetContextInfo().GetMentionedJID(), mentions) {
++		t.Fatalf("image mentions = %v", image.GetImageMessage().GetContextInfo().GetMentionedJID())
++	}
++
++	reply := &waProto.ContextInfo{StanzaID: proto.String("orig-1"), Participant: proto.String("42@lid")}
++	video := &waProto.Message{VideoMessage: &waProto.VideoMessage{Caption: proto.String("Watch @42")}}
++	attachSendFileReplyContext(video, mergeSendFileContextInfo(reply, mentions))
++	videoInfo := video.GetVideoMessage().GetContextInfo()
++	if videoInfo.GetStanzaID() != "orig-1" || !slices.Equal(videoInfo.GetMentionedJID(), mentions) {
++		t.Fatalf("video context = %v", videoInfo)
++	}
++	if len(reply.GetMentionedJID()) != 0 {
++		t.Fatalf("original reply context mutated: %v", reply.GetMentionedJID())
++	}
++
++	doc := &waProto.Message{DocumentMessage: &waProto.DocumentMessage{Caption: proto.String("Read @42")}}
++	attachSendFileReplyContext(doc, mergeSendFileContextInfo(nil, mentions))
++	if !slices.Equal(doc.GetDocumentMessage().GetContextInfo().GetMentionedJID(), mentions) {
++		t.Fatalf("document mentions = %v", doc.GetDocumentMessage().GetContextInfo().GetMentionedJID())
++	}
 +}

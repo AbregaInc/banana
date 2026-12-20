@@ -31,7 +31,7 @@ type request struct {
 	Op, Directory, DeviceLabel, Phone, Chat, Text, Message, Owner, File, Mime string
 	Limit                                                                     int
 	Unread                                                                    bool
-	Options                                                                   []string
+	Options, Mentions                                                         []string
 }
 
 func (r request) allowsLinkedAccount(jid string) bool {
@@ -197,25 +197,97 @@ func jpegThumbnail(data []byte) []byte {
 	return out.Bytes()
 }
 
-func mediaMessage(kind string, upload whatsmeow.UploadResponse, mimeType, name, caption string, preview imagePreview) *waE2E.Message {
+type textClient interface {
+	SendText(context.Context, types.JID, string) (types.MessageID, error)
+	SendProtoMessage(context.Context, types.JID, *waE2E.Message) (types.MessageID, error)
+}
+
+func validateMentions(values []string) ([]string, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(values))
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, errors.New("Invalid mention recipient")
+		}
+		jid, err := types.ParseJID(trimmed)
+		if err != nil || jid.User == "" || jid.Device != 0 || jid.RawAgent != 0 ||
+			(jid.Server != types.DefaultUserServer && jid.Server != types.HiddenUserServer) {
+			return nil, errors.New("Invalid mention recipient")
+		}
+		for i := 0; i < len(jid.User); i++ {
+			if jid.User[i] < '0' || jid.User[i] > '9' {
+				return nil, errors.New("Invalid mention recipient")
+			}
+		}
+		normalized := jid.ToNonAD().String()
+		if _, ok := seen[normalized]; ok {
+			continue
+		}
+		seen[normalized] = struct{}{}
+		out = append(out, normalized)
+	}
+	return out, nil
+}
+
+func mentionContext(mentions []string) *waE2E.ContextInfo {
+	if len(mentions) == 0 {
+		return nil
+	}
+	return &waE2E.ContextInfo{MentionedJID: append([]string(nil), mentions...)}
+}
+
+func mediaMessage(kind string, upload whatsmeow.UploadResponse, mimeType, name, caption string, preview imagePreview, mentions []string) *waE2E.Message {
 	var captionField *string
 	if caption != "" {
 		captionField = new(caption)
 	}
+	contextInfo := mentionContext(mentions)
 	switch kind {
 	case "image":
-		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, Width: new(preview.width), Height: new(preview.height), JPEGThumbnail: preview.thumbnail}}
+		return &waE2E.Message{ImageMessage: &waE2E.ImageMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, Width: new(preview.width), Height: new(preview.height), JPEGThumbnail: preview.thumbnail, ContextInfo: contextInfo}}
 	case "video":
-		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField}}
+		return &waE2E.Message{VideoMessage: &waE2E.VideoMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, ContextInfo: contextInfo}}
 	}
-	return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, FileName: new(name), Title: new(name)}}
+	return &waE2E.Message{DocumentMessage: &waE2E.DocumentMessage{URL: new(upload.URL), DirectPath: new(upload.DirectPath), MediaKey: upload.MediaKey, FileEncSHA256: upload.FileEncSHA256, FileSHA256: upload.FileSHA256, FileLength: new(upload.FileLength), Mimetype: new(mimeType), Caption: captionField, FileName: new(name), Title: new(name), ContextInfo: contextInfo}}
 }
 
 type notSent struct{ error }
 
 func (n notSent) Unwrap() error { return n.error }
 
-func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid types.JID, chat, linked, path, mimeType, caption string) (sendReceipt, error) {
+func sendText(ctx context.Context, whatsapp textClient, db messageStore, jid types.JID, chat, linked, text string, mentions []string) (sendReceipt, error) {
+	if strings.TrimSpace(text) == "" {
+		return sendReceipt{}, notSent{errors.New("Empty message")}
+	}
+	validated, err := validateMentions(mentions)
+	if err != nil {
+		return sendReceipt{}, notSent{err}
+	}
+	var id types.MessageID
+	if len(validated) > 0 {
+		msg := &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{Text: new(text), ContextInfo: mentionContext(validated)}}
+		id, err = whatsapp.SendProtoMessage(ctx, jid, msg)
+	} else {
+		id, err = whatsapp.SendText(ctx, jid, text)
+	}
+	if err != nil {
+		return sendReceipt{}, err
+	}
+	if id == "" {
+		return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
+	}
+	return recordSent(db, store.UpsertMessageParams{ChatJID: chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: text, DisplayText: text}, chatKind(jid)), nil
+}
+
+func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid types.JID, chat, linked, path, mimeType, caption string, mentions []string) (sendReceipt, error) {
+	validated, err := validateMentions(mentions)
+	if err != nil {
+		return sendReceipt{}, notSent{err}
+	}
 	data, err := readMedia(path)
 	if err != nil {
 		return sendReceipt{}, notSent{err}
@@ -239,7 +311,7 @@ func sendMedia(ctx context.Context, whatsapp mediaClient, db messageStore, jid t
 		return sendReceipt{}, notSent{err}
 	}
 	name := filepath.Base(path)
-	id, err := whatsapp.SendProtoMessage(ctx, jid, mediaMessage(kind, upload, mimeType, name, caption, preview))
+	id, err := whatsapp.SendProtoMessage(ctx, jid, mediaMessage(kind, upload, mimeType, name, caption, preview, validated))
 	if err != nil {
 		return sendReceipt{}, err
 	}
@@ -566,23 +638,17 @@ func call(r request) (any, error) {
 			return id, a.DB().UpsertPollVote(store.PollVote{ChatJID: r.Chat, PollMsgID: msg.MsgID, VoterJID: a.WA().LinkedJID(), VoteMsgID: id, Selected: r.Options, VotedAt: time.Now()})
 		}
 		if r.File != "" {
-			receipt, err := sendMedia(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.File, r.Mime, r.Text)
+			receipt, err := sendMedia(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.File, r.Mime, r.Text, r.Mentions)
 			if refused := (notSent{}); errors.As(err, &refused) {
 				return nil, refused.error
 			}
 			return receipt, err
 		}
-		if strings.TrimSpace(r.Text) == "" {
-			return nil, errors.New("Empty message")
+		receipt, err := sendText(ctx, a.WA(), a.DB(), jid, r.Chat, linked, r.Text, r.Mentions)
+		if refused := (notSent{}); errors.As(err, &refused) {
+			return nil, refused.error
 		}
-		id, err := a.WA().SendText(ctx, jid, r.Text)
-		if err != nil {
-			return sendReceipt{}, err
-		}
-		if id == "" {
-			return sendReceipt{}, errors.New("WhatsApp did not confirm delivery")
-		}
-		return recordSent(a.DB(), store.UpsertMessageParams{ChatJID: r.Chat, MsgID: id, Timestamp: time.Now(), FromMe: true, SenderJID: linked, Text: r.Text, DisplayText: r.Text}, chatKind(jid)), nil
+		return receipt, err
 	}
 	return nil, errors.New("Unknown action")
 }

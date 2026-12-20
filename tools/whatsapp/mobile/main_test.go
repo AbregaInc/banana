@@ -392,13 +392,13 @@ func photo(t *testing.T, width, height int) []byte {
 	return out.Bytes()
 }
 
-func sendTo(t *testing.T, chat string, whatsapp *fakeMedia, db *recordingStore, path, mimeType, caption string) (sendReceipt, error) {
+func sendTo(t *testing.T, chat string, whatsapp *fakeMedia, db *recordingStore, path, mimeType, caption string, mentions ...string) (sendReceipt, error) {
 	t.Helper()
 	jid, err := types.ParseJID(chat)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return sendMedia(context.Background(), whatsapp, db, jid, chat, mediaOwner, path, mimeType, caption)
+	return sendMedia(context.Background(), whatsapp, db, jid, chat, mediaOwner, path, mimeType, caption, mentions)
 }
 
 func TestSendRequestsCarryTheFileAndItsType(t *testing.T) {
@@ -573,6 +573,132 @@ func TestAFailedOrUnconfirmedSendRecordsNothing(t *testing.T) {
 		}
 		if len(whatsapp.sent) != 1 || len(db.messages) != 0 || len(db.kinds) != 0 {
 			t.Fatal("recorded an unsent message", whatsapp.sendErr)
+		}
+	}
+}
+
+type fakeText struct {
+	plain      []string
+	protos     []*waE2E.Message
+	recipients []types.JID
+	sendErr    error
+	id         types.MessageID
+}
+
+func (f *fakeText) SendText(_ context.Context, to types.JID, text string) (types.MessageID, error) {
+	f.recipients = append(f.recipients, to)
+	f.plain = append(f.plain, text)
+	if f.sendErr != nil {
+		return "", f.sendErr
+	}
+	return f.id, nil
+}
+
+func (f *fakeText) SendProtoMessage(_ context.Context, to types.JID, message *waE2E.Message) (types.MessageID, error) {
+	f.recipients = append(f.recipients, to)
+	f.protos = append(f.protos, message)
+	if f.sendErr != nil {
+		return "", f.sendErr
+	}
+	return f.id, nil
+}
+
+func TestSendRequestsCarryMentions(t *testing.T) {
+	var r request
+	if err := json.Unmarshal([]byte(`{"op":"send","chat":"1@g.us","text":"Hi @2","mentions":["2@lid","15550100123@s.whatsapp.net"]}`), &r); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.Mentions) != 2 || r.Mentions[0] != "2@lid" || r.Mentions[1] != "15550100123@s.whatsapp.net" {
+		t.Fatalf("mentions = %v", r.Mentions)
+	}
+}
+
+func TestTextMentionsUseExtendedTextMessageAndPlainTextStaysPlain(t *testing.T) {
+	jid, err := types.ParseJID(mediaGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plainClient := &fakeText{id: "plain-1"}
+	plainDB := &recordingStore{}
+	receipt, err := sendText(context.Background(), plainClient, plainDB, jid, mediaGroup, mediaOwner, "Hello group", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt != (sendReceipt{ServerID: "plain-1", LocalCopySaved: true}) || len(plainClient.plain) != 1 || plainClient.plain[0] != "Hello group" || len(plainClient.protos) != 0 {
+		t.Fatalf("plain = %+v %+v %+v", receipt, plainClient.plain, plainClient.protos)
+	}
+
+	mentionClient := &fakeText{id: "mention-1"}
+	mentionDB := &recordingStore{}
+	mentions := []string{"15550100123@s.whatsapp.net", "42@lid", "15550100123@s.whatsapp.net"}
+	receipt, err = sendText(context.Background(), mentionClient, mentionDB, jid, mediaGroup, mediaOwner, "Hi @15550100123 @42", mentions)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt != (sendReceipt{ServerID: "mention-1", LocalCopySaved: true}) || len(mentionClient.plain) != 0 || len(mentionClient.protos) != 1 {
+		t.Fatalf("mention = %+v %+v %+v", receipt, mentionClient.plain, mentionClient.protos)
+	}
+	ext := mentionClient.protos[0].GetExtendedTextMessage()
+	if ext == nil || ext.GetText() != "Hi @15550100123 @42" {
+		t.Fatalf("extended = %v", mentionClient.protos[0])
+	}
+	got := ext.GetContextInfo().GetMentionedJID()
+	if len(got) != 2 || got[0] != "15550100123@s.whatsapp.net" || got[1] != "42@lid" {
+		t.Fatalf("mentionedJID = %v", got)
+	}
+}
+
+func TestMediaMessagesAttachContextInfoMentionedJID(t *testing.T) {
+	mentions := []string{"15550100123@s.whatsapp.net", "42@lid"}
+
+	imageClient := &fakeMedia{id: "img-1"}
+	if _, err := sendTo(t, mediaGroup, imageClient, &recordingStore{}, writeMedia(t, "photo.jpg", photo(t, 12, 12)), "image/jpeg", "Look @42", mentions...); err != nil {
+		t.Fatal(err)
+	}
+	imgMentions := imageClient.sent[0].GetImageMessage().GetContextInfo().GetMentionedJID()
+	if len(imgMentions) != 2 || imgMentions[0] != mentions[0] || imgMentions[1] != mentions[1] {
+		t.Fatalf("image mentions = %v", imgMentions)
+	}
+
+	videoClient := &fakeMedia{id: "vid-1"}
+	if _, err := sendTo(t, mediaGroup, videoClient, &recordingStore{}, writeMedia(t, "clip.mp4", []byte("stand-in video")), "video/mp4", "Watch @42", mentions...); err != nil {
+		t.Fatal(err)
+	}
+	vidMentions := videoClient.sent[0].GetVideoMessage().GetContextInfo().GetMentionedJID()
+	if len(vidMentions) != 2 || vidMentions[0] != mentions[0] || vidMentions[1] != mentions[1] {
+		t.Fatalf("video mentions = %v", vidMentions)
+	}
+
+	docClient := &fakeMedia{id: "doc-1"}
+	if _, err := sendTo(t, mediaGroup, docClient, &recordingStore{}, writeMedia(t, "notes.pdf", []byte("%PDF-1.4")), "application/pdf", "Read @42", mentions...); err != nil {
+		t.Fatal(err)
+	}
+	docMentions := docClient.sent[0].GetDocumentMessage().GetContextInfo().GetMentionedJID()
+	if len(docMentions) != 2 || docMentions[0] != mentions[0] || docMentions[1] != mentions[1] {
+		t.Fatalf("document mentions = %v", docMentions)
+	}
+}
+
+func TestInvalidMentionJIDsFailBeforeSendingOrUploading(t *testing.T) {
+	jid, err := types.ParseJID(mediaGroup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeMedia(t, "photo.jpg", photo(t, 4, 4))
+	for _, bad := range []string{"", " ", "123@g.us", "123@broadcast", "123@newsletter", "alice@s.whatsapp.net", "123:1@s.whatsapp.net", "not-a-jid"} {
+		textClient := &fakeText{id: "t"}
+		if _, err := sendText(context.Background(), textClient, &recordingStore{}, jid, mediaGroup, mediaOwner, "Hi", []string{bad}); err == nil || !errors.As(err, new(notSent)) {
+			t.Fatalf("text accepted invalid mention %q: %v", bad, err)
+		}
+		if len(textClient.plain) != 0 || len(textClient.protos) != 0 {
+			t.Fatalf("text sent with invalid mention %q", bad)
+		}
+		mediaClient := &fakeMedia{id: "m"}
+		if _, err := sendTo(t, mediaGroup, mediaClient, &recordingStore{}, path, "image/jpeg", "Hi", bad); err == nil || !errors.As(err, new(notSent)) {
+			t.Fatalf("media accepted invalid mention %q: %v", bad, err)
+		}
+		if len(mediaClient.uploads) != 0 || len(mediaClient.sent) != 0 {
+			t.Fatalf("media uploaded or sent with invalid mention %q", bad)
 		}
 	}
 }

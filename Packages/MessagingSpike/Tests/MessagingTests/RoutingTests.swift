@@ -137,6 +137,21 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     let surviving = WhatsAppMention.afterEditing(text,to: edited,mentions: [first,second])
     #expect(WhatsAppMention.outgoing(edited,mentions: surviving).1 == ["3@lid"])
     #expect(try command(.send("1@g.us","@2",mentions:["2@lid"])).suffix(2) == ["--mention","2@lid"])
+
+    let file = URL(filePath: "/tmp/fixture.jpg")
+    #expect(try command(.attach(chat: "1@g.us", file: file, caption: "Look @2", mentions: ["2@lid", "15550100123@s.whatsapp.net"])).suffix(6)
+            == ["--caption", "Look @2", "--mention", "2@lid", "--mention", "15550100123@s.whatsapp.net"])
+    for bad in ["1@g.us", "123@broadcast", "not-a-jid", ""] {
+        #expect(throws: WhatsAppFailure.self) {
+            try command(.attach(chat: "1@g.us", file: file, caption: "Look", mentions: [bad]))
+        }
+    }
+    let relayed = WhatsAppAction.attachment("1@g.us", file: file, caption: "Look @Noor", mentions: [WhatsAppMention(range: NSRange(location: 5, length: 5), jid: "2@lid", name: "Noor")])
+    #expect(try command(relayed).suffix(4) == ["--caption", "Look @2", "--mention", "2@lid"])
+    #expect(!WhatsAppMention.isValidJID("1@g.us"))
+    #expect(!WhatsAppMention.isValidJID("123:1@s.whatsapp.net"))
+    #expect(WhatsAppMention.isValidJID("15550100123@s.whatsapp.net"))
+    #expect(WhatsAppMention.isValidJID("42@lid"))
 }
 
 @Test func nativeChatHandoffAcceptsOnlyPhoneIdentities() {

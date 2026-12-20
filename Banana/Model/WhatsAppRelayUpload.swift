@@ -188,3 +188,150 @@ struct WhatsAppStagedMedia: Sendable {
         }
     }
 }
+
+struct WhatsAppMobileComposerPolicy: Equatable, Sendable {
+    let isUsingMacHub: Bool
+    let isOnline: Bool
+    let canSendNow: Bool
+    let draft: String
+    let hasAttachment: Bool
+    let attachmentReady: Bool
+
+    var requiresLiveMacForMedia: Bool {
+        isUsingMacHub && !isOnline && hasAttachment
+    }
+
+    var canSend: Bool {
+        guard canSendNow else { return false }
+        if hasAttachment {
+            return isOnline && !requiresLiveMacForMedia && attachmentReady
+        }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var prompt: String {
+        if isOnline { return "Message via WhatsApp" }
+        if requiresLiveMacForMedia { return "Add a caption" }
+        if canSendNow { return "Queue for Mac" }
+        return isUsingMacHub ? "Mac offline" : "WhatsApp offline"
+    }
+
+    var statusNotice: String? {
+        requiresLiveMacForMedia ? "Photos and videos need a live Mac connection" : nil
+    }
+}
+
+struct WhatsAppMobileComposerErrors: Equatable, Sendable {
+    var history: String?
+    var composer: String?
+
+    mutating func setHistory(_ message: String) {
+        if history != message { history = message }
+    }
+
+    mutating func clearHistory() {
+        if history != nil { history = nil }
+    }
+
+    mutating func setComposer(_ message: String) {
+        composer = message
+    }
+
+    mutating func dismissComposer() {
+        composer = nil
+    }
+}
+
+struct WhatsAppComposerDraftMetadata: Codable, Equatable, Sendable {
+    struct Attachment: Codable, Equatable, Sendable {
+        let path: String
+        let isVideo: Bool
+    }
+
+    var mentions: [MessagingRelayMention] = []
+    var attachment: Attachment?
+}
+
+struct WhatsAppComposerDraftStore {
+    struct RestoredAttachment: Equatable, Sendable {
+        let file: URL
+        let isVideo: Bool
+    }
+
+    struct Restored: Equatable, Sendable {
+        let mentions: [MessagingRelayMention]
+        let attachment: RestoredAttachment?
+    }
+
+    static let keyPrefix = "whatsappMobileComposer:"
+
+    let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    static func key(owner: String, chat: String) -> String {
+        keyPrefix + MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat)
+    }
+
+    func load(owner: String, chat: String, staging: WhatsAppStagedMedia) -> Restored {
+        let storageKey = Self.key(owner: owner, chat: chat)
+        guard let data = defaults.data(forKey: storageKey),
+              var decoded = try? JSONDecoder().decode(WhatsAppComposerDraftMetadata.self, from: data) else {
+            return Restored(mentions: [], attachment: nil)
+        }
+        var restoredAttachment: RestoredAttachment?
+        if let saved = decoded.attachment {
+            if let file = staging.current(saved.path) {
+                restoredAttachment = RestoredAttachment(file: file, isVideo: saved.isVideo)
+            } else {
+                decoded.attachment = nil
+                write(decoded, forKey: storageKey)
+            }
+        }
+        return Restored(mentions: decoded.mentions, attachment: restoredAttachment)
+    }
+
+    func save(owner: String, chat: String, mentions: [MessagingRelayMention], attachment: RestoredAttachment?) {
+        let metadata = WhatsAppComposerDraftMetadata(
+            mentions: mentions,
+            attachment: attachment.map { .init(path: $0.file.path, isVideo: $0.isVideo) }
+        )
+        write(metadata, forKey: Self.key(owner: owner, chat: chat))
+    }
+
+    func clearOnSend(owner: String, chat: String) {
+        defaults.removeObject(forKey: Self.key(owner: owner, chat: chat))
+    }
+
+    func discardAttachment(owner: String, chat: String, mentions: [MessagingRelayMention], staging: WhatsAppStagedMedia) {
+        let storageKey = Self.key(owner: owner, chat: chat)
+        if let data = defaults.data(forKey: storageKey),
+           let decoded = try? JSONDecoder().decode(WhatsAppComposerDraftMetadata.self, from: data),
+           let path = decoded.attachment?.path {
+            staging.remove(path)
+        }
+        write(WhatsAppComposerDraftMetadata(mentions: mentions, attachment: nil), forKey: storageKey)
+    }
+
+    func clearAll(staging: WhatsAppStagedMedia) {
+        let keys = defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(Self.keyPrefix) }
+        for storageKey in keys {
+            if let data = defaults.data(forKey: storageKey),
+               let decoded = try? JSONDecoder().decode(WhatsAppComposerDraftMetadata.self, from: data),
+               let path = decoded.attachment?.path {
+                staging.remove(path)
+            }
+            defaults.removeObject(forKey: storageKey)
+        }
+    }
+
+    private func write(_ metadata: WhatsAppComposerDraftMetadata, forKey storageKey: String) {
+        if metadata.mentions.isEmpty && metadata.attachment == nil {
+            defaults.removeObject(forKey: storageKey)
+        } else if let data = try? JSONEncoder().encode(metadata) {
+            defaults.set(data, forKey: storageKey)
+        }
+    }
+}
