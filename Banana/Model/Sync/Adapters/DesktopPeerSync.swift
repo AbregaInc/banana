@@ -38,19 +38,10 @@ struct DesktopHostMemory: Codable, Equatable, Sendable {
     }
 }
 
-struct DesktopPeerSyncEnvelope: Codable, Equatable, Sendable {
-    var v: Int
-    var kid: String
-    var sealed: String
-    var updatedAt: Int64
-}
+typealias DesktopPeerSyncEnvelope = SyncSealedEnvelope
 
 final class DesktopPeerSyncCrypto: Sendable {
-    enum OpenResult: Equatable, Sendable {
-        case ok(DesktopPeerRecord)
-        case missingKey
-        case invalid
-    }
+    typealias OpenResult = SyncEnvelopeOpenResult<DesktopPeerRecord>
 
     static let shared = DesktopPeerSyncCrypto()
     static let maxEnvelopeFieldBytes = 250_000
@@ -80,40 +71,29 @@ final class DesktopPeerSyncCrypto: Sendable {
 
     func seal(_ record: DesktopPeerRecord, recordID: String) -> DesktopPeerSyncEnvelope? {
         guard !recordID.isEmpty, recordID == DesktopPeerSyncAdapter.recordID(for: record.deviceId) else { return nil }
-        guard let (kid, key) = store.primaryKey() else { return nil }
-        guard let payload = try? JSONEncoder().encode(record),
-              let box = try? ChaChaPoly.seal(payload, using: key, authenticating: Self.aad(recordID: recordID, keyID: kid)) else {
-            return nil
+        return SyncEnvelopeCodec.seal(
+            record,
+            using: store,
+            updatedAt: record.updatedAtMS,
+            maxEncodedBytes: Self.maxEnvelopeFieldBytes
+        ) { keyID in
+            Self.aad(recordID: recordID, keyID: keyID)
         }
-        let envelope = DesktopPeerSyncEnvelope(
-            v: 1,
-            kid: kid,
-            sealed: box.combined.base64EncodedString(),
-            updatedAt: record.updatedAtMS
-        )
-        guard let encoded = try? JSONEncoder().encode(envelope), encoded.count <= Self.maxEnvelopeFieldBytes else {
-            return nil
-        }
-        return envelope
     }
 
     func open(_ envelope: DesktopPeerSyncEnvelope, recordID: String) -> OpenResult {
-        guard envelope.v == 1,
-              !envelope.kid.isEmpty,
-              !recordID.isEmpty,
-              let combined = Data(base64Encoded: envelope.sealed),
-              let box = try? ChaChaPoly.SealedBox(combined: combined) else {
-            return .invalid
-        }
-        guard let key = store.key(for: envelope.kid) else {
-            return .missingKey
-        }
-        guard let plaintext = try? ChaChaPoly.open(box, using: key, authenticating: Self.aad(recordID: recordID, keyID: envelope.kid)),
-              let decoded = try? JSONDecoder().decode(DesktopPeerRecord.self, from: plaintext),
-              DesktopPeerSyncAdapter.recordID(for: decoded.deviceId) == recordID else {
-            return .invalid
-        }
-        return .ok(decoded)
+        guard !recordID.isEmpty else { return .invalid }
+        return SyncEnvelopeCodec.open(
+            DesktopPeerRecord.self,
+            envelope: envelope,
+            using: store,
+            associatedData: { keyID in
+                Self.aad(recordID: recordID, keyID: keyID)
+            },
+            validate: { decoded in
+                DesktopPeerSyncAdapter.recordID(for: decoded.deviceId) == recordID
+            }
+        )
     }
 
     private static func aad(recordID: String, keyID: String) -> Data {
