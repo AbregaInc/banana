@@ -35,10 +35,6 @@ export const PENDING_ALERTS_BATCH = `SELECT event_id, id
   FROM alerts
   WHERE google_sub = ? AND calendar_id = ? AND event_id IN (SELECT value FROM json_each(?)) AND status = 'pending'`;
 
-export const SERIES_INVITATIONS_BATCH = `SELECT series_hash
-  FROM series_invitations
-  WHERE account_id = ? AND series_hash IN (SELECT value FROM json_each(?))`;
-
 export const KNOWN_SERIES_BATCH = `SELECT s.value AS series
   FROM json_each(?) s
   WHERE EXISTS (
@@ -75,8 +71,8 @@ const INSERT_EVENT_STATE_IGNORE_BATCH = `INSERT INTO event_state (google_sub, ca
   FROM json_each(?) WHERE true
   ON CONFLICT (google_sub, calendar_id, event_id) DO NOTHING`;
 
-const INSERT_SERIES_INVITATIONS_BATCH = `INSERT OR IGNORE INTO series_invitations (account_id, series_hash, first_seen_at)
-  SELECT ?, value, ? FROM json_each(?)`;
+export const CLAIM_SERIES_BATCH = `INSERT OR IGNORE INTO series_invitations (account_id, series_hash, first_seen_at)
+  SELECT ?, value, ? FROM json_each(?) RETURNING series_hash`;
 
 function* chunks(items, size) {
   for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
@@ -112,10 +108,10 @@ async function loadPendingAlerts(db, sub, calendarId, eventIds) {
   return map;
 }
 
-async function loadSeriesInvitations(db, accountId, hashes) {
+async function claimSeriesInvitations(db, accountId, hashes, now) {
   const set = new Set();
-  for (const part of chunks(hashes, READ_CHUNK)) {
-    const rows = await db.all(SERIES_INVITATIONS_BATCH, accountId, JSON.stringify(part));
+  for (const part of chunks(hashes, WRITE_CHUNK)) {
+    const rows = await db.all(CLAIM_SERIES_BATCH, accountId, now, JSON.stringify(part));
     for (const row of rows) set.add(row.series_hash);
   }
   return set;
@@ -198,9 +194,6 @@ export async function syncCalendar(deps, vault, link, calendarId) {
   }
 
   for (const key of seriesKeyMap.keys()) seriesKeyMap.set(key, await sha256Hex(key));
-  const existingInvitations = !baseline && seriesKeyMap.size
-    ? await loadSeriesInvitations(db, link.account_id, [...new Set(seriesKeyMap.values())])
-    : new Set();
   const knownSeries = !baseline && seriesIdsToCheck.size
     ? await loadKnownSeries(db, link.sub, calendarId, [...seriesIdsToCheck])
     : new Set();
@@ -212,7 +205,7 @@ export async function syncCalendar(deps, vault, link, calendarId) {
   const alertsToUpsert = new Map();
   const eventStatesToUpsert = new Map();
   const eventStatesToDelete = new Set();
-  const seriesInvitationsToInsert = new Set();
+  const claimedInvitations = await claimSeriesInvitations(db, link.account_id, [...new Set(seriesKeyMap.values())], t);
   const writtenEventIds = new Set();
   const writtenSeriesPrefixes = new Set();
 
@@ -225,9 +218,8 @@ export async function syncCalendar(deps, vault, link, calendarId) {
       if (seenSeries.has(seriesHash)) alerts = alerts.filter((a) => !announcement(a));
       else {
         seenSeries.add(seriesHash);
-        seriesInvitationsToInsert.add(seriesHash);
         const known = knownSeries.has(series) || writtenEventIds.has(series) || writtenSeriesPrefixes.has(series);
-        if (baseline || known || existingInvitations.has(seriesHash)) alerts = alerts.filter((a) => !announcement(a));
+        if (baseline || known || !claimedInvitations.has(seriesHash)) alerts = alerts.filter((a) => !announcement(a));
       }
     }
     alerts = alerts.map((a) => (a.kind === "invite" && series ? { ...a, id: alertId(calendarId, series, "invite") } : a));
@@ -262,9 +254,6 @@ export async function syncCalendar(deps, vault, link, calendarId) {
   }
 
   const statements = [];
-  for (const part of chunks([...seriesInvitationsToInsert], WRITE_CHUNK)) {
-    statements.push({ sql: INSERT_SERIES_INVITATIONS_BATCH, params: [link.account_id, t, JSON.stringify(part)] });
-  }
   for (const part of chunks([...alertsToDelete], WRITE_CHUNK)) {
     statements.push({ sql: DELETE_PENDING_ALERTS_BATCH, params: [JSON.stringify(part)] });
   }

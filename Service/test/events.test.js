@@ -8,7 +8,7 @@ import {
   MOST_EVENTS_PER_READ,
   EVENT_STATE_BATCH,
   PENDING_ALERTS_BATCH,
-  SERIES_INVITATIONS_BATCH,
+  CLAIM_SERIES_BATCH,
   KNOWN_SERIES_BATCH,
   DELETE_PENDING_ALERTS_BATCH,
   DELETE_EVENT_STATE_BATCH,
@@ -506,8 +506,8 @@ test("batched syncCalendar and planAhead queries use indexed lookups without ful
   const pendingAlertsPlan = await plan(PENDING_ALERTS_BATCH, "sub-1", "cal-1", '["e1"]');
   assert.ok(pendingAlertsPlan.some((d) => d.includes("alerts_event (google_sub=? AND calendar_id=? AND event_id=?)")));
 
-  const seriesInvitesPlan = await plan(SERIES_INVITATIONS_BATCH, "acct-1", '["h1"]');
-  assert.ok(seriesInvitesPlan.some((d) => d.includes("sqlite_autoindex_series_invitations_1 (account_id=? AND series_hash=?)")));
+  const seriesInvitesPlan = await plan(CLAIM_SERIES_BATCH, "acct-1", 1, '["h1"]');
+  assert.ok(seriesInvitesPlan.some((d) => d.includes("json_each")));
 
   const knownSeriesPlan = await plan(KNOWN_SERIES_BATCH, '["ser-1"]', "sub-1", "cal-1", "sub-1", "cal-1");
   assert.ok(knownSeriesPlan.some((d) => d.includes("sqlite_autoindex_event_state_1 (google_sub=? AND calendar_id=? AND event_id=?)")));
@@ -615,4 +615,12 @@ test("planAhead enforces MOST_EVENTS_PER_READ and completes 5 calendars in under
   for (const cal of calendars) {
     assert.equal(await s.count("event_state", `calendar_id = '${cal}'`), MOST_EVENTS_PER_READ);
   }
+});
+
+test("overlapping series claims return each invitation to one reader per account", async () => {
+  const { db } = setup();
+  await db.run("INSERT INTO accounts (id, created_at) VALUES (?, ?)", "acct-1", 1);
+  const claim = (hashes) => db.all(CLAIM_SERIES_BATCH, "acct-1", 1, JSON.stringify(hashes));
+  const results = await Promise.all([claim(["a", "b"]), claim(["b", "c"])]);
+  assert.deepEqual(results.flat().map(row => row.series_hash).sort(), ["a", "b", "c"]);
 });
