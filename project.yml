@@ -913,6 +913,7 @@ targets:
       - path: Banana/Pi/AssistantSyncRefresh.swift
       - path: Banana/Model/SharedRead.swift
       - path: Banana/Pi/DesktopPeerLink.swift
+      - path: Banana/Pi/DesktopLinkSettingsPresentation.swift
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift

@@ -1,18 +1,20 @@
 #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+import Accessibility
 import SwiftUI
 #if os(macOS)
 import AppKit
 import ServiceManagement
 #else
-import Accessibility
 import PhotosUI
+import UIKit
 import Vision
 #endif
 
 struct DesktopLinkSettings: View {
     @ObservedObject private var link = DesktopAssistantLink.shared
-    @State private var error: String?
+    @State private var errors = DesktopLinkErrorState()
     #if os(iOS)
+    @Environment(\.openURL) private var openURL
     @State private var code = ""
     @State private var address = ""
     @State private var waiting = false
@@ -56,21 +58,11 @@ struct DesktopLinkSettings: View {
                     }
                     Toggle("Start Banana at login", isOn: Binding(
                         get: { launchAtLogin },
-                        set: { enabled in
-                            error = nil
-                            do {
-                                if enabled {
-                                    try SMAppService.mainApp.register()
-                                } else {
-                                    try SMAppService.mainApp.unregister()
-                                }
-                                launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                            } catch {
-                                launchAtLogin = (SMAppService.mainApp.status == .enabled)
-                                self.error = error.localizedDescription
-                            }
-                        }
+                        set: { setLaunchAtLogin($0) }
                     ))
+                }
+                if let sectionError = errors[.thisMac] {
+                    inlineErrorBanner(sectionError)
                 }
             }
             if link.hostingEnabled {
@@ -128,8 +120,12 @@ struct DesktopLinkSettings: View {
             Section("Connected Mac") {
                 if let host = link.targetHost {
                     LabeledContent(host.name, value: hostStatusValue)
-                    Button("Check connection") { run { try await link.checkConnection() } }
-                        .disabled(waiting)
+                    Button("Check connection") {
+                        run(in: .connectedMac, recovery: .retryConnectionCheck) {
+                            try await link.checkConnection()
+                        }
+                    }
+                    .disabled(waiting)
                     #if !BANANA_PUBLIC
                     Toggle("Allow email with Mac model", isOn: Binding(
                         get: { link.allowPeerMail },
@@ -140,7 +136,7 @@ struct DesktopLinkSettings: View {
                     Button("Disconnect", role: .destructive) {
                         link.disconnectFromMac()
                         checkResult = nil
-                        error = nil
+                        errors.clear(.connectedMac)
                     }
                     .disabled(waiting)
                 } else if let disconnectedName = link.disconnectedByHostName {
@@ -150,7 +146,7 @@ struct DesktopLinkSettings: View {
                         Button("Connect to \(host.name)") {
                             link.connectToHost(id: host.id)
                             checkResult = nil
-                            error = nil
+                            errors.clear(.connectedMac)
                         }
                     }
                 } else {
@@ -179,27 +175,38 @@ struct DesktopLinkSettings: View {
                             .foregroundStyle(.green)
                     }
                 }
+                if let sectionError = errors[.connectedMac] {
+                    inlineErrorBanner(sectionError)
+                }
             }
             Section("Away from home") {
                 TextField("Mac’s Tailscale IPv4 address", text: $address)
-                    .keyboardType(.decimalPad)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .disabled(waiting)
+                    .onChange(of: address) { _, _ in
+                        errors.clear(.awayFromHome)
+                    }
                 if link.isPaired && address != link.tailscaleAddress {
                     Button("Save address") {
-                        update {
-                            try link.setTailscaleAddress(address)
-                            address = link.tailscaleAddress
-                        }
+                        saveTailscaleAddress()
                     }
                     .disabled(waiting)
                 }
                 if !link.tailscaleAddress.isEmpty {
                     Toggle("Use Tailscale", isOn: Binding(
                         get: { link.allowTailscale },
-                        set: { enabled in update { link.setTailscaleAllowed(enabled) } }
+                        set: { enabled in
+                            update(in: .awayFromHome) {
+                                link.setTailscaleAllowed(enabled)
+                            }
+                        }
                     ))
                     .disabled(waiting)
+                }
+                if let sectionError = errors[.awayFromHome] {
+                    inlineErrorBanner(sectionError)
                 }
             }
             Section("Manual pairing") {
@@ -215,6 +222,7 @@ struct DesktopLinkSettings: View {
                     .task(id: qrPhoto) {
                         guard let qrPhoto else { return }
                         defer { self.qrPhoto = nil }
+                        errors.clear(.manualPairing)
                         do {
                             guard let data = try await qrPhoto.loadTransferable(type: Data.self) else { throw DesktopPeerLink.Failure.invalidMessage }
                             let payload = try await Task.detached(priority: .utility) {
@@ -224,11 +232,13 @@ struct DesktopLinkSettings: View {
                                 return request.results?.compactMap(\.payloadStringValue).first { DesktopPeerLink.PairingQR(payload: $0) != nil }
                             }.value
                             guard let payload, let pair = DesktopPeerLink.PairingQR(payload: payload) else {
-                                error = "No Banana Mac pairing code found in this photo."
+                                reportError("No Banana Mac pairing code found in this photo.", in: .manualPairing)
                                 return
                             }
                             pairMac(pair)
-                        } catch { self.error = error.localizedDescription }
+                        } catch {
+                            reportError(error.localizedDescription, in: .manualPairing)
+                        }
                     }
                     SecureField("Pairing code", text: $code)
                         .textInputAutocapitalization(.never)
@@ -239,9 +249,11 @@ struct DesktopLinkSettings: View {
                     }
                     .disabled(code.isEmpty || waiting || requestingCamera)
                 }
+                if let sectionError = errors[.manualPairing] {
+                    inlineErrorBanner(sectionError)
+                }
             }
             #endif
-            if let error { Text(error).foregroundStyle(.secondary) }
         }
         .settingsFormStyle()
         .navigationTitle("Desktop Link")
@@ -265,7 +277,121 @@ struct DesktopLinkSettings: View {
         #endif
     }
 
+    @ViewBuilder
+    private func inlineErrorBanner(_ sectionError: DesktopLinkSectionError) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(alignment: .top, spacing: DS.Space.s) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(DS.Palette.danger)
+                    .accessibilityHidden(true)
+                Text(sectionError.message)
+                    .font(.footnote)
+                    .foregroundStyle(.primary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: DS.Space.s) {
+                recoveryButton(for: sectionError)
+                Button("Dismiss", role: .cancel) {
+                    errors.clear(sectionError.section)
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("desktopLink.error.dismiss.\(sectionError.section.rawValue)")
+            }
+        }
+        .padding(.vertical, DS.Space.xs)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("desktopLink.error.\(sectionError.section.rawValue)")
+    }
+
+    @ViewBuilder
+    private func recoveryButton(for sectionError: DesktopLinkSectionError) -> some View {
+        #if os(macOS)
+        switch sectionError.recovery {
+        case .retryLaunchAtLogin(let enabled):
+            Button("Try again") {
+                setLaunchAtLogin(enabled)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        default:
+            EmptyView()
+        }
+        #else
+        switch sectionError.recovery {
+        case .retryConnectionCheck:
+            Button("Retry") {
+                run(in: .connectedMac, recovery: .retryConnectionCheck) {
+                    try await link.checkConnection()
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(waiting)
+        case .retryTailscaleSave:
+            Button("Retry") {
+                saveTailscaleAddress()
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(waiting)
+        case .retryManualPairing:
+            if !code.isEmpty {
+                Button("Retry") {
+                    connect(code)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(waiting || requestingCamera)
+            }
+        case .retryScanner:
+            if BarcodeScannerView.isSupported {
+                Button("Try again") {
+                    openScanner()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .disabled(waiting || requestingCamera)
+            }
+        case .openSettings:
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    openURL(url)
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        case .retryLaunchAtLogin, .dismissOnly:
+            EmptyView()
+        }
+        #endif
+    }
+
+    private func reportError(
+        _ message: String,
+        in section: DesktopLinkErrorSection,
+        recovery: DesktopLinkErrorRecovery = .dismissOnly
+    ) {
+        errors.set(message, in: section, recovery: recovery)
+        AccessibilityNotification.Announcement(message).post()
+    }
+
     #if os(macOS)
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        errors.clear(.thisMac)
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+            reportError(error.localizedDescription, in: .thisMac, recovery: .retryLaunchAtLogin(enabled: enabled))
+        }
+    }
+
     @ViewBuilder
     private func macDeviceRow(_ device: DesktopAssistantLink.LinkedDevice) -> some View {
         HStack(spacing: 10) {
@@ -326,16 +452,32 @@ struct DesktopLinkSettings: View {
     }
     #endif
 
-    private func update(_ operation: () throws -> Void) {
-        error = nil
+    private func update(
+        in section: DesktopLinkErrorSection,
+        recovery: DesktopLinkErrorRecovery = .dismissOnly,
+        _ operation: () throws -> Void
+    ) {
+        errors.clear(section)
         #if os(iOS)
         checkResult = nil
         #endif
         do { try operation() }
-        catch { self.error = error.localizedDescription }
+        catch { reportError(error.localizedDescription, in: section, recovery: recovery) }
     }
 
     #if os(iOS)
+    private func saveTailscaleAddress() {
+        switch TailscaleAddressValidation.validate(address) {
+        case .valid(let normalized):
+            update(in: .awayFromHome, recovery: .retryTailscaleSave) {
+                try link.setTailscaleAddress(normalized)
+                address = link.tailscaleAddress
+            }
+        case .invalid(let guidance):
+            reportError(guidance, in: .awayFromHome, recovery: .dismissOnly)
+        }
+    }
+
     private var hostStatusValue: String {
         if let route = checkResult?.route ?? link.lastConnectedRoute {
             return route.rawValue
@@ -344,7 +486,7 @@ struct DesktopLinkSettings: View {
     }
 
     private func pairMac(_ pairing: DesktopPeerLink.PairingQR) {
-        run {
+        run(in: .manualPairing, recovery: .dismissOnly) {
             let route = try await link.pair(pairing)
             address = link.tailscaleAddress
             code = ""
@@ -361,7 +503,10 @@ struct DesktopLinkSettings: View {
                     showingScanner = false
                     pairMac(pairing)
                 },
-                onError: { message in showingScanner = false; error = message },
+                onError: { message in
+                    showingScanner = false
+                    reportError(message, in: .manualPairing, recovery: .retryScanner)
+                },
                 symbologies: [.qr],
                 accepts: { DesktopPeerLink.PairingQR(payload: $0) != nil },
                 accessibilityID: "assistant.desktopLink.scanner",
@@ -375,19 +520,23 @@ struct DesktopLinkSettings: View {
 
     private func openScanner() {
         requestingCamera = true
-        error = nil
+        errors.clear(.manualPairing)
         Task {
             defer { requestingCamera = false }
             if await requestBarcodeCameraAccess() {
                 showingScanner = true
             } else {
-                error = "Allow camera access in Settings to scan, or enter the pairing code."
+                reportError(
+                    "Allow camera access in Settings to scan, or enter the pairing code.",
+                    in: .manualPairing,
+                    recovery: .openSettings
+                )
             }
         }
     }
 
     private func connect(_ pairingCode: String) {
-        run {
+        run(in: .manualPairing, recovery: .retryManualPairing) {
             let route = try await link.pair(with: pairingCode, tailscaleAddress: address)
             address = link.tailscaleAddress
             code = ""
@@ -406,10 +555,14 @@ struct DesktopLinkSettings: View {
         return "\(base) · \(model.name)"
     }
 
-    private func run(_ operation: @escaping @MainActor () async throws -> DesktopAssistantLink.ConnectionCheckResult) {
+    private func run(
+        in section: DesktopLinkErrorSection,
+        recovery: DesktopLinkErrorRecovery,
+        _ operation: @escaping @MainActor () async throws -> DesktopAssistantLink.ConnectionCheckResult
+    ) {
         guard !waiting else { return }
         waiting = true
-        error = nil
+        errors.clear(section)
         checkResult = nil
         Task {
             defer { waiting = false }
@@ -419,7 +572,7 @@ struct DesktopLinkSettings: View {
                 let announcement = result.modelIssue.map { "\(connectionMessage(result)). \($0)" } ?? connectionMessage(result)
                 AccessibilityNotification.Announcement(announcement).post()
             } catch {
-                self.error = error.localizedDescription
+                reportError(error.localizedDescription, in: section, recovery: recovery)
             }
         }
     }

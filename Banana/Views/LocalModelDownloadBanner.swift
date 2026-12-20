@@ -103,36 +103,40 @@ struct LocalModelSettingsSection: View {
     @ObservedObject private var inference = MacLocalInference.shared
     @State private var confirmingRemoval = false
     @State private var confirmingVoiceReset = false
+    @State private var showingDiagnostics = false
+
+    private var usesAppleIntelligence: Bool {
+        model.preferredChoiceID == LocalModelSelectionPolicy.appleChoiceID
+    }
+
+    private var capacityLabel: String {
+        LocalModelSettingsPresentation.capacitySummary(
+            usesAppleIntelligence: usesAppleIntelligence,
+            contextWindow: model.manifest?.profile.contextWindow
+        )
+    }
 
     private var engineLabel: String {
-        guard model.preferredChoiceID != LocalModelSelectionPolicy.appleChoiceID,
-              let manifest = model.manifest else {
-            return "Apple Intelligence"
-        }
-        if MacLocalInference.supportsMlxServe && manifest.profile.serverModel.hasPrefix("mlxserve/") {
-            return "mlx-serve"
-        }
-        return MacLocalInference.supportsMlxServe ? "mlx-serve" : "Python MLX"
+        LocalModelSettingsPresentation.engineLabel(
+            usesAppleIntelligence: usesAppleIntelligence,
+            serverModel: model.manifest?.profile.serverModel,
+            supportsMlxServe: MacLocalInference.supportsMlxServe
+        )
     }
 
     private var contextLabel: String {
-        guard model.preferredChoiceID != LocalModelSelectionPolicy.appleChoiceID,
-              let window = model.manifest?.profile.contextWindow else {
-            return "4K tokens"
-        }
-        return "\(window / 1024)K tokens"
+        LocalModelSettingsPresentation.contextLabel(
+            usesAppleIntelligence: usesAppleIntelligence,
+            contextWindow: model.manifest?.profile.contextWindow
+        )
     }
 
     private func metricsSummary(_ metrics: MacLocalInference.InferenceMetrics) -> String {
-        var parts: [String] = []
-        if let tps = metrics.decodeTokensPerSecond {
-            parts.append("\(Int(tps.rounded())) tok/s")
-        }
-        parts.append("\(metrics.ttftMs) ms first token")
-        if let cached = metrics.cachedPromptTokens, cached > 0 {
-            parts.append("\(cached) cached")
-        }
-        return parts.joined(separator: " · ")
+        LocalModelSettingsPresentation.metricsSummary(
+            decodeTokensPerSecond: metrics.decodeTokensPerSecond,
+            ttftMs: metrics.ttftMs,
+            cachedPromptTokens: metrics.cachedPromptTokens
+        )
     }
 
     var body: some View {
@@ -152,11 +156,10 @@ struct LocalModelSettingsSection: View {
             }
             .accessibilityIdentifier("localModel.settings.picker")
 
-            LabeledContent("Engine", value: engineLabel)
-            LabeledContent("Context", value: contextLabel)
+            LabeledContent("Status", value: model.statusLine)
+            LabeledContent("Capacity", value: capacityLabel)
 
-            if let manifest = model.manifest {
-                LabeledContent("Status", value: model.statusLine)
+            if model.manifest != nil {
                 switch model.state {
                 case .missing:
                     Button(model.hasPartialDownload
@@ -187,13 +190,6 @@ struct LocalModelSettingsSection: View {
                             .accessibilityIdentifier("localModel.settings.remove")
                     }
                 }
-            } else {
-                LabeledContent("Status", value: model.statusLine)
-            }
-
-            if let metrics = inference.lastMetrics {
-                LabeledContent("Last response", value: metricsSummary(metrics))
-                    .accessibilityIdentifier("localModel.settings.metrics")
             }
 
             #if !BANANA_PUBLIC
@@ -202,6 +198,16 @@ struct LocalModelSettingsSection: View {
                 LocalModelVoiceAdapterRows(confirmingVoiceReset: $confirmingVoiceReset)
             }
             #endif
+
+            DisclosureGroup("Diagnostics", isExpanded: $showingDiagnostics) {
+                LabeledContent("Engine", value: engineLabel)
+                LabeledContent("Context", value: contextLabel)
+                if let metrics = inference.lastMetrics {
+                    LabeledContent("Last response", value: metricsSummary(metrics))
+                        .accessibilityIdentifier("localModel.settings.metrics")
+                }
+            }
+            .accessibilityIdentifier("localModel.settings.diagnostics")
         }
         .modifier(LocalModelVoiceResetDialog(isPresented: $confirmingVoiceReset))
         .confirmationDialog(
