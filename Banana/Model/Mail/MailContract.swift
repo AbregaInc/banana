@@ -544,10 +544,11 @@ enum MailAccountStatus {
     }
 
     static func recoveryAction(for account: MailAccount, isOnline: Bool) -> MailAccountRecoveryAction {
-        if account.state != .connected || account.health == .wrongAccount {
+        if account.state != .connected {
             return .reconnect
         }
         switch account.health {
+        case .wrongAccount: return .reconnect
         case .notAllowedByAdmin, .apiDisabled:
             return .settings
         case .limited, .bytesSpent, .offline:
