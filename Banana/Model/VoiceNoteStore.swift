@@ -1156,13 +1156,6 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    func cloudNotesSnapshot() -> [VoiceNote] { notes }
-
-    func adoptCloudNote(_ remote: VoiceNote) {
-        guard takeNote(remote) else { return }
-        SyncReport.changed(VoiceNoteAdapter.type, [remote.id.uuidString])
-    }
-
     @discardableResult
     private func takeNote(_ remote: VoiceNote) -> Bool {
         if let local = note(remote.id) {
@@ -1175,11 +1168,6 @@ final class VoiceNoteStore: ObservableObject {
     func removeCloudNote(_ id: UUID) {
         guard let note = note(id), storeBatch([], removing: [id]) else { return }
         removeAudio(of: note)
-    }
-
-    func pruneLegacyNotes(notIn cloudIDs: Set<UUID>) {
-        let stale = allNoteIDs().filter { !cloudIDs.contains($0) }
-        for id in stale { removeCloudNote(id) }
     }
 
     #if DEBUG

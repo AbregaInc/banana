@@ -13,6 +13,8 @@ extension MailID {
     static let archiveOnSend = "mail.composer.archiveOnSend"
     static let discard = "mail.composer.discard"
     static let composerSampleNote = "mail.composer.sampleNote"
+    static let composerLoadFailure = "mail.composer.loadFailure"
+    static let composerLoadRetry = "mail.composer.loadRetry"
     static let compose = "mail.list.compose"
     static let replyMenu = "mail.conversation.reply"
     static let draftMarker = "mail.conversation.draft"

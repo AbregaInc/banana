@@ -385,3 +385,21 @@ test("attachment cleanup failure cannot stop Calendar watch renewal and retries 
   assert.equal((await runJob(s.deps)).mailCleanupFailed, undefined);
   assert.equal((await s.db.first("SELECT count(*) AS n FROM mail_uploads")).n, 0);
 });
+
+test("quarter-hour job queries use bounded index seeks with no table scans or temp B-trees", async () => {
+  const { STALE_GOOGLE_LINKS_SQL, ACTIVE_MAILBOXES_SQL, DUE_MAIL_WATCHES_SQL } = await import("../src/job.js");
+  const s = setup();
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const checks = [
+    ["stale google links", STALE_GOOGLE_LINKS_SQL, [s.now() - DAY, 200], /SEARCH google_links USING INDEX google_links_check/],
+    ["active mailboxes", ACTIVE_MAILBOXES_SQL, [s.now() - 7 * DAY], /SEARCH mail_mailboxes USING COVERING INDEX mail_mailboxes_read/],
+    ["due mail watches", DUE_MAIL_WATCHES_SQL, [s.now() + DAY, 200], /SEARCH mail_mailboxes USING COVERING INDEX mail_mailboxes_watch_expires/],
+  ];
+  for (const [label, sql, args, pattern] of checks) {
+    const out = await plan(sql, ...args);
+    assert.match(out, pattern, `${label}: ${out}`);
+    assert.doesNotMatch(out, /\bSCAN\b/, `${label} must not scan: ${out}`);
+    assert.doesNotMatch(out, /USE TEMP B-TREE/, `${label} must not use temp B-tree: ${out}`);
+  }
+});
+

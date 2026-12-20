@@ -9,6 +9,9 @@ import { join } from "node:path";
 import { fakeGmail } from "./fake-gmail.js";
 import * as box from "../src/mail-mailbox.js";
 import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
+import { createSafeOutbound, isGlobalIp } from "../src/adapters/safe-outbound.js";
+import { EventEmitter } from "node:events";
+import { Readable } from "node:stream";
 
 const MAIL = "openid email https://www.googleapis.com/auth/gmail.modify";
 const CONTACTS = `${MAIL} https://www.googleapis.com/auth/contacts.readonly https://www.googleapis.com/auth/contacts.other.readonly`;
@@ -583,4 +586,188 @@ test("query plans: seen senders by key, the backfill by rowid, an account's mail
   assert.match(plan("SELECT rowid AS r, id FROM msg WHERE rowid > ? AND cached > 0 AND gone = 0 ORDER BY rowid LIMIT ?", 0, 50), /SEARCH msg USING INTEGER PRIMARY KEY \(rowid>\?\)/);
   const d1 = (await s.db.all("EXPLAIN QUERY PLAN SELECT google_sub FROM mail_mailboxes WHERE account_id = ?", "x")).map((r) => r.detail).join("\n");
   assert.match(d1, /USING INDEX mail_mailboxes_account/);
+});
+
+function fakeHttpsTransport(handler) {
+  const calls = [];
+  const request = (url, options, onResponse) => {
+    calls.push({ url: String(url), options });
+    const req = new EventEmitter();
+    req.end = () => {
+      queueMicrotask(() => {
+        const answer = handler(String(url), options);
+        if (!answer) {
+          req.emit("error", new Error("unexpected request"));
+          return;
+        }
+        const stream = Readable.from(answer.body ? [Buffer.from(answer.body)] : []);
+        stream.statusCode = answer.status ?? 200;
+        stream.rawHeaders = Object.entries(answer.headers ?? {}).flat();
+        onResponse(stream);
+      });
+    };
+    return req;
+  };
+  return { calls, request };
+}
+
+test("isGlobalIp allows public IPv4/IPv6 and rejects loopback, private, link-local, CGNAT, unspecified, multicast, and IPv4-mapped ranges", () => {
+  for (const good of ["93.184.216.34", "1.1.1.1", "8.8.8.8", "2606:4700:4700::1111", "2001:4860:4860::8888"]) {
+    assert.equal(isGlobalIp(good), true, good);
+  }
+  for (const bad of [
+    "127.0.0.1", "127.255.255.254", "10.0.0.1", "172.16.0.1", "172.31.255.255", "192.168.1.1",
+    "169.254.169.254", "100.64.0.1", "100.127.255.254", "0.0.0.0", "0.1.2.3",
+    "224.0.0.1", "240.0.0.1", "255.255.255.255",
+    "::1", "::", "fc00::1", "fd12:3456::1", "fe80::1", "fe80::1%eth0", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:93.184.216.34", "::ffff:7f00:1", "2001:db8::1", "not-an-ip", "",
+  ]) {
+    assert.equal(isGlobalIp(bad), false, bad);
+  }
+});
+
+test("safeOutbound rejects non-global DNS answers, dual-stack mixes, and lookup errors before connecting, and pins validated IPs", async () => {
+  const blocked = [
+    ["loopback-v4.net", [{ address: "127.0.0.1", family: 4 }]],
+    ["metadata.net", [{ address: "169.254.169.254", family: 4 }]],
+    ["private-10.net", [{ address: "10.0.0.1", family: 4 }]],
+    ["loopback-v6.net", [{ address: "::1", family: 6 }]],
+    ["mapped-v6.net", [{ address: "::ffff:127.0.0.1", family: 6 }]],
+    ["dual-stack-mixed.net", [{ address: "93.184.216.34", family: 4 }, { address: "10.0.0.1", family: 4 }]],
+  ];
+  const dnsMap = new Map(blocked);
+  const transport = fakeHttpsTransport(() => ({ status: 200, body: "ok" }));
+  const outbound = createSafeOutbound({
+    lookup: async (host) => {
+      if (host === "dns-fail.net") throw new Error("ENOTFOUND secret-internal-resolver 10.0.0.53");
+      return dnsMap.get(host) ?? [];
+    },
+    request: transport.request,
+  });
+
+  for (const [host] of blocked) {
+    await assert.rejects(outbound(`https://${host}/apple-touch-icon.png`), /outbound: address blocked/);
+  }
+  await assert.rejects(outbound("https://dns-fail.net/apple-touch-icon.png"), (error) => {
+    assert.equal(error.message, "outbound: dns lookup failed");
+    assert.ok(!error.message.includes("secret-internal-resolver"));
+    assert.ok(!error.message.includes("10.0.0.53"));
+    return true;
+  });
+  assert.equal(transport.calls.length, 0, "no socket request is issued when DNS validation fails");
+
+  let lookupCalls = 0;
+  const pinnedOutbound = createSafeOutbound({
+    lookup: async () => {
+      lookupCalls += 1;
+      return [{ address: "93.184.216.34", family: 4 }, { address: "2606:4700:4700::1111", family: 6 }];
+    },
+    request: transport.request,
+  });
+  const res = await pinnedOutbound("https://public-brand.net/logo.png", { headers: { accept: "image/*" } });
+  assert.equal(res.status, 200);
+  assert.equal(await res.text(), "ok");
+  assert.equal(lookupCalls, 1);
+  assert.equal(transport.calls.length, 1);
+  const { options } = transport.calls[0];
+  assert.equal(options.servername, "public-brand.net");
+  assert.equal(options.agent, false);
+
+  const allResolved = await new Promise((resolve, reject) => {
+    options.lookup("public-brand.net", { all: true }, (err, list) => (err ? reject(err) : resolve(list)));
+  });
+  assert.deepEqual(allResolved, [
+    { address: "93.184.216.34", family: 4 },
+    { address: "2606:4700:4700::1111", family: 6 },
+  ]);
+  const singleResolved = await new Promise((resolve, reject) => {
+    options.lookup("public-brand.net", { family: 6 }, (err, address, family) => (err ? reject(err) : resolve({ address, family })));
+  });
+  assert.deepEqual(singleResolved, { address: "2606:4700:4700::1111", family: 6 });
+  assert.equal(lookupCalls, 1, "pinned lookup callback never re-queries DNS");
+});
+
+test("POST /v1/mail/senders rejects direct fetches and 302 redirects resolving to non-global IPs before any socket connects", async () => {
+  const blockedTargets = [
+    ["probe-loopback.net", "127.0.0.1", 4],
+    ["probe-linklocal.net", "169.254.169.254", 4],
+    ["probe-private.net", "10.0.0.1", 4],
+    ["probe-loopback6.net", "::1", 6],
+    ["probe-mapped6.net", "::ffff:127.0.0.1", 6],
+  ];
+  const dnsMap = new Map([
+    ["cloudflare-dns.com", [{ address: "1.1.1.1", family: 4 }]],
+    ["redir-public.net", [{ address: "93.184.216.34", family: 4 }]],
+    ["public-cdn.net", [{ address: "93.184.216.35", family: 4 }]],
+  ]);
+  for (const [host, address, family] of blockedTargets) {
+    dnsMap.set(host, [{ address, family }]);
+    dnsMap.set(`redir-${host}`, [{ address: "93.184.216.34", family: 4 }]);
+  }
+
+  const iconBytes = png(128, 128, "public");
+  const transport = fakeHttpsTransport((url) => {
+    const u = new URL(url);
+    if (u.hostname === "cloudflare-dns.com") {
+      return { status: 200, headers: { "content-type": "application/dns-json" }, body: JSON.stringify({ Status: 3 }) };
+    }
+    if (u.hostname === "redir-public.net" && u.pathname === "/apple-touch-icon.png") {
+      return { status: 302, headers: { location: "https://public-cdn.net/icon.png" } };
+    }
+    if (u.hostname === "public-cdn.net" && u.pathname === "/icon.png") {
+      return { status: 200, headers: { "content-type": "image/png" }, body: iconBytes };
+    }
+    for (const [host] of blockedTargets) {
+      if (u.hostname === `redir-${host}` && u.pathname === "/apple-touch-icon.png") {
+        return { status: 302, headers: { location: `https://${host}/secret.png` } };
+      }
+    }
+    return { status: 200, headers: { "content-type": "image/png" }, body: iconBytes };
+  });
+
+  const outbound = createSafeOutbound({
+    lookup: async (host) => dnsMap.get(host) ?? [],
+    request: transport.request,
+  });
+  const s = setup({ deps: { outbound, senderAnswerWithin: 1_000 } });
+  const noor = await owner(s, "a", "sub-noor", "noor@plan.example");
+
+  const directAddresses = blockedTargets.map(([host]) => `noreply@${host}`);
+  const direct = await ask(s, noor, directAddresses);
+  assert.equal(direct.status, 200);
+  assert.deepEqual(direct.json.senders.map((x) => x.image), blockedTargets.map(() => null));
+
+  const redirectAddresses = blockedTargets.map(([host]) => `noreply@redir-${host}`);
+  const redirected = await ask(s, noor, redirectAddresses);
+  assert.equal(redirected.status, 200);
+  assert.deepEqual(redirected.json.senders.map((x) => x.image), blockedTargets.map(() => null));
+
+  const contactedHosts = new Set(transport.calls.map((c) => new URL(c.url).hostname));
+  for (const [host] of blockedTargets) {
+    assert.ok(!contactedHosts.has(host), `blocked host ${host} must never receive a socket connection`);
+    assert.ok(contactedHosts.has(`redir-${host}`), `public redirector redir-${host} was reached before blocking hop`);
+  }
+
+  const ok = await ask(s, noor, ["noreply@redir-public.net"]);
+  assert.equal(ok.status, 200);
+  assert.ok(ok.json.senders[0].image, "public 302 redirect still resolves normally");
+});
+
+test("aborting an outbound request interrupts a pending DNS lookup", async () => {
+  const controller = new AbortController();
+  let finish;
+  let requested = false;
+  const outbound = createSafeOutbound({
+    lookup: () => new Promise(resolve => { finish = resolve; }),
+    request: () => { requested = true; },
+  });
+  const result = outbound("https://plan.example/", { signal: controller.signal });
+  controller.abort();
+  try {
+    await assert.rejects(Promise.race([result, new Promise(resolve => setImmediate(resolve))]), /aborted/);
+  } finally {
+    finish([{ address: "8.8.8.8", family: 4 }]);
+    await result.catch(() => {});
+  }
+  assert.equal(requested, false);
 });

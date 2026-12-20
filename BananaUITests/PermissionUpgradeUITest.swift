@@ -34,6 +34,7 @@ final class PermissionUpgradeUITest: MailUITestCase {
         prompt.buttons["Reconnect"].tap()
         let failure = app.staticTexts["Access wasn’t updated"]
         XCTAssertTrue(failure.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["permission-upgrade.error"].exists)
         XCTAssertTrue(app.buttons["Retry"].exists)
         app.buttons["Not now"].tap()
         XCTAssertTrue(element(MailID.list).waitForExistence(timeout: 10))

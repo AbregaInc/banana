@@ -606,32 +606,11 @@ final class PodcastLibrary: ObservableObject {
         return podcasts.contains { $0.episode(id) != nil || $0.positions[id] != nil || $0.completed.contains(id) }
     }
 
-    func knownEpisodeIDs() -> Set<String> {
-        var ids = Set<String>()
-        for p in podcasts {
-            for e in p.episodes { ids.insert(e.id) }
-            ids.formUnion(p.positions.keys)
-            ids.formUnion(p.completed)
-        }
-        return ids
-    }
-
     func allProgressEpisodeIDs() -> [String] {
         var ids = Set<String>()
         for p in podcasts { ids.formUnion(p.positions.keys); ids.formUnion(p.completed) }
         if let live { ids.insert(live.episodeID) }
         return Array(ids)
-    }
-
-    func localWinsTie(episodeID: String, position: Double, completed: Bool, at rawAt: Date) -> Bool {
-        guard let prev = progressSyncedAt[episodeID],
-              ProgressTie.isTie(prev, PlaybackSyncClock.received(rawAt)),
-              let podcast = podcasts.first(where: {
-                  $0.episode(episodeID) != nil || $0.positions[episodeID] != nil || $0.completed.contains(episodeID)
-              }) else { return false }
-        let local = ProgressTie.Copy(completed: podcast.completed.contains(episodeID),
-                                     position: podcast.positions[episodeID])
-        return ProgressTie.beats(local, .init(completed: completed, position: position))
     }
 
     @discardableResult
@@ -674,8 +653,6 @@ final class PodcastLibrary: ObservableObject {
         if enqueueCloud { flushCloudPush() }
         return true
     }
-
-    func saveProgressSnapshot() { saveProgress() }
 
     func savePlaybackTransition() {
         guard live != nil else { return }

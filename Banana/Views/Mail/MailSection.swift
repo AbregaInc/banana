@@ -417,6 +417,7 @@ private struct MailScreen: View {
 
     @State private var detailsSheet: MailReaderModel?
     @State private var composerHost: MailConversationID?
+    @State private var confirmingComposerDiscard = false
     @State private var onScreen = false
     @State private var screenID = UUID()
     @Environment(\.scenePhase) private var scenePhase
@@ -559,6 +560,9 @@ private struct MailScreen: View {
             .sheet(isPresented: sheetBinding(for: arrangement)) {
                 if let composer = navigation.composer {
                     MailComposerSheet(session: session, model: composer)
+                        .modifier(MailComposerDiscardConfirmation(isPresented: $confirmingComposerDiscard) {
+                            session.closeComposer()
+                        })
                 }
             }
         }
@@ -667,7 +671,13 @@ private struct MailScreen: View {
             needsSheet = false
         }
         return Binding(get: { needsSheet }, set: { shown in
-            if !shown { session.closeComposer() }
+            if !shown {
+                if navigation.composer?.needsDiscardConfirmation == true {
+                    confirmingComposerDiscard = true
+                } else {
+                    session.closeComposer()
+                }
+            }
         })
     }
 }

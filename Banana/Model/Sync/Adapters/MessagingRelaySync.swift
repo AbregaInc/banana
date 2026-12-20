@@ -260,19 +260,10 @@ struct MessagingRelayMediaRequest: Codable, Equatable, Sendable {
     var recover: Bool
 }
 
-struct MessagingSyncEnvelope: Codable, Equatable, Sendable {
-    var v: Int
-    var kid: String
-    var sealed: String
-    var updatedAt: Int64
-}
+typealias MessagingSyncEnvelope = SyncSealedEnvelope
 
 final class MessagingSyncCrypto: Sendable {
-    enum OpenResult<Value: Equatable & Sendable>: Equatable, Sendable {
-        case ok(Value)
-        case missingKey
-        case invalid
-    }
+    typealias OpenResult<Value: Equatable & Sendable> = SyncEnvelopeOpenResult<Value>
 
     static let shared = MessagingSyncCrypto()
     static let maxEnvelopeFieldBytes = 250_000
@@ -325,40 +316,26 @@ final class MessagingSyncCrypto: Sendable {
 
     func seal<Value: Encodable>(_ value: Value, syncType: String, recordID: String, updatedAt: Int64) -> MessagingSyncEnvelope? {
         guard !syncType.isEmpty, !recordID.isEmpty else { return nil }
-        guard let (kid, key) = store.primaryKey() else { return nil }
-        guard let payload = try? JSONEncoder().encode(value),
-              let box = try? ChaChaPoly.seal(payload, using: key, authenticating: Self.aad(syncType: syncType, recordID: recordID, keyID: kid)) else {
-            return nil
+        return SyncEnvelopeCodec.seal(
+            value,
+            using: store,
+            updatedAt: updatedAt,
+            maxEncodedBytes: Self.maxEnvelopeFieldBytes
+        ) { keyID in
+            Self.aad(syncType: syncType, recordID: recordID, keyID: keyID)
         }
-        let envelope = MessagingSyncEnvelope(
-            v: 1,
-            kid: kid,
-            sealed: box.combined.base64EncodedString(),
-            updatedAt: updatedAt
-        )
-        guard let encoded = try? JSONEncoder().encode(envelope), encoded.count <= Self.maxEnvelopeFieldBytes else {
-            return nil
-        }
-        return envelope
     }
 
     func open<Value: Decodable & Equatable & Sendable>(_ type: Value.Type, envelope: MessagingSyncEnvelope, syncType: String, recordID: String) -> OpenResult<Value> {
-        guard envelope.v == 1,
-              !envelope.kid.isEmpty,
-              !syncType.isEmpty,
-              !recordID.isEmpty,
-              let combined = Data(base64Encoded: envelope.sealed),
-              let box = try? ChaChaPoly.SealedBox(combined: combined) else {
-            return .invalid
-        }
-        guard let key = store.key(for: envelope.kid) else {
-            return .missingKey
-        }
-        guard let plaintext = try? ChaChaPoly.open(box, using: key, authenticating: Self.aad(syncType: syncType, recordID: recordID, keyID: envelope.kid)),
-              let decoded = try? JSONDecoder().decode(Value.self, from: plaintext) else {
-            return .invalid
-        }
-        return .ok(decoded)
+        guard !syncType.isEmpty, !recordID.isEmpty else { return .invalid }
+        return SyncEnvelopeCodec.open(
+            Value.self,
+            envelope: envelope,
+            using: store,
+            associatedData: { keyID in
+                Self.aad(syncType: syncType, recordID: recordID, keyID: keyID)
+            }
+        )
     }
 
     private static func aad(syncType: String, recordID: String, keyID: String) -> Data {

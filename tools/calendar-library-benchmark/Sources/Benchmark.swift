@@ -95,6 +95,14 @@ final class BenchmarkController: UIViewController {
     var page = 0
     var lifecycleEvents: [[String: Any]] = []
     var lifecycleStart = 0.0
+    private var displayScale: CGFloat {
+        max(1, view.window?.windowScene?.screen.scale ?? traitCollection.displayScale)
+    }
+    private var maximumFramesPerSecond: Int {
+        view.window?.windowScene?.screen.maximumFramesPerSecond
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.first
+            ?? 60
+    }
     @objc func recordLifecycle(_ notification: Notification) {
         lifecycleEvents.append(["notification": notification.name.rawValue,
             "elapsedMS": (ProcessInfo.processInfo.systemUptime - lifecycleStart) * 1000])
@@ -155,7 +163,7 @@ final class BenchmarkController: UIViewController {
         if let native = candidate as? NativeController { result.merge(native.validation(), uniquingKeysWith: { _, b in b }) }
         return result
     }
-    func settle() async { try? await Task.sleep(nanoseconds: 250_000_000) }
+    func settle() async { try? await Task.sleep(for: .milliseconds(250)) }
     func move(_ delta: Int) {
         page += delta
         let date = store.calendar.date(byAdding: .day, value: page, to: store.anchor)!
@@ -206,7 +214,7 @@ final class BenchmarkController: UIViewController {
         let foregroundWaitStart = ProcessInfo.processInfo.systemUptime
         while application.applicationState != .active &&
               ProcessInfo.processInfo.systemUptime - foregroundWaitStart < 10 {
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            try? await Task.sleep(for: .milliseconds(50))
         }
         guard application.applicationState == .active else {
             status.text = "Benchmark unmeasured: foreground activation timed out"
@@ -235,7 +243,7 @@ final class BenchmarkController: UIViewController {
         let fixtureMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
         if config.value("--check", "") == "raster-pixels" {
             let report = await RasterConcurrencyProbe.run(store: store, width: view.bounds.width,
-                scale: view.window?.screen.scale ?? UIScreen.main.scale)
+                scale: displayScale)
             let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent(config.value("--output", "raster-pixels.json"))
             try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
@@ -293,7 +301,7 @@ final class BenchmarkController: UIViewController {
                     scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x,
                         y: max(0, scroll.contentSize.height - scroll.bounds.height) * fraction), animated: false)
                 }
-                try? await Task.sleep(nanoseconds: 8_333_333)
+                try? await Task.sleep(for: .nanoseconds(8_333_333))
             }
         }
         let primaryElapsedMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
@@ -326,13 +334,13 @@ final class BenchmarkController: UIViewController {
             page = store.calendar.dateComponents([.day], from: store.anchor, to: native.model.date).day!
             await settle()
             let stride = config.mode == "week" ? 5 : 1
-            for (phase, delta, delay) in [("forwardPage", stride, UInt64(250_000_000)),
-                                          ("returnPage", -stride, UInt64(250_000_000)),
-                                          ("rapidForwardPage", stride, UInt64(32_000_000)),
-                                          ("rapidReturnPage", -stride, UInt64(32_000_000))] {
+            for (phase, delta, delay) in [("forwardPage", stride, Duration.milliseconds(250)),
+                                          ("returnPage", -stride, Duration.milliseconds(250)),
+                                          ("rapidForwardPage", stride, Duration.milliseconds(32)),
+                                          ("rapidReturnPage", -stride, Duration.milliseconds(32))] {
                 for _ in 0..<12 {
                     timed(phase) { move(delta) }
-                    try? await Task.sleep(nanoseconds: delay)
+                    try? await Task.sleep(for: delay)
                 }
             }
         }
@@ -358,14 +366,14 @@ final class BenchmarkController: UIViewController {
             }
             foregroundExperiments.append(await foregroundTimed("foregroundMemoryPressurePage", date: date(offset), clearCache: true))
             await settle()
-            for (phase, delta, delay) in [("foregroundForwardPage", 5, UInt64(250_000_000)),
-                                          ("foregroundReturnPage", -5, UInt64(250_000_000)),
-                                          ("foregroundRapidForwardPage", 5, UInt64(32_000_000)),
-                                          ("foregroundRapidReturnPage", -5, UInt64(32_000_000))] {
+            for (phase, delta, delay) in [("foregroundForwardPage", 5, Duration.milliseconds(250)),
+                                          ("foregroundReturnPage", -5, Duration.milliseconds(250)),
+                                          ("foregroundRapidForwardPage", 5, Duration.milliseconds(32)),
+                                          ("foregroundRapidReturnPage", -5, Duration.milliseconds(32))] {
                 for _ in 0..<12 {
                     offset += delta
                     foregroundExperiments.append(await foregroundTimed(phase, date: date(offset)))
-                    try? await Task.sleep(nanoseconds: delay)
+                    try? await Task.sleep(for: delay)
                 }
             }
         }
@@ -388,8 +396,8 @@ final class BenchmarkController: UIViewController {
             "foregroundNavigation": foregroundNavigation, "foregroundExperiments": foregroundExperiments,
             "accessibilityClient": config.args.contains("--exercise-accessibility") ? "all" : "none",
             "screen": ["width": view.bounds.width, "height": view.bounds.height,
-                       "scale": view.window?.screen.scale ?? UIScreen.main.scale,
-                       "maximumFramesPerSecond": view.window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond],
+                       "scale": displayScale,
+                       "maximumFramesPerSecond": maximumFramesPerSecond],
             "deviceModel": UIDevice.current.model,
             "thermalStateAtCompletion": ProcessInfo.processInfo.thermalState.rawValue,
             "lowPowerModeAtCompletion": ProcessInfo.processInfo.isLowPowerModeEnabled,

@@ -538,7 +538,7 @@ struct RootView: View {
     #endif
 
     private var bottomBarShell: Bool {
-        (rootShell ?? ShellLayout.of(width: Double(UIScreen.main.bounds.width))) == .bottomBar
+        (rootShell ?? ShellLayout.of(width: Double(ShellChrome.keyWindow?.bounds.width ?? 0))) == .bottomBar
     }
 
     private var classicShell: Bool { false }

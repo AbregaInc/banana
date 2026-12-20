@@ -42,10 +42,29 @@ final class PermissionUpgradeTests: XCTestCase {
 
     func testFailedUpgradeRemainsRetryableAndSuccessDoesNotPromptAgain() async {
         let prompt = model(); prompt.offer(needs())
-        await prompt.update(prompt.presentation!) { _ in .failed }
+        await prompt.update(prompt.presentation!) { _ in .failed("Google sign-in timed out.") }
         XCTAssertEqual(prompt.presentation?.retry, true)
+        XCTAssertEqual(prompt.presentation?.errorMessage, "Google sign-in timed out.")
         await prompt.update(prompt.presentation!) { _ in .updated }
         XCTAssertNil(prompt.presentation)
+    }
+
+    func testFailedUpgradeWithNilOrBlankErrorUsesNilFallbackMessage() async {
+        let prompt = model(); prompt.offer(needs())
+        await prompt.update(prompt.presentation!) { _ in .failed(nil) }
+        XCTAssertEqual(prompt.presentation?.retry, true)
+        XCTAssertNil(prompt.presentation?.errorMessage)
+        await prompt.update(prompt.presentation!) { _ in .failed("   ") }
+        XCTAssertEqual(prompt.presentation?.retry, true)
+        XCTAssertNil(prompt.presentation?.errorMessage)
+    }
+
+    func testRetryPreservesErrorMessageAcrossOfferUpdates() async {
+        let prompt = model(); prompt.offer(needs())
+        await prompt.update(prompt.presentation!) { _ in .failed("Network unavailable") }
+        prompt.offer(needs())
+        XCTAssertEqual(prompt.presentation?.retry, true)
+        XCTAssertEqual(prompt.presentation?.errorMessage, "Network unavailable")
     }
 
     func testCancelledUpgradeDefersWithoutClaimingNewGrants() async {
@@ -55,16 +74,29 @@ final class PermissionUpgradeTests: XCTestCase {
         XCTAssertNil(prompt.presentation)
     }
 
-    func testQueuedUpgradeDoesNotReopenBeforeNativeDismissalCompletes() async {
+    func testUpdatingKeepsPresentationOpenAndBlocksDuplicateAttempts() async {
         let prompt = model(); prompt.offer(needs())
-        XCTAssertTrue(prompt.queue(prompt.presentation!))
-        prompt.offer(needs())
+        let initial = prompt.presentation!
+        var calls = 0
+        var continuation: CheckedContinuation<PermissionUpgradeOutcome, Never>?
+        let first = Task {
+            await prompt.update(initial) { _ in
+                calls += 1
+                return await withCheckedContinuation { continuation = $0 }
+            }
+        }
+        while continuation == nil { await Task.yield() }
         XCTAssertTrue(prompt.updating)
-        XCTAssertNil(prompt.presentation)
-        var called = false
-        await prompt.completeDismissal { _ in called = true; return .updated }
-        XCTAssertTrue(called)
+        XCTAssertNotNil(prompt.presentation)
+        XCTAssertEqual(prompt.presentation?.id, initial.id)
+        prompt.offer(needs())
+        XCTAssertNotNil(prompt.presentation)
+        await prompt.update(initial) { _ in calls += 1; return .updated }
+        XCTAssertEqual(calls, 1)
+        continuation?.resume(returning: .updated)
+        await first.value
         XCTAssertFalse(prompt.updating)
+        XCTAssertNil(prompt.presentation)
     }
 
     func testRemovedAccountIsNotReconnectedFromAStalePrompt() async {

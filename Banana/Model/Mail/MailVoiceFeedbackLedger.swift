@@ -42,14 +42,6 @@ struct MailVoiceKTORecord: Codable, Equatable, Sendable {
     let createdAtMillis: Int64
 }
 
-struct MailVoiceSFTRecord: Codable, Equatable, Sendable {
-    let prompt: String
-    let completion: String
-    let weight: Double
-    let register: String
-    let createdAtMillis: Int64
-}
-
 struct MailVoiceRetrainInput: Equatable, Sendable {
     let cleanSentCount: Int
     let newCleanSentSinceLastTrain: Int

@@ -43,7 +43,7 @@ struct MailAttachmentFetcher: Sendable {
         let limit = deadline ?? (Self.stall + Double(declared) / 100_000)
         let data = try await withThrowingTaskGroup(of: Data?.self) { group -> Data in
             group.addTask { await pictures.bytes(of: part, account: account, message: message, limit: Self.maximumBytes) }
-            group.addTask { try await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000)); throw Failure.timedOut }
+            group.addTask { try await Task.sleep(for: .seconds(limit)); throw Failure.timedOut }
             defer { group.cancelAll() }
             guard let first = try await group.next() else { throw Failure.unavailable }
             guard let data = first else { throw Failure.unavailable }

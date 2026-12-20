@@ -1477,15 +1477,15 @@ struct MacWeekView: View {
             Task { await MacCommandCenter.shared.reply(to: meeting, with: response) }
             #else
             Task {
-                if response == .declined {
-                    await InvitationReply.decline(meeting)
-                } else {
-                    do {
+                do {
+                    if response == .declined {
+                        try await InvitationReply.decline(meeting)
+                    } else {
                         try await InvitationReply.send(response, to: meeting)
                         ToastCenter.shared.notify(response.confirmation(title: meeting.title))
-                    } catch {
-                        ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                     }
+                } catch {
+                    ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                 }
             }
             #endif
@@ -3793,11 +3793,9 @@ struct WeekView: View {
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if bottomBarShell {
-                    VStack(spacing: 0) {
-                        if !titleRowInBar { mobileTopRow }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
+                    mobileTopRow
+                        .frame(maxWidth: .infinity)
+                        .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
                 }
             }
             .toolbar {
@@ -3827,11 +3825,6 @@ struct WeekView: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else if verticalBarShell {
-                    if titleRowInBar {
-                        ToolbarItem(placement: .topBarLeading) { mobileTopRow }
-                            .sharedBackgroundVisibility(.hidden)
-                            .horizontalBarOnly()
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
@@ -4117,10 +4110,6 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
-    private var titleRowInBar: Bool {
-        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: typeSize.isAccessibilitySize)
-    }
-
     private var mobileTopRow: some View {
         Group {
             if typeSize.isAccessibilitySize {
@@ -4141,7 +4130,7 @@ struct WeekView: View {
                 }
             }
         }
-        .padding(.horizontal, titleRowInBar ? 0 : DS.Space.l)
+        .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.xs)
     }
 
@@ -4149,7 +4138,7 @@ struct WeekView: View {
         let days = dayMode ? 1 : 7
         let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
         return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+            PlanPeriodMenu(dates: dates, datesPlace: .under)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -4420,7 +4409,7 @@ struct WeekView: View {
             let timeWidth = mobileGutterWidth
             let visibleDays = dayMode ? 1 : (geometry.size.width >= 700 ? 7
                 : (geometry.size.width >= 520 ? 5 : 3))
-            let measured = geometry.size.width > 100 ? geometry.size.width : UIScreen.main.bounds.width
+            let measured = geometry.size.width > 100 ? geometry.size.width : (ShellChrome.keyWindow?.bounds.width ?? geometry.size.width)
             let dayWidth = dayMode
                 ? max(64, measured - timeWidth)
                 : max(64, (geometry.size.width - timeWidth) / CGFloat(visibleDays))
@@ -5676,24 +5665,3 @@ private struct OfferedSlotsOverlay: View {
     }
 }
 #endif
-
-private struct AgendaDayAccessibility: ViewModifier {
-    let date: Date
-    let index: Int
-    private static let enabled: Bool = {
-        #if DEBUG
-        return !ProcessInfo.processInfo.arguments.contains("--calendar-ungrouped-agenda-accessibility")
-        #else
-        return true
-        #endif
-    }()
-    @ViewBuilder func body(content: Content) -> some View {
-        if Self.enabled {
-            content.accessibilityElement(children: .contain)
-                .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-                .accessibilityIdentifier("plan.agenda.day.\(index)")
-        } else {
-            content
-        }
-    }
-}

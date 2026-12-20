@@ -13,6 +13,7 @@ import { page } from "./page.js";
 import { calendarSettings, includesCalendar } from "./calendar.js";
 import { guestAccount } from "../booking/guests.js";
 import { sharingRoutes } from "./sharing.js";
+import { parseRecordWindow } from "../space.js";
 
 const SESSION = "__Host-banana-web";
 const NONCE = "__Host-banana-web-login";
@@ -215,7 +216,14 @@ export function webRoutes(app, deps, { signer, onCalendarSettingsChanged = () =>
     const limit = Number(c.req.query("limit") ?? 100), ordered = c.req.query("order") === "display";
     if (!TYPES.has(type) || after.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100)
       return c.json({ error: "bad_request" }, 400);
-    return c.json(await ownSpace(c).browse(type, after, limit, ordered));
+    const parsed = parseRecordWindow(type, {
+      from: c.req.query("from"),
+      to: c.req.query("to"),
+      fromDay: c.req.query("fromDay"),
+      toDay: c.req.query("toDay"),
+    });
+    if (parsed.error) return c.json({ error: "bad_request" }, 400);
+    return c.json(await ownSpace(c).browse(type, after, limit, ordered, parsed.window));
   });
   async function calendarChoices(c) {
     const links = await deps.db.all("SELECT sub, email, refresh_token, scopes, status FROM google_links WHERE account_id = ? AND status <> 'unlinked' ORDER BY created_at, sub", c.get("web").account);

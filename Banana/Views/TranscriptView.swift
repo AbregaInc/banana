@@ -285,9 +285,4 @@ struct TranscriptView: View {
         credits = await coordinator.credits(for: episode)
     }
 }
-
-@MainActor
-final class TranscriptCoordinatorBox: ObservableObject {
-    let value = TranscriptCoordinator.shared
-}
 #endif

@@ -22,7 +22,8 @@ enum DesktopTailscaleAddress {
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
             process.terminationHandler = { process in
-                let address = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+                let data = (try? output.fileHandleForReading.readToEnd()) ?? Data()
+                let address = String(decoding: data, as: UTF8.self)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 result.resume(returning: process.terminationStatus == 0 && DesktopPeerLink.tailnetEndpoint(address) != nil ? address : nil)
             }

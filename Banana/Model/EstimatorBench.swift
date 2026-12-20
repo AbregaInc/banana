@@ -94,7 +94,6 @@ extension EstimatorBench {
     private static func estimate(id: String, images: [CGImage], note: String, eatenAt: Date,
                                  context: GroundedFoodEstimate.Context) async -> MealProposal? {
         UserDefaults.standard.set(id, forKey: startedKey)
-        UserDefaults.standard.synchronize()
         defer { UserDefaults.standard.removeObject(forKey: startedKey) }
         switch await GroundedFoodEstimate.meal(images: images, note: note, eatenAt: eatenAt,
                                                 myFoods: MyFoodsStore.shared.foods, context: context) {

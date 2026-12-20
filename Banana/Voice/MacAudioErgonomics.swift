@@ -1,14 +1,6 @@
 #if BANANA_FEATURE_VOICE
 import Foundation
 
-enum AudioOutputRouteKind: Equatable, Sendable {
-    case builtIn
-    case wiredHeadphones
-    case bluetooth
-    case usb
-    case other
-}
-
 struct MeetingOutputRouteSnapshot: Equatable, Sendable {
     let deviceExists: Bool
     let deviceUID: String?

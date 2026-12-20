@@ -145,6 +145,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var inboxCountReadAt = Date.distantPast
     private var labelCatalog = MailLabelCatalog.Reading()
     private var labelTasks: [String: Task<Void, Never>] = [:]
+    private var sendAsIdentities: [String: [MailIdentity]] = [:]
     private var labelReadTask: Task<Void, Never>?
     private var pages: [String: GmailPageCursor] = [:]
     private var pageTasks: [String: Task<Void, Never>] = [:]
@@ -273,7 +274,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             }
             return MailAccount(id: account, shortName: account.components(separatedBy: "@").first ?? account,
                 state: state, health: syncHealth[account] ?? (failures.contains(account) ? .offline : .catchingUp),
-                lastSyncAt: lastSync[account], identities: [MailIdentity(account: account, address: account, name: nil, isDefault: true, hasSignature: true)], keptAfterRemoval: keptCounts[account] ?? 0,
+                lastSyncAt: lastSync[account], identities: sendAsIdentities[account] ?? GmailSendAsList().identities(account: account), keptAfterRemoval: keptCounts[account] ?? 0,
                 checkingForNewMail: checkingForNewMail.contains(account),
                 downloadingOlderMail: archiveSync.contains(account) || cloudArchiveFill == account)
         }
@@ -1942,6 +1943,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 let token = try await self.access.mailAccessToken(accountID: account).value
                 try await MailLabelCatalog.fetch(account: account, api: self.api, token: token, writer: self.writer)
                 guard !Task.isCancelled else { return }
+                if let aliases = try? await self.api.sendAs(token: token), !Task.isCancelled {
+                    let identities = GmailSendAsList(sendAs: aliases).identities(account: account)
+                    if self.sendAsIdentities[account] != identities {
+                        self.sendAsIdentities[account] = identities
+                        self.publishAccounts()
+                    }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.recordReadFailure(error, account: account)
@@ -3399,7 +3407,9 @@ extension MailLiveSource {
             allowed: { [weak self] account in
                 guard await contextAllowed() else { return false }
                 return await self?.canDeliverDraft(account, session: session) ?? false
-            }, compose: compose, changed: { [weak self] record, becamePending in
+            }, compose: compose, sendAs: { [weak self] account in
+                await self?.aliasAddresses(account) ?? []
+            }, changed: { [weak self] record, becamePending in
                 Task { @MainActor in
                     guard let self, self.draftSession == session else { return }
                     self.draftChanged(record)
@@ -3992,6 +4002,10 @@ extension MailLiveSource {
         return (try? await stores.index.read { db in
             try MailCorrespondents.search(text, limit: limit, mine: mine, in: db)
         }) ?? []
+    }
+
+    func aliasAddresses(_ account: String) -> Set<String> {
+        Set((sendAsIdentities[account] ?? []).map { $0.address.lowercased() }).subtracting([account.lowercased()])
     }
 
     func changeIdentity(of id: MailDraftID, to address: String) async -> MailDraft? {

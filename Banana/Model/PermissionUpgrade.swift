@@ -33,19 +33,23 @@ enum PermissionUpgradePolicy {
     }
 }
 
-enum PermissionUpgradeOutcome { case updated, cancelled, failed }
+enum PermissionUpgradeOutcome: Equatable {
+    case updated
+    case cancelled
+    case failed(String? = nil)
+}
 
 @MainActor
 final class PermissionUpgradePromptModel: ObservableObject {
     struct Presentation: Equatable, Identifiable {
         var needs: [PermissionUpgradeNeed]
         var retry = false
-        var id: String { needs.map(\.id).joined(separator: ":") + (retry ? ":retry" : "") }
+        var errorMessage: String? = nil
+        var id: String { needs.map(\.id).joined(separator: ":") }
     }
     @Published var presentation: Presentation?
     @Published private(set) var updating = false
     private var offered: [PermissionUpgradeNeed] = []
-    private var queued: Presentation?
     private var deferred: [String]
     private let defaults: UserDefaults
     private let key = "permissions.deferred-upgrades"
@@ -62,47 +66,39 @@ final class PermissionUpgradePromptModel: ObservableObject {
         if pending.isEmpty { presentation = nil }
         else if let previous = presentation, previous.retry {
             let current = pending.filter { need in previous.needs.contains { $0.id == need.id } }
-            presentation = current.isEmpty ? Presentation(needs: pending) : Presentation(needs: current, retry: true)
+            presentation = current.isEmpty ? Presentation(needs: pending)
+                : Presentation(needs: current, retry: true, errorMessage: previous.errorMessage)
         } else { presentation = Presentation(needs: pending) }
     }
 
     func deferUpgrade(_ value: Presentation) {
+        guard !updating else { return }
         deferred = Array((deferred.filter { old in !value.needs.contains { $0.id == old } } + value.needs.map(\.id)).suffix(100))
         defaults.set(deferred, forKey: key)
         presentation = nil
         offer(offered)
     }
 
-    @discardableResult
-    func queue(_ value: Presentation) -> Bool {
-        guard !updating else { return false }
-        queued = value
-        updating = true
-        presentation = nil
-        return true
-    }
-
     func update(_ value: Presentation, using action: @escaping @MainActor ([PermissionUpgradeNeed]) async -> PermissionUpgradeOutcome) async {
-        guard queue(value) else { return }
-        await completeDismissal(using: action)
-    }
-
-    func completeDismissal(using action: @escaping @MainActor ([PermissionUpgradeNeed]) async -> PermissionUpgradeOutcome) async {
-        guard let value = queued else { return }
-        queued = nil
+        guard !updating else { return }
         let current = value.needs.filter { need in offered.contains { $0.id == need.id } }
-        guard !current.isEmpty else { updating = false; presentation = nil; offer(offered); return }
+        guard !current.isEmpty else { presentation = nil; offer(offered); return }
+        updating = true
+        presentation = Presentation(needs: current, retry: value.retry, errorMessage: value.errorMessage)
         let outcome = await action(current)
         updating = false
         switch outcome {
         case .updated:
             offered.removeAll { need in current.contains { $0.id == need.id } }
+            presentation = nil
             offer(offered)
         case .cancelled:
             deferUpgrade(Presentation(needs: current))
-        case .failed:
+        case .failed(let message):
             let pending = offered.filter { need in current.contains { $0.id == need.id } }
-            presentation = pending.isEmpty ? nil : Presentation(needs: pending, retry: true)
+            let detail = message?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let errorMessage = detail?.isEmpty == false ? detail : nil
+            presentation = pending.isEmpty ? nil : Presentation(needs: pending, retry: true, errorMessage: errorMessage)
         }
     }
 }

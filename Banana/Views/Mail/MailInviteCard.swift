@@ -4,7 +4,7 @@ import SwiftUI
 struct MailInviteCalendar {
     var find: @MainActor (_ account: String, _ invite: MailInvite) async throws -> MailInviteEvent?
     var answer: @MainActor (_ account: String, _ event: MailInviteEvent, _ response: GoogleCalendarRSVP) async throws -> Void
-    var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async -> Void
+    var decline: @MainActor (_ account: String, _ event: MailInviteEvent) async throws -> Void
     var answerByEmail: @MainActor (_ account: String, _ invite: MailInvite, _ me: Set<String>,
                                    _ response: GoogleCalendarRSVP) throws -> Void
     var pendingAnswer: @MainActor (_ account: String, _ uid: String, _ recurrenceID: String?,
@@ -35,7 +35,7 @@ struct MailInviteCalendar {
             return found
         },
         answer: { account, event, response in try await InvitationReply.send(response, to: meeting(event), accountEmail: account) },
-        decline: { account, event in await InvitationReply.decline(meeting(event), accountEmail: account) },
+        decline: { account, event in try await InvitationReply.decline(meeting(event), accountEmail: account) },
         answerByEmail: { account, invite, me, response in
             guard let answer = CalendarChange.Invitation(account: account, invite: invite, me: me, response: response,
                                                          at: Date()) else { throw MailInviteAnswerError.notAGuest }
@@ -60,15 +60,24 @@ struct MailInviteCalendar {
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-missing") { return nil }
             if ProcessInfo.processInfo.arguments.contains("--mail-invite-failed") { throw URLError(.notConnectedToInternet) }
             #endif
-            let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86_400)) ?? Date()
+            let meeting = sampleMeeting
             return MailInviteEvent(calendarID: "sample", eventID: "sample", title: "Design review",
-                                   start: start, end: start.addingTimeInterval(45 * 60), isAllDay: false, response: nil)
+                                   start: meeting.start, end: meeting.end, isAllDay: false, response: nil)
         },
         answer: { _, _, _ in },
         decline: { _, _ in },
         answerByEmail: { _, _, _, _ in },
         pendingAnswer: { _, _, _, _ in nil },
         acceptProposal: { _, _, _ in })
+
+    private static var sampleMeeting: DateInterval {
+        #if DEBUG || MAIL_FIXTURES
+        return MailFixtureConversations.invitedMeeting
+        #else
+        let start = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date().addingTimeInterval(86_400)) ?? Date()
+        return DateInterval(start: start, duration: 45 * 60)
+        #endif
+    }
 
     @MainActor private static func meeting(_ event: MailInviteEvent) -> MeetingInfo {
         MeetingInfo(start: event.start, end: event.end, coordinate: nil, address: nil, isVirtual: false,
@@ -393,13 +402,13 @@ struct MailInviteCard: View {
         let key = completedKey
         chosen = response
         Task {
-            if response == .declined {
-                await calendar.decline(account, event)
-                return
-            }
             do {
-                try await calendar.answer(account, event, response)
-                ToastCenter.shared.notify(response.confirmation(title: event.title))
+                if response == .declined {
+                    try await calendar.decline(account, event)
+                } else {
+                    try await calendar.answer(account, event, response)
+                    ToastCenter.shared.notify(response.confirmation(title: event.title))
+                }
             } catch {
                 if completedKey == key { chosen = before }
                 ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")

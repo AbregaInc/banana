@@ -564,6 +564,41 @@ enum MailHeaderStatus: Equatable {
     }
 }
 
+enum MailMailboxEmptyState: Equatable, Sendable {
+    case empty
+    case downloading
+    case failed
+    case disconnected(account: String?)
+
+    init(accounts: [MailAccount], scope: MailScope, remote: MailRemoteSearch?, isSample: Bool) {
+        if isSample {
+            self = .empty
+            return
+        }
+        let accountID: String?
+        switch scope.place {
+        case .label(let account, _), .heldRemoval(let account):
+            accountID = account
+        default:
+            accountID = scope.account
+        }
+        let scoped = accounts.filter {
+            (accountID.map($0.id.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
+        }
+        let connected = scoped.filter { $0.state == .connected }
+        let waiting = scoped.filter { $0.state == .waitingForFirstOpen }
+        if connected.isEmpty && waiting.isEmpty {
+            self = .disconnected(account: scoped.first { $0.state == .notConnected }?.id)
+        } else if remote == .failed {
+            self = .failed
+        } else if remote == .pending || !waiting.isEmpty || connected.contains(where: { $0.health == .firstSync }) {
+            self = .downloading
+        } else {
+            self = .empty
+        }
+    }
+}
+
 struct MailSplit: Identifiable, Equatable, Codable, Sendable {
     static let importantID = "important"
     static let calendarID = "calendar"
@@ -856,9 +891,6 @@ enum MailLinkDecision: Equatable, Sendable {
     case openAfterWarning(URL, MailLinkWarning)
     case compose(to: [String], subject: String?)
 }
-
-enum MailLinkRules {}
-
 
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 

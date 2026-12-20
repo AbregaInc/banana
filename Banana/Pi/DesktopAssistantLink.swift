@@ -1382,11 +1382,12 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     }
 
     private func validatedAddress(_ value: String) throws -> String {
-        let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard address.isEmpty || DesktopPeerLink.tailnetEndpoint(address) != nil else {
-            throw DesktopPeerLink.Failure.rejected("Enter the Mac’s Tailscale IPv4 address.")
+        switch TailscaleAddressValidation.validate(value) {
+        case .valid(let address):
+            return address
+        case .invalid(let guidance):
+            throw DesktopPeerLink.Failure.rejected(guidance)
         }
-        return address
     }
 
     func setTailscaleAddress(_ value: String) throws {

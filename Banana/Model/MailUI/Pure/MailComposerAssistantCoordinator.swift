@@ -124,7 +124,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     func runAssistant(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
         let words = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty || canDraftReplyWithoutInstructions(for: model),
-              !thinking, model.isReady, !model.isForeign else { return }
+              !thinking, model.isReady, !model.isEditingDisabled else { return }
         clearAIResult()
         startAssistant(
             task: words.isEmpty ? "Draft a reply to the selected message." : words,
@@ -138,7 +138,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
     }
 
     func writeFromPicker(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
-        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isForeign else { return }
+        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isEditingDisabled else { return }
         startAssistant(
             task: form.instruction(),
             instruction: aiFeedback?.instruction,
@@ -248,7 +248,7 @@ final class MailComposerAssistantCoordinator: ObservableObject {
             do {
                 let run = try await reply(task, context, body, session.source.liveMailSource)
                 guard let self, !Task.isCancelled, session.composer === model else { return }
-                guard model.assistantDraftContext == context, !model.isForeign, !model.isResolving else {
+                guard model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
                     session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
                     return
                 }

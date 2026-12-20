@@ -7,8 +7,7 @@ struct HandPathView: View {
 
     @State private var lapIndex = -1
     @State private var camera = HandPathScene.Camera.default
-    @State private var dragLock: DragLock = .none
-    @State private var dragStartCamera: HandPathScene.Camera?
+    @State private var orbitDragState = Workout3DOrbit.DragState()
     @State private var zoomAtGestureStart: Double = 1
     @State private var isPlaying = false
 
@@ -17,8 +16,6 @@ struct HandPathView: View {
     #endif
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private enum DragLock: Equatable { case none, horizontal, rejected }
 
     private var lapCount: Int { analysis.laps.count }
     private var currentLapIndex: Int { max(lapIndex, 0) }
@@ -144,7 +141,7 @@ struct HandPathView: View {
     private func canvas(for lap: WorkoutHandPath.Lap, drawing: HandPathScene.Drawing, zoom: Double,
                          identifier: String = "workout.handPathCanvas") -> some View {
         Canvas { context, size in
-            let transform = Self.fitTransform(drawing: drawing, size: size, zoom: zoom)
+            let transform = Workout3DOrbit.FitTransform(box: HandPathScene.boundingBox(drawing: drawing), size: size, zoom: zoom)
             Self.draw(lane: drawing.laneBehind, context: &context, transform: transform)
             Self.draw(segments: drawing.segments, context: &context, transform: transform)
             Self.draw(lane: drawing.laneFront, context: &context, transform: transform)
@@ -218,29 +215,7 @@ struct HandPathView: View {
     #endif
 
     private var orbitDrag: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { value in
-                if dragStartCamera == nil { dragStartCamera = camera }
-                if dragLock == .none {
-                    let width = abs(value.translation.width)
-                    let height = abs(value.translation.height)
-                    if width > height * 1.2 {
-                        dragLock = .horizontal
-                    } else if height > 6 {
-                        dragLock = .rejected
-                    } else {
-                        return
-                    }
-                }
-                guard dragLock == .horizontal, let start = dragStartCamera else { return }
-                let sensitivity = 0.012
-                camera.azimuth = start.azimuth + Double(value.translation.width) * sensitivity
-                camera.elevation = Self.clampElevation(start.elevation - Double(value.translation.height) * sensitivity)
-            }
-            .onEnded { _ in
-                dragLock = .none
-                dragStartCamera = nil
-            }
+        Workout3DOrbit.orbitDrag(azimuth: $camera.azimuth, elevation: $camera.elevation, state: $orbitDragState)
     }
 
     private var magnifyGesture: some Gesture {
@@ -249,11 +224,10 @@ struct HandPathView: View {
             .onEnded { _ in zoomAtGestureStart = camera.zoom }
     }
 
-    private static func clampElevation(_ value: Double) -> Double { min(max(value, -1.45), 1.45) }
     private static func clampZoom(_ value: Double) -> Double { min(max(value, 0.4), 3.0) }
 
     private func resetCamera() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+        Workout3DOrbit.resetCamera(reduceMotion: reduceMotion) {
             camera.azimuth = HandPathScene.Camera.default.azimuth
             camera.elevation = HandPathScene.Camera.default.elevation
             camera.zoom = HandPathScene.Camera.default.zoom
@@ -399,32 +373,8 @@ struct HandPathView: View {
     }
     #endif
 
-    private struct FitTransform {
-        var scale: Double
-        var originX: Double
-        var originY: Double
-        var canvasCenter: CGPoint
-
-        func point(_ p: HandPathScene.ProjectedPoint) -> CGPoint {
-            CGPoint(x: canvasCenter.x + CGFloat((p.x - originX) * scale),
-                    y: canvasCenter.y - CGFloat((p.y - originY) * scale))
-        }
-    }
-
-    private static func fitTransform(drawing: HandPathScene.Drawing, size: CGSize, zoom: Double) -> FitTransform {
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        guard let box = HandPathScene.boundingBox(drawing: drawing) else {
-            return FitTransform(scale: 1, originX: 0, originY: 0, canvasCenter: center)
-        }
-        let spanX = max(box.maxX - box.minX, 0.001)
-        let spanY = max(box.maxY - box.minY, 0.001)
-        let margin = 0.86
-        let fitScale = min(Double(size.width) / spanX, Double(size.height) / spanY) * margin
-        return FitTransform(scale: fitScale * max(zoom, 0.05), originX: (box.minX + box.maxX) / 2, originY: (box.minY + box.maxY) / 2,
-                             canvasCenter: center)
-    }
-
-    private static func draw(lane marks: [HandPathScene.LaneMark], context: inout GraphicsContext, transform: FitTransform) {
+    private static func draw(lane marks: [HandPathScene.LaneMark], context: inout GraphicsContext,
+                             transform: Workout3DOrbit.FitTransform) {
         for mark in marks {
             var path = Path()
             path.move(to: transform.point(mark.a))
@@ -439,20 +389,22 @@ struct HandPathView: View {
         }
     }
 
-    private static func draw(segments: [HandPathScene.Segment], context: inout GraphicsContext, transform: FitTransform) {
+    private static func draw(segments: [HandPathScene.Segment], context: inout GraphicsContext,
+                             transform: Workout3DOrbit.FitTransform) {
         for segment in segments {
             var path = Path()
             path.move(to: transform.point(segment.a))
             path.addLine(to: transform.point(segment.b))
             let width = CGFloat(max(segment.width * transform.scale, 1.2))
-            context.stroke(path, with: .color(effortColor(segment.effort).opacity(segment.opacity)),
+            context.stroke(path, with: .color(WorkoutPalette.effortColor(at: Double(segment.effort)).opacity(segment.opacity)),
                             style: StrokeStyle(lineWidth: width, lineCap: .round))
         }
     }
 
     private static let markerRadius: CGFloat = 8
 
-    private static func draw(markers: [HandPathScene.CapMarker], context: inout GraphicsContext, transform: FitTransform) {
+    private static func draw(markers: [HandPathScene.CapMarker], context: inout GraphicsContext,
+                             transform: Workout3DOrbit.FitTransform) {
         for marker in markers {
             let center = transform.point(marker.point)
             let (fill, label): (Color, String) = marker.kind == .start ? (WorkoutPalette.good, "S") : (WorkoutPalette.bad, "F")
@@ -470,19 +422,8 @@ struct HandPathView: View {
             }
             context.fill(shape, with: .color(fill))
             context.stroke(shape, with: .color(.white), lineWidth: 1.5)
-            context.draw(Text(label).font(.caption2.bold()).foregroundColor(.white), at: center)
+            context.draw(Text(label).font(.caption2.bold()).foregroundStyle(.white), at: center)
         }
-    }
-
-    private static func effortColor(_ effort: Float) -> Color {
-        let stops = WorkoutPalette.handPathEffortGradient
-        guard let first = stops.first else { return WorkoutPalette.motionSignature }
-        guard stops.count > 1 else { return first }
-        let clamped = Double(min(max(effort, 0), 1))
-        let scaled = clamped * Double(stops.count - 1)
-        let low = Int(scaled)
-        let high = min(low + 1, stops.count - 1)
-        return stops[low].mix(with: stops[high], by: scaled - Double(low))
     }
 }
 #endif

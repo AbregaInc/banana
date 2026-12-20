@@ -9,7 +9,7 @@ async function identity(s,name='noor') {
  return 'sub-'+name;
 }
 test('read costs cover current Gmail metadata, body and default formats',()=>{
- for(const [resource,cost] of Object.entries({profile:1,labels:1,history:2,messages:5,drafts:5,attachment:20,message:60,draft:60,thread:120}))assert.equal(mailReadUnits(read(resource,null)),cost);
+ for(const [resource,cost] of Object.entries({profile:1,labels:1,sendAs:1,history:2,messages:5,drafts:5,attachment:20,message:60,draft:60,thread:120}))assert.equal(mailReadUnits(read(resource,null)),cost);
  for(const resource of ['message','draft']) {
   for(const format of ['minimal','metadata'])assert.equal(mailReadUnits(read(resource,format)),20);
   for(const format of ['full','raw','html'])assert.equal(mailReadUnits(read(resource,format)),60);

@@ -152,7 +152,7 @@ final class MacLocalInference: ObservableObject {
         }
         proc.waitUntilExit()
         pipe.fileHandleForReading.readabilityHandler = nil
-        let remaining = pipe.fileHandleForReading.readDataToEndOfFile()
+        let remaining = (try? pipe.fileHandleForReading.readToEnd()) ?? Data()
         let output = buffer.withLock { data -> String in
             if !remaining.isEmpty { data.append(remaining) }
             return String(decoding: data, as: UTF8.self)

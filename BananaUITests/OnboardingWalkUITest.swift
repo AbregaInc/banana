@@ -515,7 +515,7 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertTrue(google.waitForExistence(timeout: 6))
         XCTAssertFalse(app.buttons["onboarding.connect.calendarAndEmail"].exists)
         XCTAssertFalse(app.buttons["onboarding.connect.calendarOnly"].exists)
-        XCTAssertFalse(app.buttons["onboarding.notNow"].exists)
+        XCTAssertTrue(app.buttons["onboarding.notNow"].exists)
         pause(0.5)
         keep(app, "connect-google")
         google.tap()
@@ -551,7 +551,7 @@ final class OnboardingWalkUITest: XCTestCase {
         let app = launchConnectionSample(at: "connect", gmailGranted: false)
         let google = app.buttons["google.continue"]
         XCTAssertTrue(google.waitForExistence(timeout: 25))
-        XCTAssertFalse(app.buttons["onboarding.notNow"].exists)
+        XCTAssertTrue(app.buttons["onboarding.notNow"].exists)
         google.tap()
 
         XCTAssertTrue(app.switches["onboarding.busy.Work"].waitForExistence(timeout: 8))

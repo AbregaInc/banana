@@ -34,6 +34,7 @@ const SNOOZE_THREADS = 5;
 const SENDER_BACKFILL_BATCH = 50;
 
 class Retry extends Error { constructor(at) { super("retry"); this.at = at; } }
+class Paced extends Retry {}
 class Unauthorized extends Error {}
 
 const encoder = new TextEncoder(), decoder = new TextDecoder();
@@ -115,8 +116,10 @@ const tidy = (text) => text.replace(/[ \t]+/g, " ").replace(/\n{3,}/g, "\n\n").t
 
 export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   let policyBusy = null;
-  let busy = null;
+  let syncBusy = null;
+  let maintenanceBusy = null;
   let urgentFeeds = 0;
+  let wipeGeneration = 0;
   const inflight = new Map();
   let ready = false;
   const now = () => deps.now();
@@ -124,11 +127,18 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   const noteError = (kind) => { walk.errors[kind] = (walk.errors[kind] ?? 0) + 1; };
   const setup = () => { if (!ready) { box.migrate(port); ready = true; } };
 
-  async function lock(work, { wait = true } = {}) {
-    while (busy) { if (!wait) return undefined; await busy.catch(() => {}); }
+  async function syncLock(work, { wait = true } = {}) {
+    while (syncBusy) { if (!wait) return undefined; await syncBusy.catch(() => {}); }
     const run = (async () => work())();
-    busy = run;
-    try { return await run; } finally { if (busy === run) busy = null; }
+    syncBusy = run;
+    try { return await run; } finally { if (syncBusy === run) syncBusy = null; }
+  }
+
+  async function maintenanceLock(work, { wait = true } = {}) {
+    while (maintenanceBusy) { if (!wait) return undefined; await maintenanceBusy.catch(() => {}); }
+    const run = (async () => work())();
+    maintenanceBusy = run;
+    try { return await run; } finally { if (maintenanceBusy === run) maintenanceBusy = null; }
   }
 
   async function policyLock(work) {
@@ -154,9 +164,9 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     }
   }
 
-  async function gmail(who, request, { background = false } = {}) {
-    const reservation = await reserveMailRead(deps, who.sub, request, { maxWait: background ? 0 : 10_000 });
-    if (!reservation) throw new Retry(await nextMailReadAt(deps, who.sub));
+  async function gmail(who, request, { background = false, maxWait = background ? 0 : 10_000 } = {}) {
+    const reservation = await reserveMailRead(deps, who.sub, request, { maxWait });
+    if (!reservation) throw new Paced(await nextMailReadAt(deps, who.sub));
     if (reservation.waitMS > 0) await deps.sleep(reservation.waitMS);
     let answer;
     try { answer = await deps.google.mailRead(who.token, request); }
@@ -193,9 +203,9 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     if (reasons.some((r) => ["rateLimitExceeded", "userRateLimitExceeded"].includes(r))) noteLimited();
     throw new Retry(now() + BACKOFF);
   }
-  async function pace(who, resource) {
-    const reservation = await reserveMailRead(deps, who.sub, { resource, query: [] });
-    if (!reservation) throw new Retry(await nextMailReadAt(deps, who.sub));
+  async function pace(who, resource, { background = false, maxWait = background ? 0 : 10_000 } = {}) {
+    const reservation = await reserveMailRead(deps, who.sub, { resource, query: [] }, { maxWait });
+    if (!reservation) throw new Paced(await nextMailReadAt(deps, who.sub));
     if (reservation.waitMS > 0) await deps.sleep(reservation.waitMS);
   }
   const q = (pairs) => Object.entries(pairs).filter(([, v]) => v !== null && v !== undefined).map(([name, value]) => ({ name, value: String(value) }));
@@ -208,37 +218,39 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     }
   }
 
-  async function handshake(who) {
-    const profile = await gmailJSON(who, { resource: "profile", query: [] });
+  const alarmPace = () => ({ maxWait: urgentFeeds > 0 ? 0 : SECOND });
+
+  async function handshake(who, options = {}) {
+    const profile = await gmailJSON(who, { resource: "profile", query: [] }, options);
     if (profile.status !== 200) throw new Retry(now() + BACKOFF);
     if (String(profile.body?.emailAddress ?? "").toLowerCase() !== who.email) throw new Unauthorized();
     const historyId = Number(profile.body.historyId);
     if (!Number.isFinite(historyId) || historyId <= 0) throw new Retry(now() + BACKOFF);
-    const labels = await gmailJSON(who, { resource: "labels", query: [] });
+    const labels = await gmailJSON(who, { resource: "labels", query: [] }, options);
     if (labels.status !== 200 || !Array.isArray(labels.body?.labels)) throw new Retry(now() + BACKOFF);
     box.begin(port, { historyId, labels: labels.body.labels.map((l) => l?.id).filter((id) => typeof id === "string" && id), now: now() });
     box.replaceLabels(port, labels.body.labels);
   }
 
-  async function refreshLabels(who) {
-    const labels = await gmailJSON(who, { resource: "labels", query: [] });
+  async function refreshLabels(who, options = {}) {
+    const labels = await gmailJSON(who, { resource: "labels", query: [] }, options);
     if (labels.status !== 200 || !Array.isArray(labels.body?.labels)) throw new Retry(now() + BACKOFF);
     box.replaceLabels(port, labels.body.labels);
   }
 
-  async function ensureLabel(who, name) {
-    await pace(who, "createLabel");
+  async function ensureLabel(who, name, options = {}) {
+    await pace(who, "createLabel", options);
     let answer;
     try { answer = await deps.google.mailCreateLabel(who.token, { name, labelListVisibility: "labelHide", messageListVisibility: "hide" }); }
     catch { throw new Retry(now() + BACKOFF); }
     if (answer.status === 200 && typeof answer.body?.id === "string") return box.noteLabel(port, answer.body);
-    if (answer.status === 409) return refreshLabels(who);
+    if (answer.status === 409) return refreshLabels(who, options);
     if ([401, 403].includes(answer.status)) refused(answer.status, answer.body);
     throw new Retry(now() + BACKOFF);
   }
 
-  async function modify(who, change) {
-    await pace(who, "modify");
+  async function modify(who, change, options = {}) {
+    await pace(who, "modify", options);
     let answer;
     try { answer = await deps.google.mailMutation(who.token, { id: change.id, action: "modify", add: change.add, remove: change.remove }); }
     catch { throw new Retry(now() + BACKOFF); }
@@ -249,9 +261,9 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     throw new Retry(now() + BACKOFF);
   }
 
-  async function settleThread(who, thread) {
+  async function settleThread(who, thread, options = {}) {
     const floor = box.checkpoint(port);
-    const answer = await gmailJSON(who, { resource: "thread", id: thread, query: q({ format: "minimal" }) });
+    const answer = await gmailJSON(who, { resource: "thread", id: thread, query: q({ format: "minimal" }) }, options);
     if (answer.status === 404 && notFound(answer.body)) { box.noteAction(port, box.threadMessages(port, thread), now()); return false; }
     if (answer.status !== 200 || !Array.isArray(answer.body?.messages)) throw new Retry(now() + BACKOFF);
     const messages = answer.body.messages.filter((m) => typeof m?.id === "string" && m.threadId === thread);
@@ -259,20 +271,20 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     const facts = messages.map((m) => ({ id: m.id, labels: m.labelIds ?? [], internalDate: m.internalDate }));
     let result = snoozeAssertions(facts, box.labelNames(port), now());
     if (result.missing) {
-      await ensureLabel(who, result.missing);
+      await ensureLabel(who, result.missing, options);
       result = snoozeAssertions(facts, box.labelNames(port), now());
       if (result.missing) throw new Retry(now() + BACKOFF);
     }
     const changed = [];
     try {
-      for (const change of result.changes) if (await modify(who, change)) changed.push(change.id);
+      for (const change of result.changes) if (await modify(who, change, options)) changed.push(change.id);
     } finally {
       if (changed.length) box.noteAction(port, changed, now());
     }
     return result.rule === "wake" && changed[0] === result.changes[0]?.id;
   }
 
-  async function snoozeStep(who) {
+  async function snoozeStep(who, options = {}) {
     const due = box.snoozeDue(port, { now: now(), limit: SNOOZE_THREADS });
     if (!due.length) return false;
     if (!who.modify) {
@@ -282,8 +294,10 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     let woke = false;
     try {
       for (const thread of due) {
-        try { if (await settleThread(who, thread)) woke = true; }
-        finally { box.snoozeSettled(port, thread, now()); }
+        let paced = false;
+        try { if (await settleThread(who, thread, options)) woke = true; }
+        catch (error) { if (error instanceof Paced) paced = true; throw error; }
+        finally { if (!paced) box.snoozeSettled(port, thread, now()); }
       }
     } finally {
       if (woke) box.setMeta(port, "push_due", now());
@@ -291,12 +305,13 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return true;
   }
 
-  async function poll(who, { pages = 5, push = false } = {}) {
+  async function poll(who, { pages = 5, push = false, maxWait } = {}) {
     const start = box.checkpoint(port);
     let token = null;
     let changed = 0;
+    const paceOptions = maxWait === undefined ? {} : { maxWait };
     for (let i = 0; i < pages; i++) {
-      const answer = await gmailJSON(who, { resource: "history", query: q({ startHistoryId: start, maxResults: 500, pageToken: token }) });
+      const answer = await gmailJSON(who, { resource: "history", query: q({ startHistoryId: start, maxResults: 500, pageToken: token }) }, paceOptions);
       if (answer.status === 404 && notFound(answer.body)) { box.expire(port); return; }
       if (answer.status !== 200 || !answer.body) throw new Retry(now() + BACKOFF);
       const applied = box.applyHistory(port, answer.body, { start: box.checkpoint(port), now: now() });
@@ -310,23 +325,30 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     await flushClearedMailAlerts();
   }
 
-  async function verifyBatch(who, { prio = null, limit = 10 } = {}) {
+  async function verifyBatch(who, { prio = null, limit = 10, maxWait } = {}) {
     const next = box.verifyNext(port, { limit, prio });
     const checkSenders = who.modify && hasBlockedSenders(port);
-    for (const { id } of next) {
-      const floor = box.checkpoint(port);
-      const answer = await gmailJSON(who, { resource: "message", id,
-        query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) });
-      if (answer.status === 200 && answer.body?.id === id) {
-        const value = await enforceSenderPolicy(who, answer.body);
-        if (!box.applyRead(port, value, { floor, now: now() }).gone) await noteFrom(answer.body);
+    const paceOptions = maxWait === undefined ? {} : { maxWait };
+    let processed = 0;
+    try {
+      for (const { id } of next) {
+        if (urgentFeeds > 0) break;
+        const floor = box.checkpoint(port);
+        const answer = await gmailJSON(who, { resource: "message", id,
+          query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) }, paceOptions);
+        if (answer.status === 200 && answer.body?.id === id) {
+          const value = await enforceSenderPolicy(who, answer.body, paceOptions);
+          if (!box.applyRead(port, value, { floor, now: now() }).gone) await noteFrom(answer.body);
+        }
+        else if (answer.status === 404 && notFound(answer.body)) {
+          if (box.applyGone(port, id, { now: now() }).cached) await dropContent([id]);
+        } else if (answer.status === 400) box.verifyDone(port, id);
+        else throw new Retry(now() + BACKOFF);
+        processed++;
       }
-      else if (answer.status === 404 && notFound(answer.body)) {
-        if (box.applyGone(port, id, { now: now() }).cached) await dropContent([id]);
-      } else if (answer.status === 400) box.verifyDone(port, id);
-      else throw new Retry(now() + BACKOFF);
+    } finally {
+      if (processed > 0) await flushClearedMailAlerts();
     }
-    if (next.length > 0) await flushClearedMailAlerts();
     return next.length > 0;
   }
 
@@ -345,7 +367,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     return rows.length > 0;
   }
 
-  async function enforceSenderPolicy(who, message) {
+  async function enforceSenderPolicy(who, message, { maxWait = 10_000 } = {}) {
     return policyLock(async () => {
       if (!who.modify || !hasBlockedSenders(port)) return message;
       const rule = await matchingSenderPolicy(port, message, who.email);
@@ -355,8 +377,8 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         return message;
       }
       if (!message.labelIds.includes("INBOX") || senderRuleWasApplied(port, message.id, rule.period)) return message;
-      await modify(who, { id: message.id, add: ["SPAM"], remove: ["INBOX"] });
-      const answer = await gmailJSON(who, { resource: "message", id: message.id, query: q({ format: "minimal" }) });
+      await modify(who, { id: message.id, add: ["SPAM"], remove: ["INBOX"] }, { maxWait });
+      const answer = await gmailJSON(who, { resource: "message", id: message.id, query: q({ format: "minimal" }) }, { maxWait });
       if (answer.status !== 200 || answer.body?.id !== message.id || !answer.body.labelIds?.includes("SPAM")
           || answer.body.labelIds.includes("INBOX")) throw new Retry(now() + BACKOFF);
       recordSenderRuleApplied(port, message.id, rule.period);
@@ -364,13 +386,13 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     });
   }
 
-  async function labelCheck(who) {
+  async function labelCheck(who, options = {}) {
     for (const label of ["INBOX", "UNREAD"]) {
       const floor = box.checkpoint(port);
       const listed = new Set();
       let token = null, complete = false;
       for (let page = 0; page < 2; page++) {
-        const answer = await gmailJSON(who, { resource: "messages", query: q({ labelIds: label, maxResults: 500, pageToken: token }) });
+        const answer = await gmailJSON(who, { resource: "messages", query: q({ labelIds: label, maxResults: 500, pageToken: token }) }, options);
         if (answer.status !== 200) throw new Retry(now() + BACKOFF);
         const ids = Array.isArray(answer.body?.messages) ? answer.body.messages : [];
         for (const m of ids) if (m?.id) listed.add(m.id);
@@ -416,39 +438,49 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   }
   const pollDue = () => box.getMeta(port, "poll") !== null || now() - Number(box.getMeta(port, "polled_at") ?? 0) >= pollEvery();
 
-  async function step() {
+  async function syncStep() {
     const who = await access();
-    if (!who) { await wipe(); return null; }
-    if (box.checkpoint(port) === null) { await handshake(who); return now(); }
+    if (!who) return { unauthorized: true };
+    const pacing = alarmPace();
+    if (box.checkpoint(port) === null) { await handshake(who, pacing); return { next: now() }; }
     if (deps.config.mailPushTopic && Number(box.getMeta(port, "watch_expires") ?? 0) - now() < WATCH_RENEW_BEFORE
         && now() - Number(box.getMeta(port, "watch_tried_at") ?? 0) >= 60 * MINUTE) {
       box.setMeta(port, "watch_tried_at", now());
       try { await watch(who); } catch (error) { if (!(error instanceof Retry)) throw error; }
-      return now();
+      return { next: now() };
     }
-    if (await verifyBatch(who, { prio: 0 })) return now();
-    if (pollDue()) { await poll(who, { push: true }); return now(); }
-    if (box.getMeta(port, "labels_due") !== null) { await refreshLabels(who); return now(); }
-    if (await snoozeStep(who)) return now();
+    if (await verifyBatch(who, { prio: 0, ...pacing })) return { next: now() };
+    if (pollDue()) { await poll(who, { push: true, ...pacing }); return { next: now() }; }
+    if (box.getMeta(port, "labels_due") !== null) { await refreshLabels(who, pacing); return { next: now() }; }
+    if (await snoozeStep(who, pacing)) return { next: now() };
     const fetch = box.fetchNext(port, 4);
     if (fetch.length) {
       for (const id of fetch) {
-        try { await content(who, id); }
+        if (urgentFeeds > 0) break;
+        try { await content(who, id, null, alarmPace()); }
         catch (error) {
-          if (error instanceof Unauthorized) throw error;
+          if (error instanceof Unauthorized || error instanceof Paced) throw error;
           box.fetchFailed(port, id, now());
           throw error;
         }
         box.fetchDone(port, id);
       }
-      return now();
+      return { next: now() };
     }
     const pushAt = await pushIfDue();
     if (box.complete(port) && now() - Number(box.getMeta(port, "label_check_at") ?? 0) >= LABEL_CHECK_EVERY
-        && now() - Number(box.getMeta(port, "read_at") ?? 0) < DAY) { await refreshLabels(who); await labelCheck(who); return now(); }
-    if (await verifyBatch(who)) return now();
+        && now() - Number(box.getMeta(port, "read_at") ?? 0) < DAY) {
+      await refreshLabels(who, pacing);
+      await labelCheck(who, pacing);
+      return { next: now() };
+    }
+    if (await verifyBatch(who, pacing)) return { next: now() };
     const scan = box.scanState(port);
-    if (scan) return (await scanStep(who, scan)) ? now() : Math.max(now() + 100, await nextMailReadAt(deps, who.sub));
+    if (scan) return { next: (await scanStep(who, scan)) ? now() : Math.max(now() + 100, await nextMailReadAt(deps, who.sub)) };
+    return { maintenance: true, who, pushAt };
+  }
+
+  async function maintenanceStep(who, pushAt) {
     if (await senderBackfill(who)) return now();
     const textAt = await textStep(who);
     if (textAt !== null && textAt <= now()) return now();
@@ -575,9 +607,18 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       }
       const found = parts.filter((p) => p.text).map((p) => ({ partId: p.partId, name: p.name, text: p.text }));
       if (!found.length) { walk.empty++; box.textDone(port, job.id, 2); return now(); }
+      const state = box.contentState(port, job.id);
+      if (!state || state.gone || state.cached === 0) { box.textDone(port, job.id, 2); return now(); }
       const sealed = await vault.sealBytes(contentAAD(who.sub, job.id, TEXT_KEY), encoder.encode(JSON.stringify({ version: 1, parts: found })));
       const sha = hex(new Uint8Array(await crypto.subtle.digest("SHA-256", sealed)));
-      if (!(await blobs.put(await contentKey(who.sub, job.id, TEXT_KEY), new Blob([sealed]).stream(), { sha256: sha }))) throw new Error("content store refused");
+      const textKey = await contentKey(who.sub, job.id, TEXT_KEY);
+      if (!(await blobs.put(textKey, new Blob([sealed]).stream(), { sha256: sha }))) throw new Error("content store refused");
+      const after = box.contentState(port, job.id);
+      if (!after || after.gone || after.cached === 0) {
+        await blobs.delete(textKey);
+        box.textDone(port, job.id, 2);
+        return now();
+      }
       box.textDone(port, job.id, 1, sealed.length);
       walk.stored++;
       return now();
@@ -652,24 +693,53 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   async function run({ steps = STEPS_PER_ALARM } = {}) {
     setup();
     if (!box.identity(port).sub) return null;
-    return lock(async () => {
-      let next = now();
-      for (let i = 0; i < steps && next !== null && next <= now(); i++) {
-        if (urgentFeeds > 0 && i > 0) break;
-        try { next = await step(); }
-        catch (error) {
-          if (error instanceof Unauthorized) { await wipe(); return null; }
-          next = error instanceof Retry ? Math.max(error.at, now() + SECOND) : now() + BACKOFF;
-          if (!(error instanceof Retry)) console.log(`mailbox: step failed (${error.name})`);
-        }
+    const gen = wipeGeneration;
+    let next = now();
+    for (let i = 0; i < steps && next !== null && next <= now(); i++) {
+      if (urgentFeeds > 0 && i > 0) break;
+      let sync;
+      try {
+        sync = await syncLock(async () => {
+          if (wipeGeneration !== gen || !ready || !box.identity(port).sub) return { done: true };
+          return syncStep();
+        });
+      } catch (error) {
+        if (error instanceof Unauthorized) { await wipe(); return null; }
+        next = error instanceof Paced ? Math.max(error.at, now() + 100)
+          : error instanceof Retry ? Math.max(error.at, now() + SECOND) : now() + BACKOFF;
+        if (!(error instanceof Retry)) console.log(`mailbox: step failed (${error.name})`);
+        break;
       }
-      if (next === null) return null;
-      progressLine();
-      const wake = box.snoozeNext(port, { now: now() });
-      await alarm.set(Math.max(wake === null ? next : Math.min(next, wake), now()));
-      await recordWake(wake);
-      return next;
-    });
+      if (sync.done) return null;
+      if (sync.unauthorized) { await wipe(); return null; }
+      if (!sync.maintenance) { next = sync.next; continue; }
+      if (urgentFeeds > 0) break;
+      try {
+        const result = await maintenanceLock(async () => {
+          if (wipeGeneration !== gen || !ready || !box.identity(port).sub) return { done: true };
+          return { next: await maintenanceStep(sync.who, sync.pushAt) };
+        }, { wait: false });
+        if (!result) break;
+        if (result.done) return null;
+        next = result.next;
+      } catch (error) {
+        if (error instanceof Unauthorized) { await wipe(); return null; }
+        next = error instanceof Paced ? Math.max(error.at, now() + 100)
+          : error instanceof Retry ? Math.max(error.at, now() + SECOND) : now() + BACKOFF;
+        if (!(error instanceof Retry)) console.log(`mailbox: step failed (${error.name})`);
+        break;
+      }
+    }
+    if (wipeGeneration !== gen || !ready || !box.identity(port).sub) return null;
+    if (next === null) return null;
+    const pushAt = await pushIfDue();
+    if (pushAt !== null) next = Math.min(next, pushAt);
+    progressLine();
+    const wake = box.snoozeNext(port, { now: now() });
+    const nextAt = wake !== null && (next <= now() || wake > now()) ? Math.min(next, wake) : next;
+    await alarm.set(Math.max(nextAt, now()));
+    await recordWake(wake);
+    return next;
   }
 
   function progressLine() {
@@ -692,7 +762,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     } catch (error) { console.log(`mailbox: wake record failed (${error.name})`); }
   }
 
-  async function content(who, id, attachmentID = null, { background = false } = {}) {
+  async function content(who, id, attachmentID = null, { background = false, maxWait = background ? 0 : 10_000 } = {}) {
     const key = await contentKey(who.sub, id, attachmentID);
     const state = box.contentState(port, id);
     if (state?.gone) return { status: 404, body: { error: { code: 404, status: "NOT_FOUND", message: "Not Found" } } };
@@ -704,7 +774,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     const work = (async () => {
       const request = attachmentID ? { resource: "attachment", id, attachmentID, query: [] } : { resource: "message", id, query: q({ format: "full" }) };
       const floor = box.checkpoint(port) ?? 0;
-      const answer = await gmail(who, request, { background });
+      const answer = await gmail(who, request, { background, maxWait });
       const { bytes, tooLarge } = await answerBytes(answer, CACHE_MOST);
       if (tooLarge) return { passthrough: true };
       const body = parse(bytes);
@@ -716,7 +786,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       if (answer.status !== 200 || body === undefined || (!attachmentID && body?.id !== id)) return { status: answer.status === 200 ? 502 : answer.status, body: body ?? { error: { code: 502, message: "Email temporarily unavailable." } } };
       let inspectedMessage = null;
       if (!attachmentID) {
-        const value = await enforceSenderPolicy(who, body);
+        const value = await enforceSenderPolicy(who, body, { maxWait: maxWait === 0 ? 1000 : maxWait });
         const read = box.applyRead(port, value, { floor, now: now() });
         if (read.gone) {
           await flushClearedMailAlerts();
@@ -749,20 +819,24 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   }
 
   async function wipe() {
-    setup();
-    const who = box.identity(port);
-    if (who.sub) {
-      const prefix = `mail/${await sha256Hex(who.sub)}/`;
-      for (;;) {
-        const keys = await blobs.list(prefix, 1000);
-        if (!keys.length) break;
-        for (const key of keys) await blobs.delete(key);
+    return syncLock(() => maintenanceLock(() => policyLock(async () => {
+      if (wipeGeneration > 0 && !ready) return;
+      setup();
+      const who = box.identity(port);
+      if (who.sub) {
+        const prefix = `mail/${await sha256Hex(who.sub)}/`;
+        for (;;) {
+          const keys = await blobs.list(prefix, 1000);
+          if (!keys.length) break;
+          for (const key of keys) await blobs.delete(key);
+        }
+        await deps.db.run("DELETE FROM mail_mailboxes WHERE google_sub = ?", who.sub);
       }
-      await deps.db.run("DELETE FROM mail_mailboxes WHERE google_sub = ?", who.sub);
-    }
-    box.drop(port);
-    ready = false;
-    await destroy?.();
+      box.drop(port);
+      ready = false;
+      wipeGeneration++;
+      await destroy?.();
+    })));
   }
 
   const arm = async (at = now()) => alarm.set(at);
@@ -771,7 +845,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     async senderPolicy(request) {
       setup();
       if (request.blocked === undefined) return { status: 200, body: senderPolicy(port, request.key) };
-      return lock(() => policyLock(() => setSenderPolicy(port, request.key, request, now())));
+      return policyLock(() => setSenderPolicy(port, request.key, request, now()));
     },
     run,
     wipe,
@@ -791,8 +865,8 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       if (needsFreshPoll()) {
         urgentFeeds++;
         try {
-          await lock(async () => {
-            if (!needsFreshPoll()) return;
+          await syncLock(async () => {
+            if (!ready || !box.identity(port).sub || !needsFreshPoll()) return;
             const who = await access();
             if (!who) return;
             try {
@@ -804,7 +878,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
           urgentFeeds--;
         }
       }
-      if (box.checkpoint(port) === null) return { ready: false };
+      if (!ready || box.checkpoint(port) === null) return { ready: false };
       await arm();
       const most = Math.min(Math.max(1, limit), box.FEED_MAX);
       return { ready: true, ...(head ? box.head(port, { limit: most }) : box.feed(port, { after, era, limit: most })) };
@@ -834,19 +908,28 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     },
     async contents(ids) {
       setup();
-      const who = box.identity(port);
-      if (!who.sub) return [];
-      const out = [];
-      for (const { id, state } of box.contentStates(port, ids)) {
-        if (state?.gone) out.push({ id, gone: true });
-        else if (state?.cached > 0) {
-          box.touch(port, id, now());
-          const text = box.textState(port, id) === 1
-            ? { textKey: await contentKey(who.sub, id, TEXT_KEY), textAAD: contentAAD(who.sub, id, TEXT_KEY) } : {};
-          out.push({ id, key: await contentKey(who.sub, id), aad: contentAAD(who.sub, id), known: state.known, labels: state.labels, history: state.history, ...text });
-        } else out.push({ id, missing: true });
-      }
-      return out;
+      const sub = box.getMeta(port, "sub");
+      if (!sub) return [];
+      const states = box.contentStates(port, ids, now());
+      return Promise.all(states.map(async ({ id, state }) => {
+        if (state?.gone) return { id, gone: true };
+        if (state?.cached > 0) {
+          const text = state.textState === 1
+            ? { textKey: await contentKey(sub, id, TEXT_KEY), textAAD: contentAAD(sub, id, TEXT_KEY), textBytes: state.textBytes }
+            : {};
+          return {
+            id,
+            key: await contentKey(sub, id),
+            aad: contentAAD(sub, id),
+            bytes: state.cached,
+            known: state.known,
+            labels: state.labels,
+            history: state.history,
+            ...text,
+          };
+        }
+        return { id, missing: true };
+      }));
     },
     async wake() { setup(); if (!box.identity(port).sub) return false; box.setMeta(port, "poll", 1); box.setMeta(port, "woken_at", now()); await arm(); return true; },
     async watch() {
@@ -854,7 +937,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       if (!box.identity(port).sub || !deps.config.mailPushTopic) return null;
       const who = await access();
       if (!who) { await wipe(); return null; }
-      try { return await lock(() => watch(who)); }
+      try { return await syncLock(() => (!ready || !box.identity(port).sub ? null : watch(who))); }
       catch (error) { if (error instanceof Retry) return null; throw error; }
     },
     async stopWatch() {
@@ -867,7 +950,11 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       box.setMeta(port, "watch_expires", null);
       return true;
     },
-    async lost(id) { setup(); box.uncache(port, id); },
+    async lost(id) {
+      setup();
+      if (Array.isArray(id)) box.uncacheMany(port, id);
+      else box.uncache(port, id);
+    },
     async status() { setup(); return box.identity(port).sub ? box.status(port) : null; },
     async knownSenders(hashes) {
       setup();

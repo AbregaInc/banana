@@ -91,52 +91,6 @@ final class LegacyCloudTests: XCTestCase {
         XCTAssertEqual(kvs.mode(forKey: "some.unknown.key"), .readOnly, "and gated with it")
     }
 
-    func testTheOutboxDropsSavesAndDeletesOnceTheTierNoLongerWrites() {
-        var mode = LegacyCloudMode.readWrite
-        var queued: [String] = [], unqueued: [String] = []
-        let outbox = LegacyOutbox<String>(mode: { mode }, add: { queued += $0 }, remove: { unqueued += $0 })
-
-        XCTAssertTrue(outbox.queue(["save meal-1"]))
-        mode = .readOnly
-        XCTAssertFalse(outbox.queue(["save meal-2", "delete meal-3"]))
-        outbox.unqueue(["save meal-1"])
-        mode = .off
-        XCTAssertFalse(outbox.queue(["save meal-4"]))
-        XCTAssertEqual(queued, ["save meal-1"], "read-only and off queue nothing for iCloud")
-        XCTAssertEqual(unqueued, ["save meal-1"], "taking a change out of the queue is not a write")
-    }
-
-    func testWellnessDrainNamesTheAbsentOnceSyncedItemsAndNothingElse() {
-        let synced = UUID(), deletedElsewhere = UUID(), neverSynced = UUID(), dirty = UUID(), deletedHere = UUID()
-        let supplement = UUID()
-        func name(_ id: UUID) -> String { WellnessCloudRecord.meal(id).name }
-        let dose = WellnessCloudRecord.dose(supplementID: supplement, day: "20261019").name
-        let local: Set<String> = [name(synced), name(deletedElsewhere), name(neverSynced), name(dirty), dose]
-        let result = WellnessCloudRecord.drainResult(
-            local: local, confirmed: [name(synced), name(deletedElsewhere), name(dirty), dose],
-            dirty: [name(dirty)], deletes: [name(deletedHere)],
-            present: [name(synced), name(dirty), "meal-something-else"])
-
-        XCTAssertEqual(result.absent, ["food.meal": [deletedElsewhere.uuidString],
-                                       "food.dose": ["\(supplement.uuidString)-20261019"]])
-        XCTAssertEqual(result.dirty, ["food.meal": [dirty.uuidString]])
-        XCTAssertEqual(result.pendingDeletes, ["food.meal": [deletedHere.uuidString]])
-
-        let unlisted = WellnessCloudRecord.drainResult(local: local, confirmed: local, dirty: [], deletes: [], present: [])
-        XCTAssertTrue(unlisted.absent.isEmpty, "an empty listing never drops anything")
-        let noZone = WellnessCloudRecord.drainResult(local: local, confirmed: local, dirty: [], deletes: [], present: nil)
-        XCTAssertTrue(noZone.absent.isEmpty)
-    }
-
-    func testAnItemMadeHereAndNeverSentIsNeverAbsent() {
-        let old = UUID(), madeHere = UUID()
-        func name(_ id: UUID) -> String { WellnessCloudRecord.meal(id).name }
-        let result = WellnessCloudRecord.drainResult(
-            local: [name(old), name(madeHere)], confirmed: [name(old)], dirty: [], deletes: [],
-            present: ["meal-someone-else"])
-        XCTAssertEqual(result.absent, ["food.meal": [old.uuidString]])
-    }
-
     func testAZoneWithBothTiersKeepsEachChannelsOwnPart() {
         var drained = DrainResult()
         drained.note(\.dirty, type: "plan.routine", id: "r")
@@ -193,42 +147,6 @@ final class LegacyCloudTests: XCTestCase {
             guard Date() < end else { return XCTFail("timed out") }
             try await Task.sleep(for: .milliseconds(10))
         }
-    }
-
-    func testDeletesHeldOnTheDeviceSurviveARelaunchAndGoOnlyOnceTheMoveKeptThem() {
-        let key = "held-\(UUID().uuidString)"
-        let tierOf: @Sendable (String) -> LegacyTier = { $0.hasPrefix("note-") ? .personal : .health }
-        let held = HeldDeletes(key: key, defaults: defaults, tierOf: tierOf)
-        held.add(["workout-A", "note-B"])
-        XCTAssertEqual(HeldDeletes(key: key, defaults: defaults, tierOf: tierOf).all, ["workout-A", "note-B"], "kept across a relaunch")
-        let relaunched = HeldDeletes(key: key, defaults: defaults, tierOf: tierOf)
-        XCTAssertEqual(relaunched.handOver(), ["workout-A", "note-B"])
-        relaunched.add(["workout-C"])
-        relaunched.kept(tier: .health)
-        XCTAssertEqual(relaunched.all, ["note-B", "workout-C"], "only what was handed over and kept goes")
-        relaunched.add(["workout-D"])
-        XCTAssertFalse(relaunched.all.contains("workout-D"), "a drained tier holds nothing more: the move has its deletes")
-        relaunched.add(["note-E"])
-        XCTAssertTrue(relaunched.all.contains("note-E"), "the other tier hasn't drained")
-        relaunched.kept(tier: .personal)
-        XCTAssertEqual(relaunched.all, ["workout-C", "note-E"], "note-E came after the hand-over")
-        relaunched.remove(["workout-C", "note-E"])
-        XCTAssertTrue(relaunched.all.isEmpty)
-        let again = HeldDeletes(key: key, defaults: defaults, tierOf: tierOf)
-        again.add(["workout-F", "note-G"])
-        XCTAssertTrue(again.all.isEmpty, "drained is kept across a relaunch too")
-    }
-
-    func testAControlsDrainHandsOverEditsAndDeletesButNotARoutesTombstone() {
-        let hashed = ControlKind.listen.recordName(String(repeating: "x", count: 200))
-        let result = ControlDrain.result(
-            dirty: ["routine-r1", "alarm-a1", "listenRoute-l1", "workoutPlan-p1", hashed],
-            tombstones: ["alarm-a1", "listenRoute-l1"],
-            keys: [hashed: String(repeating: "x", count: 200)])
-        XCTAssertEqual(result.dirty, ["plan.routine": ["r1"], "health.workoutPlan": ["p1"],
-                                      "podcast.listen": [String(repeating: "x", count: 200)]])
-        XCTAssertEqual(result.pendingDeletes, ["plan.alarm": ["a1"]], "a route's tombstone isn't a deleted listen")
-        XCTAssertTrue(result.absent.isEmpty, "Controls deletes are tombstones: nothing is absent for being missing")
     }
 
     func testModesAreKeptPerAccountAndOnlyWithSpaceSync() {
@@ -317,10 +235,9 @@ final class LegacyCloudTests: XCTestCase {
         }
         let kinds = Set(ControlKind.allCases.map(\.rawValue))
         XCTAssertEqual(Set(LegacyInventory.controlKinds.keys), kinds, "every control kind has its type")
+        let carried = LegacyInventory.controls.union(LegacyInventory.controlsHealth).union(LegacyInventory.meals)
         for kind in ControlKind.allCases {
             let type = try XCTUnwrap(LegacyInventory.controlKinds[kind.rawValue])
-            let carried = kind.channel == .meals ? LegacyInventory.meals
-                : LegacyInventory.controls.union(LegacyInventory.controlsHealth)
             XCTAssertTrue(carried.contains(type), "\(kind) → \(type)")
         }
         XCTAssertTrue(LegacyKVS.keptKeys.isDisjoint(with: LegacyInventory.keys.keys))

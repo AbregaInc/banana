@@ -19,7 +19,7 @@ struct MailListColumn: View {
                 .id(scope)
                 .accessibilityIdentifier(MailID.list)
                 .overlay {
-                    MailEmptyState(feed: session.feed, scope: scope, isSample: session.isSample) {
+                    MailEmptyState(feed: session.feed, source: session.source, scope: scope, isSample: session.isSample) {
                         if case .search = scope.place { session.retrySearch() }
                         else { session.source.checkNow() }
                     }.id(scope)
@@ -53,7 +53,7 @@ private struct MailListHeader: View {
         #if os(iOS)
         if bottomBarShell && verticalBarShell {
             barHeader
-            if !titleRowInBar { header }
+            header
         } else if !(bottomBarShell && arrangement.showsPane) {
             header
         }
@@ -69,8 +69,7 @@ private struct MailListHeader: View {
             .frame(height: 0)
             .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
             .toolbar {
-                MailListBarItems(session: session, scope: scope, showsFocus: showsPhoneFocus,
-                                 titleInBar: titleRowInBar) { composeControl }
+                MailListBarItems(session: session) { composeControl }
             }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
@@ -84,9 +83,6 @@ private struct MailListHeader: View {
     #endif
 
     #if os(iOS)
-    private var titleRowInBar: Bool {
-        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: textSize.isAccessibilitySize)
-    }
     private var composeInSideBar: Bool { bottomBarShell && verticalBarShell }
     #else
     private var composeInSideBar: Bool { false }
@@ -312,18 +308,12 @@ private struct MailListHeader: View {
 #if os(iOS)
 private struct MailListBarItems<Compose: View>: ToolbarContent {
     let session: MailSession
-    let scope: MailScope
-    let showsFocus: Bool
-    let titleInBar: Bool
     @ObservedObject private var navigation: MailNavigation
     @ObservedObject private var chrome = ShellChrome.shared
     private let compose: Compose
 
-    init(session: MailSession, scope: MailScope, showsFocus: Bool, titleInBar: Bool, @ViewBuilder compose: () -> Compose) {
+    init(session: MailSession, @ViewBuilder compose: () -> Compose) {
         self.session = session
-        self.scope = scope
-        self.showsFocus = showsFocus
-        self.titleInBar = titleInBar
         self.compose = compose()
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
@@ -331,45 +321,11 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
     var body: some ToolbarContent {
         let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
                                                 chatOpen: navigation.openWhatsApp != nil)
-        if screen == .mailList {
-            if titleInBar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if case .search = scope.place {
-                        HStack(spacing: DS.Space.s) {
-                            MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
-                            Button { session.leaveSearch() } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            }
-                            .keyboardShortcut("[", modifiers: .command)
-                            .accessibilityLabel("Close search")
-                            .accessibilityIdentifier("mail.search.close")
-                        }
-                    } else {
-                        MailPlaceTitleMenu(session: session)
-                    }
-                }
-                .horizontalBarOnly()
-                ToolbarItem(placement: .topBarLeading) {
-                    MailHeaderSyncStatus(source: session.source, scope: scope, alignment: .leading)
-                        .frame(width: 22)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                .horizontalBarOnly()
-                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                if showsFocus {
-                    ToolbarItem(placement: .topBarLeading) {
-                        MessagesInboxFilterControl(session: session, scope: scope, background: .barPlatter)
-                    }
-                    .horizontalBarOnly()
-                }
-                #endif
-            }
-            if !chrome.mailComposing {
-                ToolbarItem(placement: .topBarTrailing) { compose }
-                    .verticalBarPreferred()
-                ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
-                    .verticalBarPreferred()
-            }
+        if screen == .mailList && !chrome.mailComposing {
+            ToolbarItem(placement: .topBarTrailing) { compose }
+                .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
+                .verticalBarPreferred()
         }
     }
 }
@@ -589,9 +545,13 @@ struct MailSearchResultCount: View {
 
 private struct MailEmptyState: View {
     @ObservedObject var feed: MailListFeed
+    let source: any MailSource
     let scope: MailScope
     let isSample: Bool
     var retry: () -> Void
+    @State private var accounts: [MailAccount]?
+    @State private var observation: MailObservation?
+    @ObservedObject private var actions = MailAccountActions.shared
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
     @ObservedObject private var inboxController = MessagesInboxController.shared
@@ -663,21 +623,52 @@ private struct MailEmptyState: View {
         }
     }
 
-    @ViewBuilder private var standardEmptyBody: some View {
-        if !isSample {
-            if feed.shown.remote == .pending {
+    private var standardEmptyBody: some View {
+        ZStack {
+            switch MailMailboxEmptyState(
+                accounts: accounts ?? source.accounts,
+                scope: scope,
+                remote: feed.shown.remote,
+                isSample: isSample
+            ) {
+            case .downloading:
                 ProgressView("Downloading mail…")
-            } else if feed.shown.remote == .failed {
+            case .failed:
                 VStack { Text("Mail couldn’t download."); Button("Retry", action: retry) }
-            } else {
-                ContentUnavailableView("No downloaded mail", systemImage: "tray",
-                    description: Text("Connect Google and allow Mail above. Downloaded messages will appear here."))
+            case .disconnected(let account):
+                ContentUnavailableView {
+                    Label("Mail isn’t connected", systemImage: "tray")
+                } description: {
+                    Text("Connect Google and allow Mail to download messages.")
+                } actions: {
+                    if let live = source.liveMailSource {
+                        Button("Connect Mail") {
+                            if let account {
+                                actions.allow(account, source: live)
+                            } else {
+                                actions.add(source: live)
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(actions.busy)
+                    }
+                }
+            case .empty:
+                emptyCheckmark(
+                    scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))",
+                    showSampleReset: isSample && scope.mailbox == .inbox && scope.filters.isEmpty
+                )
             }
-        } else {
-            emptyCheckmark(
-                scope.mailbox == .inbox ? "Inbox clear" : "Nothing in \(MailPlacesModel.title(of: scope))",
-                showSampleReset: scope.mailbox == .inbox && scope.filters.isEmpty
-            )
+        }
+        .onAppear {
+            observation?.cancel()
+            observation = source.observeAccounts { new in
+                if accounts != new { accounts = new }
+            }
+        }
+        .onDisappear {
+            observation?.cancel()
+            observation = nil
         }
     }
 
