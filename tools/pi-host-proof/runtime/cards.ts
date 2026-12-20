@@ -1,4 +1,5 @@
 export interface AssistantCardEventItem {
+  eventKey?: string;
   title: string;
   date: string;
   weekday?: string;
@@ -20,7 +21,9 @@ export interface AssistantCardFreeSlot {
 }
 
 export interface AssistantCardTaskItem {
+  id?: string;
   title: string;
+  date?: string;
   due?: string;
   overdue: boolean;
   completed: boolean;
@@ -216,6 +219,7 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
               ? item.joinURL.trim()
               : undefined;
           return {
+            ...(typeof item?.eventKey === 'string' && item.eventKey ? { eventKey: item.eventKey } : {}),
             title,
             date,
             ...(typeof item?.weekday === 'string' ? { weekday: item.weekday } : {}),
@@ -278,7 +282,9 @@ export function buildToolCard(toolName: string | undefined, rawText: string): As
           const timePart = typeof task?.time === 'string' ? task.time : undefined;
           const due = datePart ? (timePart ? `${datePart} · ${timePart}` : datePart) : undefined;
           return {
+            ...(typeof task?.id === 'string' && task.id ? { id: task.id } : {}),
             title: String(task?.title ?? 'Reminder'),
+            ...(datePart ? { date: datePart } : {}),
             ...(due ? { due } : {}),
             overdue: Boolean(task?.overdue),
             completed: Boolean(task?.completed),

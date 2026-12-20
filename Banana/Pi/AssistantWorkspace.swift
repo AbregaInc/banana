@@ -1024,10 +1024,19 @@ enum AssistantWorkspace {
         #else
         shell.state = routedState(section, itemID: itemID, from: shell.state, mealDay: { _ in nil })
         #endif
-        if section == .plan, let itemID, itemID.hasPrefix("plan:"),
-           let occurrence = OccurrenceStore.shared.occurrences.first(where: { $0.id == String(itemID.dropFirst(5)) }) {
-            let route = occurrence.meeting?.eventID.flatMap(GoogleCalendarIDs.rawEventRoute(from:))
-            PlanOpenRequests.shared.pending = .init(calendarID: route?.calendarID, eventID: route?.eventID, start: occurrence.start)
+        if section == .plan, let itemID {
+            let candidates = OccurrenceStore.shared.occurrences.map { occurrence in
+                AssistantPlanTarget.OccurrenceCandidate(
+                    id: occurrence.id,
+                    start: occurrence.start,
+                    isTask: occurrence.behavior == .task,
+                    eventID: occurrence.meeting?.eventID,
+                    reminderID: occurrence.reminderID
+                )
+            }
+            if let target = AssistantPlanTarget.resolve(itemID: itemID, occurrences: candidates, calendar: Calendar.app) {
+                PlanOpenRequests.shared.pending = target
+            }
         }
         #if !BANANA_PUBLIC
         if section == .mail, let mailQuery, FeatureAccessStore.shared.mailContext != nil,

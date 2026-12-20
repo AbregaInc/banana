@@ -67,6 +67,7 @@ final class AssistantDailyQueryTests: XCTestCase {
         XCTAssertEqual(today["overdueCount"] as? Int, 1)
         XCTAssertEqual(today["completedCount"] as? Int, 1)
         let todayTasks = try XCTUnwrap(today["tasks"] as? [[String: Any]])
+        XCTAssertEqual(todayTasks.map { $0["id"] as? String }, ["t1", "t2"])
         XCTAssertEqual(todayTasks.map { $0["title"] as? String }, ["Submit lab forms", "Pick up prescription"])
         XCTAssertEqual(todayTasks.first?["priority"] as? String, "high")
 

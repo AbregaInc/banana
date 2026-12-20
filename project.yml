@@ -574,6 +574,7 @@ targets:
       - path: Banana/Pi/AssistantMailQuery.swift
       - path: Banana/Pi/AssistantDesktopIndicator.swift
       - path: Banana/Pi/AssistantOfflineRoute.swift
+      - path: Banana/Pi/AssistantPlanRouting.swift
       - path: Banana/Pi/AssistantHealthQuery.swift
       - path: Banana/Pi/AssistantDailyQuery.swift
       - path: Shared/SnapshotPersistence.swift

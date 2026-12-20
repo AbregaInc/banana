@@ -30871,6 +30871,7 @@ You already called ${chosen.name} with those exact arguments in this turn and re
             const timeText = item?.isAllDay === true ? "All day" : typeof item?.start === "string" && typeof item?.end === "string" ? `${item.start}\u2013${item.end}` : typeof item?.time === "string" ? item.time : void 0;
             const joinURL = typeof item?.joinURL === "string" && /^https:\/\//i.test(item.joinURL.trim()) ? item.joinURL.trim() : void 0;
             return {
+              ...typeof item?.eventKey === "string" && item.eventKey ? { eventKey: item.eventKey } : {},
               title,
               date,
               ...typeof item?.weekday === "string" ? { weekday: item.weekday } : {},
@@ -30926,7 +30927,9 @@ You already called ${chosen.name} with those exact arguments in this turn and re
             const timePart = typeof task?.time === "string" ? task.time : void 0;
             const due = datePart ? timePart ? `${datePart} \xB7 ${timePart}` : datePart : void 0;
             return {
+              ...typeof task?.id === "string" && task.id ? { id: task.id } : {},
               title: String(task?.title ?? "Reminder"),
+              ...datePart ? { date: datePart } : {},
               ...due ? { due } : {},
               overdue: Boolean(task?.overdue),
               completed: Boolean(task?.completed),
