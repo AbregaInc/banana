@@ -146,7 +146,7 @@ private func run(
     try process.run()
     process.waitUntilExit()
     try? logHandle?.close()
-    let data = pipe?.fileHandleForReading.readDataToEndOfFile() ?? Data()
+    let data = (try pipe?.fileHandleForReading.readToEnd()) ?? Data()
     let output = String(decoding: data, as: UTF8.self)
     guard allowFailure || process.terminationStatus == 0 else {
         throw PerfCLIError.commandFailed(

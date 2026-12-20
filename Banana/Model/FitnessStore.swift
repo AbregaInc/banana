@@ -498,21 +498,6 @@ final class FitnessStore: ObservableObject {
         return result
     }
 
-    func removeCloudSummary(_ id: UUID) {
-        try? FileManager.default.removeItem(at: samplesURL(id))
-        try? FileManager.default.removeItem(at: backupSamplesURL(id))
-        try? FileManager.default.removeItem(at: backupSummaryURL(id))
-        guard cloudBatchDepth == 0 else {
-            var working = cloudBatchWorking ?? summaries
-            working.removeAll { $0.id == id }
-            cloudBatchWorking = working
-            cloudBatchIndexDirty = true
-            return
-        }
-        summaries.removeAll { $0.id == id }
-        saveIndex()
-    }
-
     private func backupSamplesURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).samples.orig") }
     private func backupSummaryURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).summary.orig") }
 

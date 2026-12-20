@@ -1,16 +1,13 @@
-#if os(iOS)
 import SwiftUI
+#if os(iOS)
 import UIKit
-
-@MainActor
-final class SetupPresenter: ObservableObject {
-    static let shared = SetupPresenter()
-    @Published var isShowing = false
-}
+#endif
 
 @MainActor
 struct SetupAccess: DynamicProperty {
+    #if os(iOS)
     @EnvironmentObject private var alarms: AlarmStore
+    #endif
     #if BANANA_MODULE_WORKOUTS
     @EnvironmentObject private var health: HealthKitStore
     #endif
@@ -23,42 +20,52 @@ struct SetupAccess: DynamicProperty {
     @ObservedObject private var location = LocationAccess.shared
     @ObservedObject private var modules = ModuleStore.shared
 
-    var checklist: SetupChecklist {
-        SetupChecklist(items: SetupItem.list(isHub: DeviceRole.current.isHub, modules: modules.effectiveChoice)) { state(of: $0) }
-    }
-
-    func state(of item: SetupItem) -> SetupState {
-        switch item {
-        case .calendar:
-            return google.isConnected ? .done : .todo
-        case .reminders:
-            return onboarding.remindersState(authorized: occurrences.remindersAuthorized)
-        case .alarms:
-            if alarms.isAuthorized { return .done }
-            return alarms.authorization == .denied ? .refused : .todo
-        case .notifications:
-            if onboarding.notificationsGranted { return .done }
-            return onboarding.notificationsDenied ? .refused : .todo
-        case .location:
-            switch location.standing {
-            case .allowed: return .done
-            case .refused: return .refused
-            case .notAsked, .unknown: return .todo
-            }
-        case .health:
+    var snapshot: PermissionSnapshot {
+        let alarmsAuthorization: PermissionAuthorization = {
+            #if os(iOS)
+            if alarms.isAuthorized { return .authorized }
+            return alarms.authorization == .denied ? .refused : .notDetermined
+            #else
+            return .notDetermined
+            #endif
+        }()
+        let notificationsAuthorization: PermissionAuthorization =
+            onboarding.notificationsGranted ? .authorized
+            : onboarding.notificationsDenied ? .refused
+            : .notDetermined
+        let healthState: SetupState = {
             #if BANANA_MODULE_WORKOUTS
             return health.setupState
             #else
             return .done
             #endif
-        case .music:
+        }()
+        let musicAuthorization: PermissionAuthorization = {
             #if BANANA_MODULE_PODCASTS
-            if music.isAuthorized { return .done }
-            return [.denied, .restricted].contains(music.authorization) ? .refused : .todo
+            if music.isAuthorized { return .authorized }
+            return [.denied, .restricted].contains(music.authorization) ? .refused : .notDetermined
             #else
-            return .done
+            return .authorized
             #endif
-        }
+        }()
+        return PermissionSnapshot(
+            calendarConnected: google.isConnected,
+            remindersRecorded: onboarding.remindersRecorded(authorized: occurrences.remindersAuthorized),
+            remindersAskedAndNotAllowed: onboarding.remindersAskedAndNotAllowed,
+            alarms: alarmsAuthorization,
+            notifications: notificationsAuthorization,
+            location: location.standing,
+            health: healthState,
+            music: musicAuthorization
+        )
+    }
+
+    var checklist: SetupChecklist {
+        snapshot.checklist(isHub: DeviceRole.current.isHub, modules: modules.effectiveChoice)
+    }
+
+    func state(of item: SetupItem) -> SetupState {
+        snapshot.state(of: item)
     }
 
     func neverAsked(_ item: SetupItem) -> Bool {
@@ -78,7 +85,12 @@ struct SetupAccess: DynamicProperty {
         case .reminders:
             _ = await onboarding.requestReminders()
             _ = await occurrences.requestRemindersAccess()
-        case .alarms: await alarms.requestAuthorization()
+        case .alarms:
+            #if os(iOS)
+            await alarms.requestAuthorization()
+            #else
+            break
+            #endif
         case .notifications: _ = await onboarding.requestNotifications()
         case .location:
             location.ask()
@@ -89,10 +101,14 @@ struct SetupAccess: DynamicProperty {
         case .health:
             #if BANANA_MODULE_WORKOUTS
             await health.connect()
+            #else
+            break
             #endif
         case .music:
             #if BANANA_MODULE_PODCASTS
             await music.requestAuthorization()
+            #else
+            break
             #endif
         }
         if state(of: item) == .done {
@@ -104,6 +120,13 @@ struct SetupAccess: DynamicProperty {
     }
 
     var calendarProblem: String? { onboarding.calendarErrorMessage }
+}
+
+#if os(iOS)
+@MainActor
+final class SetupPresenter: ObservableObject {
+    static let shared = SetupPresenter()
+    @Published var isShowing = false
 }
 
 extension SetupItem {

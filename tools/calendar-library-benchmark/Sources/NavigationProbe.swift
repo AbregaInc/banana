@@ -14,7 +14,7 @@ enum NavigationProbe {
         func wait(_ condition: () -> Bool) async -> Bool {
             let deadline = ProcessInfo.processInfo.systemUptime + 3
             while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
-                try? await Task.sleep(nanoseconds: 1_000_000)
+                try? await Task.sleep(for: .milliseconds(1))
             }
             return condition()
         }
@@ -41,7 +41,7 @@ enum NavigationProbe {
         let started = await wait { native.surface.tiles.isPreparingForeground }
         check(started, "Eviction race did not start")
         native.memoryPressure()
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        try? await Task.sleep(for: .milliseconds(50))
         check(native.model.date == date(0) && native.requestedDate == nil,
               "Evicted request published after cancellation")
         native.moveInteractive(1)

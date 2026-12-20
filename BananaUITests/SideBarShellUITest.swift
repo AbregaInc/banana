@@ -365,6 +365,79 @@ final class SideBarShellUITest: XCTestCase {
         keep("settings-from-mail")
     }
 
+    private func optionsMenus(_ app: XCUIApplication) -> [XCUIElement] {
+        let menus = app.buttons.matching(NSPredicate(format: "identifier IN %@ OR label IN %@",
+                                                     ["mobile.week.more", "page.more", "mail.more", "BottomOverflowBarButtonItem"],
+                                                     ["More", "Plan options"])).allElementsBoundByIndex
+        var frames: [CGRect] = []
+        return menus.filter { menu in
+            guard menu.exists, menu.isHittable, !frames.contains(where: { $0.intersects(menu.frame) }) else { return false }
+            frames.append(menu.frame)
+            return true
+        }
+    }
+
+    private func width(_ app: XCUIApplication) -> Int { Int(app.windows.firstMatch.frame.width) }
+
+    func testPlanKeepsItsWeekPickerOnTheTopRowIntoTheNextYear() throws {
+        let visited = try walkPlan("week", limit: 60) { $0.contains(",") }
+        XCTAssertTrue(visited.last?.contains(",") == true, "the walk reached a week that spans two years: \(visited)")
+    }
+
+    func testPlanKeepsItsDayPickerOnTheTopRowAwayFromToday() throws {
+        let visited = try walkPlan("day", limit: 8) { _ in false }
+        XCTAssertEqual(visited.count, 8, "\(visited)")
+    }
+
+    private func walkPlan(_ mode: String, limit: Int, until done: (String) -> Bool) throws -> [String] {
+        let app = try launch(["--tab", "plan", "-planMode", mode])
+        let period = app.buttons["plan.mode"], next = app.buttons["plan.next"]
+        XCTAssertTrue(period.waitForExistence(timeout: 15), app.debugDescription)
+        var visited: [String] = []
+        for step in 0..<limit {
+            let dates = period.value as? String ?? ""
+            visited.append(dates)
+            let last = done(dates) || step == limit - 1
+            if step == 0 || last { keep("plan-\(mode)-\(width(app))-\(step == 0 ? "now" : "last")") }
+            XCTAssertTrue(period.isHittable, "\(dates): the picker sits on the top row, not in a menu\n" + app.debugDescription)
+            XCTAssertTrue(next.isHittable, "\(dates): the steps stay beside it")
+            let menus = optionsMenus(app)
+            XCTAssertEqual(menus.count, 1, "\(dates): one options menu\n" + app.debugDescription)
+            if let menu = menus.first { XCTAssertLessThan(period.frame.maxX, menu.frame.minX, "\(dates): the title row stays beside the side bar") }
+            if last { break }
+            next.tap()
+            XCTAssertTrue(waitUntil(timeout: 5) { (period.value as? String ?? "") != dates }, "the \(mode) moves on")
+        }
+        return visited
+    }
+
+    func testEveryPageKeepsItsTitleOnTheTopRowAndOneOptionsMenu() throws {
+        let titles = ["plan.mode", "page.title", "body.title", MailID.placeMenu]
+        for tab in ["plan", "mail", "workouts", "nutrition", "notes", "library"] {
+            let app = try launch(["--tab", tab, "--mail-fresh"])
+            let title = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", titles)).firstMatch
+            XCTAssertTrue(title.waitForExistence(timeout: 15), "\(tab) shows its title\n" + app.debugDescription)
+            keep("page-\(tab)-\(width(app))")
+            XCTAssertTrue(title.isHittable, "\(tab): the title sits on the top row, not in a menu\n" + app.debugDescription)
+            XCTAssertLessThanOrEqual(optionsMenus(app).count, 1, "\(tab): at most one options menu\n" + app.debugDescription)
+            app.terminate()
+        }
+    }
+
+    func testAnOpenEmailsActionsShareItsSenderRow() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
+        let reply = app.buttons["mail.message.reply.q3~3"], block = app.buttons["mail.quick.block"]
+        let spam = app.buttons["mail.quick.spam"]
+        XCTAssertTrue(spam.waitForExistence(timeout: 15), app.debugDescription)
+        keep("mail-reader-\(width(app))")
+        for control in [reply, block, spam] {
+            XCTAssertTrue(control.isHittable, "\(control.identifier) is one tap away\n" + app.debugDescription)
+            XCTAssertEqual(control.frame.midY, reply.frame.midY, accuracy: 2, "one row")
+        }
+        XCTAssertLessThan(reply.frame.midX, block.frame.midX)
+        XCTAssertLessThan(block.frame.midX, spam.frame.midX)
+    }
+
     func testPlanOptionsOpenFromTheSideBar() throws {
         let app = try launch(["--tab", "plan"])
         let more = app.buttons["mobile.week.more"]

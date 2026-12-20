@@ -13,7 +13,8 @@ func writeLine(_ data: Data) {
 }
 
 func draft() throws -> String {
-    guard let text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
+    let data = (try FileHandle.standardInput.readToEnd()) ?? Data()
+    guard let text = String(data: data, encoding: .utf8) else {
         throw CocoaError(.fileReadInapplicableStringEncoding)
     }
     return text
@@ -73,7 +74,7 @@ func run() async throws {
             let pipe = Pipe()
             process.standardOutput = pipe
             try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
             process.waitUntilExit()
             guard process.terminationStatus == 0 else { exit(process.terminationStatus) }
             print(try await DraftContext(source: .whatsApp, thread: args[2], data: data).draft())

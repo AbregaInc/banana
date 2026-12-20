@@ -12,7 +12,7 @@ struct Playback: Decodable {
     }
 
     static func main() throws {
-        let data = FileHandle.standardInput.readDataToEndOfFile()
+        let data = (try FileHandle.standardInput.readToEnd()) ?? Data()
         let input = try JSONDecoder().decode(Playback.self, from: data)
         let turns = Diarization.turns(input.speakers.map { ($0.text, $0.start, $0.end) })
         let labeled = Diarization.label(input.words, with: turns)

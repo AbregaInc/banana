@@ -33,6 +33,11 @@ final class OnboardingStore: NSObject, ObservableObject {
     }
     @Published private(set) var copies: CopiesState = .idle
 
+    typealias CalendarLoadState = OnboardingCalendarLoadState
+    @Published private(set) var calendarLoad: CalendarLoadState = .loading
+    private var calendarLoader = OnboardingCalendarLoadMachine()
+    private var loadingCalendars = false
+
     @Published private(set) var connectProblem: String?
     @Published private(set) var emailOutcome: EmailSetup.Outcome?
     #if DEBUG
@@ -146,6 +151,35 @@ final class OnboardingStore: NSObject, ObservableObject {
         return access.policyLoaded ? access.emailAvailable : nil
     }
 
+    func loadCalendars(force: Bool = false) async {
+        guard !loadingCalendars else { return }
+        #if DEBUG
+        if OnboardingView.isSample {
+            let visible = OnboardingView.sampleCalendars.filter { !$0.isDeleted && !$0.isHidden }.count
+            calendarLoader.finish(visibleCount: visible, error: nil)
+            calendarLoad = calendarLoader.state
+            return
+        }
+        #endif
+        let google = GoogleCalendarService.shared
+        let existingVisible = google.calendars.filter { !$0.isDeleted && !$0.isHidden }.count
+        if !force, existingVisible > 0 {
+            calendarLoader.finish(visibleCount: existingVisible, error: nil)
+            calendarLoad = calendarLoader.state
+            return
+        }
+        loadingCalendars = true
+        calendarLoader.startLoading()
+        calendarLoad = calendarLoader.state
+        defer { loadingCalendars = false }
+        await google.refresh()
+        let visible = google.calendars.filter { !$0.isDeleted && !$0.isHidden }.count
+        if visible > 0 { CalendarWriteBack.shared.refreshCalendars() }
+        calendarLoader.finish(visibleCount: visible, error: google.lastError,
+                              unreadable: !google.accountsWithUnreadableCalendars.isEmpty)
+        calendarLoad = calendarLoader.state
+    }
+
     func loadCopyPreview() async {
         if case .applying = copies { return }
         copies = .loading
@@ -253,10 +287,15 @@ final class OnboardingStore: NSObject, ObservableObject {
         return allowed
     }
 
+    func remindersRecorded(authorized: Bool) -> RemindersAccess.Recorded {
+        if authorized || remindersGranted { return .allowed }
+        if [.denied, .restricted].contains(remindersStatus) { return .refused }
+        return .notDetermined
+    }
+
     func remindersState(authorized: Bool) -> SetupState {
-        let recorded: RemindersAccess.Recorded = authorized || remindersGranted ? .allowed
-            : [.denied, .restricted].contains(remindersStatus) ? .refused : .notDetermined
-        return RemindersAccess.state(recorded: recorded, askedAndNotAllowed: remindersAskedAndNotAllowed)
+        RemindersAccess.state(recorded: remindersRecorded(authorized: authorized),
+                              askedAndNotAllowed: remindersAskedAndNotAllowed)
     }
 
     @discardableResult

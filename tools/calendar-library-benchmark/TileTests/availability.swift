@@ -51,7 +51,7 @@ struct TileAvailability {
                     if available.allSatisfy({ $0 }) { break }
                     check(elapsed < 5_000, "Preparation did not produce every requested tile")
                     polls += 1
-                    try await Task.sleep(nanoseconds: 1_000_000)
+                    try await Task.sleep(for: .milliseconds(1))
                 }
                 let allMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
                 let bytes = renderer.cache.bytes

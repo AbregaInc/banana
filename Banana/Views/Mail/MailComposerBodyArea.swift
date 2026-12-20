@@ -42,7 +42,7 @@ struct MailComposerBodyArea: View {
             MailAttachmentChips(session: session, model: model, files: model.files)
             if toolsBelow {
                 HStack(spacing: 0) {
-                    MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign)
+                    MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled)
                     Spacer(minLength: 0)
                 }
             }
@@ -64,7 +64,7 @@ struct MailComposerBodyArea: View {
         }
         .onChange(of: formatModel.linkRequest) { _, _ in beginLink() }
         .onChange(of: formatModel.linkInsertion) { _, request in
-            guard !model.isForeign, let request else { return }
+            guard !model.isEditingDisabled, let request else { return }
             if linking { selection = linkTarget }
             guard MailFormatting.insertLink(request.url, in: &model.rich, selection: &selection) else { return }
             linking = false

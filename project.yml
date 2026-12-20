@@ -562,6 +562,9 @@ targets:
       - path: Banana/Pi/AssistantFailure.swift
       - path: Banana/Pi/MeetingIntelligence.swift
       - path: Banana/Pi/AssistantHistoryFiles.swift
+      - path: Banana/Pi/AssistantComposerDraftState.swift
+      - path: Banana/Pi/AssistantMarkdownCache.swift
+      - path: Banana/Pi/AssistantStreamingState.swift
       - path: Banana/Pi/PiSampleMeals.swift
       - path: Banana/Pi/LocalInferenceTransport.swift
       - path: Banana/Pi/AssistantCalendarIdentity.swift
@@ -571,6 +574,7 @@ targets:
       - path: Banana/Pi/AssistantMailQuery.swift
       - path: Banana/Pi/AssistantDesktopIndicator.swift
       - path: Banana/Pi/AssistantOfflineRoute.swift
+      - path: Banana/Pi/AssistantPlanRouting.swift
       - path: Banana/Pi/AssistantHealthQuery.swift
       - path: Banana/Pi/AssistantDailyQuery.swift
       - path: Shared/SnapshotPersistence.swift
@@ -614,6 +618,7 @@ targets:
       - path: BananaTests/RotationVectorTests.swift
       - path: Shared/WorkoutHandPath.swift
       - path: BananaTests/WorkoutHandPathTests.swift
+      - path: Banana/Views/Workouts/Workout3DSceneGeometry.swift
       - path: Banana/Views/Workouts/HandPathScene.swift
       - path: BananaTests/HandPathSceneTests.swift
       - path: Banana/Views/Workouts/MotionSignatureScene.swift
@@ -645,7 +650,6 @@ targets:
       - path: Banana/Model/AppSection.swift
       - path: Banana/Model/DeviceRole.swift
       - path: Banana/Model/HubStatus.swift
-      - path: Banana/Model/UpNext.swift
       - path: Banana/Model/ProgressReconcile.swift
       - path: Banana/Model/ControlsCloudRecords.swift
       - path: Banana/Model/OneOffAlarm.swift
@@ -670,8 +674,10 @@ targets:
       - path: Banana/Model/GoogleEventRebase.swift
       - path: Banana/Model/CalendarMoveJournal.swift
       - path: Banana/Model/CalendarMoveRecoveryStore.swift
+      - path: Banana/Model/CalendarEventMoveState.swift
       - path: Banana/Model/WhatsAppReadChanges.swift
       - path: Banana/Model/CalendarChangeRules.swift
+      - path: Banana/Model/EventDetailLoadState.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
@@ -759,7 +765,6 @@ targets:
       - path: Banana/Model/AppModules.swift
       - path: Banana/Model/Demo/DemoWorkspace.swift
       - path: Banana/Model/Demo/DemoFixtures.swift
-      - path: Banana/Model/Demo/DemoScenario.swift
       - path: Banana/Model/PlanPrompt.swift
       - path: Banana/Model/OnboardingFlow.swift
       - path: Banana/Model/BusyCopyPlanner.swift
@@ -875,6 +880,7 @@ targets:
       - path: Brand/BananaAppIconMaster.png
       - path: Banana/Model/Sync/JSONValue.swift
       - path: Banana/Model/Sync/SyncKeyStore.swift
+      - path: Banana/Model/Sync/SyncEnvelopeCodec.swift
       - path: Banana/Model/Sync/HLC.swift
       - path: Banana/Model/Sync/RecordMerge.swift
       - path: Banana/Model/Sync/DataCatalog.swift
@@ -912,6 +918,7 @@ targets:
       - path: Banana/Pi/AssistantSyncRefresh.swift
       - path: Banana/Model/SharedRead.swift
       - path: Banana/Pi/DesktopPeerLink.swift
+      - path: Banana/Pi/DesktopLinkSettingsPresentation.swift
       - path: Banana/Pi/DesktopCloudRelay.swift
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift

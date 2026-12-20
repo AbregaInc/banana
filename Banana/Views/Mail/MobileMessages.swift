@@ -1715,7 +1715,7 @@ struct MobileWhatsAppReader: View {
                         mentions = updated
                         draft = value
                         if changed { persistComposerDraft() }
-                    }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                    }), prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
                         .focused($replyFocused)
                         .onReceive(replyRequests) { replyFocused = true }
                         .textFieldStyle(.plain)

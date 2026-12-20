@@ -139,6 +139,7 @@ struct MailConversationContent: View {
     @State private var movedWhileAnswering = false
     @State private var focusedMessageIndex = 0
     @Environment(\.bottomBarShell) private var bottomBarShell
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     init(session: MailSession, reader: MailReaderModel, inlineComposer: Bool, titleMenu: Bool = false,
          isShown: Bool = true) {
@@ -324,7 +325,7 @@ struct MailConversationContent: View {
             return
         }
         guard !movedWhileAnswering, let newest = reader.messages.first?.id else { return }
-        withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.25)) { proxy.scrollTo(newest, anchor: .top) }
     }
 
     private var steps: MailThreadSteps.Position? {
@@ -336,7 +337,7 @@ struct MailConversationContent: View {
         focusedMessageIndex = index
         let target = reader.messages[index].id
         reader.revealBody(target)
-        withAnimation(.snappy(duration: 0.2)) {
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.2)) {
             proxy.scrollTo(target, anchor: .top)
         }
     }
@@ -449,7 +450,7 @@ struct MailThreadStepControl: View {
             if showsCount {
                 Text("\(position.current + 1)/\(position.count)")
                     .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(DS.Palette.quietText)
                     .lineLimit(1)
                     .fixedSize()
                     .padding(.horizontal, DS.Space.s)
@@ -460,6 +461,7 @@ struct MailThreadStepControl: View {
             button("chevron.down", "Next message", "mail.thread.older", to: position.older)
         }
         .buttonStyle(.borderless)
+        .tint(.primary)
         .padding(.horizontal, DS.Space.xs)
         .frame(minHeight: height)
         .glassEffect(.regular.interactive(), in: .capsule)
@@ -575,7 +577,7 @@ private struct MailConversationHeader: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .foregroundStyle(DS.Palette.accent)
+            .foregroundStyle(.primary)
             .glassEffect(.regular.interactive(), in: .capsule)
             .accessibilityIdentifier(MailID.back)
             Spacer(minLength: DS.Space.s)
@@ -592,6 +594,7 @@ private struct MailConversationHeader: View {
             }
             .menuOrder(.fixed)
             .menuIndicator(.hidden)
+            .tint(.primary)
             .glassEffect(.regular.interactive(), in: .circle)
             .accessibilityLabel("More")
             .accessibilityIdentifier("mail.reader.more")
@@ -647,6 +650,14 @@ private struct MailConversationHeader: View {
 }
 
 private enum MailHeaderDatePlace { case senderLineFull, senderLineShort, underSender }
+
+private extension VerticalAlignment {
+    enum SenderLine: AlignmentID {
+        static func defaultValue(in context: ViewDimensions) -> CGFloat { context[VerticalAlignment.center] }
+    }
+
+    static let senderLine = VerticalAlignment(SenderLine.self)
+}
 
 #if BANANA_UNRELEASED && (os(macOS) || (os(iOS) && BANANA_FEATURE_WHATSAPP))
 private struct MailRecipientScroller<Names: View>: View {
@@ -733,7 +744,7 @@ struct MailMessageCard: View {
             if let delivery = message.deliveryText {
                 HStack(spacing: DS.Space.s) {
                     if message.deliveryIsWorking { ProgressView().controlSize(.small) }
-                    Text(delivery).font(.caption).foregroundStyle(.secondary)
+                    Text(delivery).font(.caption).foregroundStyle(DS.Palette.quietText)
                 }
                 .accessibilityIdentifier("mail.message.delivery." + message.id.message)
             }
@@ -770,7 +781,7 @@ struct MailMessageCard: View {
     }
 
     private var header: some View {
-        HStack(spacing: DS.Space.s) {
+        HStack(alignment: .senderLine, spacing: DS.Space.s) {
             ViewThatFits(in: .horizontal) {
                 headerLines(.senderLineFull)
                 headerLines(.senderLineShort)
@@ -816,6 +827,7 @@ struct MailMessageCard: View {
                     dateLabel(place == .senderLineFull ? message.date : message.shortDate)
                 }
             }
+            .alignmentGuide(.senderLine) { $0[VerticalAlignment.center] }
             .zIndex(1)
             if place == .underSender {
                 ViewThatFits(in: .horizontal) {
@@ -830,7 +842,7 @@ struct MailMessageCard: View {
 
     private func dateLabel(_ text: String) -> some View {
         Text(text)
-            .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            .font(.caption).foregroundStyle(DS.Palette.quietText).monospacedDigit()
             .lineLimit(1)
             .fixedSize()
             .textSelection(.enabled)
@@ -890,10 +902,10 @@ struct MailMessageCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { session?.askForDetails(toggles: false) }
-        .font(.caption).foregroundStyle(.secondary)
+        .font(.caption).foregroundStyle(DS.Palette.quietText)
         #else
         Text(message.recipients)
-            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            .font(.caption).foregroundStyle(DS.Palette.quietText).lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { session?.askForDetails(toggles: false) }
@@ -1013,7 +1025,8 @@ struct MailMessageHeaderActionLabel: View {
             .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
             #else
-            .foregroundStyle(selected ? AnyShapeStyle(DS.Palette.accent) : AnyShapeStyle(.secondary))
+            .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.quietText)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
             .background(fill, in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
             .frame(width: target, height: target)

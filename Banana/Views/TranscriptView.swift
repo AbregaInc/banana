@@ -254,7 +254,7 @@ struct TranscriptView: View {
 
     private func load(force: Bool = false) async {
         #if os(iOS)
-        if #available(iOS 26, *), !force,
+        if !force,
            episode.availableTranscriptSources.isEmpty,
            !player.isPlaying,
            (episode.duration ?? 0) > 600,
@@ -284,10 +284,5 @@ struct TranscriptView: View {
         phrases = prepared.phrases
         credits = await coordinator.credits(for: episode)
     }
-}
-
-@MainActor
-final class TranscriptCoordinatorBox: ObservableObject {
-    let value = TranscriptCoordinator.shared
 }
 #endif

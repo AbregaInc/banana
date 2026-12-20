@@ -249,4 +249,47 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(small.sideRoom, 60, accuracy: 0.001)
         XCTAssertNil(FirstRunFit.Art(scale: 0.7, width: 0).drawnWidth)
     }
+
+    func testCalendarLoadStateTransitionsAndContinueGating() {
+        var machine = OnboardingCalendarLoadMachine()
+        XCTAssertEqual(machine.state, .loading)
+        XCTAssertFalse(machine.state.canContinue)
+
+        machine.finish(visibleCount: 2, error: nil)
+        XCTAssertEqual(machine.state, .loaded)
+        XCTAssertTrue(machine.state.canContinue)
+
+        machine.startLoading()
+        XCTAssertEqual(machine.state, .loading)
+        XCTAssertFalse(machine.state.canContinue)
+
+        machine.finish(visibleCount: 0, error: nil)
+        XCTAssertEqual(machine.state, .empty)
+        XCTAssertTrue(machine.state.canContinue)
+    }
+
+    func testCalendarLoadFailureAndRetryRecovery() {
+        var machine = OnboardingCalendarLoadMachine()
+        machine.finish(visibleCount: 0, error: "Network offline")
+        XCTAssertEqual(machine.state, .failed("Network offline"))
+        XCTAssertFalse(machine.state.canContinue)
+
+        machine.startLoading()
+        XCTAssertEqual(machine.state, .loading)
+        XCTAssertFalse(machine.state.canContinue)
+
+        machine.finish(visibleCount: 1, error: nil)
+        XCTAssertEqual(machine.state, .loaded)
+        XCTAssertTrue(machine.state.canContinue)
+
+        machine.startLoading()
+        machine.finish(visibleCount: 0, error: "   ", unreadable: true)
+        XCTAssertEqual(machine.state, .failed("Calendars couldn\u{2019}t be loaded."))
+        XCTAssertFalse(machine.state.canContinue)
+
+        machine.startLoading()
+        machine.finish(visibleCount: 0, error: nil, unreadable: false)
+        XCTAssertEqual(machine.state, .empty)
+        XCTAssertTrue(machine.state.canContinue)
+    }
 }

@@ -104,25 +104,6 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertEqual(chart.current[0].value, 93, accuracy: 0.01)
     }
 
-    func testAWeekUnderWayIsSetAgainstLastWeekUpToNow() {
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .week), calendar: calendar, now: now)
-        XCTAssertEqual(span.start, day(21))
-        XCTAssertEqual(span.end, day(22, hour: 15), "last Monday to last Tuesday at 3 pm")
-    }
-
-    func testAFinishedWeekIsSetAgainstTheWholeWeekBefore() {
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .week, offset: -1), calendar: calendar, now: now)
-        XCTAssertEqual(span.start, day(14))
-        XCTAssertEqual(span.end, day(21))
-    }
-
-    func testAMonthUnderWayStopsAtTheEndOfAShorterMonth() {
-        let march31 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 15))!
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .month), calendar: calendar, now: march31)
-        XCTAssertEqual(span.start, calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))
-        XCTAssertEqual(span.end, calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
-    }
-
     func testTheSnapshotCompressesAndStillReadsTheOldPlainForm() throws {
         var trends = HealthTrends()
         trends.steps = daily(730, endingBefore: day(29)) { Double(8_000 + $0 % 97) }
@@ -239,18 +220,6 @@ final class SyncedWriteBackSettingsTests: XCTestCase {
     }
 }
 
-final class UpNextTests: XCTestCase {
-    private let now = Date(timeIntervalSinceReferenceDate: 812_416_620)
-
-    func testOnlyTimedPendingFutureItemsQualify() {
-        XCTAssertTrue(UpNext.isCandidate(time: now.addingTimeInterval(60 * 59), pending: true, now: now))
-        XCTAssertFalse(UpNext.isCandidate(time: nil, pending: true, now: now), "an undated task has no time to be next at")
-        XCTAssertFalse(UpNext.isCandidate(time: now.addingTimeInterval(-60), pending: true, now: now), "already started")
-        XCTAssertFalse(UpNext.isCandidate(time: now.addingTimeInterval(600), pending: false, now: now), "already done")
-        XCTAssertFalse(UpNext.isCandidate(time: now, pending: true, now: now), "starting now is Now, not next")
-    }
-}
-
 final class HubRequestsTests: XCTestCase {
     func testOnlyNewRequestsArePending() {
         let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
@@ -317,18 +286,6 @@ final class MetricUnitsTests: XCTestCase {
     }
 }
 
-final class ProgressReconcileTests: XCTestCase {
-    func testWhatNeedsSendingAgain() {
-        let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        XCTAssertTrue(ProgressReconcile.needsUpload(localStamp: t, confirmed: nil), "never confirmed")
-        XCTAssertTrue(ProgressReconcile.needsUpload(localStamp: t, confirmed: t.addingTimeInterval(-60)), "changed since")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: t, confirmed: t), "already there")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: t, confirmed: t.addingTimeInterval(60)), "CloudKit has newer")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: nil, confirmed: nil),
-                       "no timestamp: sending it as new could overwrite newer progress elsewhere")
-    }
-}
-
 final class ProgressTieTests: XCTestCase {
     private let finished = ProgressTie.Copy(completed: true, position: nil)
     private let at41 = ProgressTie.Copy(completed: false, position: 2_497)
@@ -353,38 +310,5 @@ final class ProgressTieTests: XCTestCase {
         let t = Date(timeIntervalSinceReferenceDate: 812_139_644.201_331)
         XCTAssertTrue(ProgressTie.isTie(t, Date(timeIntervalSinceReferenceDate: 812_139_644.201)))
         XCTAssertFalse(ProgressTie.isTie(t, t.addingTimeInterval(0.01)))
-    }
-}
-
-final class ParkedProgressTests: XCTestCase {
-    private let early = Date(timeIntervalSince1970: 1_000)
-    private let late = Date(timeIntervalSince1970: 2_000)
-
-    func testKeepsTheLaterOfTwoForOneEpisode() {
-        var parked = ParkedProgress()
-        parked.park("ep", .init(position: 0, completed: true, at: late))
-        parked.park("ep", .init(position: 300, completed: false, at: early))
-        XCTAssertEqual(parked.entries["ep"], .init(position: 0, completed: true, at: late))
-        parked.park("ep", .init(position: 60, completed: false, at: late.addingTimeInterval(5)))
-        XCTAssertEqual(parked.entries["ep"]?.position, 60)
-    }
-
-    func testReleasesOnlyEpisodesThisDeviceNowHas() {
-        var parked = ParkedProgress()
-        parked.park("a", .init(position: 10, completed: false, at: early))
-        parked.park("b", .init(position: 0, completed: true, at: early))
-        let ready = parked.release { $0 == "b" }
-        XCTAssertEqual(ready.map(\.episodeID), ["b"])
-        XCTAssertEqual(Array(parked.entries.keys), ["a"], "still waiting for its episode")
-        XCTAssertTrue(parked.release { _ in false }.isEmpty)
-        XCTAssertEqual(parked.release { _ in true }.map(\.episodeID), ["a"])
-        XCTAssertTrue(parked.isEmpty)
-    }
-
-    func testSurvivesARoundTripToDisk() throws {
-        var parked = ParkedProgress()
-        parked.park("ep", .init(position: 42, completed: false, at: late))
-        let decoded = try JSONDecoder().decode(ParkedProgress.self, from: JSONEncoder().encode(parked))
-        XCTAssertEqual(decoded, parked)
     }
 }

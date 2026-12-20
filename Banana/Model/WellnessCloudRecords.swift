@@ -53,63 +53,9 @@ enum WellnessCloudRecord: Equatable {
         }
     }
 
-    static func drainResult(local: Set<String>, confirmed: Set<String>, dirty: Set<String>, deletes: Set<String>,
-                            present: Set<String>?) -> DrainResult {
-        var result = DrainResult()
-        for name in dirty.subtracting(deletes) {
-            guard let record = WellnessCloudRecord(name: name)?.catalogRecord else { continue }
-            result.note(\.dirty, type: record.type, id: record.id)
-        }
-        for name in deletes {
-            guard let record = WellnessCloudRecord(name: name)?.catalogRecord else { continue }
-            result.note(\.pendingDeletes, type: record.type, id: record.id)
-        }
-        if let present, !present.isEmpty {
-            for name in local.intersection(confirmed).subtracting(present).subtracting(dirty).subtracting(deletes) {
-                guard let record = WellnessCloudRecord(name: name)?.catalogRecord else { continue }
-                result.note(\.absent, type: record.type, id: record.id)
-            }
-        }
-        return result
-    }
-
     static func dayKey(_ date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d%02d%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
-    }
-}
-
-struct WellnessCloudEnvelope<Item: Codable>: Codable {
-    var editedAt: Date
-    var item: Item
-}
-
-enum WellnessCloudPayload {
-    static let unedited = Date(timeIntervalSince1970: 0)
-
-    static func encode<Item: Codable>(_ item: Item, editedAt: Date) -> Data? {
-        try? JSONEncoder().encode(WellnessCloudEnvelope(editedAt: editedAt, item: item))
-    }
-
-    static func decode<Item: Codable>(_ type: Item.Type, from data: Data) -> WellnessCloudEnvelope<Item>? {
-        try? JSONDecoder().decode(WellnessCloudEnvelope<Item>.self, from: data)
-    }
-
-    static func editedAt(_ data: Data) -> Date? {
-        struct Stamp: Decodable { var editedAt: Date }
-        return (try? JSONDecoder().decode(Stamp.self, from: data))?.editedAt
-    }
-}
-
-enum WellnessCloudConflict: Equatable {
-    case adopt
-    case keepLocal
-    case ignore
-
-    static func resolve(localEditedAt: Date?, remoteEditedAt: Date, deletedHere: Bool) -> Self {
-        if deletedHere { return .ignore }
-        if let localEditedAt, localEditedAt > remoteEditedAt { return .keepLocal }
-        return .adopt
     }
 }
 

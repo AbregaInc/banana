@@ -14,15 +14,26 @@ export const MOST_AHEAD = 5 * 60 * 1000;
 const HLC = /^\d{13}\.[0-9a-f]{4}\.[A-Za-z0-9_-]{1,64}$/;
 const SHA = /^[0-9a-f]{64}$/;
 const encoder = new TextEncoder();
+const WEB_DATED_LIST = ['food.meal', 'podcast.listen', 'notes.voiceNote'];
 const WEB_DATED_TYPES = "('food.meal','podcast.listen','notes.voiceNote')";
 const webNumber = key => `CAST(COALESCE(json_extract(fields,'$.v.${key}'),json_extract(fields,'$.${key}'),0) AS REAL)`;
 const WEB_DATE = `CASE WHEN type='notes.voiceNote' THEN ${webNumber('createdAt')} ELSE ${webNumber('date')} END`;
+const WEB_DATE_HAS_NUMBER = `CASE WHEN type='notes.voiceNote' THEN COALESCE(json_type(fields,'$.v.createdAt'),json_type(fields,'$.createdAt')) ELSE COALESCE(json_type(fields,'$.v.date'),json_type(fields,'$.date')) END IN ('integer','real')`;
+const WEB_OVERRIDE_DAY = `COALESCE(CASE WHEN length(json_extract(fields,'$.v.day'))=10 THEN json_extract(fields,'$.v.day') WHEN length(json_extract(fields,'$.v.day'))=8 THEN substr(json_extract(fields,'$.v.day'),1,4)||'-'||substr(json_extract(fields,'$.v.day'),5,2)||'-'||substr(json_extract(fields,'$.v.day'),7,2) END,CASE WHEN length(json_extract(fields,'$.day'))=10 THEN json_extract(fields,'$.day') WHEN length(json_extract(fields,'$.day'))=8 THEN substr(json_extract(fields,'$.day'),1,4)||'-'||substr(json_extract(fields,'$.day'),5,2)||'-'||substr(json_extract(fields,'$.day'),7,2) END,CASE WHEN length(id)>=11 AND substr(id,-11,1)='|' THEN substr(id,-10) END)`;
+const DOSE_DAY_RAW = "COALESCE(json_extract(fields,'$.v.day'),json_extract(fields,'$.day'))";
+const DOSE_DAY_TYPE = "COALESCE(json_type(fields,'$.v.day'),json_type(fields,'$.day'))";
+const WEB_DOSE_DAY = `CASE WHEN ${DOSE_DAY_TYPE}='text' AND ${DOSE_DAY_RAW} GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]' THEN substr(${DOSE_DAY_RAW},1,4)||'-'||substr(${DOSE_DAY_RAW},5,2)||'-'||substr(${DOSE_DAY_RAW},7,2) END`;
+const DOSE_DATE_HAS_NUMBER = "COALESCE(json_type(fields,'$.v.date'),json_type(fields,'$.date')) IN ('integer','real')";
+const VISIBLE_SQL = "(deleted IS NULL OR EXISTS (SELECT 1 FROM json_each(records.clocks) WHERE value >= records.deleted))";
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS records (type TEXT NOT NULL, id TEXT NOT NULL, fields TEXT NOT NULL, clocks TEXT NOT NULL,
      deleted TEXT, seq INTEGER NOT NULL, PRIMARY KEY (type, id))`,
   "CREATE INDEX IF NOT EXISTS records_seq ON records (seq)",
   `CREATE INDEX IF NOT EXISTS records_web_date ON records (type, (${WEB_DATE}) DESC, id) WHERE type IN ${WEB_DATED_TYPES}`,
+  `CREATE INDEX IF NOT EXISTS records_web_override_day ON records (type, (${WEB_OVERRIDE_DAY}), id) WHERE type = 'plan.override'`,
+  `CREATE INDEX IF NOT EXISTS records_web_dose_day ON records (type, (${WEB_DOSE_DAY}), id) WHERE type = 'food.dose' AND (${WEB_DOSE_DAY}) IS NOT NULL`,
+  `CREATE INDEX IF NOT EXISTS records_web_dose_date ON records (type, (${webNumber('date')}) DESC, id) WHERE type = 'food.dose' AND (${WEB_DOSE_DAY}) IS NULL`,
   `CREATE TABLE IF NOT EXISTS history (seq INTEGER NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL,
      at INTEGER NOT NULL, before TEXT, after TEXT NOT NULL)`,
   "CREATE INDEX IF NOT EXISTS history_seq ON history (seq)",
@@ -103,6 +114,15 @@ export const visible = (state) => state.deleted === null || Object.values(state.
 const meta = (port, key) => port.exec("SELECT value FROM meta WHERE key = ?", key)[0]?.value ?? null;
 const setMeta = (port, key, value) =>
   port.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, String(value));
+function cachedCounts(port, expectedHead) {
+  const cached = meta(port, "counts");
+  if (!cached) return null;
+  try {
+    const c = JSON.parse(cached);
+    if (c && c.head === String(expectedHead) && c.counts && typeof c.counts === "object" && !Array.isArray(c.counts)) return c.counts;
+  } catch { }
+  return null;
+}
 const parseRecord = (row) => row && { fields: JSON.parse(row.fields), clocks: JSON.parse(row.clocks), deleted: row.deleted ?? null };
 const isBlobRef = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && own(v, "$blob");
 const bytes = (text) => encoder.encode(text).length;
@@ -180,6 +200,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const startHlc = meta(port, "hlc") ?? "";
     let head = startHead, hlc = startHlc;
     let webRevisions;
+    const countDeltas = new Map();
     const most = now + MOST_AHEAD;
     const applied = [], rejected = [], accepted = [];
     let trashed = 0;
@@ -204,7 +225,9 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         const previous = d.before === null ? null : canonical(d.before);
         const current = canonical(d.after);
         const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
-        const removing = before && visible(before) && !visible(after) && !Object.keys(change.set).length;
+        const beforeVisible = Boolean(before && visible(before));
+        const afterVisible = visible(after);
+        const removing = beforeVisible && !afterVisible && !Object.keys(change.set).length;
         if (!removing && !budgetReady) {
           rejected.push({ ...key, reason: "budget_initializing" });
           continue;
@@ -216,9 +239,10 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         budget.edits++;
         budget.edit_bytes += cost;
         head++;
+        if (beforeVisible !== afterVisible) countDeltas.set(key.type, (countDeltas.get(key.type) ?? 0) + (afterVisible ? 1 : -1));
         if(WEB_STATUS_TYPES.has(key.type)){
-          const beforeContent=before&&visible(before)?canonical(before.fields):null;
-          const afterContent=visible(after)?fieldsText:null;
+          const beforeContent=beforeVisible?canonical(before.fields):null;
+          const afterContent=afterVisible?fieldsText:null;
           if(beforeContent!==afterContent){
             webRevisions??=JSON.parse(meta(port,"web-revisions")??"{}");
             webRevisions[key.type]=head;
@@ -244,13 +268,24 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
           }
         }
         for (const c of [...Object.values(change.clocks), change.delete]) if (c !== null && c > hlc) hlc = c;
-        const op = before === null ? "create" : visible(before) && !visible(after) ? "delete" : "update";
+        const op = before === null ? "create" : beforeVisible && !afterVisible ? "delete" : "update";
         accepted.push(entry.tier === "T2" ? { type: key.type, op }
           : { type: key.type, op, day: dayOf(entry, after.fields), fields: Object.fromEntries(entry.analytics.filter((f) => own(after.fields, f)).map((f) => [f, after.fields[f]])) });
       }
       applied.push({ ...key, clocks: after.clocks, deleted: after.deleted });
     }
-    if (head !== startHead) setMeta(port, "head", head);
+    if (head !== startHead) {
+      setMeta(port, "head", head);
+      const cached = cachedCounts(port, startHead);
+      if (cached) {
+        for (const [type, change] of countDeltas) {
+          const next = (cached[type] ?? 0) + change;
+          if (next > 0) cached[type] = next;
+          else delete cached[type];
+        }
+        setMeta(port, "counts", JSON.stringify({ head: String(head), counts: cached }));
+      }
+    }
     if (webRevisions) setMeta(port, "web-revisions", JSON.stringify(webRevisions));
     if (hlc !== startHlc) setMeta(port, "hlc", hlc);
     if (space && (trashed || meta(port, "space") === null)) setMeta(port, "space", space);
@@ -367,7 +402,15 @@ export function withdrawConsent(port, kind, { space } = {}) {
     const records = port.exec(`SELECT COUNT(*) AS n FROM records WHERE type IN (${marks})`, ...T2_TYPES)[0].n;
     port.exec(`DELETE FROM records WHERE type IN (${marks})`, ...T2_TYPES);
     if(records){const revisions=JSON.parse(meta(port,"web-revisions")??"{}"),revision=newEpoch();for(const type of T2_TYPES)revisions[type]=revision;setMeta(port,"web-revisions",JSON.stringify(revisions));}
-    port.exec("DELETE FROM meta WHERE key = 'counts'");
+    const head = meta(port, "head") ?? "0";
+    const cached = cachedCounts(port, head);
+    if (cached) {
+      let changed = false;
+      for (const type of T2_TYPES) {
+        if (own(cached, type)) { delete cached[type]; changed = true; }
+      }
+      if (changed) setMeta(port, "counts", JSON.stringify({ head, counts: cached }));
+    }
     port.exec(`DELETE FROM history WHERE type IN (${marks})`, ...T2_TYPES);
     port.exec(`DELETE FROM blob_refs WHERE type IN (${marks})`, ...T2_TYPES);
     const blobs = candidates.filter((sha) => !port.exec("SELECT 1 AS x FROM blob_refs WHERE sha = ? LIMIT 1", sha).length
@@ -397,13 +440,12 @@ export function list(port, type) {
 export function counts(port) {
   ready(port);
   const head = meta(port, "head") ?? "0";
-  const cached = meta(port, "counts");
-  if (cached) {
-    try { const c = JSON.parse(cached); if (c.head === head) return c.counts; } catch { }
-  }
+  const cached = cachedCounts(port, head);
+  if (cached) return cached;
   const out = {};
   for (const r of port.exec("SELECT type, clocks, deleted FROM records")) {
-    if (visible({ clocks: JSON.parse(r.clocks), deleted: r.deleted ?? null })) out[r.type] = (out[r.type] ?? 0) + 1;
+    const deleted = r.deleted ?? null;
+    if (deleted === null || visible({ clocks: JSON.parse(r.clocks), deleted })) out[r.type] = (out[r.type] ?? 0) + 1;
   }
   setMeta(port, "counts", JSON.stringify({ head, counts: out }));
   return out;
@@ -497,13 +539,165 @@ export function webStatus(port, types) {
     revisions:Object.fromEntries([...new Set(types)].sort().map(type=>[type,revisions[type]??0]))};
 }
 
-export function browse(port, type, after = "", limit = 100, ordered = false) {
+function parseEpochParam(raw) {
+  if (raw === undefined || raw === null) return { value: null };
+  if (typeof raw === "number") return Number.isFinite(raw) ? { value: raw } : { error: "bad_request" };
+  if (typeof raw !== "string" || !/^-?\d+(?:\.\d+)?$/.test(raw)) return { error: "bad_request" };
+  const value = Number(raw);
+  return Number.isFinite(value) ? { value } : { error: "bad_request" };
+}
+
+function parseDayParam(raw) {
+  if (raw === undefined || raw === null) return { value: null };
+  if (typeof raw !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return { error: "bad_request" };
+  const [y, m, d] = raw.split("-").map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) return { error: "bad_request" };
+  return { value: raw };
+}
+
+export function parseRecordWindow(type, query = {}) {
+  const from = parseEpochParam(query.from), to = parseEpochParam(query.to);
+  const fromDay = parseDayParam(query.fromDay), toDay = parseDayParam(query.toDay);
+  if (from.error || to.error || fromDay.error || toDay.error) return { error: "bad_request" };
+  const hasTime = from.value !== null || to.value !== null;
+  const hasDay = fromDay.value !== null || toDay.value !== null;
+  if (!hasTime && !hasDay) return { window: null };
+  if (from.value !== null && to.value !== null && from.value >= to.value) return { error: "bad_request" };
+  if (fromDay.value !== null && toDay.value !== null && fromDay.value > toDay.value) return { error: "bad_request" };
+  if (hasTime && !WEB_DATED_LIST.includes(type) && type !== "food.dose") return { error: "bad_request" };
+  if (hasDay && type !== "plan.override" && type !== "food.dose") return { error: "bad_request" };
+  return { window: { from: from.value, to: to.value, fromDay: fromDay.value, toDay: toDay.value } };
+}
+
+function browseWindowed(port, type, after, limit, ordered, window) {
+  const formatRow = r => ordered
+    ? { id: r.id, fields: JSON.parse(r.fields), cursor: JSON.stringify([r.sort, r.id]) }
+    : { id: r.id, fields: JSON.parse(r.fields) };
+  if (WEB_DATED_LIST.includes(type)) {
+    const clauses = [`type = ?`, `type IN ${WEB_DATED_TYPES}`, WEB_DATE_HAS_NUMBER, VISIBLE_SQL];
+    const args = [type];
+    if (window.from !== null) { clauses.push(`(${WEB_DATE}) >= ?`); args.push(window.from); }
+    if (window.to !== null) { clauses.push(`(${WEB_DATE}) < ?`); args.push(window.to); }
+    if (after) {
+      let marker;
+      try { marker = JSON.parse(after); } catch {}
+      if (!Array.isArray(marker) || marker.length !== 2 || !Number.isFinite(marker[0]) || typeof marker[1] !== "string")
+        return { records: [], next: null };
+      clauses.push(`((${WEB_DATE}) < ? OR ((${WEB_DATE}) = ? AND id > ?))`);
+      args.push(marker[0], marker[0], marker[1]);
+    }
+    const rows = port.exec(`SELECT id, fields, (${WEB_DATE}) AS sort FROM records WHERE ${clauses.join(" AND ")} ORDER BY (${WEB_DATE}) DESC, id LIMIT ?`, ...args, limit + 1);
+    const page = rows.slice(0, limit);
+    return {
+      records: page.map(formatRow),
+      next: rows.length > limit ? JSON.stringify([page.at(-1).sort, page.at(-1).id]) : null,
+    };
+  }
+  if (type === "plan.override") {
+    const clauses = [`type = 'plan.override'`, VISIBLE_SQL];
+    const args = [];
+    if (window.fromDay !== null) { clauses.push(`(${WEB_OVERRIDE_DAY}) >= ?`); args.push(window.fromDay); }
+    if (window.toDay !== null) { clauses.push(`(${WEB_OVERRIDE_DAY}) <= ?`); args.push(window.toDay); }
+    if (after) {
+      let marker;
+      try { marker = JSON.parse(after); } catch {}
+      if (!Array.isArray(marker) || marker.length !== 2 || typeof marker[0] !== "string" || typeof marker[1] !== "string")
+        return { records: [], next: null };
+      clauses.push(`((${WEB_OVERRIDE_DAY}) > ? OR ((${WEB_OVERRIDE_DAY}) = ? AND id > ?))`);
+      args.push(marker[0], marker[0], marker[1]);
+    }
+    const rows = port.exec(`SELECT id, fields, (${WEB_OVERRIDE_DAY}) AS sort FROM records WHERE ${clauses.join(" AND ")} ORDER BY (${WEB_OVERRIDE_DAY}) ASC, id ASC LIMIT ?`, ...args, limit + 1);
+    const page = rows.slice(0, limit);
+    return {
+      records: page.map(r => ({ id: r.id, fields: JSON.parse(r.fields) })),
+      next: rows.length > limit ? JSON.stringify([page.at(-1).sort, page.at(-1).id]) : null,
+    };
+  }
+  if (type === "food.dose") {
+    const hasDay = window.fromDay !== null || window.toDay !== null;
+    const hasTime = window.from !== null || window.to !== null;
+    let phase = hasDay ? "d" : "t", marker = null;
+    if (after) {
+      try { marker = JSON.parse(after); } catch {}
+      const validDay = Array.isArray(marker) && marker[0] === "d" && marker.length === 3 && typeof marker[1] === "string" && typeof marker[2] === "string";
+      const validTimeStart = Array.isArray(marker) && marker[0] === "t" && marker.length === 1;
+      const validTime = Array.isArray(marker) && marker[0] === "t" && marker.length === 3 && Number.isFinite(marker[1]) && typeof marker[2] === "string";
+      if (!validDay && !validTimeStart && !validTime) return { records: [], next: null };
+      phase = marker[0];
+    }
+    const queryDay = (take, cursor) => {
+      const clauses = [`type = 'food.dose'`, `(${WEB_DOSE_DAY}) IS NOT NULL`, VISIBLE_SQL];
+      const args = [];
+      if (window.fromDay !== null) { clauses.push(`(${WEB_DOSE_DAY}) >= ?`); args.push(window.fromDay); }
+      if (window.toDay !== null) { clauses.push(`(${WEB_DOSE_DAY}) <= ?`); args.push(window.toDay); }
+      if (cursor) {
+        clauses.push(`((${WEB_DOSE_DAY}) > ? OR ((${WEB_DOSE_DAY}) = ? AND id > ?))`);
+        args.push(cursor[1], cursor[1], cursor[2]);
+      }
+      return port.exec(`SELECT id, fields, (${WEB_DOSE_DAY}) AS sort FROM records WHERE ${clauses.join(" AND ")} ORDER BY (${WEB_DOSE_DAY}) ASC, id ASC LIMIT ?`, ...args, take);
+    };
+    const queryTime = (take, cursor) => {
+      const dateExpr = webNumber("date");
+      const clauses = [`type = 'food.dose'`, `(${WEB_DOSE_DAY}) IS NULL`, DOSE_DATE_HAS_NUMBER, VISIBLE_SQL];
+      const args = [];
+      if (window.from !== null) { clauses.push(`(${dateExpr}) >= ?`); args.push(window.from); }
+      if (window.to !== null) { clauses.push(`(${dateExpr}) < ?`); args.push(window.to); }
+      if (cursor && cursor.length === 3) {
+        clauses.push(`((${dateExpr}) < ? OR ((${dateExpr}) = ? AND id > ?))`);
+        args.push(cursor[1], cursor[1], cursor[2]);
+      }
+      return port.exec(`SELECT id, fields, (${dateExpr}) AS sort FROM records WHERE ${clauses.join(" AND ")} ORDER BY (${dateExpr}) DESC, id ASC LIMIT ?`, ...args, take);
+    };
+    const out = [];
+    if (phase === "d" && hasDay) {
+      const rows = queryDay(limit + 1, marker);
+      if (rows.length > limit) {
+        const page = rows.slice(0, limit);
+        return {
+          records: page.map(r => ({ id: r.id, fields: JSON.parse(r.fields) })),
+          next: JSON.stringify(["d", page.at(-1).sort, page.at(-1).id]),
+        };
+      }
+      out.push(...rows.map(r => ({ id: r.id, fields: JSON.parse(r.fields) })));
+      if (!hasTime) return { records: out, next: null };
+      const remaining = limit - out.length;
+      const fallback = queryTime(remaining + 1, null);
+      const page = fallback.slice(0, remaining);
+      out.push(...page.map(r => ({ id: r.id, fields: JSON.parse(r.fields) })));
+      const next = fallback.length > remaining
+        ? (page.length ? JSON.stringify(["t", page.at(-1).sort, page.at(-1).id]) : JSON.stringify(["t"]))
+        : null;
+      return { records: out, next };
+    }
+    if (phase === "t" && hasTime) {
+      const rows = queryTime(limit + 1, marker);
+      const page = rows.slice(0, limit);
+      return {
+        records: page.map(r => ({ id: r.id, fields: JSON.parse(r.fields) })),
+        next: rows.length > limit ? JSON.stringify(["t", page.at(-1).sort, page.at(-1).id]) : null,
+      };
+    }
+    return { records: [], next: null };
+  }
+  return { records: [], next: null };
+}
+
+export function browse(port, type, after = "", limit = 100, ordered = false, window = null) {
   ready(port);
   const entry = CATALOG.get(type);
   if (!entry || (entry.tier === "T2" && !consentsOf(port).health)) return { records: [], next: null };
+  if (window && (window.from != null || window.to != null || window.fromDay != null || window.toDay != null)) {
+    return browseWindowed(port, type, after, limit, ordered, {
+      from: window.from ?? null,
+      to: window.to ?? null,
+      fromDay: window.fromDay ?? null,
+      toDay: window.toDay ?? null,
+    });
+  }
   if (ordered) {
     const routine = type === 'plan.routine';
-    if (!routine && !['food.meal','podcast.listen','notes.voiceNote'].includes(type)) return { records: [], next: null };
+    if (!routine && !WEB_DATED_LIST.includes(type)) return { records: [], next: null };
     const sort = routine ? `(${webNumber('hour')} * 60 + ${webNumber('minute')})` : `(${WEB_DATE})`;
     const direction = routine ? 'ASC' : 'DESC';
     const where = routine
@@ -519,7 +713,7 @@ export function browse(port, type, after = "", limit = 100, ordered = false) {
       args = [marker[0], marker[0], marker[1]];
     }
     const rows = port.exec(`SELECT id, fields, ${sort} AS sort FROM records WHERE type = ? ${where}
-      AND (deleted IS NULL OR EXISTS (SELECT 1 FROM json_each(records.clocks) WHERE value >= records.deleted))
+      AND ${VISIBLE_SQL}
       ${boundary} ORDER BY ${sort} ${direction}, id LIMIT ?`, type, ...args, limit + 1);
     const page = rows.slice(0, limit);
     return { records: page.map(r => ({ id:r.id, fields:JSON.parse(r.fields), cursor:JSON.stringify([r.sort, r.id]) })),
@@ -663,12 +857,14 @@ export function setCalendarPreference(port, { calendarID, preference, enabled, n
     if (counter > 65535) { wall++; counter = 0; }
     const clock = `${String(wall).padStart(13, "0")}.${counter.toString(16).padStart(4, "0")}.web`;
     if (bytes(canonical(fields)) > MOST_FIELD_BYTES) return { error: "too_large" };
-    const clocks = { ...before.clocks, v: clock }, head = Number(meta(port, "head") ?? 0) + 1;
+    const clocks = { ...before.clocks, v: clock }, startHead = Number(meta(port, "head") ?? 0), head = startHead + 1;
     const after = { fields, clocks, deleted: before.deleted };
     port.exec("UPDATE records SET fields = ?, clocks = ?, seq = ? WHERE type = ? AND id = ?", canonical(fields), canonical(clocks), head, type, id);
     port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
       head, type, id, "web", now, canonical(before), canonical(after));
     setMeta(port, "head", head); setMeta(port, "hlc", clock);
+    const cached = cachedCounts(port, startHead);
+    if (cached) setMeta(port, "counts", JSON.stringify({ head: String(head), counts: cached }));
     const revisions=JSON.parse(meta(port,"web-revisions")??"{}");revisions[type]=head;setMeta(port,"web-revisions",JSON.stringify(revisions));
     return { settings: snapshot.settings, updatedAt: snapshot.updatedAt };
   });

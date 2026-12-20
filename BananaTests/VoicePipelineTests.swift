@@ -433,30 +433,30 @@ final class VoicePipelineTests: XCTestCase {
 
         gate.arm(sessionID: 1, attemptID: 1)
         gate.signalFirstPCM(sessionID: 1, attemptID: 1)
-        let preSignaled = await gate.wait(sessionID: 1, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let preSignaled = await gate.wait(sessionID: 1, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(preSignaled, .ready)
 
         gate.arm(sessionID: 2, attemptID: 1)
         let liveSignaler = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000)
+            try? await Task.sleep(for: .milliseconds(10))
             gate.signalFirstPCM(sessionID: 2, attemptID: 1)
         }
-        let liveReady = await gate.wait(sessionID: 2, attemptID: 1, timeoutNanoseconds: 500_000_000)
+        let liveReady = await gate.wait(sessionID: 2, attemptID: 1, timeout: .milliseconds(500))
         await liveSignaler.value
         XCTAssertEqual(liveReady, .ready)
 
         gate.arm(sessionID: 3, attemptID: 1)
-        let timedOut = await gate.wait(sessionID: 3, attemptID: 1, timeoutNanoseconds: 25_000_000)
+        let timedOut = await gate.wait(sessionID: 3, attemptID: 1, timeout: .milliseconds(25))
         XCTAssertEqual(timedOut, .timedOut)
 
         gate.arm(sessionID: 4, attemptID: 1)
         gate.cancelActive()
-        let cancelled = await gate.wait(sessionID: 4, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let cancelled = await gate.wait(sessionID: 4, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(cancelled, .cancelled)
 
         gate.arm(sessionID: 5, attemptID: 1)
         gate.arm(sessionID: 6, attemptID: 1)
-        let stale = await gate.wait(sessionID: 5, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let stale = await gate.wait(sessionID: 5, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(stale, .staleSession)
     }
 

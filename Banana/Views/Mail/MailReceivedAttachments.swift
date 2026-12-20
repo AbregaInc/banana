@@ -47,13 +47,14 @@ private struct MailReceivedAttachmentChip: View {
     let didFail: Bool
     @ObservedObject var progress: MailProgress
     let open: () -> Void
+    @ScaledMetric(relativeTo: .body) private var glyphSlot = DS.Mail.glyphSlot
 
     var body: some View {
         Button(action: open) {
             HStack(alignment: .center, spacing: DS.Space.s) {
                 Image(systemName: file.symbol)
                     .foregroundStyle(file.isProgram ? DS.Palette.warning : .secondary)
-                    .frame(width: DS.Mail.glyphSlot)
+                    .frame(width: glyphSlot)
                 VStack(alignment: .leading, spacing: DS.Space.hair) {
                     Text(file.name).font(.callout).lineLimit(1).truncationMode(.middle)
                     Text(file.sizeText + " \u{00B7} " + file.kindText)
@@ -88,6 +89,7 @@ private struct MailReceivedAttachmentChip: View {
             if let url = file.localFile, !file.isProgram { ShareLink(item: url) }
         }
         .accessibilityLabel("\(file.name), \(file.sizeText), \(file.kindText)")
+        .accessibilityValue(didFail ? "Couldn\u{2019}t download, retry" : isWaiting ? "Downloading" : "")
         .accessibilityIdentifier(MailID.receivedAttachment(file.name))
     }
 }

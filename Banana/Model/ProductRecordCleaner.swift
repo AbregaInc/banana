@@ -14,9 +14,10 @@ enum ProductRecordCleaner {
 
     static var modelAvailable: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) { return SystemLanguageModel.default.availability == .available }
-        #endif
+        return SystemLanguageModel.default.availability == .available
+        #else
         return false
+        #endif
     }
 
     static func clean(name: String, brand: String, serving: String) async -> CleanedFields {
@@ -25,22 +26,21 @@ enum ProductRecordCleaner {
         }
 
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            do {
-                let session = LanguageModelSession(instructions: instructions)
-                let prompt = """
-                Raw name: \(name.prefix(300))
-                Raw brand: \(brand.prefix(150))
-                Raw serving: \(serving.prefix(150))
-                """
-                let response = try await session.respond(to: prompt, generating: GeneratedCleanRecord.self)
-                return response.content.asCleanedFields(fallbackName: name, fallbackBrand: brand, fallbackServing: serving)
-            } catch {
-                return deterministicClean(name: name, brand: brand, serving: serving)
-            }
+        do {
+            let session = LanguageModelSession(instructions: instructions)
+            let prompt = """
+            Raw name: \(name.prefix(300))
+            Raw brand: \(brand.prefix(150))
+            Raw serving: \(serving.prefix(150))
+            """
+            let response = try await session.respond(to: prompt, generating: GeneratedCleanRecord.self)
+            return response.content.asCleanedFields(fallbackName: name, fallbackBrand: brand, fallbackServing: serving)
+        } catch {
+            return deterministicClean(name: name, brand: brand, serving: serving)
         }
-        #endif
+        #else
         return deterministicClean(name: name, brand: brand, serving: serving)
+        #endif
     }
 
     static func deterministicClean(name: String, brand: String, serving: String) -> CleanedFields {
@@ -96,7 +96,6 @@ enum ProductRecordCleaner {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedCleanRecord {
     @Guide(description: "The cleaned product name: brand removed if it was repeated, pack size/count removed, capitalization fixed. Never invented or embellished.")

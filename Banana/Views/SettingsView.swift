@@ -203,7 +203,8 @@ struct SettingsView: View {
     @State private var confirmDisableWriteBack = false
     @State private var confirmDisconnectAll = false
     @State private var accountPendingDisconnect: String?
-    @State private var askedWithoutAnswer: Set<String> = []
+    @State private var askedWithoutAnswer: Set<SetupItem> = []
+    private var setup = SetupAccess()
     @Environment(\.openURL) private var openURL
     @AppStorage(Telemetry.shareUsageKey) private var sharesUsage = Telemetry.sharesUsageByDefault
     #if os(macOS)
@@ -824,20 +825,7 @@ struct SettingsView: View {
     }
 
     private var missingPermissions: Int {
-        var granted = [smart.calendarAuthorized, occurrences.remindersAuthorized,
-                       onboarding.locationGranted, onboarding.notificationsGranted]
-        #if BANANA_MODULE_PODCASTS
-        granted.append(music.isAuthorized)
-        #endif
-        #if os(iOS)
-        if DeviceRole.current.isHub {
-            granted.append(alarms.isAuthorized)
-            #if BANANA_MODULE_WORKOUTS
-            granted.append(health.setupState == .done)
-            #endif
-        }
-        #endif
-        return granted.filter { !$0 }.count
+        setup.checklist.missing
     }
 
     private var bookingSummary: String? {
@@ -1706,68 +1694,17 @@ struct SettingsView: View {
 
     @ViewBuilder private var permissionsSection: some View {
         Section {
-            permissionRow(
-                title: "Google Calendar", icon: "calendar",
-                granted: smart.calendarAuthorized,
-                detail: "Meetings, free time and travel on your timeline"
-            ) { await smart.requestCalendarAccess() }
-
-            permissionRow(
-                title: "Reminders", icon: "checklist",
-                granted: occurrences.remindersAuthorized,
-                detail: "Your tasks on the timeline",
-                settings: .reminders
-            ) { await occurrences.requestRemindersAccess() }
-
-            #if BANANA_MODULE_WORKOUTS
-            if DeviceRole.current.isHub {
-            permissionRow(
-                title: "Health", icon: "heart.fill",
-                granted: health.setupState == .done,
-                detail: "Workouts, sleep and recovery",
-                asked: health.setupState == .asked
-            ) { await health.connect() }
+            ForEach(setup.checklist.rows) { row in
+                permissionRow(for: row)
             }
-            #endif
-
-            permissionRow(
-                title: "Location", icon: "location.fill",
-                granted: onboarding.locationGranted,
-                detail: "Local weather and travel times",
-                blocked: onboarding.locationDenied,
-                settings: .location
-            ) { onboarding.requestLocation() }
-
-            permissionRow(
-                title: "Notifications", icon: "bell.badge.fill",
-                granted: onboarding.notificationsGranted,
-                detail: "Leave-by nudges and routine cues",
-                blocked: onboarding.notificationsDenied,
-                settings: .notifications
-            ) { _ = await onboarding.requestNotifications() }
-
-            #if BANANA_MODULE_PODCASTS
-            permissionRow(
-                title: "Apple Music", icon: "music.note",
-                granted: music.isAuthorized,
-                detail: "Start a routine with your own music",
-                settings: .music
-            ) { await music.requestAuthorization() }
-            #endif
-
-            #if os(iOS)
-            if DeviceRole.current.isHub {
-            permissionRow(
-                title: "Alarms", icon: "alarm.waves.left.and.right.fill",
-                granted: alarms.isAuthorized,
-                detail: "Wake cues that ring through Silent Mode"
-            ) { await alarms.requestAuthorization() }
-            }
-            #endif
         } header: {
             Text(DeviceRole.current.isHub ? "Permissions" : "This \(DeviceRole.current.name)")
         } footer: {
-            Text("iOS asks only the first time.")
+            #if os(macOS)
+            Text(PermissionCopy.sectionFooter(isMac: true))
+            #else
+            Text(PermissionCopy.sectionFooter(isMac: false))
+            #endif
         }
         .task { await onboarding.refresh() }
         if !DeviceRole.current.isHub { phoneStatusSection }
@@ -1790,37 +1727,34 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func permissionRow(
-        title: String,
-        icon: String,
-        granted: Bool,
-        detail: String,
-        blocked: Bool = false,
-        settings: SystemSettingsLink = .app,
-        asked: Bool = false,
-        connect: @escaping () async -> Void
-    ) -> some View {
+    private func permissionRow(for row: SetupChecklist.Row) -> some View {
+        let item = row.item
+        let state = row.state
+        let title = permissionTitle(for: item)
+        let settings = permissionSettingsLink(for: item)
         HStack(spacing: DS.Space.m) {
-            IconTile(systemImage: icon, tint: granted ? DS.Palette.Feature.system : DS.Palette.accent,
-                     glyph: granted ? nil : DS.Palette.onAccent)
+            IconTile(systemImage: permissionIcon(for: item),
+                     tint: state.isGranted ? DS.Palette.Feature.system : DS.Palette.accent,
+                     glyph: state.isGranted ? nil : DS.Palette.onAccent)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(permissionDetail(for: item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: DS.Space.s)
-            if granted {
+            switch state.settingsAction(askedWithoutAnswer: askedWithoutAnswer.contains(item)) {
+            case .allowed:
                 HStack(spacing: DS.Space.xs + 2) {
                     StatusDot(status: .ok)
                     Text("Allowed").foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(title) allowed")
-            } else if asked {
+            case .openHealth:
                 Button("Open Health") {
                     if let url = URL(string: "x-apple-health://") { openURL(url) }
                 }
                 .buttonStyle(.secondary)
-            } else if blocked || askedWithoutAnswer.contains(title) {
+            case .openSettings:
                 Button("Open Settings") {
                     #if os(macOS)
                     if settings != .app { MacPermissionGuide.shared.show(onboarding: onboarding, selected: settings) }
@@ -1829,22 +1763,100 @@ struct SettingsView: View {
                     openURL(settings.url)
                     #endif
                 }
-                    .buttonStyle(.secondary)
-            } else {
+                .buttonStyle(.secondary)
+            case .connect:
                 Button("Connect") {
                     Task {
-                        await connect()
+                        await connectPermission(item)
                         await onboarding.refresh()
                         try? await Task.sleep(for: .milliseconds(600))
                         await onboarding.refresh()
-                        if !permissionGranted(title) {
-                            askedWithoutAnswer.insert(title)
+                        if !setup.state(of: item).isGranted {
+                            askedWithoutAnswer.insert(item)
                             ToastCenter.shared.notify("\(title) didn\u{2019}t turn on \u{2014} use Open Settings to allow it")
                         }
                     }
                 }
                 .buttonStyle(.secondary)
             }
+        }
+    }
+
+    private func permissionTitle(for item: SetupItem) -> String {
+        switch item {
+        case .calendar: "Google Calendar"
+        case .reminders: "Reminders"
+        case .health: "Health"
+        case .location: "Location"
+        case .notifications: "Notifications"
+        case .music: "Apple Music"
+        case .alarms: "Alarms"
+        }
+    }
+
+    private func permissionIcon(for item: SetupItem) -> String {
+        switch item {
+        case .calendar: "calendar"
+        case .reminders: "checklist"
+        case .health: "heart.fill"
+        case .location: "location.fill"
+        case .notifications: "bell.badge.fill"
+        case .music: "music.note"
+        case .alarms: "alarm.waves.left.and.right.fill"
+        }
+    }
+
+    private func permissionDetail(for item: SetupItem) -> String {
+        switch item {
+        case .calendar: "Meetings, free time and travel on your timeline"
+        case .reminders: "Your tasks on the timeline"
+        case .health: "Workouts, sleep and recovery"
+        case .location: "Local weather and travel times"
+        case .notifications: "Leave-by nudges and routine cues"
+        case .music: "Start a routine with your own music"
+        case .alarms: "Wake cues that ring through Silent Mode"
+        }
+    }
+
+    private func permissionSettingsLink(for item: SetupItem) -> SystemSettingsLink {
+        switch item {
+        case .reminders: .reminders
+        case .location: .location
+        case .notifications: .notifications
+        case .music: .music
+        case .calendar, .health, .alarms: .app
+        }
+    }
+
+    private func connectPermission(_ item: SetupItem) async {
+        switch item {
+        case .calendar:
+            await smart.requestCalendarAccess()
+        case .reminders:
+            _ = await onboarding.requestReminders()
+            _ = await occurrences.requestRemindersAccess()
+        case .health:
+            #if BANANA_MODULE_WORKOUTS
+            await health.connect()
+            #else
+            break
+            #endif
+        case .location:
+            onboarding.requestLocation()
+        case .notifications:
+            _ = await onboarding.requestNotifications()
+        case .music:
+            #if BANANA_MODULE_PODCASTS
+            await music.requestAuthorization()
+            #else
+            break
+            #endif
+        case .alarms:
+            #if os(iOS)
+            await alarms.requestAuthorization()
+            #else
+            break
+            #endif
         }
     }
 
@@ -1920,19 +1932,6 @@ struct SettingsView: View {
             await googleCalendar.reconnect(email: email)
             await smart.refreshCalendarAuthorization()
             await occurrences.recompute()
-        }
-    }
-
-    private func permissionGranted(_ title: String) -> Bool {
-        switch title {
-        case "Notifications": onboarding.notificationsGranted
-        case "Location": onboarding.locationGranted
-        case "Reminders": occurrences.remindersAuthorized
-        #if BANANA_MODULE_PODCASTS
-        case "Apple Music": music.isAuthorized
-        #endif
-        case "Google Calendar": smart.calendarAuthorized
-        default: true
         }
     }
 

@@ -607,6 +607,7 @@ enum BananaService {
         var eventID: String?
         var start: Date?
         var cancelled = false
+        var taskID: String? = nil
     }
 
     static func bookingTarget(_ userInfo: [AnyHashable: Any]) -> BookingPushTarget? {

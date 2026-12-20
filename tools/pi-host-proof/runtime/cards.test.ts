@@ -11,6 +11,7 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
       hasMore: true,
       overlaps: [{ firstTitle: 'Standup', secondTitle: 'Dentist', date: '2026-12-03' }],
       items: Array.from({ length: 8 }, (_, idx) => ({
+        eventKey: `ev_000000000000000${idx}`,
         title: idx === 0 ? 'Standup' : idx === 1 ? 'Dentist' : `Meeting ${idx}`,
         date: '2026-12-03',
         weekday: 'Thu',
@@ -23,6 +24,7 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
   );
   assert.equal(eventsCard?.kind, 'events');
   assert.equal(eventsCard?.items?.length, 6);
+  assert.equal(eventsCard?.items?.[0].eventKey, 'ev_0000000000000000');
   assert.equal(eventsCard?.items?.[0].conflict, true);
   assert.equal(eventsCard?.items?.[0].hasJoinURL, true);
   assert.equal(eventsCard?.items?.[0].joinURL, 'https://meet.example.com/1');
@@ -51,11 +53,13 @@ test('buildToolCard formats and caps all nine native inline card kinds cleanly',
       completedCount: 1,
       totalCount: 4,
       hasMore: false,
-      tasks: [{ title: 'Submit lab forms', date: '2026-12-01', time: '5:00 PM', overdue: true, completed: false, priority: 'high' }],
+      tasks: [{ id: 'task-1', title: 'Submit lab forms', date: '2026-12-01', time: '5:00 PM', overdue: true, completed: false, priority: 'high' }],
     }),
   );
   assert.equal(tasksCard?.kind, 'tasks');
   assert.equal(tasksCard?.overdueCount, 1);
+  assert.equal(tasksCard?.tasks?.[0].id, 'task-1');
+  assert.equal(tasksCard?.tasks?.[0].date, '2026-12-01');
   assert.equal(tasksCard?.tasks?.[0].due, '2026-12-01 · 5:00 PM');
 
   const workoutsCard = buildToolCard(

@@ -1,7 +1,18 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, pushToken, HOUR, DAY } from "./helpers.js";
-import { dispatchAlerts, dirtyReads, MOST_EVENTS_PER_READ } from "../src/events.js";
+import {
+  dispatchAlerts,
+  dirtyReads,
+  planAhead,
+  MOST_EVENTS_PER_READ,
+  EVENT_STATE_BATCH,
+  PENDING_ALERTS_BATCH,
+  CLAIM_SERIES_BATCH,
+  KNOWN_SERIES_BATCH,
+  DELETE_PENDING_ALERTS_BATCH,
+  DELETE_EVENT_STATE_BATCH,
+} from "../src/events.js";
 import { GoogleError } from "../src/google.js";
 
 const MIN = 60 * 1000;
@@ -379,15 +390,18 @@ test("the sync token moves only once the whole delta is processed: a read that f
   s.advance(5000);
   const delta = [timed("e1", s.now() + HOUR, bob), timed("e2", s.now() + 2 * HOUR, bob), timed("e3", s.now() + 3 * HOUR, bob)];
   s.google.changed.set("ann@example.com", delta);
-  const first = s.deps.db.first.bind(s.deps.db);
-  let n = 0;
-  s.deps.db.first = async (sql, ...p) => {
-    if (sql.startsWith("SELECT start_at, end_at, status, response, title_hash FROM event_state") && ++n === 2) throw new Error("d1 down");
-    return first(sql, ...p);
+  const batch = s.deps.db.batch.bind(s.deps.db);
+  let failedOnce = false;
+  s.deps.db.batch = async (list) => {
+    if (!failedOnce) {
+      failedOnce = true;
+      throw new Error("d1 down");
+    }
+    return batch(list);
   };
   await notify(s, channel, token);
   await s.settle();
-  s.deps.db.first = first;
+  s.deps.db.batch = batch;
   assert.equal((await s.db.first("SELECT sync_token FROM calendar_sync")).sync_token, "tok-1", "the old token stays");
   assert.equal(await s.count("alerts", "event_id IN ('e2', 'e3')"), 0);
   s.google.changed.set("ann@example.com", delta);
@@ -481,3 +495,194 @@ test("a calendar whose plan read keeps failing goes to the back, so other calend
   await planAhead(s.deps);
   assert.equal(await planAhead(s.deps), 1, "Ann's calendar is planned on the next run");
 });
+
+test("batched syncCalendar and planAhead queries use indexed lookups without full calendar scans", async () => {
+  const s = setup();
+  const plan = async (sql, ...args) => (await s.db.all(`EXPLAIN QUERY PLAN ${sql}`, ...args)).map((r) => r.detail);
+
+  const eventStatePlan = await plan(EVENT_STATE_BATCH, "sub-1", "cal-1", '["e1"]');
+  assert.ok(eventStatePlan.some((d) => d.includes("sqlite_autoindex_event_state_1 (google_sub=? AND calendar_id=? AND event_id=?)")));
+
+  const pendingAlertsPlan = await plan(PENDING_ALERTS_BATCH, "sub-1", "cal-1", '["e1"]');
+  assert.ok(pendingAlertsPlan.some((d) => d.includes("alerts_event (google_sub=? AND calendar_id=? AND event_id=?)")));
+
+  const seriesInvitesPlan = await plan(CLAIM_SERIES_BATCH, "acct-1", 1, '["h1"]');
+  assert.ok(seriesInvitesPlan.some((d) => d.includes("json_each")));
+
+  const knownSeriesPlan = await plan(KNOWN_SERIES_BATCH, '["ser-1"]', "sub-1", "cal-1", "sub-1", "cal-1");
+  assert.ok(knownSeriesPlan.some((d) => d.includes("sqlite_autoindex_event_state_1 (google_sub=? AND calendar_id=? AND event_id=?)")));
+  assert.ok(knownSeriesPlan.some((d) => d.includes("sqlite_autoindex_event_state_1 (google_sub=? AND calendar_id=? AND event_id>? AND event_id<?)")));
+
+  const deleteAlertsPlan = await plan(DELETE_PENDING_ALERTS_BATCH, '["a1"]');
+  assert.ok(deleteAlertsPlan.some((d) => d.includes("sqlite_autoindex_alerts_1 (id=?)")));
+
+  const deleteStatePlan = await plan(DELETE_EVENT_STATE_BATCH, "sub-1", "cal-1", '["e1"]');
+  assert.ok(deleteStatePlan.some((d) => d.includes("sqlite_autoindex_event_state_1 (google_sub=? AND calendar_id=? AND event_id=?)")));
+});
+
+function instrumentDb(db) {
+  const counts = { all: 0, first: 0, run: 0, batch: 0 };
+  const originals = {
+    all: db.all.bind(db),
+    first: db.first.bind(db),
+    run: db.run.bind(db),
+    batch: db.batch.bind(db),
+  };
+  for (const method of Object.keys(counts)) {
+    db[method] = (...args) => {
+      counts[method]++;
+      return originals[method](...args);
+    };
+  }
+  return {
+    counts,
+    total: () => counts.all + counts.first + counts.run + counts.batch,
+    restore: () => Object.assign(db, originals),
+  };
+}
+
+test("syncCalendar completes 2500 events in under 50 D1 round-trips for both 20% and 100% recurring workloads", async () => {
+  for (const recurringRatio of [0.2, 1.0]) {
+    const s = setup();
+    const { channel, token } = await ready(s);
+    s.google.events.set("ann@example.com", []);
+    await notify(s, channel, token);
+    await s.settle();
+    s.advance(5000);
+
+    const delta = Array.from({ length: MOST_EVENTS_PER_READ }, (_, i) => {
+      const recurring = i < Math.floor(MOST_EVENTS_PER_READ * recurringRatio);
+      const start = s.now() + 2 * DAY + i * MIN;
+      if (recurring) {
+        const seriesId = `series-${i % 3}`;
+        return timed(`${seriesId}_${i}`, start, {
+          recurringEventId: seriesId,
+          iCalUID: `${seriesId}@plan.example`,
+          organizer: { email: "coach@plan.example" },
+          creator: { email: "coach@plan.example" },
+          attendees: [{ email: "ann@example.com", self: true, responseStatus: "needsAction" }],
+        });
+      }
+      return timed(`single-${i}`, start);
+    });
+    s.google.changed.set("ann@example.com", delta);
+
+    const probe = instrumentDb(s.deps.db);
+    await notify(s, channel, token);
+    await s.settle();
+    const totalRoundTrips = probe.total();
+    probe.restore();
+
+    const nonRecurring = MOST_EVENTS_PER_READ - Math.floor(MOST_EVENTS_PER_READ * recurringRatio);
+    assert.ok(totalRoundTrips < 50, `expected < 50 D1 round-trips at ratio ${recurringRatio}, got ${totalRoundTrips}`);
+    assert.equal(await s.count("event_state", "calendar_id = 'ann@example.com'"), MOST_EVENTS_PER_READ);
+    assert.equal(await s.count("series_invitations"), 3);
+    assert.equal(visible(s).length, 6);
+    assert.equal(await s.count("alerts", "kind = 'lead' AND status = 'pending'"), nonRecurring * 2);
+  }
+});
+
+test("planAhead enforces MOST_EVENTS_PER_READ and completes 5 calendars in under 100 D1 round-trips", async () => {
+  const s = setup();
+  const { session } = await ready(s);
+  const calendars = ["ann@example.com"];
+  for (let i = 1; i < 5; i++) {
+    const cal = `cal-${i}@plan.example`;
+    await second(s, session, cal);
+    calendars.push(cal);
+  }
+  for (const cal of calendars) {
+    await s.db.run(
+      "INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES ('sub-1', ?, 'tok', ?, 0) ON CONFLICT (google_sub, calendar_id) DO UPDATE SET read_at = excluded.read_at, planned_at = 0",
+      cal,
+      s.now()
+    );
+    s.google.events.set(
+      cal,
+      Array.from({ length: MOST_EVENTS_PER_READ + 500 }, (_, i) =>
+        timed(`${cal}-e${i}`, s.now() + 2 * DAY + i * MIN, { updated: iso(s.now() - HOUR) })
+      )
+    );
+  }
+
+  const probe = instrumentDb(s.deps.db);
+  const planned = await planAhead(s.deps);
+  const totalRoundTrips = probe.total();
+  probe.restore();
+
+  assert.equal(planned, 5);
+  assert.ok(totalRoundTrips < 100, `expected < 100 D1 round-trips across 5 calendars, got ${totalRoundTrips}`);
+  for (const cal of calendars) {
+    assert.equal(await s.count("event_state", `calendar_id = '${cal}'`), MOST_EVENTS_PER_READ);
+  }
+});
+
+test("overlapping series claims return each invitation to one reader per account", async () => {
+  const { db } = setup();
+  await db.run("INSERT INTO accounts (id, created_at) VALUES (?, ?)", "acct-1", 1);
+  const claim = (hashes) => db.all(CLAIM_SERIES_BATCH, "acct-1", 1, JSON.stringify(hashes));
+  const results = await Promise.all([claim(["a", "b"]), claim(["b", "c"])]);
+  assert.deepEqual(results.flat().map(row => row.series_hash).sort(), ["a", "b", "c"]);
+});
+
+test("event cron queries use bounded index seeks with no table scans or temp B-trees", async () => {
+  const { PLAN_AHEAD_SQL, DIRTY_READS_SQL, DIRTY_CLEANUP_SQL, FIRST_READS_SQL } = await import("../src/events.js");
+  const s = setup();
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const checks = [
+    ["plan ahead", PLAN_AHEAD_SQL, [s.now() - DAY, 5], /SEARCH c USING INDEX calendar_sync_planned/],
+    ["dirty reads", DIRTY_READS_SQL, [10], /SEARCH w USING INDEX watches_live_dirty/],
+    ["dirty cleanup", DIRTY_CLEANUP_SQL, [s.now() - DAY], /SEARCH watches USING INDEX watches_dirty/],
+    ["first reads", FIRST_READS_SQL, [5], /SEARCH w USING INDEX watches_live_unread/],
+  ];
+  for (const [label, sql, args, pattern] of checks) {
+    const out = await plan(sql, ...args);
+    assert.match(out, pattern, `${label}: ${out}`);
+    assert.doesNotMatch(out, /\bSCAN\b/, `${label} must not scan: ${out}`);
+    assert.doesNotMatch(out, /USE TEMP B-TREE/, `${label} must not use temp B-tree: ${out}`);
+  }
+});
+
+test("series prefix range check matches exact and underscore-suffixed occurrences without false positives", async () => {
+  const s = setup();
+  await ready(s);
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abcX', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abc`1', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  assert.equal(await s.db.first(KNOWN_SERIES_BATCH, '["abc"]', "sub-1", "ann@example.com", "sub-1", "ann@example.com"), null);
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abc_20260701', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  assert.deepEqual(await s.db.first(KNOWN_SERIES_BATCH, '["abc"]', "sub-1", "ann@example.com", "sub-1", "ann@example.com"), { series: "abc" });
+});
+
+test("migration 0048 backfills watches first_read_pending and busy_snapshot placeholders safely", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = new URL("../migrations", import.meta.url).pathname;
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  const db = new DatabaseSync(":memory:");
+  for (const f of files) {
+    if (f === "0048_cron_indexes.sql") break;
+    db.exec(fs.readFileSync(path.join(dir, f), "utf8"));
+  }
+  db.exec(`
+    INSERT INTO accounts (id, created_at) VALUES ('a1', 0), ('a2', 0);
+    INSERT INTO google_links (sub, account_id, email, refresh_token, scopes, status, created_at, updated_at)
+      VALUES ('s1', 'a1', 'a1@plan.example', 't', '', 'ok', 0, 0), ('s2', 'a2', 'a2@plan.example', 't', '', 'ok', 0, 0);
+    INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at) VALUES ('s1', 'c1', 'tok', 100);
+    INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, created_at)
+      VALUES ('w1', 'a1', 's1', 'c1', 'r1', 'sec', 999, 'live', 0), ('w2', 'a2', 's2', 'c2', 'r2', 'sec', 999, 'live', 0);
+    INSERT INTO booking_handles (handle, account_id, created_at, updated_at) VALUES ('h1', 'a1', 0, 0), ('h2', 'a2', 0, 0);
+    INSERT INTO busy_snapshot (account_id, horizon_json, computed_at) VALUES ('a1', '{"ok":true}', 500);
+  `);
+  db.exec(fs.readFileSync(path.join(dir, "0048_cron_indexes.sql"), "utf8"));
+  assert.deepEqual(
+    db.prepare("SELECT channel_id, first_read_pending FROM watches ORDER BY channel_id").all().map((r) => ({ ...r })),
+    [{ channel_id: "w1", first_read_pending: 0 }, { channel_id: "w2", first_read_pending: 1 }]);
+  assert.deepEqual(
+    db.prepare("SELECT account_id, horizon_json, computed_at FROM busy_snapshot ORDER BY account_id").all().map((r) => ({ ...r })),
+    [{ account_id: "a1", horizon_json: '{"ok":true}', computed_at: 500 }, { account_id: "a2", horizon_json: "{}", computed_at: 0 }]);
+});
+

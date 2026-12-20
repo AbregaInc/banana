@@ -268,7 +268,6 @@ enum ServingsFromPhoto {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedNutritionLabel {
     @Guide(description: "The serving size as printed, without its weight, e.g. \"1 cup\", \"2/3 cup\", \"6 pieces\"")
@@ -296,7 +295,6 @@ struct GeneratedNutritionLabel {
     }
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedServings {
     @Guide(description: "How many servings of the food are in the photo, in quarters, e.g. 1.5; 0 if it isn't there")

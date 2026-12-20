@@ -510,6 +510,10 @@ struct MailAccount: Identifiable, Equatable, Sendable {
     var downloadingOlderMail = false
 }
 
+enum MailAccountRecoveryAction: Equatable, Sendable {
+    case reconnect, retry, settings
+}
+
 enum MailAccountStatus {
     static func checked(_ account: MailAccount) -> String {
         guard let lastSync = account.lastSyncAt else { return "Connected" }
@@ -519,6 +523,11 @@ enum MailAccountStatus {
     }
 
     static func detail(_ account: MailAccount, isOnline: Bool) -> String? {
+        switch account.state {
+        case .notConnected: return "Not connected · reconnect required"
+        case .waitingForFirstOpen: return "Not connected · connect to check mail"
+        case .connected: break
+        }
         if !isOnline { return account.downloadingOlderMail ? "Older mail downloads when you’re online" : "Offline" }
         switch account.health {
         case .offline: return "Couldn’t check mail · retrying automatically"
@@ -533,33 +542,196 @@ enum MailAccountStatus {
             return nil
         }
     }
+
+    static func recoveryAction(for account: MailAccount, isOnline: Bool) -> MailAccountRecoveryAction {
+        if account.state != .connected {
+            return .reconnect
+        }
+        switch account.health {
+        case .wrongAccount: return .reconnect
+        case .notAllowedByAdmin, .apiDisabled:
+            return .settings
+        case .limited, .bytesSpent, .offline:
+            return .retry
+        case .live, .firstSync, .catchingUp, .checking:
+            return isOnline ? .settings : .retry
+        }
+    }
 }
 
-enum MailHeaderStatus: Equatable {
-    case checking, offline, unavailable
+enum MailHeaderStatus: Equatable, Sendable {
+    enum Severity: Equatable, Sendable {
+        case activity, warning, error
+    }
+
+    case offline
+    case actionRequired(affected: Int, total: Int)
+    case paused(affected: Int, total: Int)
+    case unavailable
+    case partiallyUnavailable(affected: Int, total: Int)
+    case checking
 
     init?(accounts: [MailAccount], scope: MailScope, isOnline: Bool) {
+        let scoped = Self.scopedAccounts(from: accounts, scope: scope)
+        guard !scoped.isEmpty else { return nil }
+        if !isOnline {
+            self = .offline
+            return
+        }
+        let total = scoped.count
+        let actionNeeded = scoped.filter(Self.needsUserAction)
+        if !actionNeeded.isEmpty {
+            self = .actionRequired(affected: actionNeeded.count, total: total)
+            return
+        }
+        let pausedAccounts = scoped.filter(Self.isPaused)
+        if !pausedAccounts.isEmpty {
+            self = .paused(affected: pausedAccounts.count, total: total)
+            return
+        }
+        let unavailableAccounts = scoped.filter(Self.isUnavailable)
+        if !unavailableAccounts.isEmpty {
+            self = unavailableAccounts.count == total
+                ? .unavailable
+                : .partiallyUnavailable(affected: unavailableAccounts.count, total: total)
+            return
+        }
+        if scoped.contains(where: { $0.state == .connected && $0.checkingForNewMail }) {
+            self = .checking
+            return
+        }
+        return nil
+    }
+
+    static func scopedAccounts(from accounts: [MailAccount], scope: MailScope) -> [MailAccount] {
         let accountID: String?
         switch scope.place {
-        case .search: return nil
+        case .search: return []
         case .label(let account, _): accountID = account
+        case .heldRemoval(let account): accountID = account
         default: accountID = scope.account
         }
-        let connected = accounts.filter {
-            $0.state == .connected && (accountID.map($0.id.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
+        return accounts.filter {
+            (accountID.map($0.id.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
         }
-        guard !connected.isEmpty else { return nil }
-        if !isOnline { self = .offline }
-        else if connected.contains(where: \.checkingForNewMail) { self = .checking }
-        else if connected.allSatisfy({ $0.health == .offline }) { self = .unavailable }
-        else { return nil }
+    }
+
+    static func affectedAccounts(from accounts: [MailAccount], scope: MailScope, isOnline: Bool) -> [MailAccount] {
+        let scoped = scopedAccounts(from: accounts, scope: scope)
+        guard !scoped.isEmpty else { return [] }
+        let candidates = isOnline ? scoped.filter { issuePriority(for: $0) != nil } : scoped
+        return candidates.sorted { lhs, rhs in
+            (issuePriority(for: lhs) ?? Int.max) < (issuePriority(for: rhs) ?? Int.max)
+        }
     }
 
     var title: String {
         switch self {
-        case .checking: "Checking for new mail…"
         case .offline: "Offline"
+        case .actionRequired(let affected, let total):
+            if total == 1 {
+                "Action needed"
+            } else if affected == 1 {
+                "1 account needs attention"
+            } else {
+                "\(affected) accounts need attention"
+            }
+        case .paused(let affected, let total):
+            if total == 1 || affected == total {
+                "Sync paused"
+            } else if affected == 1 {
+                "1 account paused"
+            } else {
+                "\(affected) accounts paused"
+            }
         case .unavailable: "Couldn’t check mail"
+        case .partiallyUnavailable(let affected, _):
+            affected == 1 ? "1 account couldn’t sync" : "\(affected) accounts couldn’t sync"
+        case .checking: "Checking for new mail…"
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .offline: "wifi.slash"
+        case .actionRequired: "exclamationmark.triangle.fill"
+        case .paused: "pause.circle.fill"
+        case .unavailable, .partiallyUnavailable: "exclamationmark.circle.fill"
+        case .checking: "arrow.clockwise"
+        }
+    }
+
+    var severity: Severity {
+        switch self {
+        case .actionRequired: .error
+        case .offline, .paused, .unavailable, .partiallyUnavailable: .warning
+        case .checking: .activity
+        }
+    }
+
+    var isInteractive: Bool {
+        self != .checking
+    }
+
+    private static func needsUserAction(_ account: MailAccount) -> Bool {
+        if account.state != .connected { return true }
+        switch account.health {
+        case .wrongAccount, .notAllowedByAdmin, .apiDisabled: return true
+        default: return false
+        }
+    }
+
+    private static func isPaused(_ account: MailAccount) -> Bool {
+        guard account.state == .connected else { return false }
+        switch account.health {
+        case .limited, .bytesSpent: return true
+        default: return false
+        }
+    }
+
+    private static func isUnavailable(_ account: MailAccount) -> Bool {
+        account.state == .connected && account.health == .offline
+    }
+
+    private static func issuePriority(for account: MailAccount) -> Int? {
+        if needsUserAction(account) { return 0 }
+        if isPaused(account) { return 1 }
+        if isUnavailable(account) { return 2 }
+        return nil
+    }
+}
+
+enum MailMailboxEmptyState: Equatable, Sendable {
+    case empty
+    case downloading
+    case failed
+    case disconnected(account: String?)
+
+    init(accounts: [MailAccount], scope: MailScope, remote: MailRemoteSearch?, isSample: Bool) {
+        if isSample {
+            self = .empty
+            return
+        }
+        let accountID: String?
+        switch scope.place {
+        case .label(let account, _), .heldRemoval(let account):
+            accountID = account
+        default:
+            accountID = scope.account
+        }
+        let scoped = accounts.filter {
+            (accountID.map($0.id.caseInsensitiveCompare) ?? .orderedSame) == .orderedSame
+        }
+        let connected = scoped.filter { $0.state == .connected }
+        let waiting = scoped.filter { $0.state == .waitingForFirstOpen }
+        if connected.isEmpty && waiting.isEmpty {
+            self = .disconnected(account: scoped.first { $0.state == .notConnected }?.id)
+        } else if remote == .failed {
+            self = .failed
+        } else if remote == .pending || !waiting.isEmpty || connected.contains(where: { $0.health == .firstSync }) {
+            self = .downloading
+        } else {
+            self = .empty
         }
     }
 }
@@ -856,9 +1028,6 @@ enum MailLinkDecision: Equatable, Sendable {
     case openAfterWarning(URL, MailLinkWarning)
     case compose(to: [String], subject: String?)
 }
-
-enum MailLinkRules {}
-
 
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
