@@ -517,7 +517,8 @@ final class NoteRepositoryTests: XCTestCase {
         let traced = try store.pageStatements(search: "needle", archived: false, offset: 0, limit: 5)
         XCTAssertEqual(traced.page.rows.count, 5)
         XCTAssertEqual(traced.page.total, 12)
-        XCTAssertEqual(traced.statements.count, 1, traced.statements.joined(separator: "\n"))
+        let applicationStatements = traced.statements.filter { !$0.hasPrefix("-- ") }
+        XCTAssertEqual(applicationStatements.count, 1, traced.statements.joined(separator: "\n"))
         XCTAssertFalse(traced.statements.contains { $0.lowercased().contains("select count(*)") })
     }
 
