@@ -159,7 +159,7 @@ export function bookingApp(deps, { vault, signer, push }) {
   async function fromCache(c, key, rerender) {
     const entry = key ? await deps.pageCache.get(key).catch(() => null) : null;
     const age = cacheAge(entry, deps.now());
-    if (age === "miss") return null;
+    if (age === "miss" || !entry?.placeholder) return null;
     if (age === "stale") deps.defer(rerender().catch(() => {}));
     return page(c, withFreshNonce(entry, deps.random), [`cache;desc=${age}`]);
   }
@@ -182,7 +182,7 @@ export function bookingApp(deps, { vault, signer, push }) {
       turnstileSiteKey: config.turnstileSiteKey || null, connect, busy, csrf: await signer.csrf(guest?.hash), zone, locale, canEmail: emailOn(),
     });
     out.headers = { ...(out.headers ?? {}), "server-timing": [out.headers?.["server-timing"], `engine;dur=${engine}`].filter(Boolean).join(", ") };
-    if (key && deps.pageCache) await deps.pageCache.put(key, { ...cacheable(out), at: deps.now() }).catch(() => {});
+    if (key && deps.pageCache) await deps.pageCache.put(key, { ...cacheable(out, deps.random), at: deps.now() }).catch(() => {});
     return out;
   }
 
