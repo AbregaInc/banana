@@ -188,3 +188,20 @@ private final class AsyncGate {
     await resumedAfterCancel.wait()
     #expect(resumedIDs == [reaction.id])
 }
+
+@Test @MainActor func duplicateReactionSchedulingSharesOneDeliveryUntilTheLaneDrains() async {
+    let queue = WhatsAppOutboxQueue()
+    let names = WhatsAppNames()
+    let drained = AsyncGate()
+    var deliveries = 0
+    for _ in 0..<2 {
+        queue.scheduleReaction(id: "pending", account: "account", chatJID: "group@g.us", names: names) {
+            deliveries += 1
+        }
+    }
+    queue.scheduleSend(account: "account", chatJID: "group@g.us", names: names) {
+        drained.open()
+    }
+    await drained.wait()
+    #expect(deliveries == 1)
+}

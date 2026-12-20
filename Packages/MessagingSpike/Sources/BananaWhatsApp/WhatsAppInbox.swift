@@ -1434,8 +1434,14 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
 
 @MainActor
 public final class WhatsAppOutboxQueue {
-    private var sendQueues: [String: Task<Void, Never>] = [:]
-    private var reactionDeliveries = Set<String>()
+    private struct Lane: Hashable {
+        let account: String
+        let chat: String
+    }
+
+    private var tails: [Lane: UUID] = [:]
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var reactionDeliveries: [String: UUID] = [:]
 
     public init() {}
 
@@ -1445,13 +1451,7 @@ public final class WhatsAppOutboxQueue {
         names: WhatsAppNames,
         deliver: @escaping @MainActor () async -> Void
     ) {
-        let queueKey = account + ":" + names.key(chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor in
-            _ = await previous?.value
-            await deliver()
-        }
-        sendQueues[queueKey] = task
+        enqueue(Lane(account: account, chat: names.key(chatJID)), reaction: nil, deliver: deliver)
     }
 
     public func scheduleReaction(
@@ -1461,15 +1461,23 @@ public final class WhatsAppOutboxQueue {
         names: WhatsAppNames,
         deliver: @escaping @MainActor () async -> Void
     ) {
-        reactionDeliveries.insert(id)
-        let queueKey = account + ":" + names.key(chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
+        guard reactionDeliveries[id] == nil else { return }
+        enqueue(Lane(account: account, chat: names.key(chatJID)), reaction: id, deliver: deliver)
+    }
+
+    private func enqueue(_ lane: Lane, reaction: String?, deliver: @escaping @MainActor () async -> Void) {
+        let token = UUID()
+        let previous = tails[lane].flatMap { tasks[$0] }
+        tails[lane] = token
+        if let reaction { reactionDeliveries[reaction] = token }
+        tasks[token] = Task { @MainActor [weak self] in
             _ = await previous?.value
-            await deliver()
-            self?.reactionDeliveries.remove(id)
+            if !Task.isCancelled || reaction != nil { await deliver() }
+            guard let self else { return }
+            tasks[token] = nil
+            if tails[lane] == token { tails[lane] = nil }
+            if let reaction, reactionDeliveries[reaction] == token { reactionDeliveries[reaction] = nil }
         }
-        sendQueues[queueKey] = task
     }
 
     public func resumeReactions(
@@ -1478,7 +1486,7 @@ public final class WhatsAppOutboxQueue {
         names: WhatsAppNames,
         deliver: @escaping @MainActor (WhatsAppPendingReaction) async -> Void
     ) {
-        for item in outbox.resumableReactions where item.account == account && !reactionDeliveries.contains(item.id) {
+        for item in outbox.resumableReactions where item.account == account {
             scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) {
                 await deliver(item)
             }
@@ -1486,8 +1494,9 @@ public final class WhatsAppOutboxQueue {
     }
 
     public func cancelAll() {
-        sendQueues.values.forEach { $0.cancel() }
-        sendQueues.removeAll()
+        tasks.values.forEach { $0.cancel() }
+        tasks.removeAll()
+        tails.removeAll()
         reactionDeliveries.removeAll()
     }
 }
