@@ -762,7 +762,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             command.standardOutput = pipe
             command.standardError = FileHandle.nullDevice
             try command.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
             command.waitUntilExit()
             guard command.terminationStatus == 0 else {
                 if let message = WhatsAppInbox.errorMessage(from: data) {
