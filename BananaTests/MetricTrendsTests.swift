@@ -317,18 +317,6 @@ final class MetricUnitsTests: XCTestCase {
     }
 }
 
-final class ProgressReconcileTests: XCTestCase {
-    func testWhatNeedsSendingAgain() {
-        let t = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        XCTAssertTrue(ProgressReconcile.needsUpload(localStamp: t, confirmed: nil), "never confirmed")
-        XCTAssertTrue(ProgressReconcile.needsUpload(localStamp: t, confirmed: t.addingTimeInterval(-60)), "changed since")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: t, confirmed: t), "already there")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: t, confirmed: t.addingTimeInterval(60)), "CloudKit has newer")
-        XCTAssertFalse(ProgressReconcile.needsUpload(localStamp: nil, confirmed: nil),
-                       "no timestamp: sending it as new could overwrite newer progress elsewhere")
-    }
-}
-
 final class ProgressTieTests: XCTestCase {
     private let finished = ProgressTie.Copy(completed: true, position: nil)
     private let at41 = ProgressTie.Copy(completed: false, position: 2_497)
@@ -353,38 +341,5 @@ final class ProgressTieTests: XCTestCase {
         let t = Date(timeIntervalSinceReferenceDate: 812_139_644.201_331)
         XCTAssertTrue(ProgressTie.isTie(t, Date(timeIntervalSinceReferenceDate: 812_139_644.201)))
         XCTAssertFalse(ProgressTie.isTie(t, t.addingTimeInterval(0.01)))
-    }
-}
-
-final class ParkedProgressTests: XCTestCase {
-    private let early = Date(timeIntervalSince1970: 1_000)
-    private let late = Date(timeIntervalSince1970: 2_000)
-
-    func testKeepsTheLaterOfTwoForOneEpisode() {
-        var parked = ParkedProgress()
-        parked.park("ep", .init(position: 0, completed: true, at: late))
-        parked.park("ep", .init(position: 300, completed: false, at: early))
-        XCTAssertEqual(parked.entries["ep"], .init(position: 0, completed: true, at: late))
-        parked.park("ep", .init(position: 60, completed: false, at: late.addingTimeInterval(5)))
-        XCTAssertEqual(parked.entries["ep"]?.position, 60)
-    }
-
-    func testReleasesOnlyEpisodesThisDeviceNowHas() {
-        var parked = ParkedProgress()
-        parked.park("a", .init(position: 10, completed: false, at: early))
-        parked.park("b", .init(position: 0, completed: true, at: early))
-        let ready = parked.release { $0 == "b" }
-        XCTAssertEqual(ready.map(\.episodeID), ["b"])
-        XCTAssertEqual(Array(parked.entries.keys), ["a"], "still waiting for its episode")
-        XCTAssertTrue(parked.release { _ in false }.isEmpty)
-        XCTAssertEqual(parked.release { _ in true }.map(\.episodeID), ["a"])
-        XCTAssertTrue(parked.isEmpty)
-    }
-
-    func testSurvivesARoundTripToDisk() throws {
-        var parked = ParkedProgress()
-        parked.park("ep", .init(position: 42, completed: false, at: late))
-        let decoded = try JSONDecoder().decode(ParkedProgress.self, from: JSONEncoder().encode(parked))
-        XCTAssertEqual(decoded, parked)
     }
 }

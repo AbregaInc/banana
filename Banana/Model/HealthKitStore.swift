@@ -995,12 +995,6 @@ final class HealthKitStore: ObservableObject {
         }
     }
 
-    func cloudSnapshot() -> Data? {
-        (try? JSONEncoder().encode(Payload(workouts: allWorkouts, trends: storedTrends, workoutAnchor: nil,
-                                           hiddenWorkoutIDs: hiddenWorkoutIDs)))
-            .flatMap(HealthSnapshotCoding.pack)
-    }
-
     func clearForAccountChange() {
         guard !DeviceRole.current.isHub else { return }
         cloudSnapshotGeneration += 1
