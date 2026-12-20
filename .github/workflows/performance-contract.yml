@@ -151,7 +151,7 @@ jobs:
           .build/calendar-core/day-clock .build/calendar-core/day-clock.json
           swiftc -O Banana/Model/CalendarMoveGeometry.swift tools/calendar-move-geometry-tests/main.swift -o .build/calendar-core/move-geometry
           .build/calendar-core/move-geometry --out .build/calendar-core/move-geometry.json
-          swiftc -O Banana/Model/CalendarBlockHeight.swift Banana/Model/CalendarAgendaGeometry.swift tools/calendar-agenda-tests/main.swift -o .build/calendar-core/agenda-geometry
+          swiftc -O Banana/Model/CalendarBlockHeight.swift tools/calendar-agenda-tests/CalendarAgendaGeometry.swift tools/calendar-agenda-tests/main.swift -o .build/calendar-core/agenda-geometry
           .build/calendar-core/agenda-geometry .build/calendar-core/agenda-geometry.json
           swiftc -O Banana/Model/CalendarOverflowRules.swift tools/calendar-overflow-tests/main.swift -o .build/calendar-core/overflow-tests
           .build/calendar-core/overflow-tests
