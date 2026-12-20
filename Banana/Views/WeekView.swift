@@ -1477,15 +1477,15 @@ struct MacWeekView: View {
             Task { await MacCommandCenter.shared.reply(to: meeting, with: response) }
             #else
             Task {
-                if response == .declined {
-                    await InvitationReply.decline(meeting)
-                } else {
-                    do {
+                do {
+                    if response == .declined {
+                        try await InvitationReply.decline(meeting)
+                    } else {
                         try await InvitationReply.send(response, to: meeting)
                         ToastCenter.shared.notify(response.confirmation(title: meeting.title))
-                    } catch {
-                        ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                     }
+                } catch {
+                    ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                 }
             }
             #endif

@@ -73,17 +73,18 @@ final class MacCommandCenter: ObservableObject {
     }
 
     func reply(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async {
-        if response == .declined {
-            if MacNavigator.shared.inspectedMeeting?.eventID == meeting.eventID {
-                MacNavigator.shared.closeDetails(clearSelection: true)
-            }
-            await InvitationReply.decline(meeting)
-            return
-        }
         do {
-            try await InvitationReply.send(response, to: meeting)
-            lastError = nil
-            ToastCenter.shared.notify(response.confirmation(title: meeting.title))
+            if response == .declined {
+                try await InvitationReply.decline(meeting)
+                lastError = nil
+                if MacNavigator.shared.inspectedMeeting?.eventID == meeting.eventID {
+                    MacNavigator.shared.closeDetails(clearSelection: true)
+                }
+            } else {
+                try await InvitationReply.send(response, to: meeting)
+                lastError = nil
+                ToastCenter.shared.notify(response.confirmation(title: meeting.title))
+            }
         } catch {
             lastError = error.localizedDescription
             ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
