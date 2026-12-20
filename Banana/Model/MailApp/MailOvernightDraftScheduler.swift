@@ -7,11 +7,15 @@ import os
 @MainActor
 final class MailOvernightDraftScheduler: ObservableObject {
     static let shared = MailOvernightDraftScheduler()
+    static let lastRunKey = "mailOvernightDraftLastRun"
+    static let dismissedRunKey = "mailOvernightDraftDismissedRun"
     private let defaults: UserDefaults
     private let suiteName: String?
     private let clock: @Sendable () -> Date
     @Published private(set) var enabled: Bool
     @Published private(set) var disabledAccounts: Set<String>
+    @Published private(set) var lastRunSummary: MailOvernightRunSummary?
+    @Published private(set) var isRunSummaryDismissed: Bool
     private var started = false
     private var timer: Task<Void, Never>?
     private var batch: Task<Void, Never>?
@@ -24,6 +28,29 @@ final class MailOvernightDraftScheduler: ObservableObject {
         let prefs = MailOvernightDraftPreferences.read(from: defaults)
         enabled = prefs.enabled
         disabledAccounts = prefs.disabledAccounts
+        lastRunSummary = defaults.data(forKey: Self.lastRunKey)
+            .flatMap { try? JSONDecoder().decode(MailOvernightRunSummary.self, from: $0) }
+        isRunSummaryDismissed = defaults.bool(forKey: Self.dismissedRunKey)
+    }
+
+    var visibleRunSummary: MailOvernightRunSummary? {
+        guard !isRunSummaryDismissed, let summary = lastRunSummary, summary.statusText != nil else { return nil }
+        return summary
+    }
+
+    func recordRunSummary(_ summary: MailOvernightRunSummary?) {
+        guard let summary, summary.hasActivity else { return }
+        lastRunSummary = summary
+        isRunSummaryDismissed = false
+        if let data = try? JSONEncoder().encode(summary) {
+            defaults.set(data, forKey: Self.lastRunKey)
+        }
+        defaults.set(false, forKey: Self.dismissedRunKey)
+    }
+
+    func dismissRunSummary() {
+        isRunSummaryDismissed = true
+        defaults.set(true, forKey: Self.dismissedRunKey)
     }
 
     func isEnabled(for account: String) -> Bool {
@@ -94,7 +121,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
               let session = await MailApplication.shared.readySession(), let source = session.source.liveMailSource else { return }
         let changes = ModuleStore.shared.objectWillChange
             .merge(with: session.navigation.$composer.dropFirst().map { _ in () }).eraseToAnyPublisher()
-        await pass(for: source).run(night: night, source: source, isEditing: { session.composer?.host == $0 },
+        let summary = await pass(for: source).run(night: night, source: source, isEditing: { session.composer?.host == $0 },
             invalidations: changes, moduleEnabled: { ModuleStore.shared.includes(.email) }, makeProvider: MailDraftAssistant.provider,
             makeWriter: MailAIModel.current, calendarAuthorized: Self.defaultCalendarAuthorized,
             reply: { context, writer, voice, retryHint in
@@ -103,6 +130,7 @@ final class MailOvernightDraftScheduler: ObservableObject {
             },
             onVoiceFeedback: MailVoiceFeedbackStore.writer(for: session.source),
             log: { PlaybackDiagnostics.shared.log("✉️ overnight", $0) })
+        recordRunSummary(summary)
         let active = targetAccounts(in: source)
         guard !Task.isCancelled, enabled, !active.isEmpty, clock() < night.end, ModuleStore.shared.includes(.email) else { return }
         await MailVoiceAdapterManager.shared.runOvernightMaintenanceIfNeeded(source: source, accounts: active, now: clock())

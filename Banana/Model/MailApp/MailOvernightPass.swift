@@ -26,13 +26,19 @@ struct MailOvernightPass {
         return "\(bridged.domain) \(bridged.code)"
     }
 
+    @discardableResult
     func run(night: MailDraftNight, source: MailLiveSource, isEditing: (MailConversationID) -> Bool,
              invalidations: AnyPublisher<Void, Never>, moduleEnabled: () -> Bool, makeProvider: () -> Classifier,
              makeWriter: () -> MailAIModel, calendarAuthorized: (String) -> Bool, reply: Reply,
-             onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)?, log: (String) -> Void) async {
+             onVoiceFeedback: (@Sendable (MailVoiceDraftEvent) -> Void)?, log: (String) -> Void) async -> MailOvernightRunSummary? {
         let clock = self.clock
         let defaults = self.defaults
         let key = Self.progressKey
+        var totalDrafted = 0
+        var totalNotNeeded = 0
+        var totalNeedsOwner = 0
+        var totalFailed = 0
+        var errors: [String] = []
         for account in accounts {
             let cursors = defaults.dictionary(forKey: key) as? [String: Data] ?? [:]
             var scan = MailOvernightScan.resume(cursors[account], night: night)
@@ -49,18 +55,26 @@ struct MailOvernightPass {
             guard enabled() else { continue }
             let writer = makeWriter()
             var tally = MailOvernightTally()
-            defer { if let line = tally.line(account: account, model: writer.modelId ?? writer.provider) { log(line) } }
+            defer {
+                if let line = tally.line(account: account, model: writer.modelId ?? writer.provider) { log(line) }
+                totalDrafted += tally.drafted
+                totalNotNeeded += tally.notNeeded
+                totalNeedsOwner += tally.needsOwner
+                totalFailed += tally.failed
+            }
             let page: (conversations: [MailConversation], next: MailOrderKey?)
             do {
                 page = try await source.overnightCandidates(since: night.start.addingTimeInterval(-86400), limit: 12, accounts: [account], before: scan.before)
             } catch is CancellationError {
-                return
+                return nil
             } catch {
-                log("\(account): couldn’t list mail · \(Self.failureName(error))")
+                let reason = Self.failureName(error)
+                log("\(account): couldn’t list mail · \(reason)")
+                if errors.count < 5 { errors.append("\(account): couldn’t list mail (\(reason))") }
                 continue
             }
             for conversation in page.conversations {
-                guard enabled() else { return }
+                guard enabled() else { return nil }
                 if isEditing(conversation.id) { continue }
                 guard let latest = conversation.messages.last, !scan.processed.contains(latest.id),
                       let identity = source.accounts.first(where: { $0.id == account && $0.state == .connected })?.identities.first(where: \.isDefault) else { continue }
@@ -89,10 +103,12 @@ struct MailOvernightPass {
                     scan.failures?[latest.id] = nil
                     persist()
                 } catch is CancellationError {
-                    return
+                    return nil
                 } catch {
                     tally.failed += 1
-                    log("\(account): one email failed · \(Self.failureName(error))")
+                    let reason = Self.failureName(error)
+                    log("\(account): one email failed · \(reason)")
+                    if errors.count < 5 { errors.append("\(account): \(reason)") }
                     attempted()
                 }
             }
@@ -102,6 +118,15 @@ struct MailOvernightPass {
                 persist()
             }
         }
+        let summary = MailOvernightRunSummary(
+            finishedAt: clock(),
+            drafted: totalDrafted,
+            notNeeded: totalNotNeeded,
+            needsOwner: totalNeedsOwner,
+            failed: totalFailed,
+            errors: errors
+        )
+        return summary.hasActivity ? summary : nil
     }
 
     private func draft(_ conversation: MailConversation, latest: MailMessage, identity: MailIdentity, account: String,

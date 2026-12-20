@@ -7,8 +7,22 @@ struct MailComposerView: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let frame: Frame
+    var sharedAssistant: MailComposerAssistantCoordinator? = nil
+    @StateObject private var ownedAssistant = MailComposerAssistantCoordinator()
+
+    var body: some View {
+        MailComposerViewBody(session: session, model: model, frame: frame, assistant: sharedAssistant ?? ownedAssistant)
+    }
+}
+
+private struct MailComposerViewBody: View {
+    let session: MailSession
+    @ObservedObject var model: MailComposerModel
+    let frame: MailComposerView.Frame
+    @ObservedObject var assistant: MailComposerAssistantCoordinator
 
     @FocusState private var focused: MailComposerModel.Field?
+    @FocusState private var instructing: Bool
     @State private var footerHasRoom = false
     @State private var linking = false
     @State private var confirmingDiscard = false
@@ -38,14 +52,30 @@ struct MailComposerView: View {
             if let quote = model.quote {
                 MailQuotedBlock(part: quote)
             }
+            MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)
             MailDivider(axis: .horizontal)
             if model.allowsScheduling { MailSendLaterPanel(model: model) }
-            if !pinnedFooter { MailComposerFooter(session: session, model: model, showsTools: footerHasRoom) }
+            if assistant.asking {
+                MailComposerAssistantBar(session: session, model: model, assistant: assistant, instructing: $instructing) {
+                    focused = .body
+                }
+            } else if !pinnedFooter {
+                MailComposerFooter(
+                    session: session,
+                    model: model,
+                    showsTools: footerHasRoom,
+                    onAsk: MailDraftAssistant.isAvailable ? {
+                        assistant.beginAsking()
+                        instructing = true
+                    } : nil
+                )
+            }
             #if os(macOS)
             MailKeyHints()
             #endif
         }
         .disabled(model.isResolving)
+        .mailComposerAssistant(session: session, model: model, assistant: assistant)
         .padding(DS.Space.m)
         .onGeometryChange(for: Bool.self) { $0.size.width >= MailComposerTools.footerRoom } action: { footerHasRoom = $0 }
         .modifier(MailComposerChrome(frame: frame))
@@ -58,13 +88,20 @@ struct MailComposerView: View {
         .onChange(of: model.focusRequest, initial: true) { _, request in
             if let request { focused = request.field }
         }
+        .onChange(of: assistant.asking) { _, isAsking in
+            if isAsking { instructing = true }
+        }
         .task(id: model.focusRequest) { await chaseCaret() }
         .onChange(of: focused) { previous, field in
             model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
         .onChange(of: model.failed) { _, failed in
-            if failed { focused = nil }
+            if failed {
+                focused = nil
+                assistant.closeAsking()
+                instructing = false
+            }
         }
         .modifier(MailComposerDiscardConfirmation(isPresented: $confirmingDiscard) {
             session.closeComposer()
@@ -82,7 +119,10 @@ struct MailComposerView: View {
     }
 
     private func escape() {
-        if linking {
+        if assistant.asking {
+            assistant.closeAsking()
+            focused = .body
+        } else if linking {
             linking = false
             focused = .body
         } else if model.timePicker != nil {
@@ -286,6 +326,7 @@ struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let showsTools: Bool
+    var onAsk: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -300,6 +341,17 @@ struct MailComposerFooter: View {
             .accessibilityIdentifier(MailID.discard)
             .help("Discard draft (\u{21E7}\u{2318},)")
             if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled).disabled(model.isEditingDisabled) }
+            if let onAsk {
+                Button(action: onAsk) {
+                    BananaAIIcon(placement: .bottomLeading)
+                        .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.isEditingDisabled)
+                .accessibilityLabel("Write with Banana")
+                .accessibilityIdentifier(MailID.composerAssistant)
+            }
             Spacer(minLength: DS.Space.s)
             #if os(iOS)
             if model.allowsScheduling { MailSendLaterButton(model: model) }

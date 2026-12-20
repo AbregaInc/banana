@@ -197,7 +197,7 @@ enum MailRowReason: Equatable, Codable, Sendable {
     case held(until: Date)
     case waitingToSend, sending, checkingSent
     case scheduled(Date, onThisDevice: Bool, isLate: Bool)
-    case draft(firstLine: String)
+    case draft(firstLine: String, isAI: Bool = false)
     case backFromSnooze(due: Date, wasIfNoReply: Bool)
     case snoozed(until: Date, ifNoReply: Bool)
     case keptAfterRemoval

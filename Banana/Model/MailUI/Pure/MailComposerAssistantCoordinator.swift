@@ -1,0 +1,298 @@
+#if !BANANA_PUBLIC
+import Combine
+import Foundation
+
+@MainActor
+final class MailComposerAssistantCoordinator: ObservableObject {
+    typealias ReplyRunner = (_ instruction: String, _ context: MailComposerModel.AssistantDraftContext,
+                             _ body: String, _ source: MailLiveSource?) async throws -> MailAIRun
+    typealias OvernightOutcomeFetcher = (_ conversation: MailConversationID) async -> (anchor: MailMessageID, payload: Data)?
+
+    struct AIKey: Equatable {
+        var conversation: MailConversationID?
+        var selected: MailMessageID?
+        var draft: MailDraftID?
+    }
+
+    struct SuggestionMeta: Equatable {
+        var account: String
+        var register: String
+        var inboundPrompt: String
+    }
+
+    @Published var asking = false
+    @Published var instruction = ""
+    @Published private(set) var thinking = false
+    @Published private(set) var suggestion: String?
+    @Published private(set) var suggestionContext: MailComposerModel.AssistantDraftContext?
+    @Published var aiDisplay: MailAIDisplay?
+    @Published var aiFeedback: MailAIFeedback?
+    @Published var aiForm: MailPickerForm?
+    @Published private(set) var aiKey: AIKey?
+    @Published private(set) var aiOvernight: MailConversationID?
+
+    private var assistantTask: Task<Void, Never>?
+    private var suggestionMeta: SuggestionMeta?
+    private var dismissedOvernight = false
+
+    func currentKey(for model: MailComposerModel) -> AIKey {
+        let context = model.assistantDraftContext
+        return AIKey(conversation: context.conversation, selected: context.selectedMessageID, draft: context.draftID)
+    }
+
+    func isCurrent(for model: MailComposerModel) -> Bool {
+        aiKey == currentKey(for: model)
+    }
+
+    func canDraftReplyWithoutInstructions(for model: MailComposerModel) -> Bool {
+        (model.replyStyle == .reply || model.replyStyle == .replyAll) && model.rich.characters.isEmpty
+    }
+
+    func beginAsking() {
+        asking = true
+    }
+
+    func closeAsking() {
+        stopAssistant()
+        asking = false
+        instruction = ""
+        clearAssistantSuggestion()
+    }
+
+    func stopAssistant() {
+        assistantTask?.cancel()
+        assistantTask = nil
+        thinking = false
+    }
+
+    func tearDown() {
+        stopAssistant()
+        clearAssistantSuggestion()
+        clearAIResult()
+        dismissedOvernight = false
+    }
+
+    func applyPicture(_ picture: MailAIPicture?, for model: MailComposerModel) {
+        guard let picture else { return }
+        show(picture.run, instruction: nil, answers: nil, overnight: false, for: model)
+    }
+
+    func show(_ run: MailAIRun, instruction: String?, answers: String?, overnight: Bool, for model: MailComposerModel) {
+        let display = MailAIDisplay(run.outcome)
+        aiDisplay = display
+        aiFeedback = MailAIFeedback(run: run, instruction: instruction, answers: answers, overnight: overnight)
+        if case .picker(let picker) = display { aiForm = MailPickerForm(picker) } else { aiForm = nil }
+        aiKey = currentKey(for: model)
+    }
+
+    func clearAIResult() {
+        aiDisplay = nil
+        aiFeedback = nil
+        aiForm = nil
+        aiKey = nil
+        aiOvernight = nil
+    }
+
+    func dismissAIResult(session: MailSession) {
+        if let done = aiOvernight { clearStoredOvernight(done, session: session) }
+        dismissedOvernight = true
+        clearAIResult()
+    }
+
+    func clearAssistantSuggestion() {
+        suggestion = nil
+        suggestionContext = nil
+        suggestionMeta = nil
+    }
+
+    func applySuggestion(session: MailSession, model: MailComposerModel) {
+        guard let suggestion, session.composer === model, suggestionContext == model.assistantDraftContext else { return }
+        let meta = suggestionMeta
+        model.writeAssistantDraft(suggestion)
+        if let meta,
+           let regen = model.recordAssistantDraftApplied(
+               suggestion,
+               account: meta.account,
+               register: meta.register,
+               inboundPrompt: meta.inboundPrompt
+           ) {
+            session.recordVoiceFeedback(regen)
+        }
+        clearAssistantSuggestion()
+    }
+
+    func runAssistant(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
+        let words = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !words.isEmpty || canDraftReplyWithoutInstructions(for: model),
+              !thinking, model.isReady, !model.isEditingDisabled else { return }
+        clearAIResult()
+        startAssistant(
+            task: words.isEmpty ? "Draft a reply to the selected message." : words,
+            instruction: words.isEmpty ? nil : words,
+            answers: nil,
+            fieldWords: words,
+            session: session,
+            model: model,
+            reply: reply
+        )
+    }
+
+    func writeFromPicker(session: MailSession, model: MailComposerModel, reply: @escaping ReplyRunner) {
+        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isEditingDisabled else { return }
+        startAssistant(
+            task: form.instruction(),
+            instruction: aiFeedback?.instruction,
+            answers: form.summary(),
+            fieldWords: nil,
+            session: session,
+            model: model,
+            reply: reply
+        )
+    }
+
+    func waitForAssistant() async {
+        await assistantTask?.value
+    }
+
+    func showOvernightOutcome(
+        session: MailSession,
+        model: MailComposerModel,
+        fetchOvernightOutcome: OvernightOutcomeFetcher? = nil
+    ) async {
+        let context = model.assistantDraftContext
+        guard aiDisplay == nil, !thinking, !dismissedOvernight else { return }
+        if let conversation = context.conversation {
+            let found: (anchor: MailMessageID, payload: Data)?
+            if let fetchOvernightOutcome {
+                found = await fetchOvernightOutcome(conversation)
+            } else if let source = session.source.liveMailSource {
+                found = await source.overnightOutcome(for: conversation)
+            } else {
+                found = nil
+            }
+            if let found,
+               let stored = MailAIStoredOutcome.decode(found.payload), let run = stored.run,
+               found.anchor.message == stored.anchor, !Task.isCancelled,
+               model.assistantDraftContext == context, aiDisplay == nil {
+                let matches: Bool
+                if stored.kind == .draft {
+                    matches = context.draftID == MailOvernightDrafts.draftID(for: conversation, anchor: found.anchor)
+                } else {
+                    matches = context.selectedMessageID == found.anchor
+                }
+                if matches {
+                    show(run, instruction: nil, answers: nil, overnight: true, for: model)
+                    aiOvernight = conversation
+                    if case .draft(let text) = run.outcome {
+                        registerOvernightDraft(text, run: run, context: context, model: model)
+                    }
+                    return
+                }
+            }
+        }
+        guard !Task.isCancelled, model.assistantDraftContext == context, aiDisplay == nil,
+              context.draftID?.isOvernightAI == true else { return }
+        let text = model.body.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        let fallback = MailAIRun(outcome: .draft(text), model: nil, thinking: .off)
+        show(fallback, instruction: nil, answers: nil, overnight: true, for: model)
+        aiOvernight = context.conversation
+        registerOvernightDraft(text, run: fallback, context: context, model: model)
+    }
+
+    private func registerOvernightDraft(
+        _ text: String,
+        run: MailAIRun,
+        context: MailComposerModel.AssistantDraftContext,
+        model: MailComposerModel
+    ) {
+        let account = context.conversation?.account ?? context.sender?.account ?? ""
+        let register = run.voiceRegister ?? MailVoiceRegister.external.rawValue
+        let quoted = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+        let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: nil, quotedEmail: quoted)
+        model.registerOvernightAssistantDraft(
+            text,
+            account: account,
+            register: register,
+            inboundPrompt: inboundPrompt
+        )
+    }
+
+    private func clearStoredOvernight(_ conversation: MailConversationID, session: MailSession) {
+        aiOvernight = nil
+        guard let source = session.source.liveMailSource else { return }
+        Task { await source.clearOvernightOutcome(for: conversation) }
+    }
+
+    private func startAssistant(
+        task: String,
+        instruction shown: String?,
+        answers: String?,
+        fieldWords: String?,
+        session: MailSession,
+        model: MailComposerModel,
+        reply: @escaping ReplyRunner
+    ) {
+        let context = model.assistantDraftContext
+        let original = model.rich
+        let body = model.body
+        clearAssistantSuggestion()
+        thinking = true
+        assistantTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, !Task.isCancelled {
+                    self.assistantTask = nil
+                    self.thinking = false
+                }
+            }
+            do {
+                let run = try await reply(task, context, body, session.source.liveMailSource)
+                guard let self, !Task.isCancelled, session.composer === model else { return }
+                guard model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
+                    session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
+                    return
+                }
+                if let fieldWords, self.instruction.trimmingCharacters(in: .whitespacesAndNewlines) != fieldWords { return }
+                if let done = self.aiOvernight { self.clearStoredOvernight(done, session: session) }
+                self.show(run, instruction: shown, answers: answers, overnight: false, for: model)
+                if case .draft(let text) = run.outcome {
+                    let account = context.conversation?.account ?? context.sender?.account ?? ""
+                    let register = run.voiceRegister ?? MailVoiceRegister.external.rawValue
+                    let quoted = context.quote.flatMap(\.text).map { MailPlainText.string($0) } ?? ""
+                    let inboundPrompt = MailVoiceFeedbackClassifier.boundedInboundPrompt(instruction: shown, quotedEmail: quoted)
+                    if model.rich == original {
+                        model.writeAssistantDraft(text)
+                        if let regen = model.recordAssistantDraftApplied(
+                            text,
+                            account: account,
+                            register: register,
+                            inboundPrompt: inboundPrompt
+                        ) {
+                            session.recordVoiceFeedback(regen)
+                        }
+                    } else {
+                        self.suggestionContext = context
+                        self.suggestion = text
+                        self.suggestionMeta = SuggestionMeta(account: account, register: register, inboundPrompt: inboundPrompt)
+                    }
+                }
+                self.asking = false
+                self.instruction = ""
+            } catch {
+                guard let self, !Task.isCancelled, session.composer === model else { return }
+                guard model.assistantDraftContext == context else { return }
+                if let fieldWords, self.instruction.trimmingCharacters(in: .whitespacesAndNewlines) != fieldWords { return }
+                let message: String
+                if let issue = error as? MailDraftWorkflow.NeedsInput {
+                    message = issue.message
+                } else if error is MailDraftPrompt.UnverifiedLink {
+                    message = "Add the link or email address to your instructions and try again."
+                } else {
+                    message = "Banana couldn’t write that"
+                }
+                session.showToast(MailToast(text: message, action: nil, lasts: nil))
+            }
+        }
+    }
+}
+#endif

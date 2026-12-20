@@ -211,6 +211,34 @@ private struct MailOvernightDraftToggle: View {
             .help("Prepare replies for review between 10 p.m. and 6 a.m. while Banana is running on this Mac and sync them to Gmail.")
     }
 }
+
+private struct MailOvernightRunNotice: View {
+    @ObservedObject private var drafts = MailOvernightDraftScheduler.shared
+
+    var body: some View {
+        if let summary = drafts.visibleRunSummary, let text = summary.statusText {
+            HStack(spacing: DS.Space.s) {
+                Image(systemName: summary.hasFailures ? "exclamationmark.triangle.fill" : "sparkles")
+                    .foregroundStyle(summary.hasFailures ? DS.Palette.warning : DS.Palette.accent)
+                    .accessibilityHidden(true)
+                Text(text)
+                    .font(.caption)
+                    .foregroundStyle(summary.hasFailures ? .primary : .secondary)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+                Button { drafts.dismissRunSummary() } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Dismiss overnight status")
+                .accessibilityIdentifier(MailID.overnightRunDismiss)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(MailID.overnightRunStatus)
+        }
+    }
+}
 #endif
 
 private struct MailConnectionBar: View {
@@ -240,6 +268,9 @@ private struct MailConnectionBar: View {
                 MailRefusalNotice(source: source, status: source.status)
                 MailRemovalNotice(source: source, status: source.status)
                 MailDraftNotice(session: session, status: source.status)
+                #if os(macOS) && BANANA_AI
+                MailOvernightRunNotice()
+                #endif
                 if actions.busy { ProgressView() }
                 if actions.failed { Text("Mail isn’t connected. Try Connect again.").font(.caption) }
             }

@@ -193,6 +193,7 @@ final class MailContractShapeTests: XCTestCase {
             .waitingToSend, .sending, .checkingSent,
             .scheduled(thursday, onThisDevice: true, isLate: false),
             .draft(firstLine: "Thanks, I will"),
+            .draft(firstLine: "Prepared overnight", isAI: true),
             .backFromSnooze(due: thursday, wasIfNoReply: true),
             .snoozed(until: thursday, ifNoReply: false), .keptAfterRemoval,
         ]

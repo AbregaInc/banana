@@ -98,7 +98,8 @@ extension MailFixtureSource {
         guard var stored = threads[draft.conversation] else { return false }
         let id: MailDraftID? = shown ? draft.id : nil
         let reason: MailRowReason? = shown
-            ? .draft(firstLine: MailPlainText.firstLine(MailPlainText.string(draft.body))) : nil
+            ? .draft(firstLine: MailPlainText.firstLine(MailPlainText.string(draft.body)),
+                     isAI: MailOvernightDrafts.isOvernightDraft(draft.id)) : nil
         var changed = false
         if stored.conversation.draft != id {
             stored.conversation.draft = id

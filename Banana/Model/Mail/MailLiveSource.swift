@@ -1810,8 +1810,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                             let rowID = snapshot.rows[index].id
                             if states?.suppressed.contains(rowID) == true, case .draft? = snapshot.rows[index].reason {
                                 snapshot.rows[index].reason = nil
-                            } else if snapshot.rows[index].reason == nil, states?.active.contains(rowID) == true {
-                                snapshot.rows[index].reason = .draft(firstLine: "")
+                            } else if states?.active.contains(rowID) == true {
+                                let isAI = states?.aiActive.contains(rowID) == true
+                                if snapshot.rows[index].reason == nil {
+                                    snapshot.rows[index].reason = .draft(firstLine: "", isAI: isAI)
+                                } else if isAI, case .draft(let firstLine, false)? = snapshot.rows[index].reason {
+                                    snapshot.rows[index].reason = .draft(firstLine: firstLine, isAI: true)
+                                }
                             }
                         }
                     }
@@ -1844,8 +1849,14 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                                              suppressProviderDraft: draftStates?.suppressed.contains(convID) == true)
                 }
                 if let active = draftStates?.active {
-                    for index in mapped.indices where mapped[index].reason == nil && active.contains(mapped[index].id) {
-                        mapped[index].reason = .draft(firstLine: "")
+                    let aiActive = draftStates?.aiActive ?? []
+                    for index in mapped.indices where active.contains(mapped[index].id) {
+                        let isAI = aiActive.contains(mapped[index].id)
+                        if mapped[index].reason == nil {
+                            mapped[index].reason = .draft(firstLine: "", isAI: isAI)
+                        } else if isAI, case .draft(let firstLine, false)? = mapped[index].reason {
+                            mapped[index].reason = .draft(firstLine: firstLine, isAI: true)
+                        }
                     }
                 }
                 guard !Task.isCancelled, allowedAccounts == self.readAccounts else { return }
@@ -3440,7 +3451,7 @@ extension MailLiveSource {
             subject: draft.subject, snippet: String(snippet.prefix(300)), isUnread: false, isStarred: false,
             isImportant: false, hasAttachment: !draft.attachments.isEmpty, isInvitation: false,
             inInbox: false, isMuted: false, hasPendingChange: record.needsDelivery, fromGmailSearch: false,
-            labels: [], reason: .draft(firstLine: String(snippet.prefix(100))))
+            labels: [], reason: .draft(firstLine: String(snippet.prefix(100)), isAI: MailOvernightDrafts.isOvernightDraft(draft.id)))
     }
     private func draftReceipt() -> MailReceipt {
         let sequence = nextActionSequence; nextActionSequence += 1

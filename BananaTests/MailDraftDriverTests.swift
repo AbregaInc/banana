@@ -51,8 +51,7 @@ final class MailDraftDriverTests: XCTestCase {
             return try JSONEncoder().encode(GmailDraftReference(id: request.id ?? "gmail-draft", message: .init(id: request.operationID, threadId: "thread")))
         }
     }
-    private func draft() -> MailDraft {
-        let id = MailDraftID(raw: UUID().uuidString)
+    private func draft(id: MailDraftID = MailDraftID(raw: UUID().uuidString)) -> MailDraft {
         return MailDraft(id: id, conversation: .init(account: "noor@plan.example", thread: "local:" + id.raw),
             account: "noor@plan.example", isReply: false, isForward: false,
             from: .init(account: "noor@plan.example", address: "noor@plan.example", name: "Noor", isDefault: true, hasSignature: false),
@@ -959,5 +958,25 @@ extension MailDraftDriverTests {
         let pPrepared = try MailHTMLPreparer.prepare(plain: nil, html: pHTML, preserveBlankLines: true)
         XCTAssertEqual(String(MailRichText.attributed(pPrepared.text).characters), "Alpha\n\n\nBeta")
         XCTAssertEqual(MailBodyHTML.html(pPrepared.text), "<p>Alpha</p><p><br></p><p>Beta</p>")
+    }
+
+    func testDraftStatesIdentifyOvernightAIDraftsSeparatelyFromHumanDrafts() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+
+        var human = draft()
+        human.conversation = MailConversationID(account: human.account, thread: "thread-human")
+        try await source.create(human)
+
+        let aiConversation = MailConversationID(account: human.account, thread: "thread-overnight")
+        let anchor = MailMessageID(account: human.account, message: "msg-1")
+        var ai = draft(id: MailOvernightDrafts.draftID(for: aiConversation, anchor: anchor))
+        ai.conversation = aiConversation
+        try await source.create(ai)
+
+        let states = try await source.draftStates(among: [human.conversation, aiConversation])
+        XCTAssertEqual(states.active, [human.conversation, aiConversation])
+        XCTAssertEqual(states.aiActive, [aiConversation])
+        XCTAssertTrue(states.suppressed.isEmpty)
     }
 }
