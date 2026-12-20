@@ -21,6 +21,7 @@ private actor MobileWhatsAppTransport {
         var limit = 100
         var unread = false
         var options: [String] = []
+        var mentions: [String] = []
         var file = ""
         var mime = ""
     }
@@ -279,6 +280,7 @@ private actor MobileWhatsAppTransport {
     }
     let stagedMedia = WhatsAppStagedMedia(root: URL.applicationSupportDirectory.appending(path: "WhatsApp", directoryHint: .isDirectory)
         .appending(path: "outbox", directoryHint: .isDirectory))
+    let composerDrafts = WhatsAppComposerDraftStore()
     @Published private(set) var sendCompletionRevision = 0
     private let outboxQueue = WhatsAppOutboxQueue()
     private let chatsSubject = PassthroughSubject<Void, Never>()
@@ -992,9 +994,13 @@ private actor MobileWhatsAppTransport {
             let data: Receipt?
             let error: String?
         }
+        let (wireText, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
+        guard mentionJIDs.allSatisfy(WhatsAppMention.isValidJID) else {
+            throw MobileWhatsAppRelayError.actionFailed("Invalid mention recipient.")
+        }
         let mime = media.flatMap { UTType(filenameExtension: $0.file.pathExtension)?.preferredMIMEType } ?? ""
-        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: text,
-                                                        file: media?.file.path ?? "", mime: mime)),
+        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: wireText,
+                                                        mentions: mentionJIDs, file: media?.file.path ?? "", mime: mime)),
               let result = try? JSONDecoder().decode(Result.self, from: data) else { throw MobileWhatsAppRelayError.unconfirmed }
         if !result.success && result.data == nil {
             throw MobileWhatsAppRelayError.actionFailed(result.error ?? "WhatsApp could not send this message.")
@@ -1224,6 +1230,7 @@ private actor MobileWhatsAppTransport {
         outboxQueue.cancelAll()
         outbox = WhatsAppOutbox()
         saveOutbox()
+        composerDrafts.clearAll(staging: stagedMedia)
         listLimit = 50
         opened = false
         directLinking = false
@@ -1381,8 +1388,15 @@ struct MobileWhatsAppReader: View {
     @State private var unreadFits: Bool?
     @State private var layout = ReaderLayout()
     @State private var readBoundary = WhatsAppInbox.ReadBoundary()
+    private enum RetryComposerAction {
+        case attach(PhotosPickerItem)
+        case vote(WhatsAppText, [String])
+        case send
+    }
+
     @State private var checkRevision = 0
-    @State private var error: String?
+    @State private var errors = WhatsAppMobileComposerErrors()
+    @State private var retryComposerAction: RetryComposerAction?
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
     @State private var reactions: [String: [String: String]] = [:]
     @State private var items: [WhatsAppInbox.ChatItem] = []
@@ -1412,7 +1426,13 @@ struct MobileWhatsAppReader: View {
         _unreadPending = State(initialValue: anchor.wrappedValue == nil)
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
         let thread = MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat.id)
-        _draft = AppStorage(wrappedValue: initial, "whatsappMobileDraft:" + thread)
+        let draftKey = "whatsappMobileDraft:" + thread
+        let currentDraft = UserDefaults.standard.string(forKey: draftKey) ?? initial
+        _draft = AppStorage(wrappedValue: initial, draftKey)
+        let restored = MobileWhatsApp.shared.composerDrafts.load(owner: owner, chat: chat.id, staging: MobileWhatsApp.shared.stagedMedia)
+        let restoredMentions = WhatsAppMention.afterEditing(currentDraft, to: currentDraft, mentions: restored.mentions.map(\.whatsAppMention))
+        _mentions = State(initialValue: restoredMentions)
+        _attachment = State(initialValue: restored.attachment.map { WhatsAppComposerAttachment(isVideo: $0.isVideo, file: $0.file, thumbnail: nil) })
     }
     var body: some View {
         if account.ownerAccount == owner {
@@ -1490,7 +1510,15 @@ struct MobileWhatsAppReader: View {
                                                         else if poll.limit == 1 { votes = [option] }
                                                         else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
                                                         onReading?()
-                                                        Task { do { try await account.vote(poll.options.filter(votes.contains), on: message) } catch { self.error = error.localizedDescription } }
+                                                        let selected = poll.options.filter(votes.contains)
+                                                        Task {
+                                                            do {
+                                                                try await account.vote(selected, on: message)
+                                                            } catch {
+                                                                errors.setComposer(error.localizedDescription)
+                                                                retryComposerAction = .vote(message, selected)
+                                                            }
+                                                        }
                                                     } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
                                                 }
                                             } else if !item.photos.isEmpty {
@@ -1616,12 +1644,40 @@ struct MobileWhatsAppReader: View {
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
             }
-            if let error { Text(error).font(.caption) }
+            if let historyError = errors.history {
+                Text(historyError)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("whatsapp.reader.historyError")
+            }
+            if let composerError = errors.composer {
+                HStack(spacing: DS.Space.s) {
+                    Text(composerError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if retryComposerAction != nil {
+                        Button("Retry") { retryComposer() }
+                            .font(.caption.weight(.medium))
+                            .accessibilityIdentifier("whatsapp.composer.error.retry")
+                    }
+                    Button("Dismiss") { dismissComposerError() }
+                        .font(.caption)
+                        .accessibilityIdentifier("whatsapp.composer.error.dismiss")
+                }
+                .padding(.horizontal, DS.Space.l)
+                .accessibilityIdentifier("whatsapp.composer.error")
+            }
+            if let notice = composerPolicy.statusNotice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.l)
+                    .accessibilityIdentifier("whatsapp.composer.offlineMediaNotice")
+            }
             mentionSuggestions
             HStack(alignment: .bottom, spacing: DS.Space.xs) {
-                let prompt = account.status.Online
-                    ? "Message via WhatsApp"
-                    : (account.canSendNow ? "Queue for Mac" : (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline"))
+                let prompt = composerPolicy.prompt
                 PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible) {
                     Image(systemName: "plus")
                         .font(.title3)
@@ -1635,8 +1691,11 @@ struct MobileWhatsAppReader: View {
                         WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
                     }
                     TextField(prompt, text: Binding(get: { draft }, set: { value in
-                        mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                        let updated = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                        let changed = updated != mentions
+                        mentions = updated
                         draft = value
+                        if changed { persistComposerDraft() }
                     }), prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
                         .focused($replyFocused)
                         .onReceive(replyRequests) { replyFocused = true }
@@ -1662,6 +1721,12 @@ struct MobileWhatsAppReader: View {
         .onChange(of: picked) { _, item in
             guard let item else { return }
             attach(item)
+        }
+        .task(id: attachment?.file) {
+            guard let current = attachment, let file = current.file, current.thumbnail == nil else { return }
+            let thumbnail = await WhatsAppMediaPreparation.thumbnail(of: file, video: current.isVideo)
+            guard attachment?.id == current.id else { return }
+            attachment?.thumbnail = thumbnail
         }
         .task {
             guard MobileWhatsApp.reviewsMedia else { return }
@@ -1763,7 +1828,7 @@ struct MobileWhatsAppReader: View {
         do {
             let page = try await account.history(&reader)
             guard !Task.isCancelled, owner == account.ownerAccount, inFront, phase == .active else { return }
-            if error != nil { error = nil }
+            errors.clearHistory()
             if let page {
                 if hasEarlier != (page.cursor != nil) { hasEarlier = page.cursor != nil }
                 if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
@@ -1789,7 +1854,7 @@ struct MobileWhatsAppReader: View {
             } catch { readBoundary.finish(id, accepted: false) }
         } catch {
             guard !Task.isCancelled, owner == account.ownerAccount else { return }
-            if self.error != error.localizedDescription { self.error = error.localizedDescription }
+            errors.setHistory(error.localizedDescription)
         }
     }
     private func placeUnreadBand(hasEarlier: Bool) {
@@ -1800,28 +1865,40 @@ struct MobileWhatsAppReader: View {
         hold.showUnread(divider.band)
     }
 
-    private var canSend: Bool {
-        guard account.canSendNow else { return false }
-        if let attachment { return attachment.file != nil }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var composerPolicy: WhatsAppMobileComposerPolicy {
+        WhatsAppMobileComposerPolicy(
+            isUsingMacHub: account.isUsingMacHub,
+            isOnline: account.status.Online,
+            canSendNow: account.canSendNow,
+            draft: draft,
+            hasAttachment: attachment != nil,
+            attachmentReady: attachment?.file != nil
+        )
     }
 
+    private var canSend: Bool { composerPolicy.canSend }
+
     private func send() {
-        guard canSend, account.ownerAccount == owner,
-              account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else { return }
+        guard canSend, account.ownerAccount == owner else { return }
+        guard account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else {
+            errors.setComposer("Message couldn’t be sent")
+            retryComposerAction = .send
+            return
+        }
         onReading?()
+        account.composerDrafts.clearOnSend(owner: owner, chat: chat.id)
         draft = ""
         mentions = []
         attachment = nil
         picked = nil
-        error = nil
+        dismissComposerError()
     }
 
     private func attach(_ item: PhotosPickerItem) {
         if let file = attachment?.file { account.stagedMedia.remove(file.path) }
         let preparing = WhatsAppComposerAttachment(isVideo: WhatsAppMediaPreparation.isVideo(item))
         attachment = preparing
-        error = nil
+        dismissComposerError()
         let staging = account.stagedMedia
         Task {
             do {
@@ -1833,11 +1910,14 @@ struct MobileWhatsAppReader: View {
                 }
                 attachment?.file = file
                 attachment?.thumbnail = thumbnail
+                persistComposerDraft()
             } catch {
                 guard attachment?.id == preparing.id else { return }
                 attachment = nil
                 picked = nil
-                self.error = error.localizedDescription
+                persistComposerDraft()
+                errors.setComposer(error.localizedDescription)
+                retryComposerAction = .attach(item)
             }
         }
     }
@@ -1846,6 +1926,37 @@ struct MobileWhatsAppReader: View {
         if let file = attachment?.file { account.stagedMedia.remove(file.path) }
         attachment = nil
         picked = nil
+        account.composerDrafts.discardAttachment(owner: owner, chat: chat.id, mentions: mentions.map(MessagingRelayMention.init), staging: account.stagedMedia)
+    }
+
+    private func persistComposerDraft() {
+        let staged = attachment?.file.map { WhatsAppComposerDraftStore.RestoredAttachment(file: $0, isVideo: attachment?.isVideo ?? false) }
+        account.composerDrafts.save(owner: owner, chat: chat.id, mentions: mentions.map(MessagingRelayMention.init), attachment: staged)
+    }
+
+    private func dismissComposerError() {
+        errors.dismissComposer()
+        retryComposerAction = nil
+    }
+
+    private func retryComposer() {
+        guard let action = retryComposerAction else { return }
+        dismissComposerError()
+        switch action {
+        case let .attach(item):
+            attach(item)
+        case .send:
+            send()
+        case let .vote(message, selected):
+            Task {
+                do {
+                    try await account.vote(selected, on: message)
+                } catch {
+                    errors.setComposer(error.localizedDescription)
+                    retryComposerAction = .vote(message, selected)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var mentionSuggestions: some View {
@@ -1858,6 +1969,7 @@ struct MobileWhatsAppReader: View {
                             let name = account.names.person(jid, suggested: "")
                             Button {
                                 (draft, mentions) = WhatsAppMention.picking(jid: jid, name: name, in: draft, mentions: mentions)
+                                persistComposerDraft()
                             } label: {
                                 Text(name)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

@@ -177,4 +177,98 @@ final class WhatsAppRelayUploadTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: pickedAfterLaunch.path))
     }
+
+    func testOfflineMacModeBlocksMediaSendWithoutBlockingTextQueueing() {
+        let offlineMedia = WhatsAppMobileComposerPolicy(
+            isUsingMacHub: true,
+            isOnline: false,
+            canSendNow: true,
+            draft: "Look @Noor",
+            hasAttachment: true,
+            attachmentReady: true
+        )
+        XCTAssertTrue(offlineMedia.requiresLiveMacForMedia)
+        XCTAssertFalse(offlineMedia.canSend)
+        XCTAssertEqual(offlineMedia.prompt, "Add a caption")
+        XCTAssertEqual(offlineMedia.statusNotice, "Photos and videos need a live Mac connection")
+
+        let offlineText = WhatsAppMobileComposerPolicy(
+            isUsingMacHub: true,
+            isOnline: false,
+            canSendNow: true,
+            draft: "On my way",
+            hasAttachment: false,
+            attachmentReady: false
+        )
+        XCTAssertFalse(offlineText.requiresLiveMacForMedia)
+        XCTAssertTrue(offlineText.canSend)
+        XCTAssertEqual(offlineText.prompt, "Queue for Mac")
+        XCTAssertNil(offlineText.statusNotice)
+
+        let onlineMedia = WhatsAppMobileComposerPolicy(
+            isUsingMacHub: true,
+            isOnline: true,
+            canSendNow: true,
+            draft: "",
+            hasAttachment: true,
+            attachmentReady: true
+        )
+        XCTAssertFalse(onlineMedia.requiresLiveMacForMedia)
+        XCTAssertTrue(onlineMedia.canSend)
+        XCTAssertEqual(onlineMedia.prompt, "Message via WhatsApp")
+        XCTAssertNil(onlineMedia.statusNotice)
+    }
+
+    func testHistoryRefreshClearsOnlyHistoryErrorsAndPreservesComposerErrors() {
+        var errors = WhatsAppMobileComposerErrors()
+        errors.setComposer("Could not prepare photo")
+        errors.setHistory("Temporary network failure")
+        XCTAssertEqual(errors.composer, "Could not prepare photo")
+        XCTAssertEqual(errors.history, "Temporary network failure")
+
+        errors.clearHistory()
+        XCTAssertNil(errors.history)
+        XCTAssertEqual(errors.composer, "Could not prepare photo")
+
+        errors.dismissComposer()
+        XCTAssertNil(errors.composer)
+    }
+
+    func testComposerDraftStorePersistsAndCleansUpMentionsAndStagedMedia() throws {
+        let suiteName = "WhatsAppComposerDraftStoreTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let staging = WhatsAppStagedMedia(root: folder.appending(path: "composer-staging"))
+        let store = WhatsAppComposerDraftStore(defaults: defaults)
+        let chat = "120363000000000001@g.us"
+        let otherChat = "120363000000000002@g.us"
+        let mention = MessagingRelayMention(location: 5, length: 5, jid: "42@lid", name: "Noor")
+        let photo = try staging.stage(Data([1, 2, 3, 4]), named: "photo-1.jpg")
+
+        store.save(owner: owner, chat: chat, mentions: [mention], attachment: .init(file: photo, isVideo: false))
+        let restored = store.load(owner: owner, chat: chat, staging: staging)
+        XCTAssertEqual(restored.mentions, [mention])
+        XCTAssertEqual(restored.attachment?.file.standardizedFileURL, photo.standardizedFileURL)
+        XCTAssertEqual(restored.attachment?.isVideo, false)
+        XCTAssertEqual(store.load(owner: owner, chat: otherChat, staging: staging), .init(mentions: [], attachment: nil))
+
+        store.discardAttachment(owner: owner, chat: chat, mentions: [mention], staging: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path))
+        let afterDiscard = store.load(owner: owner, chat: chat, staging: staging)
+        XCTAssertEqual(afterDiscard.mentions, [mention])
+        XCTAssertNil(afterDiscard.attachment)
+
+        let sentPhoto = try staging.stage(Data([5, 6]), named: "photo-2.jpg")
+        store.save(owner: owner, chat: chat, mentions: [mention], attachment: .init(file: sentPhoto, isVideo: false))
+        store.clearOnSend(owner: owner, chat: chat)
+        XCTAssertEqual(store.load(owner: owner, chat: chat, staging: staging), .init(mentions: [], attachment: nil))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sentPhoto.path))
+
+        let unlinkPhoto = try staging.stage(Data([7, 8]), named: "video-1.mp4")
+        store.save(owner: owner, chat: otherChat, mentions: [mention], attachment: .init(file: unlinkPhoto, isVideo: true))
+        store.clearAll(staging: staging)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unlinkPhoto.path))
+        XCTAssertEqual(store.load(owner: owner, chat: otherChat, staging: staging), .init(mentions: [], attachment: nil))
+    }
 }

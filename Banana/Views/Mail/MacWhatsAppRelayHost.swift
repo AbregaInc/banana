@@ -435,8 +435,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 guard let attachment = action.attachment, let file = Self.uploads.file(for: attachment) else {
                     throw WhatsAppRelayHostError.actionFailed(WhatsAppRelayUploadFailure.stalled.localizedDescription)
                 }
-                let caption = action.text.map { WhatsAppMention.outgoing($0, mentions: action.whatsAppMentions).0 } ?? ""
-                let send = WhatsAppAction.attach(chat: action.chatJID, file: file, caption: caption)
+                let send = action.whatsAppAttachment(file: file)
                 receipt = action.unconfirmedReceipt
                 let data = try await account.read(send, account: accountID)
                 await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)
