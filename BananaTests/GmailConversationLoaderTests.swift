@@ -381,14 +381,15 @@ final class GmailConversationLoaderTests: XCTestCase {
 
     func testTwentyMessageThreadImportRebuildsOnce() async throws {
         let (stores, api, loader) = try await setup()
-        let messages = (0..<20).map { index in
-            GmailMessage(
+        let messages = (0..<20).map { (index: Int) -> GmailMessage in
+            let timestamp = Int64(1_700_000_000_000) + Int64(index) * 1_000
+            return GmailMessage(
                 id: "m\(index)",
                 threadId: "t1",
                 labelIds: index == 19 ? ["INBOX", "UNREAD"] : ["INBOX"],
                 snippet: "Body \(index)",
                 historyId: UInt64(100 + index),
-                internalDate: Int64(1_700_000_000_000 + index * 1_000),
+                internalDate: timestamp,
                 payload: GmailPart(headers: [
                     GmailHeader(name: "From", value: "Noor Haddad <noor@plan.example>"),
                     GmailHeader(name: "To", value: "a@example.com"),
