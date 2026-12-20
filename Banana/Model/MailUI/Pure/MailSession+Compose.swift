@@ -127,16 +127,19 @@ extension MailSession {
             closeComposer()
             return true
         case .character(let character):
+            guard !composer.failed else { return true }
             let text = typed ?? (shift ? character.uppercased() : String(character))
             if Self.isWritable(text) { composer.typeAhead(text) }
         case .returnKey:
+            guard !composer.failed else { return true }
             composer.typeAhead("\n")
         case .delete:
+            guard !composer.failed else { return true }
             composer.typeAheadDelete()
         case .up, .down, .left, .right:
             break
         }
-        if !composer.awaitingFocus { composer.askForFocus() }
+        if !composer.failed, !composer.awaitingFocus { composer.askForFocus() }
         return true
     }
 

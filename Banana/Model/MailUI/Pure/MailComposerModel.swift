@@ -75,6 +75,8 @@ final class MailComposerModel: ObservableObject {
     var allowsScheduling: Bool { source.supportsScheduledSend }
     private let preferredAccount: String?
     var isForeign: Bool { draft?.format == .foreign }
+    var isEditingDisabled: Bool { isForeign || failed }
+    var needsDiscardConfirmation: Bool { failed && hasContent }
     @Published private(set) var syncState: MailDraft.SyncState?
     private var lastSave: Date?
     var syncStatusTitle: String? {
@@ -142,6 +144,7 @@ final class MailComposerModel: ObservableObject {
     private var wantsDiscard = false
     private var isSettingText = false
     private var loading: Task<Void, Never>?
+    private var initialRecipient: MailPerson?
     private var suggesting: Task<Void, Never>?
     private var cancelSave: (() -> Void)?
     private var cancelCaretWait: (() -> Void)?
@@ -226,6 +229,9 @@ final class MailComposerModel: ObservableObject {
     }
 
     func load(recipient: MailPerson? = nil) {
+        if let recipient { initialRecipient = recipient }
+        failed = false
+        let pendingRecipient = initialRecipient
         loading = Task { @MainActor [weak self] in
             guard let self else { return }
             let fetched = await self.fetch()
@@ -236,11 +242,20 @@ final class MailComposerModel: ObservableObject {
             let typedWhileLoading = !self.rich.characters.isEmpty
             self.adopt(fetched.draft, fresh: fetched.fresh)
             await self.makeEditable()
-            if let recipient { self.accept(recipient, into: .to); self.askForFocus(.subject) }
+            if let pendingRecipient {
+                self.initialRecipient = nil
+                self.accept(pendingRecipient, into: .to)
+                self.askForFocus(.subject)
+            }
             if typedWhileLoading { self.edited() }
             await self.refreshReplyChoices()
             if self.isClosed { _ = self.finishClosing() }
         }
+    }
+
+    func retryLoad() {
+        guard failed, !isClosed else { return }
+        load(recipient: initialRecipient)
     }
 
     func waitForDraft() async {

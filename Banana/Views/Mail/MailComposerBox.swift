@@ -24,6 +24,7 @@ struct MailComposerBox: View {
 
     @FocusState private var focused: MailComposerModel.Field?
     @State private var linking = false
+    @State private var confirmingDiscard = false
     @State private var pull: CGFloat = 0
     @State private var asking = false
     @State private var instruction = ""
@@ -93,6 +94,16 @@ struct MailComposerBox: View {
             model.focusLeft(previous, movingTo: field)
             if let field { model.focusLanded(on: field) }
         }
+        .onChange(of: model.failed) { _, failed in
+            if failed {
+                focused = nil
+                asking = false
+                instructing = false
+            }
+        }
+        .modifier(MailComposerDiscardConfirmation(isPresented: $confirmingDiscard) {
+            session.closeComposer()
+        })
         .onDisappear {
             focused = nil
             instructing = false
@@ -116,16 +127,19 @@ struct MailComposerBox: View {
         if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
             Link("Continue in Gmail", destination: url)
         }
+        if model.failed {
+            MailComposerLoadFailureBanner(retry: { model.retryLoad() })
+        }
         if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
-        MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isForeign)
+        MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isEditingDisabled)
         if model.host == nil {
-            MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
+            MailSubjectRow(model: model, focused: $focused).disabled(model.isEditingDisabled)
         }
         MailDivider(axis: .horizontal)
         MailComposerBodyArea(session: session, model: model, focused: $focused,
-                             linking: $linking, toolsBelow: false).disabled(model.isForeign)
+                             linking: $linking, toolsBelow: false).disabled(model.isEditingDisabled)
         if style == .full {
-            MailSignatureBlock(model: model).disabled(model.isForeign)
+            MailSignatureBlock(model: model).disabled(model.isEditingDisabled)
             if let quote = model.quote { MailQuotedBlock(part: quote) }
         }
         if let suggestion, suggestionContext == model.assistantDraftContext {
@@ -204,7 +218,7 @@ struct MailComposerBox: View {
                 .accessibilityAction(named: style == .full ? "Make smaller" : "Full height") {
                     session.dock(style == .full ? .collapse : .expand)
                 }
-                .accessibilityAction(named: "Put away") { session.closeComposer() }
+                .accessibilityAction(named: "Put away") { requestClose() }
             Button { session.dock(style == .full ? .collapse : .expand) } label: {
                 Image(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.footnote.weight(.semibold))
@@ -252,7 +266,7 @@ struct MailComposerBox: View {
     }
 
     @ViewBuilder private var writingTools: some View {
-        MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign)
+        MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled).disabled(model.isEditingDisabled)
         if MailDraftAssistant.isAvailable {
             Button {
                 asking = true
@@ -268,7 +282,7 @@ struct MailComposerBox: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .disabled(model.isForeign)
+            .disabled(model.isEditingDisabled)
             .accessibilityLabel("Write with Banana")
             .accessibilityIdentifier(MailID.composerAssistant)
         }
@@ -331,14 +345,14 @@ struct MailComposerBox: View {
 
     private func runAssistant() {
         let words = instruction.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty || canDraftReplyWithoutInstructions, !thinking, model.isReady, !model.isForeign else { return }
+        guard !words.isEmpty || canDraftReplyWithoutInstructions, !thinking, model.isReady, !model.isEditingDisabled else { return }
         clearAIResult()
         startAssistant(task: words.isEmpty ? "Draft a reply to the selected message." : words,
                        instruction: words.isEmpty ? nil : words, answers: nil, fieldWords: words)
     }
 
     private func writeFromPicker() {
-        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isForeign else { return }
+        guard let form = aiForm, form.canWrite, !thinking, model.isReady, !model.isEditingDisabled else { return }
         startAssistant(task: form.instruction(), instruction: aiFeedback?.instruction, answers: form.summary(), fieldWords: nil)
     }
 
@@ -353,7 +367,7 @@ struct MailComposerBox: View {
                 let run = try await MailDraftAssistant.replyRun(instruction: task, context: context, body: body,
                                                                 source: session.source.liveMailSource)
                 guard !Task.isCancelled, session.composer === model else { return }
-                guard model.assistantDraftContext == context, !model.isForeign, !model.isResolving else {
+                guard model.assistantDraftContext == context, !model.isEditingDisabled, !model.isResolving else {
                     session.showToast(MailToast(text: "Draft changed. Try again.", action: nil, lasts: nil))
                     return
                 }
@@ -497,6 +511,14 @@ struct MailComposerBox: View {
         } else if model.timePicker != nil {
             model.toggleTimePicker()
             focused = .body
+        } else {
+            requestClose()
+        }
+    }
+
+    private func requestClose() {
+        if model.needsDiscardConfirmation {
+            confirmingDiscard = true
         } else {
             session.closeComposer()
         }
