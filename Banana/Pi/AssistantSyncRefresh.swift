@@ -87,7 +87,7 @@ enum AssistantTemporaryHostLease {
 
 enum AssistantPeerSyncPass {
     static func run<Host, Outbound, Incoming>(
-        withHost: ((Host) async throws -> Void) async throws -> Void,
+        withHost: @escaping ((Host) async throws -> Void) async throws -> Void,
         export: (Host) async throws -> Outbound,
         exchange: (Outbound) async throws -> [Incoming],
         importPeer: (Host, [Incoming]) async throws -> Void

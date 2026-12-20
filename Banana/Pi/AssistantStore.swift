@@ -762,7 +762,9 @@ final class AssistantStore: ObservableObject {
                         }
                         let targetModelId = local ? resolved?.modelId : nil
                         if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
-                            if self.busy || self.sending || self.retryingInput || (await host.hasPendingRequests) {
+                            let pending = await host.hasPendingRequests
+                            guard self.historyGeneration == generation, !Task.isCancelled, self.host === host else { return }
+                            if self.busy || self.sending || self.retryingInput || pending {
                                 self.refreshHostPending = true
                             } else {
                                 self.refreshHostPending = false
@@ -774,7 +776,9 @@ final class AssistantStore: ObservableObject {
                     guard self.historyGeneration == generation, !Task.isCancelled else { return }
                     if let host = self.host, !self.diagnostic,
                        self.currentModuleAvailability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
-                        if self.busy || self.sending || self.retryingInput || (await host.hasPendingRequests) {
+                        let pending = await host.hasPendingRequests
+                        guard self.historyGeneration == generation, !Task.isCancelled, self.host === host else { return }
+                        if self.busy || self.sending || self.retryingInput || pending {
                             self.refreshHostPending = true
                         } else {
                             self.refreshHostPending = false
