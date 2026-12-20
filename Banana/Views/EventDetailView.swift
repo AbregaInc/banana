@@ -14,8 +14,16 @@ struct EventDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
 
-    @State private var details: GoogleCalendarEvent?
+    private struct LoadKey: Equatable {
+        let meetingID: String
+        let attempt: Int
+    }
+
+    @State private var loader = EventDetailLoadTracker<GoogleCalendarEvent>()
+    @State private var loadAttempt = 0
     @State private var notesText: AttributedString?
+    private var details: GoogleCalendarEvent? { loader.details }
+    private var loadState: DetailsLoadState { loader.loadState }
     @State private var editing = false
     #if BANANA_AI
     @State private var asking = false
@@ -71,7 +79,7 @@ struct EventDetailView: View {
                 }
             }
         }
-        .task(id: meeting.id) { await reload() }
+        .task(id: LoadKey(meetingID: meeting.id, attempt: loadAttempt)) { await reload() }
         #if BANANA_AI
         .sheet(isPresented: $asking) {
             AssistantView(showsDoneButton: true, initialEventContext: meeting)
@@ -97,7 +105,7 @@ struct EventDetailView: View {
         }
     }
 
-    private var canEdit: Bool { details?.canEditPersonal != false }
+    private var canEdit: Bool { DetailsLoadState.canEdit(detailsCanEditPersonal: details?.canEditPersonal) }
 
     private func page(titleInBar: Bool) -> some View {
         List {
@@ -117,6 +125,7 @@ struct EventDetailView: View {
             #endif
             if meeting.myResponse != nil || reply != nil { rsvp }
             GettingThereView(meeting: meeting, style: .form)
+            detailsStatus
             guests
             meetingNotesSection
             notes
@@ -167,6 +176,7 @@ struct EventDetailView: View {
 
                 GettingThereView(meeting: meeting)
                     .font(.subheadline)
+                detailsStatus
                 guests
                 meetingNotesInspectorSection
                 notes
@@ -372,14 +382,11 @@ struct EventDetailView: View {
 
     private var declineButton: some View {
         Button {
+            let previousReply = reply
             declined = true
             reply = nil
-            Task {
-                await InvitationReply.decline(meeting)
-                onChange?()
-                try? await Task.sleep(for: .milliseconds(250))
-                finish()
-            }
+            replyError = nil
+            Task { await decline(restoring: previousReply) }
         } label: {
             rsvpLabel("No", selected: declined)
         }
@@ -418,6 +425,59 @@ struct EventDetailView: View {
         } else {
             Text(title)
         }
+    }
+
+    @ViewBuilder private var detailsStatus: some View {
+        switch loadState {
+        case .loaded:
+            EmptyView()
+        case .loading:
+            if usesWorkspaceLayout {
+                loadingDetailsRow
+                    .font(.subheadline)
+            } else {
+                Section { loadingDetailsRow }
+            }
+        case .failed(let message):
+            if usesWorkspaceLayout {
+                failedDetailsRow(message)
+            } else {
+                Section { failedDetailsRow(message) }
+            }
+        }
+    }
+
+    private var loadingDetailsRow: some View {
+        HStack(spacing: DS.Space.s) {
+            ProgressView()
+                .controlSize(usesWorkspaceLayout ? .small : .regular)
+            Text("Loading details\u{2026}")
+                .foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("eventDetail.loading")
+    }
+
+    private func failedDetailsRow(_ message: String) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            Label {
+                Text(message)
+                    .foregroundStyle(DS.Palette.danger)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(DS.Palette.danger)
+            }
+            .font(.subheadline)
+            if usesWorkspaceLayout {
+                Button("Retry") { loadAttempt += 1 }
+                    .buttonStyle(.inline)
+                    .accessibilityIdentifier("eventDetail.retry")
+            } else {
+                Button("Retry") { loadAttempt += 1 }
+                    .accessibilityIdentifier("eventDetail.retry")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("eventDetail.loadError")
     }
 
     @ViewBuilder private var guests: some View {
@@ -619,9 +679,28 @@ struct EventDetailView: View {
         }
     }
 
+    private func decline(restoring previousReply: MeetingResponse?) async {
+        do {
+            try await InvitationReply.decline(meeting)
+            replyError = nil
+            onChange?()
+            try? await Task.sleep(for: .milliseconds(250))
+            finish()
+        } catch {
+            declined = false
+            reply = previousReply
+            replyError = "Couldn\u{2019}t send your reply: \(error.localizedDescription)"
+        }
+    }
+
     private func reload() async {
+        loader.beginLoad()
+        notesText = nil
         #if DEBUG
-        if SmartScheduleStore.isStoreCapture { return }
+        if SmartScheduleStore.isStoreCapture {
+            loader.markLoadedWithoutDetails()
+            return
+        }
         if ProcessInfo.processInfo.arguments.contains("--event-detail-links") {
             notesText = Self.linkified("""
             Agenda: https://docs.example.com/review
@@ -630,12 +709,21 @@ struct EventDetailView: View {
             Or: javascript:alert(document.cookie)
             Settings: prefs:root=General
             """)
+            loader.markLoadedWithoutDetails()
             return
         }
         #endif
-        guard let loaded = try? await GoogleCalendarService.shared.event(for: meeting) else { return }
-        details = loaded
-        notesText = ShowNotes.attributed(loaded.notes)
+        do {
+            let loaded = try await GoogleCalendarService.shared.event(for: meeting)
+            guard !Task.isCancelled else { return }
+            loader.finishLoad(loaded)
+            notesText = ShowNotes.attributed(loaded.notes)
+        } catch {
+            loader.failLoad(error, isCancelled: Task.isCancelled)
+            if case .failed = loader.loadState {
+                notesText = nil
+            }
+        }
     }
 
     static func linkified(_ text: String) -> AttributedString {

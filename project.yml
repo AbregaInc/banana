@@ -672,6 +672,7 @@ targets:
       - path: Banana/Model/CalendarMoveRecoveryStore.swift
       - path: Banana/Model/WhatsAppReadChanges.swift
       - path: Banana/Model/CalendarChangeRules.swift
+      - path: Banana/Model/EventDetailLoadState.swift
       - path: Banana/Model/PeerBrowsePacing.swift
       - path: Banana/Model/PodcastDownloadTasks.swift
       - path: Banana/Model/GuidedSession.swift
