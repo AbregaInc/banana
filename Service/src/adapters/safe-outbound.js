@@ -129,8 +129,20 @@ export function createSafeOutbound({ lookup = dnsLookup, request = httpsRequest 
     if (literalFamily) {
       resolved = [{ address: host, family: literalFamily }];
     } else {
-      try { resolved = await lookup(host, { all: true }); }
-      catch { throw new Error("outbound: dns lookup failed"); }
+      const { signal } = init;
+      let abort;
+      try {
+        const pending = lookup(host, { all: true });
+        resolved = signal ? await Promise.race([pending, new Promise((_, reject) => {
+          abort = () => reject(signal.reason);
+          signal.addEventListener("abort", abort, { once: true });
+          if (signal.aborted) abort();
+        })]) : await pending;
+      } catch {
+        throw new Error(signal?.aborted ? "outbound: aborted" : "outbound: dns lookup failed");
+      } finally {
+        if (abort) signal.removeEventListener("abort", abort);
+      }
     }
     if (init.signal?.aborted) throw new Error("outbound: aborted");
     if (!Array.isArray(resolved) || resolved.length === 0) {

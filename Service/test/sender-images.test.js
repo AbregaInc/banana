@@ -752,3 +752,22 @@ test("POST /v1/mail/senders rejects direct fetches and 302 redirects resolving t
   assert.equal(ok.status, 200);
   assert.ok(ok.json.senders[0].image, "public 302 redirect still resolves normally");
 });
+
+test("aborting an outbound request interrupts a pending DNS lookup", async () => {
+  const controller = new AbortController();
+  let finish;
+  let requested = false;
+  const outbound = createSafeOutbound({
+    lookup: () => new Promise(resolve => { finish = resolve; }),
+    request: () => { requested = true; },
+  });
+  const result = outbound("https://plan.example/", { signal: controller.signal });
+  controller.abort();
+  try {
+    await assert.rejects(Promise.race([result, new Promise(resolve => setImmediate(resolve))]), /aborted/);
+  } finally {
+    finish([{ address: "8.8.8.8", family: 4 }]);
+    await result.catch(() => {});
+  }
+  assert.equal(requested, false);
+});
