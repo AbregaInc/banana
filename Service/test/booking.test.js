@@ -1485,3 +1485,33 @@ test("host booking emails: confirmed, moved, cancelled reach the host in their z
   await s.page("GET", `/m/${ref(deleted.json.booking)}`);
   assert.equal(s.mails("hostCancelled").length, confirmedBeforeHostDelete, "host-deleted event sends no self-cancel mail");
 });
+
+test("a first-time cookieless guest receives a refreshed CSRF token on book and code verify", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+  const jar = new Map();
+  const initial = await s.page("GET", "/noor/meeting", { cookies: jar });
+  const initialCsrf = pageData(initial.text).c;
+  assert.equal(jar.has("__Host-bk"), false);
+  const booked = await s.page("POST", "/noor/meeting/book", {
+    body: { key: "first-visit-undo", start: slots[0].start, name: "Sam Lee", email: "sam@example.com", zone: "Europe/London" },
+    cookies: jar, csrf: initialCsrf,
+  });
+  assert.equal(booked.status, 200, booked.text);
+  assert.ok(jar.has("__Host-bk"));
+  const refreshed = booked.json.csrf;
+  assert.ok(refreshed && refreshed !== initialCsrf);
+  assert.equal(booked.headers.get("x-csrf-token"), refreshed);
+  assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(booked.json.booking) }, cookies: jar, csrf: initialCsrf })).status, 403);
+  assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(booked.json.booking) }, cookies: jar, csrf: refreshed })).status, 204);
+  assert.equal((await s.row()).status, "cancelled");
+
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: jar, csrf: refreshed })).status, 204);
+  const code = /^(\d{6}) is your Banana code$/.exec(s.mails("code").at(-1).subject)[1];
+  const verified = await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code }, cookies: jar, csrf: refreshed });
+  assert.equal(verified.status, 204);
+  const verifiedCsrf = verified.headers.get("x-csrf-token");
+  assert.ok(verifiedCsrf && verifiedCsrf !== refreshed);
+  assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: refreshed })).status, 403);
+  assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: verifiedCsrf })).status, 204);
+});

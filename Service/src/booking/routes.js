@@ -328,7 +328,8 @@ export function bookingApp(deps, { vault, signer, push }) {
     const profile = { name, email, phone: phone ?? null, zone };
     if (guest) await rememberProfile(deps, guest.hash, profile);
     else await startSession(deps, c, row.guest_account_id, { profile, verified: false, token });
-    return json(c, { booking: await bookingView(ctx, row) });
+    const csrf = await signer.csrf(browserHash);
+    return json(c, { booking: await bookingView(ctx, row), csrf }, 200, { "x-csrf-token": csrf });
   });
 
   async function ownUpcoming(guest, host, email) {
@@ -464,7 +465,8 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!validEmail(email) || !(await checkCode(deps, signer, email, body?.code))) return json(c, { field: "code", error: "code" }, 400);
     const account = await guestAccount(deps, email, { verified: true });
     const guest = await guestFor(c);
-    await startSession(deps, c, account, { profile: { ...(guest?.profile ?? {}), email }, verified: true });
+    const hash = await startSession(deps, c, account, { profile: { ...(guest?.profile ?? {}), email }, verified: true });
+    c.header("x-csrf-token", await signer.csrf(hash));
     return c.body(null, 204);
   });
 
