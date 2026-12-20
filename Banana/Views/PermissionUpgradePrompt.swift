@@ -13,11 +13,10 @@ struct PermissionUpgradePrompt: ViewModifier {
             .onChange(of: needs) { _, value in model.offer(value) }
             .sheet(item: Binding(get: { model.presentation }, set: { value in
                 if value == nil, !model.updating, let current = model.presentation { model.deferUpgrade(current) }
-                else { model.presentation = value }
-            }), onDismiss: {
-                Task { await model.completeDismissal(using: upgrade) }
-            }) { value in
+                else if !model.updating { model.presentation = value }
+            })) { value in
                 prompt(value)
+                    .interactiveDismissDisabled(model.updating)
                     #if os(iOS)
                     .presentationDetents([.medium, .large])
                     #endif
@@ -29,17 +28,37 @@ struct PermissionUpgradePrompt: ViewModifier {
             Text(value.retry ? "Access wasn’t updated" : "Update \(provider) access?")
                 .font(.title2.weight(.semibold))
             Text(explanation).fixedSize(horizontal: false, vertical: true)
+            if value.retry, !model.updating {
+                Text(value.errorMessage ?? "Couldn’t update \(provider) access. Try again.")
+                    .font(.footnote)
+                    .foregroundStyle(DS.Palette.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("permission-upgrade.error")
+            }
             ForEach(Array(Set(value.needs.map(\.account))).sorted(), id: \.self) { account in
                 Text(account).font(.callout).textSelection(.enabled)
+            }
+            if model.updating {
+                HStack(spacing: DS.Space.s) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Updating \(provider) access…")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("permission-upgrade.progress")
             }
             HStack {
                 Button("Not now", role: .cancel) { model.deferUpgrade(value) }
                     .buttonStyle(.bordered)
+                    .disabled(model.updating)
                 Spacer()
                 Button(value.retry ? "Retry" : "Reconnect") {
-                    model.queue(value)
+                    Task { await model.update(value, using: upgrade) }
                 }
                 .buttonStyle(.borderedProminent)
+                .disabled(model.updating)
                 .accessibilityIdentifier("permission-upgrade.reconnect")
             }
         }
@@ -92,13 +111,15 @@ struct GooglePermissionUpgradePrompt: ViewModifier {
                 #if DEBUG && targetEnvironment(simulator)
                 if let fixture {
                     if fixture == "success" { fixtureUpdated = true; return .updated }
-                    return fixture == "cancel" ? .cancelled : .failed
+                    return fixture == "cancel" ? .cancelled : .failed("Google sign-in couldn\u{2019}t be completed.")
                 }
                 #endif
                 for email in Set(requested.map(\.account)).sorted() {
-                    await GoogleCalendarService.shared.reconnect(email: email)
-                    if GoogleCalendarService.shared.lastError != nil { return .failed }
-                    guard await account.refresh() else { return .failed }
+                    let outcome = await GoogleCalendarService.shared.reconnect(email: email)
+                    if outcome == .cancelled { return .cancelled }
+                    if let error = GoogleCalendarService.shared.lastError { return .failed(error) }
+                    if outcome == .failed || outcome == .differentAccount { return .failed(nil) }
+                    guard await account.refresh() else { return .failed(GoogleCalendarService.shared.lastError) }
                     if needs.contains(where: { $0.account.lowercased() == email.lowercased() }) { return .cancelled }
                 }
                 return .updated

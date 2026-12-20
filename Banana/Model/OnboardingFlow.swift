@@ -219,6 +219,40 @@ enum ConnectAttempt: Equatable {
     }
 }
 
+enum OnboardingCalendarLoadState: Equatable {
+    case loading
+    case loaded
+    case empty
+    case failed(String)
+
+    var canContinue: Bool {
+        switch self {
+        case .loaded, .empty: true
+        case .loading, .failed: false
+        }
+    }
+}
+
+struct OnboardingCalendarLoadMachine: Equatable {
+    private(set) var state: OnboardingCalendarLoadState = .loading
+
+    mutating func startLoading() {
+        state = .loading
+    }
+
+    mutating func finish(visibleCount: Int, error: String?, unreadable: Bool = false) {
+        if visibleCount > 0 {
+            state = .loaded
+        } else if let error = error?.trimmingCharacters(in: .whitespacesAndNewlines), !error.isEmpty {
+            state = .failed(error)
+        } else if unreadable {
+            state = .failed("Calendars couldn\u{2019}t be loaded.")
+        } else {
+            state = .empty
+        }
+    }
+}
+
 enum FirstRunFit {
     struct Art: Equatable {
         let scale: CGFloat

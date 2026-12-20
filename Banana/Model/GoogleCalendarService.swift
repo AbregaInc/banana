@@ -2436,7 +2436,7 @@ final class GoogleCalendarService: ObservableObject {
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?.rootViewController
         var current = root
-        while let presented = current?.presentedViewController { current = presented }
+        while let presented = current?.presentedViewController, !presented.isBeingDismissed { current = presented }
         if let navigation = current as? UINavigationController { return navigation.visibleViewController }
         if let tabs = current as? UITabBarController { return tabs.selectedViewController }
         return current
