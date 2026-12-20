@@ -53,7 +53,7 @@ private struct MailListHeader: View {
         #if os(iOS)
         if bottomBarShell && verticalBarShell {
             barHeader
-            if !titleRowInBar { header }
+            header
         } else if !(bottomBarShell && arrangement.showsPane) {
             header
         }
@@ -69,8 +69,7 @@ private struct MailListHeader: View {
             .frame(height: 0)
             .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.mail: $0] }
             .toolbar {
-                MailListBarItems(session: session, scope: scope, showsFocus: showsPhoneFocus,
-                                 titleInBar: titleRowInBar) { composeControl }
+                MailListBarItems(session: session) { composeControl }
             }
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         .onChange(of: featureAccess.whatsAppAvailable) { _, allowed in
@@ -84,9 +83,6 @@ private struct MailListHeader: View {
     #endif
 
     #if os(iOS)
-    private var titleRowInBar: Bool {
-        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: textSize.isAccessibilitySize)
-    }
     private var composeInSideBar: Bool { bottomBarShell && verticalBarShell }
     #else
     private var composeInSideBar: Bool { false }
@@ -312,18 +308,12 @@ private struct MailListHeader: View {
 #if os(iOS)
 private struct MailListBarItems<Compose: View>: ToolbarContent {
     let session: MailSession
-    let scope: MailScope
-    let showsFocus: Bool
-    let titleInBar: Bool
     @ObservedObject private var navigation: MailNavigation
     @ObservedObject private var chrome = ShellChrome.shared
     private let compose: Compose
 
-    init(session: MailSession, scope: MailScope, showsFocus: Bool, titleInBar: Bool, @ViewBuilder compose: () -> Compose) {
+    init(session: MailSession, @ViewBuilder compose: () -> Compose) {
         self.session = session
-        self.scope = scope
-        self.showsFocus = showsFocus
-        self.titleInBar = titleInBar
         self.compose = compose()
         _navigation = ObservedObject(wrappedValue: session.navigation)
     }
@@ -331,45 +321,11 @@ private struct MailListBarItems<Compose: View>: ToolbarContent {
     var body: some ToolbarContent {
         let screen = SideBarControls.mailScreen(readerOpen: navigation.reader != nil,
                                                 chatOpen: navigation.openWhatsApp != nil)
-        if screen == .mailList {
-            if titleInBar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if case .search = scope.place {
-                        HStack(spacing: DS.Space.s) {
-                            MailSearchHeading(feed: session.feed) { MailPlaceTitleMenu(session: session) }
-                            Button { session.leaveSearch() } label: {
-                                Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
-                            }
-                            .keyboardShortcut("[", modifiers: .command)
-                            .accessibilityLabel("Close search")
-                            .accessibilityIdentifier("mail.search.close")
-                        }
-                    } else {
-                        MailPlaceTitleMenu(session: session)
-                    }
-                }
-                .horizontalBarOnly()
-                ToolbarItem(placement: .topBarLeading) {
-                    MailHeaderSyncStatus(source: session.source, scope: scope, alignment: .leading)
-                        .frame(width: 22)
-                }
-                .sharedBackgroundVisibility(.hidden)
-                .horizontalBarOnly()
-                #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-                if showsFocus {
-                    ToolbarItem(placement: .topBarLeading) {
-                        MessagesInboxFilterControl(session: session, scope: scope, background: .barPlatter)
-                    }
-                    .horizontalBarOnly()
-                }
-                #endif
-            }
-            if !chrome.mailComposing {
-                ToolbarItem(placement: .topBarTrailing) { compose }
-                    .verticalBarPreferred()
-                ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
-                    .verticalBarPreferred()
-            }
+        if screen == .mailList && !chrome.mailComposing {
+            ToolbarItem(placement: .topBarTrailing) { compose }
+                .verticalBarPreferred()
+            ToolbarItem(placement: .topBarTrailing) { MailActionsMenu(session: session) }
+                .verticalBarPreferred()
         }
     }
 }
