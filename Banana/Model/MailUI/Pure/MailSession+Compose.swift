@@ -222,6 +222,7 @@ extension MailSession {
             showToast(MailScheduleCopy.timePassed)
             return
         }
+        let archives = sendWillArchive(composer, thenDone: thenDone)
         let host = composer.host
         guard let draft = composer.handOver() else { return }
         let nowMillis = Int64(clock().timeIntervalSince1970 * 1_000)
@@ -236,8 +237,7 @@ extension MailSession {
             return
         }
 
-        let archive = thenDone ?? navigation.archiveOnSend
-        if archive, let host, canPerform(.sendAndDone, on: host) {
+        if archives, let host {
             if model.rows.contains(where: { $0.id == host }) {
                 pendingSend = PendingSend(draft: draft.id, host: host)
                 send(.act(.sendAndDone, on: host))
@@ -254,6 +254,11 @@ extension MailSession {
             return
         }
         sendAlone(draft)
+    }
+
+    func sendWillArchive(_ composer: MailComposerModel, thenDone: Bool? = nil) -> Bool {
+        guard composer.schedule == nil, thenDone ?? navigation.archiveOnSend, let host = composer.host else { return false }
+        return canPerform(.sendAndDone, on: host)
     }
 
     func sendAlone(_ draft: MailDraft) {

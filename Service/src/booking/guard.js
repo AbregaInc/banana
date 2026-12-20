@@ -72,12 +72,18 @@ export function workersPageCache(cache) {
       if (!hit) return null;
       let headers = {};
       try { headers = JSON.parse(hit.headers.get("x-page-headers") ?? "{}"); } catch { headers = {}; }
-      return { html: await hit.text(), status: hit.status, headers, at: Number(hit.headers.get("x-rendered-at")) };
+      return {
+        html: await hit.text(), status: hit.status, headers,
+        at: Number(hit.headers.get("x-rendered-at")), placeholder: hit.headers.get("x-page-nonce") || null,
+      };
     },
-    async put(key, { html, status, headers, at }) {
-      await cache.put(url(key), new Response(html, { status, headers: {
+    async put(key, { html, status, headers, at, placeholder }) {
+      const meta = {
         "content-type": "text/html; charset=utf-8", "x-page-headers": JSON.stringify(headers ?? {}), "x-rendered-at": String(at),
-        "cache-control": `public, max-age=${(FRESH + STALE) / 1000}` } }));
+        "cache-control": `public, max-age=${(FRESH + STALE) / 1000}`,
+      };
+      if (placeholder) meta["x-page-nonce"] = placeholder;
+      await cache.put(url(key), new Response(html, { status, headers: meta }));
     },
     async delete(key) { await cache.delete(url(key)); },
   };
@@ -95,20 +101,30 @@ export function memoryPageCache() {
 
 export const cacheAge = (entry, now) => (!entry ? "miss" : now - entry.at < FRESH ? "fresh" : now - entry.at < FRESH + STALE ? "stale" : "miss");
 
-const PLACEHOLDER = "__BOOKING_NONCE__";
+function randomToken(random) {
+  let token = "";
+  for (const b of (random ? random(16) : crypto.getRandomValues(new Uint8Array(16)))) token += String.fromCharCode(b);
+  return btoa(token).replace(/=+$/, "");
+}
 
-export function cacheable(out) {
+function swapNonce(entry, from, to) {
+  const headers = { ...(entry.headers ?? {}) };
+  if (typeof headers["content-security-policy"] === "string") {
+    headers["content-security-policy"] = headers["content-security-policy"].split(`'nonce-${from}'`).join(`'nonce-${to}'`);
+  }
+  return { ...entry, html: String(entry.html).split(`nonce="${from}"`).join(`nonce="${to}"`), headers };
+}
+
+export function cacheable(out, random) {
   const csp = out.headers?.["content-security-policy"] ?? "";
   const nonce = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(csp)?.[1];
   if (!nonce) return out;
-  const swap = (v) => String(v).split(nonce).join(PLACEHOLDER);
-  return { ...out, html: swap(out.html), headers: Object.fromEntries(Object.entries(out.headers).map(([k, v]) => [k, swap(v)])) };
+  const placeholder = randomToken(random);
+  return { ...swapNonce(out, nonce, placeholder), placeholder };
 }
 
 export function withFreshNonce(entry, random) {
-  let nonce = "";
-  for (const b of random(16)) nonce += String.fromCharCode(b);
-  nonce = btoa(nonce).replace(/=+$/, "");
-  const swap = (v) => String(v).split(PLACEHOLDER).join(nonce);
-  return { ...entry, html: swap(entry.html), headers: Object.fromEntries(Object.entries(entry.headers ?? {}).map(([k, v]) => [k, swap(v)])) };
+  const { placeholder, ...rest } = entry ?? {};
+  if (!placeholder) return entry;
+  return swapNonce(rest, placeholder, randomToken(random));
 }

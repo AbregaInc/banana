@@ -70,7 +70,7 @@ On a phone the sheet slides up. A recognised guest's tap books at once. The answ
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /<handle>/<slug>/book` | `{key (idempotency), start, place, name, email, phone?, note?, zone, turnstile}` | `200 {booking}` with status `pending` (reserved; the event is made after the answer), or `409 {taken: true, nearest: [Slot, Slot, Slot]}`, or `409 {already: true, emailed}` (this email has a time of this type: it is emailed, never shown; `emailed` is false without an email provider), or `409 {error: "not_taking"}`, or `429`, or `400 {field, error}` (`field` may be `turnstile`) |
+| `POST /<handle>/<slug>/book` | `{key (idempotency), start, place, name, email, phone?, note?, zone, turnstile}` | `200 {booking, csrf}` (and `x-csrf-token` header) with status `pending` (reserved; the event is made after the answer), or `409 {taken: true, nearest: [Slot, Slot, Slot]}`, or `409 {already: true, emailed}` (this email has a time of this type: it is emailed, never shown; `emailed` is false without an email provider), or `409 {error: "not_taking"}`, or `429`, or `400 {field, error}` (`field` may be `turnstile`) |
 | `GET /m/<id>.<sig>/state` | | `200 {booking}`: the follow-up after a booking (invite sent, the Meet link; `taken` or `failed` with `nearest`) |
 | `POST /b/undo` | `{manage: "<id>.<sig>"}` | Undoes whatever `undoes` names. `204`: undone (a booking is off; a move is back at its old time, and Google and the host never heard of it). `409 {error: "taken", kept: true, booking}`: a move's old time went meanwhile, so the new time stands (say so). `409 {error: "too_late"}` once the window has passed |
 | `POST /m/<id>.<sig>/move` | `{start, zone}` | `200 {booking}` with `undoMs` 5000 and `undoes: "move"`: the move stands at once; Google and the host hear of it when the window ends (retried if Google is down). Or `409 {taken, nearest}`, or `503 {error: "try_again"}` (Google couldn't be asked to check the day; nothing changed) |
@@ -78,7 +78,7 @@ On a phone the sheet slides up. A recognised guest's tap books at once. The answ
 | `GET /b/connect?return=<path>` | | redirect to Google, with a PKCE `code_challenge` (S256); the verifier stays in the `__Host-bkc` cookie and the state carries only its hash |
 | `GET /b/connect/callback` | | redirect back to `return`; the guest is verified and their busy is in the page from then on. When Google kept the refresh token back, the redirect carries `?fb=<sealed>` once: the page passes it on to `/slots?fb=` |
 | `POST /b/code` | `{email, turnstile?}` | `204` (always, whether the email is known or not); `400 {field: "turnstile"}` for a browser that hasn't booked with or proved this email and sent no passing token; `429 {error: "rate"}` past the browser's limit (or while the limiter is down); `404` without an email provider |
-| `POST /b/code/verify` | `{email, code}` | `204` and a verified cookie, or `400`, or `429` |
+| `POST /b/code/verify` | `{email, code}` | `204` with a verified cookie and `x-csrf-token` header, or `400`, or `429` |
 | `POST /b/forget` | | `204` |
 | `POST /b/not-me` | | `204`: this browser forgets who it was (its cookie and session go; the guest's account and times stay). For "not you?" |
 | `GET /<handle>/<slug>/slots` | | `{slots, busy}` (and `taking: false` when the host can't take bookings), for a page left open (revalidated when a time is tapped) |
@@ -123,7 +123,8 @@ On a phone the sheet slides up. A recognised guest's tap books at once. The answ
 ## Rules both sides keep
 
 - **POSTs** come from the booking host's own pages: the `Origin` header must be its origin. With a
-  guest cookie (`__Host-bk`) a POST also carries the view's `csrf` as the `x-csrf-token` header.
+  guest cookie (`__Host-bk`) a POST also carries the view's `csrf` as the `x-csrf-token` header
+  (updated from `x-csrf-token` / `csrf` whenever a POST starts a session).
   A failure is `403 {error: "origin" | "csrf"}`.
 - **Undo** is 5 s on every booking and every move: the guest is put on the event (Google's invite),
   Google moves the event, our own confirmation email goes and the host is pushed only after it.

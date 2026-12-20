@@ -324,7 +324,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         type("Thanks \u{2014} I'll look at it tonight.")
         let send = element(MailID.send)
         let archiveToggle = element(MailID.archiveOnSend)
-        XCTAssertEqual(send.label, "Send", "the word Send, never a round arrow")
+        XCTAssertEqual(send.label, "Send and archive", "the word Send, never a round arrow, naming the archive it does")
         XCTAssertTrue(archiveToggle.exists)
         XCTAssertEqual(archiveToggle.value as? String, "1", "Archive-on-send defaults enabled")
         XCTAssertTrue(send.isHittable)

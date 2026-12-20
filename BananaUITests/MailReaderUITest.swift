@@ -84,6 +84,10 @@ final class MailReaderUITest: MailUITestCase {
         XCTAssertTrue(element("mail.invite.accepted").waitForExistence(timeout: 10))
         XCTAssertTrue(element("mail.invite.declined").exists)
         XCTAssertTrue(element("mail.invite.tentative").exists)
+        let day = Calendar.current.date(from: DateComponents(year: 2026, month: 10, day: 6, hour: 9)) ?? .distantPast
+        let shown = day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        let when = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", shown)).firstMatch
+        XCTAssertTrue(when.waitForExistence(timeout: 5), "the card shows the meeting the sample invitation describes, \(shown): \(app.debugDescription)")
     }
 
     func testUnreadableSenderHasAVisibleFallbackInListAndReader() {

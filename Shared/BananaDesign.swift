@@ -155,35 +155,38 @@ enum DS {
         static let selection = Color.primary.opacity(0.08)
         static let todayWash = accent.opacity(Tint.wash)
 
-        static let quietText: Color = adaptive(light: 0x6C6C70, dark: 0x98989D,
-                                               lightHighContrast: 0x48484A, darkHighContrast: 0xC7C7CC)
+        private static let quiet = (light: UInt32(0x6C6C70), dark: UInt32(0x98989D),
+                                    lightHighContrast: UInt32(0x48484A), darkHighContrast: UInt32(0xC7C7CC))
 
-        private static func adaptive(light: UInt32, dark: UInt32, lightHighContrast: UInt32, darkHighContrast: UInt32) -> Color {
-            func rgb(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
-                (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
+        #if os(iOS)
+        static let quietInk = UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark, high = traits.accessibilityContrast == .high
+            let (r, g, b) = rgb(isDark ? (high ? quiet.darkHighContrast : quiet.dark) : (high ? quiet.lightHighContrast : quiet.light))
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
+        }
+        static let quietText = Color(uiColor: quietInk)
+        #elseif os(macOS)
+        static let quietInk = NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+            let hex: UInt32 = switch match {
+            case .darkAqua: quiet.dark
+            case .accessibilityHighContrastAqua: quiet.lightHighContrast
+            case .accessibilityHighContrastDarkAqua: quiet.darkHighContrast
+            default: quiet.light
             }
-            #if os(iOS)
-            return Color(uiColor: UIColor { traits in
-                let isDark = traits.userInterfaceStyle == .dark, high = traits.accessibilityContrast == .high
-                let (r, g, b) = rgb(isDark ? (high ? darkHighContrast : dark) : (high ? lightHighContrast : light))
-                return UIColor(red: r, green: g, blue: b, alpha: 1)
-            })
-            #elseif os(macOS)
-            return Color(nsColor: NSColor(name: nil) { appearance in
-                let match = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
-                let hex: UInt32 = switch match {
-                case .darkAqua: dark
-                case .accessibilityHighContrastAqua: lightHighContrast
-                case .accessibilityHighContrastDarkAqua: darkHighContrast
-                default: light
-                }
-                let (r, g, b) = rgb(hex)
-                return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
-            })
-            #else
-            let (r, g, b) = rgb(dark)
+            let (r, g, b) = rgb(hex)
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        }
+        static let quietText = Color(nsColor: quietInk)
+        #else
+        static let quietText: Color = {
+            let (r, g, b) = rgb(quiet.dark)
             return Color(red: r, green: g, blue: b)
-            #endif
+        }()
+        #endif
+
+        private static func rgb(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+            (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
         }
     }
 

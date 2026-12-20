@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, DAY, pushToken } from "./helpers.js";
 import { fakeGmail } from "./fake-gmail.js";
-import { sha256Hex } from "../src/crypto.js";
+import { sha256Hex, createVault } from "../src/crypto.js";
 import * as box from "../src/mail-mailbox.js";
+import { createMailbox, contentKey, contentAAD, TEXT_KEY } from "../src/mailbox.js";
+import { mailContent, CONTENT_BYTES_MOST, CONTENT_FETCH_CONCURRENCY } from "../src/mail-sync.js";
 import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
 import { DatabaseSync } from "node:sqlite";
 
@@ -1155,4 +1157,301 @@ test("delayed mail uses topmost Received delivery time and minimal reads never r
     },
   }, { floor: 250, now: wed + 4_000 });
   assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, wed);
+});
+
+test("Mailbox.contents batches 50 IDs in 10 or fewer SQLite statements using primary key lookups", async () => {
+  const db = new DatabaseSync(":memory:");
+  const basePort = sqlitePort(db);
+  let recording = false;
+  const executed = [];
+  const plans = [];
+  const port = {
+    exec(sql, ...args) {
+      if (recording) {
+        executed.push({ sql, args });
+        if (/^\s*(SELECT|UPDATE|DELETE)\b/i.test(sql)) {
+          plans.push({
+            sql,
+            details: db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail).join("\n"),
+          });
+        }
+      }
+      return basePort.exec(sql, ...args);
+    },
+    transaction(fn) {
+      return basePort.transaction(fn);
+    },
+  };
+  let clock = Date.UTC(2026, 9, 15);
+  const s = setup();
+  const mb = createMailbox({
+    port,
+    deps: { ...s.deps, db: { ...s.deps.db, run: async () => {} }, now: () => clock },
+    vault: createVault(s.deps.config.tokenKey, s.deps.random),
+    blobs: s.deps.blobs,
+    alarm: { set() {} },
+  });
+  await mb.ensure({ sub: "sub-noor", email: EMAIL, account: "acc-1" });
+  const ids = [];
+  for (let i = 1; i <= 50; i++) {
+    const id = `m${i}`;
+    ids.push(id);
+    box.applyRead(port, { id, threadId: `t${i}`, labelIds: ["INBOX"], historyId: String(100 + i), internalDate: String(clock) }, { now: clock });
+    box.markCached(port, id, 2000 + i, clock);
+    if (i % 2 === 0) box.textDone(port, id, 1, 500 + i);
+  }
+  box.applyRead(port, { id: "m-gone", threadId: "t-gone", labelIds: ["INBOX"], historyId: "200", internalDate: String(clock) }, { now: clock });
+  box.applyGone(port, "m-gone", { now: clock });
+  box.applyRead(port, { id: "m-uncached", threadId: "t-uncached", labelIds: ["INBOX"], historyId: "201", internalDate: String(clock) }, { now: clock });
+
+  clock += 60_000;
+  recording = true;
+  const states = await mb.contents(ids);
+  recording = false;
+
+  assert.equal(states.length, 50);
+  assert.deepEqual(states.map((st) => st.id), ids);
+  assert.ok(executed.length <= 10, `expected <= 10 SQLite statements for 50 IDs, got ${executed.length}`);
+  assert.equal(states[0].bytes, 2001);
+  assert.equal(states[0].textKey, undefined);
+  assert.equal(states[1].bytes, 2002);
+  assert.equal(states[1].textBytes, 502);
+  assert.ok(states[1].textKey);
+  assert.equal(basePort.exec("SELECT used_at FROM msg WHERE id = ?", "m1")[0].used_at, clock);
+  assert.equal(basePort.exec("SELECT used_at FROM msg WHERE id = ?", "m50")[0].used_at, clock);
+
+  const batchedPlans = plans.filter((p) => p.sql.includes("IN ("));
+  assert.equal(batchedPlans.length, 3);
+  for (const plan of batchedPlans) {
+    assert.match(plan.details, /SEARCH/, `${plan.sql} -> ${plan.details}`);
+    assert.doesNotMatch(plan.details, /\bSCAN\b/, `${plan.sql} -> ${plan.details}`);
+  }
+
+  const mixed = await mb.contents(["m-gone", "m-uncached", "m-missing", "m2"]);
+  assert.deepEqual(mixed.map((st) => ({ id: st.id, gone: st.gone, missing: st.missing, hasKey: Boolean(st.key) })), [
+    { id: "m-gone", gone: true, missing: undefined, hasKey: false },
+    { id: "m-uncached", gone: undefined, missing: true, hasKey: false },
+    { id: "m-missing", gone: undefined, missing: true, hasKey: false },
+    { id: "m2", gone: undefined, missing: undefined, hasKey: true },
+  ]);
+
+  plans.length = 0;
+  recording = true;
+  await mb.lost(["m1", "m2", "m3"]);
+  recording = false;
+  const lostPlans = plans.filter((p) => p.sql.includes("IN ("));
+  assert.equal(lostPlans.length, 3);
+  for (const plan of lostPlans) {
+    assert.match(plan.details, /SEARCH/, `${plan.sql} -> ${plan.details}`);
+    assert.doesNotMatch(plan.details, /\bSCAN\b/, `${plan.sql} -> ${plan.details}`);
+  }
+  assert.equal(basePort.exec("SELECT cached FROM msg WHERE id = ?", "m2")[0].cached, 0);
+  assert.equal(basePort.exec("SELECT state FROM text WHERE id = ?", "m2").length, 0);
+});
+
+test("mailContent pre-slices cached bytes, preserves order, falls back on text errors, cancels overflow streams, and batches lost", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  s.google.person("noor", "sub-noor", EMAIL, "mail-noor", { scopes: "https://www.googleapis.com/auth/gmail.modify" });
+  const user = (await s.signIn("noor", device("device-phone", { capabilities: ["mail"] }))).json;
+  await s.db.run("INSERT INTO feature_access VALUES (?,?,1,NULL,?)", user.account.id, "email", s.now());
+  await s.db.run("INSERT INTO mail_mailboxes (google_sub, account_id, created_at, read_at) VALUES (?, ?, ?, ?)", "sub-noor", user.account.id, s.now(), s.now());
+
+  const enc = new TextEncoder();
+  const store = new Map();
+  const sealInto = async (key, aad, value, sizeOverride) => {
+    const sealed = await vault.sealBytes(aad, enc.encode(JSON.stringify(value)));
+    store.set(key, { bytes: sealed, size: sizeOverride ?? sealed.length });
+  };
+  const keyOf = (id, att = null) => contentKey("sub-noor", id, att);
+  const aadOf = (id, att = null) => contentAAD("sub-noor", id, att);
+
+  const kCorrupt1 = await keyOf("m-corrupt-1");
+  const kCorrupt1Text = await keyOf("m-corrupt-1", TEXT_KEY);
+  const kOk1 = await keyOf("m-ok-1");
+  const kOk1Text = await keyOf("m-ok-1", TEXT_KEY);
+  const kCorrupt2 = await keyOf("m-corrupt-2");
+  const kOk2 = await keyOf("m-ok-2");
+  const kOk2Text = await keyOf("m-ok-2", TEXT_KEY);
+  const kLater = await keyOf("m-later");
+
+  store.set(kCorrupt1, { bytes: new Uint8Array([1, 2, 3, 4]), size: 4 });
+  await sealInto(kCorrupt1Text, aadOf("m-corrupt-1", TEXT_KEY), { version: 1, parts: [{ partId: "1", name: "a.txt", text: "unused" }] });
+  await sealInto(kOk1, aadOf("m-ok-1"), { id: "m-ok-1", labelIds: ["OLD"], historyId: "1" });
+  store.set(kOk1Text, { bytes: new Uint8Array([9, 9, 9]), size: 3 });
+  await sealInto(kOk2, aadOf("m-ok-2"), { id: "m-ok-2", labelIds: ["OLD"], historyId: "2" });
+  await sealInto(kOk2Text, aadOf("m-ok-2", TEXT_KEY), { version: 1, parts: [{ partId: "2", name: "notes.txt", text: "hello" }] });
+  await sealInto(kLater, aadOf("m-later"), { id: "m-later" });
+
+  const requestedKeys = [];
+  const cancelledKeys = [];
+  const lostCalls = [];
+  const fakeBlobs = {
+    async get(key) {
+      requestedKeys.push(key);
+      const item = store.get(key);
+      if (!item) return null;
+      let sent = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(item.bytes);
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelledKeys.push(key);
+        },
+      });
+      return { body, size: item.size };
+    },
+  };
+  const fakeMailbox = {
+    async contents() {
+      return [
+        { id: "m-gone", gone: true },
+        { id: "m-uncached", missing: true },
+        { id: "m-corrupt-1", key: kCorrupt1, aad: aadOf("m-corrupt-1"), bytes: 100, textKey: kCorrupt1Text, textAAD: aadOf("m-corrupt-1", TEXT_KEY), textBytes: 100, known: true, labels: ["INBOX"], history: 10 },
+        { id: "m-ok-1", key: kOk1, aad: aadOf("m-ok-1"), bytes: 3 * 1024 * 1024, textKey: kOk1Text, textAAD: aadOf("m-ok-1", TEXT_KEY), textBytes: 1 * 1024 * 1024, known: false, labels: [], history: 0 },
+        { id: "m-corrupt-2", key: kCorrupt2, aad: aadOf("m-corrupt-2"), bytes: 100, known: true, labels: ["INBOX"], history: 20 },
+        { id: "m-ok-2", key: kOk2, aad: aadOf("m-ok-2"), bytes: 3 * 1024 * 1024, textKey: kOk2Text, textAAD: aadOf("m-ok-2", TEXT_KEY), textBytes: 0, known: true, labels: ["INBOX", "STARRED"], history: 999 },
+        { id: "m-later", key: kLater, aad: aadOf("m-later"), bytes: 3 * 1024 * 1024, known: true, labels: ["INBOX"], history: 30 },
+      ];
+    },
+    async lost(ids) {
+      lostCalls.push(ids);
+    },
+  };
+
+  const deps = { ...s.deps, blobs: fakeBlobs, mailboxes: { get: () => fakeMailbox } };
+  const ids = ["m-gone", "m-uncached", "m-corrupt-1", "m-ok-1", "m-corrupt-2", "m-ok-2", "m-later"];
+  const answer = await mailContent(deps, vault, user.account.id, { email: EMAIL, ids });
+
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.version, 1);
+  assert.deepEqual(answer.body.messages.map((m) => m.id), ids);
+  assert.deepEqual(answer.body.messages[0], { id: "m-gone", gone: true });
+  assert.deepEqual(answer.body.messages[1], { id: "m-uncached", missing: true });
+  assert.deepEqual(answer.body.messages[2], { id: "m-corrupt-1", missing: true });
+  assert.equal(answer.body.messages[3].message.id, "m-ok-1");
+  assert.deepEqual(answer.body.messages[3].message.labelIds, ["OLD"]);
+  assert.equal(answer.body.messages[3].attachmentText, undefined);
+  assert.deepEqual(answer.body.messages[4], { id: "m-corrupt-2", missing: true });
+  assert.equal(answer.body.messages[5].message.id, "m-ok-2");
+  assert.deepEqual(answer.body.messages[5].message.labelIds, ["INBOX", "STARRED"]);
+  assert.equal(answer.body.messages[5].message.historyId, "999");
+  assert.deepEqual(answer.body.messages[5].attachmentText, [{ partId: "2", name: "notes.txt", text: "hello" }]);
+  assert.deepEqual(answer.body.messages[6], { id: "m-later", later: true });
+  assert.equal(requestedKeys.includes(kLater), false);
+  assert.equal(cancelledKeys.includes(kCorrupt1Text), true);
+  assert.deepEqual(lostCalls, [["m-corrupt-1", "m-corrupt-2"]]);
+
+  const kOver1 = await keyOf("m-over-1");
+  const kOver2 = await keyOf("m-over-2");
+  const kOver2Text = await keyOf("m-over-2", TEXT_KEY);
+  await sealInto(kOver1, aadOf("m-over-1"), { id: "m-over-1" }, 5 * 1024 * 1024);
+  await sealInto(kOver2, aadOf("m-over-2"), { id: "m-over-2" }, 5 * 1024 * 1024);
+  await sealInto(kOver2Text, aadOf("m-over-2", TEXT_KEY), { version: 1, parts: [{ partId: "1", name: "x.txt", text: "x" }] });
+  let releaseOver2;
+  const over2Gate = new Promise((resolve) => { releaseOver2 = resolve; });
+  cancelledKeys.length = 0;
+  const overflowBlobs = {
+    async get(key) {
+      if (key === kOver2 || key === kOver2Text) await over2Gate;
+      const result = await fakeBlobs.get(key);
+      if (key === kOver1) setTimeout(releaseOver2, 10);
+      return result;
+    },
+  };
+  const overflowMailbox = {
+    async contents() {
+      return [
+        { id: "m-over-1", key: kOver1, aad: aadOf("m-over-1"), bytes: 1000, known: true, labels: ["INBOX"], history: 1 },
+        { id: "m-over-2", key: kOver2, aad: aadOf("m-over-2"), bytes: 1000, textKey: kOver2Text, textAAD: aadOf("m-over-2", TEXT_KEY), textBytes: 100, known: true, labels: ["INBOX"], history: 2 },
+      ];
+    },
+    async lost() {},
+  };
+  const overflowAnswer = await mailContent(
+    { ...s.deps, blobs: overflowBlobs, mailboxes: { get: () => overflowMailbox } },
+    vault,
+    user.account.id,
+    { email: EMAIL, ids: ["m-over-1", "m-over-2"] },
+  );
+  assert.equal(overflowAnswer.status, 200);
+  assert.equal(overflowAnswer.body.messages[0].message.id, "m-over-1");
+  assert.deepEqual(overflowAnswer.body.messages[1], { id: "m-over-2", later: true });
+  assert.ok(cancelledKeys.includes(kOver2), "overflow body stream must be cancelled");
+  assert.ok(cancelledKeys.includes(kOver2Text), "overflow attachment text stream must be cancelled");
+  assert.equal(CONTENT_BYTES_MOST, 8 * 1024 * 1024);
+});
+
+test("mailContent fetches 50 messages with attachment text concurrently under 250 ms at 20 ms R2 delay", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  s.google.person("noor", "sub-noor", EMAIL, "mail-noor", { scopes: "https://www.googleapis.com/auth/gmail.modify" });
+  const user = (await s.signIn("noor", device("device-phone", { capabilities: ["mail"] }))).json;
+  await s.db.run("INSERT INTO feature_access VALUES (?,?,1,NULL,?)", user.account.id, "email", s.now());
+  await s.db.run("INSERT INTO mail_mailboxes (google_sub, account_id, created_at, read_at) VALUES (?, ?, ?, ?)", "sub-noor", user.account.id, s.now(), s.now());
+
+  const enc = new TextEncoder();
+  const store = new Map();
+  const states = [];
+  const ids = [];
+  for (let i = 1; i <= 50; i++) {
+    const id = `m${i}`;
+    ids.push(id);
+    const key = await contentKey("sub-noor", id);
+    const aad = contentAAD("sub-noor", id);
+    const textKey = await contentKey("sub-noor", id, TEXT_KEY);
+    const textAAD = contentAAD("sub-noor", id, TEXT_KEY);
+    const bodySealed = await vault.sealBytes(aad, enc.encode(JSON.stringify({ id, payload: { headers: [{ name: "Subject", value: `Subject ${id}` }] } })));
+    const textSealed = await vault.sealBytes(textAAD, enc.encode(JSON.stringify({ version: 1, parts: [{ partId: "1", name: `file-${i}.txt`, text: `text ${i}` }] })));
+    store.set(key, bodySealed);
+    store.set(textKey, textSealed);
+    states.push({ id, key, aad, bytes: bodySealed.length, textKey, textAAD, textBytes: textSealed.length, known: true, labels: ["INBOX"], history: 100 + i });
+  }
+
+  let inFlight = 0;
+  let maxConcurrentR2 = 0;
+  let totalR2Gets = 0;
+  const mockBlobs = {
+    async get(key) {
+      totalR2Gets++;
+      inFlight++;
+      if (inFlight > maxConcurrentR2) maxConcurrentR2 = inFlight;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const bytes = store.get(key);
+        if (!bytes) return null;
+        return { body: new Blob([bytes]).stream(), size: bytes.length };
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+  const mockMailbox = {
+    async contents() { return states; },
+    async lost() { assert.fail("no lost blobs expected"); },
+  };
+
+  const started = performance.now();
+  const answer = await mailContent(
+    { ...s.deps, blobs: mockBlobs, mailboxes: { get: () => mockMailbox } },
+    vault,
+    user.account.id,
+    { email: EMAIL, ids },
+  );
+  const elapsedMs = performance.now() - started;
+
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.messages.length, 50);
+  assert.deepEqual(answer.body.messages.map((m) => m.id), ids);
+  assert.equal(answer.body.messages[0].message.payload.headers[0].value, "Subject m1");
+  assert.equal(answer.body.messages[49].attachmentText[0].text, "text 50");
+  assert.equal(totalR2Gets, 100);
+  assert.ok(maxConcurrentR2 > 1, `expected concurrent R2 reads, got maxConcurrentR2=${maxConcurrentR2}`);
+  assert.ok(maxConcurrentR2 <= CONTENT_FETCH_CONCURRENCY * 2, `expected bounded R2 concurrency <= ${CONTENT_FETCH_CONCURRENCY * 2}, got ${maxConcurrentR2}`);
+  assert.ok(elapsedMs < 250, `expected 50-message batch < 250 ms at 20 ms R2 delay, got ${elapsedMs.toFixed(1)} ms`);
 });

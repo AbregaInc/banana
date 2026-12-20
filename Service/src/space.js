@@ -114,6 +114,15 @@ export const visible = (state) => state.deleted === null || Object.values(state.
 const meta = (port, key) => port.exec("SELECT value FROM meta WHERE key = ?", key)[0]?.value ?? null;
 const setMeta = (port, key, value) =>
   port.exec("INSERT INTO meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, String(value));
+function cachedCounts(port, expectedHead) {
+  const cached = meta(port, "counts");
+  if (!cached) return null;
+  try {
+    const c = JSON.parse(cached);
+    if (c && c.head === String(expectedHead) && c.counts && typeof c.counts === "object" && !Array.isArray(c.counts)) return c.counts;
+  } catch { }
+  return null;
+}
 const parseRecord = (row) => row && { fields: JSON.parse(row.fields), clocks: JSON.parse(row.clocks), deleted: row.deleted ?? null };
 const isBlobRef = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && own(v, "$blob");
 const bytes = (text) => encoder.encode(text).length;
@@ -191,6 +200,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const startHlc = meta(port, "hlc") ?? "";
     let head = startHead, hlc = startHlc;
     let webRevisions;
+    const countDeltas = new Map();
     const most = now + MOST_AHEAD;
     const applied = [], rejected = [], accepted = [];
     let trashed = 0;
@@ -215,7 +225,9 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         const previous = d.before === null ? null : canonical(d.before);
         const current = canonical(d.after);
         const cost = 32 + bytes(key.type) + bytes(key.id) + bytes(String(device)) + bytes(previous ?? "") + bytes(current);
-        const removing = before && visible(before) && !visible(after) && !Object.keys(change.set).length;
+        const beforeVisible = Boolean(before && visible(before));
+        const afterVisible = visible(after);
+        const removing = beforeVisible && !afterVisible && !Object.keys(change.set).length;
         if (!removing && !budgetReady) {
           rejected.push({ ...key, reason: "budget_initializing" });
           continue;
@@ -227,9 +239,10 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         budget.edits++;
         budget.edit_bytes += cost;
         head++;
+        if (beforeVisible !== afterVisible) countDeltas.set(key.type, (countDeltas.get(key.type) ?? 0) + (afterVisible ? 1 : -1));
         if(WEB_STATUS_TYPES.has(key.type)){
-          const beforeContent=before&&visible(before)?canonical(before.fields):null;
-          const afterContent=visible(after)?fieldsText:null;
+          const beforeContent=beforeVisible?canonical(before.fields):null;
+          const afterContent=afterVisible?fieldsText:null;
           if(beforeContent!==afterContent){
             webRevisions??=JSON.parse(meta(port,"web-revisions")??"{}");
             webRevisions[key.type]=head;
@@ -255,13 +268,24 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
           }
         }
         for (const c of [...Object.values(change.clocks), change.delete]) if (c !== null && c > hlc) hlc = c;
-        const op = before === null ? "create" : visible(before) && !visible(after) ? "delete" : "update";
+        const op = before === null ? "create" : beforeVisible && !afterVisible ? "delete" : "update";
         accepted.push(entry.tier === "T2" ? { type: key.type, op }
           : { type: key.type, op, day: dayOf(entry, after.fields), fields: Object.fromEntries(entry.analytics.filter((f) => own(after.fields, f)).map((f) => [f, after.fields[f]])) });
       }
       applied.push({ ...key, clocks: after.clocks, deleted: after.deleted });
     }
-    if (head !== startHead) setMeta(port, "head", head);
+    if (head !== startHead) {
+      setMeta(port, "head", head);
+      const cached = cachedCounts(port, startHead);
+      if (cached) {
+        for (const [type, change] of countDeltas) {
+          const next = (cached[type] ?? 0) + change;
+          if (next > 0) cached[type] = next;
+          else delete cached[type];
+        }
+        setMeta(port, "counts", JSON.stringify({ head: String(head), counts: cached }));
+      }
+    }
     if (webRevisions) setMeta(port, "web-revisions", JSON.stringify(webRevisions));
     if (hlc !== startHlc) setMeta(port, "hlc", hlc);
     if (space && (trashed || meta(port, "space") === null)) setMeta(port, "space", space);
@@ -378,7 +402,15 @@ export function withdrawConsent(port, kind, { space } = {}) {
     const records = port.exec(`SELECT COUNT(*) AS n FROM records WHERE type IN (${marks})`, ...T2_TYPES)[0].n;
     port.exec(`DELETE FROM records WHERE type IN (${marks})`, ...T2_TYPES);
     if(records){const revisions=JSON.parse(meta(port,"web-revisions")??"{}"),revision=newEpoch();for(const type of T2_TYPES)revisions[type]=revision;setMeta(port,"web-revisions",JSON.stringify(revisions));}
-    port.exec("DELETE FROM meta WHERE key = 'counts'");
+    const head = meta(port, "head") ?? "0";
+    const cached = cachedCounts(port, head);
+    if (cached) {
+      let changed = false;
+      for (const type of T2_TYPES) {
+        if (own(cached, type)) { delete cached[type]; changed = true; }
+      }
+      if (changed) setMeta(port, "counts", JSON.stringify({ head, counts: cached }));
+    }
     port.exec(`DELETE FROM history WHERE type IN (${marks})`, ...T2_TYPES);
     port.exec(`DELETE FROM blob_refs WHERE type IN (${marks})`, ...T2_TYPES);
     const blobs = candidates.filter((sha) => !port.exec("SELECT 1 AS x FROM blob_refs WHERE sha = ? LIMIT 1", sha).length
@@ -408,13 +440,12 @@ export function list(port, type) {
 export function counts(port) {
   ready(port);
   const head = meta(port, "head") ?? "0";
-  const cached = meta(port, "counts");
-  if (cached) {
-    try { const c = JSON.parse(cached); if (c.head === head) return c.counts; } catch { }
-  }
+  const cached = cachedCounts(port, head);
+  if (cached) return cached;
   const out = {};
   for (const r of port.exec("SELECT type, clocks, deleted FROM records")) {
-    if (visible({ clocks: JSON.parse(r.clocks), deleted: r.deleted ?? null })) out[r.type] = (out[r.type] ?? 0) + 1;
+    const deleted = r.deleted ?? null;
+    if (deleted === null || visible({ clocks: JSON.parse(r.clocks), deleted })) out[r.type] = (out[r.type] ?? 0) + 1;
   }
   setMeta(port, "counts", JSON.stringify({ head, counts: out }));
   return out;
@@ -826,12 +857,14 @@ export function setCalendarPreference(port, { calendarID, preference, enabled, n
     if (counter > 65535) { wall++; counter = 0; }
     const clock = `${String(wall).padStart(13, "0")}.${counter.toString(16).padStart(4, "0")}.web`;
     if (bytes(canonical(fields)) > MOST_FIELD_BYTES) return { error: "too_large" };
-    const clocks = { ...before.clocks, v: clock }, head = Number(meta(port, "head") ?? 0) + 1;
+    const clocks = { ...before.clocks, v: clock }, startHead = Number(meta(port, "head") ?? 0), head = startHead + 1;
     const after = { fields, clocks, deleted: before.deleted };
     port.exec("UPDATE records SET fields = ?, clocks = ?, seq = ? WHERE type = ? AND id = ?", canonical(fields), canonical(clocks), head, type, id);
     port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
       head, type, id, "web", now, canonical(before), canonical(after));
     setMeta(port, "head", head); setMeta(port, "hlc", clock);
+    const cached = cachedCounts(port, startHead);
+    if (cached) setMeta(port, "counts", JSON.stringify({ head: String(head), counts: cached }));
     const revisions=JSON.parse(meta(port,"web-revisions")??"{}");revisions[type]=head;setMeta(port,"web-revisions",JSON.stringify(revisions));
     return { settings: snapshot.settings, updatedAt: snapshot.updatedAt };
   });
