@@ -315,7 +315,7 @@ actor AppleRuntimeHost {
                 result = String(decoding: (try? JSONSerialization.data(withJSONObject: errorObject)) ?? Data("{}".utf8), as: UTF8.self)
             }
             let cancelled = Task.isCancelled
-            await MainActor.run {
+            await MainActor.run { [outcome, outputBytes] in
                 PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.providerModel(request), outcome: cancelled ? "cancelled" : outcome,
                     inputBytes: request.utf8.count, outputBytes: outputBytes)
             }
@@ -355,7 +355,7 @@ actor AppleRuntimeHost {
                 result = Self.encodeError(error)
             }
             let cancelled = Task.isCancelled
-            await MainActor.run {
+            await MainActor.run { [outcome, outputBytes] in
                 PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.tool(request),
                     outcome: cancelled ? "cancelled" : outcome, inputBytes: request.utf8.count, outputBytes: outputBytes)
             }
