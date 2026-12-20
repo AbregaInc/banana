@@ -1,7 +1,6 @@
 #if BANANA_AI
 import Combine
 import Foundation
-import JavaScriptCore
 #if os(iOS)
 import UIKit
 #elseif os(macOS)
@@ -324,7 +323,7 @@ final class AssistantStore: ObservableObject {
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.host?.stop()
+                if let host = self?.host { Task { await host.stop() } }
                 MacLocalInference.shared.stop()
             }
         })
@@ -361,162 +360,186 @@ final class AssistantStore: ObservableObject {
         return (ModuleStore.shared.includes(.email), workouts, podcasts)
     }
 
-    private func makeHost() throws -> AppleRuntimeHost {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let host = try AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { [weak self] message, passed in
-            if !passed { self?.error = message }
+    private func executeToolRequest(_ request: String, generation: UInt64) async throws -> String {
+        AssistantStreamingState.shared.clear()
+        guard historyGeneration == generation else { throw AssistantFailure(message: "The assistant is unavailable.") }
+        #if !BANANA_PUBLIC
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
+           let args = value["arguments"] as? [String: Any] {
+            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            guard desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
+                throw AssistantFailure(message: "Select the on-device model to read an email thread.")
+            }
+            #endif
+            switch name {
+            case "read_mail_inbox":
+                return try await AssistantWorkspace.readMailInbox(args)
+            case "read_mail_attachments":
+                return try await AssistantWorkspace.readMailAttachments(args)
+            default:
+                return try await AssistantWorkspace.readMailThread(args)
+            }
         }
-        let generation = historyGeneration
-        host.toolHandler = { [weak self] request in
-            guard let self, self.historyGeneration == generation else { throw AssistantFailure(message: "The assistant is unavailable.") }
-            #if !BANANA_PUBLIC
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
-               let args = value["arguments"] as? [String: Any] {
-                #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "check_calendar_interval", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.checkCalendarInterval(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "find_free_time", let args = value["arguments"] as? [String: Any] {
+            #if DEBUG && BANANA_MODULE_NOTES
+            if diagnostic && SmartScheduleStore.isStoreCapture {
+                return try AssistantFixtureTools.execute(request, directory: fixtureDirectory)
+            }
+            #endif
+            return try await AssistantCapabilities.freeTime(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "list_calendar_events", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.listCalendarEvents(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "search_contacts", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.searchContacts(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_booking_link", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readBookingLink(args)
+        }
+        #if !BANANA_PUBLIC
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_personal_context", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readPersonalContext(args)
+        }
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readWorkouts(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_sleep_health", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readSleepHealth(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "list_tasks", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.listTasks(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_routines", let args = value["arguments"] as? [String: Any] {
+            return try AssistantCapabilities.readRoutines(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_weather", let args = value["arguments"] as? [String: Any] {
+            return try AssistantCapabilities.readWeather(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
+            return try await AssistantCapabilities.readPodcasts(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_podcast_transcript" {
+            let args = value["arguments"] as? [String: Any] ?? [:]
+            return try await AssistantCapabilities.readPodcastTranscript(args)
+        }
+        #if BANANA_MODULE_FOOD
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "read_nutrients", let args = value["arguments"] as? [String: Any] {
+            await WellnessStore.shared.whenLoaded()
+            return try await AssistantNutrition.readNutrients(args)
+        }
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "nutrition_view", let args = value["arguments"] as? [String: Any] {
+            await WellnessStore.shared.whenLoaded()
+            #if DEBUG
+            if AppSupport.isPiUITest && WellnessStore.shared.meals.isEmpty { WellnessStore.shared.injectPreviewData() }
+            #endif
+            return try AssistantNutrition.validateRequest(args)
+        }
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+           value["name"] as? String == "app_workspace", let args = value["arguments"] as? [String: Any],
+           let operation = value["operationId"] as? String {
+            #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            let draftKind = args["kind"] as? String
+            let draftMode = (args["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let isReplyOrForwardDraft = draftKind == "mailDraft" && ((draftMode != nil && draftMode != "new" && draftMode != "compose") || args["selectionKey"] != nil || args["query"] != nil || args["sender"] != nil)
+            let needsDeviceMailEvidence = draftKind == "mailTriage" || isReplyOrForwardDraft
+            if needsDeviceMailEvidence {
+                guard desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
                     throw AssistantFailure(message: "Select the on-device model to read an email thread.")
                 }
-                #endif
-                switch name {
-                case "read_mail_inbox":
-                    return try await AssistantWorkspace.readMailInbox(args)
-                case "read_mail_attachments":
-                    return try await AssistantWorkspace.readMailAttachments(args)
-                default:
-                    return try await AssistantWorkspace.readMailThread(args)
-                }
             }
             #endif
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "check_calendar_interval", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.checkCalendarInterval(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "find_free_time", let args = value["arguments"] as? [String: Any] {
-                #if DEBUG && BANANA_MODULE_NOTES
-                if self.diagnostic && SmartScheduleStore.isStoreCapture {
-                    return try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
-                }
-                #endif
-                return try await AssistantCapabilities.freeTime(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "list_calendar_events", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.listCalendarEvents(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "search_contacts", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.searchContacts(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_booking_link", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.readBookingLink(args)
-            }
             #if !BANANA_PUBLIC
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_personal_context", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.readPersonalContext(args)
-            }
-            #endif
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_workouts", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.readWorkouts(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_sleep_health", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.readSleepHealth(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "list_tasks", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.listTasks(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_routines", let args = value["arguments"] as? [String: Any] {
-                return try AssistantCapabilities.readRoutines(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_weather", let args = value["arguments"] as? [String: Any] {
-                return try AssistantCapabilities.readWeather(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_podcasts", let args = value["arguments"] as? [String: Any] {
-                return try await AssistantCapabilities.readPodcasts(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_podcast_transcript" {
-                let args = value["arguments"] as? [String: Any] ?? [:]
-                return try await AssistantCapabilities.readPodcastTranscript(args)
-            }
-            #if BANANA_MODULE_FOOD
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "read_nutrients", let args = value["arguments"] as? [String: Any] {
-                await WellnessStore.shared.whenLoaded()
-                return try await AssistantNutrition.readNutrients(args)
-            }
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "nutrition_view", let args = value["arguments"] as? [String: Any] {
-                await WellnessStore.shared.whenLoaded()
-                #if DEBUG
-                if AppSupport.isPiUITest && WellnessStore.shared.meals.isEmpty { WellnessStore.shared.injectPreviewData() }
-                #endif
-                return try AssistantNutrition.validateRequest(args)
-            }
-            #endif
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
-               value["name"] as? String == "app_workspace", let args = value["arguments"] as? [String: Any],
-               let operation = value["operationId"] as? String {
-                #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-                let draftKind = args["kind"] as? String
-                let draftMode = (args["mode"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let isReplyOrForwardDraft = draftKind == "mailDraft" && ((draftMode != nil && draftMode != "new" && draftMode != "compose") || args["selectionKey"] != nil || args["query"] != nil || args["sender"] != nil)
-                let needsDeviceMailEvidence = draftKind == "mailTriage" || isReplyOrForwardDraft
-                if needsDeviceMailEvidence {
-                    guard self.desktopModel == nil || value["deviceEvidenceOnly"] as? Bool == true || DesktopAssistantLink.shared.allowPeerMail else {
-                        throw AssistantFailure(message: "Select the on-device model to read an email thread.")
-                    }
-                }
-                #endif
-                #if !BANANA_PUBLIC
-                if args["kind"] as? String == "search", args["section"] as? String == AppSection.mail.rawValue {
-                    let action = try await AssistantWorkspace.searchMail(args, operation: operation)
-                    return String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
-                }
-                #endif
-                #if BANANA_MODULE_FOOD
-                await WellnessStore.shared.whenLoaded()
-                #if DEBUG
-                if AppSupport.isPiUITest && WellnessStore.shared.meals.isEmpty { WellnessStore.shared.injectPreviewData() }
-                #endif
-                #endif
-                let action = try await AssistantWorkspace.prepare(args, operation: operation)
+            if args["kind"] as? String == "search", args["section"] as? String == AppSection.mail.rawValue {
+                let action = try await AssistantWorkspace.searchMail(args, operation: operation)
                 return String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
             }
-            #if DEBUG && BANANA_MODULE_NOTES
-            if self.diagnostic {
-                let result = try AssistantFixtureTools.execute(request, directory: self.fixtureDirectory)
-                self.updateFixtureCount()
-                if self.historyGeneration == generation { self.recordSavedNote(request) }
-                return result
-            }
             #endif
-            if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any], value["name"] as? String == "day_plan" {
-                await OccurrenceStore.shared.recomputeIfStale(reason: "assistant day plan")
-            }
-            let result = try await AssistantCapabilities.execute(request)
-            if self.historyGeneration == generation { self.recordSavedNote(request) }
+            #if BANANA_MODULE_FOOD
+            await WellnessStore.shared.whenLoaded()
+            #if DEBUG
+            if AppSupport.isPiUITest && WellnessStore.shared.meals.isEmpty { WellnessStore.shared.injectPreviewData() }
+            #endif
+            #endif
+            let action = try await AssistantWorkspace.prepare(args, operation: operation)
+            return String(decoding: try JSONEncoder().encode(action), as: UTF8.self)
+        }
+        #if DEBUG && BANANA_MODULE_NOTES
+        if diagnostic {
+            let result = try AssistantFixtureTools.execute(request, directory: fixtureDirectory)
+            updateFixtureCount()
+            if historyGeneration == generation { recordSavedNote(request) }
             return result
         }
-        if let tools = host.toolHandler {
-            host.toolHandler = { request in
-                AssistantStreamingState.shared.clear()
-                return try await tools(request)
+        #endif
+        if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any], value["name"] as? String == "day_plan" {
+            await OccurrenceStore.shared.recomputeIfStale(reason: "assistant day plan")
+        }
+        let result = try await AssistantCapabilities.execute(request)
+        if historyGeneration == generation { recordSavedNote(request) }
+        return result
+    }
+
+    private func generateWithAppleFoundation(_ raw: String, emitDelta: @escaping @MainActor (String) -> Void) async throws -> String {
+        defer { AssistantStreamingState.shared.clear() }
+        return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+    }
+
+    #if os(macOS)
+    private func generateWithLocalModel(_ raw: String, emitDelta: @escaping @MainActor (String) -> Void) async throws -> String {
+        defer { AssistantStreamingState.shared.clear() }
+        return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+    }
+    #endif
+
+    #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+    private func generateWithDesktopPeer(
+        _ raw: String,
+        emitStatus: @escaping @MainActor (String) -> Void,
+        emitDelta: @escaping @MainActor (String) -> Void
+    ) async throws -> String {
+        defer { AssistantStreamingState.shared.clear() }
+        if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+           input["backend"] as? String == "mac-local" {
+            do {
+                return try await DesktopAssistantLink.shared.generate(raw, onStatus: emitStatus, onTextDelta: emitDelta)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                if lastSentUsedPeer, let prompt = lastSentPromptText {
+                    failedPeerPrompt = prompt
+                }
+                throw AssistantFailure(message: error.localizedDescription)
             }
         }
-        host.eventHandler = { [weak self] event in
-            guard let self, self.historyGeneration == generation else { return }
-            self.receive(event)
-        }
+        return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+    }
+    #endif
+
+    private func makeHost() async throws -> AppleRuntimeHost {
+        let generation = historyGeneration
         let availability = currentModuleAvailability
         hostMailAvailable = availability.mail
         hostWorkoutsAvailable = availability.workouts
@@ -538,6 +561,8 @@ final class AssistantStore: ObservableObject {
         let emitDelta: @MainActor (String) -> Void = { [weak self] text in
             AssistantStreamingState.shared.update(text: text, for: self?.selected)
         }
+        var modelHandler: AppleRuntimeHost.AsyncHandler?
+        var modelStatusHandler: AppleRuntimeHost.ModelStatusHandler?
         #if os(macOS)
         hostUsesLocalModel = false
         hostLocalModelId = nil
@@ -548,15 +573,15 @@ final class AssistantStore: ObservableObject {
                 hostUsesLocalModel = true
                 hostLocalModelId = local.modelId
                 if AppSupport.isPiVerification { configuration["compactionKeepRecentTokens"] = 0 }
-                host.modelHandler = { raw in
-                    defer { AssistantStreamingState.shared.clear() }
-                    return try await MacLocalInference.shared.generate(raw, onTextDelta: emitDelta)
+                modelHandler = { [weak self] raw in
+                    guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                    return try await self.generateWithLocalModel(raw, emitDelta: emitDelta)
                 }
-                host.modelStatusHandler = { MacLocalInference.shared.status }
+                modelStatusHandler = { MacLocalInference.shared.statusSnapshot }
             } else {
-                host.modelHandler = { raw in
-                    defer { AssistantStreamingState.shared.clear() }
-                    return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+                modelHandler = { [weak self] raw in
+                    guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                    return try await self.generateWithAppleFoundation(raw, emitDelta: emitDelta)
                 }
             }
         }
@@ -573,44 +598,50 @@ final class AssistantStore: ObservableObject {
             let emitStatus: @MainActor (String) -> Void = { [weak self] status in
                 AssistantStreamingState.shared.updateStatus(status.isEmpty ? nil : status, for: self?.selected)
             }
-            host.modelHandler = { [weak self] raw in
-                defer { AssistantStreamingState.shared.clear() }
-                if let input = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
-                   input["backend"] as? String == "mac-local" {
-                    do {
-                        return try await DesktopAssistantLink.shared.generate(raw, onStatus: emitStatus, onTextDelta: emitDelta)
-                    } catch is CancellationError {
-                        throw CancellationError()
-                    } catch {
-                        if let self, self.lastSentUsedPeer, let prompt = self.lastSentPromptText {
-                            self.failedPeerPrompt = prompt
-                        }
-                        throw AssistantFailure(message: error.localizedDescription)
-                    }
-                }
-                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+            modelHandler = { [weak self] raw in
+                guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                return try await self.generateWithDesktopPeer(raw, emitStatus: emitStatus, emitDelta: emitDelta)
             }
-            host.modelStatusHandler = { desktopModel.status }
+            modelStatusHandler = { desktopModel.status }
         } else if !diagnostic {
-            host.modelHandler = { raw in
-                defer { AssistantStreamingState.shared.clear() }
-                return try await AppleFoundationModel.generate(raw, onTextDelta: emitDelta)
+            modelHandler = { [weak self] raw in
+                guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                return try await self.generateWithAppleFoundation(raw, emitDelta: emitDelta)
             }
         }
         #endif
         let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
-        host.context.setObject(config, forKeyedSubscript: "nativeAgentConfiguration" as NSString)
         guard let bootstrap = Bundle.main.url(forResource: "pi-bootstrap", withExtension: "js"),
               let agent = Bundle.main.url(forResource: "pi-agent", withExtension: "js") else {
             throw AssistantFailure(message: "The assistant resources are missing from this build.")
         }
-        try host.load(bootstrap: bootstrap, script: agent)
+        let host = AppleRuntimeHost(
+            databasePath: directory.appendingPathComponent("agent.sqlite").path,
+            toolHandler: { [weak self] request in
+                guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
+                return try await self.executeToolRequest(request, generation: generation)
+            },
+            modelHandler: modelHandler,
+            modelStatusHandler: modelStatusHandler,
+            eventHandler: { [weak self] event in
+                Task { @MainActor [weak self] in
+                    guard let self, self.historyGeneration == generation else { return }
+                    self.receive(event)
+                }
+            },
+            completion: { [weak self] message, passed in
+                guard !passed else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.historyGeneration == generation else { return }
+                    self.error = message
+                }
+            }
+        )
+        try await host.load(bootstrap: bootstrap, script: agent, nativeAgentConfiguration: config)
         return host
     }
 
-    private func makeSyncHost() throws -> AppleRuntimeHost {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let host = try AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { _, _ in }
+    private func makeSyncHost() async throws -> AppleRuntimeHost {
         let configuration: [String: Any] = [
             "testModel": diagnostic,
             "mailAvailable": false,
@@ -618,20 +649,32 @@ final class AssistantStore: ObservableObject {
             "podcastsAvailable": false,
         ]
         let config = String(decoding: try JSONSerialization.data(withJSONObject: configuration), as: UTF8.self)
-        host.context.setObject(config, forKeyedSubscript: "nativeAgentConfiguration" as NSString)
         guard let bootstrap = Bundle.main.url(forResource: "pi-bootstrap", withExtension: "js"),
               let agent = Bundle.main.url(forResource: "pi-agent", withExtension: "js") else {
             throw AssistantFailure(message: "The assistant resources are missing from this build.")
         }
-        try host.load(bootstrap: bootstrap, script: agent)
+        let host = AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { _, _ in }
+        try await host.load(bootstrap: bootstrap, script: agent, nativeAgentConfiguration: config)
         return host
     }
 
     private func refreshHostIfIdle() {
-        guard refreshHostPending, active, !busy, !sending, !changingConversation, !retryingInput, host?.hasPendingRequests != true,
+        guard refreshHostPending, active, !busy, !sending, !changingConversation, !retryingInput,
               !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
-        refreshHostPending = false
-        setActive(true)
+        guard let host else {
+            refreshHostPending = false
+            setActive(true)
+            return
+        }
+        let generation = historyGeneration
+        Task { @MainActor [weak self] in
+            guard let self, self.historyGeneration == generation,
+                  self.refreshHostPending, self.active, !self.busy, !self.sending, !self.changingConversation, !self.retryingInput,
+                  !(await host.hasPendingRequests),
+                  !FileManager.default.fileExists(atPath: self.pendingURL.path) else { return }
+            self.refreshHostPending = false
+            self.setActive(true)
+        }
     }
 
     func activate() { started = true; setActive(true) }
@@ -668,7 +711,7 @@ final class AssistantStore: ObservableObject {
                         self.desktopUnavailableReason = model == nil ? link.lastModelError : nil
                         if !self.busy && !self.sending
                             && (model != self.desktopModel || recipient != self.desktopRecipient || allowMail != self.hostAllowPeerMail) {
-                            self.host?.stop()
+                            await self.host?.stop()
                             self.host = nil
                             self.desktopModel = model
                             self.desktopRecipient = recipient
@@ -691,11 +734,13 @@ final class AssistantStore: ObservableObject {
                         }
                         let targetModelId = local ? resolved?.modelId : nil
                         if let host = self.host, local != self.hostUsesLocalModel || targetModelId != self.hostLocalModelId {
-                            if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
+                            let pending = await host.hasPendingRequests
+                            guard self.historyGeneration == generation, !Task.isCancelled, self.host === host else { return }
+                            if self.busy || self.sending || self.retryingInput || pending {
                                 self.refreshHostPending = true
                             } else {
                                 self.refreshHostPending = false
-                                host.stop(); self.host = nil
+                                await host.stop(); self.host = nil
                             }
                         }
                     }
@@ -703,15 +748,27 @@ final class AssistantStore: ObservableObject {
                     guard self.historyGeneration == generation, !Task.isCancelled else { return }
                     if let host = self.host, !self.diagnostic,
                        self.currentModuleAvailability != (self.hostMailAvailable, self.hostWorkoutsAvailable, self.hostPodcastsAvailable) {
-                        if self.busy || self.sending || self.retryingInput || host.hasPendingRequests {
+                        let pending = await host.hasPendingRequests
+                        guard self.historyGeneration == generation, !Task.isCancelled, self.host === host else { return }
+                        if self.busy || self.sending || self.retryingInput || pending {
                             self.refreshHostPending = true
                         } else {
                             self.refreshHostPending = false
-                            host.stop(); self.host = nil
+                            await host.stop(); self.host = nil
                         }
                     }
-                    if self.host?.isStopped == true { self.host?.stop(); self.host = nil }
-                    if self.host == nil { self.host = try self.makeHost() }
+                    if let existing = self.host, await existing.isStopped {
+                        await existing.stop()
+                        self.host = nil
+                    }
+                    if self.host == nil {
+                        let created = try await self.makeHost()
+                        guard self.historyGeneration == generation, !Task.isCancelled else {
+                            await created.stop()
+                            return
+                        }
+                        self.host = created
+                    }
                     self.active = true
                     _ = try await self.call("activate", ["selected": self.selected ?? UserDefaults.standard.string(forKey: self.selectionKey) ?? ""])
                     guard self.historyGeneration == generation else { return }
@@ -747,8 +804,9 @@ final class AssistantStore: ObservableObject {
                     guard self.historyGeneration == generation else { return }
                     #if DEBUG
                     self.verificationBackgrounds += 1
-                    self.verificationClosedResources = self.host?.resources ?? [:]
-                    self.writeVerificationState()
+                    let closedResources = await self.host?.resources ?? [:]
+                    self.verificationClosedResources = closedResources
+                    self.writeVerificationState(resources: closedResources)
                     #endif
                     #if os(iOS)
                     self.endBackgroundCleanup()
@@ -1002,8 +1060,9 @@ final class AssistantStore: ObservableObject {
         lastSentPromptText = nil
         #endif
         transitions?.cancel()
-        host?.stop()
+        let previousHost = host
         host = nil
+        if let previousHost { Task { await previousHost.stop() } }
         transitions = nil
         active = false
         busy = false
@@ -1301,14 +1360,14 @@ final class AssistantStore: ObservableObject {
             do {
                 AssistantStreamingState.shared.clear()
                 var deletedIds = self.diagnostic ? Set<String>() : Set(self.syncMirror.keys)
-                if !self.diagnostic, let liveHost = self.host, self.active, !liveHost.isStopped {
+                if !self.diagnostic, let liveHost = self.host, self.active, !(await liveHost.isStopped) {
                     if let exported = try? await self.exportFromHost(liveHost) {
                         for conversation in exported { deletedIds.insert(conversation.syncId) }
                     }
                 }
                 guard self.historyGeneration == generation else { return }
                 self.active = false
-                if let host = self.host { _ = try await host.request("deactivate"); host.stop() }
+                if let host = self.host { _ = try await host.request("deactivate"); await host.stop() }
                 guard self.historyGeneration == generation else { return }
                 self.host = nil
                 if self.diagnostic || AppSupport.isPiVerification {
@@ -1346,7 +1405,12 @@ final class AssistantStore: ObservableObject {
                     self.cloudRemovedSyncIDs.removeAll()
                     self.saveSyncMirrorToDisk()
                 }
-                self.host = try self.makeHost(); self.active = true
+                let created = try await self.makeHost()
+                guard self.historyGeneration == generation else {
+                    await created.stop()
+                    return
+                }
+                self.host = created; self.active = true
                 _ = try await self.call("activate")
                 guard self.historyGeneration == generation else { return }
                 if !self.diagnostic && !deletedIds.isEmpty {
@@ -1373,11 +1437,20 @@ final class AssistantStore: ObservableObject {
     }
 
     #if DEBUG
-    private func writeVerificationState() {
+    private func writeVerificationState(resources: [String: Int]? = nil) {
         guard ProcessInfo.processInfo.arguments.contains("--assistant-lifecycle-verify") else { return }
+        if resources == nil, let host {
+            let generation = historyGeneration
+            Task { @MainActor [weak self] in
+                let snapshot = await host.resources
+                guard let self, self.historyGeneration == generation else { return }
+                self.writeVerificationState(resources: snapshot)
+            }
+            return
+        }
         let state: [String: Any] = ["run": AssistantVerification.runIdentifier, "active": active, "busy": busy, "selected": selected ?? "",
                                   "backgrounds": verificationBackgrounds, "activations": verificationActivations,
-                                  "resources": host?.resources ?? [:], "fixtureNotes": fixtureNoteCount]
+                                  "resources": resources ?? [:], "fixtureNotes": fixtureNoteCount]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("pi-app-lifecycle-state.json")
         try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]).write(to: url, options: .atomic)
     }
@@ -1386,9 +1459,9 @@ final class AssistantStore: ObservableObject {
         await transitions?.value
         let conversation = selected
         _ = try await call("deactivate")
-        host?.stop(); host = nil; active = false
+        await host?.stop(); host = nil; active = false
         messages = []; conversations = []; selected = nil
-        host = try makeHost(); active = true
+        host = try await makeHost(); active = true
         _ = try await call("activate", ["selected": conversation ?? ""])
     }
 
@@ -1404,7 +1477,10 @@ final class AssistantStore: ObservableObject {
         guard host != nil, backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Save assistant work") { [weak self] in
             MainActor.assumeIsolated {
-                self?.host?.stop(); self?.host = nil; self?.active = false
+                let previousHost = self?.host
+                self?.host = nil
+                self?.active = false
+                if let previousHost { Task { await previousHost.stop() } }
                 self?.endBackgroundCleanup()
             }
         }
@@ -1502,30 +1578,35 @@ final class AssistantStore: ObservableObject {
         return try captured!.get()
     }
 
-    private var hasLiveHost: Bool {
+    private func hasLiveHost() async -> Bool {
         guard active, let host else { return false }
-        return !host.isStopped
+        return !(await host.isStopped)
     }
 
     private func withActiveOrTemporaryHost<T>(_ work: @MainActor (AppleRuntimeHost) async throws -> T) async throws -> T {
-        if active, let liveHost = host, !liveHost.isStopped {
-            return try await work(liveHost)
-        }
-        let started = ContinuousClock.now
-        let temp = try makeSyncHost()
-        let elapsed = started.duration(to: .now)
-        PlaybackDiagnostics.shared.log("🤖 assistant", "sync host started in \(Int(elapsed / .milliseconds(1))) ms")
-        do {
-            _ = try await temp.request("activate", payload: "{\"selected\":\"\"}")
-            let output = try await work(temp)
-            _ = try? await temp.request("deactivate")
-            temp.stop()
-            return output
-        } catch {
-            _ = try? await temp.request("deactivate")
-            temp.stop()
-            throw error
-        }
+        try await AssistantTemporaryHostLease.run(
+            liveHost: {
+                guard self.active, let liveHost = self.host, !(await liveHost.isStopped) else { return nil }
+                return liveHost
+            },
+            makeHost: {
+                let started = ContinuousClock.now
+                let temp = try await self.makeSyncHost()
+                let elapsed = started.duration(to: .now)
+                PlaybackDiagnostics.shared.log("🤖 assistant", "sync host started in \(Int(elapsed / .milliseconds(1))) ms")
+                return temp
+            },
+            activate: { temp in
+                _ = try await temp.request("activate", payload: "{\"selected\":\"\"}")
+            },
+            deactivate: { temp in
+                _ = try? await temp.request("deactivate")
+            },
+            stop: { temp in
+                await temp.stop()
+            },
+            work: { try await work($0) }
+        )
     }
 
     private func exportFromHost(_ runtimeHost: AppleRuntimeHost) async throws -> [AssistantSyncedConversation] {
@@ -1615,21 +1696,21 @@ final class AssistantStore: ObservableObject {
         let database = databaseURL, stampURL = syncStampURL
         let exported = FileManager.default.fileExists(atPath: syncMirrorURL.path) ? AssistantDatabaseStamp.load(from: stampURL) : nil
         let decision = AssistantSyncRefresh.decide(
-            liveHost: hasLiveHost,
+            liveHost: await hasLiveHost(),
             pendingCloudChanges: !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty,
             database: AssistantDatabaseStamp.read(database: database),
             exported: exported
         )
         guard decision == .export else { return }
         _ = try? await performSerializedSyncWork {
-            let temporary = !self.hasLiveHost
+            let temporary = !(await self.hasLiveHost())
             try await self.withActiveOrTemporaryHost { runtimeHost in
                 await self.applyPendingCloudSync(to: runtimeHost)
                 let exported = try await self.exportFromHost(runtimeHost)
                 guard self.historyGeneration == generation else { throw CancellationError() }
                 self.updateSyncMirror(with: exported, notifyChanges: true)
             }
-            guard temporary, !self.hasLiveHost, self.historyGeneration == generation else { return }
+            guard temporary, !(await self.hasLiveHost()), self.historyGeneration == generation else { return }
             try? AssistantDatabaseStamp.read(database: database)?.save(to: stampURL)
         }
     }
@@ -1683,26 +1764,34 @@ final class AssistantStore: ObservableObject {
         peerSyncInFlight = true
         defer { peerSyncInFlight = false }
         _ = try? await performSerializedSyncWork {
-            let outbound = try await self.withActiveOrTemporaryHost { runtimeHost in
-                await self.applyPendingCloudSync(to: runtimeHost)
-                let exported = try await self.exportFromHost(runtimeHost)
-                guard self.historyGeneration == generation else { throw CancellationError() }
-                self.updateSyncMirror(with: exported, notifyChanges: true)
-                return self.mergedOutboundConversations(exported: exported)
-            }
-            guard self.historyGeneration == generation else { throw CancellationError() }
-            let payload = PeerSyncPayload(deviceId: self.syncDeviceID, conversations: outbound)
-            let requestJSON = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
-            let replyJSON = try await DesktopAssistantLink.shared.syncConversations(requestJSON)
-            guard self.historyGeneration == generation else { throw CancellationError() }
-            let peerConversations = try JSONDecoder().decode(ExportSyncEnvelope.self, from: Data(replyJSON.utf8)).conversations
-            guard !peerConversations.isEmpty else { return }
-            try await self.withActiveOrTemporaryHost { runtimeHost in
-                try await self.importIntoHost(peerConversations, runtimeHost: runtimeHost)
-                let updatedExport = try await self.exportFromHost(runtimeHost)
-                guard self.historyGeneration == generation else { throw CancellationError() }
-                self.updateSyncMirror(with: updatedExport, notifyChanges: true)
-            }
+            try await AssistantPeerSyncPass.run(
+                withHost: { work in
+                    try await self.withActiveOrTemporaryHost { runtimeHost in
+                        try await work(runtimeHost)
+                    }
+                },
+                export: { runtimeHost in
+                    await self.applyPendingCloudSync(to: runtimeHost)
+                    let exported = try await self.exportFromHost(runtimeHost)
+                    guard self.historyGeneration == generation else { throw CancellationError() }
+                    self.updateSyncMirror(with: exported, notifyChanges: true)
+                    return self.mergedOutboundConversations(exported: exported)
+                },
+                exchange: { outbound in
+                    guard self.historyGeneration == generation else { throw CancellationError() }
+                    let payload = PeerSyncPayload(deviceId: self.syncDeviceID, conversations: outbound)
+                    let requestJSON = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
+                    let replyJSON = try await DesktopAssistantLink.shared.syncConversations(requestJSON)
+                    guard self.historyGeneration == generation else { throw CancellationError() }
+                    return try JSONDecoder().decode(ExportSyncEnvelope.self, from: Data(replyJSON.utf8)).conversations
+                },
+                importPeer: { runtimeHost, peerConversations in
+                    try await self.importIntoHost(peerConversations, runtimeHost: runtimeHost)
+                    let updatedExport = try await self.exportFromHost(runtimeHost)
+                    guard self.historyGeneration == generation else { throw CancellationError() }
+                    self.updateSyncMirror(with: updatedExport, notifyChanges: true)
+                }
+            )
         }
     }
     #endif

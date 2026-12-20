@@ -276,8 +276,8 @@ final class MacLocalInference: ObservableObject {
     private var activeGenerations = 0
     private var stopping = false
     private var stopGeneration: UInt64 = 0
-    private var stoppedForMemory = false
-    private var lastMemoryStopDetail: String?
+    private var stoppedForMemory = false { didSet { publishStatusSnapshot() } }
+    private var lastMemoryStopDetail: String? { didSet { publishStatusSnapshot() } }
     private var lastLoggedDenial: (detail: String, at: ContinuousClock.Instant)?
     private var lastLoggedWarningAt: ContinuousClock.Instant?
     private static let memoryLogger = Logger(
@@ -530,9 +530,21 @@ final class MacLocalInference: ObservableObject {
         }
     }
 
-    private(set) var configuration: Configuration?
+    private struct StatusSnapshot: Sendable {
+        var available = false
+        var reason = "Local model unavailable. Try again."
+        var contextWindow = 32768
+        var modelName = "Local Mac model"
+
+        var dictionary: [String: Any] {
+            ["available": available, "reason": reason, "contextWindow": contextWindow, "modelName": modelName]
+        }
+    }
+
+    private let statusLock = OSAllocatedUnfairLock(initialState: StatusSnapshot())
+    private(set) var configuration: Configuration? { didSet { publishStatusSnapshot() } }
     private var process: Process?
-    private var ready = false
+    private var ready = false { didSet { publishStatusSnapshot() } }
     var isProcessReady: Bool { ready && process?.isRunning == true }
     private let workerToken: String = {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -567,9 +579,22 @@ final class MacLocalInference: ObservableObject {
         config.timeoutIntervalForResource = 600
         return URLSession(configuration: config)
     }()
+    nonisolated var statusSnapshot: [String: Any] {
+        statusLock.withLock { $0.dictionary }
+    }
+
+    private func publishStatusSnapshot() {
+        let snapshot = StatusSnapshot(
+            available: ready,
+            reason: ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail).localizedDescription : "Local model unavailable. Try again."),
+            contextWindow: configuration?.contextWindow ?? 32768,
+            modelName: configuration?.name ?? "Local Mac model"
+        )
+        statusLock.withLock { $0 = snapshot }
+    }
+
     var status: [String: Any] {
-        ["available": ready, "reason": ready ? "\(configuration?.name ?? "Local model") · On this Mac" : (stoppedForMemory ? MemoryUnavailable(detail: lastMemoryStopDetail).localizedDescription : "Local model unavailable. Try again."),
-         "contextWindow": configuration?.contextWindow ?? 32768, "modelName": configuration?.name ?? "Local Mac model"]
+        statusSnapshot
     }
 
     func warmInBackground() {

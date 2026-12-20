@@ -47,3 +47,56 @@ enum AssistantSyncRefresh: Equatable {
         return database == exported ? .skip : .export
     }
 }
+
+enum AssistantTemporaryHostLease {
+    static func run<Host: Sendable, Result>(
+        liveHost: () async -> Host?,
+        makeHost: () async throws -> Host,
+        activate: (Host) async throws -> Void,
+        deactivate: @escaping @Sendable (Host) async -> Void,
+        stop: @escaping @Sendable (Host) async -> Void,
+        work: (Host) async throws -> Result
+    ) async throws -> Result {
+        if let activeHost = await liveHost() {
+            return try await work(activeHost)
+        }
+        let temporary = try await makeHost()
+        do {
+            try Task.checkCancellation()
+            try await activate(temporary)
+            let output = try await work(temporary)
+            await tearDown(temporary, deactivate: deactivate, stop: stop)
+            return output
+        } catch {
+            await tearDown(temporary, deactivate: deactivate, stop: stop)
+            throw error
+        }
+    }
+
+    private static func tearDown<Host: Sendable>(
+        _ host: Host,
+        deactivate: @escaping @Sendable (Host) async -> Void,
+        stop: @escaping @Sendable (Host) async -> Void
+    ) async {
+        await Task.detached {
+            await deactivate(host)
+            await stop(host)
+        }.value
+    }
+}
+
+enum AssistantPeerSyncPass {
+    static func run<Host, Outbound, Incoming>(
+        withHost: @escaping ((Host) async throws -> Void) async throws -> Void,
+        export: (Host) async throws -> Outbound,
+        exchange: (Outbound) async throws -> [Incoming],
+        importPeer: (Host, [Incoming]) async throws -> Void
+    ) async throws {
+        try await withHost { runtimeHost in
+            let outbound = try await export(runtimeHost)
+            let incoming = try await exchange(outbound)
+            guard !incoming.isEmpty else { return }
+            try await importPeer(runtimeHost, incoming)
+        }
+    }
+}

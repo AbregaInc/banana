@@ -5,13 +5,6 @@ import Security
 import SQLite3
 import FoundationModels
 
-@MainActor
-private final class HostTimer: NSObject {
-    let callback: () -> Void
-    init(_ callback: @escaping () -> Void) { self.callback = callback }
-    @objc func fire() { callback() }
-}
-
 private struct DatabaseFailure: LocalizedError {
     let code: Int32
     let message: String
@@ -129,71 +122,268 @@ private final class HostDatabase {
 }
 
 @MainActor
-final class AppleRuntimeHost {
-    let context: JSContext
+private final class HostPerformanceTracker {
+    private var turn: PerformanceTelemetry.Interval?
+
+    nonisolated init() {}
+
+    func beginTurn() {
+        guard turn == nil else { return }
+        turn = PerformanceTelemetry.shared.begin("turn")
+    }
+
+    func finishTurn(outcome: String, modelCalls: Int, toolCalls: Int) {
+        guard let current = turn else { return }
+        PerformanceTelemetry.shared.finish(current, outcome: outcome, counts: ["modelCalls": modelCalls, "toolCalls": toolCalls])
+        turn = nil
+    }
+}
+
+actor AppleRuntimeHost {
+    typealias AsyncHandler = @Sendable (String) async throws -> String
+    typealias ModelStatusHandler = @Sendable () -> [String: Any]
+    typealias EventHandler = @Sendable (String) -> Void
+    typealias CompletionHandler = @Sendable (String, Bool) -> Void
+
+    private let queue: DispatchSerialQueue
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private let databasePath: String
+    private var context: JSContext?
     var resources: [String: Int] { ["databases": databases.count, "timers": timers.count, "modelRequests": modelRequests.count] }
-    var toolHandler: ((String) async throws -> String)?
-    var modelHandler: ((String) async throws -> String)?
-    var modelStatusHandler: (() -> [String: Any])?
-    var eventHandler: ((String) -> Void)?
-    private var performanceTurn: PerformanceTelemetry.Interval?
+    private var toolHandler: AsyncHandler?
+    private var modelHandler: AsyncHandler?
+    private var modelStatusHandler: ModelStatusHandler?
+    private var eventHandler: EventHandler?
+    private let performanceTracker = HostPerformanceTracker()
+    private var performanceTurnActive = false
     private var performanceModelCalls = 0
     private var performanceToolCalls = 0
 
-    private func performanceState(_ raw: String) {
-        guard let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
-              let busy = state["busy"] as? Bool else { return }
-        if busy, performanceTurn == nil {
-            performanceModelCalls = 0
-            performanceToolCalls = 0
-            performanceTurn = PerformanceTelemetry.shared.begin("turn")
-        } else if !busy, let turn = performanceTurn {
-            PerformanceTelemetry.shared.finish(turn, outcome: state["error"] is String ? "failure" : "success",
-                counts: ["modelCalls": performanceModelCalls, "toolCalls": performanceToolCalls])
-            performanceTurn = nil
-        }
-    }
     private var toolRequests: [Int: Task<Void, Never>] = [:]
-    private var commandReplies: [Int: (String, Bool) -> Void] = [:]
+    private var toolCallbacks: [Int: JSValue] = [:]
+    private var commandReplies: [Int: (Result<String, Error>) -> Void] = [:]
     private var commandID = 0
     private var databases: [Int: HostDatabase] = [:]
     private var databaseID = 0
-    private var timers: [Int: Timer] = [:]
+    private var timers: [Int: DispatchSourceTimer] = [:]
     private var timerID = 0
     private var reportedErrors: [String] = []
     private var modelRequests: [Int: Task<Void, Never>] = [:]
+    private var modelCallbacks: [Int: JSValue] = [:]
     private var modelRequestID = 0
     private let started = DispatchTime.now().uptimeNanoseconds
     private var ended = false
     var isStopped: Bool { ended }
     var hasPendingRequests: Bool { !commandReplies.isEmpty || !modelRequests.isEmpty || !toolRequests.isEmpty }
-    private let completion: (String, Bool) -> Void
+    private let completion: CompletionHandler
 
-    init(databasePath: String, completion: @escaping (String, Bool) -> Void) throws {
-        guard let context = JSContext() else { throw DatabaseFailure(code: 0, message: "Cannot create JavaScriptCore context") }
-        self.context = context
+    init(
+        databasePath: String,
+        toolHandler: AsyncHandler? = nil,
+        modelHandler: AsyncHandler? = nil,
+        modelStatusHandler: ModelStatusHandler? = nil,
+        eventHandler: EventHandler? = nil,
+        completion: @escaping CompletionHandler
+    ) {
+        self.queue = DispatchSerialQueue(label: "com.banana.pi.runtime-host", qos: .userInitiated)
+        self.databasePath = databasePath
+        self.toolHandler = toolHandler
+        self.modelHandler = modelHandler
+        self.modelStatusHandler = modelStatusHandler
+        self.eventHandler = eventHandler
         self.completion = completion
-        install(databasePath: databasePath)
+    }
+
+    deinit {
+        for timer in timers.values { timer.cancel() }
+    }
+
+    func setHandlers(
+        toolHandler: AsyncHandler? = nil,
+        modelHandler: AsyncHandler? = nil,
+        modelStatusHandler: ModelStatusHandler? = nil,
+        eventHandler: EventHandler? = nil
+    ) {
+        if let toolHandler { self.toolHandler = toolHandler }
+        if let modelHandler { self.modelHandler = modelHandler }
+        if let modelStatusHandler { self.modelStatusHandler = modelStatusHandler }
+        if let eventHandler { self.eventHandler = eventHandler }
+    }
+
+    func installGlobal(_ name: String, value: Any) throws {
+        try ensureContext().setObject(value, forKeyedSubscript: name as NSString)
     }
 
     nonisolated static func errorMessage(_ error: Error) -> String {
         AssistantFailure.message(for: error)
     }
 
-    private func envelope(_ operation: () throws -> Any) -> String {
-        let result: [String: Any]
-        do { result = ["ok": true, "value": try operation()] }
-        catch let error as DatabaseFailure { result = ["ok": false, "error": ["code": error.code, "message": error.message]] }
-        catch { result = ["ok": false, "error": ["code": 0, "message": Self.errorMessage(error)]] }
+    private nonisolated static func encodeEnvelope(_ result: [String: Any]) -> String {
         do { return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self) }
         catch { return "{\"ok\":false,\"error\":{\"code\":0,\"message\":\"Host JSON encoding failed\"}}" }
     }
 
-    private func install(databasePath: String) {
+    private nonisolated static func encodeError(_ error: Error) -> String {
+        if let failure = error as? DatabaseFailure {
+            return encodeEnvelope(["ok": false, "error": ["code": failure.code, "message": failure.message]])
+        }
+        return encodeEnvelope(["ok": false, "error": ["code": 0, "message": errorMessage(error)]])
+    }
+
+    private func envelope(_ operation: () throws -> Any) -> String {
+        do { return Self.encodeEnvelope(["ok": true, "value": try operation()]) }
+        catch { return Self.encodeError(error) }
+    }
+
+    private func performanceState(_ raw: String) {
+        guard let state = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+              let busy = state["busy"] as? Bool else { return }
+        if busy, !performanceTurnActive {
+            performanceTurnActive = true
+            performanceModelCalls = 0
+            performanceToolCalls = 0
+            let tracker = performanceTracker
+            Task { @MainActor in tracker.beginTurn() }
+        } else if !busy, performanceTurnActive {
+            performanceTurnActive = false
+            let outcome = state["error"] is String ? "failure" : "success"
+            let modelCalls = performanceModelCalls
+            let toolCalls = performanceToolCalls
+            let tracker = performanceTracker
+            Task { @MainActor in tracker.finishTurn(outcome: outcome, modelCalls: modelCalls, toolCalls: toolCalls) }
+        }
+    }
+
+    private func ensureContext() throws -> JSContext {
+        if let context { return context }
+        if !databasePath.isEmpty && databasePath != ":memory:" {
+            let parent = URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+        }
+        guard let created = JSContext() else {
+            throw DatabaseFailure(code: 0, message: "Cannot create JavaScriptCore context")
+        }
+        self.context = created
+        install(on: created, databasePath: databasePath)
+        return created
+    }
+
+    private func scheduleTimer(callback: JSValue, milliseconds: Double) -> Int {
+        guard !ended else { return 0 }
+        timerID += 1
+        let id = timerID
+        let clampedMilliseconds = milliseconds.isFinite ? min(max(milliseconds, 0.1), 86_400_000) : 0.1
+        let delayNanoseconds = Int(clampedMilliseconds * 1_000_000)
+        let source = DispatchSource.makeTimerSource(queue: queue)
+        source.schedule(deadline: .now() + .nanoseconds(delayNanoseconds))
+        source.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.assumeIsolated { host in
+                guard let active = host.timers.removeValue(forKey: id) else { return }
+                active.cancel()
+                guard !host.ended else { return }
+                callback.call(withArguments: [])
+            }
+        }
+        timers[id] = source
+        source.resume()
+        return id
+    }
+
+    private func startModelRequest(_ request: String, callback: JSValue) -> Int {
+        guard !ended else { return 0 }
+        modelRequestID += 1
+        let id = modelRequestID
+        performanceModelCalls += 1
+        let handler = modelHandler
+        modelCallbacks[id] = callback
+        modelRequests[id] = Task.detached { [weak self] in
+            let interval = await MainActor.run { PerformanceTelemetry.shared.begin("model") }
+            var outcome = "failure"
+            var outputBytes: Int?
+            let result: String
+            do {
+                let generated: String
+                if let handler { generated = try await handler(request) }
+                else { generated = try await AppleFoundationModel.generate(request) }
+                result = "{\"ok\":true,\"value\":" + generated + "}"
+                outcome = "success"
+                outputBytes = generated.utf8.count
+            } catch {
+                let errorObject: [String: Any] = ["ok": false, "error": ["code": "native-model", "message": Self.errorMessage(error)]]
+                result = String(decoding: (try? JSONSerialization.data(withJSONObject: errorObject)) ?? Data("{}".utf8), as: UTF8.self)
+            }
+            let cancelled = Task.isCancelled
+            await MainActor.run { [outcome, outputBytes] in
+                PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.providerModel(request), outcome: cancelled ? "cancelled" : outcome,
+                    inputBytes: request.utf8.count, outputBytes: outputBytes)
+            }
+            await self?.deliverModelResult(id: id, result: result, cancelled: cancelled)
+        }
+        return id
+    }
+
+    private func deliverModelResult(id: Int, result: String, cancelled: Bool) {
+        modelRequests.removeValue(forKey: id)
+        let callback = modelCallbacks.removeValue(forKey: id)
+        guard !ended, !cancelled, let callback else { return }
+        callback.call(withArguments: [result])
+    }
+
+    private func startToolRequest(_ request: String, callback: JSValue) -> Int {
+        guard !ended else { return 0 }
+        modelRequestID += 1
+        let id = modelRequestID
+        performanceToolCalls += 1
+        let handler = toolHandler
+        toolCallbacks[id] = callback
+        toolRequests[id] = Task.detached { [weak self] in
+            let interval = await MainActor.run { PerformanceTelemetry.shared.begin("tool") }
+            var outcome = "failure"
+            var outputBytes: Int?
+            let result: String
+            do {
+                try Task.checkCancellation()
+                guard let handler else { throw DatabaseFailure(code: 0, message: "Banana tools are unavailable") }
+                let output = try await handler(request)
+                result = "{\"ok\":true,\"value\":" + output + "}"
+                let value = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any]
+                outcome = value?["isError"] as? Bool == true ? "failure" : "success"
+                outputBytes = output.utf8.count
+            } catch {
+                result = Self.encodeError(error)
+            }
+            let cancelled = Task.isCancelled
+            await MainActor.run { [outcome, outputBytes] in
+                PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.tool(request),
+                    outcome: cancelled ? "cancelled" : outcome, inputBytes: request.utf8.count, outputBytes: outputBytes)
+            }
+            await self?.deliverToolResult(id: id, result: result, cancelled: cancelled)
+        }
+        return id
+    }
+
+    private func deliverToolResult(id: Int, result: String, cancelled: Bool) {
+        toolRequests.removeValue(forKey: id)
+        let callback = toolCallbacks.removeValue(forKey: id)
+        guard !ended, !cancelled, let callback else { return }
+        callback.call(withArguments: [result])
+    }
+
+    private func install(on context: JSContext, databasePath: String) {
         let log: @convention(block) (String) -> Void = { print($0) }
-        let report: @convention(block) (String) -> Void = { [weak self] error in self?.reportedErrors.append(error); print("Pi host error: \(error)") }
+        let report: @convention(block) (String) -> Void = { [weak self] error in
+            self?.assumeIsolated { host in
+                host.reportedErrors.append(error)
+                print("Pi host error: \(error)")
+            }
+        }
         let errors: @convention(block) () -> String = { [weak self] in
-            String(decoding: (try? JSONEncoder().encode(self?.reportedErrors ?? [])) ?? Data("[]".utf8), as: UTF8.self)
+            guard let self else { return "[]" }
+            return self.assumeIsolated { host in
+                String(decoding: (try? JSONEncoder().encode(host.reportedErrors)) ?? Data("[]".utf8), as: UTF8.self)
+            }
         }
         let monotonic: @convention(block) () -> Double = { [weak self] in
             guard let self else { return 0 }
@@ -207,131 +397,118 @@ final class AppleRuntimeHost {
         }
         let open: @convention(block) (String) -> String = { [weak self] path in
             guard let self else { return "{}" }
-            return self.envelope { self.databaseID += 1; self.databases[self.databaseID] = try HostDatabase(path: path); return self.databaseID }
+            return self.assumeIsolated { host in
+                host.envelope {
+                    host.databaseID += 1
+                    host.databases[host.databaseID] = try HostDatabase(path: path)
+                    return host.databaseID
+                }
+            }
         }
         let query: @convention(block) (Int, String, String, String) -> String = { [weak self] id, sql, parameters, mode in
             guard let self else { return "{}" }
-            return self.envelope {
-                guard let database = self.databases[id] else { throw DatabaseFailure(code: SQLITE_MISUSE, message: "SQLite database is closed") }
-                return try database.query(sql, parameters: parameters, mode: mode)
+            return self.assumeIsolated { host in
+                host.envelope {
+                    guard let database = host.databases[id] else { throw DatabaseFailure(code: SQLITE_MISUSE, message: "SQLite database is closed") }
+                    return try database.query(sql, parameters: parameters, mode: mode)
+                }
             }
         }
         let close: @convention(block) (Int) -> String = { [weak self] id in
             guard let self else { return "{}" }
-            return self.envelope { try self.databases[id]?.close(); self.databases.removeValue(forKey: id); return NSNull() }
+            return self.assumeIsolated { host in
+                host.envelope {
+                    try host.databases[id]?.close()
+                    host.databases.removeValue(forKey: id)
+                    return NSNull()
+                }
+            }
         }
         let timer: @convention(block) (JSValue, Double) -> Int = { [weak self] callback, milliseconds in
-            guard let self, !self.ended else { return 0 }
-            self.timerID += 1
-            let id = self.timerID
-            let target = HostTimer { [weak self] in
-                guard let self, !self.ended else { return }
-                self.timers.removeValue(forKey: id)
-                callback.call(withArguments: [])
+            guard let self else { return 0 }
+            return self.assumeIsolated { host in
+                host.scheduleTimer(callback: callback, milliseconds: milliseconds)
             }
-            self.timers[id] = Timer.scheduledTimer(timeInterval: max(milliseconds / 1000, 0.0001), target: target,
-                                                 selector: #selector(HostTimer.fire), userInfo: nil, repeats: false)
-            return id
         }
-        let clear: @convention(block) (Int) -> Void = { [weak self] id in self?.timers.removeValue(forKey: id)?.invalidate() }
-        let done: @convention(block) (String, Bool) -> Void = { [weak self] text, passed in self?.finish(text, passed: passed) }
+        let clear: @convention(block) (Int) -> Void = { [weak self] id in
+            self?.assumeIsolated { host in
+                host.timers.removeValue(forKey: id)?.cancel()
+            }
+        }
+        let done: @convention(block) (String, Bool) -> Void = { [weak self] text, passed in
+            self?.assumeIsolated { host in
+                host.finish(text, passed: passed)
+            }
+        }
         let publishWake: @convention(block) (String) -> String = { [weak self] json in
             guard let self else { return "{}" }
-            return self.envelope {
-                let data = Data(json.utf8)
-                guard let wake = try JSONSerialization.jsonObject(with: data) as? [String: Any], wake["active"] is Bool else {
-                    throw DatabaseFailure(code: 0, message: "Invalid Pi wake hint")
+            return self.assumeIsolated { host in
+                host.envelope {
+                    let data = Data(json.utf8)
+                    guard let wake = try JSONSerialization.jsonObject(with: data) as? [String: Any], wake["active"] is Bool else {
+                        throw DatabaseFailure(code: 0, message: "Invalid Pi wake hint")
+                    }
+                    try data.write(to: URL(fileURLWithPath: databasePath + ".wake.json"), options: .atomic)
+                    return true
                 }
-                try data.write(to: URL(fileURLWithPath: databasePath + ".wake.json"), options: .atomic)
-                return true
             }
         }
         let readWake: @convention(block) () -> String = { [weak self] in
             guard let self else { return "{}" }
-            return self.envelope {
-                try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: databasePath + ".wake.json")))
+            return self.assumeIsolated { host in
+                host.envelope {
+                    try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: databasePath + ".wake.json")))
+                }
             }
         }
         let hostResources: @convention(block) () -> String = { [weak self] in
             guard let self else { return "{}" }
-            return self.envelope { ["databases": self.databases.count, "timers": self.timers.count, "modelRequests": self.modelRequests.count] }
+            return self.assumeIsolated { host in
+                host.envelope { ["databases": host.databases.count, "timers": host.timers.count, "modelRequests": host.modelRequests.count] }
+            }
         }
         let modelStatus: @convention(block) () -> String = { [weak self] in
-            String(decoding: (try? JSONSerialization.data(withJSONObject: self?.modelStatusHandler?() ?? AppleFoundationModel.availability())) ?? Data("{}".utf8), as: UTF8.self)
+            guard let self else { return "{}" }
+            return self.assumeIsolated { host in
+                String(decoding: (try? JSONSerialization.data(withJSONObject: host.modelStatusHandler?() ?? AppleFoundationModel.availability())) ?? Data("{}".utf8), as: UTF8.self)
+            }
         }
         let modelSchema: @convention(block) (String) -> String = { [weak self] json in
             guard let self else { return "{}" }
-            return self.envelope {
-                guard let schema = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
-                    throw DatabaseFailure(code: 0, message: "Invalid schema object")
+            return self.assumeIsolated { host in
+                host.envelope {
+                    guard let schema = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+                        throw DatabaseFailure(code: 0, message: "Invalid schema object")
+                    }
+                    _ = try GenerationSchema(root: AppleFoundationModel.schema(schema, name: "contract"), dependencies: [])
+                    return true
                 }
-                _ = try GenerationSchema(root: AppleFoundationModel.schema(schema, name: "contract"), dependencies: [])
-                return true
             }
         }
         let modelStart: @convention(block) (String, JSValue) -> Int = { [weak self] request, callback in
-            guard let self, !self.ended else { return 0 }
-            self.modelRequestID += 1
-            let id = self.modelRequestID
-            self.performanceModelCalls += 1
-            self.modelRequests[id] = Task { [weak self] in
-                let interval = PerformanceTelemetry.shared.begin("model")
-                var outcome = "failure"
-                var outputBytes: Int?
-                defer { PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.providerModel(request), outcome: Task.isCancelled ? "cancelled" : outcome,
-                    inputBytes: request.utf8.count, outputBytes: outputBytes) }
-                let result: String
-                do {
-                    let generated: String
-                    if let handler = self?.modelHandler { generated = try await handler(request) }
-                    else { generated = try await AppleFoundationModel.generate(request) }
-                    result = "{\"ok\":true,\"value\":" + generated + "}"
-                    outcome = "success"
-                    outputBytes = generated.utf8.count
-                }
-                catch {
-                    let error: [String: Any] = ["ok": false, "error": ["code": "native-model", "message": Self.errorMessage(error)]]
-                    result = String(decoding: (try? JSONSerialization.data(withJSONObject: error)) ?? Data("{}".utf8), as: UTF8.self)
-                }
-                guard let self else { return }
-                self.modelRequests.removeValue(forKey: id)
-                guard !self.ended, !Task.isCancelled else { return }
-                callback.call(withArguments: [result])
+            guard let self else { return 0 }
+            return self.assumeIsolated { host in
+                host.startModelRequest(request, callback: callback)
             }
-            return id
         }
-        let modelCancel: @convention(block) (Int) -> Void = { [weak self] id in self?.modelRequests.removeValue(forKey: id)?.cancel() }
+        let modelCancel: @convention(block) (Int) -> Void = { [weak self] id in
+            self?.assumeIsolated { host in
+                host.modelCallbacks.removeValue(forKey: id)
+                host.modelRequests.removeValue(forKey: id)?.cancel()
+            }
+        }
         let toolStart: @convention(block) (String, JSValue) -> Int = { [weak self] request, callback in
-            guard let self, !self.ended else { return 0 }
-            self.modelRequestID += 1
-            let id = self.modelRequestID
-            self.performanceToolCalls += 1
-            self.toolRequests[id] = Task { [weak self] in
-                guard let self else { return }
-                let interval = PerformanceTelemetry.shared.begin("tool")
-                var outcome = "failure"
-                var outputBytes: Int?
-                defer { PerformanceTelemetry.shared.finish(interval, name: PerformanceSummary.tool(request),
-                    outcome: Task.isCancelled ? "cancelled" : outcome, inputBytes: request.utf8.count, outputBytes: outputBytes) }
-                let result: String
-                do {
-                    try Task.checkCancellation()
-                    guard let handler = self.toolHandler else { throw DatabaseFailure(code: 0, message: "Banana tools are unavailable") }
-                    let output = try await handler(request)
-                    result = "{\"ok\":true,\"value\":" + output + "}"
-                    let value = (try? JSONSerialization.jsonObject(with: Data(output.utf8))) as? [String: Any]
-                    outcome = value?["isError"] as? Bool == true ? "failure" : "success"
-                    outputBytes = output.utf8.count
-                } catch {
-                    result = self.envelope { throw error }
-                }
-                self.toolRequests.removeValue(forKey: id)
-                guard !self.ended, !Task.isCancelled else { return }
-                callback.call(withArguments: [result])
+            guard let self else { return 0 }
+            return self.assumeIsolated { host in
+                host.startToolRequest(request, callback: callback)
             }
-            return id
         }
-        let toolCancel: @convention(block) (Int) -> Void = { [weak self] id in self?.toolRequests.removeValue(forKey: id)?.cancel() }
+        let toolCancel: @convention(block) (Int) -> Void = { [weak self] id in
+            self?.assumeIsolated { host in
+                host.toolCallbacks.removeValue(forKey: id)
+                host.toolRequests.removeValue(forKey: id)?.cancel()
+            }
+        }
         let currentClock: @convention(block) () -> String = {
             let now = Date()
             let zone = TimeZone.autoupdatingCurrent
@@ -346,8 +523,10 @@ final class AppleRuntimeHost {
             return String(decoding: try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]), as: UTF8.self)
         }
         let agentEvent: @convention(block) (String) -> Void = { [weak self] event in
-            self?.performanceState(event)
-            self?.eventHandler?(event)
+            self?.assumeIsolated { host in
+                host.performanceState(event)
+                host.eventHandler?(event)
+            }
         }
         for (name, value) in ["nativeLog": log as Any, "nativeReportError": report, "nativeReportedErrors": errors,
                               "nativeMonotonicMilliseconds": monotonic, "nativeRandom": random,
@@ -361,78 +540,132 @@ final class AppleRuntimeHost {
         }
         context.setObject(databasePath, forKeyedSubscript: "nativeDatabasePath" as NSString)
         context.exceptionHandler = { [weak self] _, error in
-            self?.finish("JavaScript exception: \(error?.toString() ?? "unknown")\n\(error?.forProperty("stack")?.toString() ?? "")", passed: false)
+            self?.assumeIsolated { host in
+                host.finish("JavaScript exception: \(error?.toString() ?? "unknown")\n\(error?.forProperty("stack")?.toString() ?? "")", passed: false)
+            }
         }
     }
 
     func start(sourceDirectory: URL, bundleURL: URL, runProof: Bool = true) throws {
+        let context = try ensureContext()
         context.evaluateScript(try String(contentsOf: sourceDirectory.appendingPathComponent("bootstrap.js"), encoding: .utf8))
         if !ended { context.evaluateScript(try String(contentsOf: bundleURL, encoding: .utf8)) }
         if !ended && runProof { context.evaluateScript("runPiSmoke().then(r => nativeDone(JSON.stringify(r), r.passed), e => nativeDone(String(e) + '\\n' + e.stack, false))") }
     }
 
-    func load(bootstrap: URL, script: URL) throws {
+    func load(bootstrap: URL, script: URL, nativeAgentConfiguration: String? = nil) throws {
+        let context = try ensureContext()
+        if let nativeAgentConfiguration {
+            context.setObject(nativeAgentConfiguration, forKeyedSubscript: "nativeAgentConfiguration" as NSString)
+        }
         context.evaluateScript(try String(contentsOf: bootstrap, encoding: .utf8))
         if !ended { context.evaluateScript(try String(contentsOf: script, encoding: .utf8)) }
         if ended { throw DatabaseFailure(code: 0, message: "The assistant could not start.") }
     }
 
-    func setForeground(_ active: Bool, completion: @escaping (String, Bool) -> Void) {
-        guard !ended else { completion("Pi runtime is stopped", false); return }
+    func setForeground(_ active: Bool, completion: @escaping CompletionHandler) {
+        guard !ended, let context else { completion("Pi runtime is stopped", false); return }
         guard let function = context.objectForKeyedSubscript("piSetForeground"), !function.isUndefined else {
             completion("", true)
             return
         }
-        let done: @convention(block) (String, Bool) -> Void = completion
+        let done: @convention(block) (String, Bool) -> Void = { result, passed in
+            completion(result, passed)
+        }
         function.call(withArguments: [active, done])
     }
 
     func request(_ operation: String, payload: String = "{}") async throws -> String {
-        guard !ended, let function = context.objectForKeyedSubscript("bananaAgentCommand"), !function.isUndefined else {
+        guard !ended, let context, let function = context.objectForKeyedSubscript("bananaAgentCommand"), !function.isUndefined else {
             throw DatabaseFailure(code: 0, message: "The assistant runtime is unavailable")
         }
         commandID += 1
         let id = commandID
         return try await withCheckedThrowingContinuation { continuation in
-            commandReplies[id] = { result, passed in
-                if passed { continuation.resume(returning: result) }
-                else { continuation.resume(throwing: DatabaseFailure(code: 0, message: result)) }
+            commandReplies[id] = { result in
+                continuation.resume(with: result)
             }
             let reply: @convention(block) (String, Bool) -> Void = { [weak self] result, passed in
-                self?.commandReplies.removeValue(forKey: id)?(result, passed)
+                self?.assumeIsolated { host in
+                    let outcome: Result<String, Error> = passed ? .success(result) : .failure(DatabaseFailure(code: 0, message: result))
+                    host.commandReplies.removeValue(forKey: id)?(outcome)
+                }
             }
             function.call(withArguments: [operation, payload, reply])
         }
     }
 
-    private func cancelNativeWork() {
-        PerformanceTelemetry.shared.finish(performanceTurn, outcome: "cancelled", counts: ["modelCalls": performanceModelCalls, "toolCalls": performanceToolCalls])
-        performanceTurn = nil
+    func callCallbackFunction(_ name: String, payload: String, missingMessage: String = "The assistant runtime is unavailable") async throws -> String {
+        try Task.checkCancellation()
+        guard !ended, let context, let function = context.objectForKeyedSubscript(name), !function.isUndefined else {
+            throw DatabaseFailure(code: 0, message: missingMessage)
+        }
+        commandID += 1
+        let id = commandID
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                if ended || Task.isCancelled {
+                    continuation.resume(throwing: Task.isCancelled ? CancellationError() : DatabaseFailure(code: 0, message: "The assistant runtime stopped"))
+                    return
+                }
+                commandReplies[id] = { result in
+                    continuation.resume(with: result)
+                }
+                let done: @convention(block) (String) -> Void = { [weak self] result in
+                    self?.assumeIsolated { host in
+                        host.commandReplies.removeValue(forKey: id)?(.success(result))
+                    }
+                }
+                function.call(withArguments: [payload, done])
+            }
+        } onCancel: {
+            Task { await self.cancelCallback(id: id) }
+        }
+    }
+
+    private func cancelCallback(id: Int) {
+        if let reply = commandReplies.removeValue(forKey: id) {
+            reply(.failure(CancellationError()))
+        }
+        stop()
+    }
+
+    private func cancelNativeWork(reason: String) {
+        if performanceTurnActive {
+            performanceTurnActive = false
+            let modelCalls = performanceModelCalls
+            let toolCalls = performanceToolCalls
+            let tracker = performanceTracker
+            Task { @MainActor in tracker.finishTurn(outcome: "cancelled", modelCalls: modelCalls, toolCalls: toolCalls) }
+        }
         for request in modelRequests.values { request.cancel() }
         modelRequests.removeAll()
+        modelCallbacks.removeAll()
         for request in toolRequests.values { request.cancel() }
         toolRequests.removeAll()
+        toolCallbacks.removeAll()
         let replies = Array(commandReplies.values)
         commandReplies.removeAll()
-        for reply in replies { reply("The assistant runtime stopped", false) }
+        for reply in replies { reply(.failure(DatabaseFailure(code: 0, message: reason))) }
     }
 
     private func finish(_ text: String, passed: Bool) {
         guard !ended else { return }
         ended = true
-        cancelNativeWork()
-        for timer in timers.values { timer.invalidate() }
+        cancelNativeWork(reason: passed ? "The assistant runtime stopped" : text)
+        for timer in timers.values { timer.cancel() }
         timers.removeAll()
         completion(text, passed)
     }
 
     func stop() {
         ended = true
-        cancelNativeWork()
-        for timer in timers.values { timer.invalidate() }
+        cancelNativeWork(reason: "The assistant runtime stopped")
+        for timer in timers.values { timer.cancel() }
         timers.removeAll()
         for database in databases.values { try? database.close() }
         databases.removeAll()
+        context = nil
     }
 }
 
