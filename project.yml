@@ -614,6 +614,7 @@ targets:
       - path: BananaTests/RotationVectorTests.swift
       - path: Shared/WorkoutHandPath.swift
       - path: BananaTests/WorkoutHandPathTests.swift
+      - path: Banana/Views/Workouts/Workout3DSceneGeometry.swift
       - path: Banana/Views/Workouts/HandPathScene.swift
       - path: BananaTests/HandPathSceneTests.swift
       - path: Banana/Views/Workouts/MotionSignatureScene.swift

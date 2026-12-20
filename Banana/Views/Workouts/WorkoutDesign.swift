@@ -65,6 +65,17 @@ enum WorkoutPalette {
         Color(red: 0.98, green: 0.56, blue: 0.16),
         Color(red: 1.00, green: 0.92, blue: 0.45),
     ]
+
+    static func effortColor(at fraction: Double) -> Color {
+        let stops = handPathEffortGradient
+        guard let first = stops.first else { return motionSignature }
+        guard stops.count > 1 else { return first }
+        let clamped = min(max(fraction, 0), 1)
+        let scaled = clamped * Double(stops.count - 1)
+        let low = Int(scaled)
+        let high = min(low + 1, stops.count - 1)
+        return stops[low].mix(with: stops[high], by: scaled - Double(low))
+    }
 }
 
 enum WorkoutActivityKind {
