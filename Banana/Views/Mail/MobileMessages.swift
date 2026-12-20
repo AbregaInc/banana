@@ -1656,7 +1656,7 @@ struct MobileWhatsAppReader: View {
                     TextField(prompt, text: Binding(get: { draft }, set: { value in
                         mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
                         draft = value
-                    }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                    }), prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
                         .focused($replyFocused)
                         .onReceive(replyRequests) { replyFocused = true }
                         .textFieldStyle(.plain)

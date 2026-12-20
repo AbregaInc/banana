@@ -92,7 +92,6 @@ enum GroundedEstimateProbe {
         for (name, step) in steps where !finished.contains(name) {
             log("step '\(name)' starting")
             UserDefaults.standard.set(name, forKey: startedKey)
-            UserDefaults.standard.synchronize()
             let started = Date()
             await step()
             finished.insert(name)

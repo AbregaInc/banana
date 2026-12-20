@@ -470,7 +470,7 @@ struct HandPathView: View {
             }
             context.fill(shape, with: .color(fill))
             context.stroke(shape, with: .color(.white), lineWidth: 1.5)
-            context.draw(Text(label).font(.caption2.bold()).foregroundColor(.white), at: center)
+            context.draw(Text(label).font(.caption2.bold()).foregroundStyle(.white), at: center)
         }
     }
 

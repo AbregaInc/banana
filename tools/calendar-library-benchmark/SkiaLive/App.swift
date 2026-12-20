@@ -180,8 +180,8 @@ final class MetalCanvas: UIView {
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let screen = view.window?.windowScene?.screen ?? UIScreen.main
-        let scale = Int(screen.scale), width = Int(scroll.bounds.width)
+        let displayScale = max(1, view.window?.windowScene?.screen.scale ?? traitCollection.displayScale)
+        let scale = Int(displayScale), width = Int(scroll.bounds.width)
         scroll.contentSize = CGSize(width: width, height: 1920)
         canvas.metal.contentsScale = CGFloat(scale)
         let drawableSize = CGSize(width: width*scale, height: Int(canvas.bounds.height)*scale)
