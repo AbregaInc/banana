@@ -395,3 +395,56 @@ test('a new web sign-in ends the session the browser held before, on both sign-i
   assert.equal(await d.count('sessions',"kind = 'web'"),1);
   assert.equal((await d.app.request('https://app.service.test/app/api/account',{headers:{cookie:second}})).status,200);
 });
+
+test('web: /app/api/records validates window parameters, honors Health consent, and serves 1-day/7-day windows over 2,000 records in 1 request',async()=>{
+  const {s,space,get,put}=await fixture();
+  const stub=s.deps.spaces.get(space);
+  await stub.setConsent('health',{version:'1',at:START});
+  for(const bad of [
+    '/app/api/records?type=food.meal&from=abc&to=100',
+    '/app/api/records?type=food.meal&from=&to=100',
+    '/app/api/records?type=food.meal&from=200&to=100',
+    '/app/api/records?type=food.meal&from=100&to=100',
+    '/app/api/records?type=food.meal&fromDay=2026-10-01&toDay=2026-10-02',
+    '/app/api/records?type=plan.override&fromDay=2026-13-01&toDay=2026-13-02',
+    '/app/api/records?type=plan.override&fromDay=2026-02-30&toDay=2026-03-01',
+    '/app/api/records?type=plan.override&fromDay=2026-10-05&toDay=2026-10-01',
+    '/app/api/records?type=plan.override&from=100&to=200',
+    '/app/api/records?type=plan.routine&from=100&to=200',
+    '/app/api/records?type=food.myFood&fromDay=2026-10-01&toDay=2026-10-02',
+  ])assert.equal((await get(bad)).status,400,bad);
+
+  const base=Date.UTC(2026,9,19,12,0,0);
+  const batch=[];
+  for(let i=0;i<2000;i++){
+    const ts=base-Math.floor(i/3)*DAY+(i%3)*3_600_000;
+    const d=new Date(ts);
+    const ymd=`${d.getUTCFullYear()}${String(d.getUTCMonth()+1).padStart(2,'0')}${String(d.getUTCDate()).padStart(2,'0')}`;
+    const c=`${s.now()}.0000.phone`;
+    batch.push({type:'food.meal',id:`m-${String(i).padStart(4,'0')}`,set:{date:ts,name:`Meal ${i}`},clocks:{date:c,name:c}});
+    batch.push({type:'food.dose',id:`d-${String(i).padStart(4,'0')}`,set:i%10===0?{date:ts,status:'taken'}:{day:ymd,date:ts,status:'taken'},clocks:i%10===0?{date:c,status:c}:{day:c,date:c,status:c}});
+  }
+  for(let i=0;i<batch.length;i+=500)await stub.sync({platform:'iphone',device:'phone-ann-0001',now:s.now(),changes:batch.slice(i,i+500)});
+  await put('plan.override','r|main|2026-10-18',{completed:{at:base-DAY}});
+  await put('plan.override','r|main|2026-10-19',{completed:{at:base}});
+  await put('plan.override','r|main|2026-10-20',{completed:{at:base+DAY}});
+
+  const dayStart=Date.UTC(2026,9,19,0,0,0),dayEnd=dayStart+DAY,weekStart=dayStart-6*DAY;
+  const mealDay=await(await get(`/app/api/records?type=food.meal&from=${dayStart}&to=${dayEnd}`)).json();
+  assert.equal(mealDay.next,null);assert.equal(mealDay.records.length,3);
+  const mealWeek=await(await get(`/app/api/records?type=food.meal&from=${weekStart}&to=${dayEnd}`)).json();
+  assert.equal(mealWeek.next,null);assert.equal(mealWeek.records.length,21);
+
+  const doseDay=await(await get(`/app/api/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`)).json();
+  assert.equal(doseDay.next,null);assert.equal(doseDay.records.length,3);
+  const doseWeek=await(await get(`/app/api/records?type=food.dose&fromDay=2026-10-13&toDay=2026-10-19&from=${weekStart}&to=${dayEnd}`)).json();
+  assert.equal(doseWeek.next,null);assert.equal(doseWeek.records.length,21);
+
+  const overrideDay=await(await get('/app/api/records?type=plan.override&fromDay=2026-10-19&toDay=2026-10-19')).json();
+  assert.equal(overrideDay.next,null);assert.deepEqual(overrideDay.records.map(r=>r.id),['r|main|2026-10-19']);
+
+  await stub.withdrawConsent('health');
+  assert.deepEqual((await(await get(`/app/api/records?type=food.meal&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
+  assert.deepEqual((await(await get(`/app/api/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`)).json()).records,[]);
+});
+
