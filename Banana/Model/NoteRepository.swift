@@ -68,6 +68,57 @@ final class NoteRepository: @unchecked Sendable {
                 )
             }
         }
+        migrator.registerMigration("notes-fts-trigram-v3") { db in
+            try db.execute(sql: """
+                UPDATE notes SET
+                    transcript = CASE WHEN typeof(transcript) = 'blob' THEN CAST(transcript AS TEXT) ELSE transcript END,
+                    episodeTitle = CASE WHEN typeof(episodeTitle) = 'blob' THEN CAST(episodeTitle AS TEXT) ELSE episodeTitle END,
+                    podcastTitle = CASE WHEN typeof(podcastTitle) = 'blob' THEN CAST(podcastTitle AS TEXT) ELSE podcastTitle END,
+                    excerpt = CASE WHEN typeof(excerpt) = 'blob' THEN CAST(excerpt AS TEXT) ELSE excerpt END,
+                    eventTitle = CASE WHEN typeof(eventTitle) = 'blob' THEN CAST(eventTitle AS TEXT) ELSE eventTitle END,
+                    userNotes = CASE WHEN typeof(userNotes) = 'blob' THEN CAST(userNotes AS TEXT) ELSE userNotes END
+                WHERE typeof(transcript) = 'blob'
+                   OR typeof(episodeTitle) = 'blob'
+                   OR typeof(podcastTitle) = 'blob'
+                   OR typeof(excerpt) = 'blob'
+                   OR typeof(eventTitle) = 'blob'
+                   OR typeof(userNotes) = 'blob';
+                CREATE INDEX notesNonASCII ON notes(archived, created DESC, id) WHERE searchASCII = 0;
+                CREATE VIRTUAL TABLE notes_fts USING fts5(
+                    transcript,
+                    episodeTitle,
+                    podcastTitle,
+                    excerpt,
+                    eventTitle,
+                    userNotes,
+                    content='notes',
+                    content_rowid='rowid',
+                    tokenize='trigram'
+                );
+                INSERT INTO notes_fts(notes_fts) VALUES('rebuild');
+                CREATE TRIGGER notes_fts_insert AFTER INSERT ON notes BEGIN
+                    INSERT INTO notes_fts(rowid, transcript, episodeTitle, podcastTitle, excerpt, eventTitle, userNotes)
+                    VALUES (new.rowid, new.transcript, new.episodeTitle, new.podcastTitle, new.excerpt, new.eventTitle, new.userNotes);
+                END;
+                CREATE TRIGGER notes_fts_delete AFTER DELETE ON notes BEGIN
+                    INSERT INTO notes_fts(notes_fts, rowid, transcript, episodeTitle, podcastTitle, excerpt, eventTitle, userNotes)
+                    VALUES ('delete', old.rowid, old.transcript, old.episodeTitle, old.podcastTitle, old.excerpt, old.eventTitle, old.userNotes);
+                END;
+                CREATE TRIGGER notes_fts_update AFTER UPDATE OF transcript, episodeTitle, podcastTitle, excerpt, eventTitle, userNotes ON notes
+                WHEN old.transcript IS NOT new.transcript
+                  OR old.episodeTitle IS NOT new.episodeTitle
+                  OR old.podcastTitle IS NOT new.podcastTitle
+                  OR old.excerpt IS NOT new.excerpt
+                  OR old.eventTitle IS NOT new.eventTitle
+                  OR old.userNotes IS NOT new.userNotes
+                BEGIN
+                    INSERT INTO notes_fts(notes_fts, rowid, transcript, episodeTitle, podcastTitle, excerpt, eventTitle, userNotes)
+                    VALUES ('delete', old.rowid, old.transcript, old.episodeTitle, old.podcastTitle, old.excerpt, old.eventTitle, old.userNotes);
+                    INSERT INTO notes_fts(rowid, transcript, episodeTitle, podcastTitle, excerpt, eventTitle, userNotes)
+                    VALUES (new.rowid, new.transcript, new.episodeTitle, new.podcastTitle, new.excerpt, new.eventTitle, new.userNotes);
+                END;
+                """)
+        }
         try migrator.migrate(database)
         let imported = try database.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM noteState WHERE key = 'imported')")! }
         if !imported {
@@ -102,7 +153,11 @@ final class NoteRepository: @unchecked Sendable {
                 id, created, archived, updated, episode, pending, missingExcerpt,
                 transcript, episodeTitle, podcastTitle, excerpt, searchASCII, payload,
                 kind, eventId, eventTitle, userNotes
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?, ?,
+                CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT), CAST(? AS TEXT),
+                ?, ?, ?, ?, CAST(? AS TEXT), CAST(? AS TEXT)
+            )
             ON CONFLICT(id) DO UPDATE SET created=excluded.created, archived=excluded.archived,
             updated=excluded.updated, episode=excluded.episode, pending=excluded.pending,
             missingExcerpt=excluded.missingExcerpt, transcript=excluded.transcript,
@@ -219,6 +274,23 @@ final class NoteRepository: @unchecked Sendable {
         }
     }
 
+    func pageStatements(search: String, archived: Bool, offset: Int = 0, limit: Int = 100,
+                        filter: LiveFilter? = nil, kind: VoiceNote.Kind? = nil, eventID: String? = nil) throws -> (page: Page, statements: [String]) {
+        final class StatementCollector: @unchecked Sendable {
+            var statements: [String] = []
+        }
+        return try database.read { db in
+            let collector = StatementCollector()
+            db.trace(options: .statement) { event in
+                collector.statements.append(event.description)
+            }
+            defer { db.trace(options: []) { _ in } }
+            let page = try Self.selectPage(db, search: search, archived: archived, offset: offset,
+                                           limit: limit, filter: filter, kind: kind, eventID: eventID, countMatches: true)
+            return (page, collector.statements)
+        }
+    }
+
     func page(search: String, archived: Bool, offset: Int = 0, limit: Int = 100,
               filter: LiveFilter? = nil, kind: VoiceNote.Kind? = nil, eventID: String? = nil) throws -> Page {
         try database.read {
@@ -251,6 +323,10 @@ final class NoteRepository: @unchecked Sendable {
     ) -> (clause: String, arguments: StatementArguments)? {
         if let filter, !filter.canRun { return nil }
         if let value = filter?.value("archived"), (value == "true") != archived { return nil }
+        let texts = filter.map { $0.terms.filter { $0.field == "text" }.map(\.value) } ?? (search.isEmpty ? [] : [search])
+        let ftsQueries = texts.map(Self.ftsCandidateQuery(for:))
+        let hasFTSTerm = ftsQueries.contains { $0 != nil }
+        let hasEventFilter = eventID.map { !$0.isEmpty } ?? false
         var clauses: [String] = []
         var arguments: StatementArguments = []
         if let eventID, !eventID.isEmpty {
@@ -258,18 +334,20 @@ final class NoteRepository: @unchecked Sendable {
             arguments += [eventID]
         }
         if let kind {
-            clauses.append("kind = ?")
+            clauses.append(hasFTSTerm && !hasEventFilter ? "+kind = ?" : "kind = ?")
             arguments += [kind.rawValue]
         }
-        clauses.append("archived = ?")
+        clauses.append(hasFTSTerm && !hasEventFilter ? "+archived = ?" : "archived = ?")
         arguments += [archived]
         if let interval = filter?.interval() {
             clauses.append("created >= ? AND created < ?")
             arguments += [interval.start.timeIntervalSinceReferenceDate, interval.end.timeIntervalSinceReferenceDate]
         }
-        let texts = filter.map { $0.terms.filter { $0.field == "text" }.map(\.value) } ?? (search.isEmpty ? [] : [search])
-        for term in texts {
-            if Self.isPrintableASCII(term) {
+        for (term, ftsQuery) in zip(texts, ftsQueries) {
+            if let ftsQuery {
+                clauses.append("rowid IN (SELECT rowid FROM notes_fts WHERE notes_fts MATCH ? UNION SELECT rowid FROM notes WHERE searchASCII = 0 AND archived = ?)")
+                arguments += [ftsQuery, archived]
+            } else if Self.isPrintableASCII(term) {
                 clauses.append("(searchASCII = 0 OR " + asciiCandidates + ")")
                 let folded = term.lowercased()
                 arguments += StatementArguments(Array(repeating: folded, count: searchFields.count))
@@ -279,6 +357,13 @@ final class NoteRepository: @unchecked Sendable {
             arguments += StatementArguments(Array(repeating: bytes, count: searchFields.count))
         }
         return (clauses.joined(separator: " AND "), arguments)
+    }
+
+    static func pageSQL(clause: String, countMatches: Bool) -> String {
+        if countMatches {
+            return "SELECT payload, COUNT(*) OVER() AS totalCount FROM notes WHERE \(clause) ORDER BY created DESC, id LIMIT ? OFFSET ?"
+        }
+        return "SELECT payload FROM notes WHERE \(clause) ORDER BY created DESC, id LIMIT ? OFFSET ?"
     }
 
     private static func selectPage(_ db: Database, search: String, archived: Bool, offset: Int,
@@ -294,15 +379,50 @@ final class NoteRepository: @unchecked Sendable {
         }
         let limit = max(0, limit)
         let offset = max(0, offset)
-        let pageArguments = arguments + [limit, offset]
-        let rows = try Data.fetchAll(db, sql: "SELECT payload FROM notes WHERE \(clause) ORDER BY created DESC, id LIMIT ? OFFSET ?", arguments: pageArguments)
-            .map { try JSONDecoder().decode(VoiceNote.self, from: $0) }
-        guard countMatches else { return Page(rows: rows, total: rows.count) }
-        if rows.count < limit && (offset == 0 || !rows.isEmpty) {
-            return Page(rows: rows, total: offset + rows.count)
+        let decoder = JSONDecoder()
+        if !countMatches {
+            let rows = try Data.fetchAll(db, sql: pageSQL(clause: clause, countMatches: false), arguments: arguments + [limit, offset])
+                .map { try decoder.decode(VoiceNote.self, from: $0) }
+            return Page(rows: rows, total: rows.count)
+        }
+        if limit == 0 {
+            let total = try Int.fetchOne(db, sql: "SELECT count(*) FROM notes WHERE \(clause)", arguments: arguments)!
+            return Page(rows: [], total: total)
+        }
+        let fetched = try Row.fetchAll(db, sql: pageSQL(clause: clause, countMatches: true), arguments: arguments + [limit, offset])
+        if let first = fetched.first {
+            let total: Int = first["totalCount"]
+            let rows = try fetched.map { row -> VoiceNote in
+                let payload: Data = row["payload"]
+                return try decoder.decode(VoiceNote.self, from: payload)
+            }
+            return Page(rows: rows, total: total)
+        }
+        if offset == 0 {
+            return Page(rows: [], total: 0)
         }
         let total = try Int.fetchOne(db, sql: "SELECT count(*) FROM notes WHERE \(clause)", arguments: arguments)!
-        return Page(rows: rows, total: total)
+        return Page(rows: [], total: total)
+    }
+
+    private static func ftsPhrase(_ text: String) -> String {
+        "\"\(text.replacingOccurrences(of: "\"", with: "\"\""))\""
+    }
+
+    private static func ftsCandidateQuery(for term: String) -> String? {
+        guard term.count >= 3 else { return nil }
+        guard !term.unicodeScalars.contains(where: {
+            $0.properties.generalCategory == .control || $0.properties.generalCategory == .format
+        }) else { return nil }
+        if isPrintableASCII(term) {
+            return ftsPhrase(term)
+        }
+        let folded = term.folding(options: .caseInsensitive, locale: nil)
+        if isPrintableASCII(folded) {
+            guard folded.count >= 3 else { return nil }
+            return "\(ftsPhrase(term)) OR \(ftsPhrase(folded))"
+        }
+        return ftsPhrase(term)
     }
 
     private static func isPrintableASCII(_ text: String) -> Bool {
