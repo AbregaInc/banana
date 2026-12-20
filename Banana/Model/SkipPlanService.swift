@@ -16,10 +16,6 @@ protocol EpisodeSkipPlanBuilding {
     func buildPlan(from inputs: SkipPlanInputs) async -> EpisodeSkipPlan?
 }
 
-struct NoSkipPlanBuilder: EpisodeSkipPlanBuilding {
-    func buildPlan(from inputs: SkipPlanInputs) async -> EpisodeSkipPlan? { nil }
-}
-
 @MainActor
 final class SkipPlanService: ObservableObject {
     private static let log = Logger(subsystem: "com.boris.banana", category: "adskip")
@@ -168,13 +164,6 @@ final class SkipPlanService: ObservableObject {
         trimmed.audioByteCount = nil
         guard !trimmed.spans.isEmpty else { return nil }
         return try? JSONEncoder().encode(trimmed)
-    }
-
-    func pruneToLibrary() {
-        guard let library else { return }
-        let known = Set(library.podcasts.lazy.flatMap(\.episodes).map(\.id))
-        guard !known.isEmpty else { return }
-        store.prune(keeping: known)
     }
 }
 #endif
