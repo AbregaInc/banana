@@ -8,15 +8,74 @@ import UniformTypeIdentifiers
 actor MailRankedIndex {
     static let commitBatch = 1_024
     private static let queryChunk = 256
+    private static let recentCommitWindow = 8
+
+    private final class ReaderState: @unchecked Sendable {
+        private let lock = NSLock()
+        private var engine: TantivyIndex?
+        private var revision: UInt64 = 0
+        private var commitGeneration: UInt64 = 0
+        private var recentCommits: [(generation: UInt64, ids: Set<Int64>)] = []
+
+        var isReady: Bool {
+            lock.withLock { engine != nil }
+        }
+
+        func snapshot() -> (engine: TantivyIndex, revision: UInt64, commitGeneration: UInt64)? {
+            lock.withLock {
+                guard let engine else { return nil }
+                return (engine, revision, commitGeneration)
+            }
+        }
+
+        func publish(_ engine: TantivyIndex?) {
+            lock.withLock {
+                self.engine = engine
+                revision &+= 1
+                commitGeneration &+= 1
+                recentCommits.removeAll(keepingCapacity: true)
+            }
+        }
+
+        func recordCommit(_ ids: [Int64]) {
+            guard !ids.isEmpty else { return }
+            lock.withLock {
+                commitGeneration &+= 1
+                recentCommits.append((commitGeneration, Set(ids)))
+                if recentCommits.count > MailRankedIndex.recentCommitWindow {
+                    recentCommits.removeFirst(recentCommits.count - MailRankedIndex.recentCommitWindow)
+                }
+            }
+        }
+
+        func committedSince(_ generation: UInt64) -> Set<Int64>? {
+            lock.withLock {
+                if commitGeneration == generation { return [] }
+                let delta = commitGeneration &- generation
+                guard delta <= UInt64(recentCommits.count) else { return nil }
+                var combined = Set<Int64>()
+                for entry in recentCommits where entry.generation > generation {
+                    combined.formUnion(entry.ids)
+                }
+                return combined
+            }
+        }
+
+        func isCurrent(_ ticket: UInt64) -> Bool {
+            lock.withLock { engine != nil && revision == ticket }
+        }
+    }
+
     private let stores: MailStores
     private let writer: MailWriter
     private let pause: @Sendable (TimeInterval) -> TimeInterval?
     private let sleep: @Sendable (TimeInterval) async throws -> Void
+    private let writeQueue = DispatchQueue(label: "mail.ranked.writer", qos: .utility)
+    private let readerState = ReaderState()
     private var engine: TantivyIndex?
     private var lease: FileHandle?
     private var working = false
-    private var revision: UInt64 = 0
-    private(set) var ready = false
+    var ready: Bool { readerState.isReady }
     private static let fields = ["subject", "sender", "recipients", "snippet", "body", "filename", "attachments"]
     init(_ stores: MailStores, writer: MailWriter? = nil,
          pace: @escaping @Sendable () -> MailWorkPace = { .full },
@@ -148,6 +207,18 @@ actor MailRankedIndex {
         return true
     }
 
+    private func onWriteQueue<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            writeQueue.async {
+                do {
+                    continuation.resume(returning: try work())
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
+    }
+
     private func openOrBuild() async throws -> Bool {
         let directory = stores.directories.cache.appendingPathComponent("RankedMail.noindex", isDirectory: true)
         try lock(directory)
@@ -165,16 +236,18 @@ actor MailRankedIndex {
         }
         let fm = FileManager.default
         if (try? String(contentsOf: marker, encoding: .utf8)) == epoch,
-            fm.fileExists(atPath: path.appendingPathComponent("meta.json").path), let existing = try? Self.open(path)
+            fm.fileExists(atPath: path.appendingPathComponent("meta.json").path),
+            let existing = try? await onWriteQueue({ try Self.open(path) })
         {
             engine = existing
+            readerState.publish(existing)
             return true
         }
         guard pause(0) != nil else { return false }
         if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
         for old in retired where fm.fileExists(atPath: old.path) { try fm.removeItem(at: old) }
         if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
-        let index = try Self.open(path)
+        let index = try await onWriteQueue { try Self.open(path) }
         try await writer.maintainSearchIndex {
             try $0.execute(sql: "DELETE FROM ranked_dirty; DELETE FROM ranked_hint")
         }
@@ -189,14 +262,15 @@ actor MailRankedIndex {
                 try Self.documents($0, where: "m.msg_pk>? ORDER BY m.msg_pk LIMIT 256", [after])
             }
             guard let last = batch.last else { break }
-            try index.indexDocs(docs: batch.map(\.native))
+            try await onWriteQueue { try index.indexDocs(docs: batch.map(\.native)) }
             try await writer.maintainSearchIndex { try Self.hints(batch, in: $0) }
             cursor = last.id
             guard try await rest(after: start) else { return false }
         }
-        try index.commit()
+        try await onWriteQueue { try index.commit() }
         try Data(epoch.utf8).write(to: marker, options: .atomic)
         engine = index
+        readerState.publish(index)
         return true
     }
 
@@ -238,17 +312,22 @@ actor MailRankedIndex {
                 let fetched = try await stores.searchReader.read {
                     try Self.documents($0, where: "m.msg_pk IN (\(placeholders))", StatementArguments(chunk))
                 }
-                for id in chunk {
-                    let field = DocumentField(name: "id", value: .u64(UInt64(id)))
-                    if try index.docExists(id: field) { try index.deleteDoc(id: field) }
+                try await onWriteQueue {
+                    for id in chunk {
+                        let field = DocumentField(name: "id", value: .u64(UInt64(id)))
+                        if try index.docExists(id: field) { try index.deleteDoc(id: field) }
+                    }
+                    if !fetched.isEmpty {
+                        try index.indexDocs(docs: fetched.map(\.native))
+                    }
                 }
                 if !fetched.isEmpty {
-                    try index.indexDocs(docs: fetched.map(\.native))
                     docs.append(contentsOf: fetched)
                 }
             }
-            try index.commit()
-            try await writer.maintainSearchIndex { db in
+            try await onWriteQueue { try index.commit() }
+            readerState.recordCommit(ids)
+            try await writer.maintainSearchIndex { [docs] db in
                 for offset in stride(from: 0, to: ids.count, by: Self.queryChunk) {
                     let chunk = Array(ids[offset..<min(offset + Self.queryChunk, ids.count)])
                     let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
@@ -279,9 +358,7 @@ actor MailRankedIndex {
     @discardableResult
     func synchronize() async throws -> Bool {
         guard !working else { return ready }
-        revision &+= 1
         working = true
-        ready = false
         defer { working = false }
         do {
             if engine == nil {
@@ -293,7 +370,6 @@ actor MailRankedIndex {
                 case .more:
                     try Task.checkCancellation()
                 case .done:
-                    ready = true
                     return true
                 case .paused:
                     return false
@@ -301,45 +377,84 @@ actor MailRankedIndex {
             }
         } catch {
             engine = nil
+            readerState.publish(nil)
             throw error
         }
     }
 
-    private static func clean(_ db: Database) throws -> Bool {
+    private static func hasDirty(_ db: Database) throws -> Bool {
         try Bool.fetchOne(
             db,
             sql:
-                "SELECT NOT EXISTS(SELECT 1 FROM idx.ranked_dirty) AND NOT EXISTS(SELECT 1 FROM blobs.ranked_blob_dirty)"
+                "SELECT EXISTS(SELECT 1 FROM idx.ranked_dirty) OR EXISTS(SELECT 1 FROM blobs.ranked_blob_dirty)"
         ) == true
+    }
+
+    static func dirtyQueryStatements(_ ids: [Int64]) -> [(sql: String, arguments: StatementArguments)] {
+        guard !ids.isEmpty else { return [] }
+        let placeholders = ids.map { _ in "?" }.joined(separator: ",")
+        let args = StatementArguments(ids)
+        return [
+            ("SELECT msg FROM idx.ranked_dirty WHERE msg IN (\(placeholders))", args),
+            (
+                """
+                SELECT m.msg_pk FROM idx.message m
+                CROSS JOIN idx.account a ON a.account_pk=m.account_pk
+                CROSS JOIN blobs.ranked_blob_dirty b ON b.account=a.email AND b.gmail_id=m.gmail_id
+                WHERE m.msg_pk IN (\(placeholders))
+                """, args
+            ),
+        ]
+    }
+
+    static func dirtyMessageIDs(_ ids: [Int64], in db: Database) throws -> Set<Int64> {
+        guard !ids.isEmpty else { return [] }
+        var dirty = Set<Int64>()
+        for offset in stride(from: 0, to: ids.count, by: Self.queryChunk) {
+            let chunk = Array(ids[offset..<min(offset + Self.queryChunk, ids.count)])
+            for statement in dirtyQueryStatements(chunk) {
+                dirty.formUnion(try Int64.fetchAll(db, sql: statement.sql, arguments: statement.arguments))
+            }
+        }
+        return dirty
     }
 
     struct Page: Sendable {
         var ids: [Int64] = []
         var rows: [IndexRow] = []
         var offset = 0
+        var needsSync = false
         var remaining: Int { ids.count - offset }
     }
 
-    func top(_ text: String, allowed: Set<String>) async throws -> [IndexRow]? {
-        try await page(text, allowed: allowed, before: nil, limit: 50)?.rows
+    nonisolated func top(_ text: String, allowed: Set<String>) async throws -> [IndexRow]? {
+        guard let result = try await page(text, allowed: allowed, before: nil, limit: 50), !result.needsSync else {
+            return nil
+        }
+        return result.rows
     }
 
-    func page(_ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int) async throws -> Page? {
+    nonisolated func page(_ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int) async throws -> Page? {
+        try await rankedPage(text, allowed: grants, before: before, limit: limit, additionalCandidates: 0)
+    }
+
+    private nonisolated func rankedPage(
+        _ text: String, allowed grants: Set<String>, before: MailOrderKey?, limit: Int, additionalCandidates: Int
+    ) async throws -> Page? {
         let allowed = Set(grants.map { $0.lowercased() })
         let tokens = Self.words(text)
         guard !allowed.isEmpty, !tokens.isEmpty else { return Page() }
-        guard ready, let engine else { return nil }
-        let ticket = revision
+        guard let snapshot = readerState.snapshot() else { return nil }
+        let engine = snapshot.engine
         let marks = allowed.map { _ in "?" }.joined(separator: ",")
-        let scoped = try await stores.searchReader.read { db -> (ids: [Int64], all: Bool)? in
-            guard try Self.clean(db) else { return nil }
+        let scoped = try await stores.searchReader.read { db -> (ids: [Int64], all: Bool) in
             let rows = try Row.fetchAll(db, sql: "SELECT account_pk,email FROM idx.account")
             let ids: [Int64] = rows.compactMap { allowed.contains($0[1] as String) ? $0[0] : nil }
             return (ids, ids.count == rows.count)
         }
-        guard let scoped else { return nil }
         let accounts = scoped.ids
         guard !accounts.isEmpty else { return Page() }
+        try Task.checkCancellation()
         let basic = tokens.joined(separator: " ")
         let together = tokens.joined(separator: " AND ")
         var clauses = ["(\(basic))", "(\(together))"]
@@ -351,7 +466,7 @@ actor MailRankedIndex {
         let access = accounts.map { "account:\($0)" }.joined(separator: " OR ")
         let expression = (scoped.all ? "" : "(\(access))^0 AND ") + "(" + clauses.joined(separator: " OR ") + ")"
         let query = TantivySearchQuery(
-            queryStr: expression, defaultFields: Self.fields.filter { $0 != "attachments" }, fuzzyFields: [], topDocLimit: 200, topDocOffset: 0)
+            queryStr: expression, defaultFields: Self.fields.filter { $0 != "attachments" }, fuzzyFields: [], topDocLimit: UInt32(200 + additionalCandidates), topDocOffset: 0)
         func matches(_ query: TantivySearchQuery) throws -> [Int64] {
             try engine.searchDocIds(query: query, idField: "id")
                 .sorted { $0.score == $1.score ? $0.docId < $1.docId : $0.score > $1.score }
@@ -364,16 +479,18 @@ actor MailRankedIndex {
             let filename = tokens.map { "filename:" + $0 }.joined(separator: " AND ")
             let fileQuery = TantivySearchQuery(
                 queryStr: (scoped.all ? "" : "(\(access))^0 AND ") + "(" + filename + ")",
-                defaultFields: ["filename"], fuzzyFields: [], topDocLimit: 50, topDocOffset: 0)
+                defaultFields: ["filename"], fuzzyFields: [], topDocLimit: UInt32(50 + additionalCandidates), topDocOffset: 0)
             fileMatches = try matches(fileQuery)
         }
         let fileIDs = fileMatches
         let attachQuery = TantivySearchQuery(
             queryStr: (scoped.all ? "" : "(\(access))^0 AND ") + "(" + tokens.map { "attachments:" + $0 }.joined(separator: " AND ") + ")",
-            defaultFields: ["attachments"], fuzzyFields: [], topDocLimit: 50, topDocOffset: 0)
+            defaultFields: ["attachments"], fuzzyFields: [], topDocLimit: UInt32(50 + additionalCandidates), topDocOffset: 0)
         let attachIDs = try matches(attachQuery)
+        try Task.checkCancellation()
+        let readerState = self.readerState
         let page: Page? = try await stores.searchReader.read { db in
-            guard try Self.clean(db) else { return nil }
+            let needsSync = try Self.hasDirty(db)
             let sender = tokens.count == 1
             let term = sender ? tokens[0] : Self.folded(text.trimmingCharacters(in: .whitespacesAndNewlines))
             var hints: [(Int64, Int64)] = []
@@ -387,15 +504,20 @@ actor MailRankedIndex {
             }
             let hintIDs = hints.sorted { ($0.1, $0.0) > ($1.1, $1.0) }.map(\.0)
             let ids = Array(Set(candidates + hintIDs + fileIDs + attachIDs))
-            guard !ids.isEmpty else { return Page() }
-            var args = StatementArguments(ids)
+            guard !ids.isEmpty else { return Page(needsSync: needsSync) }
+            var dirty = needsSync ? try Self.dirtyMessageIDs(ids, in: db) : Set<Int64>()
+            guard let committed = readerState.committedSince(snapshot.commitGeneration) else { return nil }
+            dirty.formUnion(committed)
+            let cleanIDs = dirty.isEmpty ? ids : ids.filter { !dirty.contains($0) }
+            guard !cleanIDs.isEmpty else { return Page(needsSync: needsSync) }
+            var args = StatementArguments(cleanIDs)
             args += StatementArguments(allowed.sorted())
             let membership = try Row.fetchAll(
                 db,
                 sql: """
                     SELECT m.msg_pk,t.thread_pk FROM idx.message m CROSS JOIN idx.thread t ON t.thread_pk=m.thread_pk
                     CROSS JOIN idx.account a ON a.account_pk=t.account_pk
-                    WHERE m.msg_pk IN (\(ids.map { _ in "?" }.joined(separator:","))) AND a.email IN (\(marks)) AND t.last_date>0
+                    WHERE m.msg_pk IN (\(cleanIDs.map { _ in "?" }.joined(separator:","))) AND a.email IN (\(marks)) AND t.last_date>0
                     """, arguments: args)
             var byMessage: [Int64: Int64] = [:]
             for row in membership { byMessage[row[0]] = row[1] }
@@ -429,7 +551,7 @@ actor MailRankedIndex {
                 offset = 0
             }
             let visible = Array(result.dropFirst(offset).prefix(limit))
-            guard !visible.isEmpty else { return Page(ids: result, rows: [], offset: offset) }
+            guard !visible.isEmpty else { return Page(ids: result, rows: [], offset: offset, needsSync: needsSync) }
             let rows = try Row.fetchAll(
                 db,
                 sql: """
@@ -453,9 +575,14 @@ actor MailRankedIndex {
                 hydrated[index].snippet = excerpt
             }
             let byThread = Dictionary(uniqueKeysWithValues: hydrated.map { ($0.threadPK, $0) })
-            return Page(ids: result, rows: visible.compactMap { byThread[$0] }, offset: offset)
+            return Page(ids: result, rows: visible.compactMap { byThread[$0] }, offset: offset, needsSync: needsSync)
         }
-        return ready && revision == ticket ? page : nil
+        guard readerState.isCurrent(snapshot.revision) else { return nil }
+        if additionalCandidates == 0, page?.needsSync == true, page?.ids.isEmpty == true,
+           candidates.count == 200 || fileIDs.count == 50 || attachIDs.count == 50 {
+            return try await rankedPage(text, allowed: grants, before: before, limit: limit, additionalCandidates: Self.commitBatch)
+        }
+        return page
     }
 }
 #endif

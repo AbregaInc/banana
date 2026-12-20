@@ -283,13 +283,13 @@ import GRDB
                                          before: scope.before, limit: limit, allowedAccounts: allowedAccounts)
         var head: [MailRow] = []
         var remaining = 0
-        if let key = Key(scope), maintenance != nil { promoted.removeValue(forKey: key) }
-        if maintenance == nil, let ranked, let words = query.rankText, let key = Key(scope) {
+        if let ranked, let words = query.rankText, let key = Key(scope) {
             let accounts = Set(allowedAccounts.filter { key.account == nil || $0.lowercased() == key.account })
             do {
                 let matches = try await ranked.page(words, allowed: accounts, before: scope.before, limit: limit)
                 try Task.checkCancellation()
                 if let matches {
+                    if matches.needsSync { catchUp(ranked) }
                     promoted[key] = matches.ids
                     remaining = matches.remaining
                     head = matches.rows.enumerated().map { slot, match in
