@@ -40,7 +40,7 @@ struct LegacyCalendarEventArtwork: View {
                         .lineLimit(max(1, Int((height - 20) / 13)))
                 } else {
                     (Text(paint.title).font(DS.Typeface.eventTitle)
-                        + Text("  \(paint.startText)").font(DS.Typeface.eventMeta).foregroundColor(tint.opacity(0.75)))
+                        + Text("  \(paint.startText)").font(DS.Typeface.eventMeta).foregroundStyle(tint.opacity(0.75)))
                         .strikethrough(paint.completed || paint.skipped, color: .secondary)
                         .lineLimit(1)
                 }

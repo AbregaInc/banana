@@ -95,6 +95,14 @@ final class BenchmarkController: UIViewController {
     var page = 0
     var lifecycleEvents: [[String: Any]] = []
     var lifecycleStart = 0.0
+    private var displayScale: CGFloat {
+        max(1, view.window?.windowScene?.screen.scale ?? traitCollection.displayScale)
+    }
+    private var maximumFramesPerSecond: Int {
+        view.window?.windowScene?.screen.maximumFramesPerSecond
+            ?? UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.maximumFramesPerSecond }.first
+            ?? 60
+    }
     @objc func recordLifecycle(_ notification: Notification) {
         lifecycleEvents.append(["notification": notification.name.rawValue,
             "elapsedMS": (ProcessInfo.processInfo.systemUptime - lifecycleStart) * 1000])
@@ -235,7 +243,7 @@ final class BenchmarkController: UIViewController {
         let fixtureMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
         if config.value("--check", "") == "raster-pixels" {
             let report = await RasterConcurrencyProbe.run(store: store, width: view.bounds.width,
-                scale: view.window?.screen.scale ?? UIScreen.main.scale)
+                scale: displayScale)
             let output = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent(config.value("--output", "raster-pixels.json"))
             try! JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys])
@@ -388,8 +396,8 @@ final class BenchmarkController: UIViewController {
             "foregroundNavigation": foregroundNavigation, "foregroundExperiments": foregroundExperiments,
             "accessibilityClient": config.args.contains("--exercise-accessibility") ? "all" : "none",
             "screen": ["width": view.bounds.width, "height": view.bounds.height,
-                       "scale": view.window?.screen.scale ?? UIScreen.main.scale,
-                       "maximumFramesPerSecond": view.window?.screen.maximumFramesPerSecond ?? UIScreen.main.maximumFramesPerSecond],
+                       "scale": displayScale,
+                       "maximumFramesPerSecond": maximumFramesPerSecond],
             "deviceModel": UIDevice.current.model,
             "thermalStateAtCompletion": ProcessInfo.processInfo.thermalState.rawValue,
             "lowPowerModeAtCompletion": ProcessInfo.processInfo.isLowPowerModeEnabled,

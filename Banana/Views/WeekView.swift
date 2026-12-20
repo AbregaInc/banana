@@ -4409,7 +4409,7 @@ struct WeekView: View {
             let timeWidth = mobileGutterWidth
             let visibleDays = dayMode ? 1 : (geometry.size.width >= 700 ? 7
                 : (geometry.size.width >= 520 ? 5 : 3))
-            let measured = geometry.size.width > 100 ? geometry.size.width : UIScreen.main.bounds.width
+            let measured = geometry.size.width > 100 ? geometry.size.width : (ShellChrome.keyWindow?.bounds.width ?? geometry.size.width)
             let dayWidth = dayMode
                 ? max(64, measured - timeWidth)
                 : max(64, (geometry.size.width - timeWidth) / CGFloat(visibleDays))
