@@ -1431,4 +1431,64 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
         return true
     }
 }
+
+@MainActor
+public final class WhatsAppOutboxQueue {
+    private var sendQueues: [String: Task<Void, Never>] = [:]
+    private var reactionDeliveries = Set<String>()
+
+    public init() {}
+
+    public func scheduleSend(
+        account: String,
+        chatJID: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor () async -> Void
+    ) {
+        let queueKey = account + ":" + names.key(chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor in
+            _ = await previous?.value
+            await deliver()
+        }
+        sendQueues[queueKey] = task
+    }
+
+    public func scheduleReaction(
+        id: String,
+        account: String,
+        chatJID: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor () async -> Void
+    ) {
+        reactionDeliveries.insert(id)
+        let queueKey = account + ":" + names.key(chatJID)
+        let previous = sendQueues[queueKey]
+        let task = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            await deliver()
+            self?.reactionDeliveries.remove(id)
+        }
+        sendQueues[queueKey] = task
+    }
+
+    public func resumeReactions(
+        in outbox: WhatsAppOutbox,
+        account: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor (WhatsAppPendingReaction) async -> Void
+    ) {
+        for item in outbox.resumableReactions where item.account == account && !reactionDeliveries.contains(item.id) {
+            scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) {
+                await deliver(item)
+            }
+        }
+    }
+
+    public func cancelAll() {
+        sendQueues.values.forEach { $0.cancel() }
+        sendQueues.removeAll()
+        reactionDeliveries.removeAll()
+    }
+}
 #endif
