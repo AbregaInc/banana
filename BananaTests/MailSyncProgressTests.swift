@@ -65,4 +65,59 @@ final class MailSyncProgressTests: XCTestCase {
         XCTAssertNil(MailHeaderStatus(accounts: [account(checking: true)], scope: search, isOnline: true))
         XCTAssertNil(MailHeaderStatus(accounts: [account()], scope: search, isOnline: false))
     }
+
+    func testEmptyMailboxResolvesConnectedDownloadingAndFailedStates() {
+        let connected = [account()]
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connected, scope: inbox, remote: nil, isSample: false), .empty)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connected, scope: inbox, remote: .pending, isSample: false), .downloading)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connected, scope: inbox, remote: .failed, isSample: false), .failed)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connected, scope: MailScope(place: .mailbox(.starred)), remote: nil, isSample: false), .empty)
+    }
+
+    func testEmptyMailboxShowsDownloadingDuringInitialSyncAndFirstOpen() {
+        let syncing = [account(health: .firstSync)]
+        let waiting = [account(state: .waitingForFirstOpen)]
+        XCTAssertEqual(MailMailboxEmptyState(accounts: syncing, scope: inbox, remote: nil, isSample: false), .downloading)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: waiting, scope: inbox, remote: nil, isSample: false), .downloading)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: syncing, scope: inbox, remote: .failed, isSample: false), .failed)
+    }
+
+    func testEmptyMailboxDistinguishesMissingAndUngrantedAccounts() {
+        let ungranted = account(state: .notConnected)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: [], scope: inbox, remote: nil, isSample: false), .disconnected(account: nil))
+        XCTAssertEqual(MailMailboxEmptyState(accounts: [ungranted], scope: inbox, remote: nil, isSample: false), .disconnected(account: ungranted.id))
+    }
+
+    func testSampleEmptyMailboxStaysEmptyRegardlessOfAccounts() {
+        XCTAssertEqual(MailMailboxEmptyState(accounts: [], scope: inbox, remote: nil, isSample: true), .empty)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: [account(state: .notConnected)], scope: inbox, remote: .failed, isSample: true), .empty)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: [account(health: .firstSync)], scope: inbox, remote: .pending, isSample: true), .empty)
+    }
+
+    func testScopedMailboxesAndLabelsIsolateAccountConnectionState() {
+        let connected = account("noor@plan.example")
+        let disconnected = account("work@plan.example", state: .notConnected)
+        let syncing = account("sync@plan.example", health: .firstSync)
+        let accounts = [connected, disconnected]
+
+        XCTAssertEqual(MailMailboxEmptyState(accounts: accounts, scope: inbox, remote: nil, isSample: false), .empty)
+
+        let disconnectedInbox = MailScope(place: .mailbox(.inbox), account: disconnected.id.uppercased())
+        XCTAssertEqual(MailMailboxEmptyState(accounts: accounts, scope: disconnectedInbox, remote: nil, isSample: false), .disconnected(account: disconnected.id))
+
+        let connectedInbox = MailScope(place: .mailbox(.inbox), account: connected.id)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: accounts, scope: connectedInbox, remote: nil, isSample: false), .empty)
+
+        let disconnectedLabel = MailScope(place: .label(account: disconnected.id, id: "label"))
+        XCTAssertEqual(MailMailboxEmptyState(accounts: accounts, scope: disconnectedLabel, remote: nil, isSample: false), .disconnected(account: disconnected.id))
+
+        let connectedLabel = MailScope(place: .label(account: connected.id, id: "label"))
+        XCTAssertEqual(MailMailboxEmptyState(accounts: accounts, scope: connectedLabel, remote: nil, isSample: false), .empty)
+
+        let connectedWithSyncing = [connected, syncing]
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connectedWithSyncing, scope: inbox, remote: nil, isSample: false), .downloading)
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connectedWithSyncing, scope: connectedInbox, remote: nil, isSample: false), .empty)
+        let syncingLabel = MailScope(place: .label(account: syncing.id, id: "label"))
+        XCTAssertEqual(MailMailboxEmptyState(accounts: connectedWithSyncing, scope: syncingLabel, remote: nil, isSample: false), .downloading)
+    }
 }
