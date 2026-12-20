@@ -4,13 +4,11 @@ import SwiftUI
 
 struct AssistantView: View {
     @ObservedObject private var assistant = AssistantStore.shared
-    @State private var draft = ""
+    @State private var composerState = AssistantComposerDraftState()
     @FocusState private var composerFocused: Bool
     @State private var showingConversations = false
     @State private var confirmingClear = false
     @State private var showingHistory = false
-    @State private var incomingDraft: String?
-    @State private var pendingQuestion: String?
     @State var searchOrigin: String? = nil
     @State private var eventContext: MeetingInfo?
     @State private var noteContext: (id: UUID, header: String)?
@@ -24,6 +22,7 @@ struct AssistantView: View {
     var initialNoteID: UUID? = nil
     var initialNoteTitle: String? = nil
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif
@@ -31,23 +30,6 @@ struct AssistantView: View {
         let start: Date
         let duration: Int
         var id: Date { start }
-    }
-
-    private var draftKey: String {
-        guard let selected = assistant.selected else { return assistant.legacyDraftKey }
-        return AssistantHistoryFiles.draftKey(assistant.legacyDraftKey, conversation: selected)
-    }
-
-    private var composerText: Binding<String> {
-        Binding(get: { incomingDraft ?? pendingQuestion ?? draft }, set: { value in
-            if incomingDraft != nil || pendingQuestion != nil {
-                pendingQuestion = nil
-                incomingDraft = value
-            } else {
-                draft = value
-                UserDefaults.standard.set(value, forKey: draftKey)
-            }
-        })
     }
 
     var body: some View {
@@ -119,7 +101,11 @@ struct AssistantView: View {
                 }
                 .confirmationDialog("Delete all assistant conversations?", isPresented: $confirmingClear, titleVisibility: .visible) {
                     Button("Delete conversations", role: .destructive) {
-                        Task { await assistant.clearHistory(); restoreDraft() }
+                        Task {
+                            composerState.discardPendingWrite()
+                            await assistant.clearHistory()
+                            restoreDraft()
+                        }
                     }
                 } message: { Text("Notes already created by the assistant will stay in Notes.") }
             }
@@ -183,23 +169,20 @@ struct AssistantView: View {
         .onChange(of: assistant.busy) { _, _ in submitPendingQuestion() }
         .onChange(of: assistant.sending) { _, _ in submitPendingQuestion() }
         .onChange(of: assistant.checkingAvailability) { _, _ in submitPendingQuestion() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { composerState.flushPendingWrite() }
+        }
+        .onDisappear { composerState.flushPendingWrite() }
     }
 
     private func restoreDraft() {
-        let defaults = UserDefaults.standard
-        if assistant.selected != nil, let legacy = defaults.string(forKey: assistant.legacyDraftKey) {
-            if defaults.string(forKey: draftKey) == nil { defaults.set(legacy, forKey: draftKey) }
-            defaults.removeObject(forKey: assistant.legacyDraftKey)
-        }
-        draft = defaults.string(forKey: draftKey) ?? ""
+        composerState.restoreDraft(legacyKey: assistant.legacyDraftKey, selected: assistant.selected)
     }
 
     private func resetComposer() {
-        incomingDraft = nil
-        pendingQuestion = nil
         eventContext = nil
         showingHistory = false
-        restoreDraft()
+        composerState.reset(legacyKey: assistant.legacyDraftKey, selected: assistant.selected)
     }
 
     private var titledContent: some View {
@@ -262,7 +245,7 @@ struct AssistantView: View {
 
     private func newButton(labelled: Bool = true) -> some View {
         Button {
-            guard !assistant.messages.isEmpty || hasObject || eventContext != nil || !composerText.wrappedValue.isEmpty else {
+            guard !assistant.messages.isEmpty || hasObject || eventContext != nil || composerState.hasText else {
                 composerFocused = true
                 return
             }
@@ -522,75 +505,16 @@ struct AssistantView: View {
     }
 
     private var composer: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            #if os(macOS) && BANANA_AI
-            LocalModelDownloadBanner()
-            #endif
-            if assistant.loadingLocalModel {
-                ProgressView("Loading local model on this Mac…")
-                    .progressViewStyle(.linear)
-                    .font(.footnote)
-                    .accessibilityValue("In progress")
-                    .accessibilityIdentifier("assistant.model.loading")
-            } else if !assistant.available && assistant.checkingAvailability {
-                ProgressView()
-                    .controlSize(.small)
-                    .accessibilityLabel("Opening chat")
-                    .accessibilityIdentifier("assistant.opening")
-            } else if !assistant.available && !assistant.busy {
-                HStack(spacing: 8) {
-                    Label(assistant.availabilityReason, systemImage: "exclamationmark.circle")
-                        .font(.footnote).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
-                    Button("Try again") { assistant.activate() }.font(.footnote)
-                }
-            }
-            #if DEBUG
-            if assistant.isDiagnostic && !AppSupport.isDesignCapture {
-                Text("\(assistant.fixtureNoteCount) saved note\(assistant.fixtureNoteCount == 1 ? "" : "s")")
-                    .font(.caption).accessibilityIdentifier("assistant.test.notes")
-                Text("\(assistant.summaryCount) summarized")
-                    .font(.caption).accessibilityIdentifier("assistant.test.summaries")
-            }
-            #if os(iOS)
-            SearchRedrawProbeLabel()
-            #endif
-            #endif
-            if let eventContext {
-                HStack {
-                    Label("About " + eventContext.title, systemImage: "calendar")
-                        .font(.subheadline).lineLimit(2)
-                        .accessibilityLabel("About " + eventContext.title)
-                        .accessibilityIdentifier("assistant.eventContext")
-                    Spacer(minLength: 0)
-                    Button("Remove event context", systemImage: "xmark") { self.eventContext = nil }
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-            }
-            if let noteContext {
-                HStack {
-                    Label("About " + noteContext.header, systemImage: "note.text")
-                        .font(.subheadline).lineLimit(2)
-                        .accessibilityLabel("About " + noteContext.header)
-                        .accessibilityIdentifier("assistant.noteContext")
-                    Spacer(minLength: 0)
-                    Button("Remove note context", systemImage: "xmark") { self.noteContext = nil }
-                        .labelStyle(.iconOnly)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-            }
-            #if BANANA_FEATURE_VOICE
-            SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: composerScope, send: send, choose: offlineChooser)
-            #else
-            AgentInputField(text: composerText, focused: $composerFocused, send: send, choose: offlineChooser)
-            #endif
-        }
-        .padding(.horizontal, DS.Space.l)
-        .padding(.vertical, DS.Space.s)
-        .frame(maxWidth: 760)
-        .frame(maxWidth: .infinity)
-        .background(conversationBackground)
+        AssistantComposerView(
+            state: composerState,
+            focused: $composerFocused,
+            eventContext: $eventContext,
+            noteContext: $noteContext,
+            conversationBackground: conversationBackground,
+            composerScope: composerScope,
+            send: send,
+            offlineChooser: offlineChooser
+        )
     }
 
     static func settled(_ activity: String) -> String {
@@ -643,14 +567,14 @@ struct AssistantView: View {
 
     @ViewBuilder private var workspaceStack: some View {
         #if os(macOS)
-        VStack(alignment: .leading, spacing: 20) { workspaceContent }
+        LazyVStack(alignment: .leading, spacing: 20) { workspaceContent }
             .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         #else
         if panelClose == nil && hasObject && sizeClass == .regular && !assistant.messages.isEmpty {
             HStack(alignment: .top, spacing: 32) {
                 VStack(alignment: .leading, spacing: 20) { objectContent(showsRequest: false) }
                     .frame(maxWidth: 640, alignment: .leading)
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     Text("Conversation").font(.headline)
                     conversationMessages
                 }
@@ -658,9 +582,6 @@ struct AssistantView: View {
                 .accessibilityIdentifier("assistant.conversation.column")
             }
             .padding(24).frame(maxWidth: 1080, alignment: .leading).frame(maxWidth: .infinity)
-        } else if hasObject {
-            VStack(alignment: .leading, spacing: 20) { workspaceContent }
-                .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
         } else {
             LazyVStack(alignment: .leading, spacing: 20) { workspaceContent }
                 .padding(20).frame(maxWidth: 760, alignment: .leading).frame(maxWidth: .infinity)
@@ -674,7 +595,7 @@ struct AssistantView: View {
         if hasObject {
             if panelClose != nil { conversationMessages }
             else if let reply = currentReply {
-                AssistantReplyText(reply.text)
+                AssistantReplyText(reply.text).equatable()
             }
             objectContent(showsRequest: panelClose == nil)
             if panelClose == nil { conversationDisclosure }
@@ -710,7 +631,9 @@ struct AssistantView: View {
     @ViewBuilder private var conversationDisclosure: some View {
         let count = assistant.messages.filter { $0.role == "user" || $0.role == "assistant" }.count
         if count > 0 {
-            DisclosureGroup(isExpanded: $showingHistory) { conversationMessages } label: {
+            DisclosureGroup(isExpanded: $showingHistory) {
+                LazyVStack(alignment: .leading, spacing: 20) { conversationMessages }
+            } label: {
                 Text("Conversation · \(count) message\(count == 1 ? "" : "s")").font(.subheadline)
             }
             .accessibilityIdentifier("assistant.conversation.toggle")
@@ -846,6 +769,7 @@ struct AssistantView: View {
                         .textSelection(.enabled)
                 } else {
                     AssistantReplyText(message.text)
+                        .equatable()
                         .accessibilityIdentifier("assistant.message.\(message.role)")
                     if message.role == "assistant" {
                         AnswerRating(messageID: message.id, canBranch: message.canBranch == true,
@@ -873,7 +797,7 @@ struct AssistantView: View {
               let day = try? AssistantCalendarQuery.parseDay(slot.date, calendar: calendar),
               let start = try? AssistantFreeTime.time(slot.start, day: day, calendar: calendar) else { return }
         if eventContext != nil {
-            incomingDraft = "Move this event to \(slot.date) at \(slot.start), keeping its duration."
+            composerState.setIncomingDraft("Move this event to \(slot.date) at \(slot.start), keeping its duration.")
             composerFocused = true
         } else {
             composerFocused = false
@@ -887,20 +811,20 @@ struct AssistantView: View {
         searchOrigin = request.text
         eventContext = nil
         if request.submit {
-            pendingQuestion = request.text
+            composerState.setPendingQuestion(request.text)
             submitPendingQuestion()
         } else {
-            if assistant.selected != nil, draft.isEmpty {
-                composerText.wrappedValue = request.text
+            if assistant.selected != nil, composerState.draft.isEmpty {
+                composerState.updateText(request.text)
             } else {
-                incomingDraft = request.text
+                composerState.setIncomingDraft(request.text)
             }
             composerFocused = true
         }
     }
 
     private func submitPendingQuestion() {
-        guard let text = pendingQuestion, assistant.selected != nil, !conversationActionsDisabled else { return }
+        guard let text = composerState.pendingQuestion, assistant.selected != nil, !conversationActionsDisabled else { return }
         #if os(iOS)
         let route = assistant.offlineRoute
         #else
@@ -911,19 +835,19 @@ struct AssistantView: View {
             guard assistant.available || !assistant.checkingAvailability else { return }
             choice = route.returnKeyChoice
             if choice == nil || (choice == .answerOnDevice && !assistant.available) {
-                pendingQuestion = nil
-                incomingDraft = text
+                composerState.setPendingQuestion(nil)
+                composerState.setIncomingDraft(text)
                 composerFocused = true
                 return
             }
         }
         guard choice == .sendWhenMacIsBack || assistant.available else { return }
-        pendingQuestion = nil
+        composerState.setPendingQuestion(nil)
         let owner = assistant.historyOwner, selection = assistant.selected
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
             if !(await deliver(text, choice)), assistant.historyOwner == owner, assistant.selected == selection {
-                incomingDraft = text
+                composerState.setIncomingDraft(text)
                 composerFocused = true
             }
         }
@@ -960,17 +884,17 @@ struct AssistantView: View {
     private func send() { submit(nil) }
 
     private func submit(_ choice: AssistantOfflineChoice?) {
-        let text = composerText.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        let original = composerState.text
+        let text = original.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         let owner = assistant.historyOwner, selection = assistant.selected
         let scope = composerScope
-        let original = composerText.wrappedValue
         Task {
             guard assistant.historyOwner == owner, assistant.selected == selection else { return }
-            if await deliver(text + scope, choice), assistant.historyOwner == owner, assistant.selected == selection, composerText.wrappedValue == original {
-                if incomingDraft != nil { incomingDraft = nil }
-                else { composerText.wrappedValue = "" }
-                composerFocused = false
+            if await deliver(text + scope, choice), assistant.historyOwner == owner, assistant.selected == selection {
+                if composerState.clearAfterSend(matching: original) {
+                    composerFocused = false
+                }
             }
         }
     }
@@ -985,7 +909,7 @@ private struct AssistantAgendaReply: View, Equatable {
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
-            AssistantReplyText(text, markdown: false)
+            AssistantReplyText(text, markdown: false).equatable()
             Button {
                 AssistantWorkspace.open(.plan)
             } label: {
@@ -1024,19 +948,114 @@ private struct AssistantAgendaReply: View, Equatable {
 
 }
 
-private struct AssistantReplyText: View {
-    let text: String
-    let markdown: Bool
+private struct AssistantComposerView: View {
+    @ObservedObject var state: AssistantComposerDraftState
+    @ObservedObject private var assistant = AssistantStore.shared
+    var focused: FocusState<Bool>.Binding
+    @Binding var eventContext: MeetingInfo?
+    @Binding var noteContext: (id: UUID, header: String)?
+    let conversationBackground: Color
+    let composerScope: String
+    let send: () -> Void
+    let offlineChooser: ((AssistantOfflineChoice) -> Void)?
 
-    init(_ text: String, markdown: Bool = true) {
-        self.text = text
-        self.markdown = markdown
+    private var composerText: Binding<String> {
+        Binding(get: { state.text }, set: { state.updateText($0) })
     }
 
     var body: some View {
-        let styled = markdown ? (try? AttributedString(markdown: text,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map(LinkPolicy.filtered) : nil
-        Text(styled ?? AttributedString(text))
+        VStack(alignment: .leading, spacing: 8) {
+            #if os(macOS) && BANANA_AI
+            LocalModelDownloadBanner()
+            #endif
+            if assistant.loadingLocalModel {
+                ProgressView("Loading local model on this Mac…")
+                    .progressViewStyle(.linear)
+                    .font(.footnote)
+                    .accessibilityValue("In progress")
+                    .accessibilityIdentifier("assistant.model.loading")
+            } else if !assistant.available && assistant.checkingAvailability {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Opening chat")
+                    .accessibilityIdentifier("assistant.opening")
+            } else if !assistant.available && !assistant.busy {
+                HStack(spacing: 8) {
+                    Label(assistant.availabilityReason, systemImage: "exclamationmark.circle")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    Spacer(minLength: 0)
+                    Button("Try again") { assistant.activate() }.font(.footnote)
+                }
+            }
+            #if DEBUG
+            if assistant.isDiagnostic && !AppSupport.isDesignCapture {
+                Text("\(assistant.fixtureNoteCount) saved note\(assistant.fixtureNoteCount == 1 ? "" : "s")")
+                    .font(.caption).accessibilityIdentifier("assistant.test.notes")
+                Text("\(assistant.summaryCount) summarized")
+                    .font(.caption).accessibilityIdentifier("assistant.test.summaries")
+            }
+            #if os(iOS)
+            SearchRedrawProbeLabel()
+            #endif
+            #endif
+            if let eventContext {
+                HStack {
+                    Label("About " + eventContext.title, systemImage: "calendar")
+                        .font(.subheadline).lineLimit(2)
+                        .accessibilityLabel("About " + eventContext.title)
+                        .accessibilityIdentifier("assistant.eventContext")
+                    Spacer(minLength: 0)
+                    Button("Remove event context", systemImage: "xmark") { self.eventContext = nil }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            if let noteContext {
+                HStack {
+                    Label("About " + noteContext.header, systemImage: "note.text")
+                        .font(.subheadline).lineLimit(2)
+                        .accessibilityLabel("About " + noteContext.header)
+                        .accessibilityIdentifier("assistant.noteContext")
+                    Spacer(minLength: 0)
+                    Button("Remove note context", systemImage: "xmark") { self.noteContext = nil }
+                        .labelStyle(.iconOnly)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+            }
+            #if BANANA_FEATURE_VOICE
+            SpokenAssistantInput(text: composerText, focused: focused, scope: composerScope, send: send, choose: offlineChooser)
+            #else
+            AgentInputField(text: composerText, focused: focused, send: send, choose: offlineChooser)
+            #endif
+        }
+        .padding(.horizontal, DS.Space.l)
+        .padding(.vertical, DS.Space.s)
+        .frame(maxWidth: 760)
+        .frame(maxWidth: .infinity)
+        .background(conversationBackground)
+    }
+}
+
+private struct AssistantReplyText: View, Equatable {
+    let text: String
+    let markdown: Bool
+    let cachesResult: Bool
+
+    init(_ text: String, markdown: Bool = true, cachesResult: Bool = true) {
+        self.text = text
+        self.markdown = markdown
+        self.cachesResult = cachesResult
+    }
+
+    private var rendered: AttributedString {
+        guard markdown else { return AttributedString(text) }
+        return cachesResult
+            ? AssistantMarkdownCache.shared.attributedString(for: text)
+            : AssistantMarkdownCache.parseUncached(text)
+    }
+
+    var body: some View {
+        Text(rendered)
             .font(.body)
             .lineSpacing(3)
             .textSelection(.enabled)
@@ -1052,8 +1071,20 @@ private struct StreamingAssistantRow: View {
         let preview = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.text : ""
         let status = (stream.conversationID == nil || stream.conversationID == conversationID) ? stream.status : nil
         if !preview.isEmpty {
+            let paragraphs = AssistantStreamingParagraphs.split(preview)
             VStack(alignment: .leading, spacing: DS.Space.s) {
-                AssistantReplyText(preview)
+                if paragraphs.completed.isEmpty {
+                    AssistantReplyText(paragraphs.tail, cachesResult: false).equatable()
+                } else {
+                    VStack(alignment: .leading, spacing: DS.Space.m) {
+                        ForEach(Array(paragraphs.completed.enumerated()), id: \.offset) { _, paragraph in
+                            AssistantReplyText(paragraph).equatable()
+                        }
+                        if !paragraphs.tail.isEmpty {
+                            AssistantReplyText(paragraphs.tail, cachesResult: false).equatable()
+                        }
+                    }
+                }
                 ProgressView().controlSize(.mini)
                     .accessibilityLabel("Writing reply")
             }

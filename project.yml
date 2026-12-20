@@ -562,6 +562,9 @@ targets:
       - path: Banana/Pi/AssistantFailure.swift
       - path: Banana/Pi/MeetingIntelligence.swift
       - path: Banana/Pi/AssistantHistoryFiles.swift
+      - path: Banana/Pi/AssistantComposerDraftState.swift
+      - path: Banana/Pi/AssistantMarkdownCache.swift
+      - path: Banana/Pi/AssistantStreamingState.swift
       - path: Banana/Pi/PiSampleMeals.swift
       - path: Banana/Pi/LocalInferenceTransport.swift
       - path: Banana/Pi/AssistantCalendarIdentity.swift
