@@ -327,7 +327,7 @@ actor MailRankedIndex {
             }
             try await onWriteQueue { try index.commit() }
             readerState.recordCommit(ids)
-            try await writer.maintainSearchIndex { db in
+            try await writer.maintainSearchIndex { [docs] db in
                 for offset in stride(from: 0, to: ids.count, by: Self.queryChunk) {
                     let chunk = Array(ids[offset..<min(offset + Self.queryChunk, ids.count)])
                     let placeholders = chunk.map { _ in "?" }.joined(separator: ",")
