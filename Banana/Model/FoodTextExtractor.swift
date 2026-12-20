@@ -64,11 +64,10 @@ extension ResolvedFoodItem {
 enum FoodTextExtractor {
     static var available: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            return SystemLanguageModel.default.availability == .available
-        }
-        #endif
+        return SystemLanguageModel.default.availability == .available
+        #else
         return false
+        #endif
     }
 
     static func extract(_ phrase: String,
@@ -149,57 +148,55 @@ enum FoodTextExtractor {
     static func splitIntoItems(_ phrase: String,
                                availability: Intelligence.Availability = Intelligence.current) async -> [SplitItem] {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            guard let (session, route) = Intelligence.session(for: .structuring,
+        guard let (session, route) = Intelligence.session(for: .structuring,
                                                           instructions: splitInstructions,
                                                           availability: availability) else { return [] }
-            do {
-                return try await Intelligence.withTimeout(seconds: 8, route: route) {
-                    let response = try await session.respond(
-                        to: phrase, generating: GeneratedItemList.self,
-                        options: .init(temperature: 0.2, maximumResponseTokens: 400))
-                    return response.content.items.compactMap { item in
-                        let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard !name.isEmpty else { return nil }
-                        let quantity = item.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
-                        return SplitItem(name: name, quantity: quantity.isEmpty ? "1 serving" : quantity)
-                    }
+        do {
+            return try await Intelligence.withTimeout(seconds: 8, route: route) {
+                let response = try await session.respond(
+                    to: phrase, generating: GeneratedItemList.self,
+                    options: .init(temperature: 0.2, maximumResponseTokens: 400))
+                return response.content.items.compactMap { item in
+                    let name = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !name.isEmpty else { return nil }
+                    let quantity = item.quantity.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return SplitItem(name: name, quantity: quantity.isEmpty ? "1 serving" : quantity)
                 }
-            } catch {
-                return []
             }
+        } catch {
+            return []
         }
-        #endif
+        #else
         return []
+        #endif
     }
 
     static func estimateNutrition(name: String, quantity: String,
                                   availability: Intelligence.Availability = Intelligence.current) async -> ExtractedFoodItem? {
         #if canImport(FoundationModels)
-        if #available(iOS 26, macOS 26, *) {
-            guard let (session, route) = Intelligence.session(for: .knowledge,
-                                                              instructions: nutritionInstructions,
-                                                              availability: availability) else { return nil }
-            let timeout: UInt64 = route == .cloud ? 20 : 8
-            do {
-                return try await Intelligence.withTimeout(seconds: timeout, route: route) {
-                    let response = try await session.respond(
-                        to: "\(quantity) \(name)", generating: GeneratedNutrition.self,
-                        options: .init(temperature: 0.3, maximumResponseTokens: 200))
-                    let n = response.content
-                    return ExtractedFoodItem(
-                        name: name, quantityPhrase: quantity,
-                        estimatedCalories: n.estimatedCalories,
-                        estimatedProteinGrams: n.estimatedProteinGrams,
-                        estimatedCarbGrams: n.estimatedCarbGrams,
-                        estimatedFatGrams: n.estimatedFatGrams)
-                }
-            } catch {
-                return nil
+        guard let (session, route) = Intelligence.session(for: .knowledge,
+                                                          instructions: nutritionInstructions,
+                                                          availability: availability) else { return nil }
+        let timeout: UInt64 = route == .cloud ? 20 : 8
+        do {
+            return try await Intelligence.withTimeout(seconds: timeout, route: route) {
+                let response = try await session.respond(
+                    to: "\(quantity) \(name)", generating: GeneratedNutrition.self,
+                    options: .init(temperature: 0.3, maximumResponseTokens: 200))
+                let n = response.content
+                return ExtractedFoodItem(
+                    name: name, quantityPhrase: quantity,
+                    estimatedCalories: n.estimatedCalories,
+                    estimatedProteinGrams: n.estimatedProteinGrams,
+                    estimatedCarbGrams: n.estimatedCarbGrams,
+                    estimatedFatGrams: n.estimatedFatGrams)
             }
+        } catch {
+            return nil
         }
-        #endif
+        #else
         return nil
+        #endif
     }
 
     static func resolve(_ item: ExtractedFoodItem,
@@ -253,14 +250,12 @@ enum FoodTextExtractor {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedItemList {
     @Guide(description: "One entry per distinct food or drink, split on 'and' or a comma. Keep a food together with a preparation or minor addition in the same phrase — 'toast with butter' is one item, not two.")
     var items: [GeneratedItem]
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedItem {
     @Guide(description: "A specific, generic food or drink name, singular, lowercase. No brand names unless one was stated. E.g. 'egg', 'wheat toast', 'black coffee'.")
@@ -269,7 +264,6 @@ private struct GeneratedItem {
     var quantity: String
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 private struct GeneratedNutrition {
     @Guide(description: "Your best honest estimate of calories for this exact quantity, in kcal. Estimate rather than refuse; this will be shown to the person as an estimate to check, not a fact.")

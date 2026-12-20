@@ -32,7 +32,6 @@ private struct PiSystemLanguageModel: LanguageModel {
     }
 }
 
-@available(iOS 26.0, macOS 26.0, *)
 private struct IntentOnlyTool: Tool {
     typealias Arguments = GeneratedContent
     typealias Output = String
@@ -42,7 +41,6 @@ private struct IntentOnlyTool: Tool {
     func call(arguments: GeneratedContent) async throws -> String { throw ReturnToolIntentToPi() }
 }
 
-@available(iOS 26.0, macOS 26.0, *)
 enum AppleFoundationModel {
     static func availability() -> [String: Any] {
         let model = SystemLanguageModel.default

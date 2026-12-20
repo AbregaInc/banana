@@ -170,6 +170,9 @@ enum AssistantDailyQuery {
                     "overdue": record.overdue && !record.completed,
                     "hasTime": record.hasTime,
                 ]
+                if !record.id.isEmpty {
+                    item["id"] = record.id
+                }
                 if let due = record.due {
                     item["date"] = AssistantCalendarQuery.dayKey(due, calendar: calendar)
                     item["weekday"] = weekdayFormatter.string(from: due)

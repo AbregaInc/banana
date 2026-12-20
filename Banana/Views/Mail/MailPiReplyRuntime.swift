@@ -3,7 +3,6 @@ import Foundation
 
 #if BANANA_AI
 extension MailAIModel {
-    @available(iOS 26.0, macOS 26.0, *)
     @MainActor
     static func current() -> MailAIModel {
         #if os(macOS)
@@ -19,7 +18,6 @@ extension MailAIModel {
     }
 }
 
-@available(iOS 26.0, macOS 26.0, *)
 extension MailPiReply {
     private final class Pending {
         var continuation: CheckedContinuation<String, Error>?

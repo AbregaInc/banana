@@ -135,7 +135,7 @@ final class TranscriptCoordinator: ObservableObject {
         let engine = LocalTranscriptionEngine.selected
         let engineAvailable = engine == .parakeet
             ? TranscriptionService.parakeetAvailable : TranscriptionService.onDeviceAvailable
-        if #available(iOS 26, *), engineAvailable,
+        if engineAvailable,
            let fileURL = downloads?.localURL(for: id) {
             if WakeCoordinator.shared.player.isPlaying {
                 status[id] = .deferredForPlayback
@@ -158,7 +158,6 @@ final class TranscriptCoordinator: ObservableObject {
         return nil
     }
 
-    @available(iOS 26, *)
     private func transcribeLocal(_ episode: Episode, fileURL: URL, engine: LocalTranscriptionEngine) async -> Transcript? {
         let id = episode.id
         startedAt[id] = Date()
@@ -237,7 +236,6 @@ final class TranscriptCoordinator: ObservableObject {
 
     private nonisolated static let rewindSeconds = 10.0
 
-    @available(iOS 26, *)
     private func transcribeResumable(
         id: String,
         fileURL: URL,
@@ -521,7 +519,7 @@ final class TranscriptCoordinator: ObservableObject {
 
         defer { task.expirationHandler = nil }
 
-        guard #available(iOS 26, *), TranscriptionService.onDeviceAvailable else {
+        guard TranscriptionService.onDeviceAvailable else {
             task.setTaskCompleted(success: false); return
         }
         guard !WakeCoordinator.shared.player.isPlaying else {

@@ -43,7 +43,6 @@ enum PlaceHintModel {
 
     private static func askWithTimeout(title: String, location: String, timeout: Duration) async -> [String]? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, macOS 26.0, *) else { return nil }
         let work = Task { await ask(title: title, location: location) }
         let timer = Task {
             try? await Task.sleep(for: timeout)
@@ -58,7 +57,6 @@ enum PlaceHintModel {
     }
 
     #if canImport(FoundationModels)
-    @available(iOS 26.0, macOS 26.0, *)
     private static func ask(title: String, location: String) async -> [String]? {
         guard let (session, route) = Intelligence.session(for: .knowledge, instructions: instructions) else {
             return nil
@@ -90,7 +88,6 @@ enum PlaceHintModel {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, macOS 26.0, *)
 @Generable
 private struct GeneratedPlaceTypes {
     @Guide(description: "Up to three short map-search phrases for the kind of place, most likely first. Empty if unknown.",

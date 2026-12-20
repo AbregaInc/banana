@@ -367,7 +367,7 @@ final class ScaleStressUITests: XCTestCase {
         var forward = true
         var metrics: [XCTMetric] = [XCTCPUMetric(application: app), XCTMemoryMetric(application: app),
                                     XCTOSSignpostMetric.scrollingAndDecelerationMetric]
-        if #available(iOS 26, macOS 26, *) { metrics.append(XCTHitchMetric(application: app)) }
+        metrics.append(XCTHitchMetric(application: app))
         measure(metrics: metrics, options: options) {
             guard let start = firstVisibleSection() else { return XCTFail("No readable section before the swipe") }
             startMeasuring()
@@ -1402,7 +1402,7 @@ final class ScaleStressUITests: XCTestCase {
         let options = XCTMeasureOptions()
         options.iterationCount = 5
         var metrics: [XCTMetric] = [XCTOSSignpostMetric.scrollingAndDecelerationMetric]
-        if #available(iOS 26, macOS 26, *) { metrics.append(XCTHitchMetric(application: app)) }
+        metrics.append(XCTHitchMetric(application: app))
         measure(metrics: metrics, options: options) {
             trailing.press(forDuration: 0, thenDragTo: leading)
             XCTAssertTrue(waitUntil { page() == next })
