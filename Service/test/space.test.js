@@ -833,3 +833,155 @@ test("desktop peer whole records accept macos and iphone writers under v, reject
   assert.deepEqual(purge.answer.rejected, []);
   assert.equal(space.list(p, "core.desktopPeer").length, 0);
 });
+
+function fullScanCounts(p) {
+  const out = {};
+  for (const r of rows(p, "SELECT type, clocks, deleted FROM records")) {
+    if (visible({ clocks: JSON.parse(r.clocks), deleted: r.deleted ?? null })) out[r.type] = (out[r.type] ?? 0) + 1;
+  }
+  return out;
+}
+
+test("incremental counts match full visibility scans across creates, updates, deletes, resurrects, rejections, preferences, consent withdrawal, rollback, and wipe", () => {
+  const p = port();
+  const checkParity = (label) => assert.deepEqual(space.counts(p), fullScanCounts(p), label);
+
+  assert.deepEqual(space.counts(p), {});
+  space.setConsent(p, "health", { version: "1", at: NOW });
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One" }, clocks: { title: clock(NOW) } },
+    { type: "plan.extra", id: "e2", set: { title: "Two" }, clocks: { title: clock(NOW) } },
+    { type: "plan.extra", id: "tomb", set: {}, clocks: {}, delete: clock(NOW) },
+    { type: "food.meal", id: "m1", set: { title: "Oats" }, clocks: { title: clock(NOW) } },
+    { type: "health.workout", id: "w1", set: { title: "Run" }, clocks: { title: clock(NOW) } },
+    { type: "core.smartSettings", id: "smart-settings", set: { v: { calendarIDsAreGoogle: true, settings: { excludedCalendarIDs: [], mutedCalendarIDs: [] } } }, clocks: { v: clock(NOW) } },
+  ]);
+  checkParity("initial creates and tombstone-only create");
+  assert.equal(space.counts(p)["plan.extra"], 2);
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One updated" }, clocks: { title: clock(NOW + 1) } },
+    { type: "plan.extra", id: "e1", set: { title: "One updated" }, clocks: { title: clock(NOW + 1) } },
+    { type: "nope.type", id: "bad", set: { a: 1 }, clocks: { a: clock(NOW + 1) } },
+    { type: "plan.extra", id: "future", set: { title: "Fast" }, clocks: { title: clock(NOW + 10 * 60_000) } },
+  ]);
+  checkParity("updates, retries, and rejected changes");
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: {}, clocks: {}, delete: clock(NOW + 2) },
+    { type: "plan.extra", id: "e2", set: {}, clocks: {}, delete: clock(NOW + 2) },
+  ]);
+  checkParity("soft deletes removing type down to zero");
+  assert.equal("plan.extra" in space.counts(p), false);
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "Back" }, clocks: { title: clock(NOW + 3) } },
+    { type: "plan.extra", id: "same-batch", set: { title: "Temp" }, clocks: { title: clock(NOW + 3) } },
+    { type: "plan.extra", id: "same-batch", set: {}, clocks: {}, delete: clock(NOW + 4) },
+  ]);
+  checkParity("resurrect after delete and create+delete in same batch");
+  assert.equal(space.counts(p)["plan.extra"], 1);
+
+  const pref = { calendarID: "cal-1", preference: "notifications", enabled: false, now: NOW + 5 };
+  space.setCalendarPreference(p, pref);
+  checkParity("setCalendarPreference change");
+  space.setCalendarPreference(p, pref);
+  checkParity("setCalendarPreference no-op");
+
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  checkParity("withdrawConsent removes T2 types");
+  assert.equal("food.meal" in space.counts(p), false);
+  assert.equal("health.workout" in space.counts(p), false);
+  assert.equal(space.counts(p)["core.smartSettings"], 1);
+
+  const beforeRollback = structuredClone(space.counts(p));
+  const beforeHead = rows(p, "SELECT value FROM meta WHERE key = 'head'")[0].value;
+  let seenCountsWrite = false;
+  const failing = {
+    exec: (sql, ...args) => {
+      if (sql.includes("INSERT INTO meta") && args[0] === "counts") {
+        seenCountsWrite = true;
+        throw new Error("simulated failure");
+      }
+      return p.exec(sql, ...args);
+    },
+    transaction: p.transaction,
+  };
+  assert.throws(() => syncAs(failing, [{ type: "podcast.listen", id: "rb", set: { title: "Roll" }, clocks: { title: clock(NOW + 6) } }]), /simulated failure/);
+  assert.equal(seenCountsWrite, true);
+  assert.equal(rows(p, "SELECT value FROM meta WHERE key = 'head'")[0].value, beforeHead);
+  assert.deepEqual(space.counts(p), beforeRollback);
+
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, NULL, ?)",
+    "podcast.listen", "unknown-writer", '{"title":"raw"}', JSON.stringify({ title: clock(NOW + 7) }), Number(beforeHead) + 1);
+  p.exec("UPDATE meta SET value = ? WHERE key = 'head'", String(Number(beforeHead) + 1));
+  checkParity("unknown writer advancing head self-heals");
+
+  space.wipe(p, { space: "sp_acc", now: NOW + 8 });
+  assert.deepEqual(space.counts(p), {});
+  checkParity("wipe clears counts");
+});
+
+test("warm space.counts() performs no records scan after sync(), setCalendarPreference(), or withdrawConsent()", () => {
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  syncAs(p, [
+    { type: "core.smartSettings", id: "smart-settings", set: { v: { calendarIDsAreGoogle: true, settings: { excludedCalendarIDs: [], mutedCalendarIDs: [] } } }, clocks: { v: clock(NOW) } },
+    { type: "food.meal", id: "m1", set: { title: "Oats" }, clocks: { title: clock(NOW) } },
+  ]);
+  assert.deepEqual(space.counts(p), { "core.smartSettings": 1, "food.meal": 1 });
+
+  const assertCountsUsesOnlyMeta = (label, expected) => {
+    const queries = [];
+    const plans = [];
+    const original = p.exec;
+    p.exec = (sql, ...args) => {
+      queries.push(sql);
+      if (/^\s*SELECT/i.test(sql)) {
+        plans.push(...original("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail));
+      }
+      return original(sql, ...args);
+    };
+    try {
+      assert.deepEqual(space.counts(p), expected, label);
+    } finally {
+      p.exec = original;
+    }
+    assert.ok(!queries.some((sql) => /\brecords\b/i.test(sql)), `${label}: unexpected records query: ${queries.join("; ")}`);
+    assert.ok(!plans.some((d) => /SCAN\s+records/i.test(d)), `${label}: unexpected table scan: ${plans.join("; ")}`);
+    assert.ok(plans.some((d) => /SEARCH\s+meta/i.test(d)), `${label}: expected indexed meta lookup: ${plans.join("; ")}`);
+  };
+
+  syncAs(p, [{ type: "podcast.listen", id: "l1", set: { title: "Ep 1" }, clocks: { title: clock(NOW + 1) } }]);
+  assertCountsUsesOnlyMeta("after sync create", { "core.smartSettings": 1, "food.meal": 1, "podcast.listen": 1 });
+
+  space.setCalendarPreference(p, { calendarID: "cal-a", preference: "included", enabled: false, now: NOW + 2 });
+  assertCountsUsesOnlyMeta("after setCalendarPreference", { "core.smartSettings": 1, "food.meal": 1, "podcast.listen": 1 });
+
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  assertCountsUsesOnlyMeta("after withdrawConsent", { "core.smartSettings": 1, "podcast.listen": 1 });
+
+  syncAs(p, [{ type: "podcast.listen", id: "l1", set: {}, clocks: {}, delete: clock(NOW + 3) }]);
+  assertCountsUsesOnlyMeta("after sync delete", { "core.smartSettings": 1 });
+});
+
+test("cold-start space.counts() skips JSON.parse(clocks) when deleted is null and warms meta counts", () => {
+  const p = port();
+  space.counts(p);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, NULL, ?)",
+    "podcast.listen", "alive", '{"title":"a"}', "not-valid-json", 1);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)",
+    "podcast.listen", "hidden", '{"title":"b"}', JSON.stringify({ title: clock(NOW) }), clock(NOW + 1), 2);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)",
+    "podcast.listen", "resurrected", '{"title":"c"}', JSON.stringify({ title: clock(NOW + 2) }), clock(NOW + 1), 3);
+  p.exec("INSERT INTO meta (key, value) VALUES ('head', '3') ON CONFLICT (key) DO UPDATE SET value = excluded.value");
+  p.exec("DELETE FROM meta WHERE key = 'counts'");
+
+  assert.deepEqual(space.counts(p), { "podcast.listen": 2 });
+  assert.deepEqual(JSON.parse(rows(p, "SELECT value FROM meta WHERE key = 'counts'")[0].value), { head: "3", counts: { "podcast.listen": 2 } });
+
+  syncAs(p, [{ type: "plan.extra", id: "e1", set: { title: "Next" }, clocks: { title: clock(NOW + 3) } }], { since: 3 });
+  assert.deepEqual(JSON.parse(rows(p, "SELECT value FROM meta WHERE key = 'counts'")[0].value), { head: "4", counts: { "podcast.listen": 2, "plan.extra": 1 } });
+});
+
