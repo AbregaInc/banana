@@ -41,6 +41,7 @@ struct OnboardingView: View {
         }
         .onChange(of: onboarding.step, initial: true) { _, step in
             if let counted = Self.counted(step) { Telemetry.shared.record(.onboarding(counted, .shown)) }
+            if step == .calendars { Task { await onboarding.loadCalendars() } }
             if step == .copies { Task { await onboarding.loadCopyPreview() } }
         }
     }
@@ -152,17 +153,15 @@ struct OnboardingView: View {
             }
             if emails.isEmpty {
                 GoogleButton(working: connecting, cornerRadius: FirstRun.buttonRadius) { Task { await connectGoogle() } }
-                if !withEmail {
-                    Button("Not now") {
-                        Telemetry.shared.record(.onboarding(.calendar, .skipped))
-                        finish()
-                    }
-                    .buttonStyle(FirstRun.quiet)
-                    .accessibilityIdentifier("onboarding.notNow")
-                    #if os(macOS)
-                    permissionGuideButton
-                    #endif
+                Button("Not now") {
+                    Telemetry.shared.record(.onboarding(.calendar, .skipped))
+                    finish()
                 }
+                .buttonStyle(FirstRun.quiet)
+                .accessibilityIdentifier("onboarding.notNow")
+                #if os(macOS)
+                permissionGuideButton
+                #endif
             } else {
                 Button("Continue") {
                     onboarding.settleEmail()
@@ -191,15 +190,58 @@ struct OnboardingView: View {
                                notBusy: notBusy?.title,
                                notBusyColour: notBusy?.colorHex.map { calendarTint($0) } ?? FirstRun.coral.dot)
             }
-            if rows.isEmpty { ProgressView().frame(maxWidth: .infinity, minHeight: 120) }
-            CalendarChoiceList(rows: rows) { change in
-                var settings = smart.settings
-                change(&settings)
-                smart.settings = settings
+            switch onboarding.calendarLoad {
+            case .loading:
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                    .accessibilityLabel("Loading calendars")
+                    .accessibilityIdentifier("onboarding.calendars.loading")
+            case .loaded:
+                CalendarChoiceList(rows: rows) { change in
+                    var settings = smart.settings
+                    change(&settings)
+                    smart.settings = settings
+                }
+            case .empty:
+                VStack(spacing: DS.Space.xs) {
+                    Text("No calendars found")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(FirstRun.ink)
+                        .multilineTextAlignment(.center)
+                    Text("This account has no visible calendars yet. You can continue and add calendars later.")
+                        .font(.subheadline)
+                        .foregroundStyle(FirstRun.secondaryInk)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(DS.Space.l)
+                .frame(maxWidth: .infinity)
+                .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("onboarding.calendars.empty")
+            case .failed(let message):
+                VStack(spacing: DS.Space.s) {
+                    Text(message)
+                        .font(.body)
+                        .foregroundStyle(DS.Palette.danger)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("onboarding.calendars.problem")
+                    Button("Retry") { Task { await onboarding.loadCalendars(force: true) } }
+                        .buttonStyle(AppButtonStyle(kind: .secondary))
+                        .accessibilityIdentifier("onboarding.calendars.retry")
+                }
+                .padding(DS.Space.l)
+                .frame(maxWidth: .infinity)
+                .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine))
+                .accessibilityElement(children: .contain)
             }
         } actions: {
             Button("Continue") { advance() }
                 .buttonStyle(FirstRun.primary)
+                .disabled(!onboarding.calendarLoad.canContinue)
                 .accessibilityIdentifier("onboarding.continue")
         }
     }

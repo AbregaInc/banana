@@ -33,6 +33,11 @@ final class OnboardingStore: NSObject, ObservableObject {
     }
     @Published private(set) var copies: CopiesState = .idle
 
+    typealias CalendarLoadState = OnboardingCalendarLoadState
+    @Published private(set) var calendarLoad: CalendarLoadState = .loading
+    private var calendarLoader = OnboardingCalendarLoadMachine()
+    private var loadingCalendars = false
+
     @Published private(set) var connectProblem: String?
     @Published private(set) var emailOutcome: EmailSetup.Outcome?
     #if DEBUG
@@ -144,6 +149,35 @@ final class OnboardingStore: NSObject, ObservableObject {
         #endif
         let access = FeatureAccessStore.shared
         return access.policyLoaded ? access.emailAvailable : nil
+    }
+
+    func loadCalendars(force: Bool = false) async {
+        guard !loadingCalendars else { return }
+        #if DEBUG
+        if OnboardingView.isSample {
+            let visible = OnboardingView.sampleCalendars.filter { !$0.isDeleted && !$0.isHidden }.count
+            calendarLoader.finish(visibleCount: visible, error: nil)
+            calendarLoad = calendarLoader.state
+            return
+        }
+        #endif
+        let google = GoogleCalendarService.shared
+        let existingVisible = google.calendars.filter { !$0.isDeleted && !$0.isHidden }.count
+        if !force, existingVisible > 0 {
+            calendarLoader.finish(visibleCount: existingVisible, error: nil)
+            calendarLoad = calendarLoader.state
+            return
+        }
+        loadingCalendars = true
+        calendarLoader.startLoading()
+        calendarLoad = calendarLoader.state
+        defer { loadingCalendars = false }
+        await google.refresh()
+        let visible = google.calendars.filter { !$0.isDeleted && !$0.isHidden }.count
+        if visible > 0 { CalendarWriteBack.shared.refreshCalendars() }
+        calendarLoader.finish(visibleCount: visible, error: google.lastError,
+                              unreadable: !google.accountsWithUnreadableCalendars.isEmpty)
+        calendarLoad = calendarLoader.state
     }
 
     func loadCopyPreview() async {
