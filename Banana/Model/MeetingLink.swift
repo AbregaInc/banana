@@ -1,23 +1,5 @@
 import SwiftUI
 
-struct JoinButton: View {
-    let url: URL
-    let platform: MeetingPlatform
-    var compact = false
-    @Environment(\.openURL) private var openURL
-
-    var body: some View {
-        Button {
-            openURL(url)
-        } label: {
-            Label(compact ? "Join" : "Join \(platform.label)", systemImage: "video.fill")
-                .labelStyle(.titleAndIcon)
-        }
-        .buttonStyle(.primarySmall)
-        .fixedSize()
-    }
-}
-
 extension MapsProvider {
     func directionsURL(for meeting: MeetingInfo) -> URL? {
         let dest: String

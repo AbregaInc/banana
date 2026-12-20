@@ -5676,24 +5676,3 @@ private struct OfferedSlotsOverlay: View {
     }
 }
 #endif
-
-private struct AgendaDayAccessibility: ViewModifier {
-    let date: Date
-    let index: Int
-    private static let enabled: Bool = {
-        #if DEBUG
-        return !ProcessInfo.processInfo.arguments.contains("--calendar-ungrouped-agenda-accessibility")
-        #else
-        return true
-        #endif
-    }()
-    @ViewBuilder func body(content: Content) -> some View {
-        if Self.enabled {
-            content.accessibilityElement(children: .contain)
-                .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-                .accessibilityIdentifier("plan.agenda.day.\(index)")
-        } else {
-            content
-        }
-    }
-}

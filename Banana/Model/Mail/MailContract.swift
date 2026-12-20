@@ -857,9 +857,6 @@ enum MailLinkDecision: Equatable, Sendable {
     case compose(to: [String], subject: String?)
 }
 
-enum MailLinkRules {}
-
-
 typealias MailBodyOpening = @MainActor @Sendable (MailBody) async -> Void
 
 @MainActor protocol MailSource: AnyObject {

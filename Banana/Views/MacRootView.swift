@@ -2,8 +2,6 @@
 import AppKit
 import SwiftUI
 
-typealias MacSection = AppSection
-
 @MainActor
 final class MacNavigator: ObservableObject {
     static let shared = MacNavigator()
@@ -141,16 +139,7 @@ struct MacRootView: View {
     #endif
     @ObservedObject private var nav = MacNavigator.shared
     @ObservedObject private var commands = MacCommandCenter.shared
-    @ObservedObject private var badges = ActionBadges.shared
     @ObservedObject private var modules = ModuleStore.shared
-
-    private func badgeCount(_ section: AppSection) -> Int {
-        switch section {
-        case .plan: badges.counts.plan
-        case .nutrition: badges.counts.nutrition
-        default: 0
-        }
-    }
 
     #if BANANA_MODULE_PODCASTS
     @EnvironmentObject private var player: PlayerController
