@@ -19,7 +19,7 @@ final class GmailPageLoaderTests: XCTestCase {
         func message(token: String, id: String, format: GmailFormat) async throws -> GmailMessage {
             active += 1; maximumActive = max(active, maximumActive); requested += 1
             defer { active -= 1 }
-            try await Task.sleep(nanoseconds: 1_000_000)
+            try await Task.sleep(for: .milliseconds(1))
             if id == failID { throw GmailError.server(503) }
             let n = Int(id.dropFirst())!
             return GmailMessage(id: id, threadId: "t\(n)", labelIds: ["INBOX"], historyId: 100,

@@ -382,12 +382,12 @@ final class MacPasteTransactionController {
         element: AXUIElement,
         role: String,
         before: PasteVerificationSnapshot,
-        settleNanoseconds: UInt64 = 120_000_000
+        settleDuration: Duration = .milliseconds(120)
     ) async -> PasteVerificationVerdict {
         guard PasteVerificationPolicy.isVerifiableTextRole(role) else {
             return .unknown
         }
-        try? await Task.sleep(nanoseconds: settleNanoseconds)
+        try? await Task.sleep(for: settleDuration)
         guard !Task.isCancelled else { return .unknown }
         let box = SendableAXElement(element)
         return await Task.detached(priority: .userInitiated) {

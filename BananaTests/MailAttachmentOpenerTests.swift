@@ -24,7 +24,7 @@ import XCTest
         let source = Source(); source.behaviour = .fails
         let opener = MailAttachmentOpener(source: source)
         opener.open(display())
-        try await Task.sleep(nanoseconds: 100_000_000)
+        try await Task.sleep(for: .milliseconds(100))
         XCTAssertNil(opener.waiting)
         XCTAssertTrue(opener.failed.contains(id))
         opener.open(display())
@@ -36,7 +36,7 @@ import XCTest
         let opener = MailAttachmentOpener(source: Source(), timeout: .milliseconds(150))
         opener.open(display())
         XCTAssertEqual(opener.waiting, id)
-        try await Task.sleep(nanoseconds: 500_000_000)
+        try await Task.sleep(for: .milliseconds(500))
         XCTAssertNil(opener.waiting, "it never spins for ever")
         XCTAssertTrue(opener.failed.contains(id))
     }
@@ -53,7 +53,7 @@ import XCTest
         opener.update([MailMessageDisplay(message)])
         XCTAssertEqual(opener.preview, url)
         XCTAssertNil(opener.waiting)
-        try await Task.sleep(nanoseconds: 400_000_000)
+        try await Task.sleep(for: .milliseconds(400))
         XCTAssertTrue(opener.failed.isEmpty, "the timeout was cancelled")
     }
 

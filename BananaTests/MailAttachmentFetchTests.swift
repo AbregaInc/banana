@@ -21,14 +21,14 @@ import Combine
         var bytes: [String: Data]
         var refused: Set<String> = []
         var failuresLeft = 0
-        var delay: UInt64 = 0
+        var delay: Duration = .zero
         var attachmentCalls: [String] = []
         var messageReads = 0
         init(message: GmailMessage, bytes: [String: Data]) { self.message = message; self.bytes = bytes }
         func refuse(_ id: String) { refused.insert(id) }
         func replace(_ message: GmailMessage) { self.message = message }
         func fail(times: Int) { failuresLeft = times }
-        func slow(_ nanoseconds: UInt64) { delay = nanoseconds }
+        func slow(_ duration: Duration) { delay = duration }
         func profile(token: String) async throws -> GmailProfile { throw GmailError.networkDisabled }
         func labels(token: String) async throws -> [GmailLabel] { [] }
         func listMessages(token: String, labelIDs: [String], query: String?, includeSpamTrash: Bool, pageToken: String?, maxResults: Int) async throws -> GmailIDPage { throw GmailError.networkDisabled }
@@ -37,7 +37,7 @@ import Combine
         func thread(token: String, id: String, format: GmailFormat) async throws -> GmailThread { throw GmailError.networkDisabled }
         func attachment(token: String, messageID: String, attachmentID: String) async throws -> GmailPartBody {
             attachmentCalls.append(attachmentID)
-            if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+            if delay > .zero { try await Task.sleep(for: delay) }
             if failuresLeft > 0 { failuresLeft -= 1; throw GmailError.networkDisabled }
             guard !refused.contains(attachmentID), let data = bytes[attachmentID] else { throw GmailError.notFound }
             let encoded = data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
@@ -194,7 +194,7 @@ import Combine
     func testNoAnswerWithinTheDeadlineIsAFailureNotASpinner() async throws {
         let api = Provider(message: wire(size: docx.count, attachmentID: "att1"), bytes: ["att1": docx])
         let (_, _, fetcher) = try await setup(api)
-        await api.slow(5_000_000_000)
+        await api.slow(.seconds(5))
         let start = Date()
         do { _ = try await fetcher.file(for: id, deadline: 0.3); XCTFail("must time out") }
         catch { XCTAssertEqual(error as? MailAttachmentFetcher.Failure, .timedOut) }

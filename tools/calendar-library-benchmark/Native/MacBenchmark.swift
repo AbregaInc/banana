@@ -118,7 +118,7 @@ final class MacCalendarController: NSViewController {
     func benchmarkInteractiveRecovery() async -> [String: Any] {
         var samples: [[String: Any]] = []
         for index in 0..<21 {
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await Task.sleep(for: .milliseconds(80))
             let date = model.date, beforeBuilds = surface.tiles.builds
             let beforeSamples = asyncNavigationSamples.count
             let began = ProcessInfo.processInfo.systemUptime
@@ -126,7 +126,7 @@ final class MacCalendarController: NSViewController {
             let actionEnd = ProcessInfo.processInfo.systemUptime
             let deadline = began + 3
             while requestedDate != nil && ProcessInfo.processInfo.systemUptime < deadline {
-                try? await Task.sleep(nanoseconds: 1_000_000)
+                try? await Task.sleep(for: .milliseconds(1))
             }
             let flushStart = ProcessInfo.processInfo.systemUptime
             view.window?.displayIfNeeded(); CATransaction.flush()
@@ -165,7 +165,7 @@ final class MacCalendarController: NSViewController {
         func wait(_ condition: () -> Bool) async -> Bool {
             let deadline = ProcessInfo.processInfo.systemUptime + 3
             while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
-                try? await Task.sleep(nanoseconds: 1_000_000)
+                try? await Task.sleep(for: .milliseconds(1))
             }
             return condition()
         }
@@ -189,7 +189,7 @@ final class MacCalendarController: NSViewController {
             check(advanced && model.date == date(trial * 30 + model.dayCount), "Navigation during recovery lost intent")
             let beforeCancel = model.date
             clearCacheFromControls(); memoryPressure()
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            try? await Task.sleep(for: .milliseconds(50))
             check(model.date == beforeCancel && requestedDate == nil && surface.tiles.contentsPresent,
                   "Cancelled recovery changed presentation")
             next()
@@ -214,7 +214,7 @@ final class MacCalendarController: NSViewController {
         func wait(_ condition: () -> Bool) async -> Bool {
             let deadline = ProcessInfo.processInfo.systemUptime + 3
             while !condition() && ProcessInfo.processInfo.systemUptime < deadline {
-                try? await Task.sleep(nanoseconds: 1_000_000)
+                try? await Task.sleep(for: .milliseconds(1))
             }
             return condition()
         }
@@ -240,7 +240,7 @@ final class MacCalendarController: NSViewController {
         let started = await wait { self.surface.tiles.isPreparingForeground }
         check(started, "Eviction race did not start")
         memoryPressure()
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        try? await Task.sleep(for: .milliseconds(50))
         check(model.date == date(0) && requestedDate == nil, "Evicted request published after cancellation")
         next()
         let recovered = await wait { self.requestedDate == nil }
@@ -338,7 +338,7 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
         var sample: [String: Any] = ["phase": phase, "milliseconds": ms, "actionMS": (afterAction - start) * 1000, "layoutMS": (afterLayout - afterAction) * 1000, "displayMS": (afterDisplay - afterLayout) * 1000, "flushMS": (afterFlush - afterDisplay) * 1000]
         sample.merge(controller.counts(), uniquingKeysWith: { _, b in b }); samples.append(sample)
     }
-    func settle() async { try? await Task.sleep(nanoseconds: 250_000_000) }
+    func settle() async { try? await Task.sleep(for: .milliseconds(250)) }
     func run() async {
         let began = ProcessInfo.processInfo.systemUptime
         let store = FixtureStore(config)
@@ -409,7 +409,7 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
                 controller.scroll.reflectScrolledClipView(clip)
                 controller.surface.update(viewport: clip.bounds)
             }
-            try? await Task.sleep(nanoseconds: 8_333_333)
+            try? await Task.sleep(for: .nanoseconds(8_333_333))
         }
         let primary = samples
         samples = []
@@ -431,14 +431,14 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
             var offset = store.calendar.dateComponents([.day], from: store.anchor, to: controller.model.date).day!
             await settle()
             let stride = controller.model.dayCount
-            for (phase, delta, delay) in [("forwardPage", stride, UInt64(250_000_000)),
-                                          ("returnPage", -stride, UInt64(250_000_000)),
-                                          ("rapidForwardPage", stride, UInt64(32_000_000)),
-                                          ("rapidReturnPage", -stride, UInt64(32_000_000))] {
+            for (phase, delta, delay) in [("forwardPage", stride, Duration.milliseconds(250)),
+                                          ("returnPage", -stride, Duration.milliseconds(250)),
+                                          ("rapidForwardPage", stride, Duration.milliseconds(32)),
+                                          ("rapidReturnPage", -stride, Duration.milliseconds(32))] {
                 for _ in 0..<12 {
                     offset += delta
                     timed(phase) { controller.move(to: store.calendar.date(byAdding: .day, value: offset, to: store.anchor)!) }
-                    try? await Task.sleep(nanoseconds: delay)
+                    try? await Task.sleep(for: delay)
                 }
             }
         }
@@ -463,14 +463,14 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
             }
             foregroundExperiments.append(await foregroundTimed("foregroundMemoryPressurePage", date: date(offset), clearCache: true))
             await settle()
-            for (phase, delta, delay) in [("foregroundForwardPage", 5, UInt64(250_000_000)),
-                                          ("foregroundReturnPage", -5, UInt64(250_000_000)),
-                                          ("foregroundRapidForwardPage", 5, UInt64(32_000_000)),
-                                          ("foregroundRapidReturnPage", -5, UInt64(32_000_000))] {
+            for (phase, delta, delay) in [("foregroundForwardPage", 5, Duration.milliseconds(250)),
+                                          ("foregroundReturnPage", -5, Duration.milliseconds(250)),
+                                          ("foregroundRapidForwardPage", 5, Duration.milliseconds(32)),
+                                          ("foregroundRapidReturnPage", -5, Duration.milliseconds(32))] {
                 for _ in 0..<12 {
                     offset += delta
                     foregroundExperiments.append(await foregroundTimed(phase, date: date(offset)))
-                    try? await Task.sleep(nanoseconds: delay)
+                    try? await Task.sleep(for: delay)
                 }
             }
         }
