@@ -1431,4 +1431,73 @@ public struct WhatsAppOutbox: Equatable, Codable, Sendable {
         return true
     }
 }
+
+@MainActor
+public final class WhatsAppOutboxQueue {
+    private struct Lane: Hashable {
+        let account: String
+        let chat: String
+    }
+
+    private var tails: [Lane: UUID] = [:]
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var reactionDeliveries: [String: UUID] = [:]
+
+    public init() {}
+
+    public func scheduleSend(
+        account: String,
+        chatJID: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor () async -> Void
+    ) {
+        enqueue(Lane(account: account, chat: names.key(chatJID)), reaction: nil, deliver: deliver)
+    }
+
+    public func scheduleReaction(
+        id: String,
+        account: String,
+        chatJID: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor () async -> Void
+    ) {
+        guard reactionDeliveries[id] == nil else { return }
+        enqueue(Lane(account: account, chat: names.key(chatJID)), reaction: id, deliver: deliver)
+    }
+
+    private func enqueue(_ lane: Lane, reaction: String?, deliver: @escaping @MainActor () async -> Void) {
+        let token = UUID()
+        let previous = tails[lane].flatMap { tasks[$0] }
+        tails[lane] = token
+        if let reaction { reactionDeliveries[reaction] = token }
+        tasks[token] = Task { @MainActor [weak self] in
+            _ = await previous?.value
+            if !Task.isCancelled || reaction != nil { await deliver() }
+            guard let self else { return }
+            tasks[token] = nil
+            if tails[lane] == token { tails[lane] = nil }
+            if let reaction, reactionDeliveries[reaction] == token { reactionDeliveries[reaction] = nil }
+        }
+    }
+
+    public func resumeReactions(
+        in outbox: WhatsAppOutbox,
+        account: String,
+        names: WhatsAppNames,
+        deliver: @escaping @MainActor (WhatsAppPendingReaction) async -> Void
+    ) {
+        for item in outbox.resumableReactions where item.account == account {
+            scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) {
+                await deliver(item)
+            }
+        }
+    }
+
+    public func cancelAll() {
+        tasks.values.forEach { $0.cancel() }
+        tasks.removeAll()
+        tails.removeAll()
+        reactionDeliveries.removeAll()
+    }
+}
 #endif

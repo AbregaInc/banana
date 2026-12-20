@@ -228,8 +228,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }() {
         didSet { if outbox.items != oldValue.items { chatsSubject.send() } }
     }
-    private var sendQueues: [String: Task<Void, Never>] = [:]
-    private var reactionDeliveries = Set<String>()
+    private let outboxQueue = WhatsAppOutboxQueue()
     private var lastCheckpoint: String?
     @Published private(set) var desktopAccessNeeded = false
     private var desktopFolder: URL?
@@ -363,9 +362,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func disconnect() {
         let previousAccount = accountID
         stop()
-        sendQueues.values.forEach { $0.cancel() }
-        sendQueues.removeAll()
-        reactionDeliveries.removeAll()
+        outboxQueue.cancelAll()
         directoryTask?.task.cancel()
         directoryTask = nil
         mediaLoads.values.forEach { $0.cancel() }
@@ -577,7 +574,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if draftChats[chat.id] != nil {
             recordDraft(chat, account: account, hasText: false)
         }
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
         return item
     }
 
@@ -585,7 +584,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
     }
 
     func dismissPending(id: String) {
@@ -618,7 +619,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, accountID == account, message.canInteract else { return nil }
         let item = outbox.react(emoji, to: message.id, sender: sender, in: message.ChatJID, account: account, names: names)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
         return item
     }
 
@@ -626,7 +629,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, let item = outbox.reactions.first(where: { $0.id == id }), item.account == accountID, item.canRetry else { return }
         outbox.markReactionSending(id: id)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
     }
 
     func dismissReaction(id: String) {
@@ -643,21 +648,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func resumeReactions() {
         guard isAccessAllowed, let accountID else { return }
-        for item in outbox.resumableReactions where item.account == accountID && !reactionDeliveries.contains(item.id) {
-            scheduleReaction(item)
-        }
-    }
-
-    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
-        reactionDeliveries.insert(item.id)
-        let queueKey = item.account + ":" + names.key(item.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
+        outboxQueue.resumeReactions(in: outbox, account: accountID, names: names) { [weak self] item in
             await self?.deliverReaction(id: item.id)
-            self?.reactionDeliveries.remove(item.id)
         }
-        sendQueues[queueKey] = task
     }
 
     private func deliverReaction(id: String) async {
@@ -682,16 +675,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             outbox.markReactionFailed(id: id, message: "Reaction couldn’t be sent")
         }
         saveOutbox()
-    }
-
-    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
-        let queueKey = pending.account + ":" + names.key(pending.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverPending(id: pending.id)
-        }
-        sendQueues[queueKey] = task
     }
 
     private func deliverPending(id: String) async {

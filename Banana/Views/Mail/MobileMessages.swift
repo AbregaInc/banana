@@ -280,8 +280,7 @@ private actor MobileWhatsAppTransport {
     let stagedMedia = WhatsAppStagedMedia(root: URL.applicationSupportDirectory.appending(path: "WhatsApp", directoryHint: .isDirectory)
         .appending(path: "outbox", directoryHint: .isDirectory))
     @Published private(set) var sendCompletionRevision = 0
-    private var sendQueues: [String: Task<Void, Never>] = [:]
-    private var reactionDeliveries = Set<String>()
+    private let outboxQueue = WhatsAppOutboxQueue()
     private let chatsSubject = PassthroughSubject<Void, Never>()
     private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
                                                   journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
@@ -513,9 +512,7 @@ private actor MobileWhatsAppTransport {
             if !hasSavedSession { startHubSync() }
             chatsSubject.send()
         } else {
-            sendQueues.values.forEach { $0.cancel() }
-            sendQueues.removeAll()
-            reactionDeliveries.removeAll()
+            outboxQueue.cancelAll()
             endLinkTime()
             directLinking = false
             hasCheckedDirectStatus = false
@@ -1058,7 +1055,9 @@ private actor MobileWhatsAppTransport {
             next.chats.sort { $0.last_message_ts > $1.last_message_ts }
         }
         publish(next)
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
         return item
     }
 
@@ -1078,7 +1077,9 @@ private actor MobileWhatsAppTransport {
         guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.account == ownerAccount, item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
     }
 
     func dismissPending(id: String) {
@@ -1115,7 +1116,9 @@ private actor MobileWhatsAppTransport {
         guard isAccessAllowed, let owner = ownerAccount, row.canInteract else { return nil }
         let item = outbox.react(emoji, to: row.id, sender: row.SenderJID, in: row.ChatJID, account: owner, names: names)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
         return item
     }
 
@@ -1124,7 +1127,9 @@ private actor MobileWhatsAppTransport {
         if let action = item.relayActionID { relayClient.cancelAction(id: action) }
         outbox.markReactionSending(id: id)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
     }
 
     func dismissReaction(id: String) {
@@ -1145,8 +1150,8 @@ private actor MobileWhatsAppTransport {
 
     func resumeReactions() {
         guard isAccessAllowed, let owner = ownerAccount else { return }
-        for item in outbox.resumableReactions where item.account == owner && !reactionDeliveries.contains(item.id) {
-            scheduleReaction(item)
+        outboxQueue.resumeReactions(in: outbox, account: owner, names: names) { [weak self] item in
+            await self?.deliverReaction(id: item.id)
         }
     }
 
@@ -1166,18 +1171,6 @@ private actor MobileWhatsAppTransport {
         }
     }
 
-    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
-        reactionDeliveries.insert(item.id)
-        let queueKey = item.account + ":" + names.key(item.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverReaction(id: item.id)
-            self?.reactionDeliveries.remove(item.id)
-        }
-        sendQueues[queueKey] = task
-    }
-
     private func deliverReaction(id: String) async {
         guard let item = outbox.reactions.first(where: { $0.id == id }), item.status == .sending,
               isAccessAllowed, item.account == ownerAccount, !Task.isCancelled else { return }
@@ -1190,16 +1183,6 @@ private actor MobileWhatsAppTransport {
             outbox.markReactionFailed(id: id, message: error.localizedDescription)
         }
         saveOutbox()
-    }
-
-    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
-        let queueKey = pending.account + ":" + names.key(pending.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverPending(id: pending.id)
-        }
-        sendQueues[queueKey] = task
     }
 
     private func deliverPending(id: String) async {
@@ -1238,9 +1221,7 @@ private actor MobileWhatsAppTransport {
     func unlink() async throws {
         let folder = Self.whatsAppFolder
         _ = try await transport.run(.init(op: "unlink", directory: folder.path))
-        sendQueues.values.forEach { $0.cancel() }
-        sendQueues.removeAll()
-        reactionDeliveries.removeAll()
+        outboxQueue.cancelAll()
         outbox = WhatsAppOutbox()
         saveOutbox()
         listLimit = 50
