@@ -36,7 +36,7 @@ enum MotionSignatureScene {
 
     static func build(points: [Point], camera: Camera) -> Drawing {
         guard !points.isEmpty else { return Drawing(points: []) }
-        let rotation = Rotation(camera: camera)
+        let rotation = Workout3DSceneGeometry.EulerRotation(azimuth: camera.azimuth, elevation: camera.elevation)
 
         var projected: [(point: ProjectedPoint, depth: Double)] = points.map { p in
             let r = rotation.project(x: Double(p.x), y: Double(p.y), z: Double(p.z))
@@ -72,28 +72,8 @@ enum MotionSignatureScene {
     static let fallbackContentAspectRatio = 1.2
 
     static func aspectRatio(for drawing: Drawing) -> Double {
-        guard let box = boundingBox(drawing: drawing) else { return fallbackContentAspectRatio }
-        let spanX = max(box.maxX - box.minX, 0.001)
-        let spanY = max(box.maxY - box.minY, 0.001)
-        return min(max(spanX / spanY, minContentAspectRatio), maxContentAspectRatio)
-    }
-
-    private struct Rotation {
-        let cosAz: Double, sinAz: Double, cosEl: Double, sinEl: Double
-
-        init(camera: Camera) {
-            cosAz = cos(camera.azimuth); sinAz = sin(camera.azimuth)
-            cosEl = cos(camera.elevation); sinEl = sin(camera.elevation)
-        }
-
-        func project(x: Double, y: Double, z: Double) -> (x: Double, y: Double, depth: Double) {
-            let x1 = x * cosAz - z * sinAz
-            let z1 = x * sinAz + z * cosAz
-            let y1 = y
-            let y2 = y1 * cosEl - z1 * sinEl
-            let z2 = y1 * sinEl + z1 * cosEl
-            return (x1, y2, z2)
-        }
+        Workout3DSceneGeometry.clampedAspectRatio(box: boundingBox(drawing: drawing), min: minContentAspectRatio,
+                                                  max: maxContentAspectRatio, fallback: fallbackContentAspectRatio)
     }
 }
 #endif
