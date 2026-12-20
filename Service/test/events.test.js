@@ -481,3 +481,67 @@ test("a calendar whose plan read keeps failing goes to the back, so other calend
   await planAhead(s.deps);
   assert.equal(await planAhead(s.deps), 1, "Ann's calendar is planned on the next run");
 });
+
+test("event cron queries use bounded index seeks with no table scans or temp B-trees", async () => {
+  const { SERIES_KNOWN_SQL, PLAN_AHEAD_SQL, DIRTY_READS_SQL, DIRTY_CLEANUP_SQL, FIRST_READS_SQL } = await import("../src/events.js");
+  const s = setup();
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const checks = [
+    ["series known", SERIES_KNOWN_SQL, ["sub-1", "cal-1", "s1", "sub-1", "cal-1", "s1", "s1"], /SEARCH event_state USING COVERING INDEX sqlite_autoindex_event_state_1/],
+    ["plan ahead", PLAN_AHEAD_SQL, [s.now() - DAY, 5], /SEARCH c USING INDEX calendar_sync_planned/],
+    ["dirty reads", DIRTY_READS_SQL, [10], /SEARCH w USING INDEX watches_live_dirty/],
+    ["dirty cleanup", DIRTY_CLEANUP_SQL, [s.now() - DAY], /SEARCH watches USING INDEX watches_dirty/],
+    ["first reads", FIRST_READS_SQL, [5], /SEARCH w USING INDEX watches_live_unread/],
+  ];
+  for (const [label, sql, args, pattern] of checks) {
+    const out = await plan(sql, ...args);
+    assert.match(out, pattern, `${label}: ${out}`);
+    assert.doesNotMatch(out, /\bSCAN\b/, `${label} must not scan: ${out}`);
+    assert.doesNotMatch(out, /USE TEMP B-TREE/, `${label} must not use temp B-tree: ${out}`);
+  }
+});
+
+test("series prefix range check matches exact and underscore-suffixed occurrences without false positives", async () => {
+  const { SERIES_KNOWN_SQL } = await import("../src/events.js");
+  const s = setup();
+  await ready(s);
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abcX', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abc`1', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  assert.equal(await s.db.first(SERIES_KNOWN_SQL, "sub-1", "ann@example.com", "abc", "sub-1", "ann@example.com", "abc", "abc"), null);
+  await s.db.run(
+    "INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at) VALUES ('sub-1', 'ann@example.com', 'abc_20260701', 0, 0, 'confirmed', 'accepted', 'h', 0)");
+  assert.deepEqual(await s.db.first(SERIES_KNOWN_SQL, "sub-1", "ann@example.com", "abc", "sub-1", "ann@example.com", "abc", "abc"), { yes: 1 });
+});
+
+test("migration 0048 backfills watches first_read_pending and busy_snapshot placeholders safely", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = new URL("../migrations", import.meta.url).pathname;
+  const files = fs.readdirSync(dir).filter((f) => f.endsWith(".sql")).sort();
+  const db = new DatabaseSync(":memory:");
+  for (const f of files) {
+    if (f === "0048_cron_indexes.sql") break;
+    db.exec(fs.readFileSync(path.join(dir, f), "utf8"));
+  }
+  db.exec(`
+    INSERT INTO accounts (id, created_at) VALUES ('a1', 0), ('a2', 0);
+    INSERT INTO google_links (sub, account_id, email, refresh_token, scopes, status, created_at, updated_at)
+      VALUES ('s1', 'a1', 'a1@plan.example', 't', '', 'ok', 0, 0), ('s2', 'a2', 'a2@plan.example', 't', '', 'ok', 0, 0);
+    INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at) VALUES ('s1', 'c1', 'tok', 100);
+    INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, created_at)
+      VALUES ('w1', 'a1', 's1', 'c1', 'r1', 'sec', 999, 'live', 0), ('w2', 'a2', 's2', 'c2', 'r2', 'sec', 999, 'live', 0);
+    INSERT INTO booking_handles (handle, account_id, created_at, updated_at) VALUES ('h1', 'a1', 0, 0), ('h2', 'a2', 0, 0);
+    INSERT INTO busy_snapshot (account_id, horizon_json, computed_at) VALUES ('a1', '{"ok":true}', 500);
+  `);
+  db.exec(fs.readFileSync(path.join(dir, "0048_cron_indexes.sql"), "utf8"));
+  assert.deepEqual(
+    db.prepare("SELECT channel_id, first_read_pending FROM watches ORDER BY channel_id").all().map((r) => ({ ...r })),
+    [{ channel_id: "w1", first_read_pending: 0 }, { channel_id: "w2", first_read_pending: 1 }]);
+  assert.deepEqual(
+    db.prepare("SELECT account_id, horizon_json, computed_at FROM busy_snapshot ORDER BY account_id").all().map((r) => ({ ...r })),
+    [{ account_id: "a1", horizon_json: '{"ok":true}', computed_at: 500 }, { account_id: "a2", horizon_json: "{}", computed_at: 0 }]);
+});
+

@@ -11,6 +11,10 @@ const KEEP_BOOKINGS = 30 * DAY;
 const KEEP_GUESTS = 730 * DAY;
 const BATCH = 25;
 export const GUEST_SESSIONS_SWEEP_SQL = "DELETE FROM sessions WHERE kind = 'guest' AND created_at < ?";
+export const STALE_BOOKING_HOSTS_SQL = `SELECT s.account_id FROM busy_snapshot s JOIN booking_handles h ON h.account_id = s.account_id
+  WHERE s.computed_at < ? ORDER BY s.computed_at, s.account_id LIMIT ?`;
+export const STALE_GUEST_GRANTS_SQL = `SELECT sub, refresh_token FROM guest_grants
+  WHERE status = 'ok' AND refresh_token IS NOT NULL AND COALESCE(checked_at, 0) < ? LIMIT ?`;
 
 export async function bookingMinute(ctx) {
   const { db, now } = ctx.deps;
@@ -88,9 +92,7 @@ export async function bookingQuarter(ctx) {
   const { db, now } = deps;
   const t = now();
   const out = { rebuilt: 0, told: 0, swept: 0, guests: 0, checked: 0 };
-  const stale = await db.all(
-    `SELECT h.account_id FROM booking_handles h LEFT JOIN busy_snapshot s ON s.account_id = h.account_id
-     WHERE s.computed_at IS NULL OR s.computed_at < ? ORDER BY s.computed_at LIMIT ?`, t - STALE, BATCH);
+  const stale = await db.all(STALE_BOOKING_HOSTS_SQL, t - STALE, BATCH);
   for (const { account_id } of stale) {
     try {
       const written = await rebuildSnapshot(deps, account_id, { vault: ctx.vault });
@@ -107,8 +109,7 @@ export async function bookingQuarter(ctx) {
     await forgetGuest(deps, ctx.vault, g.account_id);
     out.guests++;
   }
-  for (const g of await db.all(
-    "SELECT sub, refresh_token FROM guest_grants WHERE status = 'ok' AND refresh_token IS NOT NULL AND (checked_at IS NULL OR checked_at < ?) LIMIT ?", t - DAY, 100)) {
+  for (const g of await db.all(STALE_GUEST_GRANTS_SQL, t - DAY, 100)) {
     try {
       await deps.google.refresh(await ctx.vault.open(`guest:${g.sub}`, g.refresh_token));
       await db.run("UPDATE guest_grants SET checked_at = ? WHERE sub = ?", t, g.sub);

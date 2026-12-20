@@ -23,6 +23,10 @@ export async function alertSettings(db, account) {
 }
 
 export const MOST_EVENTS_PER_READ = 2500;
+export const SERIES_KNOWN_SQL = `SELECT 1 AS yes FROM event_state WHERE google_sub = ? AND calendar_id = ? AND event_id = ?
+  UNION ALL
+  SELECT 1 AS yes FROM event_state WHERE google_sub = ? AND calendar_id = ? AND event_id >= ? || '_' AND event_id < ? || '\`'
+  LIMIT 1`;
 
 export async function syncCalendar(deps, vault, link, calendarId) {
   const { db, now } = deps;
@@ -71,9 +75,8 @@ export async function syncCalendar(deps, vault, link, calendarId) {
       if (seenSeries.has(seriesHash)) alerts = alerts.filter(a => !announcement(a));
       else {
         seenSeries.add(seriesHash);
-        const known = await db.first(`SELECT 1 AS yes FROM event_state WHERE google_sub = ? AND calendar_id = ?
-          AND (event_id = ? OR substr(event_id, 1, length(?) + 1) = ? || '_') LIMIT 1`,
-          link.sub, calendarId, series, series, series);
+        const known = await db.first(SERIES_KNOWN_SQL,
+          link.sub, calendarId, series, link.sub, calendarId, series, series);
         const receipt = await db.run('INSERT OR IGNORE INTO series_invitations (account_id, series_hash, first_seen_at) VALUES (?, ?, ?)',
           link.account_id, seriesHash, t);
         if (baseline || known || !receipt.changes) alerts = alerts.filter(a => !announcement(a));
@@ -101,11 +104,18 @@ export async function syncCalendar(deps, vault, link, calendarId) {
     result.alerts += alerts.length;
     for (const a of alerts) if (a.dueAt <= t) immediate.push(a.id);
   }
-  await db.run(
-    `INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (google_sub, calendar_id) DO UPDATE SET sync_token = excluded.sync_token, read_at = excluded.read_at,
-       planned_at = COALESCE(excluded.planned_at, calendar_sync.planned_at)`,
-    link.sub, calendarId, page.syncToken ?? null, t, result.full ? t : null);
+  await db.batch([
+    {
+      sql: `INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (google_sub, calendar_id) DO UPDATE SET sync_token = excluded.sync_token, read_at = excluded.read_at,
+              planned_at = COALESCE(excluded.planned_at, calendar_sync.planned_at)`,
+      params: [link.sub, calendarId, page.syncToken ?? null, t, result.full ? t : null],
+    },
+    {
+      sql: "UPDATE watches SET first_read_pending = 0 WHERE google_sub = ? AND calendar_id = ? AND first_read_pending = 1",
+      params: [link.sub, calendarId],
+    },
+  ]);
   for (const id of immediate) result.sent += await sendAlert(deps, id);
   return result;
 }
@@ -126,15 +136,16 @@ const PLAN_EVERY = DAY;
 const PLANS_PER_RUN = 5;
 const PLAN_RETRY = 60 * 60 * 1000;
 
+export const PLAN_AHEAD_SQL = `SELECT g.sub, g.account_id, g.email, g.refresh_token, g.status, c.calendar_id, c.read_at
+  FROM calendar_sync c JOIN google_links g ON g.sub = c.google_sub
+  WHERE g.status = 'ok' AND g.refresh_token IS NOT NULL AND COALESCE(c.planned_at, 0) < ?
+    AND EXISTS (SELECT 1 FROM watches w WHERE w.google_sub = c.google_sub AND w.calendar_id = c.calendar_id AND w.status = 'live')
+  ORDER BY COALESCE(c.planned_at, 0) LIMIT ?`;
+
 export async function planAhead(deps) {
   const { db, now } = deps;
   const t = now();
-  const due = await db.all(
-    `SELECT g.sub, g.account_id, g.email, g.refresh_token, g.status, c.calendar_id, c.read_at
-     FROM calendar_sync c JOIN google_links g ON g.sub = c.google_sub
-     WHERE g.status = 'ok' AND g.refresh_token IS NOT NULL AND (c.planned_at IS NULL OR c.planned_at < ?)
-       AND EXISTS (SELECT 1 FROM watches w WHERE w.google_sub = c.google_sub AND w.calendar_id = c.calendar_id AND w.status = 'live')
-     ORDER BY c.planned_at LIMIT ?`, t - PLAN_EVERY, PLANS_PER_RUN);
+  const due = await db.all(PLAN_AHEAD_SQL, t - PLAN_EVERY, PLANS_PER_RUN);
   if (!due.length) return 0;
   const vault = createVault(deps.config.tokenKey, deps.random);
   let planned = 0;
@@ -277,15 +288,16 @@ export async function dispatchAlerts(deps, sleep = (ms) => new Promise((r) => se
 }
 
 const DIRTY_READS_PER_RUN = 10;
+export const DIRTY_READS_SQL = `SELECT w.channel_id, g.sub, g.account_id, g.email, g.refresh_token, g.status, w.calendar_id
+  FROM watches w JOIN google_links g ON g.sub = w.google_sub
+  WHERE w.status = 'live' AND w.dirty_at IS NOT NULL AND g.status = 'ok' AND g.refresh_token IS NOT NULL
+  ORDER BY w.dirty_at LIMIT ?`;
+export const DIRTY_CLEANUP_SQL = "UPDATE watches SET dirty_at = NULL WHERE dirty_at IS NOT NULL AND dirty_at < ?";
 
 export async function dirtyReads(deps) {
-  const marked = await deps.db.all(
-    `SELECT DISTINCT w.channel_id, g.sub, g.account_id, g.email, g.refresh_token, g.status, w.calendar_id
-     FROM watches w JOIN google_links g ON g.sub = w.google_sub
-     WHERE w.status = 'live' AND w.dirty_at IS NOT NULL AND g.status = 'ok' AND g.refresh_token IS NOT NULL
-     ORDER BY w.dirty_at LIMIT ?`, DIRTY_READS_PER_RUN);
+  const marked = await deps.db.all(DIRTY_READS_SQL, DIRTY_READS_PER_RUN);
   if (!marked.length) {
-    await deps.db.run("UPDATE watches SET dirty_at = NULL WHERE dirty_at IS NOT NULL AND dirty_at < ?", deps.now() - 24 * 60 * 60 * 1000);
+    await deps.db.run(DIRTY_CLEANUP_SQL, deps.now() - 24 * 60 * 60 * 1000);
     return 0;
   }
   const vault = createVault(deps.config.tokenKey, deps.random);
@@ -305,18 +317,21 @@ export async function dirtyReads(deps) {
 }
 
 const FIRST_READS_PER_RUN = 5;
+export const FIRST_READS_SQL = `SELECT g.sub, g.account_id, g.email, g.refresh_token, g.status, w.calendar_id
+  FROM watches w JOIN google_links g ON g.sub = w.google_sub
+  WHERE w.status = 'live' AND w.first_read_pending = 1 AND g.status = 'ok' AND g.refresh_token IS NOT NULL
+  ORDER BY w.created_at, w.channel_id LIMIT ?`;
 
 export async function firstReads(deps) {
-  const unread = await deps.db.all(
-    `SELECT DISTINCT g.sub, g.account_id, g.email, g.refresh_token, g.status, w.calendar_id
-     FROM watches w JOIN google_links g ON g.sub = w.google_sub
-     WHERE w.status = 'live' AND g.status = 'ok' AND g.refresh_token IS NOT NULL
-       AND NOT EXISTS (SELECT 1 FROM calendar_sync c WHERE c.google_sub = w.google_sub AND c.calendar_id = w.calendar_id)
-     ORDER BY RANDOM() LIMIT ?`, FIRST_READS_PER_RUN);
+  const unread = await deps.db.all(FIRST_READS_SQL, FIRST_READS_PER_RUN);
   if (!unread.length) return 0;
   const vault = createVault(deps.config.tokenKey, deps.random);
+  const seen = new Set();
   let read = 0;
   for (const row of unread) {
+    const key = `${row.sub}\0${row.calendar_id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
       const r = await syncCalendar(deps, vault, row, row.calendar_id);
       if (!r.skipped) read++;

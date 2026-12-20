@@ -58,6 +58,7 @@ export function bookingApi(app, deps, { signedIn, readJson, vault }) {
     }
     if (!changed.changes) return c.json({ error: "taken" }, 409);
     const extra = [
+      ...(!current?.handle ? [{ sql: "INSERT INTO busy_snapshot (account_id, horizon_json, computed_at) VALUES (?, '{}', 0) ON CONFLICT (account_id) DO NOTHING", params: [account] }] : []),
       ...(name ? [{ sql: "UPDATE accounts SET display_name = ? WHERE id = ?", params: [name, account] }] : []),
       ...(zone ? [{ sql: "UPDATE accounts SET time_zone = COALESCE(time_zone, ?) WHERE id = ?", params: [zone, account] }] : []),
     ];

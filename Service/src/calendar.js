@@ -64,9 +64,10 @@ export async function addWatch(deps, link, calendarId, access, replacing = null)
   });
   const expires = Number.isFinite(answer.expiration) && answer.expiration > 0 ? answer.expiration : created + WATCH_TTL_SECONDS * 1000;
   const insert = {
-    sql: `INSERT OR IGNORE INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, retry_at, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'live', 0, NULL, ?)`,
-    params: [id, link.account_id, link.sub, calendarId, answer.resourceId, secret, expires, created],
+    sql: `INSERT OR IGNORE INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, retry_at, created_at, first_read_pending)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'live', 0, NULL, ?,
+            CASE WHEN EXISTS (SELECT 1 FROM calendar_sync c WHERE c.google_sub = ? AND c.calendar_id = ?) THEN 0 ELSE 1 END)`,
+    params: [id, link.account_id, link.sub, calendarId, answer.resourceId, secret, expires, created, link.sub, calendarId],
   };
   const results = await deps.db.batch(replacing ? [{ sql: "DELETE FROM watches WHERE channel_id = ?", params: [replacing] }, insert] : [insert]);
   const row = results[results.length - 1];
