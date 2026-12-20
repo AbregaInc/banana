@@ -3,7 +3,6 @@ import SwiftUI
 
 enum MessagesFocusBackground {
     case tint
-    case barPlatter
     case glass
 }
 
@@ -79,8 +78,6 @@ private struct MessagesFocusBackdrop: ViewModifier {
                 Capsule().fill(enabled ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.06))
                     .padding(.vertical, inset)
             }
-        case .barPlatter:
-            content
         case .glass:
             content.glassEffect(.regular.interactive(), in: .capsule)
         }
