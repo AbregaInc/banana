@@ -8,42 +8,43 @@ private func proofEnvelope(_ operation: () throws -> Any) -> String {
     return String(decoding: (try? JSONSerialization.data(withJSONObject: result)) ?? Data("{}".utf8), as: UTF8.self)
 }
 
-@MainActor
-private func installProofHooks(host: AppleRuntimeHost, mode: String, databasePath: String) {
-        let lifecycleSnapshot: @convention(block) (String) -> String = { [weak host] json in
-            guard let host else { return "{}" }
-            return proofEnvelope {
+private func installProofHooks(host: AppleRuntimeHost, mode: String, databasePath: String) async throws {
+    let lifecycleSnapshot: @convention(block) (String) -> String = { [weak host] json in
+        guard let host else { return "{}" }
+        return host.assumeIsolated { isolatedHost in
+            proofEnvelope {
                 guard var snapshot = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
                     throw NSError(domain: "PiProof", code: 1)
                 }
-                snapshot["nativeDatabases"] = host.resources["databases"]!
-                snapshot["nativeTimers"] = host.resources["timers"]!
-                snapshot["nativeModelRequests"] = host.resources["modelRequests"]!
+                let resources = isolatedHost.resources
+                snapshot["nativeDatabases"] = resources["databases"]!
+                snapshot["nativeTimers"] = resources["timers"]!
+                snapshot["nativeModelRequests"] = resources["modelRequests"]!
                 snapshot["recordedAt"] = Date().timeIntervalSince1970 * 1000
                 try JSONSerialization.data(withJSONObject: snapshot).write(to: URL(fileURLWithPath: databasePath + ".lifecycle.json"), options: .atomic)
                 return true
             }
         }
-        let probe: @convention(block) (Double) -> Double = { value in
-            if mode == "crash-first" || mode == "foundation-crash-first" {
-                do { try Data("native tool effect happened\n".utf8).write(to: URL(fileURLWithPath: databasePath + ".effect")) }
-                catch { print("Cannot record effect: \(error)"); exit(1) }
-                print("Exiting process during native tool, after Pi committed execution intent")
-                fflush(stdout)
-                exit(42)
-            }
-            return value * 2
+    }
+    let probe: @convention(block) (Double) -> Double = { value in
+        if mode == "crash-first" || mode == "foundation-crash-first" {
+            do { try Data("native tool effect happened\n".utf8).write(to: URL(fileURLWithPath: databasePath + ".effect")) }
+            catch { print("Cannot record effect: \(error)"); exit(1) }
+            print("Exiting process during native tool, after Pi committed execution intent")
+            fflush(stdout)
+            exit(42)
         }
-    host.context.setObject(probe, forKeyedSubscript: "nativeDouble" as NSString)
-    host.context.setObject(lifecycleSnapshot, forKeyedSubscript: "nativeLifecycleSnapshot" as NSString)
-    host.context.setObject(mode, forKeyedSubscript: "nativeMode" as NSString)
+        return value * 2
+    }
+    try await host.installGlobal("nativeDouble", value: probe)
+    try await host.installGlobal("nativeLifecycleSnapshot", value: lifecycleSnapshot)
+    try await host.installGlobal("nativeMode", value: mode)
 }
 
-@MainActor
 func startPiProof(mode: String, databasePath: String, sourceDirectory: URL, bundleURL: URL,
-                  completion: @escaping (String, Bool) -> Void) throws -> AppleRuntimeHost {
-    let host = try AppleRuntimeHost(databasePath: databasePath, completion: completion)
-    installProofHooks(host: host, mode: mode, databasePath: databasePath)
-    try host.start(sourceDirectory: sourceDirectory, bundleURL: bundleURL)
+                  completion: @escaping AppleRuntimeHost.CompletionHandler) async throws -> AppleRuntimeHost {
+    let host = AppleRuntimeHost(databasePath: databasePath, completion: completion)
+    try await installProofHooks(host: host, mode: mode, databasePath: databasePath)
+    try await host.start(sourceDirectory: sourceDirectory, bundleURL: bundleURL)
     return host
 }

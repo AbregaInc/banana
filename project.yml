@@ -560,6 +560,8 @@ targets:
       - path: Banana/Model/HealthAuthorization.swift
       - path: Banana/Pi/AssistantNutrition.swift
       - path: Banana/Pi/AssistantFailure.swift
+      - path: Banana/Pi/AppleFoundationModel.swift
+      - path: Banana/Pi/AppleRuntimeHost.swift
       - path: Banana/Pi/MeetingIntelligence.swift
       - path: Banana/Pi/AssistantHistoryFiles.swift
       - path: Banana/Pi/PiSampleMeals.swift

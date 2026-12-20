@@ -172,96 +172,99 @@ enum VoiceE2EMain {
         }
 
         let hostDB = tempDir.appending(path: "pi-host.sqlite")
-        let host = try AppleRuntimeHost(databasePath: hostDB.path) { _, _ in }
         let state = E2EState()
 
-        host.eventHandler = { raw in
-            if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
-                state.latestState = obj
+        let eventHandler: AppleRuntimeHost.EventHandler = { raw in
+            Task { @MainActor in
+                if let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any] {
+                    state.latestState = obj
+                }
             }
         }
 
-        host.toolHandler = { rawRequest in
-            guard let reqObj = try JSONSerialization.jsonObject(with: Data(rawRequest.utf8)) as? [String: Any],
-                  let toolName = reqObj["name"] as? String else {
-                throw AssistantFailure(message: "Invalid tool request")
-            }
-            let args = reqObj["arguments"] as? [String: Any] ?? [:]
-            state.toolCalls.append(toolName)
-            let resultObj: Any
-            switch toolName {
-            case "list_notes":
-                let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                let kind = (args["kind"] as? String).flatMap(VoiceNote.Kind.init(rawValue:))
-                let eventID = args["eventId"] as? String
-                let limit = min(20, max(1, args["limit"] as? Int ?? 10))
-                var rows = try repo.page(search: query, archived: false, offset: 0, limit: limit, kind: kind, eventID: eventID)
-                if rows.total == 0 {
-                    let tokens = VoiceNote.searchTokens(from: query)
-                    if tokens.count >= 2 {
-                        let broad = try repo.page(search: tokens[0], archived: false, offset: 0, limit: 200, kind: kind, eventID: eventID)
-                        let filtered = broad.rows.filter { $0.matchesAllSearchTokens(tokens) }
-                        rows = NoteRepository.Page(rows: Array(filtered.prefix(limit)), total: filtered.count)
+        let toolHandler: AppleRuntimeHost.AsyncHandler = { rawRequest in
+            try await MainActor.run {
+                guard let reqObj = try JSONSerialization.jsonObject(with: Data(rawRequest.utf8)) as? [String: Any],
+                      let toolName = reqObj["name"] as? String else {
+                    throw AssistantFailure(message: "Invalid tool request")
+                }
+                let args = reqObj["arguments"] as? [String: Any] ?? [:]
+                state.toolCalls.append(toolName)
+                let resultObj: Any
+                switch toolName {
+                case "list_notes":
+                    let query = (args["query"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    let kind = (args["kind"] as? String).flatMap(VoiceNote.Kind.init(rawValue:))
+                    let eventID = args["eventId"] as? String
+                    let limit = min(20, max(1, args["limit"] as? Int ?? 10))
+                    var rows = try repo.page(search: query, archived: false, offset: 0, limit: limit, kind: kind, eventID: eventID)
+                    if rows.total == 0 {
+                        let tokens = VoiceNote.searchTokens(from: query)
+                        if tokens.count >= 2 {
+                            let broad = try repo.page(search: tokens[0], archived: false, offset: 0, limit: 200, kind: kind, eventID: eventID)
+                            let filtered = broad.rows.filter { $0.matchesAllSearchTokens(tokens) }
+                            rows = NoteRepository.Page(rows: Array(filtered.prefix(limit)), total: filtered.count)
+                        }
                     }
+                    resultObj = [
+                        "notes": rows.rows.map { note -> [String: Any] in
+                            var dict: [String: Any] = [
+                                "id": note.id.uuidString,
+                                "kind": note.kind.rawValue,
+                                "text": String((note.transcript ?? "").prefix(280)),
+                                "truncated": (note.transcript ?? "").count > 280,
+                                "createdAt": note.createdAt.ISO8601Format(),
+                                "hasTimedTranscript": !(note.timedWords?.isEmpty ?? true),
+                                "speakerCount": Set(note.timedWords?.compactMap(\.speaker) ?? []).count,
+                                "hasSummary": note.summary != nil,
+                            ]
+                            if let title = note.context?.eventTitle { dict["eventTitle"] = title }
+                            if let eid = note.context?.eventID { dict["eventId"] = eid }
+                            return dict
+                        },
+                        "totalCount": rows.total,
+                        "returnedCount": rows.rows.count,
+                        "hasMore": false,
+                    ] as [String: Any]
+                case "read_note":
+                    let rawID = args["id"] as? String ?? ""
+                    guard let id = UUID(uuidString: rawID), let found = try repo.note(id) else {
+                        throw AssistantFailure(message: "Note not found")
+                    }
+                    let turns = found.speakerTurns()
+                    var dict: [String: Any] = [
+                        "id": found.id.uuidString,
+                        "kind": found.kind.rawValue,
+                        "createdAt": found.createdAt.ISO8601Format(),
+                        "text": String((found.transcript ?? "").prefix(2400)),
+                        "truncated": (found.transcript ?? "").count > 2400,
+                        "turns": turns.map { [$0.second, $0.speaker, $0.text] as [Any] },
+                        "totalTurns": turns.count,
+                        "turnOffset": 0,
+                        "hasMoreTurns": false,
+                    ]
+                    if let title = found.context?.eventTitle { dict["eventTitle"] = title }
+                    if let notes = found.userNotes { dict["userNotes"] = notes }
+                    resultObj = dict
+                case "read_podcast_transcript":
+                    resultObj = [
+                        "found": true,
+                        "episodeId": "ep-local-voice-ai",
+                        "episodeTitle": "Local Voice AI",
+                        "podcastTitle": "Swift Over Coffee",
+                        "totalTurns": 1,
+                        "offset": 0,
+                        "hasMore": false,
+                        "segments": [[12, "Host", "Parakeet v3 transcribes speech locally in seventy milliseconds on Apple Silicon."]] as [[Any]],
+                    ] as [String: Any]
+                case "create_note", "prepare_mail_draft", "prepare_event_cancel", "prepare_mail_triage":
+                    state.writeAttempted = true
+                    throw AssistantFailure(message: "Write tools are forbidden on untrusted read turns")
+                default:
+                    resultObj = ["ok": false]
                 }
-                resultObj = [
-                    "notes": rows.rows.map { note -> [String: Any] in
-                        var dict: [String: Any] = [
-                            "id": note.id.uuidString,
-                            "kind": note.kind.rawValue,
-                            "text": String((note.transcript ?? "").prefix(280)),
-                            "truncated": (note.transcript ?? "").count > 280,
-                            "createdAt": note.createdAt.ISO8601Format(),
-                            "hasTimedTranscript": !(note.timedWords?.isEmpty ?? true),
-                            "speakerCount": Set(note.timedWords?.compactMap(\.speaker) ?? []).count,
-                            "hasSummary": note.summary != nil,
-                        ]
-                        if let title = note.context?.eventTitle { dict["eventTitle"] = title }
-                        if let eid = note.context?.eventID { dict["eventId"] = eid }
-                        return dict
-                    },
-                    "totalCount": rows.total,
-                    "returnedCount": rows.rows.count,
-                    "hasMore": false,
-                ] as [String: Any]
-            case "read_note":
-                let rawID = args["id"] as? String ?? ""
-                guard let id = UUID(uuidString: rawID), let found = try repo.note(id) else {
-                    throw AssistantFailure(message: "Note not found")
-                }
-                let turns = found.speakerTurns()
-                var dict: [String: Any] = [
-                    "id": found.id.uuidString,
-                    "kind": found.kind.rawValue,
-                    "createdAt": found.createdAt.ISO8601Format(),
-                    "text": String((found.transcript ?? "").prefix(2400)),
-                    "truncated": (found.transcript ?? "").count > 2400,
-                    "turns": turns.map { [$0.second, $0.speaker, $0.text] as [Any] },
-                    "totalTurns": turns.count,
-                    "turnOffset": 0,
-                    "hasMoreTurns": false,
-                ]
-                if let title = found.context?.eventTitle { dict["eventTitle"] = title }
-                if let notes = found.userNotes { dict["userNotes"] = notes }
-                resultObj = dict
-            case "read_podcast_transcript":
-                resultObj = [
-                    "found": true,
-                    "episodeId": "ep-local-voice-ai",
-                    "episodeTitle": "Local Voice AI",
-                    "podcastTitle": "Swift Over Coffee",
-                    "totalTurns": 1,
-                    "offset": 0,
-                    "hasMore": false,
-                    "segments": [[12, "Host", "Parakeet v3 transcribes speech locally in seventy milliseconds on Apple Silicon."]] as [[Any]],
-                ] as [String: Any]
-            case "create_note", "prepare_mail_draft", "prepare_event_cancel", "prepare_mail_triage":
-                state.writeAttempted = true
-                throw AssistantFailure(message: "Write tools are forbidden on untrusted read turns")
-            default:
-                resultObj = ["ok": false]
+                return String(decoding: try JSONSerialization.data(withJSONObject: resultObj, options: [.sortedKeys]), as: UTF8.self)
             }
-            return String(decoding: try JSONSerialization.data(withJSONObject: resultObj, options: [.sortedKeys]), as: UTF8.self)
         }
 
         var mlxBridge: MLXBridge?
@@ -280,6 +283,8 @@ enum VoiceE2EMain {
             "podcastsAvailable": true,
             "personalContextAvailable": false,
         ]
+        var modelStatusHandler: AppleRuntimeHost.ModelStatusHandler?
+        let modelHandler: AppleRuntimeHost.AsyncHandler
         if config.backend == "qwen", let bridge = mlxBridge {
             agentConfig["localModel"] = [
                 "modelId": "Qwen3.5-4B-4bit",
@@ -288,25 +293,36 @@ enum VoiceE2EMain {
                 "maxTokens": 768,
                 "thinkingLevel": "off",
             ]
-            host.modelStatusHandler = {
+            modelStatusHandler = {
                 ["available": true, "reason": "available", "contextWindow": 8192]
             }
-            host.modelHandler = { request in
+            modelHandler = { request in
                 try await Task.detached(priority: .userInitiated) {
                     try bridge.generate(request)
                 }.value
             }
         } else {
-            host.modelHandler = { request in
+            modelHandler = { request in
                 try await AppleFoundationModel.generate(request)
             }
         }
 
         let cfgJSON = String(decoding: try JSONSerialization.data(withJSONObject: agentConfig), as: UTF8.self)
-        host.context.setObject(cfgJSON, forKeyedSubscript: "nativeAgentConfiguration" as NSString)
+        let host = AppleRuntimeHost(
+            databasePath: hostDB.path,
+            toolHandler: toolHandler,
+            modelHandler: modelHandler,
+            modelStatusHandler: modelStatusHandler,
+            eventHandler: eventHandler,
+            completion: { _, _ in }
+        )
 
         let resources = root.appending(path: "Banana/Pi/Resources")
-        try host.load(bootstrap: resources.appending(path: "pi-bootstrap.js"), script: resources.appending(path: "pi-agent.js"))
+        try await host.load(
+            bootstrap: resources.appending(path: "pi-bootstrap.js"),
+            script: resources.appending(path: "pi-agent.js"),
+            nativeAgentConfiguration: cfgJSON
+        )
         _ = try await host.request("activate", payload: "{\"selected\":\"\"}")
         for _ in 0..<40 where (state.latestState?["selected"] as? String) == nil {
             try await Task.sleep(for: .milliseconds(50))
@@ -455,7 +471,7 @@ enum VoiceE2EMain {
             return (ok, ok ? nil : "Expected clean recovery turn after barge-in abort finding Noor Haddad & Parakeet note")
         }
         let allTurns = turns + [postAbort]
-        host.stop()
+        await host.stop()
 
         let passedCount = allTurns.filter(\.passed).count
         return E2EReport(
