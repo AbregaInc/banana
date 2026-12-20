@@ -68,11 +68,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         store: { [writer, clock] fetched, account in
             let nowMS = Int64(clock.now.timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
-                var change = MailStoreChange()
+                var importBatch = MailMessageImporter.Batch()
                 for message in fetched {
-                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                    try importBatch.stage(message, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 }
-                return change
+                return try importBatch.rebuild(myAddresses: [account], in: db)
             }
         },
         accounts: { [weak self] in
@@ -786,11 +786,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     if !fetched.isEmpty {
                         let nowMS = Int64(self.clock.now.timeIntervalSince1970 * 1_000)
                         _ = try await writer.transact { db in
-                            var change = MailStoreChange()
+                            var importBatch = MailMessageImporter.Batch()
                             for message in fetched {
-                                change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                                try importBatch.stage(message, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                             }
-                            return change
+                            return try importBatch.rebuild(myAddresses: [account], in: db)
                         }
                         importedAny = true
                     }

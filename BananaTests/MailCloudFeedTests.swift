@@ -314,4 +314,50 @@ final class MailCloudFeedTests: XCTestCase {
         XCTAssertEqual(request.url?.path, "/v1/mail/feed")
         XCTAssertNil(request.url?.query)
     }
+
+    func testCloudFeedSliceUnifiesUpsertsAndDeletionsToSingleThreadRebuild() async throws {
+        let feed = Feed(), (stores, _) = try await setup(feed)
+        let state = try await stores.index.write { db -> MailCloudFeedIndex.State in
+            let initial = try MailCloudFeedIndex.begin(account: Self.account, epoch: "epoch-1", in: db)
+            _ = try MailMessageImporter.apply(
+                FetchedMessage(wire: GmailMessage(id: "m-del", threadId: "t-mix", labelIds: ["INBOX"], historyId: 50, internalDate: 1_700_000_000_000),
+                               floor: 50, headers: MessageHeaders(payload: nil), structure: nil),
+                account: Self.account, myAddresses: [Self.account], in: db)
+            _ = try MailMessageImporter.apply(
+                FetchedMessage(wire: GmailMessage(id: "m-wrong", threadId: "t-other", labelIds: ["INBOX"], historyId: 50, internalDate: 1_700_000_000_000),
+                               floor: 50, headers: MessageHeaders(payload: nil), structure: nil),
+                account: Self.account, myAddresses: [Self.account], in: db)
+            try db.execute(sql: """
+                CREATE TABLE _test_thread_rebuilds(thread_pk INTEGER NOT NULL);
+                CREATE TRIGGER _test_count_thread_rebuild AFTER UPDATE OF message_count ON thread BEGIN
+                    INSERT INTO _test_thread_rebuilds(thread_pk) VALUES (NEW.thread_pk);
+                END;
+                """)
+            return initial
+        }
+        let entries = (1...5).map { index in
+            entry("m-up-\(index)", index == 5 ? ["INBOX", "UNREAD"] : ["INBOX"], history: UInt64(100 + index), thread: "t-mix")
+        } + [
+            entry("m-wrong", ["INBOX"], history: 110, thread: "t-mix"),
+            deleted("m-del", history: 111),
+        ]
+        let page = MailCloudFeedPage(epoch: "epoch-1", cursor: "7", more: false, complete: true, entries: entries)
+        let applied = try await stores.index.write { db in
+            try MailCloudFeedIndex.apply(page, account: Self.account, expected: state, nowMS: 1_700_000_100_000, in: db)
+        }
+        XCTAssertEqual(applied.deleted, ["m-del"])
+        let mixThreadPK = try await stores.index.read { db in
+            try Int64.fetchOne(db, sql: "SELECT thread_pk FROM thread WHERE gmail_id='t-mix'")
+        }
+        let rebuiltThreads = try await stores.index.read { db in
+            try Int64.fetchAll(db, sql: "SELECT thread_pk FROM _test_thread_rebuilds")
+        }
+        XCTAssertEqual(rebuiltThreads, [try XCTUnwrap(mixThreadPK)])
+        let count = try await stores.index.read { db in
+            try Int.fetchOne(db, sql: "SELECT message_count FROM thread WHERE gmail_id='t-mix'")
+        }
+        XCTAssertEqual(count, 5)
+        let deletedLabels = try await labels(stores, "m-del")
+        XCTAssertNil(deletedLabels)
+    }
 }

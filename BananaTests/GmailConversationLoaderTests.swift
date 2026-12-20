@@ -8,6 +8,7 @@ final class GmailConversationLoaderTests: XCTestCase {
         var attachmentBody = GmailPartBody(size: 5, data: "SGVsbG8")
         var attachments: [String] = []
         var fullReads = 0
+        var threadMessages: [GmailMessage]? = nil
         var calendarBodies: [String: GmailPartBody] = [:]
         private var holdCalendars = false
         private var calendarGate: CheckedContinuation<Void, Never>?
@@ -59,9 +60,13 @@ final class GmailConversationLoaderTests: XCTestCase {
         }
         func wrongAccount() { account = "other@example.com" }
         func malformedBody() { attachmentBody.data = "not base64!" }
+        func setThreadMessages(_ messages: [GmailMessage]) { threadMessages = messages }
         func profile(token: String) async throws -> GmailProfile { GmailProfile(emailAddress: account, messagesTotal: 1, historyId: 100) }
         func thread(token: String, id: String, format: GmailFormat) async throws -> GmailThread {
             XCTAssertEqual(format, .header)
+            if let threadMessages {
+                return GmailThread(id: id, historyId: 100, messages: threadMessages)
+            }
             var metadata = full; metadata.payload?.parts = nil
             return GmailThread(id: "t1", historyId: 100, messages: [metadata])
         }
@@ -372,5 +377,146 @@ final class GmailConversationLoaderTests: XCTestCase {
 
         let second = try await loader.ingestCloudMessage(wire, text: cloudText, account: "a@example.com")
         XCTAssertTrue(second)
+    }
+
+    func testTwentyMessageThreadImportRebuildsOnce() async throws {
+        let (stores, api, loader) = try await setup()
+        let messages = (0..<20).map { (index: Int) -> GmailMessage in
+            let timestamp = Int64(1_700_000_000_000) + Int64(index) * 1_000
+            return GmailMessage(
+                id: "m\(index)",
+                threadId: "t1",
+                labelIds: index == 19 ? ["INBOX", "UNREAD"] : ["INBOX"],
+                snippet: "Body \(index)",
+                historyId: UInt64(100 + index),
+                internalDate: timestamp,
+                payload: GmailPart(headers: [
+                    GmailHeader(name: "From", value: "Noor Haddad <noor@plan.example>"),
+                    GmailHeader(name: "To", value: "a@example.com"),
+                    GmailHeader(name: "Subject", value: "Twenty Messages"),
+                ])
+            )
+        }
+        await api.setThreadMessages(messages)
+        try await stores.index.write { db in
+            try db.execute(sql: """
+                CREATE TABLE _test_thread_rebuilds(thread_pk INTEGER NOT NULL);
+                CREATE TRIGGER _test_count_thread_rebuild AFTER UPDATE OF message_count ON thread BEGIN
+                    INSERT INTO _test_thread_rebuilds(thread_pk) VALUES (NEW.thread_pk);
+                END;
+                """)
+        }
+        let ids = try await loader.thread(conversation)
+        XCTAssertEqual(ids.count, 20)
+        let rebuilds = try await stores.index.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM _test_thread_rebuilds") ?? 0
+        }
+        XCTAssertEqual(rebuilds, 1)
+        let summaryCount = try await stores.index.read { db in
+            try Int.fetchOne(db, sql: "SELECT message_count FROM thread WHERE gmail_id='t1'")
+        }
+        XCTAssertEqual(summaryCount, 20)
+    }
+
+    func testStoreCloudSavepointRollsBackFailingMessageWithoutRebuildingItsThread() async throws {
+        let (stores, _, loader) = try await setup()
+        let okWire = GmailMessage(
+            id: "m-ok",
+            threadId: "t-ok",
+            labelIds: ["INBOX", "STARRED"],
+            snippet: "Valid message",
+            historyId: 200,
+            internalDate: 1_700_000_001_000,
+            payload: GmailPart(
+                partId: "0",
+                mimeType: "text/plain",
+                headers: [
+                    GmailHeader(name: "From", value: "Noor Haddad <noor@plan.example>"),
+                    GmailHeader(name: "To", value: "a@example.com"),
+                    GmailHeader(name: "Subject", value: "Valid"),
+                ],
+                body: GmailPartBody(size: 5, data: "SGVsbG8")
+            )
+        )
+        let failWire = GmailMessage(
+            id: "m-fail",
+            threadId: "t-fail",
+            labelIds: ["INBOX", "STARRED"],
+            snippet: "Failing message",
+            historyId: 201,
+            internalDate: 1_700_000_002_000,
+            payload: GmailPart(
+                partId: "0",
+                mimeType: "text/plain",
+                headers: [
+                    GmailHeader(name: "From", value: "Noor Haddad <noor@plan.example>"),
+                    GmailHeader(name: "To", value: "a@example.com"),
+                    GmailHeader(name: "Subject", value: "Failing"),
+                ],
+                body: GmailPartBody(size: 5, data: "SGVsbG8")
+            )
+        )
+        try await stores.index.write { db in
+            for (id, thread) in [("m-ok", "t-ok"), ("m-fail", "t-fail")] {
+                let seed = GmailMessage(
+                    id: id,
+                    threadId: thread,
+                    labelIds: ["INBOX"],
+                    snippet: "Seed",
+                    historyId: 100,
+                    internalDate: 1_700_000_000_000,
+                    payload: GmailPart(headers: [
+                        GmailHeader(name: "From", value: "Noor Haddad <noor@plan.example>"),
+                        GmailHeader(name: "To", value: "a@example.com"),
+                        GmailHeader(name: "Subject", value: "Seed"),
+                    ])
+                )
+                _ = try MailMessageImporter.apply(
+                    FetchedMessage(wire: seed, floor: 100, headers: MessageHeaders(payload: seed.payload), structure: nil),
+                    account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+            }
+            try db.execute(sql: """
+                CREATE TABLE _test_thread_rebuilds(thread_pk INTEGER NOT NULL);
+                CREATE TRIGGER _test_count_thread_rebuild AFTER UPDATE OF message_count ON thread BEGIN
+                    INSERT INTO _test_thread_rebuilds(thread_pk) VALUES (NEW.thread_pk);
+                END;
+                CREATE TRIGGER _test_fail_message BEFORE UPDATE ON message
+                WHEN NEW.gmail_id = 'm-fail'
+                BEGIN
+                    SELECT RAISE(ABORT, 'injected failure');
+                END;
+                """)
+        }
+        let stored = try await loader.storeCloud([okWire, failWire], account: "a@example.com")
+        XCTAssertEqual(stored.stored, ["m-ok"])
+        XCTAssertEqual(stored.problems.count, 1)
+
+        let states = try await stores.index.read { db -> [String: (Int, Int)] in
+            Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT gmail_id, fetch_state, prep_state FROM message").map {
+                ($0[0] as String, ($0[1] as Int, $0[2] as Int))
+            })
+        }
+        XCTAssertEqual(states["m-ok"]?.0, 2)
+        XCTAssertEqual(states["m-ok"]?.1, 2)
+        XCTAssertEqual(states["m-fail"]?.0, 1)
+        XCTAssertEqual(states["m-fail"]?.1, 0)
+
+        let failLabels = try await stores.index.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT l.gmail_id FROM message m
+                JOIN message_label ml ON ml.msg_pk = m.msg_pk
+                JOIN label l ON l.label_pk = ml.label_pk
+                WHERE m.gmail_id = 'm-fail' ORDER BY l.gmail_id
+                """)
+        }
+        XCTAssertEqual(failLabels, ["INBOX"])
+
+        let okThreadPK = try await stores.index.read { db in
+            try Int64.fetchOne(db, sql: "SELECT thread_pk FROM thread WHERE gmail_id='t-ok'")
+        }
+        let rebuiltThreads = try await stores.index.read { db in
+            try Int64.fetchAll(db, sql: "SELECT thread_pk FROM _test_thread_rebuilds")
+        }
+        XCTAssertEqual(rebuiltThreads, [try XCTUnwrap(okThreadPK)])
     }
 }

@@ -72,6 +72,7 @@ enum MailCloudFeedIndex {
             try db.execute(sql: "INSERT OR IGNORE INTO cloud_seen(msg_pk) SELECT msg_pk FROM message WHERE account_pk=? AND gmail_id=?",
                            arguments: [owner, id])
         }
+        var importBatch = MailMessageImporter.Batch()
         for entry in page.entries {
             guard !entry.id.isEmpty, let position = GmailNumber.unsigned(entry.history) else { throw Failure.invalidPage }
             if entry.deleted == true { deletions.append(entry.id); continue }
@@ -80,8 +81,8 @@ enum MailCloudFeedIndex {
             }
             let wire = GmailMessage(id: entry.id, threadId: thread, labelIds: labels, historyId: position, internalDate: entry.date)
             do {
-                result.change.formUnion(try MailMessageImporter.apply(FetchedMessage(wire: wire, floor: position,
-                    headers: MessageHeaders(payload: nil), structure: nil), account: account, myAddresses: [account], in: db))
+                try importBatch.stage(FetchedMessage(wire: wire, floor: position,
+                    headers: MessageHeaders(payload: nil), structure: nil), account: account, myAddresses: [account], in: db)
             } catch MailMessageImporter.Failure.changedThread {
             }
             if entry.content == true {
@@ -113,12 +114,12 @@ enum MailCloudFeedIndex {
                     evidence: 1, nowMS: nowMS, threads: &threads, in: db)
                 result.deleted = removed.deleted; result.held = removed.held
                 for id in removed.held { try seen(id) }
-                for thread in threads {
-                    result.change.formUnion(try MailIndexWriter.rebuildThread(thread,
-                        facts: MailMessageImporter.facts(threadPK: thread, in: db), myAddresses: [account], in: db))
+                for thread in threads.sorted() {
+                    importBatch.include(threadPK: thread)
                 }
             }
         }
+        result.change.formUnion(try importBatch.rebuild(myAddresses: [account], in: db))
         guard finishesPage else { return result }
         result.state.cursor = page.cursor
         try save(result.state, account: account, in: db)
