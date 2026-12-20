@@ -927,6 +927,64 @@ test("the page cache: a booking changes the key; every hit has its own nonce, th
   assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
 });
 
+test("the page cache: __BOOKING_NONCE__ in host name or type title is preserved on cache hits while every script nonce rotates", async () => {
+  const s = await hostReady();
+  const { memoryPageCache } = await import("../src/booking/guard.js");
+  s.deps.pageCache = memoryPageCache();
+  await s.call("PUT", "/v1/booking", { session: s.session, body: { handle: "noor", name: "Noor __BOOKING_NONCE__" } });
+  const clock = `${String(s.now()).padStart(13, "0")}.0001.phone`;
+  await s.call("POST", "/v2/sync", { session: s.session, body: { device: "phone-0001", changes: [
+    { type: "plan.bookingType", id: "t-nonce", set: { title: "Chat __BOOKING_NONCE__", slug: "chat" }, clocks: { title: clock, slug: clock } },
+  ] } });
+  await s.settle();
+  const one = await s.page("GET", "/noor/chat", { cookies: new Map() });
+  const two = await s.page("GET", "/noor/chat", { cookies: new Map() });
+  assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
+  assert.match(two.headers.get("server-timing"), /cache;desc=fresh/);
+  const cspNonce1 = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(one.headers.get("content-security-policy"))[1];
+  const cspNonce2 = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(two.headers.get("content-security-policy"))[1];
+  assert.notEqual(cspNonce1, cspNonce2);
+  const scriptNonces = [...two.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(scriptNonces.length >= 2);
+  for (const n of scriptNonces) assert.equal(n, cspNonce2);
+  assert.equal(/<title>([^<]*)<\/title>/.exec(two.text)[1], "Chat __BOOKING_NONCE__ · Noor __BOOKING_NONCE__");
+  assert.equal(/<p class="host">([^<]*)<\/p>/.exec(two.text)[1], "Noor __BOOKING_NONCE__");
+  const data = pageData(two.text);
+  assert.equal(data.h.name, "Noor __BOOKING_NONCE__");
+  assert.equal(data.ty.title, "Chat __BOOKING_NONCE__");
+  assert.ok(!two.text.includes(`Noor ${cspNonce2}`));
+  assert.ok(!two.text.includes(`Chat ${cspNonce2}`));
+});
+
+test("the page cache: workersPageCache persists per-entry placeholder and legacy entries without one miss cleanly", async () => {
+  const s = await hostReady();
+  const { workersPageCache } = await import("../src/booking/guard.js");
+  const store = new Map();
+  const mockCache = {
+    async match(url) { const r = store.get(url); return r ? r.clone() : undefined; },
+    async put(url, res) { store.set(url, res.clone()); },
+    async delete(url) { store.delete(url); },
+  };
+  s.deps.pageCache = workersPageCache(mockCache);
+  const one = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  const two = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
+  assert.match(two.headers.get("server-timing"), /cache;desc=fresh/);
+  assert.equal(two.headers.get("x-page-nonce"), null);
+  const n1 = /'nonce-([^']+)'/.exec(one.headers.get("content-security-policy"))[1];
+  const n2 = /'nonce-([^']+)'/.exec(two.headers.get("content-security-policy"))[1];
+  assert.notEqual(n1, n2);
+  for (const m of two.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)) assert.equal(m[1], n2);
+  const [cachedUrl, cachedRes] = [...store.entries()][0];
+  const legacyHeaders = new Headers(cachedRes.headers);
+  legacyHeaders.delete("x-page-nonce");
+  store.set(cachedUrl, new Response(await cachedRes.text(), { status: cachedRes.status, headers: legacyHeaders }));
+  const three = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  assert.match(three.headers.get("server-timing"), /cache;desc=miss/);
+  const n3 = /'nonce-([^']+)'/.exec(three.headers.get("content-security-policy"))[1];
+  for (const m of three.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)) assert.equal(m[1], n3);
+});
+
 test("guest rows: nothing until a booking is made; a stranger typing someone's email changes nothing of theirs", async () => {
   const s = await hostReady();
   const slots = await s.slots();
