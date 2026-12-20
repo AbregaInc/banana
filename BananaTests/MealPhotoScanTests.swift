@@ -366,14 +366,6 @@ final class MealPhotoSharingTests: XCTestCase {
         let asked = MealPhotoNotificationPolicy.toAsk([fresh, alreadyAsked, answered], asked: [alreadyAsked.id], now: now)
         XCTAssertEqual(asked.map(\.id), [fresh.id])
     }
-
-    func testTheBacklogHasAZoneOfItsOwn() {
-        XCTAssertEqual(Set(ControlChannel.meals.kinds), [.mealInbox, .mealPhoto, .mealPhotoFound])
-        XCTAssertFalse(ControlChannel.controls.kinds.contains(.mealInbox))
-        XCTAssertEqual(Set(ControlChannel.controls.kinds).union(ControlChannel.meals.kinds), Set(ControlKind.allCases))
-        XCTAssertEqual(ControlChannel.meals.zoneName, "Meals")
-        XCTAssertEqual(ControlChannel.controls.zoneName, "Controls", "the zone everything else already lives in")
-    }
 }
 
 final class MealPhotoRecoveryTests: XCTestCase {

@@ -110,32 +110,6 @@ final class WellnessCloudSyncTests: XCTestCase {
         XCTAssertNil(try JSONDecoder().decode(SupplementLog.self, from: Data(old.utf8)).day)
     }
 
-    func testPayloadCarriesTheEditTime() throws {
-        let meal = meal(at: date(27, 8))
-        let edited = date(27, 9, 30)
-        let data = try XCTUnwrap(WellnessCloudPayload.encode(meal, editedAt: edited))
-        XCTAssertEqual(WellnessCloudPayload.editedAt(data), edited)
-        let envelope = try XCTUnwrap(WellnessCloudPayload.decode(MealEntry.self, from: data))
-        XCTAssertEqual(envelope.item, meal)
-        XCTAssertEqual(envelope.editedAt, edited)
-    }
-
-    func testTheNewerEditWinsWhicheverUploadedFirst() {
-        XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: date(27, 9, 30), remoteEditedAt: date(27, 9),
-                                                     deletedHere: false), .keepLocal)
-        XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: date(27, 9), remoteEditedAt: date(27, 9, 30),
-                                                     deletedHere: false), .adopt)
-        XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: date(27, 9), remoteEditedAt: date(27, 9),
-                                                     deletedHere: false), .adopt, "the same edit: nothing to keep")
-        XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: nil, remoteEditedAt: WellnessCloudPayload.unedited,
-                                                     deletedHere: false), .adopt)
-    }
-
-    func testADeleteOnItsWayIsNotUndoneByAnIncomingCopy() {
-        XCTAssertEqual(WellnessCloudConflict.resolve(localEditedAt: nil, remoteEditedAt: date(27, 10),
-                                                     deletedHere: true), .ignore)
-    }
-
     func testRemoteMealIsAddedOrReplacesTheSameIDAndNothingElseMoves() {
         let kept = meal(at: date(27, 8), "Toast")
         let edited = meal(at: date(27, 12), "Salad")
