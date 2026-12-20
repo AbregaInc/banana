@@ -834,19 +834,28 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     },
     async contents(ids) {
       setup();
-      const who = box.identity(port);
-      if (!who.sub) return [];
-      const out = [];
-      for (const { id, state } of box.contentStates(port, ids)) {
-        if (state?.gone) out.push({ id, gone: true });
-        else if (state?.cached > 0) {
-          box.touch(port, id, now());
-          const text = box.textState(port, id) === 1
-            ? { textKey: await contentKey(who.sub, id, TEXT_KEY), textAAD: contentAAD(who.sub, id, TEXT_KEY) } : {};
-          out.push({ id, key: await contentKey(who.sub, id), aad: contentAAD(who.sub, id), known: state.known, labels: state.labels, history: state.history, ...text });
-        } else out.push({ id, missing: true });
-      }
-      return out;
+      const sub = box.getMeta(port, "sub");
+      if (!sub) return [];
+      const states = box.contentStates(port, ids, now());
+      return Promise.all(states.map(async ({ id, state }) => {
+        if (state?.gone) return { id, gone: true };
+        if (state?.cached > 0) {
+          const text = state.textState === 1
+            ? { textKey: await contentKey(sub, id, TEXT_KEY), textAAD: contentAAD(sub, id, TEXT_KEY), textBytes: state.textBytes }
+            : {};
+          return {
+            id,
+            key: await contentKey(sub, id),
+            aad: contentAAD(sub, id),
+            bytes: state.cached,
+            known: state.known,
+            labels: state.labels,
+            history: state.history,
+            ...text,
+          };
+        }
+        return { id, missing: true };
+      }));
     },
     async wake() { setup(); if (!box.identity(port).sub) return false; box.setMeta(port, "poll", 1); box.setMeta(port, "woken_at", now()); await arm(); return true; },
     async watch() {
@@ -867,7 +876,11 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
       box.setMeta(port, "watch_expires", null);
       return true;
     },
-    async lost(id) { setup(); box.uncache(port, id); },
+    async lost(id) {
+      setup();
+      if (Array.isArray(id)) box.uncacheMany(port, id);
+      else box.uncache(port, id);
+    },
     async status() { setup(); return box.identity(port).sub ? box.status(port) : null; },
     async knownSenders(hashes) {
       setup();
