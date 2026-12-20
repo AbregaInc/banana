@@ -23,6 +23,119 @@ export async function alertSettings(db, account) {
 }
 
 export const MOST_EVENTS_PER_READ = 2500;
+const READ_CHUNK = 500;
+const WRITE_CHUNK = 250;
+const BATCH_STATEMENTS = 100;
+
+export const EVENT_STATE_BATCH = `SELECT event_id, start_at, end_at, status, response, title_hash
+  FROM event_state
+  WHERE google_sub = ? AND calendar_id = ? AND event_id IN (SELECT value FROM json_each(?))`;
+
+export const PENDING_ALERTS_BATCH = `SELECT event_id, id
+  FROM alerts
+  WHERE google_sub = ? AND calendar_id = ? AND event_id IN (SELECT value FROM json_each(?)) AND status = 'pending'`;
+
+export const SERIES_INVITATIONS_BATCH = `SELECT series_hash
+  FROM series_invitations
+  WHERE account_id = ? AND series_hash IN (SELECT value FROM json_each(?))`;
+
+export const KNOWN_SERIES_BATCH = `SELECT s.value AS series
+  FROM json_each(?) s
+  WHERE EXISTS (
+    SELECT 1 FROM event_state
+    WHERE google_sub = ? AND calendar_id = ? AND event_id = s.value
+  ) OR EXISTS (
+    SELECT 1 FROM event_state
+    WHERE google_sub = ? AND calendar_id = ? AND event_id >= s.value || '_' AND event_id < s.value || '\`'
+  )`;
+
+export const DELETE_PENDING_ALERTS_BATCH = `DELETE FROM alerts
+  WHERE id IN (SELECT value FROM json_each(?)) AND +status = 'pending'`;
+
+export const DELETE_EVENT_STATE_BATCH = `DELETE FROM event_state
+  WHERE google_sub = ? AND calendar_id = ? AND event_id IN (SELECT value FROM json_each(?))`;
+
+const UPSERT_ALERTS_BATCH = `INSERT INTO alerts (id, account_id, google_sub, calendar_id, event_id, kind, due_at, title, body, status, created_at)
+  SELECT json_extract(value, '$[0]'), ?, ?, ?, json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+         json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), 'pending', ?
+  FROM json_each(?) WHERE true
+  ON CONFLICT (id) DO UPDATE SET due_at = excluded.due_at, title = excluded.title, body = excluded.body
+    WHERE alerts.status = 'pending'`;
+
+const UPSERT_EVENT_STATE_BATCH = `INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at)
+  SELECT ?, ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+         json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), ?
+  FROM json_each(?) WHERE true
+  ON CONFLICT (google_sub, calendar_id, event_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at,
+    status = excluded.status, response = excluded.response, title_hash = excluded.title_hash, updated_at = excluded.updated_at`;
+
+const INSERT_EVENT_STATE_IGNORE_BATCH = `INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at)
+  SELECT ?, ?, json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]'),
+         json_extract(value, '$[3]'), json_extract(value, '$[4]'), json_extract(value, '$[5]'), ?
+  FROM json_each(?) WHERE true
+  ON CONFLICT (google_sub, calendar_id, event_id) DO NOTHING`;
+
+const INSERT_SERIES_INVITATIONS_BATCH = `INSERT OR IGNORE INTO series_invitations (account_id, series_hash, first_seen_at)
+  SELECT ?, value, ? FROM json_each(?)`;
+
+function* chunks(items, size) {
+  for (let i = 0; i < items.length; i += size) yield items.slice(i, i + size);
+}
+
+async function loadEventStates(db, sub, calendarId, eventIds) {
+  const map = new Map();
+  for (const part of chunks(eventIds, READ_CHUNK)) {
+    const rows = await db.all(EVENT_STATE_BATCH, sub, calendarId, JSON.stringify(part));
+    for (const row of rows) {
+      map.set(row.event_id, {
+        start_at: row.start_at,
+        end_at: row.end_at,
+        status: row.status,
+        response: row.response,
+        title_hash: row.title_hash,
+      });
+    }
+  }
+  return map;
+}
+
+async function loadPendingAlerts(db, sub, calendarId, eventIds) {
+  const map = new Map();
+  for (const part of chunks(eventIds, READ_CHUNK)) {
+    const rows = await db.all(PENDING_ALERTS_BATCH, sub, calendarId, JSON.stringify(part));
+    for (const row of rows) {
+      let set = map.get(row.event_id);
+      if (!set) { set = new Set(); map.set(row.event_id, set); }
+      set.add(row.id);
+    }
+  }
+  return map;
+}
+
+async function loadSeriesInvitations(db, accountId, hashes) {
+  const set = new Set();
+  for (const part of chunks(hashes, READ_CHUNK)) {
+    const rows = await db.all(SERIES_INVITATIONS_BATCH, accountId, JSON.stringify(part));
+    for (const row of rows) set.add(row.series_hash);
+  }
+  return set;
+}
+
+async function loadKnownSeries(db, sub, calendarId, seriesIds) {
+  const set = new Set();
+  for (const part of chunks(seriesIds, READ_CHUNK)) {
+    const rows = await db.all(KNOWN_SERIES_BATCH, JSON.stringify(part), sub, calendarId, sub, calendarId);
+    for (const row of rows) set.add(row.series);
+  }
+  return set;
+}
+
+async function flushBatch(db, statements) {
+  for (const part of chunks(statements, BATCH_STATEMENTS)) await db.batch(part);
+}
+
+const sortAndCapEvents = (events) => [...(events ?? [])].sort((a, b) =>
+  Date.parse(a.start?.dateTime ?? a.start?.date ?? "") - Date.parse(b.start?.dateTime ?? b.start?.date ?? "")).slice(0, MOST_EVENTS_PER_READ);
 
 export async function syncCalendar(deps, vault, link, calendarId) {
   const { db, now } = deps;
@@ -51,76 +164,131 @@ export async function syncCalendar(deps, vault, link, calendarId) {
   const { leads, timeZone } = await alertSettings(db, link.account_id);
   const immediate = [];
   const seenSeries = new Set();
-  const events = [...(page.events ?? [])].sort((a, b) =>
-    Date.parse(a.start?.dateTime ?? a.start?.date ?? '') - Date.parse(b.start?.dateTime ?? b.start?.date ?? '')).slice(0, MOST_EVENTS_PER_READ);
+  const events = sortAndCapEvents(page.events);
   result.truncated = Math.max(0, (page.events?.length ?? 0) - events.length);
-  for (const event of events) {
-    if (!event?.id) continue;
-    result.read++;
-    const previous = await db.first(
-      "SELECT start_at, end_at, status, response, title_hash FROM event_state WHERE google_sub = ? AND calendar_id = ? AND event_id = ?",
-      link.sub, calendarId, event.id);
+  const validEvents = events.filter((event) => event?.id);
+  result.read = validEvents.length;
+
+  const uniqueEventIds = [...new Set(validEvents.map((event) => event.id))];
+  const previousById = await loadEventStates(db, link.sub, calendarId, uniqueEventIds);
+
+  const candidates = [];
+  const seriesKeyMap = new Map();
+  const seriesIdsToCheck = new Set();
+  const candidateEventIds = new Set();
+  for (const event of validEvents) {
+    const previous = previousById.get(event.id) ?? null;
     const d = decide({ event, calendarId, selfEmail: link.email, now: t, leads, timeZone, previous, baseline });
-    let alerts = withinMonth(d.alerts, t);
+    const alerts = withinMonth(d.alerts, t);
     const unchanged = previous && d.state && ["start_at", "end_at", "status", "response", "title_hash"].every((k) => (previous[k] ?? null) === (d.state[k] ?? null));
     if (unchanged && !alerts.length) continue;
+    if (d.state) previousById.set(event.id, d.state);
+    else previousById.delete(event.id);
     const series = event.recurringEventId || (event.recurrence?.length ? event.id : null);
-    const announcement = a => a.kind === 'invite' || a.kind === 'changed' && !previous;
-    if (series && (baseline || alerts.some(announcement))) {
-      const seriesHash = await sha256Hex(event.iCalUID || JSON.stringify([calendarId, series]));
-      if (seenSeries.has(seriesHash)) alerts = alerts.filter(a => !announcement(a));
+    const announcement = (a) => a.kind === "invite" || (a.kind === "changed" && !previous);
+    const needsSeriesCheck = Boolean(series && (baseline || alerts.some(announcement)));
+    let seriesKey = null;
+    if (needsSeriesCheck) {
+      seriesKey = event.iCalUID || JSON.stringify([calendarId, series]);
+      if (!seriesKeyMap.has(seriesKey)) seriesKeyMap.set(seriesKey, null);
+      if (!baseline) seriesIdsToCheck.add(series);
+    }
+    candidateEventIds.add(event.id);
+    candidates.push({ event, previous, d, alerts, series, needsSeriesCheck, seriesKey });
+  }
+
+  for (const key of seriesKeyMap.keys()) seriesKeyMap.set(key, await sha256Hex(key));
+  const existingInvitations = !baseline && seriesKeyMap.size
+    ? await loadSeriesInvitations(db, link.account_id, [...new Set(seriesKeyMap.values())])
+    : new Set();
+  const knownSeries = !baseline && seriesIdsToCheck.size
+    ? await loadKnownSeries(db, link.sub, calendarId, [...seriesIdsToCheck])
+    : new Set();
+  const pendingByEventId = candidateEventIds.size
+    ? await loadPendingAlerts(db, link.sub, calendarId, [...candidateEventIds])
+    : new Map();
+
+  const alertsToDelete = new Set();
+  const alertsToUpsert = new Map();
+  const eventStatesToUpsert = new Map();
+  const eventStatesToDelete = new Set();
+  const seriesInvitationsToInsert = new Set();
+  const writtenEventIds = new Set();
+  const writtenSeriesPrefixes = new Set();
+
+  for (const item of candidates) {
+    const { event, previous, d, series, needsSeriesCheck, seriesKey } = item;
+    let alerts = item.alerts;
+    const announcement = (a) => a.kind === "invite" || (a.kind === "changed" && !previous);
+    if (needsSeriesCheck) {
+      const seriesHash = seriesKeyMap.get(seriesKey);
+      if (seenSeries.has(seriesHash)) alerts = alerts.filter((a) => !announcement(a));
       else {
         seenSeries.add(seriesHash);
-        const known = await db.first(`SELECT 1 AS yes FROM event_state WHERE google_sub = ? AND calendar_id = ?
-          AND (event_id = ? OR substr(event_id, 1, length(?) + 1) = ? || '_') LIMIT 1`,
-          link.sub, calendarId, series, series, series);
-        const receipt = await db.run('INSERT OR IGNORE INTO series_invitations (account_id, series_hash, first_seen_at) VALUES (?, ?, ?)',
-          link.account_id, seriesHash, t);
-        if (baseline || known || !receipt.changes) alerts = alerts.filter(a => !announcement(a));
+        seriesInvitationsToInsert.add(seriesHash);
+        const known = knownSeries.has(series) || writtenEventIds.has(series) || writtenSeriesPrefixes.has(series);
+        if (baseline || known || existingInvitations.has(seriesHash)) alerts = alerts.filter((a) => !announcement(a));
       }
     }
-    alerts = alerts.map(a => a.kind === 'invite' && series ? { ...a, id: alertId(calendarId, series, 'invite') } : a);
-    const statements = [];
-    const keep = alerts.map((a) => a.id);
-    const pending = await db.all(
-      "SELECT id FROM alerts WHERE google_sub = ? AND calendar_id = ? AND event_id = ? AND status = 'pending'", link.sub, calendarId, event.id);
-    for (const row of pending) if (!keep.includes(row.id)) statements.push({ sql: "DELETE FROM alerts WHERE id = ? AND status = 'pending'", params: [row.id] });
-    for (const a of alerts) statements.push(upsertAlert(link, calendarId, a.kind === "invite" && series ? series : event.id, a, t));
-    if (d.state) {
-      statements.push({
-        sql: `INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-              ON CONFLICT (google_sub, calendar_id, event_id) DO UPDATE SET start_at = excluded.start_at, end_at = excluded.end_at,
-                status = excluded.status, response = excluded.response, title_hash = excluded.title_hash, updated_at = excluded.updated_at`,
-        params: [link.sub, calendarId, event.id, d.state.start_at, d.state.end_at, d.state.status, d.state.response, d.state.title_hash, t],
-      });
-    } else {
-      statements.push({ sql: "DELETE FROM event_state WHERE google_sub = ? AND calendar_id = ? AND event_id = ?", params: [link.sub, calendarId, event.id] });
+    alerts = alerts.map((a) => (a.kind === "invite" && series ? { ...a, id: alertId(calendarId, series, "invite") } : a));
+    const keep = new Set(alerts.map((a) => a.id));
+    const pending = pendingByEventId.get(event.id) ?? new Set();
+    const nextPending = new Set();
+    for (const id of pending) {
+      if (keep.has(id)) nextPending.add(id);
+      else {
+        alertsToDelete.add(id);
+        alertsToUpsert.delete(id);
+      }
     }
-    if (statements.length) await db.batch(statements);
+    for (const a of alerts) {
+      const targetEventId = a.kind === "invite" && series ? series : event.id;
+      alertsToDelete.delete(a.id);
+      alertsToUpsert.set(a.id, [a.id, targetEventId, a.kind, a.dueAt, a.title, a.body]);
+      if (targetEventId === event.id) nextPending.add(a.id);
+    }
+    pendingByEventId.set(event.id, nextPending);
+    if (d.state) {
+      eventStatesToDelete.delete(event.id);
+      eventStatesToUpsert.set(event.id, [event.id, d.state.start_at ?? null, d.state.end_at ?? null, d.state.status, d.state.response ?? null, d.state.title_hash]);
+      writtenEventIds.add(event.id);
+      if (event.recurringEventId && event.id.startsWith(`${event.recurringEventId}_`)) writtenSeriesPrefixes.add(event.recurringEventId);
+    } else {
+      eventStatesToUpsert.delete(event.id);
+      eventStatesToDelete.add(event.id);
+    }
     result.alerts += alerts.length;
     for (const a of alerts) if (a.dueAt <= t) immediate.push(a.id);
   }
-  await db.run(
-    `INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (google_sub, calendar_id) DO UPDATE SET sync_token = excluded.sync_token, read_at = excluded.read_at,
-       planned_at = COALESCE(excluded.planned_at, calendar_sync.planned_at)`,
-    link.sub, calendarId, page.syncToken ?? null, t, result.full ? t : null);
+
+  const statements = [];
+  for (const part of chunks([...seriesInvitationsToInsert], WRITE_CHUNK)) {
+    statements.push({ sql: INSERT_SERIES_INVITATIONS_BATCH, params: [link.account_id, t, JSON.stringify(part)] });
+  }
+  for (const part of chunks([...alertsToDelete], WRITE_CHUNK)) {
+    statements.push({ sql: DELETE_PENDING_ALERTS_BATCH, params: [JSON.stringify(part)] });
+  }
+  for (const part of chunks([...alertsToUpsert.values()], WRITE_CHUNK)) {
+    statements.push({ sql: UPSERT_ALERTS_BATCH, params: [link.account_id, link.sub, calendarId, t, JSON.stringify(part)] });
+  }
+  for (const part of chunks([...eventStatesToUpsert.values()], WRITE_CHUNK)) {
+    statements.push({ sql: UPSERT_EVENT_STATE_BATCH, params: [link.sub, calendarId, t, JSON.stringify(part)] });
+  }
+  for (const part of chunks([...eventStatesToDelete], WRITE_CHUNK)) {
+    statements.push({ sql: DELETE_EVENT_STATE_BATCH, params: [link.sub, calendarId, JSON.stringify(part)] });
+  }
+  statements.push({
+    sql: `INSERT INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES (?, ?, ?, ?, ?)
+          ON CONFLICT (google_sub, calendar_id) DO UPDATE SET sync_token = excluded.sync_token, read_at = excluded.read_at,
+            planned_at = COALESCE(excluded.planned_at, calendar_sync.planned_at)`,
+    params: [link.sub, calendarId, page.syncToken ?? null, t, result.full ? t : null],
+  });
+  await flushBatch(db, statements);
   for (const id of immediate) result.sent += await sendAlert(deps, id);
   return result;
 }
 
 const withinMonth = (alerts, now) => alerts.filter((a) => a.kind !== "lead" || a.dueAt <= now + READ_AHEAD);
-
-function upsertAlert(link, calendarId, eventId, a, t) {
-  return {
-    sql: `INSERT INTO alerts (id, account_id, google_sub, calendar_id, event_id, kind, due_at, title, body, status, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-          ON CONFLICT (id) DO UPDATE SET due_at = excluded.due_at, title = excluded.title, body = excluded.body
-            WHERE alerts.status = 'pending'`,
-    params: [a.id, link.account_id, link.sub, calendarId, eventId, a.kind, a.dueAt, a.title, a.body, t],
-  };
-}
 
 const PLAN_EVERY = DAY;
 const PLANS_PER_RUN = 5;
@@ -144,26 +312,36 @@ export async function planAhead(deps) {
       const access = await accessToken(deps, vault, row);
       const page = await deps.google.listEvents(access, row.calendar_id, { timeMin: new Date(t).toISOString(), timeMax: new Date(t + READ_AHEAD).toISOString() });
       const { leads, timeZone } = await alertSettings(db, row.account_id);
-      const statements = [];
-      for (const event of page.events ?? []) {
-        if (!event?.id) continue;
+      const eligible = sortAndCapEvents(page.events).filter((event) => {
+        if (!event?.id) return false;
         const updated = Date.parse(event.updated ?? "");
-        if (Number.isFinite(updated) && updated > Number(row.read_at)) continue;
-        const previous = await db.first(
-          "SELECT start_at, end_at, status, response, title_hash FROM event_state WHERE google_sub = ? AND calendar_id = ? AND event_id = ?",
-          row.sub, row.calendar_id, event.id);
+        return !(Number.isFinite(updated) && updated > Number(row.read_at));
+      });
+      const previousById = eligible.length
+        ? await loadEventStates(db, row.sub, row.calendar_id, [...new Set(eligible.map((event) => event.id))])
+        : new Map();
+      const alertsToUpsert = new Map();
+      const eventStatesToInsert = new Map();
+      for (const event of eligible) {
+        const previous = previousById.get(event.id) ?? null;
         const d = decide({ event, calendarId: row.calendar_id, selfEmail: row.email, now: t, leads, timeZone, previous, baseline: true });
-        for (const a of withinMonth(d.alerts, t)) if (a.kind === "lead") statements.push(upsertAlert(row, row.calendar_id, event.id, a, t));
+        for (const a of withinMonth(d.alerts, t)) {
+          if (a.kind === "lead") alertsToUpsert.set(a.id, [a.id, event.id, a.kind, a.dueAt, a.title, a.body]);
+        }
         if (!previous && d.state) {
-          statements.push({
-            sql: `INSERT INTO event_state (google_sub, calendar_id, event_id, start_at, end_at, status, response, title_hash, updated_at)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (google_sub, calendar_id, event_id) DO NOTHING`,
-            params: [row.sub, row.calendar_id, event.id, d.state.start_at, d.state.end_at, d.state.status, d.state.response, d.state.title_hash, t],
-          });
+          previousById.set(event.id, d.state);
+          eventStatesToInsert.set(event.id, [event.id, d.state.start_at ?? null, d.state.end_at ?? null, d.state.status, d.state.response ?? null, d.state.title_hash]);
         }
       }
+      const statements = [];
+      for (const part of chunks([...alertsToUpsert.values()], WRITE_CHUNK)) {
+        statements.push({ sql: UPSERT_ALERTS_BATCH, params: [row.account_id, row.sub, row.calendar_id, t, JSON.stringify(part)] });
+      }
+      for (const part of chunks([...eventStatesToInsert.values()], WRITE_CHUNK)) {
+        statements.push({ sql: INSERT_EVENT_STATE_IGNORE_BATCH, params: [row.sub, row.calendar_id, t, JSON.stringify(part)] });
+      }
       statements.push({ sql: "UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", params: [t, row.sub, row.calendar_id] });
-      await db.batch(statements);
+      await flushBatch(db, statements);
       planned++;
     } catch (error) {
       console.log(`alerts: plan ahead failed (${error.name} ${error.status ?? ""})`);
