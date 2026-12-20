@@ -686,6 +686,10 @@ final class MailComposerModel: ObservableObject {
 
     var canSendAndDone: Bool { host != nil }
 
+    var hasNothingToSay: Bool {
+        MailReplyAudience.isAnswer(replyStyle) && MailPlainText.isBlank(body) && files.isEmpty
+    }
+
     func sendProblem() -> SendProblem? {
         problemField = .to
         for field in MailRecipientField.all {
@@ -699,6 +703,10 @@ final class MailComposerModel: ObservableObject {
         }
         if to.isEmpty && cc.isEmpty && bcc.isEmpty {
             return MailPlainText.isBlank(body) ? .nothing : .nobody
+        }
+        if hasNothingToSay {
+            problemField = .body
+            return .nothing
         }
         if files.isOver { return .attachmentsTooLarge }
         return nil

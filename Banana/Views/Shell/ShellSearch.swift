@@ -773,6 +773,12 @@ struct ShellSearchResults: View {
         let groups = currentAnswer ? search.groups : ShellSearchGroups<ShellSearchHit>()
         let providers: Set<ShellSearchGroups<ShellSearchHit>.Group> = currentAnswer
             ? (search.searchesEmail ? [.plan, .mail] : [.plan]) : []
+        if currentAnswer, !search.searchingNotes, groups.isEmpty {
+            Text("No matches on this device")
+                .foregroundStyle(DS.Palette.quietText)
+                .listRowSeparator(.hidden)
+                .accessibilityIdentifier("shell.results.none")
+        }
         ForEach(groups.ordered(from: section, including: providers), id: \.self) { group in
             Section {
                 ForEach(groups.items(group)) { hit in
@@ -795,12 +801,6 @@ struct ShellSearchResults: View {
             } header: {
                 Text(title(group))
             }
-        }
-        if currentAnswer, !search.searchingNotes, groups.isEmpty {
-            Text("Nothing found")
-                .foregroundStyle(.secondary)
-                .listRowSeparator(.hidden)
-                .accessibilityIdentifier("shell.results.none")
         }
     }
 

@@ -11,6 +11,7 @@ import { runJob } from "./job.js";
 import { runOperationSweep } from "./operation-sweep.js";
 import { sqlite } from "./adapters/sqlite.js";
 import { http2Fetch } from "./adapters/http2.js";
+import { safeOutbound } from "./adapters/safe-outbound.js";
 import { fsBlobs } from "./adapters/blobs-fs.js";
 import { spacesSqlite } from "./adapters/spaces-sqlite.js";
 import { mailboxesSqlite } from "./adapters/mailboxes-sqlite.js";
@@ -42,7 +43,7 @@ const deps = {
   now: Date.now,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   random: (n) => crypto.getRandomValues(new Uint8Array(n)),
-  outbound: fetch,
+  outbound: safeOutbound,
   rasterSvg: await nodeSvgRasterizer(),
 };
 deps.mailboxes = mailboxesSqlite(join(dataDir, "mailboxes"), { deps, blobs });
