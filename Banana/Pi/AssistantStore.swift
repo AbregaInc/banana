@@ -101,34 +101,6 @@ private struct AssistantSnapshot: Decodable {
 }
 
 @MainActor
-final class AssistantStreamingState: ObservableObject {
-    static let shared = AssistantStreamingState()
-    @Published private(set) var text = ""
-    @Published private(set) var status: String?
-    @Published private(set) var conversationID: String?
-
-    func update(text: String, for conversationID: String?) {
-        if self.text == text && self.conversationID == conversationID { return }
-        self.text = text
-        self.conversationID = conversationID
-    }
-
-    func updateStatus(_ status: String?, for conversationID: String?) {
-        let normalized = (status?.isEmpty == false) ? status : nil
-        if self.status == normalized && self.conversationID == conversationID { return }
-        self.status = normalized
-        self.conversationID = conversationID
-    }
-
-    func clear() {
-        if text.isEmpty && status == nil && conversationID == nil { return }
-        text = ""
-        status = nil
-        conversationID = nil
-    }
-}
-
-@MainActor
 final class AssistantStore: ObservableObject {
     static let shared = AssistantStore()
     @Published private(set) var conversations: [AssistantConversation] = []
