@@ -251,7 +251,7 @@ final class AudioCaptureReadinessGate: @unchecked Sendable {
     func wait(
         sessionID: Int,
         attemptID: UInt64,
-        timeoutNanoseconds: UInt64
+        timeout: Duration
     ) async -> AudioCaptureReadinessResult {
         let targetKey = Key(sessionID: sessionID, attemptID: attemptID)
         guard !Task.isCancelled else { return .cancelled }
@@ -290,7 +290,7 @@ final class AudioCaptureReadinessGate: @unchecked Sendable {
                 timeoutTask?.cancel()
                 timeoutTask = Task { [weak self] in
                     do {
-                        try await Task.sleep(nanoseconds: timeoutNanoseconds)
+                        try await Task.sleep(for: timeout)
                     } catch {
                         return
                     }
@@ -511,7 +511,7 @@ actor VoiceCapture {
             _ = await gate.wait(
                 sessionID: activeSessionID,
                 attemptID: activeAttemptID,
-                timeoutNanoseconds: 600_000_000
+                timeout: .milliseconds(600)
             )
             try Task.checkCancellation()
         } catch {

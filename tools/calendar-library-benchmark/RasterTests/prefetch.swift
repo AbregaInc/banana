@@ -26,7 +26,7 @@ struct PrefetchProbe {
             var firstMS: Double?
             var firstCount = 0
             while surface.prefetchedRasterBuilds - before < 2 && ProcessInfo.processInfo.systemUptime - start < 5 {
-                try await Task.sleep(nanoseconds: 1_000_000)
+                try await Task.sleep(for: .milliseconds(1))
                 let count = surface.prefetchedRasterBuilds - before
                 if firstMS == nil && count > 0 {
                     firstMS = (ProcessInfo.processInfo.systemUptime - start) * 1000; firstCount = count

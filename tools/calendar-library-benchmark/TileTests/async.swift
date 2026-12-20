@@ -11,7 +11,7 @@ private final class Heartbeat {
     func run() async {
         started = true
         while running {
-            try? await Task.sleep(nanoseconds: 1_000_000)
+            try? await Task.sleep(for: .milliseconds(1))
             stamps.append(ProcessInfo.processInfo.systemUptime)
         }
     }
