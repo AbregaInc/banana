@@ -8,6 +8,7 @@ import { personalSpace } from '../sync-routes.js';
 import { canRead } from '../booking/busy.js';
 import { calendarSettings } from './calendar.js';
 import { GoogleRefused } from '../google.js';
+import { parseRecordWindow } from '../space.js';
 import { lzfseDecompress } from '../../public/app/assets/vendor/lzfse.js';
 const MOST_SNAPSHOT_BYTES = 8 * 1024 * 1024;
 const MOST_SNAPSHOT_DECODED = 24 * 1024 * 1024;
@@ -213,11 +214,19 @@ export function sharingRoutes(app, deps, { owner, signedIn, calendarChoices, vau
       lastSync: latest?.at ?? null, now: now(), previewBack: preview ? `${home}#sharing/${row.id}` : undefined });
   });
   async function recordsResponse(c, parameters) {
-    const { row, policy } = c.get('share'), type = parameters?.type ?? c.req.query('type'), after = parameters?.after ?? c.req.query('after') ?? '';
+    const explicit = Boolean(parameters && typeof parameters === 'object');
+    const { row, policy } = c.get('share'), type = explicit ? parameters.type : c.req.query('type'), after = (explicit ? parameters.after : c.req.query('after')) ?? '';
     if (!allowedTypes(policy).has(type)) return error(c, 'not_shared', 403);
     const limit = Number(c.req.query('limit') ?? 100), ordered = c.req.query('order') === 'display';
     if (after.length > 200 || !Number.isInteger(limit) || limit < 1 || limit > 100) return error(c, 'bad_request');
-    const result = await spaceFor(row.owner_id).browse(type, after, limit, ordered);
+    const parsed = parseRecordWindow(type, explicit ? parameters : {
+      from: c.req.query('from'),
+      to: c.req.query('to'),
+      fromDay: c.req.query('fromDay'),
+      toDay: c.req.query('toDay'),
+    });
+    if (parsed.error) return error(c, 'bad_request');
+    const result = await spaceFor(row.owner_id).browse(type, after, limit, ordered, parsed.window);
     if (type === 'health.snapshot') result.records = result.records.map(record => ({ ...record,
       fields: { v: record.fields.v?.$blob ? { $blob: 'shared-health-snapshot', ext: 'json' }
         : projectHealthSnapshot(record.fields.v ?? record.fields, policy) } }));

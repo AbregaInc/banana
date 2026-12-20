@@ -834,6 +834,169 @@ test("desktop peer whole records accept macos and iphone writers under v, reject
   assert.equal(space.list(p, "core.desktopPeer").length, 0);
 });
 
+test("windowed browse uses SQLite partial indexes on records for food.meal, food.dose, and plan.override", () => {
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const insert = (type, id, value, deleted = null, stamp = clock(NOW)) =>
+    p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+      type, id, JSON.stringify(value), JSON.stringify({ v: stamp }), deleted, 0);
+  insert("food.meal", "m1", { date: NOW });
+  insert("food.dose", "d1", { day: "20261019", date: NOW });
+  insert("food.dose", "d2", { date: NOW });
+  insert("plan.override", "r|main|2026-10-19", { v: { completed: { at: NOW } } });
+
+  const captured = [];
+  const original = p.exec;
+  const wrapped = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.startsWith("SELECT id, fields,")) {
+        const plan = original("EXPLAIN QUERY PLAN " + sql, ...args).map(r => r.detail).join("\n");
+        captured.push({ sql, plan });
+      }
+      return original(sql, ...args);
+    },
+  };
+
+  const mealRes = space.browse(wrapped, "food.meal", "", 100, false, { from: NOW - 1000, to: NOW + 1000 });
+  assert.deepEqual(mealRes.records.map(r => r.id), ["m1"]);
+
+  const overrideRes = space.browse(wrapped, "plan.override", "", 100, false, { fromDay: "2026-10-19", toDay: "2026-10-19" });
+  assert.deepEqual(overrideRes.records.map(r => r.id), ["r|main|2026-10-19"]);
+
+  const doseRes = space.browse(wrapped, "food.dose", "", 100, false, { fromDay: "2026-10-19", toDay: "2026-10-19", from: NOW - 1000, to: NOW + 1000 });
+  assert.deepEqual(doseRes.records.map(r => r.id), ["d1", "d2"]);
+
+  assert.equal(captured.length, 4);
+  assert.match(captured[0].plan, /SEARCH records USING INDEX records_web_date/);
+  assert.match(captured[1].plan, /SEARCH records USING INDEX records_web_override_day/);
+  assert.match(captured[2].plan, /SEARCH records USING INDEX records_web_dose_day/);
+  assert.match(captured[3].plan, /SEARCH records USING INDEX records_web_dose_date/);
+  for (const item of captured) assert.doesNotMatch(item.plan, /SCAN records\b/);
+});
+
+test("windowed browse preserves inPeriod, doseInPeriod, override day, tombstones, and multi-page pagination", async () => {
+  const { period, inPeriod, doseInPeriod } = await import("../public/app/assets/health-model.js");
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const insert = (type, id, value, deleted = null, stamp = clock(NOW)) =>
+    p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+      type, id, JSON.stringify(value), JSON.stringify({ v: stamp }), deleted, 0);
+
+  const w = period("2026-11-03", "day");
+  insert("food.meal", "meal-before", { date: w.start - 1 });
+  insert("food.meal", "meal-start", { date: w.start });
+  insert("food.meal", "meal-wrapped", { v: { date: w.start + 1000 } });
+  insert("food.meal", "meal-end", { date: w.end });
+  insert("food.meal", "meal-nodate", { name: "Missing date" });
+  insert("food.meal", "meal-deleted", { date: w.start + 2000 }, clock(NOW + 1));
+  insert("food.meal", "meal-resurrected", { date: w.start + 3000 }, clock(NOW), clock(NOW));
+
+  const mealPage = space.browse(p, "food.meal", "", 100, false, { from: w.start, to: w.end });
+  assert.deepEqual(mealPage.records.map(r => r.id).sort(), ["meal-resurrected", "meal-start", "meal-wrapped"]);
+  assert.equal(mealPage.next, null);
+  assert.deepEqual(
+    space.browse(p, "food.meal", "", 100, false, { from: -1000, to: 1000 }).records.map(r => r.id),
+    [],
+  );
+
+  insert("food.dose", "dose-day-in-date-out", { day: "20261103", date: w.start - 3600000 });
+  insert("food.dose", "dose-day-out-date-in", { day: "20261102", date: w.start + 3600000 });
+  insert("food.dose", "dose-wrapped-day", { v: { day: "20261103", date: w.end + 3600000 } });
+  insert("food.dose", "dose-no-day-in", { date: w.start + 1000 });
+  insert("food.dose", "dose-no-day-out", { date: w.end });
+  insert("food.dose", "dose-bad-day-in", { day: "2026-11-03", date: w.start + 2000 });
+  insert("food.dose", "dose-deleted", { day: "20261103", date: w.start + 500 }, clock(NOW + 1));
+  insert("food.dose", "dose-resurrected", { day: "20261103", date: w.start + 600 }, clock(NOW), clock(NOW));
+
+  const allDoses = space.browse(p, "food.dose", "", 100, false).records;
+  const expectedDoseIds = allDoses.filter(r => doseInPeriod(r.fields.v ?? r.fields, w)).map(r => r.id).sort();
+  const paginatedDoseIds = [];
+  let cursor = "";
+  do {
+    const page = space.browse(p, "food.dose", cursor, 2, false, { fromDay: w.days[0], toDay: w.days.at(-1), from: w.start, to: w.end });
+    assert.ok(page.records.length <= 2);
+    paginatedDoseIds.push(...page.records.map(r => r.id));
+    cursor = page.next;
+  } while (cursor !== null);
+  assert.deepEqual(paginatedDoseIds.sort(), expectedDoseIds);
+  assert.deepEqual(expectedDoseIds, ["dose-bad-day-in", "dose-day-in-date-out", "dose-no-day-in", "dose-resurrected", "dose-wrapped-day"]);
+
+  insert("plan.override", "r|main|2026-11-02", { v: { skip: {} } });
+  insert("plan.override", "r|main|2026-11-03", { v: { completed: { at: w.start } } });
+  insert("plan.override", "r|later|2026-11-03", { v: { skip: {} } });
+  insert("plan.override", "r|del|2026-11-03", { v: { skip: {} } }, clock(NOW + 1));
+  insert("plan.override", "r|main|2026-11-04", { v: { skip: {} } });
+
+  const overrideIds = [];
+  cursor = "";
+  do {
+    const page = space.browse(p, "plan.override", cursor, 1, false, { fromDay: "2026-11-03", toDay: "2026-11-03" });
+    overrideIds.push(...page.records.map(r => r.id));
+    cursor = page.next;
+  } while (cursor !== null);
+  assert.deepEqual(overrideIds.sort(), ["r|later|2026-11-03", "r|main|2026-11-03"]);
+  assert.equal(inPeriod(w.start, w), true);
+});
+
+test("windowed browse over 2,000 food.meal and food.dose records completes 1-day and 7-day fetches in 1 page", async () => {
+  const { period, inPeriod, doseInPeriod } = await import("../public/app/assets/health-model.js");
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const baseDay = Date.UTC(2026, 9, 19, 12, 0, 0);
+  const dayMs = 86_400_000;
+  p.transaction(() => {
+    for (let i = 0; i < 2000; i++) {
+      const daysBack = Math.floor(i / 3);
+      const ts = baseDay - daysBack * dayMs + (i % 3) * 3_600_000;
+      const d = new Date(ts);
+      const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+      p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+        "food.meal", `meal-${String(i).padStart(4, "0")}`, JSON.stringify({ date: ts, name: `Meal ${i}` }), JSON.stringify({ date: clock(NOW) }), null, i);
+      const doseFields = i % 10 === 0 ? { date: ts, status: "taken" } : { day: ymd, date: ts, status: "taken" };
+      p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+        "food.dose", `dose-${String(i).padStart(4, "0")}`, JSON.stringify(doseFields), JSON.stringify({ date: clock(NOW) }), null, i);
+    }
+  });
+
+  const allMeals = [];
+  let mealPages = 0, cursor = "";
+  do {
+    const page = space.browse(p, "food.meal", cursor, 100, false);
+    allMeals.push(...page.records);
+    cursor = page.next;
+    mealPages++;
+  } while (cursor !== null);
+  assert.equal(mealPages, 20);
+
+  const allDoses = [];
+  let dosePages = 0;
+  cursor = "";
+  do {
+    const page = space.browse(p, "food.dose", cursor, 100, false);
+    allDoses.push(...page.records);
+    cursor = page.next;
+    dosePages++;
+  } while (cursor !== null);
+  assert.equal(dosePages, 20);
+
+  for (const mode of ["day", "week"]) {
+    const w = period("2026-10-19", mode, 2);
+    const mealPage = space.browse(p, "food.meal", "", 100, false, { from: w.start, to: w.end });
+    assert.equal(mealPage.next, null);
+    assert.deepEqual(
+      mealPage.records.map(r => r.id).sort(),
+      allMeals.filter(r => inPeriod(r.fields.date, w)).map(r => r.id).sort(),
+    );
+    const dosePage = space.browse(p, "food.dose", "", 100, false, { fromDay: w.days[0], toDay: w.days.at(-1), from: w.start, to: w.end });
+    assert.equal(dosePage.next, null);
+    assert.deepEqual(
+      dosePage.records.map(r => r.id).sort(),
+      allDoses.filter(r => doseInPeriod(r.fields, w)).map(r => r.id).sort(),
+    );
+  }
+});
+
 function fullScanCounts(p) {
   const out = {};
   for (const r of rows(p, "SELECT type, clocks, deleted FROM records")) {
