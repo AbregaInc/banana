@@ -287,10 +287,15 @@ final class OnboardingStore: NSObject, ObservableObject {
         return allowed
     }
 
+    func remindersRecorded(authorized: Bool) -> RemindersAccess.Recorded {
+        if authorized || remindersGranted { return .allowed }
+        if [.denied, .restricted].contains(remindersStatus) { return .refused }
+        return .notDetermined
+    }
+
     func remindersState(authorized: Bool) -> SetupState {
-        let recorded: RemindersAccess.Recorded = authorized || remindersGranted ? .allowed
-            : [.denied, .restricted].contains(remindersStatus) ? .refused : .notDetermined
-        return RemindersAccess.state(recorded: recorded, askedAndNotAllowed: remindersAskedAndNotAllowed)
+        RemindersAccess.state(recorded: remindersRecorded(authorized: authorized),
+                              askedAndNotAllowed: remindersAskedAndNotAllowed)
     }
 
     @discardableResult
