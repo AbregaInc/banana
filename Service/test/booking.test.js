@@ -1573,3 +1573,27 @@ test("a first-time cookieless guest receives a refreshed CSRF token on book and 
   assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: refreshed })).status, 403);
   assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: verifiedCsrf })).status, 204);
 });
+
+test("bookingQuarter stale host and guest grant queries use bounded index seeks and handle creation seeds busy_snapshot", async () => {
+  const { STALE_BOOKING_HOSTS_SQL, STALE_GUEST_GRANTS_SQL } = await import("../src/booking/jobs.js");
+  const s = setup();
+  s.google.person("c1", "sub-noor", "noor@plan.example", "refresh-noor");
+  const { session, account } = (await s.signIn("c1", device("phone-0001"))).json;
+  const put = await s.call("PUT", "/v1/booking", { body: { handle: "noor", timeZone: "America/New_York" }, session });
+  assert.equal(put.status, 200);
+  const seeded = await s.db.first("SELECT horizon_json, computed_at FROM busy_snapshot WHERE account_id = ?", account.id);
+  assert.deepEqual(seeded, { horizon_json: "{}", computed_at: 0 });
+
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const checks = [
+    ["stale booking hosts", STALE_BOOKING_HOSTS_SQL, [s.now(), 25], /SEARCH s USING COVERING INDEX busy_snapshot_computed/],
+    ["stale guest grants", STALE_GUEST_GRANTS_SQL, [s.now() - DAY, 100], /SEARCH guest_grants USING INDEX guest_grants_check/],
+  ];
+  for (const [label, sql, args, pattern] of checks) {
+    const out = await plan(sql, ...args);
+    assert.match(out, pattern, `${label}: ${out}`);
+    assert.doesNotMatch(out, /\bSCAN\b/, `${label} must not scan: ${out}`);
+    assert.doesNotMatch(out, /USE TEMP B-TREE/, `${label} must not use temp B-tree: ${out}`);
+  }
+});
+

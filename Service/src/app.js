@@ -613,9 +613,10 @@ export function createApp(deps) {
     if (Number(open.n) >= MOST_DEVICE_WATCHES) return c.json({ error: "too_many_channels" }, 409);
     const id = uuid(random), secret = newSecret(random);
     await db.run(
-      `INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, retry_at, created_at, managed_by)
-       VALUES (?, ?, ?, ?, NULL, ?, NULL, 'pending', 0, NULL, ?, 'device')`,
-      id, c.get("account"), link.sub, calendarId, secret, now());
+      `INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, failures, retry_at, created_at, managed_by, first_read_pending)
+       VALUES (?, ?, ?, ?, NULL, ?, NULL, 'pending', 0, NULL, ?, 'device',
+         CASE WHEN EXISTS (SELECT 1 FROM calendar_sync c WHERE c.google_sub = ? AND c.calendar_id = ?) THEN 0 ELSE 1 END)`,
+      id, c.get("account"), link.sub, calendarId, secret, now(), link.sub, calendarId);
     return c.json({ id, token: secret, address: `${deps.config.publicUrl}/v1/google/notify`, ttlSeconds: WATCH_TTL_SECONDS }, 201);
   });
 

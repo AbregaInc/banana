@@ -27,6 +27,11 @@ const KEEP_COUNTS = 400 * 24 * 60 * 60 * 1000;
 const KEEP_ENDED_SESSIONS = 30 * 24 * 60 * 60 * 1000;
 export const EXPIRED_WEB_SESSIONS =
   "DELETE FROM sessions WHERE (kind = 'web' AND created_at < ?) OR (kind = 'web-handoff' AND created_at < ?)";
+export const STALE_GOOGLE_LINKS_SQL = `SELECT sub, account_id, refresh_token, status FROM google_links
+  WHERE status = 'ok' AND refresh_token IS NOT NULL AND COALESCE(checked_at, 0) < ? ORDER BY COALESCE(checked_at, 0), sub LIMIT ?`;
+export const ACTIVE_MAILBOXES_SQL = "SELECT google_sub FROM mail_mailboxes WHERE read_at > ? ORDER BY read_at DESC LIMIT 500";
+export const DUE_MAIL_WATCHES_SQL = `SELECT google_sub FROM mail_mailboxes WHERE COALESCE(watch_expires_at, 0) < ?
+  ORDER BY COALESCE(watch_expires_at, 0), google_sub LIMIT ?`;
 const MOST_RENEWALS_PER_RUN = 200;
 
 export async function runJob(deps) {
@@ -75,10 +80,7 @@ export async function runJob(deps) {
   await deps.db.run("DELETE FROM deleted_sessions WHERE deleted_at < ?", t - KEEP_ENDED_SESSIONS);
   await deps.db.run(EXPIRED_WEB_SESSIONS, t - WEB_SESSION_LIFE, t - WEB_HANDOFF_LIFE);
   result.checked = 0;
-  const stale = await deps.db.all(
-    `SELECT sub, account_id, refresh_token, status FROM google_links
-     WHERE status = 'ok' AND refresh_token IS NOT NULL AND (checked_at IS NULL OR checked_at < ?) ORDER BY checked_at, sub LIMIT ?`,
-    t - CHECK_EVERY, CHECKS_PER_RUN);
+  const stale = await deps.db.all(STALE_GOOGLE_LINKS_SQL, t - CHECK_EVERY, CHECKS_PER_RUN);
   const checkedSubs = [];
   await runPool(stale, googleConcurrency, async (link) => {
     try {
@@ -118,7 +120,7 @@ export async function runJob(deps) {
   if (deps.mailboxes) {
     try {
       const week = t - 7 * 24 * 60 * 60 * 1000;
-      const boxes = await deps.db.all("SELECT google_sub FROM mail_mailboxes WHERE read_at > ? ORDER BY read_at DESC LIMIT 500", week);
+      const boxes = await deps.db.all(ACTIVE_MAILBOXES_SQL, week);
       let armed = 0;
       let armFailed = false;
       await runPool(boxes, armConcurrency, async (b) => {
@@ -144,8 +146,7 @@ export async function runJob(deps) {
     } catch { result.mailboxesFailed = true; }
     if (deps.config.mailPushTopic) {
       try {
-        const due = await deps.db.all(`SELECT google_sub FROM mail_mailboxes WHERE watch_expires_at IS NULL OR watch_expires_at < ?
-          ORDER BY COALESCE(watch_expires_at, 0), google_sub LIMIT ?`, t + MAIL_WATCH_RENEW_BEFORE, MOST_RENEWALS_PER_RUN);
+        const due = await deps.db.all(DUE_MAIL_WATCHES_SQL, t + MAIL_WATCH_RENEW_BEFORE, MOST_RENEWALS_PER_RUN);
         let renewed = 0;
         let watchFailed = false;
         await runPool(due, googleConcurrency, async (b) => {
