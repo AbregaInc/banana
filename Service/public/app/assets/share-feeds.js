@@ -1,5 +1,6 @@
 import { feedLink } from './feed-link.js';
 import { feedGuide, feedReference } from './feed-guide.js';
+import { focusRowConfirm, focusRowTrigger, rowConfirmHTML } from './row-confirm.js';
 
 const scopeName = policy => [
   ...Object.entries(policy.sections).filter(([, on]) => on).map(([key]) => ({ personalPlan: 'Routines & reminders', workouts: 'Workouts', health: 'Health trends', nutrition: 'Food', taken: 'Taken', notes: 'Notes', listening: 'Listening' })[key]),
@@ -16,7 +17,7 @@ export function shareFeedControls({ request, escape: esc, notice }) {
   async function mount(element, base, { policy, preview = false, previewManifest, previewVersion, sharedAccess, sharedTypes, editShareURL, heading = true } = {}) {
     if (!element) return;
     const ticket = ++generation, epoch = credentialEpoch;
-    const state = states.get(base) ?? { busy: false, feeds: [], selectedTypes: null };
+    const state = states.get(base) ?? { busy: false, feeds: [], selectedTypes: null, armed: null };
     states.set(base, state);
     const alive = () => ticket === generation && element.isConnected;
     const example = preview ? { url: `${location.origin}/app/feeds/example?signature=EXAMPLE_ONLY`, manifest: previewManifest, preview: true } : null;
@@ -56,12 +57,12 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       const scope=access?accessName(access):'';
       const apiURL = url ? new URL(url) : null;
       apiURL?.searchParams.delete('signature');
-      function credentialRow(key, label, value, button) {
+      function credentialRow(key, label, value, button, secondary = false) {
         return `<label class="feed-url-label" for="feed-credential-${key}">${label}</label>
           <div class="feed-link-row">
             <input id="feed-credential-${key}" ${key==='url'?'data-feed-url':''}
               type="${key==='token'?'password':'text'}" readonly value="${esc(value)}">
-            <button class="button" data-feed-copy="${key}" ${preview||busy||!value?'disabled':''}>${button}</button>
+            <button class="button${secondary?' secondary':''}" type="button" data-feed-copy="${key}" ${preview||busy||!value?'disabled':''}>${button}</button>
           </div>`;
       }
       const credentials = created ? `
@@ -69,8 +70,8 @@ export function shareFeedControls({ request, escape: esc, notice }) {
         <p class="feed-footnote">This link includes its own access key. Use it directly in a browser or tool.</p>
         <div class="feed-api-credentials">
           <h3>For tools that ask for an API token</h3>
-          ${credentialRow('endpoint', 'API URL', preview ? 'Preview of the API URL' : apiURL?.href ?? '', 'Copy API URL')}
-          ${credentialRow('token', 'API token', preview ? 'EXAMPLE' : current?.token ?? '', 'Copy token')}
+          ${credentialRow('endpoint', 'API URL', preview ? 'Preview of the API URL' : apiURL?.href ?? '', 'Copy API URL', true)}
+          ${credentialRow('token', 'API token', preview ? 'EXAMPLE' : current?.token ?? '', 'Copy token', true)}
           <p class="feed-footnote">Use both together. For HTTP requests, send <code>Authorization: Bearer &lt;token&gt;</code>.</p>
         </div>
         <p class="feed-footnote">${preview ? 'Your recipient creates their own credentials.' : 'Save your credentials now. They’re shown when you create the feed.'}</p>` : '';
@@ -94,7 +95,11 @@ export function shareFeedControls({ request, escape: esc, notice }) {
           <details data-feed-panel="archive" ${open('archive')}><summary>Download a copy</summary><div class="feed-export"><label><input type="checkbox" data-feed-images ${state.includeImages!==false?'checked':''}> Include meal photos</label><div class="share-actions"><button class="button" data-feed-export ${busy||state.exportWorker?'disabled':''}>Download ZIP</button>${state.exportWorker?'<button class="text-button" data-feed-export-cancel>Cancel download</button>':''}</div><p role="status" data-export-status>${esc(state.exportStatus??'')}</p></div></details>`:''}
           <details data-feed-panel="api-details" ${open('api-details')}><summary>Parameters, data types and examples</summary></details>
         </div></details>
-        ${(feeds.length||created&&!preview)?`<details class="feed-manage-panel" data-feed-panel="manage" ${open('manage')}><summary>Manage feeds</summary><div class="feed-managed-list">${feeds.map(f=>`<div class="feed-managed-row"><div><strong>${esc(f.name)}</strong><p>${f.revokedAt!=null?'Revoked':f.expiresOn?'Expires '+esc(f.expiresOn):'Active'} · ${esc(new Date(f.createdAt).toLocaleDateString())}</p></div>${f.revokedAt==null?`<button class="text-button" data-feed-revoke="${esc(f.id)}" ${busy?'disabled':''}>Revoke</button>`:`<button class="text-button" data-feed-delete="${esc(f.id)}" ${busy?'disabled':''}>Delete</button>`}</div>`).join('')}</div></details>`:''}
+        ${(feeds.length||created&&!preview)?`<details class="feed-manage-panel" data-feed-panel="manage" ${open('manage')}><summary>Manage feeds</summary><div class="feed-managed-list">${feeds.map(f=>{
+          const armedRevoke = state.armed?.action === 'revoke-feed' && state.armed.id === f.id;
+          const armedDelete = state.armed?.action === 'delete-feed' && state.armed.id === f.id;
+          return `<div class="feed-managed-row"><div><strong>${esc(f.name)}</strong><p>${f.revokedAt!=null?'Revoked':f.expiresOn?'Expires '+esc(f.expiresOn):'Active'} · ${esc(new Date(f.createdAt).toLocaleDateString())}</p></div>${f.revokedAt==null?`<button class="text-button" type="button" data-feed-revoke="${esc(f.id)}" aria-expanded="${armedRevoke?'true':'false'}" ${busy?'disabled':''}>Revoke</button>`:`<button class="text-button" type="button" data-feed-delete="${esc(f.id)}" aria-expanded="${armedDelete?'true':'false'}" ${busy?'disabled':''}>Delete</button>`}${armedRevoke?rowConfirmHTML({id:f.id,action:'revoke-feed',message:`Revoke ${f.name}? Existing feed URLs and tokens will stop working immediately.`,confirmLabel:'Revoke feed',busy,escape:esc}):''}${armedDelete?rowConfirmHTML({id:f.id,action:'delete-feed',message:`Delete ${f.name} from the list? Your Banana data will be kept.`,confirmLabel:'Delete feed',busy,escape:esc}):''}</div>`;
+        }).join('')}</div></details>`:''}
       </div>`;
       const apiDetails = element.querySelector('[data-feed-panel="api-details"]');
       function renderReference() {
@@ -212,21 +217,66 @@ export function shareFeedControls({ request, escape: esc, notice }) {
       const target = event.target;
       if (target.matches('[data-feed-images]')) { state.includeImages=target.checked;cancelExport('Photo selection changed. Start the download again.');draw();return; }
     };
+    function disarm({ restoreFocus = false } = {}) {
+      const previous = state.armed;
+      if (!previous) return;
+      state.armed = null;
+      draw();
+      if (restoreFocus) {
+        focusRowTrigger(element, previous.action === 'revoke-feed' ? 'data-feed-revoke' : 'data-feed-delete', previous.id);
+      }
+    }
+    element.onkeydown = event => {
+      if (event.key === 'Escape' && state.armed) {
+        event.preventDefault();
+        disarm({ restoreFocus: true });
+      }
+    };
     element.onclick = async event => {
-      const button = event.target.closest('[data-feed-copy],[data-feed-revoke],[data-feed-retry],[data-feed-response],[data-feed-next],[data-feed-export],[data-feed-export-cancel],[data-feed-delete],[data-feed-exclude-calendar],[data-feed-restore-calendar]');
+      const button = event.target.closest('[data-feed-copy],[data-feed-revoke],[data-feed-retry],[data-feed-response],[data-feed-next],[data-feed-export],[data-feed-export-cancel],[data-feed-delete],[data-feed-exclude-calendar],[data-feed-restore-calendar],[data-confirm-accept],[data-confirm-cancel]');
       if (!button || state.busy) return;
       try {
+        if (button.hasAttribute('data-confirm-cancel')) {
+          disarm({ restoreFocus: true });
+          return;
+        }
+        if (button.hasAttribute('data-feed-revoke')) {
+          const id = button.dataset.feedRevoke;
+          if (state.armed?.action === 'revoke-feed' && state.armed.id === id) { disarm({ restoreFocus: true }); return; }
+          state.armed = { action: 'revoke-feed', id };
+          draw();
+          focusRowConfirm(element, 'revoke-feed', id);
+          return;
+        }
+        if (button.hasAttribute('data-feed-delete')) {
+          const id = button.dataset.feedDelete;
+          if (state.armed?.action === 'delete-feed' && state.armed.id === id) { disarm({ restoreFocus: true }); return; }
+          state.armed = { action: 'delete-feed', id };
+          draw();
+          focusRowConfirm(element, 'delete-feed', id);
+          return;
+        }
+        if (button.hasAttribute('data-confirm-accept')) {
+          const id = button.dataset.confirmAccept, action = button.dataset.confirmAction;
+          state.busy = true; draw();
+          if (action === 'delete-feed') {
+            await json(`${base}/${id}`, 'DELETE', {});
+            state.armed = null;
+            if (epoch === credentialEpoch) { await state.reload?.(); if (alive()) notice('Revoked connection deleted.'); }
+          } else if (action === 'revoke-feed') {
+            await json(`${base}/${id}/revoke`, 'POST', {});
+            state.armed = null;
+            if (saved()?.id === id) secrets.delete(base);
+            if (epoch === credentialEpoch) { invalidateResponse(); await state.reload?.(); if (alive()) notice('Connection revoked. Existing URLs no longer work.'); }
+          }
+          return;
+        }
         if (button.hasAttribute('data-feed-exclude-calendar')) {
           const selected=state.selectedTypes??permittedTypes()??[];state.selectedTypes=selected.filter(t=>t!=='calendar');invalidateResponse();draw();await loadResponse();
           if(alive())notice('Calendar excluded from this request. The saved share was not changed.');
         }
         else if (button.hasAttribute('data-feed-restore-calendar')) {
           state.selectedTypes = null; invalidateResponse(); draw(); await loadResponse();
-        }
-        else if (button.hasAttribute('data-feed-delete')) {
-          if (!confirm('Delete this revoked connection from the list? Your Banana data will be kept.')) return;
-          state.busy=true;draw();await json(`${base}/${button.dataset.feedDelete}`, 'DELETE', {});
-          if (epoch===credentialEpoch) { await state.reload?.();if(alive())notice('Revoked connection deleted.'); }
         }
         else if (button.hasAttribute('data-feed-export')) { exportAll(); }
         else if (button.hasAttribute('data-feed-export-cancel')) { cancelExport();draw(); }
@@ -239,11 +289,6 @@ export function shareFeedControls({ request, escape: esc, notice }) {
           if (!value) return;
           await navigator.clipboard.writeText(value);
           if (alive()) notice(button.dataset.feedCopy === 'types' ? 'Valid data types copied.' : preview ? 'Example URL copied. It does not grant access.' : button.dataset.feedCopy === 'token' ? 'API token copied.' : button.dataset.feedCopy === 'endpoint' ? 'API URL copied.' : 'Private feed URL copied.');
-        } else {
-          state.busy = true; draw();
-          await json(`${base}/${button.dataset.feedRevoke}/revoke`, 'POST', {});
-          if (saved()?.id === button.dataset.feedRevoke) secrets.delete(base);
-          if (epoch === credentialEpoch) { invalidateResponse(); await state.reload?.(); if (alive()) notice('Connection revoked. Existing URLs no longer work.'); }
         }
       } catch (error) { if (alive()) notice(error.message, true); }
       finally { if (state.busy) { state.busy = false; state.redraw?.(); } }

@@ -3793,11 +3793,9 @@ struct WeekView: View {
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if bottomBarShell {
-                    VStack(spacing: 0) {
-                        if !titleRowInBar { mobileTopRow }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
+                    mobileTopRow
+                        .frame(maxWidth: .infinity)
+                        .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
                 }
             }
             .toolbar {
@@ -3827,11 +3825,6 @@ struct WeekView: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else if verticalBarShell {
-                    if titleRowInBar {
-                        ToolbarItem(placement: .topBarLeading) { mobileTopRow }
-                            .sharedBackgroundVisibility(.hidden)
-                            .horizontalBarOnly()
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
@@ -4117,10 +4110,6 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
-    private var titleRowInBar: Bool {
-        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: typeSize.isAccessibilitySize)
-    }
-
     private var mobileTopRow: some View {
         Group {
             if typeSize.isAccessibilitySize {
@@ -4141,7 +4130,7 @@ struct WeekView: View {
                 }
             }
         }
-        .padding(.horizontal, titleRowInBar ? 0 : DS.Space.l)
+        .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.xs)
     }
 
@@ -4149,7 +4138,7 @@ struct WeekView: View {
         let days = dayMode ? 1 : 7
         let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
         return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+            PlanPeriodMenu(dates: dates, datesPlace: .under)
                 .frame(maxWidth: .infinity)
         }
     }

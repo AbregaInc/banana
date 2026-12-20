@@ -491,6 +491,22 @@ final class GmailWireTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(GmailSendAsList.self, from: JSONEncoder().encode(list)), list)
     }
 
+    func testAnAccountSendsAsItsOwnAddressFirstThenEachVerifiedAliasOnce() throws {
+        let list = try decode(GmailSendAsList.self, """
+            {"sendAs": [{"sendAsEmail": "noor@plan.example", "isPrimary": true, "isDefault": true},
+                        {"sendAsEmail": "hello@plan.example", "displayName": " Plan Desk ", "verificationStatus": "accepted"},
+                        {"sendAsEmail": "HELLO@plan.example", "verificationStatus": "accepted"},
+                        {"sendAsEmail": "pending@plan.example", "verificationStatus": "pending"},
+                        {"sendAsEmail": "not an address"},
+                        {"sendAsEmail": "desk@plan.example", "displayName": ""}]}
+            """)
+        let identities = list.identities(account: "noor@plan.example")
+        XCTAssertEqual(identities.map(\.address), ["noor@plan.example", "hello@plan.example", "desk@plan.example"])
+        XCTAssertEqual(identities.map(\.isDefault), [true, false, false])
+        XCTAssertEqual(identities.map(\.name), [nil, "Plan Desk", nil])
+        XCTAssertEqual(GmailSendAsList().identities(account: "noor@plan.example").map(\.address), ["noor@plan.example"])
+    }
+
     private var wholeStructure: MIMEStructure {
         MIMEStructure(
             root: MIMEStructure.Part(partID: "", mimeType: "multipart/mixed", children: [

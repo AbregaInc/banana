@@ -12,7 +12,13 @@ export function core(K, D) {
   const api = (url, body, keep) => fetch(url, body === undefined ? { credentials: "same-origin" } : {
     method: "POST", keepalive: !!keep, credentials: "same-origin",
     headers: { "content-type": "application/json", "x-csrf-token": D.c || "" }, body: JSON.stringify(body),
-  }).then((r) => r.text().then((t) => { let j = null; try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; } return { s: r.status, j }; }), () => ({ s: 0, j: null }));
+  }).then((r) => r.text().then((t) => {
+    let j = null;
+    try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
+    const c = (r.headers && r.headers.get("x-csrf-token")) || (j && j.csrf);
+    if (c) D.c = c;
+    return { s: r.status, j };
+  }), () => ({ s: 0, j: null }));
   const iso = (s) => new Date(s).toISOString();
   const ok = (r) => r.s === 200 || r.s === 204;
   const oops = (r) => (r.s === 429 ? "Too many tries. Wait a minute." : r.s ? "That didn't work. Try again." : "No connection. Try again.");
@@ -284,7 +290,15 @@ export function bookPart() {
     draw();
   }
   const unbook = (b) => api(U.undo, { manage: String(b.manageUrl || "").split("/").pop() });
-  const undoLate = (o) => unbook(o.b).then((r) => { if (r.s === 409) { o.state = "held"; o.until = 0; cur = o; shown(o); say("Too late to undo"); } });
+  const undoLate = (o) => unbook(o.b).then((r) => {
+    if (ok(r)) return;
+    o.state = "held";
+    o.until = 0;
+    cur = o;
+    shown(o);
+    follow(o, 0);
+    say(r.s === 409 ? "Too late to undo" : oops(r));
+  });
   function revert(o, edit) {
     if (o.b.manageUrl) undoLate(o);
     mark(null);

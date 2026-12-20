@@ -123,6 +123,7 @@ export async function wipeMailbox(deps, sub) {
 
 export const CONTENT_IDS_MOST = 50;
 export const CONTENT_BYTES_MOST = 8 * 1024 * 1024;
+export const CONTENT_FETCH_CONCURRENCY = 8;
 
 export function parseMailContent(x) {
   if (!x || typeof x.email !== "string" || x.email.length > 320 || !Array.isArray(x.ids) || x.ids.length < 1
@@ -136,41 +137,142 @@ export async function mailContent(deps, vault, account, request) {
   const mailbox = await existingMailbox(deps, link.sub);
   if (!mailbox) return fail(409, "Read the feed first.");
   const states = await mailbox.contents(request.ids);
-  const messages = [];
-  let bytes = 0;
+  const decoder = new TextDecoder();
+  const plan = [];
+  const eligible = [];
+  let plannedBytes = 0;
+  let plannedCount = 0;
+  let planOverflowed = false;
   for (const state of states) {
-    if (!state.key) { messages.push(state.gone ? { id: state.id, gone: true } : { id: state.id, missing: true }); continue; }
-    if (bytes >= CONTENT_BYTES_MOST) { messages.push({ id: state.id, later: true }); continue; }
-    const object = await deps.blobs.get(state.key);
-    if (object && bytes > 0 && bytes + Number(object.size) > CONTENT_BYTES_MOST) {
-      await object.body?.cancel?.().catch(() => {});
-      messages.push({ id: state.id, later: true });
+    if (!state.key) {
+      plan.push({ fixed: state.gone ? { id: state.id, gone: true } : { id: state.id, missing: true } });
       continue;
     }
-    let body;
-    try {
-      if (!object) throw new Error("content missing");
-      const plain = await vault.openBytes(state.aad, new Uint8Array(await new Response(object.body).arrayBuffer()));
-      bytes += Math.max(plain.length, Number(object.size));
-      body = JSON.parse(new TextDecoder().decode(plain));
-    } catch {
-      await mailbox.lost(state.id);
+    const estimated = Math.max(0, Number(state.bytes ?? 0)) + (state.textKey ? Math.max(0, Number(state.textBytes ?? 0)) : 0);
+    if (planOverflowed || (plannedCount > 0 && (plannedBytes >= CONTENT_BYTES_MOST || (estimated > 0 && plannedBytes + estimated > CONTENT_BYTES_MOST)))) {
+      planOverflowed = true;
+      plan.push({ fixed: { id: state.id, later: true } });
+      continue;
+    }
+    const entry = { state, done: false, result: null };
+    eligible.push(entry);
+    plan.push({ entry });
+    plannedBytes += estimated;
+    plannedCount++;
+    if (plannedBytes >= CONTENT_BYTES_MOST) planOverflowed = true;
+  }
+  let nextIndex = 0;
+  let committedIndex = 0;
+  let committedBytes = 0;
+  let committedCount = 0;
+  let committedOverflow = false;
+  const advanceCommitted = () => {
+    while (committedIndex < eligible.length && eligible[committedIndex].done) {
+      const current = eligible[committedIndex].result;
+      if (!current.missing) {
+        if (committedOverflow || current.later
+            || (committedCount > 0 && (committedBytes >= CONTENT_BYTES_MOST || committedBytes + current.bodyBytes > CONTENT_BYTES_MOST))) {
+          committedOverflow = true;
+        } else {
+          committedBytes += current.bodyBytes + current.textBytes;
+          committedCount++;
+          if (committedBytes >= CONTENT_BYTES_MOST) committedOverflow = true;
+        }
+      }
+      committedIndex++;
+    }
+  };
+  const cancelBody = async (object) => {
+    await object?.body?.cancel?.().catch(() => {});
+  };
+  const worker = async () => {
+    for (;;) {
+      const index = nextIndex++;
+      if (index >= eligible.length) return;
+      const item = eligible[index];
+      const { state } = item;
+      if (committedOverflow || (committedCount > 0 && committedBytes >= CONTENT_BYTES_MOST)) {
+        item.result = { later: true };
+        item.done = true;
+        advanceCommitted();
+        continue;
+      }
+      const [bodySettled, textSettled] = await Promise.allSettled([
+        deps.blobs.get(state.key),
+        state.textKey ? deps.blobs.get(state.textKey) : Promise.resolve(null),
+      ]);
+      const textObject = textSettled.status === "fulfilled" ? textSettled.value : null;
+      if (bodySettled.status === "rejected") {
+        await cancelBody(textObject);
+        throw bodySettled.reason;
+      }
+      const object = bodySettled.value;
+      if (object && committedCount > 0 && committedBytes + Number(object.size) > CONTENT_BYTES_MOST) {
+        await Promise.all([cancelBody(object), cancelBody(textObject)]);
+        item.result = { later: true };
+        item.done = true;
+        advanceCommitted();
+        continue;
+      }
+      let body;
+      let bodyBytes = 0;
+      try {
+        if (!object) throw new Error("content missing");
+        const plain = await vault.openBytes(state.aad, new Uint8Array(await new Response(object.body).arrayBuffer()));
+        bodyBytes = Math.max(plain.length, Number(object.size) || 0);
+        body = JSON.parse(decoder.decode(plain));
+      } catch {
+        await cancelBody(textObject);
+        item.result = { missing: true, lost: true };
+        item.done = true;
+        advanceCommitted();
+        continue;
+      }
+      let attachmentText;
+      let textBytes = 0;
+      if (textObject) {
+        try {
+          const plain = await vault.openBytes(state.textAAD, new Uint8Array(await new Response(textObject.body).arrayBuffer()));
+          textBytes = plain.length;
+          attachmentText = JSON.parse(decoder.decode(plain)).parts;
+        } catch {
+          attachmentText = undefined;
+          textBytes = 0;
+        }
+      }
+      item.result = { body, bodyBytes, attachmentText, textBytes };
+      item.done = true;
+      advanceCommitted();
+    }
+  };
+  if (eligible.length) {
+    const count = Math.min(CONTENT_FETCH_CONCURRENCY, eligible.length);
+    await Promise.all(Array.from({ length: count }, worker));
+  }
+  const lostIds = eligible.filter((item) => item.result?.lost).map((item) => item.state.id);
+  if (lostIds.length) await mailbox.lost(lostIds);
+  const messages = [];
+  let bytes = 0;
+  let overflowed = false;
+  for (const slot of plan) {
+    if (slot.fixed) {
+      messages.push(slot.fixed);
+      continue;
+    }
+    const { state, result } = slot.entry;
+    if (result.missing) {
       messages.push({ id: state.id, missing: true });
       continue;
     }
-    if (state.known) { body.labelIds = state.labels; body.historyId = String(state.history); }
-    let attachmentText;
-    if (state.textKey) {
-      try {
-        const object = await deps.blobs.get(state.textKey);
-        if (object) {
-          const plain = await vault.openBytes(state.textAAD, new Uint8Array(await new Response(object.body).arrayBuffer()));
-          bytes += plain.length;
-          attachmentText = JSON.parse(new TextDecoder().decode(plain)).parts;
-        }
-      } catch { attachmentText = undefined; }
+    if (overflowed || result.later || bytes >= CONTENT_BYTES_MOST || (bytes > 0 && bytes + result.bodyBytes > CONTENT_BYTES_MOST)) {
+      overflowed = true;
+      messages.push({ id: state.id, later: true });
+      continue;
     }
-    messages.push({ id: state.id, message: body, ...(attachmentText ? { attachmentText } : {}) });
+    bytes += result.bodyBytes + result.textBytes;
+    const body = result.body;
+    if (state.known) { body.labelIds = state.labels; body.historyId = String(state.history); }
+    messages.push({ id: state.id, message: body, ...(result.attachmentText ? { attachmentText: result.attachmentText } : {}) });
   }
   return { status: 200, body: { version: 1, messages } };
 }

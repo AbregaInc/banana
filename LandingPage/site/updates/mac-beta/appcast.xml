@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (252)</title>
-      <description>Add photos and videos to WhatsApp messages on iPhone and iPad with the + button beside the message field.</description>
+      <title>Banana Beta 1.0.10 (253)</title>
+      <description>Plan's Day and Week picker stays on the top row beside the side bar, into next year's dates, and on iPad its menu opens right under it.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-252/Banana.dmg" length="422090795" type="application/octet-stream" sparkle:version="252" sparkle:shortVersionString="1.0.10" sparkle:edSignature="pYGjSz9+Nrq/L/P7kOeBFvoowelyx5y8hySItaC8naMqrl+Vh7KrYimrsYtYOnJlsdBbOtAbPYlLfG07CD0lAA==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-253/Banana.dmg" length="422085785" type="application/octet-stream" sparkle:version="253" sparkle:shortVersionString="1.0.10" sparkle:edSignature="OLptQ2jGywvRgXc935NDZ8NChN2aJ8olFeuMM/zpcGRQ4oZsH2rjVq3PxrornBXJReDJFvFscrexk9xZuuxvBw==" />
     </item>
   </channel>
 </rss>

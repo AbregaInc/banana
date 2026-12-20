@@ -684,6 +684,7 @@ $('#content').addEventListener('change',async e => {
 });
 $('#content').addEventListener('change',(e)=>{if(view==='sharing'&&sharing.change(e.target))return;if(e.target.id==='plan-day'&&/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)){planDay=e.target.value;render();}});
 $('#content').addEventListener('input',e=>{if(view==='sharing')sharing.change(e.target);});
+$('#content').addEventListener('keydown',e=>{if(view==='sharing')sharing.keydown(e);});
 $('#detail-content').addEventListener('click',async(e)=>{
   const target=e.target.closest('[data-open]');if(target){showDetail(detailRecords[Number(target.dataset.open)]);return;}
   const button=e.target.closest('[data-load-recording]');if(!button||!currentWorkout?.summary)return;
