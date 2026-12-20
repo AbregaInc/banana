@@ -14,10 +14,12 @@ protocol GmailAPI: Sendable {
     func trash(token: String, id: String) async throws
     func untrash(token: String, id: String) async throws
     func createLabel(token: String, name: String) async throws -> GmailLabel
+    func sendAs(token: String) async throws -> [GmailSendAs]
 }
 
 extension GmailAPI {
     func createLabel(token: String, name: String) async throws -> GmailLabel { throw GmailError.refused(.invalidArgument) }
+    func sendAs(token: String) async throws -> [GmailSendAs] { [] }
 }
 
 enum GmailError: Error, Equatable, Sendable {

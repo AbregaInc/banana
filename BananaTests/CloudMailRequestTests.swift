@@ -26,6 +26,14 @@ final class CloudMailRequestTests: XCTestCase {
             XCTAssertEqual(body["resource"] as? String, resource)
         }
     }
+    func testTheSendAsListIsTheServicesSendAsRead() throws {
+        let data = try CloudMailRequest.body(path: ["settings", "sendAs"], email: "Noor@plan.example", query: [], method: "GET", body: nil)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertEqual(body["resource"] as? String, "sendAs")
+        XCTAssertEqual(body["email"] as? String, "noor@plan.example")
+        XCTAssertNil(body["id"])
+        XCTAssertThrowsError(try CloudMailRequest.body(path: ["settings", "filters"], email: "noor@plan.example", query: [], method: "GET", body: nil))
+    }
     func testCreatingALabelIsTheServicesCreateLabelOperationForBananasNamesOnly() throws {
         let body = try JSONSerialization.data(withJSONObject: ["name": "Banana/Snoozed/20261107T0900Z",
             "labelListVisibility": "labelHide", "messageListVisibility": "hide"])

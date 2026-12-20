@@ -547,6 +547,22 @@ struct GmailSendAsList: Codable, Equatable, Sendable {
     }
 }
 
+extension GmailSendAsList {
+    func identities(account: String) -> [MailIdentity] {
+        let owner = account.lowercased()
+        var seen: Set<String> = [owner]
+        let aliases = (sendAs ?? []).compactMap { alias -> MailIdentity? in
+            guard let address = alias.sendAsEmail?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  MailAddressRules.isValid(address), alias.verificationStatus == nil || alias.verificationStatus == "accepted",
+                  seen.insert(address.lowercased()).inserted else { return nil }
+            let name = alias.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return MailIdentity(account: account, address: address, name: name?.isEmpty == false ? name : nil,
+                                isDefault: false, hasSignature: false)
+        }
+        return [MailIdentity(account: account, address: account, name: nil, isDefault: true, hasSignature: true)] + aliases
+    }
+}
+
 struct MIMEStructure: Codable, Equatable, Sendable {
 
     struct Part: Codable, Equatable, Sendable {
