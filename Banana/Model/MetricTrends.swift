@@ -181,20 +181,4 @@ enum MetricTrends {
     }
 }
 
-enum PeriodPace {
-    static func comparison(for period: RhythmPeriod, calendar: Calendar, now: Date) -> TrendSpan {
-        let before = period.stepped(by: -1).range(calendar, now: now)
-        guard period.offset == 0 else { return TrendSpan(start: before.start, end: before.end) }
-        let current = period.range(calendar, now: now)
-        let elapsed = now.timeIntervalSince(current.start)
-        return TrendSpan(start: before.start, end: min(before.start.addingTimeInterval(elapsed), before.end))
-    }
-
-    static func label(for period: RhythmPeriod) -> String {
-        period.offset == 0
-            ? "last \(period.granularity.rawValue) by now"
-            : "the \(period.granularity.rawValue) before"
-    }
-}
-
 #endif

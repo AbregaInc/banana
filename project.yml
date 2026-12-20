@@ -645,7 +645,6 @@ targets:
       - path: Banana/Model/AppSection.swift
       - path: Banana/Model/DeviceRole.swift
       - path: Banana/Model/HubStatus.swift
-      - path: Banana/Model/UpNext.swift
       - path: Banana/Model/ProgressReconcile.swift
       - path: Banana/Model/ControlsCloudRecords.swift
       - path: Banana/Model/OneOffAlarm.swift
@@ -759,7 +758,6 @@ targets:
       - path: Banana/Model/AppModules.swift
       - path: Banana/Model/Demo/DemoWorkspace.swift
       - path: Banana/Model/Demo/DemoFixtures.swift
-      - path: Banana/Model/Demo/DemoScenario.swift
       - path: Banana/Model/PlanPrompt.swift
       - path: Banana/Model/OnboardingFlow.swift
       - path: Banana/Model/BusyCopyPlanner.swift

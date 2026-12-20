@@ -104,25 +104,6 @@ final class MetricTrendsTests: XCTestCase {
         XCTAssertEqual(chart.current[0].value, 93, accuracy: 0.01)
     }
 
-    func testAWeekUnderWayIsSetAgainstLastWeekUpToNow() {
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .week), calendar: calendar, now: now)
-        XCTAssertEqual(span.start, day(21))
-        XCTAssertEqual(span.end, day(22, hour: 15), "last Monday to last Tuesday at 3 pm")
-    }
-
-    func testAFinishedWeekIsSetAgainstTheWholeWeekBefore() {
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .week, offset: -1), calendar: calendar, now: now)
-        XCTAssertEqual(span.start, day(14))
-        XCTAssertEqual(span.end, day(21))
-    }
-
-    func testAMonthUnderWayStopsAtTheEndOfAShorterMonth() {
-        let march31 = calendar.date(from: DateComponents(year: 2026, month: 3, day: 31, hour: 15))!
-        let span = PeriodPace.comparison(for: RhythmPeriod(granularity: .month), calendar: calendar, now: march31)
-        XCTAssertEqual(span.start, calendar.date(from: DateComponents(year: 2026, month: 2, day: 1)))
-        XCTAssertEqual(span.end, calendar.date(from: DateComponents(year: 2026, month: 3, day: 1)))
-    }
-
     func testTheSnapshotCompressesAndStillReadsTheOldPlainForm() throws {
         var trends = HealthTrends()
         trends.steps = daily(730, endingBefore: day(29)) { Double(8_000 + $0 % 97) }
@@ -236,18 +217,6 @@ final class SyncedWriteBackSettingsTests: XCTestCase {
         let back = try JSONDecoder().decode(SmartScheduleSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(back.writeBackEnabled, false)
         XCTAssertEqual(back.writeBackCalendarID, "cal-info-1")
-    }
-}
-
-final class UpNextTests: XCTestCase {
-    private let now = Date(timeIntervalSinceReferenceDate: 812_416_620)
-
-    func testOnlyTimedPendingFutureItemsQualify() {
-        XCTAssertTrue(UpNext.isCandidate(time: now.addingTimeInterval(60 * 59), pending: true, now: now))
-        XCTAssertFalse(UpNext.isCandidate(time: nil, pending: true, now: now), "an undated task has no time to be next at")
-        XCTAssertFalse(UpNext.isCandidate(time: now.addingTimeInterval(-60), pending: true, now: now), "already started")
-        XCTAssertFalse(UpNext.isCandidate(time: now.addingTimeInterval(600), pending: false, now: now), "already done")
-        XCTAssertFalse(UpNext.isCandidate(time: now, pending: true, now: now), "starting now is Now, not next")
     }
 }
 
