@@ -102,7 +102,7 @@ enum TranscriptionService {
         return FeedTranscript(words: words, speakerNames: displayNames)
     }
 
-    static var onDeviceAvailable: Bool { if #available(iOS 26, *) { return true } else { return false } }
+    static var onDeviceAvailable: Bool { true }
 
     enum Stage: Sendable {
         case installingModel
@@ -136,7 +136,6 @@ enum TranscriptionService {
         #endif
     }
 
-    @available(iOS 26, *)
     static func supportedLocale() async -> Locale {
         let current = Locale.current
         let supported = await SpeechTranscriber.supportedLocales
@@ -150,7 +149,6 @@ enum TranscriptionService {
         return supported.first ?? current
     }
 
-    @available(iOS 26, *)
     static func reserveLocale(_ locale: Locale) async {
         let reserved = await AssetInventory.reservedLocales
         if reserved.contains(where: { $0.identifier(.bcp47) == locale.identifier(.bcp47) }) { return }
@@ -167,7 +165,6 @@ enum TranscriptionService {
         return Double(file.length) / file.processingFormat.sampleRate
     }
 
-    @available(iOS 26, *)
     static func transcribeSegment(fileURL: URL, startSeconds: Double, seconds: Double,
                                   priority: TaskPriority? = .userInitiated,
                                   retention: SpeechAnalyzer.Options.ModelRetention = .processLifetime,
@@ -193,7 +190,6 @@ enum TranscriptionService {
         return rebase(words)
     }
 
-    @available(iOS 26, *)
     static func transcribeOnDevice(fileURL: URL,
                                    priority: TaskPriority? = .userInitiated,
                                    retention: SpeechAnalyzer.Options.ModelRetention = .processLifetime,

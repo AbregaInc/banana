@@ -301,7 +301,6 @@ import CoreText
     }
 
     #if BANANA_AI
-    @available(iOS 26.0, macOS 26.0, *)
     private final class OvernightRig {
         let stores: MailStores
         let source: MailLiveSource
@@ -366,7 +365,6 @@ import CoreText
         }
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     private func overnightRig() async throws -> OvernightRig {
         let stores = try await stores()
         let access = Access(); access.grant = .granted
@@ -381,7 +379,6 @@ import CoreText
         return rig
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOvernightDraftsAnsweredArchivedMailToEveryoneOnItButNotPromotions() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"
@@ -401,7 +398,6 @@ import CoreText
         XCTAssertEqual(rig.replies, 1)
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOneFailingEmailNeitherStopsTheRestNorRepeatsAllNight() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"
@@ -420,7 +416,6 @@ import CoreText
         XCTAssertEqual(afterRetries.count, 1)
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testATimesheetSentToTheOwnerAndAColleagueIsDraftedOvernight() async throws {
         let rig = try await overnightRig()
         let timesheet = "Day Task Hours\nMon intake calls 2\nTotal 2\nHi,\nPlease see my timesheet for this week.\nThanks,\nSam"
@@ -432,7 +427,6 @@ import CoreText
         XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testAnUnreadableTriageAnswerIsJournalledAndRetriedInsteadOfCountedAsNoReplyNeeded() async throws {
         let rig = try await overnightRig()
         try await rig.receive("garbled", "The session feed dropped three times when I shared the chart.", minute: 0)
@@ -455,7 +449,6 @@ import CoreText
                        "noor@plan.example: drafted 2 · no reply needed 9 · failed 1 · gemma-4-26b-a4b-it-4bit")
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOvernightSchedulerWritesReviewDraftAndScansLaterArrival() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"

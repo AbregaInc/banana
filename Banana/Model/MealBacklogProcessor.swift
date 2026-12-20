@@ -154,7 +154,7 @@ final class MealBacklogProcessor: ObservableObject {
         }
         scheduleRecheck(waiting)
         #if os(iOS)
-        if startedForSomeoneHere, #available(iOS 26, *) {
+        if startedForSomeoneHere {
             ContinuedMealEstimates.startIfNeeded(meals: pendingHere.count)
         }
         #endif

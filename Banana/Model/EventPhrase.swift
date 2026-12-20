@@ -180,7 +180,6 @@ enum EventPhrase {
     static func read(_ text: String, now: Date = Date(), defaultDuration: TimeInterval = 3_600) async -> Draft {
         let plain = parse(text, now: now, defaultDuration: defaultDuration)
         #if canImport(FoundationModels)
-        guard #available(iOS 26, macOS 26, *) else { return plain }
         let availability = Intelligence.current
         guard Intelligence.route(.knowledge, given: availability) != .none,
               let (session, chosen) = Intelligence.session(for: .knowledge, instructions: instructions,
@@ -287,7 +286,6 @@ enum EventPhrase {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedEventParts {
     @Guide(description: "What the event is, without the time, place or repeat, e.g. 'Lunch with Sam'")
