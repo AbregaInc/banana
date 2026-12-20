@@ -1989,7 +1989,23 @@ struct MacWeekView: View {
 
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { moveWeek(periodOffset(to: start) - weekOffset) }
-        guard !target.cancelled, target.eventID != nil else { return }
+        guard !target.cancelled else { return }
+        if let taskID = target.taskID {
+            var task = occurrences.occurrences.first(where: {
+                $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+            })
+            if task == nil {
+                await occurrences.recompute()
+                task = occurrences.occurrences.first(where: {
+                    $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+                })
+            }
+            guard let task else { return }
+            if target.start == nil { moveWeek(periodOffset(to: task.start) - weekOffset) }
+            if task.reminderID != nil { editingTask = task }
+            return
+        }
+        guard target.eventID != nil else { return }
         var meeting = BookingPushes.meeting(for: target)
         if meeting == nil {
             await smart.refreshCalendar()
@@ -5329,7 +5345,23 @@ struct WeekView: View {
 
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { showMobileDay(start) }
-        guard !target.cancelled, target.eventID != nil else { return }
+        guard !target.cancelled else { return }
+        if let taskID = target.taskID {
+            var task = occurrences.occurrences.first(where: {
+                $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+            })
+            if task == nil {
+                await occurrences.recompute()
+                task = occurrences.occurrences.first(where: {
+                    $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+                })
+            }
+            guard let task else { return }
+            if target.start == nil { showMobileDay(task.start) }
+            if task.reminderID != nil { editingTask = task }
+            return
+        }
+        guard target.eventID != nil else { return }
         var meeting = BookingPushes.meeting(for: target)
         if meeting == nil {
             await smart.refreshCalendar()

@@ -844,6 +844,18 @@ struct AssistantView: View {
                         .accessibilityIdentifier("assistant.message.error")
                     Text(message.text)
                         .textSelection(.enabled)
+                    if let retryPrompt = retryPrompt(for: message) {
+                        Button {
+                            retry(retryPrompt)
+                        } label: {
+                            Label("Retry", systemImage: "arrow.clockwise")
+                                .frame(minHeight: DS.Row.minHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.inline)
+                        .disabled(conversationActionsDisabled)
+                        .accessibilityIdentifier("assistant.message.error.retry")
+                    }
                 } else {
                     AssistantReplyText(message.text)
                         .accessibilityIdentifier("assistant.message.\(message.role)")
@@ -858,6 +870,22 @@ struct AssistantView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func retryPrompt(for message: AssistantMessage) -> String? {
+        let entries = assistant.messages.map {
+            AssistantRetryPrompt.Entry(id: $0.id, role: $0.role, text: $0.text)
+        }
+        return AssistantRetryPrompt.precedingUserPrompt(forErrorMessageID: message.id, in: entries)
+    }
+
+    private func retry(_ prompt: String) {
+        guard !conversationActionsDisabled else { return }
+        let owner = assistant.historyOwner, selection = assistant.selected
+        Task {
+            guard assistant.historyOwner == owner, assistant.selected == selection else { return }
+            _ = await assistant.send(prompt)
         }
     }
 
@@ -1123,12 +1151,19 @@ private struct SpokenAssistantInput: View {
                     choose: choose,
                     talk: {
                         focused.wrappedValue = false
-                        confirming = true
+                        if AssistantVoiceConsent.shouldShowConfirmation() {
+                            confirming = true
+                        } else {
+                            start()
+                        }
                     },
                     dictate: macDictationTrigger
                 )
                 .alert("Talk to Banana?", isPresented: $confirming) {
-                    Button("Start", action: start)
+                    Button("Start") {
+                        AssistantVoiceConsent.markConfirmed()
+                        start()
+                    }
                     Button("Cancel", role: .cancel) {}
                 } message: {
                     Text("When you pause, Banana sends your words to the selected Assistant, reads the reply aloud and listens again.")
