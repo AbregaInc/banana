@@ -1148,3 +1148,238 @@ test("cold-start space.counts() skips JSON.parse(clocks) when deleted is null an
   assert.deepEqual(JSON.parse(rows(p, "SELECT value FROM meta WHERE key = 'counts'")[0].value), { head: "4", counts: { "podcast.listen": 2, "plan.extra": 1 } });
 });
 
+test("batched sync executes <= 25 SQL statements for 500 new records, <= 15 for 500 idempotent replays, and uses indexed query plans", () => {
+  const digest = (n) => n.toString(16).padStart(64, "0");
+  for (const withBlob of [false, true]) {
+    const p = port();
+    const plans = [];
+    let count = 0;
+    const watched = {
+      transaction: p.transaction,
+      exec(sql, ...args) {
+        count++;
+        if (sql.includes("json_each(?)") && /^\s*(SELECT|DELETE)/i.test(sql)) {
+          const plan = p.exec("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail).join("\n");
+          plans.push({ sql, plan });
+        }
+        return p.exec(sql, ...args);
+      },
+    };
+    syncAs(watched, [], { space: "sp_batch" });
+    if (withBlob) {
+      p.transaction(() => {
+        for (let i = 0; i < 500; i++) space.recordBlob(p, digest(i + 1), 1024, NOW, "notes.voiceNote", "sp_batch");
+      });
+    }
+    const changes = Array.from({ length: 500 }, (_, i) => {
+      const c = clock(NOW, i, "phone");
+      return withBlob
+        ? {
+            type: "notes.voiceNote",
+            id: `vn-${i}`,
+            set: { createdAt: NOW + i, title: `Note ${i}`, audio: { $blob: digest(i + 1), size: 1024, ext: "m4a" } },
+            clocks: { createdAt: c, title: c, audio: c },
+          }
+        : {
+            type: "notes.voiceNote",
+            id: `vn-${i}`,
+            set: { createdAt: NOW + i, title: `Note ${i}` },
+            clocks: { createdAt: c, title: c },
+          };
+    });
+
+    count = 0;
+    const first = syncAs(watched, changes, { space: "sp_batch" });
+    const newCalls = count;
+    assert.deepEqual(first.answer.rejected, []);
+    assert.equal(first.answer.applied.length, 500);
+    assert.equal(first.answer.head, 500);
+    assert.ok(newCalls <= 25, `expected <= 25 port.exec calls for 500 new records (withBlob=${withBlob}), got ${newCalls}`);
+
+    count = 0;
+    const replay = syncAs(watched, changes, { since: first.answer.head, space: "sp_batch" });
+    const replayCalls = count;
+    assert.deepEqual(replay.answer.rejected, []);
+    assert.equal(replay.answer.applied.length, 500);
+    assert.equal(replay.answer.head, 500);
+    assert.equal(replay.accepted.length, 0);
+    assert.ok(replayCalls <= 15, `expected <= 15 port.exec calls for 500 idempotent replays (withBlob=${withBlob}), got ${replayCalls}`);
+
+    const recordPlan = plans.find((entry) => entry.sql.includes("JOIN records r"));
+    assert.ok(recordPlan, "expected batched records prefetch query");
+    assert.match(recordPlan.plan, /SEARCH r USING INDEX sqlite_autoindex_records_1/);
+    assert.doesNotMatch(recordPlan.plan, /SCAN r\b/);
+    if (withBlob) {
+      const blobPlan = plans.find((entry) => entry.sql.includes("JOIN blobs b"));
+      assert.ok(blobPlan, "expected batched blobs prefetch query");
+      assert.match(blobPlan.plan, /SEARCH b USING COVERING INDEX sqlite_autoindex_blobs_1/);
+      assert.doesNotMatch(blobPlan.plan, /SCAN b\b/);
+    }
+  }
+});
+
+test("batched sync merges duplicate (type, id) mutations sequentially and preserves all history rows", () => {
+  const p = port();
+  const res = syncAs(p, [
+    { type: "plan.extra", id: "dup", set: { title: "First", note: "A" }, clocks: { title: clock(NOW, 1), note: clock(NOW, 1) } },
+    { type: "plan.extra", id: "dup", set: { title: "Second" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "dup", set: { title: "Second" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "dup", set: {}, clocks: {}, delete: clock(NOW, 3) },
+    { type: "plan.extra", id: "dup", set: { title: "Back" }, clocks: { title: clock(NOW, 4) } },
+  ]);
+  assert.deepEqual(res.answer.rejected, []);
+  assert.equal(res.answer.head, 4);
+  assert.equal(res.answer.applied.length, 5);
+  assert.deepEqual(res.accepted.map((a) => a.op), ["create", "update", "delete", "update"]);
+  assert.deepEqual(space.read(p, "plan.extra", "dup"), { title: "Back", note: "A" });
+  assert.deepEqual(space.counts(p), { "plan.extra": 1 });
+
+  const rec = rows(p, "SELECT fields, clocks, deleted, seq FROM records WHERE type = 'plan.extra' AND id = 'dup'");
+  assert.equal(rec.length, 1);
+  assert.equal(rec[0].seq, 4);
+  assert.deepEqual(JSON.parse(rec[0].fields), { title: "Back", note: "A" });
+
+  const hist = rows(p, "SELECT seq, before, after FROM history ORDER BY seq");
+  assert.deepEqual(hist.map((h) => h.seq), [1, 2, 3, 4]);
+  assert.equal(hist[0].before, null);
+  assert.deepEqual(JSON.parse(hist[1].before).fields, { title: "First" });
+  assert.deepEqual(JSON.parse(hist[1].after).fields, { title: "Second" });
+  assert.equal(JSON.parse(hist[2].after).deleted, clock(NOW, 3));
+  assert.deepEqual(JSON.parse(hist[3].after).fields, { title: "Back" });
+});
+
+test("batched sync preserves exact rejection ordering across mixed valid, pre-validation, and in-loop rejections", () => {
+  const p = port();
+  const c = clock(NOW);
+  const res = syncAs(p, [
+    { type: "notes.voiceNote", id: "missing-blob", set: { audio: { $blob: sha(9) } }, clocks: { audio: c } },
+    { type: "nope.type", id: "u1", set: { a: 1 }, clocks: { a: c } },
+    { type: "plan.extra", id: "ok1", set: { title: "Valid 1" }, clocks: { title: c } },
+    { type: "plan.extra", id: "big", set: { body: "x".repeat(256 * 1024) }, clocks: { body: c } },
+    { type: "plan.extra", id: "fast", set: { title: "Future" }, clocks: { title: clock(NOW + 10 * 60_000) } },
+    { type: "food.meal", id: "m1", set: { title: "No consent" }, clocks: { title: c } },
+    { type: "plan.extra", id: "ok2", set: { title: "Valid 2" }, clocks: { title: clock(NOW, 1) } },
+    "bad-item",
+  ], { platform: "mac" });
+
+  assert.deepEqual(res.answer.rejected, [
+    { type: "notes.voiceNote", id: "missing-blob", reason: "blob_missing" },
+    { type: "nope.type", id: "u1", reason: "unknown_type" },
+    { type: "plan.extra", id: "big", reason: "too_large" },
+    { type: "plan.extra", id: "fast", reason: "clock" },
+    { type: "food.meal", id: "m1", reason: "consent" },
+    { type: null, id: null, reason: "bad" },
+  ]);
+  assert.deepEqual(res.answer.applied.map((a) => a.id), ["ok1", "ok2"]);
+  assert.equal(res.answer.head, 2);
+});
+
+test("batched sync enforces storage_limit and budget_initializing mid-batch while allowing removing deletes", () => {
+  const p = port();
+  const limits = { blobCount: 10, blobBytes: 1000, historyCount: 2, historyBytes: 10_000 };
+  const first = syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One" }, clocks: { title: clock(NOW, 1) } },
+    { type: "plan.extra", id: "e2", set: { title: "Two" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "e3", set: { title: "Three" }, clocks: { title: clock(NOW, 3) } },
+    { type: "plan.extra", id: "e1", set: {}, clocks: {}, delete: clock(NOW, 4) },
+  ], { limits });
+
+  assert.deepEqual(first.answer.rejected, [{ type: "plan.extra", id: "e3", reason: "storage_limit" }]);
+  assert.deepEqual(first.answer.applied.map((a) => a.id), ["e1", "e2", "e1"]);
+  assert.equal(first.answer.head, 3);
+  assert.equal(space.read(p, "plan.extra", "e1"), null);
+  assert.deepEqual(space.read(p, "plan.extra", "e2"), { title: "Two" });
+  assert.equal(rows(p, "SELECT edits FROM space_usage WHERE singleton=1")[0].edits, 3);
+
+  const bytePort = port();
+  const smallChange = { type: "plan.extra", id: "b1", set: { title: "A" }, clocks: { title: clock(NOW, 1) } };
+  const largeChange = { type: "plan.extra", id: "b2", set: { title: "X".repeat(500) }, clocks: { title: clock(NOW, 2) } };
+  const byteRes = syncAs(bytePort, [smallChange, largeChange], {
+    limits: { blobCount: 10, blobBytes: 1000, historyCount: 100, historyBytes: 200 },
+  });
+  assert.deepEqual(byteRes.answer.applied.map((a) => a.id), ["b1"]);
+  assert.deepEqual(byteRes.answer.rejected, [{ type: "plan.extra", id: "b2", reason: "storage_limit" }]);
+  assert.equal(rows(bytePort, "SELECT edits FROM space_usage WHERE singleton=1")[0].edits, 1);
+
+  const initPort = port();
+  initPort.exec("CREATE TABLE records (type TEXT NOT NULL, id TEXT NOT NULL, fields TEXT NOT NULL, clocks TEXT NOT NULL, deleted TEXT, seq INTEGER NOT NULL, PRIMARY KEY (type, id))");
+  initPort.exec("CREATE TABLE history (seq INTEGER NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, before TEXT, after TEXT NOT NULL)");
+  initPort.exec("CREATE TABLE blobs (sha TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, tier TEXT NOT NULL)");
+  initPort.exec("INSERT INTO records VALUES ('plan.extra', 'existing', '{\"title\":\"Keep\"}', ?, NULL, 1)", JSON.stringify({ title: clock(NOW) }));
+  for (let n = 1; n <= 130; n++) {
+    initPort.exec("INSERT INTO history VALUES (?, 'plan.extra', 'old', 'phone', ?, NULL, '{\"a\":1}')", n, NOW);
+  }
+  const initRes = syncAs(initPort, [
+    { type: "plan.extra", id: "blocked", set: { title: "No" }, clocks: { title: clock(NOW, 1) } },
+    { type: "plan.extra", id: "existing", set: {}, clocks: {}, delete: clock(NOW, 2) },
+  ]);
+  assert.deepEqual(initRes.answer.rejected, [{ type: "plan.extra", id: "blocked", reason: "budget_initializing" }]);
+  assert.deepEqual(initRes.answer.applied.map((a) => a.id), ["existing"]);
+  assert.equal(space.read(initPort, "plan.extra", "existing"), null);
+});
+
+test('batched sync keep "latest" blob replacement handles mid-batch blob_missing, same-batch create+replace, and shared refs', () => {
+  const p = port();
+  const plans = [];
+  const watched = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.includes("json_each(?)") && (sql.includes("blob_refs") || sql.includes("DELETE FROM blobs"))) {
+        const plan = p.exec("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail).join("\n");
+        plans.push({ sql, plan });
+      }
+      return p.exec(sql, ...args);
+    },
+  };
+  space.setConsent(watched, "health", { version: "1", at: NOW });
+  for (const n of [1, 2, 3, 4, 5, 6]) space.recordBlob(watched, sha(n), n * 10, NOW, "health.snapshot", "sp_acc");
+
+  const snap = (id, n, ms) => ({ type: "health.snapshot", id, set: { v: { $blob: sha(n), ext: "json" } }, clocks: { v: clock(ms) } });
+  const work = (id, n, ms) => ({ type: "health.workout", id, set: { samples: { $blob: sha(n) } }, clocks: { samples: clock(ms) } });
+
+  syncAs(watched, [snap("hub", 1, NOW)], { space: "sp_acc" });
+
+  const replaced = syncAs(watched, [
+    snap("hub", 2, NOW + 1),
+    work("w-late", 1, NOW + 2),
+  ], { space: "sp_acc" });
+  assert.equal(replaced.trashed, 1);
+  assert.deepEqual(replaced.answer.applied.map((a) => a.id), ["hub"]);
+  assert.deepEqual(replaced.answer.rejected, [{ type: "health.workout", id: "w-late", reason: "blob_missing" }]);
+  assert.deepEqual(space.trashList(watched, 10).shas, [sha(1)]);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ?", sha(1)).length, 0);
+
+  const sameBatch = syncAs(watched, [
+    snap("hub2", 3, NOW + 3),
+    snap("hub2", 4, NOW + 4),
+    work("w-gone", 3, NOW + 5),
+  ], { space: "sp_acc" });
+  assert.equal(sameBatch.trashed, 1);
+  assert.deepEqual(sameBatch.answer.rejected, [{ type: "health.workout", id: "w-gone", reason: "blob_missing" }]);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ?", sha(3)).length, 0);
+  assert.deepEqual(space.trashList(watched, 10).shas, [sha(1), sha(3)]);
+
+  syncAs(watched, [snap("hub3", 5, NOW + 6)], { space: "sp_acc" });
+  const shared = syncAs(watched, [
+    work("w-keep", 5, NOW + 7),
+    snap("hub3", 6, NOW + 8),
+    work("w-also", 5, NOW + 9),
+  ], { space: "sp_acc" });
+  assert.equal(shared.trashed, 0);
+  assert.deepEqual(shared.answer.rejected, []);
+  assert.equal(rows(watched, "SELECT 1 FROM blobs WHERE sha = ?", sha(5)).length, 1);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ? AND type = 'health.snapshot' AND id = 'hub3'", sha(5)).length, 0);
+
+  const refPrefetch = plans.find((entry) => entry.sql.includes("JOIN blob_refs r ON r.sha = j.value"));
+  assert.ok(refPrefetch, "expected batched blob_refs prefetch");
+  assert.match(refPrefetch.plan, /SEARCH r USING INDEX blob_refs_sha/);
+
+  const refDelete = plans.find((entry) => entry.sql.includes("DELETE FROM blob_refs"));
+  assert.ok(refDelete, "expected batched blob_refs delete");
+  assert.match(refDelete.plan, /SEARCH r USING INDEX blob_refs_sha/);
+
+  const blobDelete = plans.find((entry) => entry.sql.includes("DELETE FROM blobs"));
+  assert.ok(blobDelete, "expected batched blobs delete");
+  assert.match(blobDelete.plan, /SEARCH blobs USING COVERING INDEX sqlite_autoindex_blobs_1/);
+});
+

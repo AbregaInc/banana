@@ -199,7 +199,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const startHead = Number(meta(port, "head") ?? 0);
     const startHlc = meta(port, "hlc") ?? "";
     let head = startHead, hlc = startHlc;
-    let webRevisions;
+    const webRevisionUpdates = new Map();
     const countDeltas = new Map();
     const most = now + MOST_AHEAD;
     const applied = [], rejected = [], accepted = [];
@@ -207,16 +207,88 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     const budgetReady = !changes.length || advanceBudget(port);
     const budget = changes.length ? port.exec("SELECT edits,edit_bytes FROM space_usage WHERE singleton=1")[0] : null;
 
+    const prepared = [];
+    const wantedKeys = new Map();
+    const wantedBlobs = new Set();
+    let hasLatestKeep = false;
     for (const raw of changes) {
       const checked = check(raw, platform, consents);
       const key = { type: typeof raw?.type === "string" ? raw.type : null, id: typeof raw?.id === "string" ? raw.id : null };
-      if (checked.reason) { rejected.push({ ...key, reason: checked.reason }); continue; }
+      if (checked.reason) { prepared.push({ key, reason: checked.reason }); continue; }
       const { entry, change } = checked;
-      if (Object.values(change.clocks).some((c) => tooFar(c, most)) || tooFar(change.delete, most)) { rejected.push({ ...key, reason: "clock" }); continue; }
+      if (Object.values(change.clocks).some((c) => tooFar(c, most)) || tooFar(change.delete, most)) {
+        prepared.push({ key, reason: "clock" });
+        continue;
+      }
+      const recordKey = `${key.type}\0${key.id}`;
       const named = [...refsIn(change.set, new Set())];
-      if (named.some((sha) => !port.exec("SELECT 1 AS x FROM blobs WHERE sha = ?", sha).length)) { rejected.push({ ...key, reason: "blob_missing" }); continue; }
+      if (!wantedKeys.has(recordKey)) wantedKeys.set(recordKey, [key.type, key.id]);
+      for (const sha of named) wantedBlobs.add(sha);
+      if (entry.keep === "latest") hasLatestKeep = true;
+      prepared.push({ key, recordKey, entry, change, named });
+    }
 
-      const before = parseRecord(port.exec("SELECT fields, clocks, deleted FROM records WHERE type = ? AND id = ?", key.type, key.id)[0]) ?? null;
+    const recordMap = new Map();
+    if (wantedKeys.size) {
+      const rows = port.exec(
+        `SELECT r.type, r.id, r.fields, r.clocks, r.deleted
+         FROM json_each(?) j
+         JOIN records r ON r.type = json_extract(j.value, '$[0]') AND r.id = json_extract(j.value, '$[1]')`,
+        JSON.stringify([...wantedKeys.values()]),
+      );
+      for (const row of rows) recordMap.set(`${row.type}\0${row.id}`, parseRecord(row));
+    }
+
+    const candidateLatestShas = new Set();
+    if (hasLatestKeep) {
+      for (const item of prepared) {
+        if (item.reason || item.entry.keep !== "latest") continue;
+        for (const sha of item.named) candidateLatestShas.add(sha);
+        const existing = recordMap.get(item.recordKey);
+        if (existing) {
+          for (const sha of refsIn(existing.fields, new Set())) {
+            candidateLatestShas.add(sha);
+            wantedBlobs.add(sha);
+          }
+        }
+      }
+    }
+
+    const existingBlobs = new Set();
+    if (wantedBlobs.size) {
+      const rows = port.exec(
+        "SELECT b.sha FROM json_each(?) j JOIN blobs b ON b.sha = j.value",
+        JSON.stringify([...wantedBlobs]),
+      );
+      for (const row of rows) existingBlobs.add(row.sha);
+    }
+
+    const blobOwners = new Map();
+    if (candidateLatestShas.size) {
+      const rows = port.exec(
+        "SELECT r.sha, r.type, r.id FROM json_each(?) j JOIN blob_refs r ON r.sha = j.value",
+        JSON.stringify([...candidateLatestShas]),
+      );
+      for (const row of rows) {
+        let owners = blobOwners.get(row.sha);
+        if (!owners) { owners = new Set(); blobOwners.set(row.sha, owners); }
+        owners.add(`${row.type}\0${row.id}`);
+      }
+    }
+
+    const pendingRecords = new Map();
+    const pendingHistory = [];
+    const pendingBlobRefs = [];
+    const removedBlobRefs = new Map();
+    const deletedBlobRefSeq = new Map();
+    const blobsToDelete = new Set();
+
+    for (const item of prepared) {
+      if (item.reason) { rejected.push({ ...item.key, reason: item.reason }); continue; }
+      const { key, recordKey, entry, change, named } = item;
+      if (named.some((sha) => !existingBlobs.has(sha))) { rejected.push({ ...key, reason: "blob_missing" }); continue; }
+
+      const before = recordMap.get(recordKey) ?? null;
       const after = merge(before, change, entry.merge);
       const fieldsText = canonical(after.fields);
       if (bytes(fieldsText) > MOST_FIELD_BYTES) { rejected.push({ ...key, reason: "too_large" }); continue; }
@@ -240,30 +312,35 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         budget.edit_bytes += cost;
         head++;
         if (beforeVisible !== afterVisible) countDeltas.set(key.type, (countDeltas.get(key.type) ?? 0) + (afterVisible ? 1 : -1));
-        if(WEB_STATUS_TYPES.has(key.type)){
-          const beforeContent=beforeVisible?canonical(before.fields):null;
-          const afterContent=afterVisible?fieldsText:null;
-          if(beforeContent!==afterContent){
-            webRevisions??=JSON.parse(meta(port,"web-revisions")??"{}");
-            webRevisions[key.type]=head;
+        if (WEB_STATUS_TYPES.has(key.type)) {
+          const beforeContent = beforeVisible ? canonical(before.fields) : null;
+          const afterContent = afterVisible ? fieldsText : null;
+          if (beforeContent !== afterContent) webRevisionUpdates.set(key.type, head);
+        }
+        recordMap.set(recordKey, after);
+        pendingRecords.set(recordKey, [key.type, key.id, fieldsText, canonical(after.clocks), after.deleted, head]);
+        pendingHistory.push([head, key.type, key.id, String(device), now, previous, current]);
+        for (const sha of refsIn(d.after.fields, new Set())) {
+          pendingBlobRefs.push([sha, key.type, key.id, head]);
+          if (candidateLatestShas.has(sha)) {
+            let owners = blobOwners.get(sha);
+            if (!owners) { owners = new Set(); blobOwners.set(sha, owners); }
+            owners.add(recordKey);
           }
         }
-        port.exec(
-          `INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT (type, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks, deleted = excluded.deleted, seq = excluded.seq`,
-          key.type, key.id, fieldsText, canonical(after.clocks), after.deleted, head);
-        port.exec("INSERT INTO history (seq, type, id, device, at, before, after) VALUES (?, ?, ?, ?, ?, ?, ?)",
-          head, key.type, key.id, String(device), now, previous, current);
-        for (const sha of refsIn(d.after.fields, new Set())) port.exec("INSERT INTO blob_refs (sha, type, id, seq) VALUES (?, ?, ?, ?)", sha, key.type, key.id, head);
         if (entry.keep === "latest" && before) {
           const still = refsIn(after.fields, new Set());
           for (const sha of refsIn(before.fields, new Set())) {
             if (still.has(sha)) continue;
-            port.exec("DELETE FROM blob_refs WHERE sha = ? AND type = ? AND id = ?", sha, key.type, key.id);
-            if (port.exec("SELECT 1 AS x FROM blob_refs WHERE sha = ? LIMIT 1", sha).length) continue;
-            if (!port.exec("SELECT 1 AS x FROM blobs WHERE sha = ?", sha).length) continue;
-            port.exec("DELETE FROM blobs WHERE sha = ?", sha);
-            port.exec("INSERT INTO trash (sha) VALUES (?) ON CONFLICT (sha) DO NOTHING", sha);
+            const refKey = `${sha}\0${recordKey}`;
+            removedBlobRefs.set(refKey, [sha, key.type, key.id]);
+            deletedBlobRefSeq.set(refKey, head);
+            const owners = blobOwners.get(sha);
+            owners?.delete(recordKey);
+            if (owners && owners.size > 0) continue;
+            if (!existingBlobs.has(sha)) continue;
+            existingBlobs.delete(sha);
+            blobsToDelete.add(sha);
             trashed++;
           }
         }
@@ -273,6 +350,57 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
           : { type: key.type, op, day: dayOf(entry, after.fields), fields: Object.fromEntries(entry.analytics.filter((f) => own(after.fields, f)).map((f) => [f, after.fields[f]])) });
       }
       applied.push({ ...key, clocks: after.clocks, deleted: after.deleted });
+    }
+
+    if (pendingRecords.size) {
+      port.exec(
+        `INSERT INTO records (type, id, fields, clocks, deleted, seq)
+         SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
+                json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]')
+         FROM json_each(?) j
+         WHERE true
+         ON CONFLICT (type, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks, deleted = excluded.deleted, seq = excluded.seq`,
+        JSON.stringify([...pendingRecords.values()]),
+      );
+    }
+    if (pendingHistory.length) {
+      port.exec(
+        `INSERT INTO history (seq, type, id, device, at, before, after)
+         SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
+                json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'),
+                json_extract(j.value, '$[6]')
+         FROM json_each(?) j`,
+        JSON.stringify(pendingHistory),
+      );
+    }
+    if (removedBlobRefs.size) {
+      port.exec(
+        `DELETE FROM blob_refs
+         WHERE rowid IN (
+           SELECT r.rowid FROM json_each(?) j
+           JOIN blob_refs r
+             ON r.sha = json_extract(j.value, '$[0]')
+            AND +r.type = json_extract(j.value, '$[1]')
+            AND r.id = json_extract(j.value, '$[2]')
+         )`,
+        JSON.stringify([...removedBlobRefs.values()]),
+      );
+    }
+    const finalBlobRefs = deletedBlobRefSeq.size
+      ? pendingBlobRefs.filter(([sha, type, id, seq]) => seq > (deletedBlobRefSeq.get(`${sha}\0${type}\0${id}`) ?? -1))
+      : pendingBlobRefs;
+    if (finalBlobRefs.length) {
+      port.exec(
+        `INSERT INTO blob_refs (sha, type, id, seq)
+         SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]')
+         FROM json_each(?) j`,
+        JSON.stringify(finalBlobRefs),
+      );
+    }
+    if (blobsToDelete.size) {
+      const shasJson = JSON.stringify([...blobsToDelete]);
+      port.exec("DELETE FROM blobs WHERE sha IN (SELECT value FROM json_each(?))", shasJson);
+      port.exec("INSERT OR IGNORE INTO trash (sha) SELECT value FROM json_each(?)", shasJson);
     }
     if (head !== startHead) {
       setMeta(port, "head", head);
@@ -286,7 +414,11 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
         setMeta(port, "counts", JSON.stringify({ head: String(head), counts: cached }));
       }
     }
-    if (webRevisions) setMeta(port, "web-revisions", JSON.stringify(webRevisions));
+    if (webRevisionUpdates.size) {
+      const webRevisions = JSON.parse(meta(port, "web-revisions") ?? "{}");
+      for (const [type, seq] of webRevisionUpdates) webRevisions[type] = seq;
+      setMeta(port, "web-revisions", JSON.stringify(webRevisions));
+    }
     if (hlc !== startHlc) setMeta(port, "hlc", hlc);
     if (space && (trashed || meta(port, "space") === null)) setMeta(port, "space", space);
 
