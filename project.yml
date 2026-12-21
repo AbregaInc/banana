@@ -669,6 +669,7 @@ targets:
       - path: Banana/Model/CalendarDayClockGeometry.swift
       - path: Banana/Model/CalendarMobileFrames.swift
       - path: Banana/Model/CalendarWeekEdge.swift
+      - path: Banana/Views/CalendarViewportEnvironment.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
       - path: Banana/Model/PendingChanges.swift

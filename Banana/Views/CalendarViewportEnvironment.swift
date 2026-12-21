@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 
 private struct CalendarNativeCellKey: EnvironmentKey {
@@ -46,5 +47,33 @@ enum CalendarViewportAttributes {
             if next.isEmpty { attributes = [] }
         }
         return changed
+    }
+}
+
+struct CalendarViewportMembershipEdits: Equatable {
+    struct Move: Equatable {
+        let from: IndexPath
+        let to: IndexPath
+    }
+
+    var removed: [IndexPath]
+    var inserted: [IndexPath]
+    var moved: [Move] = []
+
+    static func diff(from oldIDs: [String], to newIDs: [String]) -> CalendarViewportMembershipEdits? {
+        let oldSet = Set(oldIDs), newSet = Set(newIDs)
+        guard oldSet.count == oldIDs.count, newSet.count == newIDs.count, !oldSet.isDisjoint(with: newSet)
+        else { return nil }
+        let removed = oldIDs.indices.filter { !newSet.contains(oldIDs[$0]) }.map { IndexPath(indexes: [0, $0]) }
+        let inserted = newIDs.indices.filter { !oldSet.contains(newIDs[$0]) }.map { IndexPath(indexes: [0, $0]) }
+        var edits = CalendarViewportMembershipEdits(removed: removed, inserted: inserted)
+        if !oldIDs.lazy.filter(newSet.contains).elementsEqual(newIDs.lazy.filter(oldSet.contains)) {
+            let destination = Dictionary(uniqueKeysWithValues: zip(newIDs, newIDs.indices))
+            for (source, id) in oldIDs.enumerated() {
+                guard let target = destination[id], target != source else { continue }
+                edits.moved.append(Move(from: IndexPath(indexes: [0, source]), to: IndexPath(indexes: [0, target])))
+            }
+        }
+        return edits
     }
 }
