@@ -77,7 +77,7 @@ def about(url: str | None) -> str:
     if url is None:
         get = "Banana for Mac is available as a direct download. iPhone and iPad use the public TestFlight beta."
     else:
-        get = f'Banana is on the <a href="{url}">App Store</a> for iPhone, iPad and Mac.'
+        get = f'Banana is on the <a href="{url}">App Store</a> for iPhone, iPad, and Mac.'
     return f'<p>{get} Calendar and <a href="/email/">Email</a> require a Google account.</p>'
 
 
