@@ -889,7 +889,7 @@ private struct ShellPageModifier: ViewModifier {
             .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
             .toolbarVisibility(switcher ? .automatic : .hidden, for: .tabBar)
-            .background(TabBarHider(shows: switcher))
+            .background { TabBarHider(shows: switcher) }
     }
 }
 

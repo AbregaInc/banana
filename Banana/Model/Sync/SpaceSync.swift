@@ -15,6 +15,7 @@ actor SpaceSync {
         var log: @Sendable (String) -> Void = { _ in }
         var holdWhilePassing: (@Sendable (_ reason: String) async -> @Sendable () async -> Void)?
         var uploadsAtOnce = 4
+        var downloadsAtOnce = 4
 
         init(device: String, isHub: Bool, catalog: DataCatalog, space: String? = nil) {
             self.device = device
@@ -761,11 +762,21 @@ actor SpaceSync {
     }
 
     private func drainBlobs() async {
+        let most = max(1, config.downloadsAtOnce)
         while !stopped, !Task.isCancelled {
             guard let due = read({ try $0.dueBlobs(now: self.nowMs, limit: 20) }), !due.isEmpty else { break }
-            for wanted in due {
-                guard !stopped else { break }
-                await fetch(wanted)
+            await withTaskGroup(of: Void.self) { group in
+                var running = 0
+                for wanted in due {
+                    guard !stopped, !Task.isCancelled else { break }
+                    if running >= most {
+                        await group.next()
+                        running -= 1
+                    }
+                    guard !stopped, !Task.isCancelled else { break }
+                    group.addTask { await self.fetch(wanted) }
+                    running += 1
+                }
             }
         }
         blobDrain = nil

@@ -80,4 +80,31 @@ final class GoogleTokenMinterTests: XCTestCase {
             XCTAssertNil(GoogleTokenMinter.token(from: Data(json.utf8), now: Date()))
         }
     }
+
+    func testReconnectGuidanceMapsReasonsToPlainLanguage() {
+        let cases: [(reason: String?, expectedSubstring: String)] = [
+            ("invalid_grant: Token has been expired or revoked.", "revoked"),
+            ("invalid_grant: Token has been expired.", "expired"),
+            ("invalid_grant", "expired or was revoked"),
+            ("unauthorized_client", "Reconnect this account"),
+            ("access_denied", "Google Calendar permission"),
+            (nil, "Google signed this account out"),
+            ("unexpected_upstream_code", "Google signed this account out"),
+        ]
+
+        for item in cases {
+            let message = GoogleTokenMinter.reconnectGuidance(for: item.reason)
+            XCTAssertTrue(message.localizedCaseInsensitiveContains(item.expectedSubstring))
+            XCTAssertFalse(message.contains("Google said:"))
+            XCTAssertFalse(message.contains("invalid_grant"))
+            XCTAssertFalse(message.contains("unauthorized_client"))
+            XCTAssertFalse(message.contains("access_denied"))
+        }
+
+        let description = GoogleTokenMinter.MintError.credentialRejected(
+            reason: "invalid_grant: Token has been expired or revoked."
+        ).errorDescription ?? ""
+        XCTAssertFalse(description.contains("Google said:"))
+        XCTAssertFalse(description.contains("invalid_grant"))
+    }
 }

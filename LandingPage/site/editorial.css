@@ -242,3 +242,5 @@
 .comparison-groups section+section{margin-top:30px}
 @media(max-width:650px){.email-proof{grid-template-columns:1fr;gap:17px}}
 @media(max-width:650px){.email-intro{padding-block:24px 14px}.email-proof{margin-top:12px}}
+.mascot{display:grid;grid-template-columns:clamp(64px,14vw,96px) 1fr;gap:clamp(14px,3vw,24px);align-items:start;margin-bottom:22px}
+.mascot p{margin:0}

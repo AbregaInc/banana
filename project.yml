@@ -565,6 +565,7 @@ targets:
       - path: Banana/Pi/MeetingIntelligence.swift
       - path: Banana/Pi/AssistantHistoryFiles.swift
       - path: Banana/Pi/AssistantComposerDraftState.swift
+      - path: Banana/Pi/AssistantWorkspaceDraftState.swift
       - path: Banana/Pi/AssistantMarkdownCache.swift
       - path: Banana/Pi/AssistantStreamingState.swift
       - path: Banana/Pi/PiSampleMeals.swift
@@ -611,6 +612,7 @@ targets:
       - path: Banana/Model/CalendarWriteBackPolicy.swift
       - path: Banana/Model/TravelBlockPolicy.swift
       - path: Banana/Model/TravelPlaces.swift
+      - path: Banana/Model/TravelRouteCache.swift
       - path: Banana/Views/FiveMinuteTimeWheel.swift
       - path: BananaTests/FiveMinuteGridTests.swift
       - path: Shared/FitnessModels.swift
@@ -669,6 +671,7 @@ targets:
       - path: Banana/Model/CalendarDayClockGeometry.swift
       - path: Banana/Model/CalendarMobileFrames.swift
       - path: Banana/Model/CalendarWeekEdge.swift
+      - path: Banana/Views/CalendarViewportEnvironment.swift
       - path: Banana/Model/ZoomTapGate.swift
       - path: Banana/Model/PendingRemovals.swift
       - path: Banana/Model/PendingChanges.swift
@@ -765,6 +768,7 @@ targets:
       - path: Banana/Model/PlanMode.swift
       - path: Banana/Model/PageChromeRules.swift
       - path: Banana/Model/AppModules.swift
+      - path: Banana/Model/SettingsSearchCatalog.swift
       - path: Banana/Model/Demo/DemoWorkspace.swift
       - path: Banana/Model/Demo/DemoFixtures.swift
       - path: Banana/Model/PlanPrompt.swift
@@ -788,6 +792,8 @@ targets:
       - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/BananaDesign.swift
       - path: Banana/Model/CommandMenuDateParser.swift
+      - path: Banana/Model/MacKeyRouter.swift
+      - path: Banana/Model/MacCommandRegistry.swift
       - path: Banana/Model/GoogleTokenMinter.swift
       - path: Banana/Model/FlightParser.swift
       - path: Banana/Model/AirportTable.swift
@@ -831,6 +837,8 @@ targets:
       - path: BananaTests/SupplementLabelExtractorTests.swift
       - path: Banana/Model/SupplementCatalogSearch.swift
       - path: BananaTests/SupplementCatalogSearchTests.swift
+      - path: Banana/Model/SupplementEditorDraft.swift
+      - path: BananaTests/SupplementEditorDraftTests.swift
       - path: Banana/Model/GenericFoodCatalog.swift
       - path: Banana/Resources/GenericFoods.json
       - path: Banana/Model/FoodDatabase.swift
@@ -925,6 +933,7 @@ targets:
       - path: Banana/Model/Sync/Adapters/AssistantConversationAdapter.swift
       - path: Banana/Model/Sync/Adapters/MessagingRelaySync.swift
       - path: Banana/Model/WhatsAppRelayUpload.swift
+      - path: Banana/Model/WhatsAppThreadLoadState.swift
       - path: Banana/Model/WhatsAppPeerArchive.swift
       - path: Banana/Model/WhatsAppPortraits.swift
       - path: Banana/Model/WhatsAppMediaFile.swift

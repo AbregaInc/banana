@@ -37,7 +37,7 @@ struct MacMailRefusal: Error, CustomStringConvertible {
         The suite does not quit it for you and has touched nothing.
 
         """
-        FileHandle.standardError.write(Data(text.utf8))
+        try? FileHandle.standardError.write(contentsOf: Data(text.utf8))
         return MacMailRefusal(description: text)
     }
 }

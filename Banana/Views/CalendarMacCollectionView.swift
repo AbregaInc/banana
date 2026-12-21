@@ -2,14 +2,8 @@
 import AppKit
 import SwiftUI
 
-private enum CalendarMacCellGraphPolicy {
-    static let retainsGraph: Bool = {
-        #if DEBUG
-        ProcessInfo.processInfo.arguments.contains("--calendar-stable-cell-graph")
-        #else
-        false
-        #endif
-    }()
+enum CalendarMacCellGraphPolicy {
+    static let retainsGraph = true
 }
 
 struct CalendarMacViewportItem {
@@ -17,7 +11,42 @@ struct CalendarMacViewportItem {
     let frame: CGRect
     var zIndex: Int = 0
     var allowsHitTesting = true
+    var contentKey: AnyHashable? = nil
     let content: () -> AnyView
+}
+
+struct CalendarMacEnvironmentToken: Equatable, Hashable {
+    let colorScheme: ColorScheme
+    let colorSchemeContrast: ColorSchemeContrast
+    let dynamicTypeSize: DynamicTypeSize
+    let layoutDirection: LayoutDirection
+    let legibilityWeight: LegibilityWeight?
+    let reduceTransparency: Bool
+    let reduceMotion: Bool
+    let differentiateWithoutColor: Bool
+    let isEnabled: Bool
+    let displayScale: CGFloat
+    let localeIdentifier: String
+    let timeZoneIdentifier: String
+    let calendarIdentifier: Calendar.Identifier
+    let firstWeekday: Int
+
+    init(_ environment: EnvironmentValues) {
+        colorScheme = environment.colorScheme
+        colorSchemeContrast = environment.colorSchemeContrast
+        dynamicTypeSize = environment.dynamicTypeSize
+        layoutDirection = environment.layoutDirection
+        legibilityWeight = environment.legibilityWeight
+        reduceTransparency = environment.accessibilityReduceTransparency
+        reduceMotion = environment.accessibilityReduceMotion
+        differentiateWithoutColor = environment.accessibilityDifferentiateWithoutColor
+        isEnabled = environment.isEnabled
+        displayScale = environment.displayScale
+        localeIdentifier = environment.locale.identifier
+        timeZoneIdentifier = environment.timeZone.identifier
+        calendarIdentifier = environment.calendar.identifier
+        firstWeekday = environment.calendar.firstWeekday
+    }
 }
 
 struct CalendarMacSlotAction {
@@ -131,11 +160,22 @@ final class CalendarMacScrollView: NSScrollView {
     deinit { idleTimer?.invalidate() }
 }
 
-private final class CalendarMacEventItem: NSCollectionViewItem {
+final class CalendarMacEventItem: NSCollectionViewItem {
     private var hosting: NSHostingView<AnyView>?
+    var hostedContent: AnyView? { hosting?.rootView }
+    private(set) var hostedID: String?
+    private(set) var hostedContentKey: AnyHashable?
+    private(set) var hostedEnvironment: CalendarMacEnvironmentToken?
+    private(set) var hostAssignments = 0
+
     override func loadView() { view = CalendarMacCellView(frame: .zero) }
     func setHitTesting(_ enabled: Bool) { (view as? CalendarMacCellView)?.acceptsInput = enabled }
-    func setContent(_ content: AnyView) {
+    func matches(id: String, contentKey: AnyHashable?, environment: CalendarMacEnvironmentToken) -> Bool {
+        guard hosting != nil, let contentKey else { return false }
+        return hostedID == id && hostedContentKey == contentKey && hostedEnvironment == environment
+    }
+    func setContent(_ content: AnyView, id: String, contentKey: AnyHashable?,
+                    environment: CalendarMacEnvironmentToken) {
         if let hosting { hosting.rootView = content }
         else {
             let host = NSHostingView(rootView: content)
@@ -145,12 +185,10 @@ private final class CalendarMacEventItem: NSCollectionViewItem {
             view.addSubview(host)
             hosting = host
         }
-    }
-    override func prepareForReuse() {
-        super.prepareForReuse()
-        if !CalendarMacCellGraphPolicy.retainsGraph {
-            hosting?.rootView = AnyView(EmptyView())
-        }
+        hostedID = id
+        hostedContentKey = contentKey
+        hostedEnvironment = environment
+        hostAssignments += 1
     }
 }
 
@@ -158,6 +196,7 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
     let items: [CalendarMacViewportItem]
     let contentSize: CGSize
     let background: AnyView
+    var backgroundKey: AnyHashable? = nil
     let initialOffset: CGFloat?
     var activeID: String?
     let onOffset: (CGFloat) -> Void
@@ -181,6 +220,12 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         private let backgroundHost = NSHostingView(rootView: AnyView(EmptyView()))
         private var items: [CalendarMacViewportItem] { layout.items }
         private var environment = EnvironmentValues()
+        private var environmentToken = CalendarMacEnvironmentToken(EnvironmentValues())
+        private var movingContent: [String: (key: AnyHashable, view: AnyView)] = [:]
+        private var renderedBackgroundKey: AnyHashable?
+        private var renderedBackgroundSize: CGSize?
+        private var renderedBackgroundEnvironment: CalendarMacEnvironmentToken?
+        private(set) var backgroundAssignments = 0
         private var observer: NSObjectProtocol?
         private var scrollEndObserver: NSObjectProtocol?
         private var slotMenuMonitor: Any?
@@ -239,32 +284,77 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         }
 
         func update(_ input: CalendarMacCollectionViewport, environment: EnvironmentValues) {
+            let nextEnvironmentToken = CalendarMacEnvironmentToken(environment)
             let changedIDs = !items.elementsEqual(input.items) { $0.id == $1.id }
-            let changedFrames = layout.replaceItems(input.items)
+            let edits = changedIDs && collection.numberOfSections > 0
+                && collection.numberOfItems(inSection: 0) == items.count
+                ? CalendarViewportMembershipEdits.diff(from: items.map(\.id), to: input.items.map(\.id))
+                : nil
             RenderStats.note("Grid.push")
-            if changedFrames { RenderStats.note("Grid.relayout") }
-            if changedIDs { RenderStats.note("Grid.reload") }
             self.environment = environment
+            self.environmentToken = nextEnvironmentToken
             onOffset = input.onOffset
             onScrollEnd = input.onScrollEnd
             slotActions = input.slotActions
-            backgroundHost.rootView = AnyView(input.background
-                .frame(width: input.contentSize.width, height: input.contentSize.height, alignment: .topLeading)
-                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
-                .environment(\.self, environment))
-            let activeIndex = input.activeID.flatMap { id in items.firstIndex { $0.id.hasSuffix("|" + id) } }
-            if changedFrames || layout.size != input.contentSize || layout.activeIndex != activeIndex {
-                layout.size = input.contentSize
-                layout.activeIndex = activeIndex
-                collection.setFrameSize(input.contentSize)
-                layout.invalidateLayout()
+            let shouldUpdateBackground: Bool
+            if let backgroundKey = input.backgroundKey {
+                shouldUpdateBackground = renderedBackgroundKey != backgroundKey
+                    || renderedBackgroundSize != input.contentSize
+                    || renderedBackgroundEnvironment != nextEnvironmentToken
+            } else {
+                shouldUpdateBackground = true
             }
-            if changedIDs { collection.reloadData() }
-            else {
+            if shouldUpdateBackground {
+                backgroundHost.rootView = AnyView(input.background
+                    .frame(width: input.contentSize.width, height: input.contentSize.height, alignment: .topLeading)
+                    .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: .topLeading)
+                    .environment(\.self, environment))
+                renderedBackgroundKey = input.backgroundKey
+                renderedBackgroundSize = input.contentSize
+                renderedBackgroundEnvironment = nextEnvironmentToken
+                backgroundAssignments += 1
+                RenderStats.note("Grid.background")
+            }
+            let activeIndex = input.activeID.flatMap { id in input.items.firstIndex { $0.id.hasSuffix("|" + id) } }
+            func updateLayout() {
+                let changedFrames = layout.replaceItems(input.items)
+                if changedFrames { RenderStats.note("Grid.relayout") }
+                if changedFrames || layout.size != input.contentSize || layout.activeIndex != activeIndex {
+                    layout.size = input.contentSize
+                    layout.activeIndex = activeIndex
+                    collection.setFrameSize(input.contentSize)
+                    layout.invalidateLayout()
+                }
+            }
+            movingContent.removeAll(keepingCapacity: true)
+            if let edits {
+                for case let cell as CalendarMacEventItem in collection.visibleItems() {
+                    guard cell.hostedEnvironment == environmentToken, let id = cell.hostedID,
+                          let key = cell.hostedContentKey, let view = cell.hostedContent else { continue }
+                    movingContent[id] = (key, view)
+                }
+                NSAnimationContext.runAnimationGroup { context in
+                    context.duration = 0
+                    context.allowsImplicitAnimation = false
+                    collection.performBatchUpdates {
+                        updateLayout()
+                        if !edits.removed.isEmpty { collection.deleteItems(at: Set(edits.removed)) }
+                        if !edits.inserted.isEmpty { collection.insertItems(at: Set(edits.inserted)) }
+                        for move in edits.moved { collection.moveItem(at: move.from, to: move.to) }
+                    }
+                }
+            } else {
+                updateLayout()
+                if changedIDs {
+                    RenderStats.note("Grid.reload")
+                    collection.reloadData()
+                }
+            }
+            if !changedIDs || edits != nil {
                 for index in collection.indexPathsForVisibleItems() where items.indices.contains(index.item) {
-                    let cell = collection.item(at: index) as? CalendarMacEventItem
-                    cell?.setHitTesting(items[index.item].allowsHitTesting)
-                    cell?.setContent(content(at: index.item))
+                    if let cell = collection.item(at: index) as? CalendarMacEventItem {
+                        configure(cell, at: index.item)
+                    }
                 }
             }
             scroll.initialOffset = input.initialOffset
@@ -294,16 +384,29 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
             (sender.representedObject as? CalendarMacSlotAction)?.perform()
         }
         private func content(at index: Int) -> AnyView {
-            let content = items[index].content().environment(\.self, environment)
-                .environment(\.calendarNativeCell, true)
-            if CalendarMacCellGraphPolicy.retainsGraph { return AnyView(content) }
-            return AnyView(content.id(items[index].id))
+            AnyView(items[index].content().environment(\.self, environment)
+                .environment(\.calendarNativeCell, true))
+        }
+        private func configure(_ item: CalendarMacEventItem, at index: Int) {
+            let entry = items[index]
+            item.setHitTesting(entry.allowsHitTesting)
+            if item.matches(id: entry.id, contentKey: entry.contentKey, environment: environmentToken) {
+                return
+            }
+            let view: AnyView
+            if let moving = movingContent[entry.id], moving.key == entry.contentKey {
+                view = moving.view
+            } else {
+                view = content(at: index)
+            }
+            item.setContent(view, id: entry.id, contentKey: entry.contentKey,
+                            environment: environmentToken)
+            RenderStats.note("Grid.cellHost")
         }
         func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { items.count }
         func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
             let item = collectionView.makeItem(withIdentifier: Self.reuseID, for: indexPath) as! CalendarMacEventItem
-            item.setHitTesting(items[indexPath.item].allowsHitTesting)
-            item.setContent(content(at: indexPath.item))
+            configure(item, at: indexPath.item)
             return item
         }
     }

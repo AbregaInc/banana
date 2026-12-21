@@ -2,7 +2,7 @@ import Foundation
 import CoreText
 
 func require(_ ok: Bool, _ message: String) {
-    if !ok { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+    if !ok { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
 }
 let font = CTFontCreateUIFontForLanguage(.system, 12, nil)!
 let color = CGColor(gray: 0, alpha: 1)

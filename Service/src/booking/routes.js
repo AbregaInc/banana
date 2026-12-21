@@ -451,8 +451,9 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!emailOn()) return notFound(c);
     const guest = await guestFor(c);
     const email = typeof c.req.query("email") === "string" ? c.req.query("email").trim().toLowerCase() : guest?.profile?.email ?? "";
-    return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: safeReturn(c.req.query("return")),
-      turnstileSiteKey: config.turnstileSiteKey || null }));
+    const valid = validEmail(email) ? email : "";
+    return page(c, pages.code({ email: valid, known: Boolean(valid && knownFor(guest, valid)), csrf: await signer.csrf(guest?.hash),
+      returnTo: safeReturn(c.req.query("return")), turnstileSiteKey: config.turnstileSiteKey || null }));
   });
 
   app.post("/b/code", async (c) => {
@@ -490,10 +491,14 @@ export function bookingApp(deps, { vault, signer, push }) {
   app.get("/b/forget", async (c) => {
     const guest = await guestFor(c);
     if (!guest?.verifiedAt) {
-      if (!emailOn()) return notFound(c);
+      if (!emailOn()) {
+        if (!guest) return notFound(c);
+        return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: 0, csrf: await signer.csrf(guest.hash), scope: "browser" }));
+      }
       const email = guest?.profile?.email ?? "";
-      return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: "/b/forget",
-        turnstileSiteKey: config.turnstileSiteKey || null }));
+      const valid = validEmail(email) ? email : "";
+      return page(c, pages.code({ email: valid, known: Boolean(valid && knownFor(guest, valid)), csrf: await signer.csrf(guest?.hash),
+        returnTo: "/b/forget", turnstileSiteKey: config.turnstileSiteKey || null, forgetBrowser: Boolean(guest) }));
     }
     const n = await deps.db.first("SELECT COUNT(*) AS n FROM bookings WHERE guest_account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ?", guest.accountId, deps.now());
     return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: Number(n?.n ?? 0), csrf: await signer.csrf(guest.hash) }));

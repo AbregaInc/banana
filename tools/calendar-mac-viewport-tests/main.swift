@@ -197,4 +197,191 @@ check(paging.page(x: 35, y: 0, phase: .cancelled, momentum: [], timestamp: 4.05)
 check(paging.page(x: 36, y: 0, phase: [], momentum: [], timestamp: 5) == nil)
 check(paging.page(x: 30, y: 0, phase: [], momentum: [], timestamp: 5.05) == 1)
 check(paging.page(x: 65, y: 0, phase: [], momentum: [], timestamp: 5.8) == 1)
-print("\(checks) AppKit layout, initial-mount and paging checks passed")
+check(CalendarMacCellGraphPolicy.retainsGraph)
+let diffInsertRemove = CalendarViewportMembershipEdits.diff(from: ["a", "b", "c"], to: ["a", "c", "d"])
+check(diffInsertRemove == CalendarViewportMembershipEdits(
+    removed: [IndexPath(item: 1, section: 0)],
+    inserted: [IndexPath(item: 2, section: 0)],
+    moved: []
+))
+let diffReorder = CalendarViewportMembershipEdits.diff(from: ["a", "b", "c"], to: ["b", "a", "c"])
+check(diffReorder == CalendarViewportMembershipEdits(
+    removed: [],
+    inserted: [],
+    moved: [
+        .init(from: IndexPath(item: 0, section: 0), to: IndexPath(item: 1, section: 0)),
+        .init(from: IndexPath(item: 1, section: 0), to: IndexPath(item: 0, section: 0))
+    ]
+))
+check(CalendarViewportMembershipEdits.diff(from: ["a", "b"], to: ["c", "d"]) == nil)
+check(CalendarViewportMembershipEdits.diff(from: ["a", "a"], to: ["a", "b"]) == nil)
+check(CalendarViewportMembershipEdits.diff(from: ["a", "b"], to: ["a", "b", "b"]) == nil)
+check(CalendarViewportMembershipEdits.diff(from: [], to: ["a"]) == nil)
+
+let reuseItem = CalendarMacEventItem()
+reuseItem.loadView()
+var baseEnv = EnvironmentValues()
+baseEnv.colorScheme = .light
+baseEnv.dynamicTypeSize = .large
+let baseToken = CalendarMacEnvironmentToken(baseEnv)
+reuseItem.setContent(AnyView(Text("Retained")), id: "ev-1", contentKey: "v1", environment: baseToken)
+check(reuseItem.hostAssignments == 1)
+check(reuseItem.matches(id: "ev-1", contentKey: "v1", environment: baseToken))
+reuseItem.prepareForReuse()
+check(reuseItem.hostAssignments == 1)
+check(reuseItem.matches(id: "ev-1", contentKey: "v1", environment: baseToken))
+check(!reuseItem.matches(id: "ev-1", contentKey: "v2", environment: baseToken))
+check(!reuseItem.matches(id: "ev-2", contentKey: "v1", environment: baseToken))
+check(!reuseItem.matches(id: "ev-1", contentKey: nil, environment: baseToken))
+
+var darkEnv = EnvironmentValues()
+darkEnv.colorScheme = .dark
+let darkToken = CalendarMacEnvironmentToken(darkEnv)
+check(darkToken != baseToken)
+check(!reuseItem.matches(id: "ev-1", contentKey: "v1", environment: darkToken))
+
+var largeTypeEnv = EnvironmentValues()
+largeTypeEnv.dynamicTypeSize = .xxxLarge
+check(CalendarMacEnvironmentToken(largeTypeEnv) != baseToken)
+
+let keyed = CalendarMacCollectionViewport.Coordinator()
+keyed.scroll.frame = CGRect(x: 0, y: 0, width: 600, height: 300)
+let keyedCollection = keyed.scroll.documentView as! NSCollectionView
+var keyedReads = [String: Int]()
+func keyedItems(_ spec: [(id: String, y: CGFloat, key: String)]) -> [CalendarMacViewportItem] {
+    spec.map { entry in
+        CalendarMacViewportItem(
+            id: entry.id,
+            frame: CGRect(x: 0, y: entry.y, width: 500, height: 40),
+            contentKey: entry.key
+        ) {
+            keyedReads[entry.id, default: 0] += 1
+            return AnyView(Text("\(entry.id)-\(entry.key)"))
+        }
+    }
+}
+let initialSpec: [(id: String, y: CGFloat, key: String)] = [
+    ("w1|e0", 0, "v1"),
+    ("w1|e1", 50, "v1"),
+    ("w1|e2", 100, "v1"),
+    ("w1|now", 150, "today")
+]
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems(initialSpec),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-1",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: baseEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(keyed.backgroundAssignments == 1)
+check(keyedReads["w1|e0"] == 1 && keyedReads["w1|e1"] == 1 && keyedReads["w1|e2"] == 1)
+
+let reloadsBeforeTick = RenderStats.lifetimeCount("Grid.reload")
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w1|e0", 0, "v1"),
+        ("w1|e1", 50, "v1"),
+        ("w1|e2", 100, "v1"),
+        ("w1|now", 160, "today")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-1",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: baseEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(keyed.backgroundAssignments == 1)
+check(keyedReads["w1|e0"] == 1 && keyedReads["w1|e1"] == 1 && keyedReads["w1|e2"] == 1)
+check(RenderStats.lifetimeCount("Grid.reload") == reloadsBeforeTick)
+
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w1|e0", 0, "v1"),
+        ("w1|e1", 50, "v2"),
+        ("w1|e2", 100, "v1"),
+        ("w1|now", 160, "today")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-2",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: baseEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(keyed.backgroundAssignments == 2)
+check(keyedReads["w1|e0"] == 1 && keyedReads["w1|e1"] == 2 && keyedReads["w1|e2"] == 1)
+
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w1|e0", 0, "v1"),
+        ("w1|e1", 50, "v2"),
+        ("w1|e2", 100, "v1"),
+        ("w1|now", 160, "today")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-2",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: darkEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(keyed.backgroundAssignments == 3)
+check(keyedReads["w1|e0"] == 2 && keyedReads["w1|e1"] == 3 && keyedReads["w1|e2"] == 2)
+
+let reloadsBeforeBatch = RenderStats.lifetimeCount("Grid.reload")
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w1|e0", 0, "v1"),
+        ("w1|e2", 50, "v1"),
+        ("w1|e3", 100, "v1"),
+        ("w1|now", 160, "today")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-2",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: darkEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(RenderStats.lifetimeCount("Grid.reload") == reloadsBeforeBatch)
+check(keyedCollection.numberOfItems(inSection: 0) == 4)
+check(keyedReads["w1|e0"] == 2 && keyedReads["w1|e2"] == 2 && keyedReads["w1|e3"] == 1)
+
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w1|e2", 0, "v1"),
+        ("w1|e0", 50, "v1"),
+        ("w1|e3", 100, "v1"),
+        ("w1|now", 160, "today")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-2",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: darkEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(RenderStats.lifetimeCount("Grid.reload") == reloadsBeforeBatch)
+check(keyedCollection.numberOfItems(inSection: 0) == 4)
+check(keyedReads["w1|e0"] == 2 && keyedReads["w1|e2"] == 2 && keyedReads["w1|e3"] == 1)
+
+keyed.update(CalendarMacCollectionViewport(
+    items: keyedItems([
+        ("w2|e0", 0, "v1"),
+        ("w2|e1", 50, "v1")
+    ]),
+    contentSize: CGSize(width: 600, height: 1000),
+    background: AnyView(Color.clear),
+    backgroundKey: "bg-3",
+    initialOffset: 0,
+    onOffset: { _ in }
+), environment: darkEnv)
+keyed.scroll.layoutSubtreeIfNeeded()
+check(RenderStats.lifetimeCount("Grid.reload") == reloadsBeforeBatch + 1)
+check(keyedCollection.numberOfItems(inSection: 0) == 2)
+keyed.stopObserving()
+
+print("\(checks) AppKit layout, initial-mount, keyed-diff, batch-update and paging checks passed")

@@ -17,12 +17,31 @@ enum GoogleTokenMinter {
         var errorDescription: String? {
             switch self {
             case .credentialRejected(let reason):
-                let base = "Google signed this account out. Connect it again in Settings."
-                return reason.map { "\(base) (Google said: \($0))" } ?? base
+                return GoogleTokenMinter.reconnectGuidance(for: reason)
             case .transport(let message):
                 return message
             }
         }
+    }
+
+    static func reconnectGuidance(for reason: String?) -> String {
+        let normalized = reason?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        if normalized.contains("revoked") {
+            return "Google access was revoked. Reconnect this account to resume calendar sync."
+        }
+        if normalized.contains("expired") {
+            return "Your Google sign-in expired. Reconnect this account to resume calendar sync."
+        }
+        if normalized.contains("invalid_grant") {
+            return "Your Google sign-in expired or was revoked. Reconnect this account to resume calendar sync."
+        }
+        if normalized.contains("unauthorized_client") || normalized.contains("invalid_client") {
+            return "Google rejected this app\u{2019}s sign-in. Reconnect this account to try again."
+        }
+        if normalized.contains("access_denied") || normalized.contains("insufficient_scope") || normalized.contains("permission") {
+            return "Banana needs Google Calendar permission again. Reconnect this account to grant access."
+        }
+        return "Google signed this account out. Reconnect it to resume calendar sync."
     }
 
     static func mint(refreshToken: String, clientID: String, session: URLSession = .shared) async throws -> MintedToken {
