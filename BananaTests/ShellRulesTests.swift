@@ -585,4 +585,126 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(clip.minY, bounds.minY)
         XCTAssertGreaterThan(clip.maxY, bounds.maxY)
     }
+
+    func testSearchStatusWaitsForEveryActiveProviderBeforeShowingEmpty() {
+        var status = ShellSearchStatus()
+        XCTAssertFalse(status.isLoading)
+        XCTAssertFalse(status.isSettled)
+        XCTAssertFalse(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status = .starting(active: [.plan, .mail, .notes])
+        XCTAssertEqual(status[.plan], .loading)
+        XCTAssertEqual(status[.mail], .loading)
+        XCTAssertEqual(status[.notes], .loading)
+        XCTAssertEqual(status[.whatsApp], .idle)
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status.set(.plan, to: .ready)
+        status.set(.notes, to: .ready)
+        XCTAssertTrue(status.isLoading, "Mail has not emitted its first snapshot yet")
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status.set(.mail, to: .ready)
+        XCTAssertFalse(status.isLoading)
+        XCTAssertTrue(status.isSettled)
+        XCTAssertFalse(status.showsLoading(hasResults: false))
+        XCTAssertTrue(status.showsEmpty(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: true))
+
+        status.reset()
+        XCTAssertEqual(status[.plan], .idle)
+        XCTAssertFalse(status.isSettled)
+    }
+
+    func testSearchStatusSurfacesProviderFailureWithoutShowingEmpty() {
+        var status = ShellSearchStatus.starting(active: [.plan, .mail, .notes, .whatsApp])
+        status.set(.plan, to: .ready)
+        status.set(.mail, to: .ready)
+        status.set(.notes, to: .ready)
+        status.set(.whatsApp, to: .failed("WhatsApp search failed"))
+
+        XCTAssertFalse(status.isLoading)
+        XCTAssertTrue(status.isSettled)
+        XCTAssertTrue(status.hasFailure)
+        XCTAssertEqual(status.failureMessage(for: .whatsApp), "WhatsApp search failed")
+        XCTAssertNil(status.failureMessage(for: .mail))
+        XCTAssertFalse(status.showsEmpty(hasResults: false), "a failed provider must not look like zero matches")
+        XCTAssertFalse(status.showsEmpty(hasResults: true))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+
+        status.set(.whatsApp, to: .loading)
+        XCTAssertFalse(status.hasFailure)
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+
+        status.set(.whatsApp, to: .ready)
+        XCTAssertTrue(status.showsEmpty(hasResults: false))
+    }
+
+    func testSearchSelectionOrdersHitsBySectionAndMovesWithArrows() {
+        struct Hit: Identifiable, Equatable { let id: String }
+        var groups = ShellSearchGroups<Hit>()
+        groups.plan = [Hit(id: "p1"), Hit(id: "p2")]
+        groups.mail = [Hit(id: "m1")]
+        groups.notes = [Hit(id: "n1")]
+
+        let fromMail = ShellSearchSelection<String>.orderedHits(in: groups, from: .mail)
+        XCTAssertEqual(fromMail.map(\.id), ["m1", "p1", "p2", "n1"])
+
+        let fromPlan = ShellSearchSelection<String>.orderedHits(in: groups, from: .plan)
+        XCTAssertEqual(fromPlan.map(\.id), ["p1", "p2", "m1", "n1"])
+
+        let ids = fromMail.map(\.id)
+        var selection = ShellSearchSelection<String>()
+        XCTAssertFalse(selection.move(.up, in: ids))
+        XCTAssertNil(selection.selectedID)
+
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "m1")
+        XCTAssertEqual(selection.selectedIndex(in: ids), 0)
+        XCTAssertEqual(selection.selectedHit(in: fromMail), Hit(id: "m1"))
+
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "p1")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "p2")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "n1")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "n1", "Down clamps at the last hit")
+
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "p2")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "p1")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "m1")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertNil(selection.selectedID, "Up from the first hit clears selection")
+
+        XCTAssertFalse(selection.move(.down, in: []))
+        XCTAssertNil(selection.selectedID)
+    }
+
+    func testSearchSelectionReconcilesWhenHitsUpdateOrReset() {
+        var selection = ShellSearchSelection<String>()
+        XCTAssertTrue(selection.move(.down, in: ["p1", "p2"]))
+        XCTAssertTrue(selection.move(.down, in: ["p1", "p2"]))
+        XCTAssertEqual(selection.selectedID, "p2")
+
+        selection.reconcile(with: ["m1", "p1", "p2", "n1"])
+        XCTAssertEqual(selection.selectedID, "p2", "selection follows the same hit when earlier groups arrive")
+        XCTAssertEqual(selection.selectedIndex(in: ["m1", "p1", "p2", "n1"]), 2)
+
+        selection.reconcile(with: ["m1", "n1"])
+        XCTAssertNil(selection.selectedID, "selection clears when the highlighted hit disappears")
+
+        XCTAssertTrue(selection.move(.down, in: ["m1", "n1"]))
+        selection.reset()
+        XCTAssertNil(selection.selectedID)
+    }
 }
