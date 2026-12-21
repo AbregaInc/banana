@@ -1,4 +1,176 @@
 #if BANANA_FEATURE_VOICE
+import Foundation
+
+enum DictationHUDRetryAction: Equatable, Sendable {
+    case recovery(UUID)
+    case downloadModel(Int64)
+
+    var subtitle: String? {
+        switch self {
+        case .recovery: "Saved in Settings"
+        case .downloadModel: nil
+        }
+    }
+}
+
+enum DictationHUDPhase: Equatable, Sendable {
+    case hidden
+    case preparing
+    case listening(seconds: Int, handsFree: Bool)
+    case transcribing
+    case offerModel(Int64)
+    case downloading(Int64, Int64)
+    case ready
+    case needsMicrophone
+    case needsAccessibility(copiedToClipboard: Bool)
+    case failed(String, retry: DictationHUDRetryAction?)
+    case vocabularySuggestion(DictionarySuggestion)
+}
+
+@MainActor
+final class DictationHUDLifecycle {
+    private(set) var phase: DictationHUDPhase = .hidden
+    private(set) var isDownloadingModel = false
+    private(set) var downloadProgress: (done: Int64, total: Int64)?
+    var readyDismissDelay: Duration = .seconds(2)
+    var onPhaseChange: ((DictationHUDPhase) -> Void)?
+    var onShowHUD: (() -> Void)?
+    var onHideHUD: (() -> Void)?
+
+    private var downloadTask: Task<Void, Never>?
+    private var downloadGeneration: UInt64 = 0
+    private var dismissTask: Task<Void, Never>?
+
+    var hasPendingDismissTimer: Bool {
+        dismissTask != nil
+    }
+
+    func updatePhase(_ newPhase: DictationHUDPhase) {
+        phase = newPhase
+        onPhaseChange?(newPhase)
+    }
+
+    func showPersistent(_ newPhase: DictationHUDPhase) {
+        dismissTask?.cancel()
+        dismissTask = nil
+        updatePhase(newPhase)
+        onShowHUD?()
+    }
+
+    func showTransient(_ newPhase: DictationHUDPhase, dismissAfter delay: Duration) {
+        dismissTask?.cancel()
+        dismissTask = nil
+        updatePhase(newPhase)
+        onShowHUD?()
+        dismissTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            self?.dismiss()
+        }
+    }
+
+    func dismiss() {
+        if case .downloading = phase {
+            cancelActiveDownloadState()
+        }
+        dismissTask?.cancel()
+        dismissTask = nil
+        updatePhase(.hidden)
+        onHideHUD?()
+    }
+
+    func cancelModelDownload() {
+        let wasDownloadingPhase: Bool
+        if case .downloading = phase {
+            wasDownloadingPhase = true
+        } else {
+            wasDownloadingPhase = false
+        }
+        cancelActiveDownloadState()
+        if wasDownloadingPhase {
+            dismiss()
+        }
+    }
+
+    func beginCaptureWarmUp() -> Bool {
+        if isDownloadingModel {
+            let progress = downloadProgress ?? (0, 1)
+            showPersistent(.downloading(progress.done, progress.total))
+            return false
+        }
+        showPersistent(.preparing)
+        return true
+    }
+
+    func handleMissingModel(bytes: Int64) {
+        if isDownloadingModel {
+            let progress = downloadProgress ?? (0, bytes)
+            showPersistent(.downloading(progress.done, progress.total))
+            return
+        }
+        showTransient(.offerModel(bytes), dismissAfter: .seconds(8))
+    }
+
+    func startModelDownload(
+        bytes: Int64,
+        install: @escaping @MainActor (_ report: @escaping @Sendable (Int64) -> Void) async throws -> Void
+    ) {
+        guard !isDownloadingModel else { return }
+        isDownloadingModel = true
+        downloadProgress = (0, bytes)
+        downloadGeneration &+= 1
+        let generation = downloadGeneration
+        showPersistent(.downloading(0, bytes))
+        downloadTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.downloadGeneration == generation {
+                    self.isDownloadingModel = false
+                    self.downloadTask = nil
+                    self.downloadProgress = nil
+                }
+            }
+            do {
+                try await install { [weak self] progress in
+                    let clamped = min(progress, bytes)
+                    Task { @MainActor [weak self] in
+                        guard let self,
+                              self.downloadGeneration == generation,
+                              self.isDownloadingModel else { return }
+                        let nextDone = max(self.downloadProgress?.done ?? 0, clamped)
+                        self.downloadProgress = (nextDone, bytes)
+                        if case .downloading = self.phase {
+                            self.updatePhase(.downloading(nextDone, bytes))
+                        }
+                    }
+                }
+                try Task.checkCancellation()
+                guard self.downloadGeneration == generation else { return }
+                self.showTransient(.ready, dismissAfter: self.readyDismissDelay)
+            } catch {
+                guard self.downloadGeneration == generation, !Task.isCancelled else { return }
+                self.showPersistent(.failed(error.localizedDescription, retry: .downloadModel(bytes)))
+            }
+        }
+    }
+
+    func showRecoverableFailure(message: String, recoveryID: UUID?) {
+        if let recoveryID {
+            showPersistent(.failed(message, retry: .recovery(recoveryID)))
+        } else {
+            showTransient(.failed(message, retry: nil), dismissAfter: .seconds(4))
+        }
+    }
+
+    private func cancelActiveDownloadState() {
+        downloadGeneration &+= 1
+        downloadTask?.cancel()
+        downloadTask = nil
+        isDownloadingModel = false
+        downloadProgress = nil
+    }
+}
+
 #if os(macOS)
 import AVFoundation
 import AppKit
@@ -7,21 +179,11 @@ import Combine
 
 @MainActor
 final class SystemDictationController: ObservableObject {
+    typealias HUDPhase = DictationHUDPhase
+
     static let shared = SystemDictationController()
     static let enabledDefaultsKey = "systemDictationEnabled"
     static let duckAudioDefaultsKey = "dictationDuckAudio"
-
-    enum HUDPhase: Equatable {
-        case hidden
-        case listening(seconds: Int, handsFree: Bool)
-        case transcribing
-        case offerModel(Int64)
-        case downloading(Int64, Int64)
-        case needsMicrophone
-        case needsAccessibility(copiedToClipboard: Bool)
-        case failed(String, UUID?)
-        case vocabularySuggestion(DictionarySuggestion)
-    }
 
     @Published private(set) var hudPhase: HUDPhase = .hidden
     @Published private(set) var partialTranscript = ""
@@ -30,19 +192,32 @@ final class SystemDictationController: ObservableObject {
     @Published private(set) var tapActive = false
 
     private let hud = MacDictationHUD()
+    private let hudLifecycle = DictationHUDLifecycle()
     private let duckingController = AudioDuckingController(client: CoreAudioDuckingClient.shared)
     private let correctionWatcher = SystemDictationCorrectionWatcher()
     private var hotKeyController: MacGlobalHotKeyController?
     private var sessionTask: Task<Void, Never>?
-    private var hudDismissTask: Task<Void, Never>?
+    private var sessionTaskGeneration: UInt64 = 0
     private var sleepObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var finishRequested = false
     private var activeHandsFree = false
-    private var isDownloadingModel = false
 
     private init() {
         accessibilityGranted = AXIsProcessTrusted()
+        hudLifecycle.onPhaseChange = { [weak self] phase in
+            self?.hudPhase = phase
+        }
+        hudLifecycle.onShowHUD = { [weak self] in
+            guard let self else { return }
+            self.hud.show(controller: self)
+        }
+        hudLifecycle.onHideHUD = { [weak self] in
+            guard let self else { return }
+            self.partialTranscript = ""
+            self.healthWarning = nil
+            self.hud.hide()
+        }
     }
 
     var isEnabled: Bool {
@@ -119,54 +294,51 @@ final class SystemDictationController: ObservableObject {
     }
 
     func dismissHUD() {
-        hudDismissTask?.cancel()
-        hudDismissTask = nil
-        hudPhase = .hidden
-        partialTranscript = ""
-        healthWarning = nil
-        hud.hide()
+        hudLifecycle.dismiss()
+    }
+
+    func cancelModelDownloadFromHUD() {
+        hudLifecycle.cancelModelDownload()
     }
 
     func downloadModelFromHUD(bytes: Int64) {
-        guard !isDownloadingModel else { return }
-        isDownloadingModel = true
-        hudDismissTask?.cancel()
-        hudPhase = .downloading(0, bytes)
-        hud.show(controller: self)
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer { self.isDownloadingModel = false }
-            do {
-                try await DictationModel.shared.install { [weak self] progress in
-                    let clamped = min(progress, bytes)
-                    Task { @MainActor in
-                        guard let self, case .downloading = self.hudPhase else { return }
-                        self.hudPhase = .downloading(clamped, bytes)
-                    }
-                }
-                self.dismissHUD()
-            } catch {
-                self.showTransientPhase(.failed(error.localizedDescription, nil), dismissAfterSeconds: 4)
-            }
+        hudLifecycle.startModelDownload(bytes: bytes) { report in
+            try await DictationModel.shared.install(report: report)
         }
     }
 
     func retryRecoveryFromHUD(_ id: UUID) {
-        hudDismissTask?.cancel()
-        hudPhase = .transcribing
-        hud.show(controller: self)
+        let recovery = DictationRecoveryStore.shared
+        guard recovery.beginRetry(id) else {
+            if recovery.record(for: id) == nil { dismissHUD() }
+            return
+        }
+        hudLifecycle.showPersistent(.transcribing)
         sessionTask?.cancel()
+        sessionTaskGeneration &+= 1
+        let generation = sessionTaskGeneration
         sessionTask = Task { @MainActor [weak self] in
+            defer { recovery.endRetry(id) }
             guard let self else { return }
+            defer {
+                if self.sessionTaskGeneration == generation {
+                    self.sessionTask = nil
+                }
+            }
             let targetProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
             guard !Task.isCancelled else { return }
             do {
-                let text = try await DictationRecoveryStore.shared.retry(id)
+                let text = try await recovery.transcribe(id)
                 guard !Task.isCancelled else { return }
-                await self.deliverText(text, targetProbe: targetProbe)
+                let delivered = await self.deliverText(text, targetProbe: targetProbe)
+                if delivered {
+                    recovery.discard(id)
+                } else if !Task.isCancelled {
+                    self.hudLifecycle.showRecoverableFailure(message: "Couldn’t insert or copy", recoveryID: id)
+                }
             } catch {
                 guard !Task.isCancelled else { return }
-                self.showTransientPhase(.failed(error.localizedDescription, id), dismissAfterSeconds: 5)
+                self.hudLifecycle.showRecoverableFailure(message: error.localizedDescription, recoveryID: id)
             }
         }
     }
@@ -190,6 +362,7 @@ final class SystemDictationController: ObservableObject {
     }
 
     private func stopMonitoringAndCancel() {
+        hudLifecycle.cancelModelDownload()
         cancelActiveCapture(hideHUD: true)
         hotKeyController?.stop()
         tapActive = false
@@ -202,7 +375,7 @@ final class SystemDictationController: ObservableObject {
         case .lockHandsFree:
             activeHandsFree = true
             if case .listening(let seconds, _) = hudPhase {
-                hudPhase = .listening(seconds: seconds, handsFree: true)
+                hudLifecycle.updatePhase(.listening(seconds: seconds, handsFree: true))
                 hud.repositionIfVisible()
             }
         case .stopAndCommit:
@@ -220,18 +393,24 @@ final class SystemDictationController: ObservableObject {
             hotKeyController?.resetSessionState()
             return
         }
+        guard hudLifecycle.beginCaptureWarmUp() else {
+            hotKeyController?.resetSessionState()
+            return
+        }
         correctionWatcher.cancel()
-        hudDismissTask?.cancel()
-        hudDismissTask = nil
         finishRequested = false
         activeHandsFree = handsFree
         partialTranscript = ""
         healthWarning = nil
 
+        sessionTaskGeneration &+= 1
+        let generation = sessionTaskGeneration
         sessionTask = Task { @MainActor [weak self] in
             guard let self else { return }
             defer {
-                self.sessionTask = nil
+                if self.sessionTaskGeneration == generation {
+                    self.sessionTask = nil
+                }
                 self.duckingController.restore()
             }
             await self.runCapturePipeline()
@@ -252,7 +431,7 @@ final class SystemDictationController: ObservableObject {
 
             if case .missing(let bytes) = try await DictationModel.shared.status() {
                 hotKeyController?.resetSessionState()
-                showTransientPhase(.offerModel(bytes), dismissAfterSeconds: 8)
+                hudLifecycle.handleMissingModel(bytes: bytes)
                 return
             }
 
@@ -279,8 +458,7 @@ final class SystemDictationController: ObservableObject {
             try await capture.start(conversation: false, preferredInputDeviceID: preferredMic)
             try Task.checkCancellation()
 
-            hudPhase = .listening(seconds: 0, handsFree: activeHandsFree)
-            hud.show(controller: self)
+            hudLifecycle.showPersistent(.listening(seconds: 0, handsFree: activeHandsFree))
 
             let startedAt = Date()
             let live = LiveDictation(hints: hints) { [weak self] partial in
@@ -301,7 +479,7 @@ final class SystemDictationController: ObservableObject {
 
                     if case .listening(let prevSec, let prevHF) = hudPhase,
                        prevSec != seconds || prevHF != activeHandsFree {
-                        hudPhase = .listening(seconds: seconds, handsFree: activeHandsFree)
+                        hudLifecycle.updatePhase(.listening(seconds: seconds, handsFree: activeHandsFree))
                         hud.repositionIfVisible()
                     }
                     if healthWarning != warning {
@@ -325,7 +503,7 @@ final class SystemDictationController: ObservableObject {
 
                 duckingController.restore()
                 playCue(named: "Pop")
-                hudPhase = .transcribing
+                hudLifecycle.updatePhase(.transcribing)
                 hud.repositionIfVisible()
 
                 finish = try await capture.finishDetailed()
@@ -356,7 +534,7 @@ final class SystemDictationController: ObservableObject {
                     dismissHUD()
                     return
                 }
-                await deliverText(trimmed, targetProbe: targetProbe)
+                guard await deliverText(trimmed, targetProbe: targetProbe) else { throw VoiceFailure.changed }
             } catch {
                 if !Task.isCancelled {
                     let saved = DictationRecoveryStore.shared.save(
@@ -367,7 +545,7 @@ final class SystemDictationController: ObservableObject {
                         partialTranscript: partialTranscript,
                         hints: hints
                     )
-                    showTransientPhase(.failed(error.localizedDescription, saved?.id), dismissAfterSeconds: 6)
+                    hudLifecycle.showRecoverableFailure(message: error.localizedDescription, recoveryID: saved?.id)
                 } else {
                     dismissHUD()
                 }
@@ -376,14 +554,14 @@ final class SystemDictationController: ObservableObject {
             dismissHUD()
         } catch {
             hotKeyController?.resetSessionState()
-            showTransientPhase(.failed(error.localizedDescription, nil), dismissAfterSeconds: 4)
+            showTransientPhase(.failed(error.localizedDescription, retry: nil), dismissAfterSeconds: 4)
         }
     }
 
     private func deliverText(
         _ rawText: String,
         targetProbe: MacPasteTransactionController.FocusedTargetProbe
-    ) async {
+    ) async -> Bool {
         let initialSnapshot = targetProbe.snapshot
         let formatted = DictationBoundarySpacing.format(
             insertion: rawText,
@@ -394,17 +572,19 @@ final class SystemDictationController: ObservableObject {
         refreshAccessibilityStatus()
         guard accessibilityGranted else {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(formatted, forType: .string)
-            showTransientPhase(.needsAccessibility(copiedToClipboard: true), dismissAfterSeconds: 6)
-            return
+            let copied = NSPasteboard.general.setString(formatted, forType: .string)
+            showTransientPhase(.needsAccessibility(copiedToClipboard: copied), dismissAfterSeconds: 6)
+            return copied
         }
 
         let liveProbe = await MacPasteTransactionController.probeFocusedTargetAsync()
+        guard !Task.isCancelled else { return false }
         if liveProbe.assessment.isCertainlyNotEditable {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(formatted, forType: .string)
-            showTransientPhase(.failed("No text field focused \u{00B7} Copied", nil), dismissAfterSeconds: 5)
-            return
+            let copied = NSPasteboard.general.setString(formatted, forType: .string)
+            guard copied else { return false }
+            showTransientPhase(.failed("No text field focused \u{00B7} Copied", retry: nil), dismissAfterSeconds: 5)
+            return copied
         }
 
         let deliveryText: String
@@ -431,9 +611,10 @@ final class SystemDictationController: ObservableObject {
                 )
                 if verdict == .notLanded {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(deliveryText, forType: .string)
-                    showTransientPhase(.failed("Couldn't insert \u{00B7} Copied", nil), dismissAfterSeconds: 6)
-                    return
+                    let copied = NSPasteboard.general.setString(deliveryText, forType: .string)
+                    guard copied else { return false }
+                    showTransientPhase(.failed("Couldn't insert \u{00B7} Copied", retry: nil), dismissAfterSeconds: 6)
+                    return copied
                 }
             }
             dismissHUD()
@@ -448,14 +629,18 @@ final class SystemDictationController: ObservableObject {
                     self?.showTransientPhase(.vocabularySuggestion(suggestion), dismissAfterSeconds: 7)
                 }
             }
+            return true
         case .failedChord:
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(deliveryText, forType: .string)
-            showTransientPhase(.failed("Copied to clipboard", nil), dismissAfterSeconds: 4)
+            let copied = NSPasteboard.general.setString(deliveryText, forType: .string)
+            guard copied else { return false }
+            showTransientPhase(.failed("Copied to clipboard", retry: nil), dismissAfterSeconds: 4)
+            return copied
         }
     }
 
     private func cancelActiveCapture(hideHUD: Bool) {
+        sessionTaskGeneration &+= 1
         sessionTask?.cancel()
         sessionTask = nil
         finishRequested = false
@@ -466,14 +651,7 @@ final class SystemDictationController: ObservableObject {
     }
 
     private func showTransientPhase(_ phase: HUDPhase, dismissAfterSeconds: Int) {
-        hudDismissTask?.cancel()
-        hudPhase = phase
-        hud.show(controller: self)
-        hudDismissTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(dismissAfterSeconds))
-            guard !Task.isCancelled else { return }
-            self?.dismissHUD()
-        }
+        hudLifecycle.showTransient(phase, dismissAfter: .seconds(dismissAfterSeconds))
     }
 
     private func playCue(named name: String) {

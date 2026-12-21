@@ -82,6 +82,20 @@ private struct MacDictationHUDView: View {
             case .hidden:
                 EmptyView()
 
+            case .preparing:
+                ProgressView()
+                    .controlSize(.small)
+                Text("Preparing…")
+                    .font(.callout)
+                Button {
+                    controller.cancelFromHUD()
+                } label: {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel dictation")
+
             case .listening(let seconds, let handsFree):
                 Image(systemName: "waveform")
                     .foregroundStyle(.red)
@@ -144,6 +158,20 @@ private struct MacDictationHUDView: View {
                 Text("\(ByteCountFormatter.string(fromByteCount: done, countStyle: .file))")
                     .font(.footnote)
                     .monospacedDigit()
+                Button {
+                    controller.cancelModelDownloadFromHUD()
+                } label: {
+                    Image(systemName: "xmark")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Cancel download")
+
+            case .ready:
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text("Dictation ready")
+                    .font(.callout.weight(.medium))
                 dismissButton
 
             case .needsMicrophone:
@@ -169,13 +197,26 @@ private struct MacDictationHUDView: View {
                 .controlSize(.small)
                 dismissButton
 
-            case .failed(let message, let recoveryID):
-                Text(message)
-                    .font(.callout)
-                    .lineLimit(1)
-                if let recoveryID {
+            case .failed(let message, let retry):
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(message)
+                        .font(.callout)
+                        .lineLimit(1)
+                    if let subtitle = retry?.subtitle {
+                        Text(subtitle)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                if let retry {
                     Button("Retry") {
-                        controller.retryRecoveryFromHUD(recoveryID)
+                        switch retry {
+                        case .recovery(let recoveryID):
+                            controller.retryRecoveryFromHUD(recoveryID)
+                        case .downloadModel(let bytes):
+                            controller.downloadModelFromHUD(bytes: bytes)
+                        }
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)

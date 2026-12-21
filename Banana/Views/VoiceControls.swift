@@ -236,16 +236,22 @@ struct DictationSettings: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
+                                if recovery.retryGuard.isRetrying(item.id) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
                                 Button("Retry") {
                                     retryRecovered(item.id)
                                 }
                                 .buttonStyle(.borderless)
+                                .disabled(recovery.retryGuard.isRetrying(item.id))
                                 Button("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))", systemImage: "xmark.circle.fill") {
                                     recovery.discard(item.id)
                                 }
                                 .labelStyle(.iconOnly)
                                 .foregroundStyle(.secondary)
                                 .buttonStyle(.borderless)
+                                .disabled(recovery.retryGuard.isRetrying(item.id))
                             }
                         }
                     }
@@ -365,15 +371,21 @@ struct DictationSettings: View {
     }
 
     private func retryRecovered(_ id: UUID) {
+        guard recovery.beginRetry(id) else { return }
+        failure = nil
         Task {
+            defer { recovery.endRetry(id) }
             do {
-                let text = try await recovery.retry(id)
+                let text = try await recovery.transcribe(id)
                 #if os(macOS)
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                guard NSPasteboard.general.setString(text, forType: .string) else {
+                    throw VoiceFailure.recording
+                }
                 #else
                 UIPasteboard.general.string = text
                 #endif
+                recovery.discard(id)
                 ToastCenter.shared.notify("Copied recovered dictation")
             } catch {
                 failure = error.localizedDescription

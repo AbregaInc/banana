@@ -351,6 +351,169 @@ final class VoiceTests: XCTestCase {
         XCTAssertThrowsError(try target.apply("Test", to: view))
         XCTAssertEqual(view.text, "Draft")
     }
+
+    @MainActor
+    func testVoiceSessionRetryLastFailureRetainsRecoveryWhenDeliveryThrows() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-retry-retain-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let wavURL = root.appending(path: "utterance.wav")
+        try writeVoiceTestWAV(to: wavURL, durationSeconds: 0.8)
+
+        let store = DictationRecoveryStore(directory: root.appending(path: "store")) { _, _ in
+            "Check my calendar"
+        }
+        let saved = try XCTUnwrap(store.save(wavURL: wavURL, failureMessage: "transcribe failed", hints: []))
+
+        let session = VoiceSession()
+        session.recoveryStore = store
+        session.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in throw VoiceFailure.recording },
+            makeSpeaker: { MockVoiceSpeechPlayer() }
+        )
+
+        session.start(conversation: false) { _, _ in
+            throw VoiceFailure.answer
+        }
+        try await waitUntil { session.phase == .failed(VoiceFailure.recording.localizedDescription) }
+
+        session.restoreLastRecovery(saved.id)
+        session.retryLastFailure()
+        try await waitUntil { session.phase == .failed(VoiceFailure.answer.localizedDescription) }
+
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
+        XCTAssertEqual(session.lastRecoveryID, saved.id)
+        XCTAssertNotNil(store.record(for: saved.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
+        session.cancel()
+    }
+
+    @MainActor
+    func testVoiceSessionRetryLastFailureSpeaksReplyCommitsAndContinuesConversation() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "voice-retry-convo-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let wavURL = root.appending(path: "utterance.wav")
+        try writeVoiceTestWAV(to: wavURL, durationSeconds: 0.8)
+
+        let store = DictationRecoveryStore(directory: root.appending(path: "store")) { _, _ in
+            "What is next?"
+        }
+        let saved = try XCTUnwrap(store.save(wavURL: wavURL, failureMessage: "transcribe failed", hints: []))
+        let speaker = MockVoiceSpeechPlayer()
+
+        var recordCalls = 0
+        var deliveredQuestions: [String] = []
+        let session = VoiceSession()
+        session.recoveryStore = store
+        session.environment = VoiceEnvironment(
+            status: { .ready },
+            install: { _ in },
+            prepare: { _ in },
+            requestPermission: { true },
+            canRecord: { true },
+            record: { _ in
+                recordCalls += 1
+                if recordCalls == 1 {
+                    throw VoiceFailure.recording
+                }
+                if recordCalls == 2 {
+                    return "Second turn"
+                }
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                throw CancellationError()
+            },
+            makeSpeaker: { speaker }
+        )
+
+        session.start(conversation: true) { question, pushDelta in
+            deliveredQuestions.append(question)
+            if question == "What is next?" {
+                pushDelta("Your next meeting is at three. ")
+                return nil
+            }
+            return "You are all set."
+        }
+        try await waitUntil { session.phase == .failed(VoiceFailure.recording.localizedDescription) }
+
+        session.restoreLastRecovery(saved.id)
+        session.retryLastFailure()
+        try await waitUntil {
+            deliveredQuestions == ["What is next?", "Second turn"] && speaker.finishCount >= 2 && recordCalls >= 3
+        }
+        session.cancel()
+
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
+        XCTAssertNil(session.lastRecoveryID)
+        XCTAssertNil(store.record(for: saved.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
+        XCTAssertEqual(speaker.spoken, ["Your next meeting is at three.", "You are all set."])
+        XCTAssertGreaterThanOrEqual(recordCalls, 3)
+    }
+
+    private func writeVoiceTestWAV(to url: URL, durationSeconds: TimeInterval) throws {
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        let frameCount = AVAudioFrameCount(16_000 * durationSeconds)
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount)!
+        buffer.frameLength = frameCount
+        if let ch = buffer.floatChannelData?[0] {
+            for i in 0..<Int(frameCount) {
+                ch[i] = sin(2.0 * .pi * 440.0 * Float(i) / 16_000.0) * 0.2
+            }
+        }
+        let file = try AVAudioFile(
+            forWriting: url,
+            settings: [
+                AVFormatIDKey: Int(kAudioFormatLinearPCM),
+                AVSampleRateKey: 16_000,
+                AVNumberOfChannelsKey: 1,
+                AVLinearPCMBitDepthKey: 16,
+                AVLinearPCMIsFloatKey: false,
+                AVLinearPCMIsBigEndianKey: false,
+            ],
+            commonFormat: .pcmFormatFloat32,
+            interleaved: false
+        )
+        try file.write(from: buffer)
+    }
+
+    @MainActor
+    private func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("condition not met in time")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+    }
+}
+
+@MainActor
+private final class MockVoiceSpeechPlayer: VoiceSpeechPlayer {
+    private(set) var spoken: [String] = []
+    private(set) var finishCount = 0
+    private(set) var stopped = false
+
+    func enqueue(_ raw: String) {
+        spoken.append(raw)
+    }
+
+    func finishStream() async throws {
+        finishCount += 1
+    }
+
+    func stop() {
+        stopped = true
+    }
 }
 #endif
 
