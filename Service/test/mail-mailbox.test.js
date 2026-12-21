@@ -1553,7 +1553,7 @@ test("fetchNext yields syncLock early when an interactive fresh feed arrives mid
   const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
   assert.equal((await t.feed(t.phone)).status, 200);
   await t.drain(t.settled);
-  for (let i = 7; i <= 14; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+  for (let i = 7; i <= 10; i++) t.gmail.add(`m${i}`, ["INBOX"]);
   t.s.advance(11_000);
   assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
   const realRead = t.s.google.mailRead;
@@ -1585,7 +1585,7 @@ test("fetchNext yields syncLock early when an interactive fresh feed arrives mid
   release();
   const [feedRes] = await Promise.all([feedTask, runTask]);
   assert.equal(feedRes.status, 200);
-  assert.ok(freshDoneAtFullCount >= 1 && freshDoneAtFullCount <= FETCH_CONCURRENCY, `expected <= ${FETCH_CONCURRENCY}, got ${freshDoneAtFullCount}`);
+  assert.equal(freshDoneAtFullCount, 1);
   t.s.google.mailRead = realRead;
 });
 
@@ -1684,7 +1684,7 @@ test("Mailbox sync, backfill, alert clear, dropContent, and wipe run with bounde
   }
 
   {
-    const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+    const t = await mailbox({ count: 2, labels: () => ["INBOX"], config: { mailFetchConcurrency: 2 } });
     assert.equal((await t.feed(t.phone)).status, 200);
     await t.drain(t.settled);
     for (let i = 3; i <= 6; i++) t.gmail.add(`m${i}`, ["INBOX"]);
@@ -1838,7 +1838,8 @@ test("Mailbox sync, backfill, alert clear, dropContent, and wipe run with bounde
 
 test("urgentFeeds prevents new items from starting in verifyBatch and syncStep fetch batches", async () => {
   {
-    const t = await mailbox({ count: 10, labels: () => ["INBOX"] });
+    const concurrency = 3;
+    const t = await mailbox({ count: 10, labels: () => ["INBOX"], config: { mailVerifyConcurrency: concurrency } });
     assert.equal((await t.feed(t.phone)).status, 200);
     await t.drain(t.settled);
     await t.s.mailboxes.get("sub-noor").noteAction(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
@@ -1852,8 +1853,8 @@ test("urgentFeeds prevents new items from starting in verifyBatch and syncStep f
     t.s.google.mailRead = async (token, req) => {
       if (req.resource === "message") {
         verifyReads++;
-        if (verifyReads <= MAX_GOOGLE_CONCURRENCY) {
-          if (verifyReads === MAX_GOOGLE_CONCURRENCY) batchReadyResolve();
+        if (verifyReads <= concurrency) {
+          if (verifyReads === concurrency) batchReadyResolve();
           await gate;
         }
       }
@@ -1870,7 +1871,7 @@ test("urgentFeeds prevents new items from starting in verifyBatch and syncStep f
     release();
     const [feedRes] = await Promise.all([feedTask, runTask]);
     assert.equal(feedRes.ready, true);
-    assert.equal(readsWhenFreshDone, MAX_GOOGLE_CONCURRENCY);
+    assert.equal(readsWhenFreshDone, concurrency);
     t.s.google.mailRead = realRead;
   }
 

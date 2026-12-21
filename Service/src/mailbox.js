@@ -1,5 +1,5 @@
 import * as box from "./mail-mailbox.js";
-import { reserveMailRead, nextMailReadAt, MAIL_READ_UNITS_PER_MINUTE } from "./mail-read-pacing.js";
+import { mailReadUnits, reserveMailRead, nextMailReadAt, MAIL_READ_UNITS_PER_MINUTE } from "./mail-read-pacing.js";
 import { mailLink } from "./mail-grant.js";
 import { featureAllowed, googleCapabilities } from "./feature-access.js";
 import { GoogleRefused } from "./google.js";
@@ -336,12 +336,14 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   async function verifyBatch(who, { prio = null, limit = 10, maxWait } = {}) {
     const next = box.verifyNext(port, { limit, prio });
     const checkSenders = who.modify && hasBlockedSenders(port);
-    const concurrency = clampConcurrency(deps.config?.mailVerifyConcurrency, DEFAULT_GOOGLE_CONCURRENCY, MAX_GOOGLE_CONCURRENCY);
+    const readInterval = Math.ceil(mailReadUnits({ resource: "message", query: q({ format: "minimal" }) }) * 60_000 / MAIL_READ_UNITS_PER_MINUTE);
+    const available = maxWait === undefined ? MAX_GOOGLE_CONCURRENCY : Math.max(1, Math.floor(maxWait / readInterval));
+    const concurrency = clampConcurrency(deps.config?.mailVerifyConcurrency, DEFAULT_GOOGLE_CONCURRENCY, Math.min(available, MAX_GOOGLE_CONCURRENCY));
     let processed = 0;
     try {
       await runPool(next, concurrency, async ({ id }) => {
         if (urgentFeeds > 0) return;
-        const workerPace = maxWait === undefined ? {} : { maxWait: urgentFeeds > 0 || maxWait === 0 ? 0 : Math.max(maxWait, concurrency * 250) };
+        const workerPace = maxWait === undefined ? {} : { maxWait };
         const floor = box.checkpoint(port);
         const answer = await gmailJSON(who, { resource: "message", id,
           query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) }, workerPace);
@@ -398,7 +400,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   }
 
   async function labelCheck(who, options = {}) {
-    await Promise.all(["INBOX", "UNREAD"].map(async (label) => {
+    await runPool(["INBOX", "UNREAD"], 2, async (label) => {
       const floor = box.checkpoint(port);
       const listed = new Set();
       let token = null, complete = false;
@@ -412,7 +414,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         if (!token) { complete = true; break; }
       }
       if (complete) box.checkLabelAbsence(port, { label, listed, floor, now: now() });
-    }));
+    });
     box.setMeta(port, "label_check_at", now());
     await flushClearedMailAlerts();
   }
@@ -466,11 +468,10 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     if (await snoozeStep(who, pacing)) return { next: now() };
     const fetch = box.fetchNext(port, FETCH_CONCURRENCY);
     if (fetch.length) {
-      const concurrency = clampConcurrency(deps.config?.mailFetchConcurrency, FETCH_CONCURRENCY, FETCH_CONCURRENCY);
-      const batchPace = () => ({ maxWait: urgentFeeds > 0 ? 0 : Math.max(SECOND, Math.min(concurrency, fetch.length) * 750) });
+      const concurrency = clampConcurrency(deps.config?.mailFetchConcurrency, 1, FETCH_CONCURRENCY);
       await runPool(fetch, concurrency, async (id) => {
         if (urgentFeeds > 0) return;
-        try { await content(who, id, null, batchPace()); }
+        try { await content(who, id, null, alarmPace()); }
         catch (error) {
           if (error instanceof Unauthorized || error instanceof Paced) throw error;
           box.fetchFailed(port, id, now());
