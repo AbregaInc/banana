@@ -617,9 +617,6 @@ async function syncWatches(deps) {
     db.all(DIRTY_READS_SQL, DIRTY_READS_PER_RUN),
     db.all(PLAN_AHEAD_SQL, planNow - PLAN_EVERY, PLANS_PER_RUN),
   ]);
-  const cleanup = marked.length
-    ? Promise.resolve()
-    : db.run(DIRTY_CLEANUP_SQL, now() - 24 * 60 * 60 * 1000);
   const seen = new Set();
   const tasks = [];
   const enqueue = (kind, rows) => {
@@ -651,6 +648,6 @@ async function syncWatches(deps) {
       }
     });
   }
-  await cleanup;
+  if (!marked.length) await db.run(DIRTY_CLEANUP_SQL, planNow - 24 * 60 * 60 * 1000);
   return counts;
 }

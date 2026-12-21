@@ -916,3 +916,26 @@ test("dispatchAlerts batches the three cleanup deletes and preserves exact swept
   assert.ok(batches.some((list) => list.length === 3 && list.every((sql) => sql.startsWith("DELETE FROM "))));
 });
 
+
+test("watch cleanup failure is observed after all scheduled reads settle", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  await seedWatchedAccount(s, vault, 1, { firstReadPending: 1 });
+  const { DIRTY_CLEANUP_SQL } = await import("../src/events.js");
+  const run = s.deps.db.run.bind(s.deps.db);
+  const probe = trackGoogleConcurrency(s.google, 20);
+  let readsAtCleanup;
+  s.deps.db.run = async (sql, ...args) => {
+    if (sql === DIRTY_CLEANUP_SQL) {
+      readsAtCleanup = s.google.listCalls.length;
+      throw new Error("cleanup failed");
+    }
+    return run(sql, ...args);
+  };
+  try {
+    await assert.rejects(dispatchAlerts(s.deps), /cleanup failed/);
+    assert.equal(readsAtCleanup, 1);
+  } finally {
+    probe.restore();
+  }
+});
