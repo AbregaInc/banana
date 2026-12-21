@@ -106,8 +106,8 @@ final class AssistantPerformanceTests: XCTestCase {
 
     @MainActor
     func testStreamingStateCoalescesRapidBurstAndDeliversLeadingAndTrailingEdges() async {
-        var clock: UInt64 = 1_000_000_000
-        let state = AssistantStreamingState(coalesceNanoseconds: 25_000_000, now: { clock })
+        var clock = ContinuousClock.now
+        let state = AssistantStreamingState(coalesceDuration: .milliseconds(25), now: { clock })
         var published: [String] = []
         let cancellable = state.$text
             .dropFirst()
@@ -115,23 +115,23 @@ final class AssistantPerformanceTests: XCTestCase {
         defer { cancellable.cancel() }
 
         for index in 1...60 {
-            clock += 1_000_000
+            clock += .milliseconds(1)
             state.update(text: "Token \(index)", for: "conv-1")
         }
 
         XCTAssertEqual(published, ["Token 1"])
         XCTAssertEqual(state.text, "Token 1")
 
-        clock += 30_000_000
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        clock += .milliseconds(30)
+        try? await Task.sleep(for: .milliseconds(50))
 
         XCTAssertEqual(state.text, "Token 60")
         XCTAssertEqual(published, ["Token 1", "Token 60"])
 
-        clock += 5_000_000
+        clock += .milliseconds(5)
         state.update(text: "Stale token", for: "conv-1")
         state.clear()
-        try? await Task.sleep(nanoseconds: 50_000_000)
+        try? await Task.sleep(for: .milliseconds(50))
         XCTAssertEqual(state.text, "")
         XCTAssertNil(state.conversationID)
 
@@ -143,6 +143,29 @@ final class AssistantPerformanceTests: XCTestCase {
     }
 
     @MainActor
+    func testStreamingStateHandlesNonPositiveDurationAndBackwardClock() {
+        var clock = ContinuousClock.now
+        let immediate = AssistantStreamingState(coalesceDuration: .zero, now: { clock })
+        immediate.update(text: "First", for: "conv-1")
+        immediate.update(text: "Second", for: "conv-1")
+        XCTAssertEqual(immediate.text, "Second")
+
+        let negative = AssistantStreamingState(coalesceDuration: .milliseconds(-5), now: { clock })
+        negative.update(text: "Alpha", for: "conv-1")
+        negative.update(text: "Beta", for: "conv-1")
+        XCTAssertEqual(negative.text, "Beta")
+
+        let earlier = clock
+        clock += .milliseconds(20)
+        let backward = AssistantStreamingState(coalesceDuration: .milliseconds(50), now: { clock })
+        backward.update(text: "Initial", for: "conv-1")
+        XCTAssertEqual(backward.text, "Initial")
+        clock = earlier
+        backward.update(text: "After clock jump", for: "conv-1")
+        XCTAssertEqual(backward.text, "After clock jump")
+    }
+
+    @MainActor
     func testComposerDraftDebouncesWritesAndFlushesOnLifecycleEvents() async throws {
         let suite = "assistant-composer-draft-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -151,7 +174,7 @@ final class AssistantPerformanceTests: XCTestCase {
         var writes: [(key: String, value: String)] = []
         let state = AssistantComposerDraftState(
             defaults: defaults,
-            debounceNanoseconds: 30_000_000
+            debounceDuration: .milliseconds(30)
         ) { value, key in
             writes.append((key: key, value: value))
             defaults.set(value, forKey: key)
@@ -170,7 +193,7 @@ final class AssistantPerformanceTests: XCTestCase {
         XCTAssertTrue(state.hasPendingWrite)
         XCTAssertEqual(state.text, typed)
 
-        try? await Task.sleep(nanoseconds: 70_000_000)
+        try? await Task.sleep(for: .milliseconds(70))
         XCTAssertEqual(writes.count, 1)
         XCTAssertFalse(state.hasPendingWrite)
         XCTAssertEqual(writes.last?.value, typed)
@@ -185,7 +208,7 @@ final class AssistantPerformanceTests: XCTestCase {
         XCTAssertEqual(writes.last?.value, updated)
         XCTAssertEqual(state.text, "")
 
-        let relaunched = AssistantComposerDraftState(defaults: defaults, debounceNanoseconds: 30_000_000)
+        let relaunched = AssistantComposerDraftState(defaults: defaults, debounceDuration: .milliseconds(30))
         relaunched.restoreDraft(legacyKey: legacyKey, selected: "c1")
         XCTAssertEqual(relaunched.text, updated)
 
@@ -201,11 +224,11 @@ final class AssistantPerformanceTests: XCTestCase {
 
         state.updateText("Will be discarded")
         state.discardPendingWrite()
-        try? await Task.sleep(nanoseconds: 70_000_000)
+        try? await Task.sleep(for: .milliseconds(70))
         XCTAssertEqual(defaults.string(forKey: AssistantHistoryFiles.draftKey(legacyKey, conversation: "c2")), "")
 
         defaults.set("Migrated legacy draft", forKey: legacyKey)
-        let migrated = AssistantComposerDraftState(defaults: defaults, debounceNanoseconds: 30_000_000)
+        let migrated = AssistantComposerDraftState(defaults: defaults, debounceDuration: .milliseconds(30))
         migrated.restoreDraft(legacyKey: legacyKey, selected: "c3")
         XCTAssertEqual(migrated.text, "Migrated legacy draft")
         XCTAssertNil(defaults.string(forKey: legacyKey))
@@ -238,18 +261,18 @@ final class AssistantPerformanceTests: XCTestCase {
         }
         let beforeStreamMs = (CFAbsoluteTimeGetCurrent() - beforeStreamStart) * 1000
 
-        var simulatedClock: UInt64 = 1_000_000_000
+        var simulatedClock = ContinuousClock.now
         var lastTick = simulatedClock
-        let streamState = AssistantStreamingState(coalesceNanoseconds: 50_000_000, now: { simulatedClock })
+        let streamState = AssistantStreamingState(coalesceDuration: .milliseconds(50), now: { simulatedClock })
         let cache = AssistantMarkdownCache(countLimit: 256, totalCostLimit: 2 * 1024 * 1024, observeMemoryPressure: false)
         var afterTailParseCount = 0
         var afterParsedBytes = 0
         let afterStreamStart = CFAbsoluteTimeGetCurrent()
         var lastRendered = ""
         for delta in deltas {
-            simulatedClock += 5_000_000
+            simulatedClock += .milliseconds(5)
             streamState.update(text: delta, for: "bench")
-            if simulatedClock - lastTick >= 50_000_000 {
+            if lastTick.duration(to: simulatedClock) >= .milliseconds(50) {
                 streamState.flush()
                 lastTick = simulatedClock
             }
@@ -321,7 +344,7 @@ final class AssistantPerformanceTests: XCTestCase {
         var afterTypingWrites = 0
         let composer = AssistantComposerDraftState(
             defaults: defaults,
-            debounceNanoseconds: 350_000_000
+            debounceDuration: .milliseconds(350)
         ) { value, key in
             afterTypingWrites += 1
             defaults.set(value, forKey: key)

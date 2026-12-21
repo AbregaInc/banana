@@ -12,14 +12,4 @@ enum EventStateStyle {
               !others.isEmpty else { return [tint] }
         return [tint] + others.compactMap { colors[$0].map(calendarTint) }
     }
-
-    static func ribbonInset(_ ribbons: [Color]) -> CGFloat { ribbons.count > 1 ? DS.Event.calendarDot + DS.Space.xs : 0 }
-}
-
-extension View {
-    func eventStateTreatment(_ meeting: MeetingInfo?, tint: Color, cornerRadius: CGFloat = 4) -> some View {
-        eventReplyTreatment(tentative: meeting?.myResponse == .tentative,
-                            needsAction: meeting?.myResponse == .needsAction,
-                            tint: tint, cornerRadius: cornerRadius)
-    }
 }

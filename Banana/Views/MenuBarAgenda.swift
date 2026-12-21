@@ -211,7 +211,7 @@ struct MenuBarAgendaPanel: View {
     }
 
     private func activateMainWindow() {
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         if let window = NSApp.windows.first(where: { $0.canBecomeMain }) {
             window.makeKeyAndOrderFront(nil)
         }

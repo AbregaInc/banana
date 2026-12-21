@@ -4,6 +4,7 @@ import { setup, device, pushToken, HOUR, DAY } from "./helpers.js";
 import {
   dispatchAlerts,
   dirtyReads,
+  firstReads,
   planAhead,
   MOST_EVENTS_PER_READ,
   EVENT_STATE_BATCH,
@@ -13,6 +14,8 @@ import {
   DELETE_PENDING_ALERTS_BATCH,
   DELETE_EVENT_STATE_BATCH,
 } from "../src/events.js";
+import { createVault } from "../src/crypto.js";
+import { MAX_GOOGLE_CONCURRENCY } from "../src/pool.js";
 import { GoogleError } from "../src/google.js";
 
 const MIN = 60 * 1000;
@@ -686,3 +689,253 @@ test("migration 0048 backfills watches first_read_pending and busy_snapshot plac
     [{ account_id: "a1", horizon_json: '{"ok":true}', computed_at: 500 }, { account_id: "a2", horizon_json: "{}", computed_at: 0 }]);
 });
 
+async function seedWatchedAccount(s, vault, index, {
+  calendarId = `cal-${index}@plan.example`,
+  firstReadPending = 0,
+  dirtyAt = null,
+  plannedAt = null,
+  syncToken = null,
+  sub = `sub-pool-${index}`,
+  accountId = `acct-pool-${index}`,
+} = {}) {
+  const email = `user-${index}@plan.example`;
+  const sealed = await vault.seal(sub, `refresh-${sub}`);
+  await s.db.run("INSERT OR IGNORE INTO accounts (id, created_at) VALUES (?, 0)", accountId);
+  await s.db.run(
+    "INSERT OR IGNORE INTO google_links (sub, account_id, email, refresh_token, status, scopes, created_at, updated_at) VALUES (?, ?, ?, ?, 'ok', '', 0, 0)",
+    sub, accountId, email, sealed);
+  const channelId = `ch-pool-${sub}-${calendarId}`;
+  await s.db.run(
+    `INSERT INTO watches (channel_id, account_id, google_sub, calendar_id, resource_id, secret, expires_at, status, created_at, first_read_pending, dirty_at)
+     VALUES (?, ?, ?, ?, ?, 'sec', ?, 'live', ?, ?, ?)`,
+    channelId, accountId, sub, calendarId, `res-${channelId}`, s.now() + 6 * DAY, index, firstReadPending, dirtyAt);
+  if (plannedAt !== null || syncToken !== null) {
+    await s.db.run(
+      "INSERT OR REPLACE INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES (?, ?, ?, ?, ?)",
+      sub, calendarId, syncToken, s.now() - HOUR, plannedAt);
+  }
+  s.google.events.set(calendarId, []);
+  s.google.changed.set(calendarId, []);
+  return { accountId, sub, calendarId, channelId, email };
+}
+
+function trackGoogleConcurrency(google, delayMs) {
+  const original = google.listEvents.bind(google);
+  let inFlight = 0;
+  let peak = 0;
+  const subInFlight = new Map();
+  const subPeak = new Map();
+  google.listEvents = async (access, calendarId, params) => {
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    const nextSub = (subInFlight.get(access) ?? 0) + 1;
+    subInFlight.set(access, nextSub);
+    if (nextSub > (subPeak.get(access) ?? 0)) subPeak.set(access, nextSub);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+      return await original(access, calendarId, params);
+    } finally {
+      inFlight--;
+      subInFlight.set(access, (subInFlight.get(access) ?? 1) - 1);
+    }
+  };
+  return {
+    peak: () => peak,
+    maxPerSub: () => Math.max(0, ...subPeak.values()),
+    restore: () => { google.listEvents = original; },
+  };
+}
+
+test("dispatchAlerts runs 20 calendar syncs across first, dirty, and planAhead in a bounded pool at least 3x faster than serial", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  for (let i = 0; i < 5; i++) {
+    await seedWatchedAccount(s, vault, i, { firstReadPending: 1 });
+  }
+  for (let i = 5; i < 15; i++) {
+    await seedWatchedAccount(s, vault, i, { dirtyAt: s.now() - (20 - i) * 1000, plannedAt: s.now(), syncToken: `tok-init-${i}` });
+  }
+  for (let i = 15; i < 20; i++) {
+    await seedWatchedAccount(s, vault, i, { plannedAt: 0, syncToken: `tok-plan-${i}` });
+  }
+  const delayMs = 40;
+  const probe = trackGoogleConcurrency(s.google, delayMs);
+  const started = performance.now();
+  const result = await dispatchAlerts(s.deps, async () => {});
+  const elapsed = performance.now() - started;
+  probe.restore();
+
+  assert.deepEqual(
+    { first: result.first, dirty: result.dirty, planned: result.planned },
+    { first: 5, dirty: 10, planned: 5 });
+  assert.ok(probe.peak() <= MAX_GOOGLE_CONCURRENCY, `peak concurrency ${probe.peak()} exceeded ${MAX_GOOGLE_CONCURRENCY}`);
+  assert.ok(probe.peak() >= 4, `expected concurrent pool execution, got peak ${probe.peak()}`);
+  const serialMs = 20 * delayMs;
+  assert.ok(elapsed <= serialMs / 3, `expected <= ${serialMs / 3}ms (3x faster than ${serialMs}ms serial), took ${Math.round(elapsed)}ms`);
+});
+
+test("firstReads, dirtyReads, and planAhead run distinct accounts concurrently within cap while keeping same google_sub sequential", async () => {
+  const delayMs = 35;
+
+  const s1 = setup();
+  const v1 = createVault(s1.deps.config.tokenKey, s1.deps.random);
+  for (let i = 0; i < 5; i++) await seedWatchedAccount(s1, v1, i, { firstReadPending: 1 });
+  const p1 = trackGoogleConcurrency(s1.google, delayMs);
+  assert.equal(await firstReads(s1.deps), 5);
+  p1.restore();
+  assert.ok(p1.peak() > 1 && p1.peak() <= MAX_GOOGLE_CONCURRENCY, `firstReads peak was ${p1.peak()}`);
+
+  const s2 = setup();
+  const v2 = createVault(s2.deps.config.tokenKey, s2.deps.random);
+  for (let i = 0; i < 8; i++) await seedWatchedAccount(s2, v2, i, { dirtyAt: s2.now() - (10 - i) * 1000, plannedAt: s2.now(), syncToken: `t-${i}` });
+  const p2 = trackGoogleConcurrency(s2.google, delayMs);
+  assert.equal(await dirtyReads(s2.deps), 8);
+  p2.restore();
+  assert.ok(p2.peak() > 1 && p2.peak() <= MAX_GOOGLE_CONCURRENCY, `dirtyReads peak was ${p2.peak()}`);
+
+  const s3 = setup();
+  const v3 = createVault(s3.deps.config.tokenKey, s3.deps.random);
+  for (let i = 0; i < 5; i++) await seedWatchedAccount(s3, v3, i, { plannedAt: 0, syncToken: `t-${i}` });
+  const p3 = trackGoogleConcurrency(s3.google, delayMs);
+  assert.equal(await planAhead(s3.deps), 5);
+  p3.restore();
+  assert.ok(p3.peak() > 1 && p3.peak() <= MAX_GOOGLE_CONCURRENCY, `planAhead peak was ${p3.peak()}`);
+
+  const s4 = setup();
+  const v4 = createVault(s4.deps.config.tokenKey, s4.deps.random);
+  await seedWatchedAccount(s4, v4, 0, { sub: "sub-shared", accountId: "acct-shared", calendarId: "c1@plan.example", firstReadPending: 1 });
+  await seedWatchedAccount(s4, v4, 1, { sub: "sub-shared", accountId: "acct-shared", calendarId: "c2@plan.example", dirtyAt: s4.now() - 1000, plannedAt: s4.now(), syncToken: "t-2" });
+  await seedWatchedAccount(s4, v4, 2, { sub: "sub-shared", accountId: "acct-shared", calendarId: "c3@plan.example", plannedAt: 0, syncToken: "t-3" });
+  const p4 = trackGoogleConcurrency(s4.google, delayMs);
+  const r4 = await dispatchAlerts(s4.deps, async () => {});
+  p4.restore();
+  assert.deepEqual({ first: r4.first, dirty: r4.dirty, planned: r4.planned }, { first: 1, dirty: 1, planned: 1 });
+  assert.equal(p4.maxPerSub(), 1, "calendars for the same google_sub must run sequentially");
+});
+
+test("dispatchAlerts deduplicates watches marked both first_read_pending and dirty_at within a tick", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  await seedWatchedAccount(s, vault, 0, {
+    calendarId: "overlap@plan.example",
+    firstReadPending: 1,
+    dirtyAt: s.now() - 1000,
+  });
+  await seedWatchedAccount(s, vault, 1, {
+    calendarId: "dirty-and-plan@plan.example",
+    firstReadPending: 0,
+    dirtyAt: s.now() - 1000,
+    plannedAt: 0,
+    syncToken: "tok-existing",
+  });
+
+  const result = await dispatchAlerts(s.deps, async () => {});
+  assert.deepEqual({ first: result.first, dirty: result.dirty, planned: result.planned }, { first: 1, dirty: 1, planned: 0 });
+  assert.equal(s.google.listCalls.filter((c) => c.calendarId === "overlap@plan.example").length, 1);
+  assert.equal(s.google.listCalls.filter((c) => c.calendarId === "dirty-and-plan@plan.example").length, 1);
+});
+
+test("dispatchAlerts sleeps chronologically per distinct future due_at and dispatches same-timestamp alerts concurrently without duplicates", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  const accounts = [];
+  for (let i = 0; i < 4; i++) {
+    const seeded = await seedWatchedAccount(s, vault, i, { plannedAt: s.now(), syncToken: `tok-${i}` });
+    await s.db.run(
+      `INSERT INTO devices (id, account_id, platform, push_token, push_env, bundle, alerts_at, alert_calendars, updated_at)
+       VALUES (?, ?, 'iphone', ?, 'production', 'app.banana.Banana', ?, ?, ?)`,
+      `dev-${i}`, seeded.accountId, pushToken(i + 1), s.now(), JSON.stringify([seeded.calendarId]), s.now());
+    accounts.push(seeded);
+  }
+  const t = s.now();
+  const insertAlert = (acct, id, dueAt) => s.db.run(
+    `INSERT INTO alerts (id, account_id, google_sub, calendar_id, event_id, kind, due_at, title, body, status, created_at)
+     VALUES (?, ?, ?, ?, ?, 'lead', ?, 'Sync', 'Starts soon', 'pending', ?)`,
+    id, acct.accountId, acct.sub, acct.calendarId, id, dueAt, t);
+
+  await insertAlert(accounts[0], "a0-past|5", t - 5000);
+  await insertAlert(accounts[1], "a1-now|5", t);
+  await insertAlert(accounts[0], "a0-t10|5", t + 10_000);
+  await insertAlert(accounts[1], "a1-t10|5", t + 10_000);
+  await insertAlert(accounts[2], "a2-t10|5", t + 10_000);
+  await insertAlert(accounts[2], "a2-t25|5", t + 25_000);
+  await insertAlert(accounts[3], "a3-t25|5", t + 25_000);
+
+  const originalSend = s.apns.send.bind(s.apns);
+  let inFlight = 0;
+  let peak = 0;
+  s.apns.send = async (push) => {
+    inFlight++;
+    if (inFlight > peak) peak = inFlight;
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return await originalSend(push);
+    } finally {
+      inFlight--;
+    }
+  };
+
+  const slept = [];
+  const sleep = async (ms) => { slept.push(ms); s.advance(ms); };
+  const result = await dispatchAlerts(s.deps, sleep);
+  s.apns.send = originalSend;
+
+  assert.deepEqual(slept, [10_000, 15_000]);
+  assert.equal(result.due, 7);
+  assert.equal(result.sent, 7);
+  assert.ok(peak >= 2 && peak <= MAX_GOOGLE_CONCURRENCY, `expected concurrent alert dispatch, got peak ${peak}`);
+  const sentIds = visible(s).map((p) => p.payload.b.id);
+  assert.equal(sentIds.length, 7);
+  assert.equal(new Set(sentIds).size, 7);
+});
+
+test("dispatchAlerts batches the three cleanup deletes and preserves exact swept count", async () => {
+  const s = setup();
+  const { session } = await ready(s);
+  const account = (await s.call("GET", "/v1/account", { session })).json.id;
+  await s.db.run("UPDATE watches SET first_read_pending = 0");
+  await s.db.run("INSERT OR REPLACE INTO calendar_sync (google_sub, calendar_id, sync_token, read_at, planned_at) VALUES ('sub-1', 'ann@example.com', 'tok', ?, ?)", s.now(), s.now());
+  await s.db.run(
+    `INSERT INTO alerts (id, account_id, google_sub, calendar_id, event_id, kind, due_at, title, body, status, sent_at, created_at)
+     VALUES ('old-1', ?, 'sub-1', 'ann@example.com', 'e1', 'lead', 0, 't', 'b', 'sent', ?, 0),
+            ('old-2', ?, 'sub-1', 'ann@example.com', 'e2', 'lead', 0, 't', 'b', 'cleared', ?, 0),
+            ('far-1', ?, 'sub-1', 'ann@example.com', 'e3', 'lead', ?, 't', 'b', 'pending', NULL, 0)`,
+    account, s.now() - 2 * DAY, account, s.now() - 2 * DAY, account, s.now() + 60 * DAY);
+
+  const batches = [];
+  const originalBatch = s.deps.db.batch.bind(s.deps.db);
+  s.deps.db.batch = async (list) => {
+    batches.push(list.map((stmt) => stmt.sql));
+    return originalBatch(list);
+  };
+  const result = await dispatchAlerts(s.deps, async () => {});
+  s.deps.db.batch = originalBatch;
+
+  assert.equal(result.swept, 2);
+  assert.equal(await s.count("alerts"), 0);
+  assert.ok(batches.some((list) => list.length === 3 && list.every((sql) => sql.startsWith("DELETE FROM "))));
+});
+
+
+test("watch cleanup failure is observed after all scheduled reads settle", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  await seedWatchedAccount(s, vault, 1, { firstReadPending: 1 });
+  const { DIRTY_CLEANUP_SQL } = await import("../src/events.js");
+  const run = s.deps.db.run.bind(s.deps.db);
+  const probe = trackGoogleConcurrency(s.google, 20);
+  let readsAtCleanup;
+  s.deps.db.run = async (sql, ...args) => {
+    if (sql === DIRTY_CLEANUP_SQL) {
+      readsAtCleanup = s.google.listCalls.length;
+      throw new Error("cleanup failed");
+    }
+    return run(sql, ...args);
+  };
+  try {
+    await assert.rejects(dispatchAlerts(s.deps), /cleanup failed/);
+    assert.equal(readsAtCleanup, 1);
+  } finally {
+    probe.restore();
+  }
+});

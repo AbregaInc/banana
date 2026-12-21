@@ -5,7 +5,7 @@ import AppKit
     @MainActor static func main() throws {
         let output = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         guard !FileManager.default.fileExists(atPath: output.path) else {
-            FileHandle.standardError.write(Data("Refusing to overwrite raster evidence\n".utf8)); exit(2)
+            try? FileHandle.standardError.write(contentsOf: Data("Refusing to overwrite raster evidence\n".utf8)); exit(2)
         }
         try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
         var checks = 0
@@ -16,7 +16,7 @@ import AppKit
                 if let data = try? JSONSerialization.data(withJSONObject: failure, options: [.prettyPrinted]) {
                     try? data.write(to: output.appendingPathComponent("report.json"))
                 }
-                FileHandle.standardError.write(Data(("FAIL: " + message + "\n").utf8))
+                try? FileHandle.standardError.write(contentsOf: Data(("FAIL: " + message + "\n").utf8))
                 exit(1)
             }
         }

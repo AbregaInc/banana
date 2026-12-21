@@ -57,4 +57,44 @@ final class WorkoutRecoveryTests: XCTestCase {
         XCTAssertEqual(recovered.count, 2)
         XCTAssertNil(SampleWriter(sessionID: UUID(), start: start, resuming: true, directory: dir))
     }
+
+    func testPartialSampleWriteRetriesFromLastCompleteRecord() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var attempts = 0
+        let writer = try XCTUnwrap(SampleWriter(sessionID: UUID(), start: Date(), directory: dir) { file, bytes in
+            attempts += 1
+            if attempts == 1 {
+                try file.write(contentsOf: bytes.prefix(3))
+                throw CocoaError(.fileWriteUnknown)
+            }
+            try file.write(contentsOf: bytes)
+        })
+        writer.append(.heartRate, v1: 101)
+        writer.close()
+        XCTAssertEqual(attempts, 2)
+        XCTAssertFalse(writer.failed)
+        XCTAssertEqual(writer.count, 1)
+        XCTAssertEqual(try Data(contentsOf: writer.url).count, FitnessSample.recordSize)
+    }
+
+    func testFailedSampleWritePreservesCommittedRecordsWithoutAdvertisingACompleteFile() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = UUID(), start = Date()
+        let first = try XCTUnwrap(SampleWriter(sessionID: id, start: start, directory: dir))
+        first.append(.heartRate, v1: 101)
+        first.close()
+        let before = try Data(contentsOf: first.url)
+        let writer = try XCTUnwrap(SampleWriter(sessionID: id, start: start, resuming: true, directory: dir) { file, bytes in
+            try file.write(contentsOf: bytes.prefix(2))
+            throw CocoaError(.fileWriteOutOfSpace)
+        })
+        writer.append(.heartRate, v1: 115)
+        writer.close()
+        XCTAssertTrue(writer.failed)
+        XCTAssertEqual(writer.count, 1)
+        XCTAssertNil(writer.compressedForTransfer())
+        XCTAssertEqual(try Data(contentsOf: writer.url), before)
+    }
 }

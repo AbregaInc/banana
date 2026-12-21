@@ -101,4 +101,4 @@ for (query, expected) in [("hiddenword", []), ("zur", [2, 1]), ("rev caf", [1]),
     precondition(result.map(\.id) == expected, "Unexpected calendar match for \(query)")
 }
 let data = try JSONSerialization.data(withJSONObject: runs)
-FileHandle.standardOutput.write(data)
+try FileHandle.standardOutput.write(contentsOf: data)

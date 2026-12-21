@@ -49,11 +49,11 @@ struct TranscriptView: View {
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
-        .background(
+        .background {
             TranscriptClockObserver(isPlaying: player.isPlaying) { newValue in
                 updateActiveCursor(for: newValue)
             }
-        )
+        }
         .onChange(of: downloads.state(episode.id)) { _, new in
             if new == .downloaded, transcript == nil, case .unavailable = status {
                 Task { await load(force: true) }
@@ -299,7 +299,7 @@ private struct TranscriptPhraseRow: View, Equatable {
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .opacity(isActive ? 1 : 0.6)
-                .background(activeProbe)
+                .background { activeProbe }
                 .onTapGesture(perform: onTap)
         }
     }
