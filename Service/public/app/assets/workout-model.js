@@ -38,7 +38,7 @@ export function mergeWorkouts(records,payload,ownBundleID){
     const key=binOf(t);
     if(key===undefined)return undefined;
     let bestIndex,bestDistance=90_000;
-    for(let k=key-1;k<=key+1;k++){
+    for(const k of [key-1,key,key+1]){
       const group=bins.get(k);
       if(!group)continue;
       for(let j=0;j<group.length;j++){

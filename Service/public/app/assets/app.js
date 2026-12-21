@@ -358,18 +358,19 @@ async function taken() {
 async function combinedWorkouts(){
   const epoch=generation;
   const summaries=await records('health.workout');
-  let data=null;workoutHistoryError='';
-  try{data=account.consents.health?await snapshot():null;}catch(error){workoutHistoryError=error.message;}
+  if(epoch!==generation||!account)return [];
+  let data=null,historyError='';
+  try{data=account.consents.health?await snapshot():null;}catch(error){historyError=error.message;}
+  if(epoch!==generation||!account)return [];
+  workoutHistoryError=historyError;
   const ownBundleID=account.preferences?.ownBundleID;
   if(workoutEntriesMemo&&workoutEntriesMemo.summaries===summaries&&workoutEntriesMemo.data===data&&workoutEntriesMemo.ownBundleID===ownBundleID){
     workoutEntries=workoutEntriesMemo.entries;
     return workoutEntries;
   }
   const entries=mergeWorkouts(summaries,data,ownBundleID);
-  if(epoch===generation){
-    workoutEntries=entries;
-    workoutEntriesMemo={summaries,data,ownBundleID,entries};
-  }
+  workoutEntries=entries;
+  workoutEntriesMemo={summaries,data,ownBundleID,entries};
   return entries;
 }
 async function workouts(){

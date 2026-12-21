@@ -172,3 +172,10 @@ test('mergeWorkouts matches linear-scan reference across randomized inputs',()=>
     assert.deepEqual(mergeWorkouts(records,payload,ownBundleID),linearMerge(records,payload,ownBundleID));
   }
 });
+
+test('mergeWorkouts bounds the neighbor scan even for extreme finite timestamps',()=>{
+  for(const time of [Number.MAX_VALUE,-Number.MAX_VALUE]){
+    const entries=mergeWorkouts([summary('one',{start:time}),summary('two',{start:time})],{});
+    assert.deepEqual(entries.map(entry=>entry.id),['one']);
+  }
+});
