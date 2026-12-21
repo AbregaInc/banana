@@ -3,10 +3,10 @@
   <channel>
     <title>Banana Beta updates</title>
     <item>
-      <title>Banana Beta 1.0.10 (253)</title>
-      <description>Plan's Day and Week picker stays on the top row beside the side bar, into next year's dates, and on iPad its menu opens right under it.</description>
+      <title>Banana Beta 1.0.10 (254)</title>
+      <description>Find settings in one place and see matching options grouped by page.</description>
       <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-253/Banana.dmg" length="422085785" type="application/octet-stream" sparkle:version="253" sparkle:shortVersionString="1.0.10" sparkle:edSignature="OLptQ2jGywvRgXc935NDZ8NChN2aJ8olFeuMM/zpcGRQ4oZsH2rjVq3PxrornBXJReDJFvFscrexk9xZuuxvBw==" />
+      <enclosure url="https://github.com/AbregaInc/banana/releases/download/mac-beta-v1.0.10-254/Banana.dmg" length="422620731" type="application/octet-stream" sparkle:version="254" sparkle:shortVersionString="1.0.10" sparkle:edSignature="0vzeC36WO8aRArlMbnUTpLgKLUUk2jrzqVpVD+bLAHgu5gh9KxkZPeYghrzVch7/J3MvFVkx+IULSe+HeCdVCQ==" />
     </item>
   </channel>
 </rss>
