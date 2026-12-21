@@ -8,8 +8,12 @@ final class SampleWriter {
     private let queue = DispatchQueue(label: "com.boris.banana.samplewriter")
     private var closed = false
     private var _count = 0
+    private let write: (FileHandle, Data) throws -> Void
+    private var writeFailed = false
 
-    init?(sessionID: UUID, start: Date, resuming: Bool = false, directory: URL? = nil) {
+    init?(sessionID: UUID, start: Date, resuming: Bool = false, directory: URL? = nil,
+          write: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }) {
+        self.write = write
         let dir = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Sessions", isDirectory: true)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
@@ -45,7 +49,7 @@ final class SampleWriter {
     func append(_ kind: FitnessSample.Kind, v1: Double, v2: Double? = nil, v3: Double? = nil) {
         let sample = FitnessSample(t: Date().timeIntervalSince(start), kind: kind, v1: v1, v2: v2, v3: v3)
         queue.async { [self] in
-            guard !closed else { return }
+            guard !closed, !writeFailed else { return }
             FitnessSample.appendBinary(sample, to: &buffer)
             _count += 1
             if buffer.count >= Self.flushThreshold { flushLocked() }
@@ -53,9 +57,25 @@ final class SampleWriter {
     }
 
     private func flushLocked() {
-        guard !buffer.isEmpty else { return }
-        try? handle.write(contentsOf: buffer)
-        buffer.removeAll(keepingCapacity: true)
+        guard !writeFailed, !buffer.isEmpty else { return }
+        let committed = _count - buffer.count / FitnessSample.recordSize
+        let offset = UInt64(committed * FitnessSample.recordSize)
+        for _ in 0..<2 {
+            do {
+                try write(handle, buffer)
+                buffer.removeAll(keepingCapacity: true)
+                return
+            } catch {
+                do {
+                    try handle.truncate(atOffset: offset)
+                    try handle.seek(toOffset: offset)
+                } catch {
+                    break
+                }
+            }
+        }
+        _count = committed
+        writeFailed = true
     }
 
     func close() {
@@ -71,7 +91,7 @@ final class SampleWriter {
 
     func compressedForTransfer() -> URL? {
         queue.sync {
-            guard closed, let inHandle = try? FileHandle(forReadingFrom: url) else { return nil }
+            guard closed, !writeFailed, let inHandle = try? FileHandle(forReadingFrom: url) else { return nil }
             defer { try? inHandle.close() }
 
             let out = url.deletingPathExtension().appendingPathExtension("lz")
@@ -124,5 +144,6 @@ final class SampleWriter {
         }
     }
 
+    var failed: Bool { queue.sync { writeFailed } }
     var count: Int { queue.sync { _count } }
 }
