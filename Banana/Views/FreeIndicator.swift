@@ -7,9 +7,9 @@ struct FreeBadge: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(
+            .background {
                 Capsule().strokeBorder(Color.secondary.opacity(0.45), lineWidth: 1)
-            )
+            }
             .accessibilityLabel("Shown as free")
     }
 }

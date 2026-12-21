@@ -169,7 +169,7 @@ private struct AttentionChip: View {
         } else {
             #if os(iOS)
             Capsule().fill(Color(.systemBackground))
-                .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+                .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
             #endif
         }
     }

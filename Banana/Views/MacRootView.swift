@@ -249,7 +249,7 @@ struct MacRootView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("app.sidebar")
                 .navigationSplitViewColumnWidth(min: ShellSidebar.width, ideal: ShellSidebar.width, max: ShellSidebar.width)
-                .background(MacRailColumnPin(width: ShellSidebar.width))
+                .background { MacRailColumnPin(width: ShellSidebar.width) }
                 .toolbar(removing: .sidebarToggle)
         } detail: {
             VStack(spacing: 0) {
