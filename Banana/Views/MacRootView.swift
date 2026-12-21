@@ -101,6 +101,10 @@ struct MacGatedRootView: View {
         }
         .task { await onboarding.refresh() }
         .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                DiagnosticJournal.shared.flush()
+                return
+            }
             guard phase == .active else { return }
             Task { await onboarding.refresh() }
             #if BANANA_MODULE_WORKOUTS
