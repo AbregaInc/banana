@@ -212,7 +212,7 @@ final class AssistantStore: ObservableObject {
     #if DEBUG
     private let simulatedMacReachable: Bool? = AssistantStore.simulatedMacReachability(ProcessInfo.processInfo.arguments)
     #endif
-    private var offlineURL: URL { directory.appendingPathComponent("offline-requests.json") }
+    private var offlineURL: URL { directory.appending(path: "offline-requests.json") }
     #endif
     private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String; var spoken: Bool? }
     @Published private(set) var historyOwner: String?
@@ -223,11 +223,11 @@ final class AssistantStore: ObservableObject {
         diagnostic || AppSupport.isPiVerification ? key : historyFiles.key(key, for: owner)
     }
     private var directory: URL {
-        if diagnostic { return AppSupport.directory.appendingPathComponent("PiDiagnostics", isDirectory: true) }
+        if diagnostic { return AppSupport.directory.appending(path: "PiDiagnostics", directoryHint: .isDirectory) }
         return historyFiles.directory(for: AppSupport.isPiVerification ? nil : historyOwner)
     }
-    private var pendingURL: URL { directory.appendingPathComponent("pending-input.json") }
-    private var fixtureDirectory: URL { AppSupport.directory.appendingPathComponent("PiDiagnosticNotes", isDirectory: true) }
+    private var pendingURL: URL { directory.appending(path: "pending-input.json") }
+    private var fixtureDirectory: URL { AppSupport.directory.appending(path: "PiDiagnosticNotes", directoryHint: .isDirectory) }
     var legacyDraftKey: String {
         if AppSupport.isPiVerification { return "assistant.verification.draft" }
         return diagnostic ? "assistant.test.draft" : historyKey("assistant.draft", owner: historyOwner)
@@ -617,7 +617,7 @@ final class AssistantStore: ObservableObject {
             throw AssistantFailure(message: "The assistant resources are missing from this build.")
         }
         let host = AppleRuntimeHost(
-            databasePath: directory.appendingPathComponent("agent.sqlite").path,
+            databasePath: directory.appending(path: "agent.sqlite").path(percentEncoded: false),
             toolHandler: { [weak self] request in
                 guard let self else { throw AssistantFailure(message: "The assistant is unavailable.") }
                 return try await self.executeToolRequest(request, generation: generation)
@@ -654,14 +654,14 @@ final class AssistantStore: ObservableObject {
               let agent = Bundle.main.url(forResource: "pi-agent", withExtension: "js") else {
             throw AssistantFailure(message: "The assistant resources are missing from this build.")
         }
-        let host = AppleRuntimeHost(databasePath: directory.appendingPathComponent("agent.sqlite").path) { _, _ in }
+        let host = AppleRuntimeHost(databasePath: directory.appending(path: "agent.sqlite").path(percentEncoded: false)) { _, _ in }
         try await host.load(bootstrap: bootstrap, script: agent, nativeAgentConfiguration: config)
         return host
     }
 
     private func refreshHostIfIdle() {
         guard refreshHostPending, active, !busy, !sending, !changingConversation, !retryingInput,
-              !FileManager.default.fileExists(atPath: pendingURL.path) else { return }
+              !FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) else { return }
         guard let host else {
             refreshHostPending = false
             setActive(true)
@@ -672,7 +672,7 @@ final class AssistantStore: ObservableObject {
             guard let self, self.historyGeneration == generation,
                   self.refreshHostPending, self.active, !self.busy, !self.sending, !self.changingConversation, !self.retryingInput,
                   !(await host.hasPendingRequests),
-                  !FileManager.default.fileExists(atPath: self.pendingURL.path) else { return }
+                  !FileManager.default.fileExists(atPath: self.pendingURL.path(percentEncoded: false)) else { return }
             self.refreshHostPending = false
             self.setActive(true)
         }
@@ -888,7 +888,7 @@ final class AssistantStore: ObservableObject {
                     await self?.postTurnSync()
                 }
             }
-            if active, !busy, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) {
+            if active, !busy, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) {
                 Task { [weak self] in try? await self?.retryPendingInput() }
             }
             #if os(iOS)
@@ -926,7 +926,7 @@ final class AssistantStore: ObservableObject {
         #endif
         defer { if historyGeneration == generation { sending = false; refreshHostIfIdle() } }
         do {
-            if FileManager.default.fileExists(atPath: pendingURL.path) {
+            if FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) {
                 try await retryPendingInput()
                 return false
             }
@@ -941,7 +941,7 @@ final class AssistantStore: ObservableObject {
     }
 
     private func retryPendingInput() async throws {
-        guard active, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) else { return }
+        guard active, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)) else { return }
         retryingInput = true
         let url = pendingURL, generation = historyGeneration
         defer { if historyGeneration == generation { retryingInput = false; refreshHostIfIdle() } }
@@ -1118,7 +1118,7 @@ final class AssistantStore: ObservableObject {
         let same = owner == historyOwner || diagnostic || AppSupport.isPiVerification
         if same { resetRuntime() }
         if diagnostic || AppSupport.isPiVerification {
-            if FileManager.default.fileExists(atPath: directory.path) { try FileManager.default.removeItem(at: directory) }
+            if FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) { try FileManager.default.removeItem(at: directory) }
             UserDefaults.standard.removeObject(forKey: selectionKey)
             UserDefaults.standard.removeObject(forKey: savedNotesKey)
             AssistantHistoryFiles.eraseDrafts(legacyDraftKey, defaults: .standard)
@@ -1258,7 +1258,7 @@ final class AssistantStore: ObservableObject {
 
     private func drainOfflineQueue() {
         guard !drainingOffline, active, available, !busy, !sending, !changingConversation, !retryingInput,
-              !FileManager.default.fileExists(atPath: pendingURL.path),
+              !FileManager.default.fileExists(atPath: pendingURL.path(percentEncoded: false)),
               let item = offline.next(macReachable: macReachable) else { return }
         drainingOffline = true
         let generation = historyGeneration
@@ -1332,7 +1332,7 @@ final class AssistantStore: ObservableObject {
     private func saveOfflineLedger() {
         do {
             if offline.isEmpty {
-                if FileManager.default.fileExists(atPath: offlineURL.path) { try FileManager.default.removeItem(at: offlineURL) }
+                if FileManager.default.fileExists(atPath: offlineURL.path(percentEncoded: false)) { try FileManager.default.removeItem(at: offlineURL) }
                 return
             }
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1378,7 +1378,7 @@ final class AssistantStore: ObservableObject {
                 guard self.historyGeneration == generation else { return }
                 self.host = nil
                 if self.diagnostic || AppSupport.isPiVerification {
-                    if FileManager.default.fileExists(atPath: self.directory.path) { try FileManager.default.removeItem(at: self.directory) }
+                    if FileManager.default.fileExists(atPath: self.directory.path(percentEncoded: false)) { try FileManager.default.removeItem(at: self.directory) }
                     UserDefaults.standard.removeObject(forKey: self.selectionKey)
                     UserDefaults.standard.removeObject(forKey: self.savedNotesKey)
                     AssistantHistoryFiles.eraseDrafts(self.legacyDraftKey, defaults: .standard)
@@ -1465,7 +1465,7 @@ final class AssistantStore: ObservableObject {
         let state: [String: Any] = ["run": AssistantVerification.runIdentifier, "active": active, "busy": busy, "selected": selected ?? "",
                                   "backgrounds": verificationBackgrounds, "activations": verificationActivations,
                                   "resources": resources ?? [:], "fixtureNotes": fixtureNoteCount]
-        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("pi-app-lifecycle-state.json")
+        let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appending(path: "pi-app-lifecycle-state.json")
         try? JSONSerialization.data(withJSONObject: state, options: [.sortedKeys]).write(to: url, options: .atomic)
     }
 
@@ -1481,7 +1481,7 @@ final class AssistantStore: ObservableObject {
 
     private func updateFixtureCount() {
         #if BANANA_MODULE_NOTES
-        fixtureNoteCount = ((try? JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: fixtureDirectory.appendingPathComponent("fixture-notes.json")))) ?? []).count
+        fixtureNoteCount = ((try? JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: fixtureDirectory.appending(path: "fixture-notes.json")))) ?? []).count
         #endif
     }
     #endif
@@ -1516,15 +1516,15 @@ final class AssistantStore: ObservableObject {
     }
 
     private var syncMirrorURL: URL {
-        directory.appendingPathComponent("pi-sync-mirror.json")
+        directory.appending(path: "pi-sync-mirror.json")
     }
 
     private var databaseURL: URL {
-        directory.appendingPathComponent("agent.sqlite")
+        directory.appending(path: "agent.sqlite")
     }
 
     private var syncStampURL: URL {
-        directory.appendingPathComponent("pi-sync-mirror-source.json")
+        directory.appending(path: "pi-sync-mirror-source.json")
     }
 
     private var syncDeviceID: String {
@@ -1708,7 +1708,7 @@ final class AssistantStore: ObservableObject {
         let generation = historyGeneration
         guard !diagnostic else { return }
         let database = databaseURL, stampURL = syncStampURL
-        let exported = FileManager.default.fileExists(atPath: syncMirrorURL.path) ? AssistantDatabaseStamp.load(from: stampURL) : nil
+        let exported = FileManager.default.fileExists(atPath: syncMirrorURL.path(percentEncoded: false)) ? AssistantDatabaseStamp.load(from: stampURL) : nil
         let decision = AssistantSyncRefresh.decide(
             liveHost: await hasLiveHost(),
             pendingCloudChanges: !pendingCloudImports.isEmpty || !pendingCloudRemovals.isEmpty,

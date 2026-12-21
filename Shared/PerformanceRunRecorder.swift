@@ -22,16 +22,16 @@ public final class PerformanceRunRecorder: @unchecked Sendable {
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder
 
-        guard !FileManager.default.fileExists(atPath: directory.path) else {
+        guard !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else {
             throw PerformanceRunRecorderError.runDirectoryAlreadyExists
         }
         try FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true)
         try encoder.encode(manifest).write(
-            to: directory.appendingPathComponent("manifest.json"),
+            to: directory.appending(path: "manifest.json"),
             options: .atomic)
-        try Data().write(to: directory.appendingPathComponent("events.ndjson"))
+        try Data().write(to: directory.appending(path: "events.ndjson"))
     }
 
     public func emit(
@@ -103,7 +103,7 @@ public final class PerformanceRunRecorder: @unchecked Sendable {
             invalidReasons: invalidReasons,
             measurements: measurements)
         try encoder.encode(result).write(
-            to: directory.appendingPathComponent("result.json"),
+            to: directory.appending(path: "result.json"),
             options: .atomic)
         finished = true
     }
@@ -111,7 +111,7 @@ public final class PerformanceRunRecorder: @unchecked Sendable {
     private func append(_ event: PerformanceEvent) throws {
         var line = try encoder.encode(event)
         line.append(0x0A)
-        let url = directory.appendingPathComponent("events.ndjson")
+        let url = directory.appending(path: "events.ndjson")
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
         try handle.seekToEnd()

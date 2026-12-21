@@ -81,11 +81,11 @@ extension MailSession {
     }
 
     private nonisolated static func sparseFile(named name: String, megabytes: Int) -> URL? {
-        let folder = MailIntake.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let url = folder.appendingPathComponent(name)
+        let folder = MailIntake.folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let url = folder.appending(path: name)
         do {
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            guard FileManager.default.createFile(atPath: url.path, contents: nil) else { return nil }
+            guard FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else { return nil }
             let handle = try FileHandle(forWritingTo: url)
             try handle.truncate(atOffset: UInt64(megabytes) * 1_000_000)
             try handle.close()

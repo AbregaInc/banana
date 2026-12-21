@@ -23,8 +23,8 @@ final class MailKeyDriver {
     static func startIfNeeded(root: AnyView) {
         guard requested, !started, let script = argument("--mail-key-script") else { return }
         started = true
-        let out = URL(fileURLWithPath: argument("--mail-key-out") ?? NSTemporaryDirectory() + "mail-key-out")
-        let driver = MailKeyDriver(root: root, script: URL(fileURLWithPath: script), out: out)
+        let out = URL(filePath: argument("--mail-key-out") ?? NSTemporaryDirectory() + "mail-key-out")
+        let driver = MailKeyDriver(root: root, script: URL(filePath: script), out: out)
         Task { @MainActor in await driver.run() }
     }
 
@@ -62,11 +62,11 @@ final class MailKeyDriver {
         try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         let limit = Double(ProcessInfo.processInfo.environment["MAIL_KEY_TIMEOUT"] ?? "") ?? 150
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [out] in
-            try? "timed out after \(limit) s\n".write(to: out.appendingPathComponent("TIMEOUT.txt"), atomically: true, encoding: .utf8)
+            try? "timed out after \(limit) s\n".write(to: out.appending(path: "TIMEOUT.txt"), atomically: true, encoding: .utf8)
             exit(3)
         }
         guard let text = try? String(contentsOf: scriptURL, encoding: .utf8) else {
-            fputs("mail-key-driver: cannot read \(scriptURL.path)\n", stderr)
+            fputs("mail-key-driver: cannot read \(scriptURL.path(percentEncoded: false))\n", stderr)
             exit(2)
         }
         steps = Self.parse(text)
@@ -187,7 +187,7 @@ final class MailKeyDriver {
         case "expect": checkExpectation(step.rest, line: step.line)
         case "shot": label = "shot " + step.rest
         case "note": break
-        case "dumpax": dumpAccessibility(to: out.appendingPathComponent(String(format: "%03d-ax.txt", number)))
+        case "dumpax": dumpAccessibility(to: out.appending(path: String(format: "%03d-ax.txt", number)))
         default:
             failures.append("line \(step.line): unknown verb '\(step.verb)'")
         }
@@ -242,9 +242,9 @@ final class MailKeyDriver {
         for (key, value) in extra { entry[key] = value }
         log.append(entry)
         let name = String(format: "%03d", number)
-        snapshot(to: out.appendingPathComponent("\(name).png"))
+        snapshot(to: out.appending(path: "\(name).png"))
         if let data = try? JSONSerialization.data(withJSONObject: log, options: [.prettyPrinted, .sortedKeys]) {
-            try? data.write(to: out.appendingPathComponent("log.json"))
+            try? data.write(to: out.appending(path: "log.json"))
         }
         let summary = (entry["state"] as? [String: Any]).map { Self.oneLine($0) } ?? ""
         let line = "\(name) \(label)\n      \(summary)\n"
@@ -257,7 +257,7 @@ final class MailKeyDriver {
     func writeSummary() {
         var text = "steps: \(number)\nfailures: \(failures.count)\n"
         for failure in failures { text += "  - \(failure)\n" }
-        try? text.write(to: out.appendingPathComponent("SUMMARY.txt"), atomically: true, encoding: .utf8)
+        try? text.write(to: out.appending(path: "SUMMARY.txt"), atomically: true, encoding: .utf8)
         try? FileHandle.standardError.write(contentsOf: Data(("\n" + text).utf8))
     }
 

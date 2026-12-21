@@ -161,8 +161,8 @@ struct MailConversationReader: Sendable {
 
     private func localFile(_ path: String) -> URL? {
         guard MailInlinePictures.isSafe(path) else { return nil }
-        let url = stores.directories.attachments.appendingPathComponent(path)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let url = stores.directories.attachments.appending(path: path)
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 }
 

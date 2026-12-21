@@ -165,7 +165,7 @@ extension MailKeyDriver {
         var info: [String: Any] = [:]
         info["bundleIdentifier"] = Bundle.main.bundleIdentifier ?? "?"
         info["home"] = NSHomeDirectory()
-        info["appSupport"] = AppSupport.directory.path
+        info["appSupport"] = AppSupport.directory.path(percentEncoded: false)
         info["arguments"] = ProcessInfo.processInfo.arguments
         info["activationPolicy"] = NSApp.activationPolicy().rawValue
         info["appIsActive"] = NSApp.isActive

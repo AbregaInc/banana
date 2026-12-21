@@ -24,7 +24,7 @@ import Testing
 
 @Test func unfinishedSpanIsRecoveredByTheNextProcess() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let firstProcess = UUID()
     let secondProcess = UUID()
@@ -60,10 +60,10 @@ import Testing
 }
 
 @Test func flushRetriesAnActiveSnapshotAfterStorageRecovers() throws {
-    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let directory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: directory) }
     let journal = DiagnosticJournal(directory: directory)
-    let blocked = directory.appendingPathComponent("active-spans.json")
+    let blocked = directory.appending(path: "active-spans.json")
     try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
     let span = journal.startSpan("recovery")
     journal.checkpoint(span, "latest")
@@ -78,7 +78,7 @@ import Testing
 
 @Test func completedSpanDoesNotBecomeAnIncident() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let clock = Date(timeIntervalSince1970: 2_000)
 
@@ -102,7 +102,7 @@ import Testing
 
 @Test func journalRotationStaysBoundedAndKeepsValidEvents() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let journal = DiagnosticJournal(
         directory: directory,
@@ -121,14 +121,14 @@ import Testing
     journal.flush()
 
     let size = (try? FileManager.default.attributesOfItem(
-        atPath: journal.journalURL.path)[.size] as? Int) ?? .max
+        atPath: journal.journalURL.path(percentEncoded: false))[.size] as? Int) ?? .max
     #expect(size <= 2_048)
     #expect(!journal.readEvents().isEmpty)
 }
 
 @Test func tracingCallsNeverBlockOnIOQueue() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let journal = DiagnosticJournal(
         directory: directory,
@@ -169,7 +169,7 @@ import Testing
 
 @Test func activeSpanBurstCoalescesDiskRewrites() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let firstProcess = UUID()
     let startedAt = Date(timeIntervalSince1970: 5_000)
@@ -213,7 +213,7 @@ import Testing
 
 @Test func readExportIngestAndClearDrainQueuedWrites() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let journal = DiagnosticJournal(
         directory: directory,
@@ -240,7 +240,7 @@ import Testing
     let snapshotText = try String(contentsOf: snapshotURL, encoding: .utf8)
     #expect(snapshotText.contains("queued_before_export"))
 
-    let peerSource = directory.appendingPathComponent("peer-input.ndjson")
+    let peerSource = directory.appending(path: "peer-input.ndjson")
     try Data("{\"peer\":\"watch\"}\n".utf8).write(to: peerSource)
     try journal.ingestPeerSnapshot(fileURL: peerSource, source: "watch")
     #expect(journal.readExportText().contains("{\"peer\":\"watch\"}"))
@@ -262,12 +262,12 @@ import Testing
     let startupBursts = 20
 
     let syncDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: syncDirectory) }
     let legacyWriter = SynchronousLegacyJournalWriter(directory: syncDirectory, maxBytes: maxBytes)
 
     let asyncDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: asyncDirectory) }
     let journal = DiagnosticJournal(
         directory: asyncDirectory,
@@ -344,7 +344,7 @@ import Testing
 
     journal.flush()
     let size = (try? FileManager.default.attributesOfItem(
-        atPath: journal.journalURL.path)[.size] as? Int) ?? .max
+        atPath: journal.journalURL.path(percentEncoded: false))[.size] as? Int) ?? .max
     #expect(size <= maxBytes)
     #expect(!journal.readEvents().isEmpty)
     #expect(asyncCallerDuration < syncCallerDuration)
@@ -359,14 +359,14 @@ private final class SynchronousLegacyJournalWriter: @unchecked Sendable {
     private var active: [String: String] = [:]
 
     init(directory: URL, maxBytes: Int) {
-        self.journalURL = directory.appendingPathComponent("events.ndjson")
-        self.activeURL = directory.appendingPathComponent("active-spans.json")
+        self.journalURL = directory.appending(path: "events.ndjson")
+        self.activeURL = directory.appending(path: "active-spans.json")
         self.maxBytes = maxBytes
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: journalURL.path, contents: nil)
+        FileManager.default.createFile(atPath: journalURL.path(percentEncoded: false), contents: nil)
     }
 
     func startSpan(_ operation: String) -> String {
@@ -417,7 +417,7 @@ private final class SynchronousLegacyJournalWriter: @unchecked Sendable {
             try? data.write(to: journalURL)
         }
         guard let size = try? FileManager.default.attributesOfItem(
-            atPath: journalURL.path)[.size] as? Int,
+            atPath: journalURL.path(percentEncoded: false))[.size] as? Int,
               size > maxBytes,
               let contents = try? Data(contentsOf: journalURL)
         else { return }

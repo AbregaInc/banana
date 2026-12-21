@@ -258,7 +258,7 @@ actor AppleRuntimeHost {
     private func ensureContext() throws -> JSContext {
         if let context { return context }
         if !databasePath.isEmpty && databasePath != ":memory:" {
-            let parent = URL(fileURLWithPath: databasePath).deletingLastPathComponent()
+            let parent = URL(filePath: databasePath).deletingLastPathComponent()
             try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
         }
         guard let created = JSContext() else {
@@ -448,7 +448,7 @@ actor AppleRuntimeHost {
                     guard let wake = try JSONSerialization.jsonObject(with: data) as? [String: Any], wake["active"] is Bool else {
                         throw DatabaseFailure(code: 0, message: "Invalid Pi wake hint")
                     }
-                    try data.write(to: URL(fileURLWithPath: databasePath + ".wake.json"), options: .atomic)
+                    try data.write(to: URL(filePath: databasePath + ".wake.json"), options: .atomic)
                     return true
                 }
             }
@@ -457,7 +457,7 @@ actor AppleRuntimeHost {
             guard let self else { return "{}" }
             return self.assumeIsolated { host in
                 host.envelope {
-                    try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: databasePath + ".wake.json")))
+                    try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: databasePath + ".wake.json")))
                 }
             }
         }
@@ -548,7 +548,7 @@ actor AppleRuntimeHost {
 
     func start(sourceDirectory: URL, bundleURL: URL, runProof: Bool = true) throws {
         let context = try ensureContext()
-        context.evaluateScript(try String(contentsOf: sourceDirectory.appendingPathComponent("bootstrap.js"), encoding: .utf8))
+        context.evaluateScript(try String(contentsOf: sourceDirectory.appending(path: "bootstrap.js"), encoding: .utf8))
         if !ended { context.evaluateScript(try String(contentsOf: bundleURL, encoding: .utf8)) }
         if !ended && runProof { context.evaluateScript("runPiSmoke().then(r => nativeDone(JSON.stringify(r), r.passed), e => nativeDone(String(e) + '\\n' + e.stack, false))") }
     }

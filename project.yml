@@ -553,6 +553,7 @@ targets:
       - path: Banana/Voice
       - path: Banana/Model/TranscriptionSlot.swift
       - path: Shared/DateComparisonCompatibility.swift
+      - path: Shared/URLPath.swift
       - path: Banana/Model/MorningBriefingSchedule.swift
       - path: Banana/Model/ShellRules.swift
       - path: Banana/Model/AppIconSelection.swift

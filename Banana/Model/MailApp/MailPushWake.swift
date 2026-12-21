@@ -6,7 +6,7 @@ import UIKit
 
 @MainActor enum MailPushWake {
     static var mailWasOpened: Bool {
-        FileManager.default.fileExists(atPath: AppSupport.directory.appendingPathComponent("BananaMail", isDirectory: true).path)
+        FileManager.default.fileExists(atPath: AppSupport.directory.appending(path: "BananaMail", directoryHint: .isDirectory).path(percentEncoded: false))
     }
 
     static func catchUp(budget: Duration = .seconds(20), target: BananaService.MailPushTarget? = nil) async -> Bool {

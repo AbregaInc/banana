@@ -157,7 +157,7 @@ struct HTTPSyncTransport: SyncTransport {
         let (prepared, session) = try await request(.blob(method: "PUT", sha256: sha256))
         var request = prepared
         request.setValue(type, forHTTPHeaderField: "X-Banana-Type")
-        let size = (try FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? 0
+        let size = (try FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.size] as? NSNumber)?.int64Value ?? 0
         request.setValue(String(size), forHTTPHeaderField: "Content-Length")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await urlSession.upload(for: request, fromFile: file)
@@ -168,7 +168,7 @@ struct HTTPSyncTransport: SyncTransport {
         let (request, session) = try await request(.blob(method: "GET", sha256: sha256))
         let (downloaded, response) = try await urlSession.download(for: request)
         try await check(response, nil, ok: [200], session: session)
-        let kept = FileManager.default.temporaryDirectory.appendingPathComponent("blob-\(sha256)-\(UUID().uuidString)")
+        let kept = FileManager.default.temporaryDirectory.appending(path: "blob-\(sha256)-\(UUID().uuidString)")
         try FileManager.default.moveItem(at: downloaded, to: kept)
         return kept
     }

@@ -77,7 +77,7 @@ struct MacRoutineEditorSnapshotHarness: View {
                 }
                 do {
                     try png.write(to: outputURL, options: .atomic)
-                    fputs("routine editor snapshot: \(outputURL.path)\n", stderr)
+                    fputs("routine editor snapshot: \(outputURL.path(percentEncoded: false))\n", stderr)
                 } catch {
                     fputs("routine editor snapshot write failed: \(error)\n", stderr)
                 }

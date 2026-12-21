@@ -539,7 +539,7 @@ struct BananaApp: App {
                     withIntermediateDirectories: true
                 )
                 try png.write(to: outputURL, options: .atomic)
-                fputs("App Store snapshot: \(outputURL.path)\n", stderr)
+                fputs("App Store snapshot: \(outputURL.path(percentEncoded: false))\n", stderr)
                 exit(EXIT_SUCCESS)
             } catch {
                 fputs("App Store snapshot failed: \(error)\n", stderr)
@@ -552,7 +552,7 @@ struct BananaApp: App {
         let arguments = ProcessInfo.processInfo.arguments
         guard let flag = arguments.firstIndex(of: flagName),
               arguments.indices.contains(flag + 1) else { return nil }
-        return URL(fileURLWithPath: arguments[flag + 1])
+        return URL(filePath: arguments[flag + 1])
     }
 
     @MainActor
@@ -931,7 +931,7 @@ struct BananaApp: App {
                 let passed = counts.values.allSatisfy { $0 > 0 } && calendarWindows && agendaTimes
                 let report: [String: Any] = ["passed": passed, "counts": counts,
                     "calendarGridSurvivesEmptyCacheAndRefresh": calendarWindows,
-                    "agendaTimezoneAndFlightChecks": agendaTimes, "directory": AppSupport.directory.path]
+                    "agendaTimezoneAndFlightChecks": agendaTimes, "directory": AppSupport.directory.path(percentEncoded: false)]
                 if let data = try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]) {
                     print(String(decoding: data, as: UTF8.self))
                 }

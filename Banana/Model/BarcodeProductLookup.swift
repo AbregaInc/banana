@@ -161,7 +161,7 @@ enum BarcodeProductLookup {
 
     static func lookup(_ normalizedBarcode: String, databaseURL: URL) throws -> BarcodeProduct? {
         var database: OpaquePointer?
-        guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
+        guard sqlite3_open_v2(databaseURL.path(percentEncoded: false), &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK,
               let database else { throw LookupError.catalogUnavailable }
         defer { sqlite3_close(database) }
 
@@ -662,8 +662,8 @@ enum BarcodeProductLookup {
 
 private enum BarcodeNetworkCache {
     private static let maxEntries = 200
-    private static let fileURL = AppSupport.directory.appendingPathComponent("BarcodeNetworkCache-2.json")
-    private static let supersededURL = AppSupport.directory.appendingPathComponent("BarcodeNetworkCache.json")
+    private static let fileURL = AppSupport.directory.appending(path: "BarcodeNetworkCache-2.json")
+    private static let supersededURL = AppSupport.directory.appending(path: "BarcodeNetworkCache.json")
     private static let lock = NSLock()
     private static var entries: [String: Entry]?
 
@@ -711,7 +711,7 @@ actor UPCItemDBRateLimiter {
     private var resetAt: Date?
     private var lastRequestAt: Date?
 
-    private static let fileURL = AppSupport.directory.appendingPathComponent("UPCItemDBRateLimit.json")
+    private static let fileURL = AppSupport.directory.appending(path: "UPCItemDBRateLimit.json")
 
     private struct State: Codable {
         var remaining: Int

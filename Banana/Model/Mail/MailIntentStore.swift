@@ -12,7 +12,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     init(directories: MailDirectories) throws {
         attachmentDirectory = directories.intentAttachments
         queue = try MailStores.openIntentQueue(at: directories.intentDatabase)
-        checkpointer = MailLogCheckpointer(logPath: directories.intentDatabase.path + "-wal")
+        checkpointer = MailLogCheckpointer(logPath: directories.intentDatabase.path(percentEncoded: false) + "-wal")
         var migrations = DatabaseMigrator()
         migrations.registerMigration("v1-label-intents") { db in
             try db.execute(sql: """

@@ -77,6 +77,53 @@ def swift_comments(text):
     return found
 
 
+def swift_code_only(text):
+    out, i, stack = [], 0, [('code', 0)]
+    while i < len(text):
+        mode, info = stack[-1]
+        if mode == 'code':
+            if text.startswith('//', i) or text.startswith('/*', i):
+                end = comment_end(text, i)
+                out.append('\n' * text.count('\n', i, end))
+                i = end
+                continue
+            m = re.match(r'(#*)("""|")', text[i:i + 12])
+            if m and (m.group(1) or text[i] == '"'):
+                hashes, quote = len(m.group(1)), m.group(2)
+                stack.append(('string', (quote, hashes)))
+                out.append(' ' * m.end())
+                i += m.end()
+                continue
+            if text[i] == '(' and info:
+                stack[-1] = ('code', info + 1)
+            elif text[i] == ')' and info:
+                if info == 1:
+                    stack.pop()
+                else:
+                    stack[-1] = ('code', info - 1)
+            out.append(text[i])
+            i += 1
+        else:
+            quote, hashes = info
+            close = quote + '#' * hashes
+            escape = '\\' + '#' * hashes
+            if text.startswith(close, i):
+                stack.pop()
+                out.append(' ' * len(close))
+                i += len(close)
+            elif text.startswith(escape + '(', i):
+                stack.append(('code', 1))
+                out.append(' ' * (len(escape) + 1))
+                i += len(escape) + 1
+            elif text.startswith(escape, i):
+                out.append(' ' * (len(escape) + 1))
+                i += len(escape) + 1
+            else:
+                out.append('\n' if text[i] == '\n' else ' ')
+                i += 1
+    return ''.join(out)
+
+
 def js_comments(text):
     found, i, stack, last = [], 0, [('code', 0)], ''
     while i < len(text):
@@ -294,9 +341,51 @@ def page_menu_findings(rel, text):
     return found
 
 
+MODERN_URL_TARGETS = (
+    'Shared/',
+    'Packages/',
+    'PerformanceInfrastructure/',
+    'PerformanceHarness/',
+    'BananaWatch/',
+    'Banana/',
+)
+LEGACY_URL_PATH_COMPONENT = re.compile(r'\.append(?:ing)?PathComponent\s*\(')
+LEGACY_FILE_URL_WITH_PATH = re.compile(r'\bURL(?:\.init)?\s*\(\s*fileURLWithPath\s*:')
+LEGACY_URL_PATH_READ = re.compile(r'\b([A-Za-z_]\w*)[?!]?\.path\b(?!\s*\()')
+URL_TYPE_BINDING = re.compile(r'\b([A-Za-z_]\w*)\s*:\s*(?:Foundation\.)?URL\b')
+URL_VALUE_BINDING = re.compile(
+    r'\b(?:let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:(?:Foundation\.)?URL(?:\.init)?\s*\('
+    r'|[\w.?!]+\.appending(?:PathComponent)?\s*\()'
+)
+URL_SCOPE = re.compile(r'\bfunc\s+\w+|(?:^|\n)\s*init\s*\(')
+
+
+def url_path_findings(rel, text):
+    if not rel.endswith('.swift') or not rel.startswith(MODERN_URL_TARGETS):
+        return []
+    if not any(rule.search(text) for rule in (LEGACY_URL_PATH_COMPONENT, LEGACY_FILE_URL_WITH_PATH, LEGACY_URL_PATH_READ)):
+        return []
+    code = swift_code_only(text)
+    found = []
+    for m in LEGACY_URL_PATH_COMPONENT.finditer(code):
+        line = code.count('\n', 0, m.start()) + 1
+        found.append(f'{rel}:{line}: deprecated appendingPathComponent(_:) (use appending(path:directoryHint:))')
+    for m in LEGACY_FILE_URL_WITH_PATH.finditer(code):
+        line = code.count('\n', 0, m.start()) + 1
+        found.append(f'{rel}:{line}: deprecated URL(fileURLWithPath:) (use URL(filePath:directoryHint:))')
+    for m in LEGACY_URL_PATH_READ.finditer(code):
+        scope_start = max((d.start() for d in URL_SCOPE.finditer(code, 0, m.start())), default=0)
+        scope = code[scope_start:m.start()]
+        if m.group(1) not in URL_TYPE_BINDING.findall(scope) + URL_VALUE_BINDING.findall(scope):
+            continue
+        line = code.count('\n', 0, m.start()) + 1
+        found.append(f'{rel}:{line}: deprecated URL.path (use path(percentEncoded: false))')
+    return found
+
+
 def findings(rel, text, exists):
     return comment_findings(rel, text) + lock_findings(rel, text) + app_storage_findings(rel, text) \
-        + doc_link_findings(rel, text, exists) + page_menu_findings(rel, text)
+        + doc_link_findings(rel, text, exists) + page_menu_findings(rel, text) + url_path_findings(rel, text)
 
 
 def git(*args):

@@ -409,7 +409,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
         let owner = await resolvedOwnerJID(accountID: accountID)
         guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
-        if !FileManager.default.fileExists(atPath: Self.hubDirectory.path) { Self.ensureHubDirectory() }
+        if !FileManager.default.fileExists(atPath: Self.hubDirectory.path(percentEncoded: false)) { Self.ensureHubDirectory() }
         return try await deliveries.execute(action, owner: owner, afterDelivery: { [self] in
             guard account.accountID == accountID else { return }
             Task {

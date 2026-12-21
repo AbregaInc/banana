@@ -15,7 +15,7 @@ enum DesktopTailscaleAddress {
     private static func address(from path: String) async -> String? {
         await withCheckedContinuation { result in
             let process = Process()
-            process.executableURL = URL(fileURLWithPath: path)
+            process.executableURL = URL(filePath: path)
             process.arguments = ["ip", "-4"]
             process.environment = ProcessInfo.processInfo.environment.merging(["TAILSCALE_BE_CLI": "1"]) { _, cli in cli }
             let output = Pipe()

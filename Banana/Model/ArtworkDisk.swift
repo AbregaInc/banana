@@ -37,7 +37,7 @@ final class ArtworkDisk: @unchecked Sendable {
     }
 
     private func remove(_ file: URL) {
-        if FileManager.default.fileExists(atPath: file.path) {
+        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
             do { try FileManager.default.removeItem(at: file) } catch { return }
         }
         if let old = entries.removeValue(forKey: file) { total -= old.bytes }

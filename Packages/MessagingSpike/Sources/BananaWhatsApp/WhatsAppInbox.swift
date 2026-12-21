@@ -1189,7 +1189,7 @@ public struct WhatsAppPendingMessage: Identifiable, Equatable, Codable, Sendable
     }
 
     public static func mediaType(of name: String) -> String {
-        let ext = URL(fileURLWithPath: name).pathExtension.lowercased()
+        let ext = URL(filePath: name).pathExtension.lowercased()
         if ["jpg", "jpeg", "png", "heic", "webp"].contains(ext) { return "image" }
         if ["mp4", "mov", "m4v", "3gp"].contains(ext) { return "video" }
         return "document"

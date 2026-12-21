@@ -612,7 +612,7 @@ final class BananaAccount: ObservableObject {
     }
 
     private static let mailJournal = CloudProviderOperationJournal(
-        directory: AppSupport.directory.appendingPathComponent("mail-cloud-operations", isDirectory: true))
+        directory: AppSupport.directory.appending(path: "mail-cloud-operations", directoryHint: .isDirectory))
 
     func mailAttachmentRequest(reference: String, operation: String, hash: String, data: Data) async throws {
         let route = try CloudMailReference(value: reference)
@@ -694,7 +694,7 @@ final class BananaAccount: ObservableObject {
     #endif
 
     private static let calendarJournal = CloudProviderOperationJournal(
-        directory: AppSupport.directory.appendingPathComponent("calendar-cloud-operations", isDirectory: true))
+        directory: AppSupport.directory.appending(path: "calendar-cloud-operations", directoryHint: .isDirectory))
 
     static func requiresCloudCalendar(email: String) async throws -> Bool {
         guard let host = BananaService.host else { return false }
@@ -930,18 +930,18 @@ final class BananaAccount: ObservableObject {
             if status == 401, let requestSession { sessionRefused(requestSession, answer: data) }
             if status >= 400 {
                 let named = [BananaService.operationForLog(call), BananaService.failureForLog(in: data)].compactMap { $0 }
-                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") answered \(status) \(named.joined(separator: " "))")
+                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path(percentEncoded: false) ?? "") answered \(status) \(named.joined(separator: " "))")
             }
             return .success((data, status))
         } catch {
             if BananaService.repeats(call, after: error, attempt: attempt) {
-                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "") lost its connection, asking again")
+                PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path(percentEncoded: false) ?? "") lost its connection, asking again")
                 return await exchange(call, attempt: attempt + 1)
             }
             transportFailed = true
             Self.log.error("service call failed: \(error.localizedDescription, privacy: .public)")
             let named = BananaService.operationForLog(call).map { " \($0)" } ?? ""
-            PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path ?? "")\(named) failed: \(error.localizedDescription)")
+            PlaybackDiagnostics.shared.log("☁️ account", "\(request.httpMethod ?? "") \(request.url?.path(percentEncoded: false) ?? "")\(named) failed: \(error.localizedDescription)")
             return .failure(error)
         }
     }

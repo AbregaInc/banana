@@ -43,9 +43,9 @@ struct MailRemovalRecovery: Sendable {
 
     private func removeCachedAttachment(_ path: String) throws {
         let root = stores.directories.attachments.resolvingSymlinksInPath().standardizedFileURL
-        let candidate = (path.hasPrefix("/") ? URL(fileURLWithPath: path) : root.appendingPathComponent(path))
+        let candidate = (path.hasPrefix("/") ? URL(filePath: path) : root.appending(path: path))
             .resolvingSymlinksInPath().standardizedFileURL
-        guard candidate.path.hasPrefix(root.path + "/") else { throw Failure.unsafeAttachmentPath }
+        guard candidate.decodedPathWithoutTrailingSlashes.hasPrefix(root.decodedPathWithoutTrailingSlashes + "/") else { throw Failure.unsafeAttachmentPath }
         do {
             let values = try candidate.resourceValues(forKeys: [.isRegularFileKey])
             guard values.isRegularFile == true else { throw Failure.unsafeAttachmentPath }

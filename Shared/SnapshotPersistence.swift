@@ -38,7 +38,7 @@ enum SnapshotLoader {
     static func load<Snapshot: Decodable & Sendable>(
         from url: URL, as type: Snapshot.Type = Snapshot.self, now: Date = Date()
     ) -> SnapshotLoadResult<Snapshot> {
-        guard FileManager.default.fileExists(atPath: url.path) else { return .empty }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return .empty }
         guard let data = try? Data(contentsOf: url) else {
             return .corrupt(error: CocoaError(.fileReadUnknown), quarantinedTo: quarantine(fileAt: url, now: now))
         }
@@ -55,7 +55,7 @@ enum SnapshotLoader {
         formatter.formatOptions = [.withInternetDateTime]
         let stamp = formatter.string(from: now).replacingOccurrences(of: ":", with: "-")
         let base = url.deletingPathExtension().lastPathComponent
-        let quarantineURL = url.deletingLastPathComponent().appendingPathComponent("\(base).corrupt-\(stamp).json")
+        let quarantineURL = url.deletingLastPathComponent().appending(path: "\(base).corrupt-\(stamp).json")
         guard (try? FileManager.default.copyItem(at: url, to: quarantineURL)) != nil else { return nil }
         return quarantineURL
     }
@@ -70,7 +70,7 @@ enum HealthFileProtection {
     }
 
     static func protectExisting(_ url: URL) {
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
         try? exclude(url)
     }
 
@@ -84,7 +84,7 @@ enum HealthFileProtection {
     }
 
     static func protectPreferences(in library: URL) throws {
-        let preferences = library.appendingPathComponent("Preferences", isDirectory: true)
+        let preferences = library.appending(path: "Preferences", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: preferences, withIntermediateDirectories: true)
         try exclude(preferences)
     }
@@ -92,17 +92,17 @@ enum HealthFileProtection {
     static func stagingDirectory(beside url: URL) throws -> URL {
         let parent = url.deletingLastPathComponent()
         var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: parent.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+        guard FileManager.default.fileExists(atPath: parent.path(percentEncoded: false), isDirectory: &isDirectory), isDirectory.boolValue else {
             throw CocoaError(.fileNoSuchFile)
         }
-        let directory = parent.appendingPathComponent("HealthStaging", isDirectory: true)
+        let directory = parent.appending(path: "HealthStaging", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try exclude(directory)
         return directory
     }
 
     static func write(_ data: Data, to url: URL) throws {
-        let staged = try stagingDirectory(beside: url).appendingPathComponent(UUID().uuidString + ".tmp")
+        let staged = try stagingDirectory(beside: url).appending(path: UUID().uuidString + ".tmp")
         defer { try? FileManager.default.removeItem(at: staged) }
         try data.write(to: staged, options: .atomic)
         try exclude(staged)
@@ -111,8 +111,8 @@ enum HealthFileProtection {
 
     static func replace(_ staged: URL, destination: URL) throws {
         try exclude(staged)
-        let result = staged.path.withCString { source in
-            destination.path.withCString { target in Darwin.rename(source, target) }
+        let result = staged.path(percentEncoded: false).withCString { source in
+            destination.path(percentEncoded: false).withCString { target in Darwin.rename(source, target) }
         }
         guard result == 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
     }
@@ -121,7 +121,7 @@ enum HealthFileProtection {
         let names: Set<String> = ["health.json", "wellness.json", "night-motion.json",
             "meal-inbox.json", "my-foods.json", "meal-photo-found.json", "meal-photo-scan.json",
             "meal-estimate-in-flight", "Fitness", "MealPhotos", "MealPhotoPrints", "cloud-health", "SpaceSync", "HealthStaging"]
-        for name in names { protectExisting(directory.appendingPathComponent(name)) }
+        for name in names { protectExisting(directory.appending(path: name)) }
         let bases = names.filter { $0.hasSuffix(".json") }.map { String($0.dropLast(5)) + ".corrupt-" }
         for file in (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] {
             if bases.contains(where: { file.lastPathComponent.hasPrefix($0) }) { protectExisting(file) }

@@ -911,7 +911,7 @@ struct WhatsAppConversationView: View {
             ),
             loadMedia: { _ in
                 guard let path = pending.attachmentPath else { throw WhatsAppInbox.Failure.invalidResponse }
-                return URL(fileURLWithPath: path)
+                return URL(filePath: path)
             }
         ) { _ in }
     }
@@ -1167,7 +1167,7 @@ struct WhatsAppConversationView: View {
             quoteSender: draftController.quoteSender,
             quoteAuthor: draftController.quoteName.isEmpty ? nil : draftController.quoteName,
             quoteExcerpt: draftController.quotePreview.isEmpty ? nil : draftController.quotePreview,
-            attachmentPath: stagedURL?.path,
+            attachmentPath: stagedURL?.path(percentEncoded: false),
             attachmentName: attachmentName,
             mentionJIDs: mentionJIDs,
             mentions: mentions
@@ -1181,8 +1181,8 @@ struct WhatsAppConversationView: View {
         onReading?()
         draftController.clearAfterSend()
         let pasteRoot = FileManager.default.temporaryDirectory
-            .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path
-        if let attachment, attachment.path.hasPrefix(pasteRoot) {
+            .appending(path: "whatsapp-paste", directoryHint: .isDirectory).path(percentEncoded: false)
+        if let attachment, attachment.path(percentEncoded: false).hasPrefix(pasteRoot) {
             try? FileManager.default.removeItem(at: attachment.deletingLastPathComponent())
         }
     }

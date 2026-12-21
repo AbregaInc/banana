@@ -4,7 +4,7 @@ import SQLite3
 
 enum WhatsAppDatabase {
     static func readOnlyURI(_ file: URL) -> String {
-        let live = ["-wal", "-shm", "-journal"].contains { FileManager.default.fileExists(atPath: file.path + $0) }
+        let live = ["-wal", "-shm", "-journal"].contains { FileManager.default.fileExists(atPath: file.path(percentEncoded: false) + $0) }
         return file.absoluteString + (live ? "?mode=ro" : "?mode=ro&immutable=1")
     }
 

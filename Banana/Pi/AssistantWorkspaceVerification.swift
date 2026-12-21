@@ -109,7 +109,7 @@ import Foundation
             try wellness.addAssistantMeal(saved); try wellness.addAssistantMeal(saved)
             guard wellness.meals.filter({ $0.id == operation }).count == 1 else { throw AssistantFailure(message: "Meal save duplicated") }
             report["newMealSaveDeduplicated"] = true
-            let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appendingPathComponent("wellness.json")))
+            let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appending(path: "wellness.json")))
             guard stored.meals.contains(where: { $0.id == operation }) else { throw AssistantFailure(message: "Meal save not persisted") }
             report["newMealSavePersisted"] = true
             await assistant.newConversation()

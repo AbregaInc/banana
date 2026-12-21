@@ -57,7 +57,7 @@ struct LiveICloudPurgeDrive: ICloudPurgeDrive {
         guard !container.isEmpty else { return nil }
         return await Task.detached(priority: .utility) {
             FileManager.default.url(forUbiquityContainerIdentifier: container)?
-                .appendingPathComponent("Documents", isDirectory: true)
+                .appending(path: "Documents", directoryHint: .isDirectory)
         }.value
     }
 
@@ -67,10 +67,10 @@ struct LiveICloudPurgeDrive: ICloudPurgeDrive {
 
     private nonisolated static func removeCoordinated(_ url: URL) throws -> Int {
         let manager = FileManager.default
-        let placeholder = url.deletingLastPathComponent().appendingPathComponent(".\(url.lastPathComponent).icloud")
-        guard let target = [url, placeholder].first(where: { manager.fileExists(atPath: $0.path) }) else { return 0 }
+        let placeholder = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).icloud")
+        guard let target = [url, placeholder].first(where: { manager.fileExists(atPath: $0.path(percentEncoded: false)) }) else { return 0 }
         var isDirectory: ObjCBool = false
-        manager.fileExists(atPath: target.path, isDirectory: &isDirectory)
+        manager.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory)
         var files = 1
         if isDirectory.boolValue {
             files = (manager.enumerator(at: target, includingPropertiesForKeys: [.isDirectoryKey])?.allObjects as? [URL] ?? [])

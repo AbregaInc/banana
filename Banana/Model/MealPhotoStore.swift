@@ -12,15 +12,15 @@ final class MealPhotoStore: ObservableObject {
     let directory: URL
     private let thumbnails = NSCache<NSString, CGImage>()
 
-    init(directory: URL = AppSupport.directory.appendingPathComponent("MealPhotos", isDirectory: true)) {
+    init(directory: URL = AppSupport.directory.appending(path: "MealPhotos", directoryHint: .isDirectory)) {
         self.directory = directory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         HealthFileProtection.protectExisting(directory)
     }
 
-    func url(_ id: UUID) -> URL { directory.appendingPathComponent(id.uuidString + ".jpg") }
+    func url(_ id: UUID) -> URL { directory.appending(path: id.uuidString + ".jpg") }
 
-    func has(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: url(id).path) }
+    func has(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: url(id).path(percentEncoded: false)) }
 
     func data(_ id: UUID) -> Data? { try? Data(contentsOf: url(id)) }
 
@@ -61,7 +61,7 @@ final class MealPhotoStore: ObservableObject {
     }
 
     private var storedIDs: [String] {
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         return files.filter { $0.hasSuffix(".jpg") }.map { String($0.dropLast(4)) }
     }
 

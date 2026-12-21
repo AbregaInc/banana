@@ -23,7 +23,7 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     let process = try module.process(for: action)
     #expect(process.executableURL == executable)
     let args = try #require(process.arguments)
-    #expect(Array(args.prefix(2)) == ["--store", store.path])
+    #expect(Array(args.prefix(2)) == ["--store", store.path(percentEncoded: false)])
     return Array(args.dropFirst(2))
 }
 
@@ -118,7 +118,7 @@ private func command(_ action: WhatsAppAction) throws -> [String] {
     #expect(try command(.select(chat:chat,message:"one",type:"list_row",option:"choice")).suffix(4) == ["--type","list_row","--button-id","choice"])
     let file = URL(filePath: "/tmp/fixture.png")
     #expect(try command(.attach(chat: chat, file: file, caption: "Photo", quote: "one", sender: "222@lid")).suffix(6) == ["--caption","Photo","--reply-to","one","--reply-to-sender","222@lid"])
-    #expect(try command(.voice(chat: chat, file: file)).suffix(5) == ["voice","--to",chat,"--file",file.path])
+    #expect(try command(.voice(chat: chat, file: file)).suffix(5) == ["voice","--to",chat,"--file",file.path(percentEncoded: false)])
     #expect(try command(.context(chat: chat, message: "one")).suffix(6) == ["--id","one","--before","0","--after","0"])
     let edit = WhatsAppAction.edit(chat:chat,message:"one",text:"updated")
     let data = Data(#"{"success":true,"data":{"edited":true,"id":"ack","to":"111@g.us","target":"one","message":"updated"}}"#.utf8)

@@ -14,7 +14,7 @@ enum PlaybackVerification {
     private static func seekTest() async {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "--verify-seek"), i + 1 < args.count else { return }
-        let url = URL(fileURLWithPath: args[i + 1])
+        let url = URL(filePath: args[i + 1])
         let player = PlayerController()
         let ep = Episode(id: "seek-test", title: "Seek Test", audioURL: url, pubDate: Date(), duration: 1049)
         var pod = Podcast(feedURL: url, title: "Seek Feed"); pod.episodes = [ep]
@@ -81,7 +81,7 @@ enum PlaybackVerification {
     private static func say(_ line: String) {
         print(line)
         guard let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let url = dir.appendingPathComponent("verify.log")
+        let url = dir.appending(path: "verify.log")
         let data = Data((line + "\n").utf8)
         if let h = try? FileHandle(forWritingTo: url) {
             defer { try? h.close() }

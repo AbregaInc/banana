@@ -135,7 +135,7 @@ final class StationaryCalendarProbe: NSObject {
         guard let original = store.occurrences.first(where: { $0.meeting != nil && $0.title == title }) else { return }
         let fixture = store.stationaryCalendarFixture(week: UserDefaults.standard.string(forKey: "planMode") == "week")
         fixture.publish([], false, nil)
-        let report = reportDirectory.appendingPathComponent("calendar-foreground-edit.json")
+        let report = reportDirectory.appending(path: "calendar-foreground-edit.json")
         var stages: [[String: Any]] = []
         func record(_ stage: String, verified: Bool? = nil) {
             var sample: [String: Any] = ["stage": stage, "revision": store.planningWindowRevision]
@@ -185,7 +185,7 @@ final class StationaryCalendarProbe: NSObject {
         defer { overflowItem = nil }
         let run = ProcessInfo.processInfo.environment["STATIONARY_CALENDAR_RUN"].flatMap(UUID.init(uuidString:))
         let name = run.map { "stationary-calendar-" + $0.uuidString } ?? "stationary-calendar"
-        let url = reportDirectory.appendingPathComponent(name + ".json")
+        let url = reportDirectory.appending(path: name + ".json")
         func save(_ value: [String: Any]) {
             do { try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]).write(to: url, options: .atomic) }
             catch { assertionFailure("Calendar measurement could not be written: \(error)") }
@@ -223,14 +223,14 @@ final class StationaryCalendarProbe: NSObject {
             save(["error": "No stationary visible event", "week": week]); return
         }
         if let run {
-            let ready = reportDirectory.appendingPathComponent(name + ".ready")
-            let start = reportDirectory.appendingPathComponent(name + ".start")
+            let ready = reportDirectory.appending(path: name + ".ready")
+            let start = reportDirectory.appending(path: name + ".start")
             try? Data(run.uuidString.utf8).write(to: ready, options: .atomic)
             let deadline = CACurrentMediaTime() + 90
-            while !FileManager.default.fileExists(atPath: start.path), CACurrentMediaTime() < deadline {
+            while !FileManager.default.fileExists(atPath: start.path(percentEncoded: false)), CACurrentMediaTime() < deadline {
                 try? await Task.sleep(for: .milliseconds(50))
             }
-            guard FileManager.default.fileExists(atPath: start.path) else {
+            guard FileManager.default.fileExists(atPath: start.path(percentEncoded: false)) else {
                 save(["error": "Recorder did not start"]); return
             }
             try? FileManager.default.removeItem(at: ready)

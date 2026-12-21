@@ -22,8 +22,8 @@ struct VoiceNoteHandoff: Sendable {
 
     let folder: URL
 
-    func audio(_ id: String) -> URL { folder.appendingPathComponent(id).appendingPathExtension("m4a") }
-    func metaFile(_ id: String) -> URL { folder.appendingPathComponent(id).appendingPathExtension("json") }
+    func audio(_ id: String) -> URL { folder.appending(path: id).appendingPathExtension("m4a") }
+    func metaFile(_ id: String) -> URL { folder.appending(path: id).appendingPathExtension("json") }
 
     static func id(in meta: [String: Any]) -> String? {
         (meta[idKey] as? String).flatMap(UUID.init(uuidString:))?.uuidString
@@ -50,7 +50,7 @@ struct VoiceNoteHandoff: Sendable {
         stored[Self.idKey] = id
         try save(stored, for: id)
         let manager = FileManager.default
-        guard !manager.fileExists(atPath: audio(id).path) else { return id }
+        guard !manager.fileExists(atPath: audio(id).path(percentEncoded: false)) else { return id }
         do {
             try manager.moveItem(at: file, to: audio(id))
         } catch {
@@ -79,21 +79,21 @@ struct VoiceNoteHandoff: Sendable {
     func deliver(_ item: Item, into directory: URL, known: (UUID) -> Bool, store: (UUID, URL) -> Bool,
                  now: Date = Date()) -> Delivery {
         let manager = FileManager.default
-        let destination = directory.appendingPathComponent(item.id).appendingPathExtension("m4a")
+        let destination = directory.appending(path: item.id).appendingPathExtension("m4a")
         guard let uuid = UUID(uuidString: item.id) else { return .failed }
         if known(uuid) {
             remove(item.id)
             return .duplicate
         }
-        if manager.fileExists(atPath: item.audio.path) {
+        if manager.fileExists(atPath: item.audio.path(percentEncoded: false)) {
             do {
                 try manager.createDirectory(at: directory, withIntermediateDirectories: true)
-                if manager.fileExists(atPath: destination.path) { try manager.removeItem(at: destination) }
+                if manager.fileExists(atPath: destination.path(percentEncoded: false)) { try manager.removeItem(at: destination) }
                 try manager.moveItem(at: item.audio, to: destination)
             } catch {
                 return .failed
             }
-        } else if !manager.fileExists(atPath: destination.path) {
+        } else if !manager.fileExists(atPath: destination.path(percentEncoded: false)) {
             let written = (try? metaFile(item.id).resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
             if let written, now.timeIntervalSince(written) > Self.abandoned { remove(item.id) }
             return .arriving

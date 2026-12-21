@@ -10,7 +10,7 @@ final class MealPhotoLedger: ObservableObject {
 
     private let fileURL: URL
 
-    init(fileURL: URL = AppSupport.directory.appendingPathComponent("meal-photo-found.json")) {
+    init(fileURL: URL = AppSupport.directory.appending(path: "meal-photo-found.json")) {
         self.fileURL = fileURL
         if let data = try? Data(contentsOf: fileURL),
            let stored = try? JSONDecoder().decode([String: Date].self, from: data) {

@@ -34,7 +34,7 @@ struct VoiceCaptureResult {
 
     static func inspect(url: URL, reportedDuration: TimeInterval) -> VoiceCaptureResult {
         let bytes = (try? FileManager.default.attributesOfItem(
-            atPath: url.path)[.size] as? Int) ?? 0
+            atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
         guard let file = try? AVAudioFile(forReading: url),
               file.processingFormat.sampleRate > 0 else {
             return VoiceCaptureResult(
@@ -97,7 +97,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
 
     static var audioDir: URL {
         let dir = AppSupport.directory
-            .appendingPathComponent("VoiceNotes", isDirectory: true)
+            .appending(path: "VoiceNotes", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -133,7 +133,7 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         #endif
 
         let filename = "\(UUID().uuidString).m4a"
-        let url = Self.audioDir.appendingPathComponent(filename)
+        let url = Self.audioDir.appending(path: filename)
         return startMonoRecorder(url: url, filename: filename, diagnostic: diagnostic)
     }
 
@@ -147,9 +147,9 @@ final class VoiceMemoRecorder: NSObject, ObservableObject {
         guard !isRecording else { return nil }
         let stem = UUID().uuidString
         let filename = "\(stem).m4a"
-        let m4aURL = Self.audioDir.appendingPathComponent(filename)
-        let micURL = Self.audioDir.appendingPathComponent("\(stem)-mic.caf")
-        let sysURL = Self.audioDir.appendingPathComponent("\(stem)-sys.caf")
+        let m4aURL = Self.audioDir.appending(path: filename)
+        let micURL = Self.audioDir.appending(path: "\(stem)-mic.caf")
+        let sysURL = Self.audioDir.appending(path: "\(stem)-sys.caf")
 
         let diagnostic = DiagnosticJournal.shared.startSpan(
             "voiceNote.audioRecord",

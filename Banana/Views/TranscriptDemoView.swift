@@ -28,11 +28,11 @@ struct TranscriptDemoView: View {
         guard let i = flag, i + 1 < args.count else { return }
         let raw = args[i + 1]
         let audio: URL = raw.hasPrefix("/")
-            ? URL(fileURLWithPath: raw)
+            ? URL(filePath: raw)
             : FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent((raw as NSString).lastPathComponent)
+                .appending(path: (raw as NSString).lastPathComponent)
         PlaybackDiagnostics.shared.log("transcript-demo: audio",
-                                       "\(audio.path) exists=\(FileManager.default.fileExists(atPath: audio.path))")
+                                       "\(audio.path(percentEncoded: false)) exists=\(FileManager.default.fileExists(atPath: audio.path(percentEncoded: false)))")
 
         let rate = 2.7
         let count = Int(1049 * rate)

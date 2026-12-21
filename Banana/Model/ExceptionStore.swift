@@ -139,7 +139,7 @@ final class ExceptionStore: ObservableObject {
 
     private var url: URL {
         let d = AppSupport.directory
-        return d.appendingPathComponent("timeline-exceptions.json")
+        return d.appending(path: "timeline-exceptions.json")
     }
     private func save() {
         guard !saveIsUnsafe else {

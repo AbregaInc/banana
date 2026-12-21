@@ -7,10 +7,10 @@ import UniformTypeIdentifiers
 extension MailSenderImages {
     static let shared: MailSenderImages = {
         let folder = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("mail-sender-images", isDirectory: true)
+            .appending(path: "mail-sender-images", directoryHint: .isDirectory)
         #if DEBUG
         if ProcessInfo.processInfo.arguments.contains("--mail-sender-images") {
-            return MailSenderImages(directory: folder.appendingPathComponent("fixture", isDirectory: true), service: .fixture)
+            return MailSenderImages(directory: folder.appending(path: "fixture", directoryHint: .isDirectory), service: .fixture)
         }
         #endif
         return MailSenderImages(directory: folder, service: .cloud)

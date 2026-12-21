@@ -40,7 +40,7 @@ actor ProblemReportOutbox {
     init(folder: URL, journal: @escaping Journal = { _, _ in }) {
         self.folder = folder
         self.journal = journal
-        allowanceURL = folder.appendingPathComponent("allowance.json")
+        allowanceURL = folder.appending(path: "allowance.json")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         allowance = (try? Data(contentsOf: allowanceURL)).flatMap { try? JSONDecoder().decode(ProblemReportAllowance.self, from: $0) } ?? ProblemReportAllowance()
     }
@@ -57,7 +57,7 @@ actor ProblemReportOutbox {
         var privacyVersion: Int?
     }
 
-    private nonisolated func file(_ id: String) -> URL { folder.appendingPathComponent("report-\(id).json") }
+    private nonisolated func file(_ id: String) -> URL { folder.appending(path: "report-\(id).json") }
 
     private nonisolated static func short(_ id: String) -> String { String(id.prefix(8)) }
 

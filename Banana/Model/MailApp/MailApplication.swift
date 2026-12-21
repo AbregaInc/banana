@@ -48,7 +48,7 @@ import Combine
                 let refresh = Task { await refreshAccount() }
                 let access = MailCloudAccess()
                 let (stores, intent) = try await Task.detached(priority: .userInitiated) {
-                    let root = AppSupport.directory.appendingPathComponent("BananaMail", isDirectory: true)
+                    let root = AppSupport.directory.appending(path: "BananaMail", directoryHint: .isDirectory)
                     let directories = try MailDirectories(root: root)
                     return (try MailStores.open(directories, migrations: MailSlices.migrations()),
                             try MailIntentStore(directories: directories))

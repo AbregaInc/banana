@@ -370,7 +370,7 @@ struct MailVoiceFeedbackStore: Sendable {
     private static let millisPerDayInt64: Int64 = 86_400_000
 
     static var defaultDirectory: URL {
-        AppSupport.directory.appendingPathComponent("VoiceFeedback", isDirectory: true)
+        AppSupport.directory.appending(path: "VoiceFeedback", directoryHint: .isDirectory)
     }
 
     let baseDirectory: URL
@@ -414,7 +414,7 @@ struct MailVoiceFeedbackStore: Sendable {
         let normalized = Self.normalizeAccount(account)
         let hex = Data(normalized.utf8).map { String(format: "%02x", $0) }.joined()
         let stem = hex.isEmpty ? "default" : hex
-        return baseDirectory.appendingPathComponent("\(stem).jsonl", isDirectory: false)
+        return baseDirectory.appending(path: "\(stem).jsonl", directoryHint: .notDirectory)
     }
 
     func storedAccounts() -> [String] {
@@ -440,7 +440,7 @@ struct MailVoiceFeedbackStore: Sendable {
         var line = try encoder.encode(event)
         line.append(0x0A)
         let url = fileURL(for: event.account)
-        if FileManager.default.fileExists(atPath: url.path) {
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
             let handle = try FileHandle(forWritingTo: url)
             defer { try? handle.close() }
             try handle.seekToEnd()
@@ -448,12 +448,12 @@ struct MailVoiceFeedbackStore: Sendable {
         } else {
             try line.write(to: url, options: .atomic)
         }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
     }
 
     func loadEvents(account: String, nowMillis: Int64) throws -> [MailVoiceDraftEvent] {
         let url = fileURL(for: account)
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return [] }
         let raw = try String(contentsOf: url, encoding: .utf8)
         let decoder = JSONDecoder()
         let maxAgeMillis = Int64(Self.retentionDays) * Self.millisPerDayInt64
@@ -477,7 +477,7 @@ struct MailVoiceFeedbackStore: Sendable {
     func pruneExpired(account: String, nowMillis: Int64) throws {
         let kept = try loadEvents(account: account, nowMillis: nowMillis)
         let url = fileURL(for: account)
-        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return }
         if kept.isEmpty {
             try FileManager.default.removeItem(at: url)
             return
@@ -491,18 +491,18 @@ struct MailVoiceFeedbackStore: Sendable {
             output.append(0x0A)
         }
         try output.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
     }
 
     func purge(account: String) throws {
         let url = fileURL(for: account)
-        if FileManager.default.fileExists(atPath: url.path) {
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: url)
         }
     }
 
     func purgeAll() throws {
-        if FileManager.default.fileExists(atPath: baseDirectory.path) {
+        if FileManager.default.fileExists(atPath: baseDirectory.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: baseDirectory)
         }
     }
@@ -517,7 +517,7 @@ struct MailVoiceFeedbackStore: Sendable {
             at: parentDir,
             withIntermediateDirectories: true
         )
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parentDir.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: parentDir.path(percentEncoded: false))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var payload = Data()
@@ -526,13 +526,13 @@ struct MailVoiceFeedbackStore: Sendable {
             payload.append(0x0A)
         }
         try payload.write(to: destination, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: destination.path(percentEncoded: false))
         return records.count
     }
 
     private func ensureBaseDirectoryExists() throws {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path(percentEncoded: false))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var dir = baseDirectory

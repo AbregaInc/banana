@@ -536,7 +536,7 @@ actor WhatsAppPortraitStore {
 
     private func prepareDirectory() {
         var folder = directory
-        guard !FileManager.default.fileExists(atPath: folder.path) else { return }
+        guard !FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                  attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues()

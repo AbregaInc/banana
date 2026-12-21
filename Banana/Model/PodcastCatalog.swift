@@ -26,9 +26,9 @@ final class PodcastCatalog: @unchecked Sendable {
 
     static func open(at url: URL) throws -> PodcastCatalog {
         registryLock.lock(); defer { registryLock.unlock() }
-        if let existing = registry[url.path]?.value { return existing }
+        if let existing = registry[url.path(percentEncoded: false)]?.value { return existing }
         let result = try PodcastCatalog(url: url)
-        registry[url.path] = WeakCatalog(value: result)
+        registry[url.path(percentEncoded: false)] = WeakCatalog(value: result)
         return result
     }
 
@@ -40,7 +40,7 @@ final class PodcastCatalog: @unchecked Sendable {
             try db.execute(sql: "PRAGMA cache_size = -4096")
             try db.execute(sql: "PRAGMA synchronous = FULL")
         }
-        database = try DatabaseQueue(path: url.path, configuration: configuration)
+        database = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
         var migrations = DatabaseMigrator()
         migrations.registerMigration("paged-podcasts-v1") { db in
             try db.execute(sql: """
@@ -63,7 +63,7 @@ final class PodcastCatalog: @unchecked Sendable {
     }
 
     private static func stamp(_ url: URL) throws -> String {
-        guard FileManager.default.fileExists(atPath: url.path) else { return "absent" }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return "absent" }
         let values = try url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
         return "\(values.contentModificationDate?.timeIntervalSince1970 ?? 0):\(values.fileSize ?? 0)"
     }

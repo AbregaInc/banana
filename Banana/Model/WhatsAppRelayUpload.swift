@@ -62,7 +62,7 @@ struct WhatsAppRelayUploads: Sendable {
         let manager = FileManager.default
         let folder = directory.appending(path: chunk.uploadID, directoryHint: .isDirectory)
         let file = folder.appending(path: chunk.filename)
-        if let present = try? manager.contentsOfDirectory(atPath: folder.path), present != [chunk.filename] {
+        if let present = try? manager.contentsOfDirectory(atPath: folder.path(percentEncoded: false)), present != [chunk.filename] {
             try? manager.removeItem(at: folder)
         }
         var received = size(of: file)
@@ -106,7 +106,7 @@ struct WhatsAppRelayUploads: Sendable {
     }
 
     private func size(of file: URL) -> Int {
-        (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? Int) ?? 0
+        (try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false))[.size] as? Int) ?? 0
     }
 
     static func send(
@@ -162,11 +162,11 @@ struct WhatsAppStagedMedia: Sendable {
     }
 
     func current(_ path: String) -> URL? {
-        let stored = URL(fileURLWithPath: path)
+        let stored = URL(filePath: path)
         let folder = stored.deletingLastPathComponent().lastPathComponent
         guard WhatsAppRelayUploads.validID(folder), WhatsAppRelayUploads.validName(stored.lastPathComponent) else { return nil }
         let file = root.appending(path: folder, directoryHint: .isDirectory).appending(path: stored.lastPathComponent)
-        return FileManager.default.fileExists(atPath: file.path) ? file : nil
+        return FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) ? file : nil
     }
 
     func remove(_ path: String) {
@@ -296,7 +296,7 @@ struct WhatsAppComposerDraftStore {
     func save(owner: String, chat: String, mentions: [MessagingRelayMention], attachment: RestoredAttachment?) {
         let metadata = WhatsAppComposerDraftMetadata(
             mentions: mentions,
-            attachment: attachment.map { .init(path: $0.file.path, isVideo: $0.isVideo) }
+            attachment: attachment.map { .init(path: $0.file.path(percentEncoded: false), isVideo: $0.isVideo) }
         )
         write(metadata, forKey: Self.key(owner: owner, chat: chat))
     }

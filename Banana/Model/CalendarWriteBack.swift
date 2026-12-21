@@ -1449,7 +1449,7 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     private var ledgerURL: URL {
-        AppSupport.directory.appendingPathComponent("calendar-writeback-ledger.json")
+        AppSupport.directory.appending(path: "calendar-writeback-ledger.json")
     }
 
     private func loadLedger() {

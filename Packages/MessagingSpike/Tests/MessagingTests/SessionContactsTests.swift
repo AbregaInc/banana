@@ -10,9 +10,9 @@ import Testing
     let owner = "100@s.whatsapp.net"
     #expect(WhatsAppSessionContacts.available(database: database, owner: owner, identities: ids) == nil)
     #expect(WhatsAppSessionContacts.read(database: database, owner: owner, identities: ids).isEmpty)
-    #expect(!FileManager.default.fileExists(atPath: database.path))
+    #expect(!FileManager.default.fileExists(atPath: database.path(percentEncoded: false)))
     var db: OpaquePointer?
-    try #require(sqlite3_open(database.path, &db) == SQLITE_OK)
+    try #require(sqlite3_open(database.path(percentEncoded: false), &db) == SQLITE_OK)
     defer { sqlite3_close(db) }
     let schema = """
     CREATE TABLE whatsmeow_device(jid TEXT PRIMARY KEY);
@@ -64,7 +64,7 @@ private func makeStore(session: String, archive: String) throws -> URL {
     try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
     for (file, schema) in [("session.db", session), ("wacli.db", archive)] {
         var db: OpaquePointer?
-        try #require(sqlite3_open(store.appending(path: file).path, &db) == SQLITE_OK)
+        try #require(sqlite3_open(store.appending(path: file).path(percentEncoded: false), &db) == SQLITE_OK)
         defer { sqlite3_close(db) }
         try #require(sqlite3_exec(db, schema, nil, nil, nil) == SQLITE_OK)
     }
@@ -73,7 +73,7 @@ private func makeStore(session: String, archive: String) throws -> URL {
 
 private func plan(_ database: URL, _ sql: String) throws -> [String] {
     var db: OpaquePointer?
-    try #require(sqlite3_open(database.path, &db) == SQLITE_OK)
+    try #require(sqlite3_open(database.path(percentEncoded: false), &db) == SQLITE_OK)
     defer { sqlite3_close(db) }
     var statement: OpaquePointer?
     defer { sqlite3_finalize(statement) }

@@ -233,7 +233,7 @@ struct MailVoiceAdapterStore: Sendable {
     static let maxTrainingPairs = 360
 
     static var defaultDirectory: URL {
-        AppSupport.directory.appendingPathComponent("VoiceAdapters", isDirectory: true)
+        AppSupport.directory.appending(path: "VoiceAdapters", directoryHint: .isDirectory)
     }
 
     let baseDirectory: URL
@@ -243,15 +243,15 @@ struct MailVoiceAdapterStore: Sendable {
     }
 
     var metadataURL: URL {
-        baseDirectory.appendingPathComponent("metadata.json", isDirectory: false)
+        baseDirectory.appending(path: "metadata.json", directoryHint: .notDirectory)
     }
 
     var adaptersDirectory: URL {
-        baseDirectory.appendingPathComponent("adapters", isDirectory: true)
+        baseDirectory.appending(path: "adapters", directoryHint: .isDirectory)
     }
 
     var stagingDirectory: URL {
-        baseDirectory.appendingPathComponent("staging", isDirectory: true)
+        baseDirectory.appending(path: "staging", directoryHint: .isDirectory)
     }
 
     static func normalizeAccount(_ account: String) -> String {
@@ -265,7 +265,7 @@ struct MailVoiceAdapterStore: Sendable {
     }
 
     func accountAdaptersDirectory(for account: String) -> URL {
-        adaptersDirectory.appendingPathComponent(Self.accountDirectoryName(for: account), isDirectory: true)
+        adaptersDirectory.appending(path: Self.accountDirectoryName(for: account), directoryHint: .isDirectory)
     }
 
     static func sanitizeErrorCode(_ raw: String?) -> String {
@@ -304,12 +304,12 @@ struct MailVoiceAdapterStore: Sendable {
 
     static func validateAdapterDirectory(_ directory: URL, maxBytes: Int64 = maxAdapterBytes) throws -> String {
         let fm = FileManager.default
-        let weightsURL = directory.appendingPathComponent("adapters.safetensors", isDirectory: false)
+        let weightsURL = directory.appending(path: "adapters.safetensors", directoryHint: .notDirectory)
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: weightsURL.path, isDirectory: &isDir), !isDir.boolValue else {
+        guard fm.fileExists(atPath: weightsURL.path(percentEncoded: false), isDirectory: &isDir), !isDir.boolValue else {
             throw MailVoiceAdapterValidationError.missingWeights
         }
-        guard let attrs = try? fm.attributesOfItem(atPath: weightsURL.path),
+        guard let attrs = try? fm.attributesOfItem(atPath: weightsURL.path(percentEncoded: false)),
               let byteSize = (attrs[.size] as? NSNumber)?.int64Value,
               byteSize > 0 else {
             throw MailVoiceAdapterValidationError.emptyWeights
@@ -318,9 +318,9 @@ struct MailVoiceAdapterStore: Sendable {
             throw MailVoiceAdapterValidationError.oversizedWeights
         }
 
-        let configURL = directory.appendingPathComponent("adapter_config.json", isDirectory: false)
+        let configURL = directory.appending(path: "adapter_config.json", directoryHint: .notDirectory)
         isDir = false
-        guard fm.fileExists(atPath: configURL.path, isDirectory: &isDir), !isDir.boolValue else {
+        guard fm.fileExists(atPath: configURL.path(percentEncoded: false), isDirectory: &isDir), !isDir.boolValue else {
             throw MailVoiceAdapterValidationError.missingConfig
         }
         let configData: Data
@@ -370,7 +370,7 @@ struct MailVoiceAdapterStore: Sendable {
         var data = try encoder.encode(state)
         data.append(0x0A)
         try data.write(to: metadataURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadataURL.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: metadataURL.path(percentEncoded: false))
     }
 
     func resolveSafeDirectory(relativePath: String) -> URL? {
@@ -385,13 +385,13 @@ struct MailVoiceAdapterStore: Sendable {
             return nil
         }
         let resolvedBase = baseDirectory.standardizedFileURL.resolvingSymlinksInPath()
-        let basePrefix = resolvedBase.path.hasSuffix("/") ? resolvedBase.path : resolvedBase.path + "/"
+        let basePrefix = resolvedBase.path(percentEncoded: false).hasSuffix("/") ? resolvedBase.path(percentEncoded: false) : resolvedBase.path(percentEncoded: false) + "/"
         var candidate = resolvedBase
         for part in parts {
-            candidate.appendPathComponent(part, isDirectory: true)
+            candidate.append(path: part, directoryHint: .isDirectory)
         }
         let resolvedCandidate = candidate.standardizedFileURL.resolvingSymlinksInPath()
-        guard resolvedCandidate.path.hasPrefix(basePrefix) else {
+        guard resolvedCandidate.path(percentEncoded: false).hasPrefix(basePrefix) else {
             return nil
         }
         return resolvedCandidate
@@ -424,7 +424,7 @@ struct MailVoiceAdapterStore: Sendable {
             return nil
         }
         var isDir: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDir),
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false), isDirectory: &isDir),
               isDir.boolValue,
               let digest = try? Self.validateAdapterDirectory(directory),
               digest == record.adapterDigest else {
@@ -458,18 +458,18 @@ struct MailVoiceAdapterStore: Sendable {
         try ensureBaseDirectoryExists()
         let fm = FileManager.default
         try fm.createDirectory(at: adaptersDirectory, withIntermediateDirectories: true)
-        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: adaptersDirectory.path)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: adaptersDirectory.path(percentEncoded: false))
         let accountDirName = Self.accountDirectoryName(for: normalized)
         let accountDir = accountAdaptersDirectory(for: normalized)
         try fm.createDirectory(at: accountDir, withIntermediateDirectories: true)
-        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: accountDir.path)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: accountDir.path(percentEncoded: false))
 
-        let destination = accountDir.appendingPathComponent(record.id, isDirectory: true)
-        if fm.fileExists(atPath: destination.path) {
+        let destination = accountDir.appending(path: record.id, directoryHint: .isDirectory)
+        if fm.fileExists(atPath: destination.path(percentEncoded: false)) {
             try fm.removeItem(at: destination)
         }
         try fm.moveItem(at: stagedDir, to: destination)
-        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path)
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: destination.path(percentEncoded: false))
 
         let promoted = MailVoiceAdapterRecord(
             id: record.id,
@@ -523,7 +523,7 @@ struct MailVoiceAdapterStore: Sendable {
         guard !normalized.isEmpty else { return }
         let fm = FileManager.default
         let accountDir = accountAdaptersDirectory(for: normalized)
-        if fm.fileExists(atPath: accountDir.path) {
+        if fm.fileExists(atPath: accountDir.path(percentEncoded: false)) {
             try fm.removeItem(at: accountDir)
         }
         var state = loadState()
@@ -543,10 +543,10 @@ struct MailVoiceAdapterStore: Sendable {
 
     func resetAll() throws {
         let fm = FileManager.default
-        if fm.fileExists(atPath: adaptersDirectory.path) {
+        if fm.fileExists(atPath: adaptersDirectory.path(percentEncoded: false)) {
             try fm.removeItem(at: adaptersDirectory)
         }
-        if fm.fileExists(atPath: stagingDirectory.path) {
+        if fm.fileExists(atPath: stagingDirectory.path(percentEncoded: false)) {
             try fm.removeItem(at: stagingDirectory)
         }
         try saveState(MailVoiceAdapterState(enabled: false))
@@ -554,7 +554,7 @@ struct MailVoiceAdapterStore: Sendable {
 
     private func ensureBaseDirectoryExists() throws {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path(percentEncoded: false))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var dir = baseDirectory

@@ -30,7 +30,7 @@ final class PodcastLibrary: ObservableObject {
     private var fileURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("podcasts.json")
+        return dir.appending(path: "podcasts.json")
     }
 
     init() {
@@ -39,7 +39,7 @@ final class PodcastLibrary: ObservableObject {
         let checkpointURL = checkpointURL
         Task.detached(priority: .userInitiated) { [weak self] in
             let catalogResult: Result<(PodcastCatalog, [Podcast]), Error> = Result {
-                let catalog = try PodcastCatalog.open(at: fileURL.deletingLastPathComponent().appendingPathComponent("podcast-catalog.sqlite"))
+                let catalog = try PodcastCatalog.open(at: fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite"))
                 return (catalog, try catalog.load(legacyURL: fileURL))
             }
             let stored = (try? Data(contentsOf: progressURL))
@@ -785,7 +785,7 @@ final class PodcastLibrary: ObservableObject {
         save()
     }
     func debugCatalogueURL() -> URL {
-        fileURL.deletingLastPathComponent().appendingPathComponent("podcast-catalog.sqlite")
+        fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite")
     }
     func debugProgressURL() -> URL { progressURL }
     func debugWaitForProgressCompaction() async {
@@ -804,13 +804,13 @@ final class PodcastLibrary: ObservableObject {
     private var progressURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("progress.json")
+        return dir.appending(path: "progress.json")
     }
 
     private var checkpointURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("live-progress.json")
+        return dir.appending(path: "live-progress.json")
     }
 
     private struct PlayheadCheckpoint: Codable, Sendable {
@@ -844,7 +844,7 @@ final class PodcastLibrary: ObservableObject {
         if let one = progressCheckpoints.values.first, progressCheckpoints.count == 1 {
             try JSONEncoder().encode(one).write(to: checkpointURL, options: .atomic)
         } else if progressCheckpoints.isEmpty {
-            if FileManager.default.fileExists(atPath: checkpointURL.path) {
+            if FileManager.default.fileExists(atPath: checkpointURL.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: checkpointURL)
             }
         } else {
@@ -986,7 +986,7 @@ final class PodcastLibrary: ObservableObject {
         let entries = progressEntries(), live = live, stamps = progressSyncedAt
         let included = progressCheckpoints
         let destination = progressURL
-        let staged = destination.deletingLastPathComponent().appendingPathComponent(".progress-\(UUID().uuidString)")
+        let staged = destination.deletingLastPathComponent().appending(path: ".progress-\(UUID().uuidString)")
         compactingProgress = Task { [weak self] in
             let prepared = await Task.detached(priority: .utility) {
                 do {
@@ -1007,7 +1007,7 @@ final class PodcastLibrary: ObservableObject {
             }
             guard let self, prepared, self.progressEpoch == epoch, !self.catalogLoadFailed else { return }
             do {
-                if FileManager.default.fileExists(atPath: destination.path) {
+                if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
                     _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged)
                 } else {
                     try FileManager.default.moveItem(at: staged, to: destination)

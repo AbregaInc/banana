@@ -42,7 +42,7 @@ final class SkipPlanService: ObservableObject {
 
     func audioByteCount(for episodeID: String) -> Int64? {
         if let url = downloads?.localURL(for: episodeID),
-           let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64 {
+           let size = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? Int64 {
             return size
         }
         return store.declaredSlots(for: episodeID)?.byteCount

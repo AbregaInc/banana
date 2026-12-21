@@ -14,7 +14,7 @@ public final class IMessageModule {
     public init(stateDirectory: URL) throws {
         try FileManager.default.createDirectory(at: stateDirectory, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        IMessageHost.bootstrapWithOptions(dataDirPath: stateDirectory.path, verbose: false, useSecondaryInstance: true)
+        IMessageHost.bootstrapWithOptions(dataDirPath: stateDirectory.path(percentEncoded: false), verbose: false, useSecondaryInstance: true)
         api = try PlatformAPI(accountID: "default")
     }
 

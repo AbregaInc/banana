@@ -129,13 +129,13 @@ actor MailRankedIndex {
                     tokenizer: ["sender", "recipients", "filename"].contains(field) ? .default : .enStem,
                     record: .withFreqs, stored: false, fast: false, fieldnorms: field != "attachments"))
         }
-        return try TantivyIndex.newWithSchema(path: path.path, schemaBuilder: schema)
+        return try TantivyIndex.newWithSchema(path: path.path(percentEncoded: false), schemaBuilder: schema)
     }
 
     private func lock(_ directory: URL) throws {
         guard lease == nil else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let fd = Darwin.open(directory.appendingPathComponent("owner.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
+        let fd = Darwin.open(directory.appending(path: "owner.lock").path(percentEncoded: false), O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(.EIO) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw POSIXError(.EWOULDBLOCK) }
@@ -220,11 +220,11 @@ actor MailRankedIndex {
     }
 
     private func openOrBuild() async throws -> Bool {
-        let directory = stores.directories.cache.appendingPathComponent("RankedMail.noindex", isDirectory: true)
+        let directory = stores.directories.cache.appending(path: "RankedMail.noindex", directoryHint: .isDirectory)
         try lock(directory)
-        let path = directory.appendingPathComponent("v3", isDirectory: true)
-        let retired = ["v1", "v2"].map { directory.appendingPathComponent($0, isDirectory: true) }
-        let marker = directory.appendingPathComponent("complete")
+        let path = directory.appending(path: "v3", directoryHint: .isDirectory)
+        let retired = ["v1", "v2"].map { directory.appending(path: $0, directoryHint: .isDirectory) }
+        let marker = directory.appending(path: "complete")
         let epoch = try await stores.searchReader.read { db in
             guard
                 let value = try String.fetchOne(
@@ -236,7 +236,7 @@ actor MailRankedIndex {
         }
         let fm = FileManager.default
         if (try? String(contentsOf: marker, encoding: .utf8)) == epoch,
-            fm.fileExists(atPath: path.appendingPathComponent("meta.json").path),
+            fm.fileExists(atPath: path.appending(path: "meta.json").path(percentEncoded: false)),
             let existing = try? await onWriteQueue({ try Self.open(path) })
         {
             engine = existing
@@ -244,9 +244,9 @@ actor MailRankedIndex {
             return true
         }
         guard pause(0) != nil else { return false }
-        if fm.fileExists(atPath: marker.path) { try fm.removeItem(at: marker) }
-        for old in retired where fm.fileExists(atPath: old.path) { try fm.removeItem(at: old) }
-        if fm.fileExists(atPath: path.path) { try fm.removeItem(at: path) }
+        if fm.fileExists(atPath: marker.path(percentEncoded: false)) { try fm.removeItem(at: marker) }
+        for old in retired where fm.fileExists(atPath: old.path(percentEncoded: false)) { try fm.removeItem(at: old) }
+        if fm.fileExists(atPath: path.path(percentEncoded: false)) { try fm.removeItem(at: path) }
         let index = try await onWriteQueue { try Self.open(path) }
         try await writer.maintainSearchIndex {
             try $0.execute(sql: "DELETE FROM ranked_dirty; DELETE FROM ranked_hint")

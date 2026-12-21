@@ -26,7 +26,7 @@ final class RoutineStore: ObservableObject {
     private let fileURL: URL = {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("routines.json")
+        return dir.appending(path: "routines.json")
     }()
 
     private static let seedVersion = 2

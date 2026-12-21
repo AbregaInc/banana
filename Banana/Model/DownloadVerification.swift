@@ -15,7 +15,7 @@ enum DownloadVerification {
             Task { @MainActor in await check(url) }
         }
         if let i = args.firstIndex(of: "--verify-peer-provider"), i + 1 < args.count {
-            let file = URL(fileURLWithPath: args[i + 1])
+            let file = URL(filePath: args[i + 1])
             Task { @MainActor in await runPeerProvider(file: file) }
         }
         if let i = args.firstIndex(of: "--verify-peer-client"), i + 1 < args.count,
@@ -47,12 +47,12 @@ enum DownloadVerification {
     @MainActor
     private static func runPeerProvider(file: URL) async {
         let downloads = WakeCoordinator.shared.downloads
-        guard FileManager.default.fileExists(atPath: file.path),
+        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
               downloads.debugRegisterDownload(
                 episodeID: "verify-peer-episode",
                 file: file
               ) != nil else {
-            print("[peer] ❌ provider fixture unavailable: \(file.path)")
+            print("[peer] ❌ provider fixture unavailable: \(file.path(percentEncoded: false))")
             return
         }
         downloads.startPeerSharing()
@@ -69,7 +69,7 @@ enum DownloadVerification {
         for tick in 0..<12 {
             try? await Task.sleep(for: .seconds(1))
             if let local = downloads.localURL(for: "verify-peer-episode") {
-                let size = ((try? FileManager.default.attributesOfItem(atPath: local.path)[.size]) as? NSNumber)?.intValue ?? 0
+                let size = ((try? FileManager.default.attributesOfItem(atPath: local.path(percentEncoded: false))[.size]) as? NSNumber)?.intValue ?? 0
                 print("[peer] ✅ RECEIVED LOCAL FILE in \(tick + 1)s (\(size) bytes)")
                 return
             }
@@ -103,7 +103,7 @@ enum DownloadVerification {
             try? await Task.sleep(for: .seconds(1))
             let state = downloads.state(ep.id)
             if let local = downloads.localURL(for: ep.id) {
-                let size = (try? FileManager.default.attributesOfItem(atPath: local.path)[.size] as? Int) ?? 0
+                let size = (try? FileManager.default.attributesOfItem(atPath: local.path(percentEncoded: false))[.size] as? Int) ?? 0
                 print("[dl] ✅ SURVIVED — file present after \(tick)s: \(local.lastPathComponent) (\(size) bytes)")
                 return
             }

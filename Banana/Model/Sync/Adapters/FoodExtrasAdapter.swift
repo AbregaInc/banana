@@ -63,7 +63,7 @@ final class MealPhotoAdapter: RecordAdapter {
     func seedClock(_ type: String, id: String) -> Date? {
         if let edited = HealthFood.ownTime(editedAt(.mealPhoto, id)) { return edited }
         guard let uuid = UUID(uuidString: id) else { return nil }
-        return (try? FileManager.default.attributesOfItem(atPath: photos.url(uuid).path))?[.modificationDate] as? Date
+        return (try? FileManager.default.attributesOfItem(atPath: photos.url(uuid).path(percentEncoded: false)))?[.modificationDate] as? Date
     }
 
     func apply(_ type: String, records: [(id: String, fields: [String: JSONValue])]) -> [String: Bool] {

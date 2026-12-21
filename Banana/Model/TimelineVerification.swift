@@ -461,7 +461,7 @@ enum TimelineVerification {
 
     private static let reportURL: URL = {
         let dir = AppSupport.directory
-        return dir.appendingPathComponent("verify-report.txt")
+        return dir.appending(path: "verify-report.txt")
     }()
     private static var buffer = ""
     private static func line(_ s: String) {

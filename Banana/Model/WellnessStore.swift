@@ -67,7 +67,7 @@ final class WellnessStore: ObservableObject {
 
     private let fileURL: URL = {
         try? FileManager.default.createDirectory(at: AppSupport.directory, withIntermediateDirectories: true)
-        return AppSupport.directory.appendingPathComponent("wellness.json")
+        return AppSupport.directory.appending(path: "wellness.json")
     }()
 
     private var isLoaded = false

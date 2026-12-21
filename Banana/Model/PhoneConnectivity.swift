@@ -537,7 +537,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
             ])
 
         let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(id.uuidString)-watch.samples")
+            .appending(path: "\(id.uuidString)-watch.samples")
         try? FileManager.default.removeItem(at: staged)
         let samples: [FitnessSample]
         switch meta["format"] as? String {
@@ -610,7 +610,7 @@ final class PhoneConnectivity: NSObject, ObservableObject, WCSessionDelegate {
                     FitnessLap(number: $0.offset + 1, duration: $0.element)
                 }, outdoorConditions: outdoorConditions,
                 pauses: WorkoutPauses.fromFlat((meta["pauses"] as? [Double]) ?? []), samples: samples)
-            let stagedURL = FileManager.default.fileExists(atPath: staged.path) ? staged : nil
+            let stagedURL = FileManager.default.fileExists(atPath: staged.path(percentEncoded: false)) ? staged : nil
             let accepted = await self.fitnessStore?.ingestFromWatch(
                 fitnessSession, stagedSamplesURL: stagedURL) ?? false
             Log.sync.notice("phone: ingested workout (store=\(self.fitnessStore == nil ? "nil!" : "ok", privacy: .public) accepted=\(accepted))")

@@ -65,25 +65,25 @@ final class FitnessStore: ObservableObject {
 
     private var dir: URL {
         let d = AppSupport.directory
-            .appendingPathComponent("Fitness", isDirectory: true)
+            .appending(path: "Fitness", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         HealthFileProtection.protectExisting(d)
         return d
     }
-    private var indexURL: URL { dir.appendingPathComponent("summaries.json") }
-    private func samplesURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).samples") }
-    func motionCacheURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).motion-cache.json") }
+    private var indexURL: URL { dir.appending(path: "summaries.json") }
+    private func samplesURL(_ id: UUID) -> URL { dir.appending(path: "\(id.uuidString).samples") }
+    func motionCacheURL(_ id: UUID) -> URL { dir.appending(path: "\(id.uuidString).motion-cache.json") }
     private static let persistenceQueue = DispatchQueue(
         label: "com.boris.banana.fitness-persistence",
         qos: .utility)
 
     func samplesFileSize(_ id: UUID) -> Int? {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: samplesURL(id).path) else { return nil }
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: samplesURL(id).path(percentEncoded: false)) else { return nil }
         return attrs[.size] as? Int
     }
 
     func hasLocalSamples(_ id: UUID) -> Bool {
-        FileManager.default.fileExists(atPath: samplesURL(id).path)
+        FileManager.default.fileExists(atPath: samplesURL(id).path(percentEncoded: false))
     }
 
     private func logOrphanedSampleFilesIfAny() {
@@ -196,7 +196,7 @@ final class FitnessStore: ObservableObject {
         let destination = samplesURL(session.id)
         let alreadyKnown = summaries.contains(where: { $0.id == session.id })
 
-        if alreadyKnown, FileManager.default.fileExists(atPath: destination.path) {
+        if alreadyKnown, FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
             if let stagedSamplesURL { try? FileManager.default.removeItem(at: stagedSamplesURL) }
             return false
         }
@@ -211,7 +211,7 @@ final class FitnessStore: ObservableObject {
         } else {
             try? FitnessSample.encodeBinary(session.samples).write(to: destination, options: .atomic)
         }
-        guard FileManager.default.fileExists(atPath: destination.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else { return nil }
         guard !alreadyKnown else { return false }
         summaries.insert(FitnessSessionSummary(session: session), at: 0)
         summaries.sort { $0.start > $1.start }
@@ -237,7 +237,7 @@ final class FitnessStore: ObservableObject {
 
     func samplesFileForCloudSync(_ id: UUID) -> URL? {
         let url = samplesURL(id)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 
     func adoptCloudWorkout(_ summary: FitnessSessionSummary, samplesAssetURL: URL?) async -> Bool {
@@ -246,7 +246,7 @@ final class FitnessStore: ObservableObject {
         let local = (cloudBatchWorking ?? summaries).first { $0.id == id }
         let original = originalSummary(id)
         let destination = samplesURL(id)
-        let replacesRecording = samplesAssetURL != nil && FileManager.default.fileExists(atPath: destination.path)
+        let replacesRecording = samplesAssetURL != nil && FileManager.default.fileExists(atPath: destination.path(percentEncoded: false))
         let keeping = WorkoutEdits.keeping(local: local, incoming: summary, original: original,
                                            replacesRecording: replacesRecording)
         if keeping == .keepOriginal, let local {
@@ -254,13 +254,13 @@ final class FitnessStore: ObservableObject {
             if !kept { Self.log.error("couldn't keep the original of \(id.uuidString, privacy: .public) before another device's edit replaced it") }
         }
         if let samplesAssetURL {
-            let staged = dir.appendingPathComponent(".\(summary.id.uuidString).samples.download")
+            let staged = dir.appending(path: ".\(summary.id.uuidString).samples.download")
             let installed = await Task.detached(priority: .utility) {
                 let files = FileManager.default
                 do {
                     try? files.removeItem(at: staged)
                     try files.copyItem(at: samplesAssetURL, to: staged)
-                    if files.fileExists(atPath: destination.path) {
+                    if files.fileExists(atPath: destination.path(percentEncoded: false)) {
                         _ = try files.replaceItemAt(destination, withItemAt: staged)
                     } else {
                         try files.moveItem(at: staged, to: destination)
@@ -353,7 +353,7 @@ final class FitnessStore: ObservableObject {
     @discardableResult
     func installSpaceSamples(_ id: UUID, from file: URL) -> Bool {
         let destination = samplesURL(id)
-        guard !FileManager.default.fileExists(atPath: destination.path) else { return true }
+        guard !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else { return true }
         let files = FileManager.default
         guard (try? files.moveItem(at: file, to: destination)) != nil
                 || (try? files.copyItem(at: file, to: destination)) != nil else { return false }
@@ -418,7 +418,7 @@ final class FitnessStore: ObservableObject {
     }
 
     private static let derivedBackfillVersion = 2
-    private var derivedBackfillURL: URL { dir.appendingPathComponent("derived-backfill.json") }
+    private var derivedBackfillURL: URL { dir.appending(path: "derived-backfill.json") }
 
     private func backfillDerivedSeriesIfPossible() {
         let candidates = summaries.filter(Self.needsDerivedBackfill)
@@ -498,10 +498,10 @@ final class FitnessStore: ObservableObject {
         return result
     }
 
-    private func backupSamplesURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).samples.orig") }
-    private func backupSummaryURL(_ id: UUID) -> URL { dir.appendingPathComponent("\(id.uuidString).summary.orig") }
+    private func backupSamplesURL(_ id: UUID) -> URL { dir.appending(path: "\(id.uuidString).samples.orig") }
+    private func backupSummaryURL(_ id: UUID) -> URL { dir.appending(path: "\(id.uuidString).summary.orig") }
 
-    func hasOriginal(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: backupSamplesURL(id).path) }
+    func hasOriginal(_ id: UUID) -> Bool { FileManager.default.fileExists(atPath: backupSamplesURL(id).path(percentEncoded: false)) }
 
     private func originalSummary(_ id: UUID) -> FitnessSessionSummary? {
         guard hasOriginal(id), let data = try? Data(contentsOf: backupSummaryURL(id)) else { return nil }
@@ -532,7 +532,7 @@ final class FitnessStore: ObservableObject {
         guard !UserDefaults.standard.bool(forKey: Self.editMarksKey) else { return }
         let directory = dir
         Task.detached(priority: .utility) { [weak self] in
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
             let suffix = ".summary.orig"
             let ids = names.filter { $0.hasSuffix(suffix) }.compactMap { UUID(uuidString: String($0.dropLast(suffix.count))) }
             await MainActor.run { [weak self] in
@@ -715,11 +715,11 @@ final class FitnessStore: ObservableObject {
         let edited = summaries[idx]
         let files = FileManager.default
         let destination = samplesURL(id)
-        let staged = dir.appendingPathComponent(".\(id.uuidString).samples.revert")
+        let staged = dir.appending(path: ".\(id.uuidString).samples.revert")
         do {
             try? files.removeItem(at: staged)
             try files.copyItem(at: backupSamplesURL(id), to: staged)
-            if files.fileExists(atPath: destination.path) {
+            if files.fileExists(atPath: destination.path(percentEncoded: false)) {
                 _ = try files.replaceItemAt(destination, withItemAt: staged)
             } else {
                 try files.moveItem(at: staged, to: destination)
@@ -1505,7 +1505,7 @@ final class FitnessStore: ObservableObject {
 
     private func migrateLegacyIfNeeded() {
         let legacy = AppSupport.directory
-            .appendingPathComponent("fitness_sessions_ios.json")
+            .appending(path: "fitness_sessions_ios.json")
         guard let data = try? Data(contentsOf: legacy),
               let old = try? JSONDecoder().decode([FitnessSession].self, from: data) else { return }
         for session in old { ingest(session) }

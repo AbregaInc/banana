@@ -27,8 +27,8 @@ actor CloudProviderOperationJournal {
     }
     private func loadOwnership() throws -> Set<String> {
         if let ownership { return ownership }
-        let file = directory.appendingPathComponent("ownership.json")
-        let loaded = FileManager.default.fileExists(atPath: file.path)
+        let file = directory.appending(path: "ownership.json")
+        let loaded = FileManager.default.fileExists(atPath: file.path(percentEncoded: false))
             ? try JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: file)) : []
         ownership = loaded
         return loaded
@@ -40,7 +40,7 @@ actor CloudProviderOperationJournal {
         var next = try loadOwnership()
         guard next.insert(ownershipKey(email: email, host: host)).inserted else { return }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(next).write(to: directory.appendingPathComponent("ownership.json"), options: .atomic)
+        try JSONEncoder().encode(next).write(to: directory.appending(path: "ownership.json"), options: .atomic)
         ownership = next
     }
 
@@ -82,8 +82,8 @@ actor CloudProviderOperationJournal {
         envelope.removeValue(forKey: "operationID")
         let canonical = try JSONSerialization.data(withJSONObject: envelope, options: .sortedKeys)
         let key = SHA256.hash(data: Data(context.utf8) + canonical).map { String(format: "%02x", $0) }.joined()
-        let file = directory.appendingPathComponent(key + ".json")
-        if FileManager.default.fileExists(atPath: file.path) {
+        let file = directory.appending(path: key + ".json")
+        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
             return Ticket(key: key, body: try Data(contentsOf: file))
         }
         envelope["operationID"] = UUID().uuidString.lowercased()
@@ -94,7 +94,7 @@ actor CloudProviderOperationJournal {
     }
 
     func acknowledged(_ ticket: Ticket) throws {
-        let file = directory.appendingPathComponent(ticket.key + ".json")
+        let file = directory.appending(path: ticket.key + ".json")
         guard try Data(contentsOf: file) == ticket.body else { return }
         try FileManager.default.removeItem(at: file)
     }

@@ -12,7 +12,7 @@ struct AssistantDatabaseStamp: Codable, Equatable {
 
     static func read(database: URL) -> AssistantDatabaseStamp? {
         guard let main = file(at: database) else { return nil }
-        let journal = file(at: URL(fileURLWithPath: database.path + "-wal"))
+        let journal = file(at: URL(filePath: database.path(percentEncoded: false) + "-wal"))
         return AssistantDatabaseStamp(files: [main] + (journal.map { [$0] } ?? []))
     }
 
@@ -26,7 +26,7 @@ struct AssistantDatabaseStamp: Codable, Equatable {
     }
 
     private static func file(at url: URL) -> File? {
-        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+        guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)) else { return nil }
         return File(
             name: url.lastPathComponent,
             fileNumber: (attributes[.systemFileNumber] as? NSNumber)?.uint64Value ?? 0,

@@ -30,7 +30,7 @@ struct MailFileAttributes: Sendable {
             _ = (url, type)
             #else
             do {
-                try FileManager.default.setAttributes([.protectionKey: type], ofItemAtPath: url.path)
+                try FileManager.default.setAttributes([.protectionKey: type], ofItemAtPath: url.path(percentEncoded: false))
             } catch {
                 throw MailFileError.failed(.protect, code: (error as NSError).code)
             }
@@ -70,7 +70,7 @@ struct MailFileAttributes: Sendable {
             #endif
         },
         synchronize: { url in
-            let descriptor = open(url.path, O_RDONLY)
+            let descriptor = open(url.path(percentEncoded: false), O_RDONLY)
             guard descriptor >= 0 else { throw MailFileError.failed(.sync, code: Int(errno)) }
             defer { close(descriptor) }
             if fcntl(descriptor, F_FULLFSYNC) == -1 && fsync(descriptor) == -1 {
@@ -102,14 +102,14 @@ enum MailFiles {
 
     static func temporaryURL(beside destination: URL) -> URL {
         destination.deletingLastPathComponent()
-            .appendingPathComponent("\(temporaryPrefix)\(UUID().uuidString)\(temporarySuffix)", isDirectory: false)
+            .appending(path: "\(temporaryPrefix)\(UUID().uuidString)\(temporarySuffix)", directoryHint: .notDirectory)
     }
 
     static func createTemporary(beside destination: URL,
                                 attributes: MailFileAttributes = .live) throws -> URL {
         attributes.requireOffMain()
         let url = temporaryURL(beside: destination)
-        let descriptor = open(url.path, O_WRONLY | O_CREAT | O_EXCL, 0o644)
+        let descriptor = open(url.path(percentEncoded: false), O_WRONLY | O_CREAT | O_EXCL, 0o644)
         guard descriptor >= 0 else { throw MailFileError.failed(.create, code: Int(errno)) }
         close(descriptor)
         return url
@@ -131,7 +131,7 @@ enum MailFiles {
             throw error
         }
 
-        if rename(temporary.path, destination.path) != 0 {
+        if rename(temporary.path(percentEncoded: false), destination.path(percentEncoded: false)) != 0 {
             let code = Int(errno)
             try? FileManager.default.removeItem(at: temporary)
             throw MailFileError.failed(.move, code: code)

@@ -55,7 +55,7 @@ extension MailPiReply {
               let script = Bundle.main.url(forResource: "pi-mail", withExtension: "js") else {
             throw Failure(message: "The mail assistant is unavailable.")
         }
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("pi-mail-" + UUID().uuidString)
+        let directory = FileManager.default.temporaryDirectory.appending(path: "pi-mail-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let passages = Passages()
@@ -64,7 +64,7 @@ extension MailPiReply {
         let configured = tools
         let access = AccessGate(checkAccess)
         let host = AppleRuntimeHost(
-            databasePath: directory.appendingPathComponent("pi.sqlite").path,
+            databasePath: directory.appending(path: "pi.sqlite").path(percentEncoded: false),
             toolHandler: { raw in
                 let result = try await handle(raw, tools: configured, passages: passages, provider: model.provider)
                 return String(decoding: try JSONSerialization.data(withJSONObject: result), as: UTF8.self)

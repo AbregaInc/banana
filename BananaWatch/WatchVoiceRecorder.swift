@@ -146,7 +146,7 @@ final class WatchVoiceRecorder: NSObject, ObservableObject {
         WatchPhoneRemote.shared.send("noteStop", parent: diagnosticSpan?.context)
 
         let fileBytes = (try? FileManager.default.attributesOfItem(
-            atPath: url.path)[.size] as? Int) ?? 0
+            atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
         let audioFile = try? AVAudioFile(forReading: url)
         let audioFrames = audioFile?.length ?? 0
         let sampleRate = audioFile?.processingFormat.sampleRate ?? 0

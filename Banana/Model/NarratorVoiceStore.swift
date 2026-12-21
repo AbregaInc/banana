@@ -24,7 +24,7 @@ final class NarratorVoiceStore: ObservableObject {
     private var saveTask: Task<Void, Never>?
 
     init(directory: URL = AppSupport.directory) {
-        self.url = directory.appendingPathComponent("narrator-voices.json")
+        self.url = directory.appending(path: "narrator-voices.json")
         switch SnapshotLoader.load(from: url, as: Stored.self) {
         case .empty:
             readings = [:]

@@ -22,7 +22,7 @@ final class NoteRepository: @unchecked Sendable {
                 return (text as NSString).localizedCaseInsensitiveContains(query)
             })
         }
-        database = try DatabaseQueue(path: url.path, configuration: configuration)
+        database = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration)
         var migrator = DatabaseMigrator()
         migrator.registerMigration("paged-notes-v1") { db in
             try db.execute(sql: """
@@ -123,7 +123,7 @@ final class NoteRepository: @unchecked Sendable {
         let imported = try database.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM noteState WHERE key = 'imported')")! }
         if !imported {
             try database.write { db in
-                if FileManager.default.fileExists(atPath: legacyURL.path) {
+                if FileManager.default.fileExists(atPath: legacyURL.path(percentEncoded: false)) {
                     try JSONRecordStream.forEach(at: legacyURL) { data in
                         try Self.upsert(JSONDecoder().decode(VoiceNote.self, from: data), db: db)
                     }

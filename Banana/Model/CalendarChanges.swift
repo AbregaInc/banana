@@ -22,7 +22,7 @@ final class CalendarChanges: ObservableObject {
     private var started = false
 
     init(directory: URL) {
-        queue = PendingChangeQueue(file: directory.appendingPathComponent("pending-calendar-changes.json"))
+        queue = PendingChangeQueue(file: directory.appending(path: "pending-calendar-changes.json"))
         reported = Set(queue.changes.filter(\.isFailed).map(\.id))
         watchers.append(queue.$changes.sink { [weak self] in self?.publish($0) })
         queue.onSettled = { [weak self] entry, result in self?.journal(entry, after: result) }

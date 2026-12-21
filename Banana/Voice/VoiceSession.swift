@@ -335,7 +335,7 @@ final class VoiceSession: ObservableObject {
               testAudioQueueIndex < items.count else { return nil }
         let entry = items[testAudioQueueIndex]
         testAudioQueueIndex += 1
-        if FileManager.default.fileExists(atPath: entry), let fileData = try? Data(contentsOf: URL(fileURLWithPath: entry)) {
+        if FileManager.default.fileExists(atPath: entry), let fileData = try? Data(contentsOf: URL(filePath: entry)) {
             return fileData
         }
         return Data(base64Encoded: entry)

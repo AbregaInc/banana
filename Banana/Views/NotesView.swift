@@ -1222,7 +1222,7 @@ private struct VoiceNoteDetailView: View {
                 audioError = NotesAudioFeedback.unavailableMessage
                 return
             }
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 fetchAndPlayAudio(note, targetSecond: clampedSecond)
                 return
             }
@@ -1258,7 +1258,7 @@ private struct VoiceNoteDetailView: View {
                 audioError = NotesAudioFeedback.unavailableMessage
                 return
             }
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 fetchAndPlayAudio(note, targetSecond: nil)
                 return
             }

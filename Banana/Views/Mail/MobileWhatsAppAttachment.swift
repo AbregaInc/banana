@@ -66,7 +66,7 @@ enum WhatsAppMediaPreparation {
         let staged = try staging.adopt(exported, named: "video-" + shortName() + ".mp4")
         let bytes = (try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard bytes > 0, bytes <= WhatsAppStagedMedia.largest else {
-            staging.remove(staged.path)
+            staging.remove(staged.path(percentEncoded: false))
             throw bytes == 0 ? WhatsAppRelayUploadFailure.invalid : WhatsAppRelayUploadFailure.tooLarge
         }
         return staged

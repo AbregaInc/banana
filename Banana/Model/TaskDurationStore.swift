@@ -99,7 +99,7 @@ final class TaskDurationStore {
 
     private var url: URL {
         let d = AppSupport.directory
-        return d.appendingPathComponent("task-durations.json")
+        return d.appending(path: "task-durations.json")
     }
     private func save() {
         lock.lock(); let snapshot = map; lock.unlock()

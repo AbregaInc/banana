@@ -66,8 +66,8 @@ struct MailAttachmentFetcher: Sendable {
                                 arguments: [account, message, part])
         }
         guard let path, MailInlinePictures.isSafe(path) else { return nil }
-        let url = stores.directories.attachments.appendingPathComponent(path)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let url = stores.directories.attachments.appending(path: path)
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 
     private func store(_ data: Data, part: MIMEStructure.Part, name: String, account: String, message: String) async throws -> URL {
@@ -75,7 +75,7 @@ struct MailAttachmentFetcher: Sendable {
         let owner = SHA256.hash(data: Data(account.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let folder = "part-" + part.partID.map { $0.isNumber ? String($0) : "-" }.joined()
         let relative = owner + "/" + message + "/" + folder + "/" + name
-        let destination = stores.directories.attachments.appendingPathComponent(relative)
+        let destination = stores.directories.attachments.appending(path: relative)
         do {
             try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
             try MailFiles.install(data, at: destination, protection: .complete, quarantine: MailQuarantine(), durability: .atomic)

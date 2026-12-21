@@ -267,7 +267,7 @@ struct PodcastBoilerplateLibrary: Codable, Sendable {
     }
 
     static func load(from directory: URL) -> PodcastBoilerplateLibrary {
-        let url = directory.appendingPathComponent(fileName)
+        let url = directory.appending(path: fileName)
         switch SnapshotLoader.load(from: url, as: PodcastBoilerplateLibrary.self) {
         case .loaded(let library): return library
         case .empty, .corrupt: return PodcastBoilerplateLibrary()
@@ -275,7 +275,7 @@ struct PodcastBoilerplateLibrary: Codable, Sendable {
     }
 
     func save(to directory: URL) throws {
-        let url = directory.appendingPathComponent(Self.fileName)
+        let url = directory.appending(path: Self.fileName)
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
 

@@ -1965,7 +1965,7 @@ extension CalendarMoveRecoveryStore {
            let flag = arguments.firstIndex(of: "--calendar-recovery-fixture"), flag + 1 < arguments.count,
            let id = UUID(uuidString: arguments[flag + 1]) {
             return FileManager.default.temporaryDirectory
-                .appendingPathComponent("CalendarMoveRecoveryFixture-\(id.uuidString)", isDirectory: true)
+                .appending(path: "CalendarMoveRecoveryFixture-\(id.uuidString)", directoryHint: .isDirectory)
         }
         #endif
         return AppSupport.directory

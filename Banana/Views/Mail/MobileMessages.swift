@@ -295,7 +295,7 @@ private actor MobileWhatsAppTransport {
     @Published private(set) var sendCompletionRevision = 0
     private let outboxQueue = WhatsAppOutboxQueue()
     private let chatsSubject = PassthroughSubject<Void, Never>()
-    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appending(path: "pending-whatsapp-reads.json"),
                                                   journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
@@ -356,7 +356,7 @@ private actor MobileWhatsAppTransport {
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
         guard savedLinkedJID == nil, !directStatus.Linked,
               try await Task.detached(priority: .utility, operation: { try store.linkedDevices() }).value == 0 else { return }
-        _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path))
+        _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path(percentEncoded: false)))
         try? FileManager.default.removeItem(at: Self.hubArchiveFile)
         hubArchive = nil
         MessagesBackfill.shared.line = nil
@@ -368,7 +368,7 @@ private actor MobileWhatsAppTransport {
         guard savedLinkedJID == nil else { return }
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
         let held = await Task.detached(priority: .utility) { (try? store.holdsMessages()) ?? false }.value
-        guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path) else { return }
+        guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
         let running = hubArchiveTask
         hubArchiveTask = nil
@@ -400,7 +400,7 @@ private actor MobileWhatsAppTransport {
     private func settleHubArchive(linked owner: String?) async {
         let file = Self.hubArchiveFile
         guard let owner = owner.map(WhatsAppNames.userIdentity), !owner.isEmpty,
-              FileManager.default.fileExists(atPath: file.path) else { return }
+              FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
         hubArchive = nil
         MessagesBackfill.shared.line = nil
@@ -621,7 +621,7 @@ private actor MobileWhatsAppTransport {
     }
 
     private var hasDirectStoreFiles: Bool {
-        FileManager.default.fileExists(atPath: Self.sessionDatabaseURL.path)
+        FileManager.default.fileExists(atPath: Self.sessionDatabaseURL.path(percentEncoded: false))
     }
 
     private var savedLinkedJID: String? {
@@ -654,7 +654,7 @@ private actor MobileWhatsAppTransport {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         let label = WhatsAppDeviceLabel.make(UIDevice.current.name)
-        _ = try await transport.run(.init(op: "open", directory: folder.path, deviceLabel: label))
+        _ = try await transport.run(.init(op: "open", directory: folder.path(percentEncoded: false), deviceLabel: label))
         _ = try await transport.run(.init(op: "resume"))
         opened = true
     }
@@ -1045,7 +1045,7 @@ private actor MobileWhatsAppTransport {
         }
         let mime = media.flatMap { UTType(filenameExtension: $0.file.pathExtension)?.preferredMIMEType } ?? ""
         guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: wireText,
-                                                        mentions: mentionJIDs, file: media?.file.path ?? "", mime: mime)),
+                                                        mentions: mentionJIDs, file: media?.file.path(percentEncoded: false) ?? "", mime: mime)),
               let result = try? JSONDecoder().decode(Result.self, from: data) else { throw MobileWhatsAppRelayError.unconfirmed }
         if !result.success && result.data == nil {
             throw MobileWhatsAppRelayError.actionFailed(result.error ?? "WhatsApp could not send this message.")
@@ -1080,7 +1080,7 @@ private actor MobileWhatsAppTransport {
             text: text,
             wireText: wire,
             createdAt: Date(),
-            attachmentPath: attachment?.path,
+            attachmentPath: attachment?.path(percentEncoded: false),
             attachmentName: attachment?.lastPathComponent,
             mentionJIDs: mentionJIDs,
             mentions: mentionJIDs.isEmpty ? [] : mentions,
@@ -1118,7 +1118,7 @@ private actor MobileWhatsAppTransport {
         for (index, status) in [WhatsAppPendingMessage.Status.failed, .sending].enumerated() {
             guard let file = try? stagedMedia.stage(Self.reviewPhoto(index), named: "photo-review-\(index).jpg") else { continue }
             outbox.enqueue(WhatsAppPendingMessage(account: owner, chatJID: chatJID, text: status == .sending ? "Trail map for Saturday" : "",
-                                                  createdAt: Date().addingTimeInterval(Double(index)), attachmentPath: file.path,
+                                                  createdAt: Date().addingTimeInterval(Double(index)), attachmentPath: file.path(percentEncoded: false),
                                                   attachmentName: file.lastPathComponent, status: status,
                                                   errorMessage: status == .failed ? "Mac is offline" : nil))
         }
@@ -1272,7 +1272,7 @@ private actor MobileWhatsAppTransport {
     func unlink() async throws {
         cancelPreviewHydration()
         let folder = Self.whatsAppFolder
-        _ = try await transport.run(.init(op: "unlink", directory: folder.path))
+        _ = try await transport.run(.init(op: "unlink", directory: folder.path(percentEncoded: false)))
         outboxQueue.cancelAll()
         outbox = WhatsAppOutbox()
         saveOutbox()
@@ -2002,7 +2002,7 @@ struct MobileWhatsAppReader: View {
     }
 
     private func attach(_ item: PhotosPickerItem) {
-        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        if let file = attachment?.file { account.stagedMedia.remove(file.path(percentEncoded: false)) }
         let preparing = WhatsAppComposerAttachment(isVideo: WhatsAppMediaPreparation.isVideo(item))
         attachment = preparing
         dismissComposerError()
@@ -2012,7 +2012,7 @@ struct MobileWhatsAppReader: View {
                 let file = try await WhatsAppMediaPreparation.prepare(item, staging: staging)
                 let thumbnail = await WhatsAppMediaPreparation.thumbnail(of: file, video: preparing.isVideo)
                 guard attachment?.id == preparing.id else {
-                    staging.remove(file.path)
+                    staging.remove(file.path(percentEncoded: false))
                     return
                 }
                 attachment?.file = file
@@ -2030,7 +2030,7 @@ struct MobileWhatsAppReader: View {
     }
 
     private func discardAttachment() {
-        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        if let file = attachment?.file { account.stagedMedia.remove(file.path(percentEncoded: false)) }
         attachment = nil
         picked = nil
         account.composerDrafts.discardAttachment(owner: owner, chat: chat.id, mentions: mentions.map(MessagingRelayMention.init), staging: account.stagedMedia)

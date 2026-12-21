@@ -5,7 +5,7 @@ import Darwin
 enum MealRepeatPersistence {
     static func cleanAbandonedStages(beside url: URL, before cutoff: Date = Date()) {
         let parent = url.deletingLastPathComponent()
-        let folders = [parent, parent.appendingPathComponent("HealthStaging", isDirectory: true)]
+        let folders = [parent, parent.appending(path: "HealthStaging", directoryHint: .isDirectory)]
         let files = folders.flatMap { (try? FileManager.default.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [] }
         for file in files {
             let name = file.lastPathComponent
@@ -18,7 +18,7 @@ enum MealRepeatPersistence {
     }
 
     static func stage(_ snapshot: WellnessSnapshot, beside url: URL) throws -> URL {
-        let staged = try HealthFileProtection.stagingDirectory(beside: url).appendingPathComponent(".meal-" + UUID().uuidString + ".tmp")
+        let staged = try HealthFileProtection.stagingDirectory(beside: url).appending(path: ".meal-" + UUID().uuidString + ".tmp")
         do {
             try JSONEncoder().encode(snapshot).write(to: staged, options: .atomic)
             try HealthFileProtection.exclude(staged)
