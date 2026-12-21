@@ -85,6 +85,29 @@ extension WhatsAppAction {
               let id = receipt["id"] as? String, !id.isEmpty else { return nil }
         return id
     }
+
+    public var confirmationKind: WhatsAppReply.ActionKind {
+        switch self {
+        case .send, .attach, .voice, .reply:
+            return .send
+        case .edit:
+            return .edit
+        case .forward:
+            return .forward
+        case .timer:
+            return .timer
+        case .createPoll:
+            return .poll
+        case .revoke:
+            return .delete
+        case let .respond(_, _, action, _):
+            return action == .addOption ? .addOption : .cardAction
+        case .select:
+            return .cardAction
+        default:
+            return .cardAction
+        }
+    }
 }
 
 public enum WhatsAppFailure: Error {

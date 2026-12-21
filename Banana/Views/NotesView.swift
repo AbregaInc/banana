@@ -285,8 +285,6 @@ struct NotesView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var inColumn: Bool { layoutClass == .regular }
-
     private var notesList: some View {
             List {
                 if filteredNotes.isEmpty && archivedNotes.isEmpty {
@@ -536,20 +534,6 @@ struct NotesView: View {
 
     #endif
 
-    private var macHeader: some View {
-        HStack(spacing: DS.Space.s) {
-            Text("Notes").font(.headline)
-            if let displayedPage {
-                Text("\(displayedPage.active.total + displayedPage.archived.total)")
-                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }
-            Spacer()
-            syncIndicator
-        }
-        .padding(.horizontal, DS.Space.l)
-        .frame(height: DS.Mail.header)
-    }
-
     @ViewBuilder private var syncIndicator: some View {
         switch store.syncState {
         case .syncing:
@@ -685,7 +669,6 @@ private struct VoiceNoteDetailView: View {
     @State private var lastAudioTargetSecond: Int?
     @State private var contextError: String?
     @State private var audioPosition: TimeInterval = 0
-    @State private var confirmDelete = false
     @State private var position: ScrollPosition
     @State private var notesDraft: PersonalNotesDraftState
     @State private var renamingSpeakerID: Int?
@@ -1034,17 +1017,17 @@ private struct VoiceNoteDetailView: View {
             Text("Personal notes")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            TextEditor(text: $notesDraft.draft)
+            TextEditor(text: Binding(
+                get: { notesDraft.draft },
+                set: { text in notesDraft.edit(text) { store.updateUserNotes(note.id, to: $0) } }
+            ))
                 .font(.body)
                 .frame(minHeight: 88)
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .onChange(of: notesDraft.draft) { _, _ in
-                    notesDraft.save { store.updateUserNotes(note.id, to: $0) }
-                }
                 .accessibilityIdentifier("note.userNotes")
-            if let error = store.storageError {
+            if let error = notesDraft.saveError {
                 HStack(spacing: DS.Space.s) {
                     Text(error)
                         .font(.callout)

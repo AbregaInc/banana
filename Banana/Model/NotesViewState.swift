@@ -91,6 +91,15 @@ struct PersonalNotesDraftState: Equatable {
         self.draft = draft
     }
 
+    var saveError: String? {
+        hasUnsavedChanges ? "Couldn’t save your notes." : nil
+    }
+
+    mutating func edit(_ text: String, using persist: (String) -> Bool) {
+        draft = text
+        save(using: persist)
+    }
+
     @discardableResult
     mutating func save(using persist: (String) -> Bool) -> Bool {
         let saved = persist(draft)

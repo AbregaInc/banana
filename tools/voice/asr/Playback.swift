@@ -19,6 +19,6 @@ struct Playback: Decodable {
         let transcript = Transcript(episodeID: "call", source: .onDevice, words: labeled)
         let output = Output(positions: input.checkpoints.map { transcript.index(at: $0) },
                             labels: labeled.map(\.speaker))
-        FileHandle.standardOutput.write(try JSONEncoder().encode(output))
+        try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(output))
     }
 }

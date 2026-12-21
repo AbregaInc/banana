@@ -192,7 +192,6 @@ final class TranscriptStore: ObservableObject {
     }
 
     func open(_ episodeID: String) { current = transcript(for: episodeID) }
-    func closeCurrent() { current = nil }
 }
 
 extension TranscriptStore: TranscriptSyncSource {

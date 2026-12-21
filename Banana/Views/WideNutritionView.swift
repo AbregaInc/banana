@@ -191,7 +191,7 @@ struct WideNutritionView: View {
                 .environmentObject(wellness)
         }
         .sheet(item: $editingSupplement) { supplement in
-            MacSupplementEditor(supplement: supplement, onDelete: { delete(supplement) })
+            MacSupplementEditor(supplement: supplement, onDelete: { SupplementActions.deferDelete(supplement, in: wellness) })
                 .environmentObject(wellness)
         }
         .sheet(isPresented: $showingMyFoods) { MyFoodsView() }
@@ -426,48 +426,28 @@ struct WideNutritionView: View {
         let dueSince = Calendar.current.isDate(day, inSameDayAs: now)
             ? ActionItems.dueSince(supplement, marked: status != nil, due: hub.dueDate(supplement, now: now), now: now)
             : nil
-        return HStack(spacing: DS.Space.m) {
-            Button {
+        return SupplementDoseRow(
+            title: supplement.name,
+            subtitle: doseLine(supplement, dueSince: dueSince, now: now),
+            status: status,
+            isDue: dueSince != nil,
+            toggleAccessibilityLabel: isTaken ? "Mark \(supplement.name) not taken" : "Mark \(supplement.name) taken",
+            onToggle: {
                 wellness.logSupplement(supplement.id, status: isTaken ? .skipped : .taken,
                                        at: NutritionDays.doseDate(for: supplement, on: day))
-            } label: {
-                Image(systemName: isTaken ? "checkmark.circle.fill" : "circle")
-                    .font(.title2)
-                    .foregroundStyle(isTaken ? DS.Palette.success : .secondary)
-            }
-            .iconButton()
-            .accessibilityLabel(isTaken ? "Mark \(supplement.name) not taken" : "Mark \(supplement.name) taken")
-            Button { editingSupplement = supplement } label: {
-                HStack(spacing: DS.Space.m) {
-                    VStack(alignment: .leading, spacing: DS.Space.hair) {
-                        Text(supplement.name)
-                        Text(doseLine(supplement, dueSince: dueSince, now: now))
-                            .font(.caption.weight(dueSince == nil ? .regular : .semibold))
-                            .foregroundStyle(dueSince == nil ? Color.secondary : DS.Palette.warning)
-                    }
-                    Spacer()
-                    if status == .skipped {
-                        Text("Skipped").font(.caption).foregroundStyle(.secondary)
-                    }
-                    RowChevron()
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
+            },
+            onEdit: { editingSupplement = supplement }
+        )
         .padding(.horizontal, DS.Space.m)
         .padding(.vertical, DS.Space.s + 2)
         .frame(minHeight: DS.Row.minHeight)
         .background(hoveredSupplement == supplement.id ? DS.Palette.selection : Color.clear)
         .background(dueSince == nil ? Color.clear : DS.Palette.warning.opacity(DS.Tint.soft))
-        .accessibilityElement(children: .contain)
-        .accessibilityValue(dueSince == nil ? "" : "Due")
-        .accessibilityIdentifier(dueSince == nil ? "taken.row" : "taken.row.due")
         .onHover { hoveredSupplement = $0 ? supplement.id : (hoveredSupplement == supplement.id ? nil : hoveredSupplement) }
         .contextMenu {
             Button("Edit\u{2026}") { editingSupplement = supplement }
             Divider()
-            Button("Delete", role: .destructive) { delete(supplement) }
+            Button("Delete", role: .destructive) { SupplementActions.deferDelete(supplement, in: wellness) }
         }
     }
 
@@ -477,20 +457,6 @@ struct WideNutritionView: View {
          supplement.enabled ? "" : "reminder off"]
             .filter { !$0.isEmpty }
             .joined(separator: " \u{00B7} ")
-    }
-
-    private func delete(_ supplement: SupplementSchedule) {
-        let wellness = wellness
-        Task {
-            await ToastCenter.shared.deferRemoval(
-                id: supplement.id.uuidString,
-                message: "Deleted \u{201C}\(supplement.name)\u{201D}",
-                failure: { "Couldn\u{2019}t delete: \($0)" }
-            ) {
-                wellness.deleteSupplement(supplement.id)
-                return nil
-            }
-        }
     }
 
     private func scheduledTime(_ supplement: SupplementSchedule) -> String {
@@ -508,59 +474,33 @@ struct MacSupplementEditor: View {
     @Environment(\.dismiss) private var dismiss
     let onDelete: (() -> Void)?
 
-    private let existingID: UUID
-    private let isNew: Bool
-    @State private var name: String
-    @State private var kind: SupplementSchedule.Kind
-    @State private var dose: String
-    @State private var time: Date
-    @State private var enabled: Bool
-    @State private var note: String
-    @State private var ingredients: [String]
-    @State private var anchor: TimingAnchor?
+    @State private var draft: SupplementEditorDraft
     @State private var searching = false
     @State private var filledNote = ""
 
     init(supplement: SupplementSchedule?, onDelete: (() -> Void)?) {
         self.onDelete = onDelete
-        existingID = supplement?.id ?? UUID()
-        isNew = supplement == nil
-        _name = State(initialValue: supplement?.name ?? "")
-        _kind = State(initialValue: supplement?.kind ?? .supplement)
-        _dose = State(initialValue: supplement?.dose ?? "")
-        _time = State(initialValue: Calendar.current.date(from: .init(hour: supplement?.safeHour ?? 8,
-                                                                      minute: supplement?.safeMinute ?? 0)) ?? Date())
-        _enabled = State(initialValue: supplement?.enabled ?? true)
-        _note = State(initialValue: supplement?.note ?? "")
-        _ingredients = State(initialValue: supplement?.ingredients ?? [])
-        _anchor = State(initialValue: supplement?.anchor)
+        _draft = State(initialValue: SupplementEditorDraft(supplement: supplement))
     }
-
-    private var canSave: Bool { !name.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
-                if isNew { fillIn }
+                if draft.isNew { fillIn }
+                SupplementKindSection(kind: $draft.kind)
                 Section {
-                    Picker("Kind", selection: $kind) {
-                        ForEach(SupplementSchedule.Kind.allCases, id: \.self) { Text($0.label).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
+                    TextField("Name", text: $draft.name, prompt: Text("Vitamin D3"))
+                    TextField("Dose", text: $draft.dose, prompt: Text("1 capsule"))
                 }
-                Section {
-                    TextField("Name", text: $name, prompt: Text("Vitamin D3"))
-                    TextField("Dose", text: $dose, prompt: Text("1 capsule"))
-                }
-                Section("When") {
-                    TimingFields(anchor: $anchor, time: $time,
-                                 others: AnchoredTimingHub.otherMoments(excluding: existingID, supplements: wellness.supplements))
-                    Toggle("Reminder", isOn: $enabled)
-                }
-                NotesField(title: "Note (optional)", text: $note)
-                if !isNew { fillIn }
-                if let onDelete, !isNew {
+                SupplementWhenSection(
+                    anchor: $draft.anchor,
+                    time: $draft.time,
+                    enabled: $draft.enabled,
+                    others: AnchoredTimingHub.otherMoments(excluding: draft.existingID, supplements: wellness.supplements)
+                )
+                NotesField(title: "Note (optional)", text: $draft.note)
+                if !draft.isNew { fillIn }
+                if let onDelete, !draft.isNew {
                     Section {
                         Button("Delete", role: .destructive) {
                             dismiss()
@@ -570,16 +510,14 @@ struct MacSupplementEditor: View {
                 }
             }
             .editingFormStyle()
-            .navigationTitle(isNew ? "Add" : "Edit")
+            .navigationTitle(draft.isNew ? "Add" : "Edit")
             .toolbar {
                 SheetCancel { dismiss() }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm().disabled(!canSave) }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.sheetConfirm().disabled(!draft.canSave) }
             }
             .sheet(isPresented: $searching) {
                 SupplementCatalogSearchView { entry in
-                    name = entry.displayName
-                    if !entry.dose.isEmpty { dose = entry.dose }
-                    if !entry.ingredients.isEmpty { ingredients = entry.ingredients }
+                    draft.applyCatalogEntry(entry)
                     filledNote = "Filled in from NIH\u{2019}s label database"
                 }
             }
@@ -601,10 +539,7 @@ struct MacSupplementEditor: View {
     }
 
     private func save() {
-        let parts = Calendar.current.dateComponents([.hour, .minute], from: time)
-        wellness.upsertSupplement(.init(id: existingID, name: name, kind: kind, dose: dose,
-                                        hour: parts.hour ?? 8, minute: parts.minute ?? 0,
-                                        enabled: enabled, note: note, ingredients: ingredients, anchor: anchor))
+        wellness.upsertSupplement(draft.makeSchedule())
         dismiss()
     }
 }

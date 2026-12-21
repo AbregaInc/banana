@@ -17,7 +17,7 @@ struct TileChecks {
         var checks = 0
         func check(_ condition: Bool, _ message: String) {
             checks += 1
-            if !condition { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !condition { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         var samples: [[String: Any]] = []
         for scale in [1.0, 2.0, 3.0] {

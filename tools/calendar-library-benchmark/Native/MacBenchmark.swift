@@ -286,7 +286,7 @@ final class MacBenchmark: NSObject, NSApplicationDelegate {
         window = NSWindow(contentRect: CGRect(x: 60, y: 80, width: 1200, height: 850), styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "Calendar Renderer Prototype — Isolated Fixtures"
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         Task { await run() }
     }
     func foregroundTimed(_ phase: String, date: Date, clearCache: Bool = false, workersOverride: Int? = nil) async -> [String: Any] {

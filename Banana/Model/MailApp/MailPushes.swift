@@ -47,7 +47,7 @@ enum MailPushes {
         }
         #if os(macOS)
         MacNavigator.shared.section = .mail
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         #else
         ShellNavigation.shared.state.tab = .mail
         #endif

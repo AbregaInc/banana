@@ -61,3 +61,121 @@ test('a shared workout cannot carry markup into the dialog: every split value is
   assert.ok(!html.includes('<b data-x>INJECT</b>'));
   assert.ok(html.includes('&lt;b data-x&gt;INJECT&lt;/b&gt;'));
 });
+test('mergeWorkouts matches across 90-second bin edges and enforces strict 90,000 ms exclusion',()=>{
+  const edge=Math.floor(start/90_000)*90_000;
+  const nearForward=mergeWorkouts([summary('s1',{start:edge-1,end:edge+3_599_999})],{workouts:[health('h1',{start:swift(edge+89_998),end:swift(edge+3_689_998)})]});
+  assert.equal(nearForward.length,1);
+  assert.equal(nearForward[0].summary.id,'s1');
+  assert.equal(nearForward[0].health.id,'h1');
+  const nearBackward=mergeWorkouts([summary('s2',{start:edge+1,end:edge+3_600_001})],{workouts:[health('h2',{start:swift(edge-89_998),end:swift(edge+3_510_002)})]});
+  assert.equal(nearBackward.length,1);
+  assert.equal(nearBackward[0].summary.id,'s2');
+  assert.equal(nearBackward[0].health.id,'h2');
+  const exactBoundary=mergeWorkouts([summary('s3',{start:edge-45_000,end:edge+3_555_000})],{workouts:[health('h3',{start:swift(edge+45_000),end:swift(edge+3_645_000)})]});
+  assert.equal(exactBoundary.length,2);
+  assert.equal(exactBoundary.find(e=>e.summary?.id==='s3')?.health,null);
+});
+test('mergeWorkouts breaks equal-distance ties across bins by lowest bucket index',()=>{
+  const edge=Math.floor(start/90_000)*90_000;
+  const entries=mergeWorkouts([
+    summary('s0',{start:edge+60_000,end:edge+3_660_000}),
+    summary('s1',{start:edge-60_000,end:edge+3_540_000})
+  ],{workouts:[health('h-tie',{start:swift(edge),end:swift(edge+3_600_000)})]});
+  assert.equal(entries.length,2);
+  assert.equal(entries.find(e=>e.summary.id==='s0')?.health?.id,'h-tie');
+  assert.equal(entries.find(e=>e.summary.id==='s1')?.health,null);
+});
+test('mergeWorkouts re-indexes buckets when attached or preferred Health workouts shift start across bin edges',()=>{
+  const edge=Math.floor(start/90_000)*90_000;
+  const entries=mergeWorkouts([summary('s0',{start:edge-1_000,end:edge+3_599_000})],{workouts:[
+    health('h-whoop',{source:'WHOOP',start:swift(edge+80_000),end:swift(edge+3_680_000)}),
+    health('h-watch',{source:'Apple Watch',start:swift(edge+160_000),end:swift(edge+3_760_000)}),
+    health('h-strava',{source:'Strava',start:swift(edge+240_000),end:swift(edge+3_840_000)})
+  ]});
+  assert.equal(entries.length,1);
+  assert.equal(entries[0].summary.id,'s0');
+  assert.equal(entries[0].health.id,'h-watch');
+});
+test('mergeWorkouts handles non-finite timestamps without matching or throwing',()=>{
+  const entries=mergeWorkouts([
+    summary('s-nan',{start:NaN,end:NaN}),
+    summary('s-undef',{start:undefined,end:undefined}),
+    summary('s-inf',{start:Infinity,end:Infinity}),
+    summary('s-ok',{start,end:start+3_600_000})
+  ],{workouts:[
+    health('h-nan',{start:NaN,end:NaN}),
+    health('h-ninf',{start:-Infinity,end:-Infinity}),
+    health('h-ok',{start:swift(start+1_000),end:swift(start+3_601_000)})
+  ]});
+  assert.equal(entries.length,6);
+  const ok=entries.find(e=>e.summary?.id==='s-ok');
+  assert.equal(ok?.health?.id,'h-ok');
+  assert.equal(entries.find(e=>e.summary?.id==='s-nan')?.health,null);
+  assert.equal(entries.find(e=>e.summary?.id==='s-undef')?.health,null);
+  assert.equal(entries.find(e=>e.summary?.id==='s-inf')?.health,null);
+});
+test('mergeWorkouts matches linear-scan reference across randomized inputs',()=>{
+  const rank=(w,own)=>{
+    if(own&&w.sourceBundleID===own)return 100;
+    const s=String(w.source??'').toLowerCase();
+    if(s==='banana')return 95;if(s.includes('apple watch')||s.includes('apple\u00a0watch'))return 90;
+    if(s.includes('workoutdoors'))return 80;if(['nike','slopes','daypart'].some(x=>s.includes(x)))return 70;
+    if(s.includes('strava'))return 40;if(s.includes('whoop'))return 20;return 50;
+  };
+  const score=w=>((w.distanceMeters??0)>0?4:0)+(w.avgHeartRate!=null?2:0)+((w.energyKcal??0)>0?1:0);
+  const better=(a,b,own)=>{const ar=rank(a,own),br=rank(b,own);if(ar!==br)return ar>br;const ac=score(a),bc=score(b);return ac!==bc?ac>bc:String(a.id)<String(b.id);};
+  const linearMerge=(records,payload,ownBundleID)=>{
+    const summaries=records.map(r=>({...r.fields,id:r.id})),hidden=new Set(payload?.hiddenWorkoutIDs??[]);
+    const hList=(payload?.workouts??[]).filter(w=>!hidden.has(w.id)).map(w=>({...w,start:swiftMillis(w.start),end:swiftMillis(w.end)}));
+    const buckets=[];
+    const bucketStart=e=>e.health?.start??e.summary?.start;
+    const near=t=>buckets.map((e,i)=>({i,d:Math.abs(bucketStart(e)-t)})).filter(e=>e.d<90_000).sort((a,b)=>a.d-b.d)[0]?.i;
+    for(const s of summaries)if(near(s.start)==null)buckets.push({summary:s,health:null});
+    for(const w of hList){const i=near(w.start);if(i==null)buckets.push({health:w,summary:null});else if(!buckets[i].health||better(w,buckets[i].health,ownBundleID))buckets[i].health=w;}
+    return buckets.map(({health:h,summary:s})=>({id:s?.id??h.id,type:'workout.entry',summary:s,health:h,fields:{...s,
+      activity:h?.activity??s?.activity??'Workout',start:h?.start??s?.start,end:h?.end??s?.end,
+      durationSeconds:h?.duration??activeSeconds(s),totalDistance:h?.distanceMeters??s?.totalDistance,
+      totalEnergy:h?.energyKcal??s?.totalEnergy,avgHeartRate:h?.avgHeartRate??s?.avgHeartRate,maxHeartRate:h?.maxHeartRate,
+      source:h?.source??'Banana',poolLengthMeters:s?.poolLengthMeters??h?.lapLengthMeters}})).sort((a,b)=>b.fields.start-a.fields.start);
+  };
+  let seed=0x5eed1234;
+  const rand=()=>{seed=(seed+0x6d2b79f5)|0;let t=Math.imul(seed^(seed>>>15),1|seed);t=(t+Math.imul(t^(t>>>7),61|t))^t;return((t^(t>>>14))>>>0)/4294967296;};
+  const sources=['Banana','Apple Watch','WorkOutDoors','Nike Run Club','Strava','WHOOP','Garmin'];
+  const offsets=[-90_001,-90_000,-89_999,-60_000,-45_000,-1,0,1,45_000,60_000,89_999,90_000,90_001];
+  const base=Math.floor(start/90_000)*90_000;
+  for(let trial=0;trial<40;trial++){
+    const centers=Array.from({length:12},(_,i)=>base+i*180_000+Math.floor(rand()*90_000));
+    const records=[],workouts=[],hiddenWorkoutIDs=[];
+    const nSummaries=5+Math.floor(rand()*25),nHealth=10+Math.floor(rand()*50);
+    for(let i=0;i<nSummaries;i++){
+      const c=centers[Math.floor(rand()*centers.length)];
+      const t=rand()<0.05?NaN:c+offsets[Math.floor(rand()*offsets.length)];
+      records.push(summary(`s-${trial}-${i}`,{start:t,end:Number.isFinite(t)?t+1_800_000:t}));
+    }
+    for(let i=0;i<nHealth;i++){
+      const c=centers[Math.floor(rand()*centers.length)];
+      const t=rand()<0.05?NaN:c+offsets[Math.floor(rand()*offsets.length)];
+      const id=`h-${trial}-${i}`;
+      if(rand()<0.08)hiddenWorkoutIDs.push(id);
+      workouts.push(health(id,{
+        start:Number.isFinite(t)?swift(t):t,
+        end:Number.isFinite(t)?swift(t+1_800_000):t,
+        source:sources[Math.floor(rand()*sources.length)],
+        sourceBundleID:rand()<0.15?'app.banana.own':undefined,
+        distanceMeters:rand()<0.5?5000:0,
+        avgHeartRate:rand()<0.5?145:null,
+        energyKcal:rand()<0.5?350:0
+      }));
+    }
+    const payload={hiddenWorkoutIDs,workouts};
+    const ownBundleID=trial%2===0?'app.banana.own':undefined;
+    assert.deepEqual(mergeWorkouts(records,payload,ownBundleID),linearMerge(records,payload,ownBundleID));
+  }
+});
+
+test('mergeWorkouts bounds the neighbor scan even for extreme finite timestamps',()=>{
+  for(const time of [Number.MAX_VALUE,-Number.MAX_VALUE]){
+    const entries=mergeWorkouts([summary('one',{start:time}),summary('two',{start:time})],{});
+    assert.deepEqual(entries.map(entry=>entry.id),['one']);
+  }
+});

@@ -121,6 +121,20 @@ final class NotesViewStateTests: XCTestCase {
         XCTAssertEqual(state.draft, "Synced from another device")
     }
 
+    func testOnlyFailedUserEditsOfferRetryEvenWhenAnUnrelatedStorageErrorClears() {
+        var state = PersonalNotesDraftState()
+        state.syncFromStoreIfSafe("Existing", storageError: nil)
+        XCTAssertNil(state.saveError)
+        state.edit("Pending") { _ in false }
+        state.syncFromStoreIfSafe("Other version", storageError: nil)
+        XCTAssertEqual(state.draft, "Pending")
+        XCTAssertNotNil(state.saveError)
+        XCTAssertTrue(state.retry { $0 == "Pending" })
+        XCTAssertNil(state.saveError)
+        state.resetForNote("Other note")
+        XCTAssertNil(state.saveError)
+    }
+
     func testPersonalNotesDraftResetsWhenSwitchingToAnotherNote() {
         var state = PersonalNotesDraftState(draft: "Unsaved edit")
         _ = state.save { _ in false }

@@ -59,6 +59,7 @@ export function bookingApp(deps, { vault, signer, push }) {
     return new Response(out.html, { status: out.status ?? 200, headers });
   }
   const notFound = (c) => page(c, pages.notFound());
+  const rateLimited = (c) => page(c, pages.rateLimited({ retryUrl: c.req.path }));
   const json = (c, body, status = 200, extra = {}) => {
     c.header("cache-control", "no-store");
     for (const [k, v] of Object.entries(extra)) c.header(k, v);
@@ -177,9 +178,10 @@ export function bookingApp(deps, { vault, signer, push }) {
     const engine = Date.now() - t0;
     const path = `/${host.handle}/${type.slug}`;
     const [upcoming, busy, connect] = await Promise.all([upcomingOf(guest), guestBusy(c, guest, host.horizon.to, { wait: false }), connectFor(guest, path)]);
+    const otherTypes = host.types.some((x) => x.active && x.id !== type.id);
     const out = pages.times({
       host: hostView(host), type: typeView(type, slots[0] ?? null, host.now), slots, guest: await guestView(deps, guest, { upcoming }),
-      turnstileSiteKey: config.turnstileSiteKey || null, connect, busy, csrf: await signer.csrf(guest?.hash), zone, locale, canEmail: emailOn(),
+      turnstileSiteKey: config.turnstileSiteKey || null, connect, busy, csrf: await signer.csrf(guest?.hash), zone, locale, canEmail: emailOn(), otherTypes,
     });
     out.headers = { ...(out.headers ?? {}), "server-timing": [out.headers?.["server-timing"], `engine;dur=${engine}`].filter(Boolean).join(", ") };
     if (key && deps.pageCache) await deps.pageCache.put(key, { ...cacheable(out, deps.random), at: deps.now() }).catch(() => {});
@@ -225,7 +227,7 @@ export function bookingApp(deps, { vault, signer, push }) {
   app.get("/:handle{[a-z0-9-]{3,30}}", async (c) => {
     const found = await hostPage(c, c.req.param("handle"), { cache: true });
     if (!found) return notFound(c);
-    if (found.limited) return c.text("Too many requests", 429);
+    if (found.limited) return rateLimited(c);
     if (found.cached) return found.cached;
     const { host, key } = found;
     const active = host.types.filter((x) => x.active);
@@ -244,7 +246,7 @@ export function bookingApp(deps, { vault, signer, push }) {
   app.get("/:handle{[a-z0-9-]{3,30}}/:slug{[a-z0-9-]{1,40}}", async (c) => {
     const found = await hostPage(c, c.req.param("handle"), { cache: true });
     if (!found) return notFound(c);
-    if (found.limited) return c.text("Too many requests", 429);
+    if (found.limited) return rateLimited(c);
     if (found.cached) return found.cached;
     const { host, key } = found;
     const type = pickType(host, c.req.param("slug"));
@@ -356,19 +358,31 @@ export function bookingApp(deps, { vault, signer, push }) {
     return json(c, { error: "too_late" }, 409);
   });
 
-  async function managed(ref) {
+  async function bookingForLink(ref) {
     const id = await signer.openManage(ref);
     if (!id) return null;
-    const row = await deps.db.first("SELECT * FROM bookings WHERE manage_id = ?", id);
+    return deps.db.first("SELECT * FROM bookings WHERE manage_id = ?", id);
+  }
+
+  async function managed(ref) {
+    const row = await bookingForLink(ref);
     if (!row || deps.now() > Number(row.end_at) + 60 * MINUTE) return null;
     return row;
   }
 
   app.get("/m/:ref", async (c) => {
-    if (!(await deps.limit("slots", ipOf(c)))) return c.text("Too many requests", 429);
+    if (!(await deps.limit("slots", ipOf(c)))) return rateLimited(c);
     const ref = c.req.param("ref");
-    let row = await managed(ref);
-    if (!row || ["taken", "failed"].includes(row.status)) return notFound(c);
+    let row = await bookingForLink(ref);
+    if (!row) return notFound(c);
+    const expired = deps.now() > Number(row.end_at) + 60 * MINUTE;
+    const ended = row.status === "taken" || row.status === "failed" ? row.status : expired ? "expired" : null;
+    if (ended) {
+      const host = await readHost(ctx, { account: row.account_id });
+      if (!host) return notFound(c);
+      const type = host.types.find((x) => x.id === row.type_id);
+      return page(c, pages.manageEnded({ host: hostView(host), type: type?.active ? typeView(type, null, host.now) : null, reason: ended }));
+    }
     row = (await withTimeout(liveRow(ctx, row), LIVE_READ_TIMEOUT)) ?? row;
     const host = await readHost(ctx, { account: row.account_id });
     if (!host) return notFound(c);
@@ -439,8 +453,9 @@ export function bookingApp(deps, { vault, signer, push }) {
     if (!emailOn()) return notFound(c);
     const guest = await guestFor(c);
     const email = typeof c.req.query("email") === "string" ? c.req.query("email").trim().toLowerCase() : guest?.profile?.email ?? "";
-    return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: safeReturn(c.req.query("return")),
-      turnstileSiteKey: config.turnstileSiteKey || null }));
+    const valid = validEmail(email) ? email : "";
+    return page(c, pages.code({ email: valid, known: Boolean(valid && knownFor(guest, valid)), csrf: await signer.csrf(guest?.hash),
+      returnTo: safeReturn(c.req.query("return")), turnstileSiteKey: config.turnstileSiteKey || null }));
   });
 
   app.post("/b/code", async (c) => {
@@ -478,10 +493,14 @@ export function bookingApp(deps, { vault, signer, push }) {
   app.get("/b/forget", async (c) => {
     const guest = await guestFor(c);
     if (!guest?.verifiedAt) {
-      if (!emailOn()) return notFound(c);
+      if (!emailOn()) {
+        if (!guest) return notFound(c);
+        return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: 0, csrf: await signer.csrf(guest.hash), scope: "browser" }));
+      }
       const email = guest?.profile?.email ?? "";
-      return page(c, pages.code({ email: validEmail(email) ? email : "", csrf: await signer.csrf(guest?.hash), returnTo: "/b/forget",
-        turnstileSiteKey: config.turnstileSiteKey || null }));
+      const valid = validEmail(email) ? email : "";
+      return page(c, pages.code({ email: valid, known: Boolean(valid && knownFor(guest, valid)), csrf: await signer.csrf(guest?.hash),
+        returnTo: "/b/forget", turnstileSiteKey: config.turnstileSiteKey || null, forgetBrowser: Boolean(guest) }));
     }
     const n = await deps.db.first("SELECT COUNT(*) AS n FROM bookings WHERE guest_account_id = ? AND status IN ('pending', 'confirmed') AND end_at > ?", guest.accountId, deps.now());
     return page(c, pages.forget({ guest: await guestView(deps, guest), upcomingCount: Number(n?.n ?? 0), csrf: await signer.csrf(guest.hash) }));
@@ -565,7 +584,7 @@ export function bookingApp(deps, { vault, signer, push }) {
   app.onError((error, c) => {
     console.log(`booking error: ${error.name}: ${error.message}`);
     if (c.req.method !== "GET") return json(c, { error: "server" }, 500);
-    return pages ? page(c, { ...pages.notFound(), status: 500 }) : c.text("Something went wrong. Try again in a moment.", 500);
+    return pages ? page(c, pages.serverError({ retryUrl: c.req.path })) : c.text("Something went wrong. Try again in a moment.", 500);
   });
   return app;
 }

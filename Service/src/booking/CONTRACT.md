@@ -56,14 +56,17 @@ emailed you" (the code routes answer 404).
 | Function | View | Used by |
 |---|---|---|
 | `profile(view)` | `{host, types: [Type], guest}` | `GET /<handle>` when it has several active types |
-| `times(view)` | `{host, type, slots: [Slot] (the whole horizon), guest, turnstileSiteKey, connect: {url}\|null, busy: [Slot]\|null (a connected guest's busy, already merged), csrf}` | `GET /<handle>/<slug>`, and `GET /<handle>` when it has one type |
+| `times(view)` | `{host, type, slots: [Slot] (the whole horizon), guest, turnstileSiteKey, connect: {url}\|null, busy: [Slot]\|null (a connected guest's busy, already merged), csrf, otherTypes?}` | `GET /<handle>/<slug>`, and `GET /<handle>` when it has one type |
 | `confirmed(view)` | `{host, type, booking: {start, end, place, placeDetail (Meet URL, phone number or address), manageUrl, icsUrl, guestEmail, undoUntil\|null, undoMs}, guest, csrf, canEmail}` (`csrf` for its Undo) | after a booking |
 | `manage(view)` | `{host, type, booking, slots, guest, csrf}`: change (pick a time, "Keep this time" marked) and cancel | `GET /m/<id>.<sig>` |
 | `cancelled(view)` | `{host, type, booking}` | after a cancel |
 | `notTaking(view)` | `{host}` | type off, host link refused |
 | `notFound()` | | any bad handle, slug or manage link |
-| `code(view)` | `{email, csrf, returnTo, turnstileSiteKey}`: the 6-digit code entry | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified |
-| `forget(view)` | `{guest, upcomingCount, csrf}` | `GET /b/forget` (verified guests) |
+| `serverError(view)` | `{retryUrl?}` | unhandled GET 500 errors |
+| `rateLimited(view)` | `{retryUrl?}` | rate-limited GET 429 pages |
+| `manageEnded(view)` | `{host, type\|null, reason: "expired"\|"taken"\|"failed"}` | valid signed `/m/<id>.<sig>` for an expired, taken or failed booking |
+| `code(view)` | `{email, known?, csrf, returnTo, turnstileSiteKey, forgetBrowser?}`: request-first 6-digit code verification, with optional browser-only forget | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified when email is enabled |
+| `forget(view)` | `{guest, upcomingCount, csrf, scope?}` (`scope`: `"account"` \| `"browser"`) | `GET /b/forget` (verified guests, and remembered guests when email is disabled) |
 
 The script in the page posts JSON to the routes below and renders their answers without reloading.
 On a phone the sheet slides up. A recognised guest's tap books at once. The answers:
