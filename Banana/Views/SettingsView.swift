@@ -5,20 +5,6 @@ import UIKit
 import AppKit
 #endif
 
-private struct SettingsSearchEntry: Identifiable {
-    let title: String
-    let page: SettingsView.SettingsPage
-    let keywords: [String]
-    var requiresWhatsApp = false
-    var id: String { title }
-
-    func matches(_ query: String) -> Bool {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return false }
-        return ([title, page.title] + keywords).contains { $0.lowercased().contains(q) }
-    }
-}
-
 private struct MigrationProgressLine: View {
     @Environment(\.scenePhase) private var phase
     @ObservedObject private var progress = MoveOver.progress
@@ -38,100 +24,6 @@ private struct MigrationProgressLine: View {
 }
 
 struct SettingsView: View {
-    private static let tripLearningEntries: [SettingsSearchEntry] = {
-        #if BANANA_FEATURE_TRIP_LEARNING
-        [.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"])]
-        #else
-        []
-        #endif
-    }()
-
-    private static let dictationEntries: [SettingsSearchEntry] = {
-        #if BANANA_FEATURE_VOICE
-        [
-            .init(title: "Offline dictation", page: .permissions, keywords: ["voice", "microphone", "speech", "dictation", "shortcut", "vocabulary"]),
-        ]
-        #else
-        []
-        #endif
-    }()
-
-    private static let desktopLinkEntries: [SettingsSearchEntry] = {
-        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        #if os(macOS)
-        [
-            .init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"]),
-            .init(title: "Local model", page: .desktopLink, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "assistant"]),
-        ]
-        #else
-        [.init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"])]
-        #endif
-        #else
-        []
-        #endif
-    }()
-
-    private static let mailEntries: [SettingsSearchEntry] = {
-        #if !BANANA_PUBLIC
-        #if os(macOS) && BANANA_AI
-        [
-            .init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"]),
-            .init(title: "Prepare reply drafts overnight", page: .mail, keywords: ["mail", "email", "draft", "drafts", "reply", "overnight", "ai", "automatic"]),
-        ]
-        #else
-        [.init(title: "Mail notifications", page: .mail, keywords: ["mail", "email", "notifications", "alerts", "banners", "push"])]
-        #endif
-        #else
-        []
-        #endif
-    }()
-
-    private static let whatsAppEntries: [SettingsSearchEntry] = {
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        [.init(title: "WhatsApp", page: .mail, keywords: ["whatsapp", "messages", "chat", "link", "connect", "qr"], requiresWhatsApp: true)]
-        #else
-        []
-        #endif
-    }()
-
-    fileprivate static let searchIndex: [SettingsSearchEntry] = dictationEntries + tripLearningEntries + desktopLinkEntries + mailEntries + whatsAppEntries + [
-        .init(title: SettingsPage.appIcon.title, page: .appIcon, keywords: ["app icon", "logo", "appearance", "eyes", "gaze", "dock"]),
-        .init(title: "Modules", page: .modules, keywords: ["modules", "features", "tabs", "hide", "show", "turn off", "food", "workouts", "podcasts", "notes"]),
-        .init(title: "Record where I listen", page: .podcasts, keywords: ["location", "gps", "route", "privacy"]),
-        .init(title: "Skip ads automatically", page: .podcasts, keywords: ["ads", "advert", "sponsor", "promo", "intro", "skip"]),
-        .init(title: "Transcript engine", page: .podcasts, keywords: ["transcription", "parakeet", "speech", "on-device"]),
-        .init(title: "Auto-sleep at night", page: .podcasts, keywords: ["bedtime", "fade", "sleep timer"]),
-        .init(title: "Units", page: .workouts, keywords: ["metric", "imperial", "miles", "kilometers", "distance"]),
-        .init(title: "Pool length", page: .workouts, keywords: ["swim", "yards", "meters", "laps", "pool"]),
-        .init(title: "Workout cleanup", page: .workouts, keywords: ["duplicates", "duplicate", "health", "swim", "25 yards"]),
-        .init(title: "Apple Health", page: .workouts, keywords: ["workouts", "fitness", "import", "health"]),
-        .init(title: "Find meal photos automatically", page: .food, keywords: ["photos", "meals", "library", "nutrition", "food"]),
-        .init(title: "Booking link", page: .booking, keywords: ["booking", "book", "link", "calendly", "schedule", "handle", "share"]),
-        .init(title: "Booking types", page: .booking, keywords: ["meeting", "length", "hours", "zoom", "meet", "phone", "in person", "notice", "buffer"]),
-        .init(title: "Directions app", page: .calendar, keywords: ["maps", "google maps", "apple maps", "navigation"]),
-        .init(title: "Event reminders", page: .calendar, keywords: ["notifications", "alerts", "starting soon"]),
-        .init(title: "Google Calendar", page: .accounts, keywords: ["connect", "oauth", "gmail", "account", "sign in", "reconnect"]),
-        .init(title: "Calendar visibility", page: .accounts, keywords: ["toggle", "enable", "disable", "exclude", "shared", "wife", "husband", "notifications", "mute", "notify"]),
-        .init(title: "Banana account", page: .accounts, keywords: ["account", "delete account", "instant updates", "push", "sync"]),
-        .init(title: "Calendar diagnostics", page: .accounts, keywords: ["accounts", "google", "excluded", "permission", "troubleshoot", "calendars"]),
-        .init(title: "Task details calendar", page: .calendar, keywords: ["task titles", "private", "write-back"]),
-        .init(title: "Busy blocks", page: .calendar, keywords: ["busy", "write-back", "blocks", "availability", "free"]),
-        .init(title: "Calendars receiving busy blocks", page: .calendar, keywords: ["shared calendar", "family", "spam", "exclude", "busy blocks"]),
-        .init(title: "Reserve time for tasks", page: .calendar, keywords: ["reminders", "tasks", "blockers", "reserve", "busy"]),
-        .init(title: "Week starts on", page: .calendar, keywords: ["week start", "monday", "sunday", "saturday", "first day"]),
-        .init(title: "Show morning briefing on Mac", page: .calendar, keywords: ["morning briefing", "mac", "wake", "recap"]),
-        .init(title: "Plan my wake and bedtime", page: .wake, keywords: ["wake", "alarm", "bedtime", "sleep", "morning", "smart schedule"]),
-        .init(title: "Block travel time", page: .travel, keywords: ["travel", "commute", "busy", "calendar"]),
-        .init(title: "Usually by", page: .travel, keywords: ["transit", "drive", "walk", "mode", "subway", "car"]),
-        .init(title: "Walk short trips", page: .travel, keywords: ["walk", "walking", "distance", "nearby"]),
-        .init(title: "Places", page: .travel, keywords: ["gym", "place", "where", "location", "address", "chelsea"]),
-        .init(title: "Home", page: .travel, keywords: ["home", "address", "location", "commute"]),
-        .init(title: "Watch audio quality", page: .watch, keywords: ["watch", "bitrate", "sync", "quality", "re-sync"]),
-        .init(title: "Permissions", page: .permissions, keywords: ["location", "notifications", "reminders", "health", "music", "alarms", "allow"]),
-        .init(title: "Versions", page: .about, keywords: ["version", "build", "watch build"]),
-        .init(title: "Playback log", page: .about, keywords: ["diagnostics", "debug", "stall", "log"]),
-        .init(title: "Credits", page: .about, keywords: ["licenses", "licences", "attribution", "open source"]),
-    ]
     var showsDoneButton = false
 
     @Environment(\.dismiss) private var dismiss
@@ -365,6 +257,12 @@ struct SettingsView: View {
     private func isShown(_ page: SettingsPage) -> Bool {
         if page == .appIcon { return PlatformAppIcon.isSupported }
         if page == .modules, modules.selectable.isEmpty { return false }
+        #if BANANA_PUBLIC
+        if page == .mail { return false }
+        #endif
+        #if !(BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT)
+        if page == .desktopLink { return false }
+        #endif
         guard page.isCarried(by: AppModule.carried) else { return false }
         return page.module.map(modules.includes) ?? true
     }
@@ -419,14 +317,12 @@ struct SettingsView: View {
             .sheet(isPresented: $showingHomePicker) {
                 HomeLocationPicker()
             }
-            #if DEBUG
-            .navigationDestination(item: $previewDestination) { page($0) }
-            #endif
+            .navigationDestination(item: $phoneDestination) { page($0) }
         }
         .environment(\.bottomBarShell, showsDoneButton ? false : bottomBarShell)
     }
     #if DEBUG
-    @State private var previewDestination = Self.previewPage
+    @State private var phoneDestination: SettingsPage? = Self.previewPage
 
     private static var previewPage: SettingsPage? {
         let arguments = ProcessInfo.processInfo.arguments
@@ -439,110 +335,10 @@ struct SettingsView: View {
         #endif
         return nil
     }
+    #else
+    @State private var phoneDestination: SettingsPage?
     #endif
     #endif
-
-    enum SettingsPage: String, Hashable {
-        case accounts, modules, calendar, booking, travel, wake, podcasts, workouts, food, appIcon, watch, permissions
-        #if !BANANA_PUBLIC
-        case mail
-        #endif
-        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        case desktopLink
-        #endif
-        case about
-
-        var module: AppModule? {
-            switch self {
-            case .podcasts: .podcasts
-            case .workouts: .workouts
-            case .food: .food
-            #if !BANANA_PUBLIC
-            case .mail: .email
-            #endif
-            default: nil
-            }
-        }
-
-        func isCarried(by modules: Set<AppModule>) -> Bool {
-            switch self {
-            case .watch: modules.contains(AppModule.owner(of: .watchSettings))
-            default: module.map(modules.contains) ?? true
-            }
-        }
-
-        var title: String {
-            switch self {
-            case .accounts: "Accounts & calendars"
-            case .modules: "Modules"
-            case .calendar: "Calendar"
-            case .booking: "Booking"
-            case .travel: "Travel"
-            case .wake: "Wake & bedtime"
-            case .podcasts: "Podcasts"
-            case .workouts: "Workouts"
-            case .food: "Food"
-            #if !BANANA_PUBLIC
-            case .mail: "Mail"
-            #endif
-            case .appIcon:
-                #if os(macOS)
-                "Dock icon"
-                #else
-                "App icon"
-                #endif
-            case .watch: "Apple Watch"
-            case .permissions: "Permissions"
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            case .desktopLink: "Desktop Link"
-            #endif
-            case .about: "About"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .accounts: "person.crop.circle"
-            case .modules: "square.grid.2x2.fill"
-            case .calendar: "calendar"
-            case .booking: "link"
-            case .travel: "car.fill"
-            case .wake: "alarm.fill"
-            case .podcasts: "headphones"
-            case .workouts: "figure.run"
-            case .food: "fork.knife"
-            #if !BANANA_PUBLIC
-            case .mail: "envelope.fill"
-            #endif
-            case .appIcon: "app"
-            case .watch: "applewatch"
-            case .permissions: "hand.raised.fill"
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            case .desktopLink: "desktopcomputer"
-            #endif
-            case .about: "info.circle.fill"
-            }
-        }
-
-        var tint: Color {
-            switch self {
-            case .calendar: DS.Palette.Feature.calendar
-            case .booking: DS.Palette.Feature.booking
-            case .travel: DS.Palette.Feature.travel
-            case .wake: DS.Palette.Feature.wake
-            case .podcasts: DS.Palette.Feature.podcasts
-            case .workouts: DS.Palette.Feature.workouts
-            case .food: DS.Palette.Feature.food
-            #if !BANANA_PUBLIC
-            case .mail: AppModule.email.tint
-            #endif
-            case .accounts, .modules, .appIcon, .watch, .permissions, .about: DS.Palette.Feature.system
-            #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-            case .desktopLink: DS.Palette.Feature.system
-            #endif
-            }
-        }
-    }
 
     private func page(_ page: SettingsPage) -> AnyView {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
@@ -604,6 +400,9 @@ struct SettingsView: View {
             })
         case .watch:
             AnyView(watchSection)
+        #else
+        case .podcasts, .watch:
+            AnyView(EmptyView())
         #endif
         #if BANANA_MODULE_WORKOUTS
         case .workouts:
@@ -611,6 +410,9 @@ struct SettingsView: View {
                 fitnessUnitsSection
                 appleHealthSection
             })
+        #else
+        case .workouts:
+            AnyView(EmptyView())
         #endif
         #if BANANA_MODULE_FOOD
         case .food:
@@ -620,10 +422,16 @@ struct SettingsView: View {
                     Text("Taken recommends no supplement or dose.")
                 }
             })
+        #else
+        case .food:
+            AnyView(EmptyView())
         #endif
         #if !BANANA_PUBLIC
         case .mail:
             AnyView(mailSection)
+        #else
+        case .mail:
+            AnyView(EmptyView())
         #endif
         case .permissions:
             AnyView(Group {
@@ -645,23 +453,35 @@ struct SettingsView: View {
                 diagnosticsSection
                 creditsSection
             })
-        case .wake, .booking:
+        case .wake, .booking, .desktopLink:
             AnyView(EmptyView())
-        #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
-        case .desktopLink:
-            AnyView(EmptyView())
-        #endif
-        #if !(BANANA_MODULE_PODCASTS && BANANA_MODULE_WORKOUTS && BANANA_MODULE_FOOD && !BANANA_PUBLIC)
-        default:
-            AnyView(EmptyView())
-        #endif
         }
     }
 
+    private var searchContext: SettingsSearchCatalog.Context {
+        let isSignedIn = BananaService.isAvailable && bananaAccount.isSignedIn
+        let canSyncHealth = isSignedIn && SpaceSyncFlag.isOn && spaceQuestions.engineRunning && SpaceSyncQuestions.appliesToBuild()
+        let canSyncDevice = isSignedIn && SpaceSyncFlag.isOn && !canSyncHealth && spaceQuestions.declinedChange != nil
+        let speakerLabellingAvailable: Bool = {
+            #if BANANA_MODULE_PODCASTS
+            SpeakerLabelling.available
+            #else
+            false
+            #endif
+        }()
+        return SettingsSearchCatalog.Context(
+            shownPages: Set(SettingsPage.allCases.filter(isShown)),
+            whatsAppAvailable: featureAccess.whatsAppAvailable,
+            canShareUsage: Telemetry.shared.canSend,
+            isBananaAccountSignedIn: isSignedIn,
+            canSyncHealth: canSyncHealth,
+            canSyncDevice: canSyncDevice,
+            speakerLabellingAvailable: speakerLabellingAvailable
+        )
+    }
+
     private var searchResults: some View {
-        let hits = Self.searchIndex.filter {
-            $0.matches(settingsSearch) && isShown($0.page) && (!$0.requiresWhatsApp || featureAccess.whatsAppAvailable)
-        }
+        let hits = SettingsSearchCatalog.results(for: settingsSearch, in: searchContext)
         return Section(hits.isEmpty ? "No matches" : "Results") {
             if hits.isEmpty {
                 Text("No settings match \u{201C}\(settingsSearch)\u{201D}.")
@@ -675,7 +495,21 @@ struct SettingsView: View {
                     } label: { searchHitLabel(hit) }
                     .buttonStyle(.plain)
                 } else {
-                    NavigationLink { page(hit.page) } label: { searchHitLabel(hit) }
+                    Button {
+                        #if os(iOS)
+                        phoneDestination = hit.page
+                        #endif
+                        settingsSearch = ""
+                    } label: {
+                        HStack {
+                            searchHitLabel(hit)
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -1127,7 +961,7 @@ struct SettingsView: View {
                             }
                         }
                         if needsReconnect, let reason = googleCalendar.reconnectReasons[account.id] {
-                            Text("Google said: \(reason)")
+                            Text(GoogleTokenMinter.reconnectGuidance(for: reason))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -1258,7 +1092,7 @@ struct SettingsView: View {
                 NavigationLink {
                     CalendarColorsView()
                 } label: {
-                    Text("Calendar colours")
+                    Text("Calendar colors")
                 }
                 .accessibilityIdentifier("settings.calendarColors")
                 NavigationLink {
@@ -1287,12 +1121,13 @@ struct SettingsView: View {
                 Toggle(isOn: $showsTripTimeZone) {
                     Text("Second time zone while traveling")
                 }
+                let homeZone = TimeZone(identifier: homeTimeZoneID) ?? TripTimeZone.home
                 LabeledContent("Home time zone") {
                     HStack(spacing: 8) {
-                        Text(TimeZone(identifier: homeTimeZoneID)?.identifier ?? TripTimeZone.home.identifier)
+                        Text(TripTimeZone.displayName(homeZone))
                             .foregroundStyle(.secondary)
-                        if homeTimeZoneID != TimeZone.current.identifier {
-                            Button("Use \(TimeZone.current.identifier)") {
+                        if homeZone.identifier != TimeZone.current.identifier {
+                            Button("Use \(TripTimeZone.displayName(.current))") {
                                 homeTimeZoneID = TimeZone.current.identifier
                             }
                         }
@@ -1523,7 +1358,7 @@ struct SettingsView: View {
         case .awaitingConfirmation(let report):
             VStack(alignment: .leading, spacing: 6) {
                 Label("Take over \(report.adopted) older busy block\(report.adopted == 1 ? "" : "s")?", systemImage: "arrow.triangle.merge")
-                Text("Found in Google and ready to tag as Banana’s: \(report.adopted). Nothing else about them changes. Left alone: \(report.examined - report.adopted - report.alreadyAdopted) (already gone \(report.goneFromAppleCalendar), not on a connected Google calendar \(report.notOnGoogle), not found \(report.notFoundInGoogle), failed a safety check \(report.failedChecks)).")
+                Text(report.confirmationSummary)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -1634,9 +1469,6 @@ struct SettingsView: View {
             if calendarWriteBack.cleanupRemovedCount > 0 {
                 Text("Removed \(calendarWriteBack.cleanupRemovedCount) Banana copies in the last cleanup attempt.")
                     .font(.footnote)
-            }
-            if let error = calendarWriteBack.lastError {
-                Text(error).font(.footnote).foregroundStyle(DS.Palette.danger)
             }
         }
 
@@ -1995,6 +1827,22 @@ private struct MailOvernightDraftSettingsSection: View {
     }
 }
 #endif
+
+private extension SettingsPage {
+    var tint: Color {
+        switch self {
+        case .calendar: DS.Palette.Feature.calendar
+        case .booking: DS.Palette.Feature.booking
+        case .travel: DS.Palette.Feature.travel
+        case .wake: DS.Palette.Feature.wake
+        case .podcasts: DS.Palette.Feature.podcasts
+        case .workouts: DS.Palette.Feature.workouts
+        case .food: DS.Palette.Feature.food
+        case .mail: AppModule.email.tint
+        case .accounts, .modules, .appIcon, .watch, .permissions, .desktopLink, .about: DS.Palette.Feature.system
+        }
+    }
+}
 
 extension View {
     @ViewBuilder func settingsFormStyle() -> some View {

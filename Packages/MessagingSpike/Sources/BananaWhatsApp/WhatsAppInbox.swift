@@ -362,6 +362,8 @@ public struct WhatsAppChatPreview: Codable, Equatable, Sendable {
 
 public struct WhatsAppPreviewBook: Equatable, Sendable {
     public static let historyReadsPerRefresh = 50
+    public static let historyReadConcurrency = 4
+    public static let historyBatchSize = 4
 
     private struct Entry: Equatable, Sendable {
         let stamp: Date
@@ -423,16 +425,77 @@ public struct WhatsAppPreviewBook: Equatable, Sendable {
     public struct ChatHistory: Sendable {
         public let chat: WhatsAppChat
         public let records: [WhatsAppText]
+
+        public init(chat: WhatsAppChat, records: [WhatsAppText]) {
+            self.chat = chat
+            self.records = records
+        }
     }
 
-    public func histories(_ chats: [WhatsAppChat], names: WhatsAppNames, limit: Int = historyReadsPerRefresh,
-                          read: (WhatsAppChat) async throws -> [WhatsAppText]) async -> [ChatHistory] {
-        var found: [ChatHistory] = []
-        for chat in unresolved(chats, names: names).prefix(max(0, limit)) {
-            guard !Task.isCancelled else { break }
-            if let records = try? await read(chat) { found.append(ChatHistory(chat: chat, records: records)) }
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText]
+    ) async -> [ChatHistory] {
+        var found: [(Int, ChatHistory)] = []
+        await readHistories(chats, names: names, limit: limit, concurrency: concurrency, read: read) { index, history in
+            found.append((index, history))
         }
-        return found
+        return found.sorted { $0.0 < $1.0 }.map { $0.1 }
+    }
+
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        batchSize: Int = historyBatchSize,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText],
+        onBatch: @Sendable ([ChatHistory]) async -> Void
+    ) async {
+        let flushSize = max(1, batchSize)
+        var batch: [ChatHistory] = []
+        await readHistories(chats, names: names, limit: limit, concurrency: concurrency, read: read) { _, history in
+            batch.append(history)
+            if batch.count == flushSize {
+                await onBatch(batch)
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        if !batch.isEmpty, !Task.isCancelled { await onBatch(batch) }
+    }
+
+    private func readHistories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int,
+        concurrency: Int,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText],
+        receive: (Int, ChatHistory) async -> Void
+    ) async {
+        let pending = Array(unresolved(chats, names: names).prefix(max(0, limit)))
+        guard !pending.isEmpty else { return }
+        let workers = max(1, min(concurrency, pending.count))
+        await withTaskGroup(of: (Int, ChatHistory)?.self) { group in
+            var next = 0
+            var active = 0
+            while !Task.isCancelled {
+                while next < pending.count, active < workers, !Task.isCancelled {
+                    let index = next
+                    next += 1
+                    active += 1
+                    group.addTask {
+                        guard !Task.isCancelled, let records = try? await read(pending[index]) else { return nil }
+                        return (index, ChatHistory(chat: pending[index], records: records))
+                    }
+                }
+                guard let result = await group.next() else { break }
+                active -= 1
+                if let (index, history) = result, !Task.isCancelled { await receive(index, history) }
+            }
+        }
     }
 }
 
@@ -966,19 +1029,67 @@ public enum WhatsAppRead {
 }
 
 public struct WhatsAppReply {
+    public enum ActionKind: String, CaseIterable, Codable, Equatable, Sendable {
+        case send
+        case edit
+        case forward
+        case timer
+        case poll
+        case addOption
+        case delete
+        case cardAction
+
+        public var unconfirmedBannerMessage: String {
+            switch self {
+            case .send:
+                return "Send unconfirmed. Check the conversation before sending again."
+            case .edit:
+                return "Edit unconfirmed. Check the conversation before saving again."
+            case .forward:
+                return "Forward unconfirmed. Check the conversation before forwarding again."
+            case .timer:
+                return "Disappearing messages update unconfirmed. Check the conversation before trying again."
+            case .poll:
+                return "Poll unconfirmed. Check the conversation before sending again."
+            case .addOption:
+                return "Poll option unconfirmed. Check the conversation before adding again."
+            case .delete:
+                return "Delete unconfirmed. Check the conversation before trying again."
+            case .cardAction:
+                return "Action unconfirmed. Check the conversation before trying again."
+            }
+        }
+
+        public var unlockButtonTitle: String {
+            "Check conversation & unlock"
+        }
+    }
+
     public let draftKey: String
     public let pendingKey: String
+    public let pendingActionKey: String
     private let defaults: UserDefaults
 
     public init(account: String, jid: String, defaults: UserDefaults = .standard) {
         draftKey = "whatsAppDraft:" + account + ":" + jid
         pendingKey = "whatsAppPending:" + account + ":" + jid
+        pendingActionKey = "whatsAppPendingAction:" + account + ":" + jid
         self.defaults = defaults
     }
 
-    @MainActor public func begin() -> Bool {
+    public var pendingActionKind: ActionKind? {
+        guard defaults.bool(forKey: pendingKey) else { return nil }
+        return Self.actionKind(from: defaults.string(forKey: pendingActionKey))
+    }
+
+    public static func actionKind(from rawValue: String?) -> ActionKind {
+        rawValue.flatMap(ActionKind.init(rawValue:)) ?? .send
+    }
+
+    @MainActor public func begin(_ kind: ActionKind = .send) -> Bool {
         guard !defaults.bool(forKey: pendingKey) else { return false }
         defaults.set(true, forKey: pendingKey)
+        defaults.set(kind.rawValue, forKey: pendingActionKey)
         return true
     }
 
@@ -986,7 +1097,18 @@ public struct WhatsAppReply {
         let matches = defaults.string(forKey: draftKey) == text
         if matches { defaults.removeObject(forKey: draftKey) }
         defaults.removeObject(forKey: pendingKey)
+        defaults.removeObject(forKey: pendingActionKey)
         return matches
+    }
+
+    @MainActor public func clearCheckedAction(_ kind: ActionKind) {
+        guard pendingActionKind == kind else { return }
+        clearPending()
+    }
+
+    @MainActor public func clearPending() {
+        defaults.removeObject(forKey: pendingKey)
+        defaults.removeObject(forKey: pendingActionKey)
     }
 }
 

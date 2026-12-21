@@ -18,6 +18,7 @@ final class TravelService {
         let duration: TimeInterval
         let destination: CLLocationCoordinate2D
         var detail: TravelLegDetail
+        let resolvedPlace: ResolvedPlace
     }
 
     struct ResolvedPlace {
@@ -27,10 +28,16 @@ final class TravelService {
         let savedMode: TransitMode?
     }
 
-    private var cache: [String: (time: TimeInterval, at: Date)] = [:]
-    private static let maxRoutes = 128
-    private var geocodeCache: [String: (coordinate: CLLocationCoordinate2D, at: Date)] = [:]
-    private static let maxGeocodes = 256
+    private static let maxRoutes = 1_024
+    private static let routeTTL: TimeInterval = 3_600
+    private static let maxGeocodes = 512
+    private static let maxConcurrentMapKitRequests = 4
+
+    private let routeCache = TravelCoalescingCache<String, TimeInterval>(
+        maxEntries: TravelService.maxRoutes, ttl: TravelService.routeTTL)
+    private let geocodeCache = TravelCoalescingCache<TravelGeocodeKey, TravelCoordinate>(
+        maxEntries: TravelService.maxGeocodes, ttl: nil)
+    private let mapKitLimiter = AsyncConcurrencyLimiter(limit: TravelService.maxConcurrentMapKitRequests)
 
     func travelTime(to meeting: MeetingInfo,
                     from home: CLLocationCoordinate2D,
@@ -59,17 +66,13 @@ final class TravelService {
             return ResolvedPlace(coordinate: place.coordinate, name: place.name,
                                  confidence: .saved, savedMode: place.mode)
         }
-        let coordinate: CLLocationCoordinate2D
-        if let cached = geocodeCache[text] {
-            coordinate = cached.coordinate
-        } else if let resolved = await geocode(text, near: origin) {
-            geocodeCache[text] = (resolved, Date())
-            pruneGeocodes()
-            coordinate = resolved
-        } else {
+        let key = TravelGeocodeKey(query: text, origin: TravelCoordinate(origin))
+        guard let resolved = await geocodeCache.value(for: key, compute: {
+            await self.geocode(text, near: origin).map { TravelCoordinate($0) }
+        }) else {
             return nil
         }
-        return ResolvedPlace(coordinate: coordinate, name: PlaceQuery.shortName(text),
+        return ResolvedPlace(coordinate: resolved.clCoordinate, name: PlaceQuery.shortName(text),
                              confidence: PlaceQuery.looksLikeAddress(text) ? .address : .guessed,
                              savedMode: nil)
     }
@@ -92,25 +95,39 @@ final class TravelService {
         var queries = [text] + hints.map { "\(text) \($0)" }
         queries = queries.filter { !$0.isEmpty }
         let origin = CLLocation(latitude: near.latitude, longitude: near.longitude)
-        var found: [PlaceCandidate] = []
-        for query in queries {
-            let request = MKLocalSearch.Request()
-            request.naturalLanguageQuery = query
-            request.resultTypes = [.pointOfInterest, .address]
-            request.region = MKCoordinateRegion(center: near, latitudinalMeters: 30_000, longitudinalMeters: 30_000)
-            request.regionPriority = .required
-            guard let response = try? await MKLocalSearch(request: request).start() else { continue }
-            found += response.mapItems.map { item in
-                let c = item.location.coordinate
-                return PlaceCandidate(
-                    name: item.name ?? PlaceQuery.shortName(text),
-                    subtitle: item.address?.shortAddress,
-                    latitude: c.latitude, longitude: c.longitude,
-                    distanceMeters: origin.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)),
-                    isPointOfInterest: item.pointOfInterestCategory != nil)
-            }
+        let perQuery = await TravelConcurrency.map(
+            queries,
+            maxConcurrency: Self.maxConcurrentMapKitRequests
+        ) { query in
+            await self.searchCandidates(query: query, fallbackText: text, near: near, origin: origin)
         }
+        let found = perQuery.flatMap { $0 }
         return Array(PlaceCandidate.ranked(found, for: text).prefix(limit))
+    }
+
+    private func searchCandidates(
+        query: String,
+        fallbackText: String,
+        near: CLLocationCoordinate2D,
+        origin: CLLocation
+    ) async -> [PlaceCandidate] {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = [.pointOfInterest, .address]
+        request.region = MKCoordinateRegion(center: near, latitudinalMeters: 30_000, longitudinalMeters: 30_000)
+        request.regionPriority = .required
+        guard let response = await mapKitLimiter.withPermit({
+            try? await MKLocalSearch(request: request).start()
+        }) else { return [] }
+        return response.mapItems.map { item in
+            let c = item.location.coordinate
+            return PlaceCandidate(
+                name: item.name ?? PlaceQuery.shortName(fallbackText),
+                subtitle: item.address?.shortAddress,
+                latitude: c.latitude, longitude: c.longitude,
+                distanceMeters: origin.distance(from: CLLocation(latitude: c.latitude, longitude: c.longitude)),
+                isPointOfInterest: item.pointOfInterestCategory != nil)
+        }
     }
 
     func estimate(to meeting: MeetingInfo,
@@ -147,38 +164,41 @@ final class TravelService {
                 latitude: destination.latitude, longitude: destination.longitude)
             detail.basis = basis
             Self.log(meeting.title, at: meeting.start, detail, seconds: seconds, metres: metres)
-            return Estimate(duration: seconds, destination: destination, detail: detail)
+            return Estimate(duration: seconds, destination: destination, detail: detail, resolvedPlace: place)
         }
 
-        let key = "\(round(origin.latitude * 1e4)),\(round(origin.longitude * 1e4))->"
-            + "\(round(destination.latitude * 1e4)),\(round(destination.longitude * 1e4))-"
-            + "\(Int(meeting.start.timeIntervalSince1970 / 900))-\(mode.rawValue)"
-        if let hit = cache[key], Date().timeIntervalSince(hit.at) < 3600 {
-            return estimate(hit.time)
-        }
-        #if DEBUG
-        if CalendarRig.isRequested {
-            let seconds = await CalendarRig.route(from: origin, to: destination)
-            cache[key] = (seconds, Date())
-            return estimate(seconds)
-        }
-        #endif
+        let key = TravelRouteCacheKey.estimate(
+            from: origin,
+            to: destination,
+            arrival: meeting.start,
+            mode: mode
+        )
+        guard let mapSeconds = await routeCache.value(for: key, compute: {
+            #if DEBUG
+            if CalendarRig.isRequested {
+                return await CalendarRig.route(from: origin, to: destination)
+            }
+            #endif
 
-        let request = MKDirections.Request()
-        request.source = MKMapItem(location: CLLocation(latitude: origin.latitude, longitude: origin.longitude), address: nil)
-        request.destination = MKMapItem(location: CLLocation(latitude: destination.latitude, longitude: destination.longitude), address: nil)
-        request.transportType = mode.directionsType
-        request.arrivalDate = meeting.start
+            let request = MKDirections.Request()
+            request.source = MKMapItem(location: CLLocation(latitude: origin.latitude, longitude: origin.longitude), address: nil)
+            request.destination = MKMapItem(location: CLLocation(latitude: destination.latitude, longitude: destination.longitude), address: nil)
+            request.transportType = mode.directionsType
+            request.arrivalDate = meeting.start
 
-        do {
-            let eta = try await MKDirections(request: request).calculateETA()
-            cache[key] = (eta.expectedTravelTime, Date())
-            pruneRoutes()
-            return estimate(eta.expectedTravelTime)
-        } catch {
-            Log.travel.notice("[travel] no route to \(meeting.title, privacy: .public) by \(mode.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            return await self.mapKitLimiter.withPermit {
+                do {
+                    let eta = try await MKDirections(request: request).calculateETA()
+                    return eta.expectedTravelTime
+                } catch {
+                    Log.travel.notice("[travel] no route to \(meeting.title, privacy: .public) by \(mode.rawValue, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    return nil
+                }
+            }
+        }) else {
             return nil
         }
+        return estimate(mapSeconds)
     }
 
     private static var lastLogged: [String: String] = [:]
@@ -199,37 +219,38 @@ final class TravelService {
 
     func groundTime(from: CLLocationCoordinate2D, to: CLLocationCoordinate2D,
                     arriveBy: Date?, departAt: Date? = nil, mode: TransitMode) async -> TimeInterval? {
-        let arrivalBucket = arriveBy.map { Int($0.timeIntervalSince1970 / 900) } ?? 0
-        let departureBucket = departAt.map { Int($0.timeIntervalSince1970 / 900) } ?? 0
-        let key = "g:\(round(from.latitude * 1e3)),\(round(from.longitude * 1e3))->"
-            + "\(round(to.latitude * 1e3)),\(round(to.longitude * 1e3))-"
-            + "\(arrivalBucket)-\(departureBucket)-\(mode.rawValue)"
-        if let hit = cache[key], Date().timeIntervalSince(hit.at) < 3600 { return hit.time }
-        #if DEBUG
-        if CalendarRig.isRequested {
-            let seconds = await CalendarRig.route(from: from, to: to)
-            cache[key] = (seconds, Date())
-            return seconds
-        }
-        #endif
+        let key = TravelRouteCacheKey.groundTime(
+            from: from,
+            to: to,
+            arriveBy: arriveBy,
+            departAt: departAt,
+            mode: mode
+        )
+        return await routeCache.value(for: key, compute: {
+            #if DEBUG
+            if CalendarRig.isRequested {
+                return await CalendarRig.route(from: from, to: to)
+            }
+            #endif
 
-        let request = MKDirections.Request()
-        request.source = MKMapItem(location: CLLocation(latitude: from.latitude, longitude: from.longitude), address: nil)
-        request.destination = MKMapItem(location: CLLocation(latitude: to.latitude, longitude: to.longitude), address: nil)
-        request.transportType = mode.directionsType
-        if let arriveBy {
-            request.arrivalDate = arriveBy
-        } else if let departAt {
-            request.departureDate = departAt
-        }
-        do {
-            let eta = try await MKDirections(request: request).calculateETA()
-            cache[key] = (eta.expectedTravelTime, Date())
-            pruneRoutes()
-            return eta.expectedTravelTime
-        } catch {
-            return nil
-        }
+            let request = MKDirections.Request()
+            request.source = MKMapItem(location: CLLocation(latitude: from.latitude, longitude: from.longitude), address: nil)
+            request.destination = MKMapItem(location: CLLocation(latitude: to.latitude, longitude: to.longitude), address: nil)
+            request.transportType = mode.directionsType
+            if let arriveBy {
+                request.arrivalDate = arriveBy
+            } else if let departAt {
+                request.departureDate = departAt
+            }
+            return await self.mapKitLimiter.withPermit {
+                do {
+                    let eta = try await MKDirections(request: request).calculateETA()
+                    return eta.expectedTravelTime
+                } catch {
+                    return nil
+                }
+            }
+        })
     }
 
     func geocode(_ address: String, near: CLLocationCoordinate2D? = nil) async -> CLLocationCoordinate2D? {
@@ -237,7 +258,9 @@ final class TravelService {
         if CalendarRig.isRequested { return CalendarRig.place }
         #endif
         guard let request = MKGeocodingRequest(addressString: address) else { return nil }
-        guard let items = try? await request.mapItems, !items.isEmpty else { return nil }
+        guard let items = await mapKitLimiter.withPermit({
+            try? await request.mapItems
+        }), !items.isEmpty else { return nil }
         guard let near else { return items.first?.location.coordinate }
 
         let origin = CLLocation(latitude: near.latitude, longitude: near.longitude)
@@ -247,26 +270,6 @@ final class TravelService {
             .sorted { $0.1 < $1.1 }
         guard let (best, metres) = ranked.first, metres < 300_000 else { return nil }
         return best.location.coordinate
-    }
-
-    private func pruneRoutes() {
-        let cutoff = Date().addingTimeInterval(-3600)
-        cache = cache.filter { $0.value.at >= cutoff }
-        if cache.count > Self.maxRoutes {
-            for key in cache.sorted(by: { $0.value.at < $1.value.at })
-                .prefix(cache.count - Self.maxRoutes).map(\.key) {
-                cache[key] = nil
-            }
-        }
-    }
-
-    private func pruneGeocodes() {
-        if geocodeCache.count > Self.maxGeocodes {
-            for key in geocodeCache.sorted(by: { $0.value.at < $1.value.at })
-                .prefix(geocodeCache.count - Self.maxGeocodes).map(\.key) {
-                geocodeCache[key] = nil
-            }
-        }
     }
 }
 
