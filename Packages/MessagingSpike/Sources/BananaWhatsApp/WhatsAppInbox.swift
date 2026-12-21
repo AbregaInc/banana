@@ -362,6 +362,8 @@ public struct WhatsAppChatPreview: Codable, Equatable, Sendable {
 
 public struct WhatsAppPreviewBook: Equatable, Sendable {
     public static let historyReadsPerRefresh = 50
+    public static let historyReadConcurrency = 4
+    public static let historyBatchSize = 4
 
     private struct Entry: Equatable, Sendable {
         let stamp: Date
@@ -423,16 +425,77 @@ public struct WhatsAppPreviewBook: Equatable, Sendable {
     public struct ChatHistory: Sendable {
         public let chat: WhatsAppChat
         public let records: [WhatsAppText]
+
+        public init(chat: WhatsAppChat, records: [WhatsAppText]) {
+            self.chat = chat
+            self.records = records
+        }
     }
 
-    public func histories(_ chats: [WhatsAppChat], names: WhatsAppNames, limit: Int = historyReadsPerRefresh,
-                          read: (WhatsAppChat) async throws -> [WhatsAppText]) async -> [ChatHistory] {
-        var found: [ChatHistory] = []
-        for chat in unresolved(chats, names: names).prefix(max(0, limit)) {
-            guard !Task.isCancelled else { break }
-            if let records = try? await read(chat) { found.append(ChatHistory(chat: chat, records: records)) }
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText]
+    ) async -> [ChatHistory] {
+        var found: [(Int, ChatHistory)] = []
+        await readHistories(chats, names: names, limit: limit, concurrency: concurrency, read: read) { index, history in
+            found.append((index, history))
         }
-        return found
+        return found.sorted { $0.0 < $1.0 }.map { $0.1 }
+    }
+
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        batchSize: Int = historyBatchSize,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText],
+        onBatch: @Sendable ([ChatHistory]) async -> Void
+    ) async {
+        let flushSize = max(1, batchSize)
+        var batch: [ChatHistory] = []
+        await readHistories(chats, names: names, limit: limit, concurrency: concurrency, read: read) { _, history in
+            batch.append(history)
+            if batch.count == flushSize {
+                await onBatch(batch)
+                batch.removeAll(keepingCapacity: true)
+            }
+        }
+        if !batch.isEmpty, !Task.isCancelled { await onBatch(batch) }
+    }
+
+    private func readHistories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int,
+        concurrency: Int,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText],
+        receive: (Int, ChatHistory) async -> Void
+    ) async {
+        let pending = Array(unresolved(chats, names: names).prefix(max(0, limit)))
+        guard !pending.isEmpty else { return }
+        let workers = max(1, min(concurrency, pending.count))
+        await withTaskGroup(of: (Int, ChatHistory)?.self) { group in
+            var next = 0
+            var active = 0
+            while !Task.isCancelled {
+                while next < pending.count, active < workers, !Task.isCancelled {
+                    let index = next
+                    next += 1
+                    active += 1
+                    group.addTask {
+                        guard !Task.isCancelled, let records = try? await read(pending[index]) else { return nil }
+                        return (index, ChatHistory(chat: pending[index], records: records))
+                    }
+                }
+                guard let result = await group.next() else { break }
+                active -= 1
+                if let (index, history) = result, !Task.isCancelled { await receive(index, history) }
+            }
+        }
     }
 }
 
