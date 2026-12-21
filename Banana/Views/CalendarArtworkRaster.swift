@@ -1,6 +1,5 @@
 import SwiftUI
 
-@available(macOS 14.0, iOS 17.0, *)
 struct CalendarArtworkRasterRequest: Equatable, Hashable {
     struct RGBA: Equatable {
         let red: Float, green: Float, blue: Float, opacity: Float
@@ -79,7 +78,6 @@ struct CalendarArtworkRasterRequest: Equatable, Hashable {
     }
 }
 
-@available(macOS 14.0, iOS 17.0, *)
 @MainActor
 final class CalendarArtworkRasterCache {
     enum Rendering { case coreGraphics, cgImage, nativeCoreText }

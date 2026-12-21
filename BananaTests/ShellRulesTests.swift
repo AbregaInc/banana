@@ -430,6 +430,53 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(PlanAttentionLine.shown(9, limit: nil) == (9, 0))
     }
 
+    func testAttentionRoutineHandoffDefersAndTakesOnce() {
+        var handoff = PlanAttentionRoutineHandoff<String>()
+        XCTAssertNil(handoff.pending)
+        XCTAssertNil(handoff.take())
+        handoff.deferOpen("routine-1")
+        XCTAssertEqual(handoff.pending, "routine-1")
+        handoff.deferOpen("routine-2")
+        XCTAssertEqual(handoff.take(), "routine-2")
+        XCTAssertNil(handoff.pending)
+        XCTAssertNil(handoff.take())
+    }
+
+    func testAttentionChipsDelegateRoutineSheetsToWeekViewWithoutLoopSheetContention() throws {
+        let attentionSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/PlanAttentionView.swift"), encoding: .utf8)
+        let weekSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
+
+        XCTAssertFalse(attentionSource.contains("CueOccurrenceSheet"),
+                       "PlanAttentionView must delegate routine sheets to WeekView's CalendarSharedSheetsModifier")
+
+        let chipViewStart = try XCTUnwrap(attentionSource.range(of: "private func chipView("))
+        let completeStart = try XCTUnwrap(attentionSource.range(of: "private func complete(", range: chipViewStart.upperBound..<attentionSource.endIndex))
+        let chipViewBody = attentionSource[chipViewStart.lowerBound..<completeStart.lowerBound]
+        XCTAssertFalse(chipViewBody.contains(".sheet("), "chipView must not attach .sheet modifiers inside ForEach")
+
+        let chipsStart = try XCTUnwrap(attentionSource.range(of: "struct PlanAttentionChips: View"))
+        let chipsEnd = try XCTUnwrap(attentionSource.range(of: "private struct AttentionChip: View", range: chipsStart.upperBound..<attentionSource.endIndex))
+        let chipsSource = attentionSource[chipsStart.lowerBound..<chipsEnd.lowerBound]
+        XCTAssertFalse(chipsSource.contains("Group {"), "PlanAttentionChips must not host sheets on a Group")
+        XCTAssertTrue(chipsSource.contains(".sheet(isPresented: $showingAll, onDismiss: openPendingRoutine)"),
+                      "PlanAttentionList dismissal must hand off pending routines in onDismiss")
+
+        let listStart = try XCTUnwrap(attentionSource.range(of: "struct PlanAttentionList: View"))
+        let listSource = attentionSource[listStart.lowerBound..<attentionSource.endIndex]
+        XCTAssertTrue(listSource.contains("var onOpenRoutine: (Occurrence) -> Void"))
+        XCTAssertTrue(listSource.contains("CueCompletion.toggle(item.occurrence)"))
+        XCTAssertTrue(listSource.contains("onOpenRoutine(item.occurrence)"))
+        XCTAssertTrue(listSource.contains("frame(minWidth: 44, minHeight: 44)"))
+
+        let callSites = weekSource.components(separatedBy: "PlanAttentionChips(").dropFirst()
+        XCTAssertEqual(callSites.count, 3, "WeekView hosts desktop, wrapped mobile, and horizontal mobile attention chips")
+        for site in callSites {
+            let line = site.prefix { $0 != "\n" }
+            XCTAssertTrue(line.contains("onOpenRoutine: { inspectingCue = $0 }"),
+                          "Every PlanAttentionChips call site must route routines to inspectingCue: \(line)")
+        }
+    }
+
     func testThePlanGridDoesNotObserveTheAttentionStores() throws {
         let source = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
         for store in ["MealInboxStore", "WellnessStore", "AnchoredTimingHub"] {
@@ -578,5 +625,137 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(clip.maxX, bounds.maxX)
         XCTAssertEqual(clip.minY, bounds.minY)
         XCTAssertGreaterThan(clip.maxY, bounds.maxY)
+    }
+
+    func testOnlyCurrentProviderAttemptCanUpdateAnAnswer() {
+        let initial = ShellSearchAttempt(query: "plan")
+        let retry = ShellSearchAttempt(query: "plan")
+        XCTAssertTrue(retry.isCurrent(retry, answered: "plan", text: " plan "))
+        XCTAssertFalse(initial.isCurrent(retry, answered: "plan", text: "plan"))
+        XCTAssertFalse(retry.isCurrent(nil, answered: "plan", text: "plan"))
+        XCTAssertFalse(retry.isCurrent(retry, answered: "plan", text: "planning"))
+        XCTAssertFalse(retry.isCurrent(retry, answered: nil, text: "plan"))
+    }
+
+    func testSearchStatusWaitsForEveryActiveProviderBeforeShowingEmpty() {
+        var status = ShellSearchStatus()
+        XCTAssertFalse(status.isLoading)
+        XCTAssertFalse(status.isSettled)
+        XCTAssertFalse(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status = .starting(active: [.plan, .mail, .notes])
+        XCTAssertEqual(status[.plan], .loading)
+        XCTAssertEqual(status[.mail], .loading)
+        XCTAssertEqual(status[.notes], .loading)
+        XCTAssertEqual(status[.whatsApp], .idle)
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status.set(.plan, to: .ready)
+        status.set(.notes, to: .ready)
+        XCTAssertTrue(status.isLoading, "Mail has not emitted its first snapshot yet")
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: false))
+
+        status.set(.mail, to: .ready)
+        XCTAssertFalse(status.isLoading)
+        XCTAssertTrue(status.isSettled)
+        XCTAssertFalse(status.showsLoading(hasResults: false))
+        XCTAssertTrue(status.showsEmpty(hasResults: false))
+        XCTAssertFalse(status.showsEmpty(hasResults: true))
+
+        status.reset()
+        XCTAssertEqual(status[.plan], .idle)
+        XCTAssertFalse(status.isSettled)
+    }
+
+    func testSearchStatusSurfacesProviderFailureWithoutShowingEmpty() {
+        var status = ShellSearchStatus.starting(active: [.plan, .mail, .notes, .whatsApp])
+        status.set(.plan, to: .ready)
+        status.set(.mail, to: .ready)
+        status.set(.notes, to: .ready)
+        status.set(.whatsApp, to: .failed("WhatsApp search failed"))
+
+        XCTAssertFalse(status.isLoading)
+        XCTAssertTrue(status.isSettled)
+        XCTAssertTrue(status.hasFailure)
+        XCTAssertEqual(status.failureMessage(for: .whatsApp), "WhatsApp search failed")
+        XCTAssertNil(status.failureMessage(for: .mail))
+        XCTAssertFalse(status.showsEmpty(hasResults: false), "a failed provider must not look like zero matches")
+        XCTAssertFalse(status.showsEmpty(hasResults: true))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+
+        status.set(.whatsApp, to: .loading)
+        XCTAssertFalse(status.hasFailure)
+        XCTAssertTrue(status.showsLoading(hasResults: false))
+        XCTAssertFalse(status.showsLoading(hasResults: true))
+
+        status.set(.whatsApp, to: .ready)
+        XCTAssertTrue(status.showsEmpty(hasResults: false))
+    }
+
+    func testSearchSelectionOrdersHitsBySectionAndMovesWithArrows() {
+        struct Hit: Identifiable, Equatable { let id: String }
+        var groups = ShellSearchGroups<Hit>()
+        groups.plan = [Hit(id: "p1"), Hit(id: "p2")]
+        groups.mail = [Hit(id: "m1")]
+        groups.notes = [Hit(id: "n1")]
+
+        let fromMail = ShellSearchSelection<String>.orderedHits(in: groups, from: .mail)
+        XCTAssertEqual(fromMail.map(\.id), ["m1", "p1", "p2", "n1"])
+
+        let fromPlan = ShellSearchSelection<String>.orderedHits(in: groups, from: .plan)
+        XCTAssertEqual(fromPlan.map(\.id), ["p1", "p2", "m1", "n1"])
+
+        let ids = fromMail.map(\.id)
+        var selection = ShellSearchSelection<String>()
+        XCTAssertFalse(selection.move(.up, in: ids))
+        XCTAssertNil(selection.selectedID)
+
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "m1")
+        XCTAssertEqual(selection.selectedIndex(in: ids), 0)
+        XCTAssertEqual(selection.selectedHit(in: fromMail), Hit(id: "m1"))
+
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "p1")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "p2")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "n1")
+        XCTAssertTrue(selection.move(.down, in: ids))
+        XCTAssertEqual(selection.selectedID, "n1", "Down clamps at the last hit")
+
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "p2")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "p1")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertEqual(selection.selectedID, "m1")
+        XCTAssertTrue(selection.move(.up, in: ids))
+        XCTAssertNil(selection.selectedID, "Up from the first hit clears selection")
+
+        XCTAssertFalse(selection.move(.down, in: []))
+        XCTAssertNil(selection.selectedID)
+    }
+
+    func testSearchSelectionReconcilesWhenHitsUpdateOrReset() {
+        var selection = ShellSearchSelection<String>()
+        XCTAssertTrue(selection.move(.down, in: ["p1", "p2"]))
+        XCTAssertTrue(selection.move(.down, in: ["p1", "p2"]))
+        XCTAssertEqual(selection.selectedID, "p2")
+
+        selection.reconcile(with: ["m1", "p1", "p2", "n1"])
+        XCTAssertEqual(selection.selectedID, "p2", "selection follows the same hit when earlier groups arrive")
+        XCTAssertEqual(selection.selectedIndex(in: ["m1", "p1", "p2", "n1"]), 2)
+
+        selection.reconcile(with: ["m1", "n1"])
+        XCTAssertNil(selection.selectedID, "selection clears when the highlighted hit disappears")
+
+        XCTAssertTrue(selection.move(.down, in: ["m1", "n1"]))
+        selection.reset()
+        XCTAssertNil(selection.selectedID)
     }
 }

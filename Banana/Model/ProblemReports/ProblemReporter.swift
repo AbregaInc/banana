@@ -10,7 +10,7 @@ import AppKit
 final class ProblemReporter {
     static let shared = ProblemReporter()
 
-    let outbox = ProblemReportOutbox(folder: AppSupport.directory.appendingPathComponent("problem-reports", isDirectory: true),
+    let outbox = ProblemReportOutbox(folder: AppSupport.directory.appending(path: "problem-reports", directoryHint: .isDirectory),
                                      journal: { PlaybackDiagnostics.shared.log($0, $1) })
     private var started = false
     private let path = NWPathMonitor()

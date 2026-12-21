@@ -12,7 +12,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     init(directories: MailDirectories) throws {
         attachmentDirectory = directories.intentAttachments
         queue = try MailStores.openIntentQueue(at: directories.intentDatabase)
-        checkpointer = MailLogCheckpointer(logPath: directories.intentDatabase.path + "-wal")
+        checkpointer = MailLogCheckpointer(logPath: directories.intentDatabase.path(percentEncoded: false) + "-wal")
         var migrations = DatabaseMigrator()
         migrations.registerMigration("v1-label-intents") { db in
             try db.execute(sql: """
@@ -160,9 +160,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     func failSenderPolicy(_ record: MailSenderPolicyRecord, permanent: Bool, retryAt: Date) async throws {
         _ = try await updateSenderPolicy(record) { $0.pending = !permanent; $0.failed = permanent; $0.retryAt = retryAt }
     }
-    func forgetSenderPolicies(account: String) async throws {
-        try await queue.write { db in try db.execute(sql: "DELETE FROM sender_policy_intent WHERE account=?", arguments: [account]) }
-    }
     private func updateSenderPolicy(_ expected: MailSenderPolicyRecord,
                                     change: @escaping @Sendable (inout MailSenderPolicyRecord) -> Void) async throws -> Bool {
         try await queue.write { db in
@@ -305,35 +302,44 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         try await draftStates(scope: scope, among: conversations).active
     }
 
-    func draftStates(scope: String, among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
-        guard !conversations.isEmpty else { return ([], []) }
+    func draftStates(scope: String, among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, aiActive: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
+        guard !conversations.isEmpty else { return ([], [], []) }
         return try await queue.read { db in
             let statement = try db.makeStatement(sql: """
-                SELECT state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
                 FROM draft_outbox INDEXED BY draft_outbox_conversation
                 WHERE scope=? AND account=? AND conversation=?
                 """)
             var active = Set<MailConversationID>()
+            var aiActive = Set<MailConversationID>()
             var suppressed = Set<MailConversationID>()
             for id in Set(conversations) {
                 let rows = try Row.fetchAll(statement, arguments: [scope, id.account, id.thread])
                 guard !rows.isEmpty else { continue }
                 var hasActive = false
+                var hasAIActive = false
                 var hasNonActive = false
                 for row in rows {
-                    let state: String = row[0]
-                    let wantsDelete: Bool = (row[1] as Int?) == 1 || (row[1] as Bool?) == true
+                    let localID: String = row[0]
+                    let state: String = row[1]
+                    let wantsDelete: Bool = (row[2] as Int?) == 1 || (row[2] as Bool?) == true
                     if (state == "editing" || state == "failed") && !wantsDelete {
                         hasActive = true
-                        break
+                        if MailOvernightDrafts.isOvernightDraft(MailDraftID(raw: localID)) {
+                            hasAIActive = true
+                        }
                     } else if ["held", "sending", "uncertain", "sent", "deleted"].contains(state) || wantsDelete {
                         hasNonActive = true
                     }
                 }
-                if hasActive { active.insert(id) }
-                else if hasNonActive { suppressed.insert(id) }
+                if hasActive {
+                    active.insert(id)
+                    if hasAIActive { aiActive.insert(id) }
+                } else if hasNonActive {
+                    suppressed.insert(id)
+                }
             }
-            return (active, suppressed)
+            return (active, aiActive, suppressed)
         }
     }
 
@@ -341,7 +347,7 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
         try await queue.read { db in
             let sql = """
                 EXPLAIN QUERY PLAN
-                SELECT state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
+                SELECT local_id, state, json_extract(CAST(payload AS TEXT),'$.wantsDelete')
                 FROM draft_outbox INDEXED BY draft_outbox_conversation
                 WHERE scope=? AND account=? AND conversation=?
                 """

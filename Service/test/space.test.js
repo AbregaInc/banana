@@ -833,3 +833,579 @@ test("desktop peer whole records accept macos and iphone writers under v, reject
   assert.deepEqual(purge.answer.rejected, []);
   assert.equal(space.list(p, "core.desktopPeer").length, 0);
 });
+
+test("windowed browse uses SQLite partial indexes on records for food.meal, food.dose, and plan.override", () => {
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const insert = (type, id, value, deleted = null, stamp = clock(NOW)) =>
+    p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+      type, id, JSON.stringify(value), JSON.stringify({ v: stamp }), deleted, 0);
+  insert("food.meal", "m1", { date: NOW });
+  insert("food.dose", "d1", { day: "20261019", date: NOW });
+  insert("food.dose", "d2", { date: NOW });
+  insert("plan.override", "r|main|2026-10-19", { v: { completed: { at: NOW } } });
+
+  const captured = [];
+  const original = p.exec;
+  const wrapped = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.startsWith("SELECT id, fields,")) {
+        const plan = original("EXPLAIN QUERY PLAN " + sql, ...args).map(r => r.detail).join("\n");
+        captured.push({ sql, plan });
+      }
+      return original(sql, ...args);
+    },
+  };
+
+  const mealRes = space.browse(wrapped, "food.meal", "", 100, false, { from: NOW - 1000, to: NOW + 1000 });
+  assert.deepEqual(mealRes.records.map(r => r.id), ["m1"]);
+
+  const overrideRes = space.browse(wrapped, "plan.override", "", 100, false, { fromDay: "2026-10-19", toDay: "2026-10-19" });
+  assert.deepEqual(overrideRes.records.map(r => r.id), ["r|main|2026-10-19"]);
+
+  const doseRes = space.browse(wrapped, "food.dose", "", 100, false, { fromDay: "2026-10-19", toDay: "2026-10-19", from: NOW - 1000, to: NOW + 1000 });
+  assert.deepEqual(doseRes.records.map(r => r.id), ["d1", "d2"]);
+
+  assert.equal(captured.length, 4);
+  assert.match(captured[0].plan, /SEARCH records USING INDEX records_web_date/);
+  assert.match(captured[1].plan, /SEARCH records USING INDEX records_web_override_day/);
+  assert.match(captured[2].plan, /SEARCH records USING INDEX records_web_dose_day/);
+  assert.match(captured[3].plan, /SEARCH records USING INDEX records_web_dose_date/);
+  for (const item of captured) assert.doesNotMatch(item.plan, /SCAN records\b/);
+});
+
+test("windowed browse preserves inPeriod, doseInPeriod, override day, tombstones, and multi-page pagination", async () => {
+  const { period, inPeriod, doseInPeriod } = await import("../public/app/assets/health-model.js");
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const insert = (type, id, value, deleted = null, stamp = clock(NOW)) =>
+    p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+      type, id, JSON.stringify(value), JSON.stringify({ v: stamp }), deleted, 0);
+
+  const w = period("2026-11-03", "day");
+  insert("food.meal", "meal-before", { date: w.start - 1 });
+  insert("food.meal", "meal-start", { date: w.start });
+  insert("food.meal", "meal-wrapped", { v: { date: w.start + 1000 } });
+  insert("food.meal", "meal-end", { date: w.end });
+  insert("food.meal", "meal-nodate", { name: "Missing date" });
+  insert("food.meal", "meal-deleted", { date: w.start + 2000 }, clock(NOW + 1));
+  insert("food.meal", "meal-resurrected", { date: w.start + 3000 }, clock(NOW), clock(NOW));
+
+  const mealPage = space.browse(p, "food.meal", "", 100, false, { from: w.start, to: w.end });
+  assert.deepEqual(mealPage.records.map(r => r.id).sort(), ["meal-resurrected", "meal-start", "meal-wrapped"]);
+  assert.equal(mealPage.next, null);
+  assert.deepEqual(
+    space.browse(p, "food.meal", "", 100, false, { from: -1000, to: 1000 }).records.map(r => r.id),
+    [],
+  );
+
+  insert("food.dose", "dose-day-in-date-out", { day: "20261103", date: w.start - 3600000 });
+  insert("food.dose", "dose-day-out-date-in", { day: "20261102", date: w.start + 3600000 });
+  insert("food.dose", "dose-wrapped-day", { v: { day: "20261103", date: w.end + 3600000 } });
+  insert("food.dose", "dose-no-day-in", { date: w.start + 1000 });
+  insert("food.dose", "dose-no-day-out", { date: w.end });
+  insert("food.dose", "dose-bad-day-in", { day: "2026-11-03", date: w.start + 2000 });
+  insert("food.dose", "dose-deleted", { day: "20261103", date: w.start + 500 }, clock(NOW + 1));
+  insert("food.dose", "dose-resurrected", { day: "20261103", date: w.start + 600 }, clock(NOW), clock(NOW));
+
+  const allDoses = space.browse(p, "food.dose", "", 100, false).records;
+  const expectedDoseIds = allDoses.filter(r => doseInPeriod(r.fields.v ?? r.fields, w)).map(r => r.id).sort();
+  const paginatedDoseIds = [];
+  let cursor = "";
+  do {
+    const page = space.browse(p, "food.dose", cursor, 2, false, { fromDay: w.days[0], toDay: w.days.at(-1), from: w.start, to: w.end });
+    assert.ok(page.records.length <= 2);
+    paginatedDoseIds.push(...page.records.map(r => r.id));
+    cursor = page.next;
+  } while (cursor !== null);
+  assert.deepEqual(paginatedDoseIds.sort(), expectedDoseIds);
+  assert.deepEqual(expectedDoseIds, ["dose-bad-day-in", "dose-day-in-date-out", "dose-no-day-in", "dose-resurrected", "dose-wrapped-day"]);
+
+  insert("plan.override", "r|main|2026-11-02", { v: { skip: {} } });
+  insert("plan.override", "r|main|2026-11-03", { v: { completed: { at: w.start } } });
+  insert("plan.override", "r|later|2026-11-03", { v: { skip: {} } });
+  insert("plan.override", "r|del|2026-11-03", { v: { skip: {} } }, clock(NOW + 1));
+  insert("plan.override", "r|main|2026-11-04", { v: { skip: {} } });
+
+  const overrideIds = [];
+  cursor = "";
+  do {
+    const page = space.browse(p, "plan.override", cursor, 1, false, { fromDay: "2026-11-03", toDay: "2026-11-03" });
+    overrideIds.push(...page.records.map(r => r.id));
+    cursor = page.next;
+  } while (cursor !== null);
+  assert.deepEqual(overrideIds.sort(), ["r|later|2026-11-03", "r|main|2026-11-03"]);
+  assert.equal(inPeriod(w.start, w), true);
+});
+
+test("windowed browse over 2,000 food.meal and food.dose records completes 1-day and 7-day fetches in 1 page", async () => {
+  const { period, inPeriod, doseInPeriod } = await import("../public/app/assets/health-model.js");
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  const baseDay = Date.UTC(2026, 9, 19, 12, 0, 0);
+  const dayMs = 86_400_000;
+  p.transaction(() => {
+    for (let i = 0; i < 2000; i++) {
+      const daysBack = Math.floor(i / 3);
+      const ts = baseDay - daysBack * dayMs + (i % 3) * 3_600_000;
+      const d = new Date(ts);
+      const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+      p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+        "food.meal", `meal-${String(i).padStart(4, "0")}`, JSON.stringify({ date: ts, name: `Meal ${i}` }), JSON.stringify({ date: clock(NOW) }), null, i);
+      const doseFields = i % 10 === 0 ? { date: ts, status: "taken" } : { day: ymd, date: ts, status: "taken" };
+      p.exec("INSERT INTO records(type,id,fields,clocks,deleted,seq) VALUES(?,?,?,?,?,?)",
+        "food.dose", `dose-${String(i).padStart(4, "0")}`, JSON.stringify(doseFields), JSON.stringify({ date: clock(NOW) }), null, i);
+    }
+  });
+
+  const allMeals = [];
+  let mealPages = 0, cursor = "";
+  do {
+    const page = space.browse(p, "food.meal", cursor, 100, false);
+    allMeals.push(...page.records);
+    cursor = page.next;
+    mealPages++;
+  } while (cursor !== null);
+  assert.equal(mealPages, 20);
+
+  const allDoses = [];
+  let dosePages = 0;
+  cursor = "";
+  do {
+    const page = space.browse(p, "food.dose", cursor, 100, false);
+    allDoses.push(...page.records);
+    cursor = page.next;
+    dosePages++;
+  } while (cursor !== null);
+  assert.equal(dosePages, 20);
+
+  for (const mode of ["day", "week"]) {
+    const w = period("2026-10-19", mode, 2);
+    const mealPage = space.browse(p, "food.meal", "", 100, false, { from: w.start, to: w.end });
+    assert.equal(mealPage.next, null);
+    assert.deepEqual(
+      mealPage.records.map(r => r.id).sort(),
+      allMeals.filter(r => inPeriod(r.fields.date, w)).map(r => r.id).sort(),
+    );
+    const dosePage = space.browse(p, "food.dose", "", 100, false, { fromDay: w.days[0], toDay: w.days.at(-1), from: w.start, to: w.end });
+    assert.equal(dosePage.next, null);
+    assert.deepEqual(
+      dosePage.records.map(r => r.id).sort(),
+      allDoses.filter(r => doseInPeriod(r.fields, w)).map(r => r.id).sort(),
+    );
+  }
+});
+
+function fullScanCounts(p) {
+  const out = {};
+  for (const r of rows(p, "SELECT type, clocks, deleted FROM records")) {
+    if (visible({ clocks: JSON.parse(r.clocks), deleted: r.deleted ?? null })) out[r.type] = (out[r.type] ?? 0) + 1;
+  }
+  return out;
+}
+
+test("incremental counts match full visibility scans across creates, updates, deletes, resurrects, rejections, preferences, consent withdrawal, rollback, and wipe", () => {
+  const p = port();
+  const checkParity = (label) => assert.deepEqual(space.counts(p), fullScanCounts(p), label);
+
+  assert.deepEqual(space.counts(p), {});
+  space.setConsent(p, "health", { version: "1", at: NOW });
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One" }, clocks: { title: clock(NOW) } },
+    { type: "plan.extra", id: "e2", set: { title: "Two" }, clocks: { title: clock(NOW) } },
+    { type: "plan.extra", id: "tomb", set: {}, clocks: {}, delete: clock(NOW) },
+    { type: "food.meal", id: "m1", set: { title: "Oats" }, clocks: { title: clock(NOW) } },
+    { type: "health.workout", id: "w1", set: { title: "Run" }, clocks: { title: clock(NOW) } },
+    { type: "core.smartSettings", id: "smart-settings", set: { v: { calendarIDsAreGoogle: true, settings: { excludedCalendarIDs: [], mutedCalendarIDs: [] } } }, clocks: { v: clock(NOW) } },
+  ]);
+  checkParity("initial creates and tombstone-only create");
+  assert.equal(space.counts(p)["plan.extra"], 2);
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One updated" }, clocks: { title: clock(NOW + 1) } },
+    { type: "plan.extra", id: "e1", set: { title: "One updated" }, clocks: { title: clock(NOW + 1) } },
+    { type: "nope.type", id: "bad", set: { a: 1 }, clocks: { a: clock(NOW + 1) } },
+    { type: "plan.extra", id: "future", set: { title: "Fast" }, clocks: { title: clock(NOW + 10 * 60_000) } },
+  ]);
+  checkParity("updates, retries, and rejected changes");
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: {}, clocks: {}, delete: clock(NOW + 2) },
+    { type: "plan.extra", id: "e2", set: {}, clocks: {}, delete: clock(NOW + 2) },
+  ]);
+  checkParity("soft deletes removing type down to zero");
+  assert.equal("plan.extra" in space.counts(p), false);
+
+  syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "Back" }, clocks: { title: clock(NOW + 3) } },
+    { type: "plan.extra", id: "same-batch", set: { title: "Temp" }, clocks: { title: clock(NOW + 3) } },
+    { type: "plan.extra", id: "same-batch", set: {}, clocks: {}, delete: clock(NOW + 4) },
+  ]);
+  checkParity("resurrect after delete and create+delete in same batch");
+  assert.equal(space.counts(p)["plan.extra"], 1);
+
+  const pref = { calendarID: "cal-1", preference: "notifications", enabled: false, now: NOW + 5 };
+  space.setCalendarPreference(p, pref);
+  checkParity("setCalendarPreference change");
+  space.setCalendarPreference(p, pref);
+  checkParity("setCalendarPreference no-op");
+
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  checkParity("withdrawConsent removes T2 types");
+  assert.equal("food.meal" in space.counts(p), false);
+  assert.equal("health.workout" in space.counts(p), false);
+  assert.equal(space.counts(p)["core.smartSettings"], 1);
+
+  const beforeRollback = structuredClone(space.counts(p));
+  const beforeHead = rows(p, "SELECT value FROM meta WHERE key = 'head'")[0].value;
+  let seenCountsWrite = false;
+  const failing = {
+    exec: (sql, ...args) => {
+      if (sql.includes("INSERT INTO meta") && args[0] === "counts") {
+        seenCountsWrite = true;
+        throw new Error("simulated failure");
+      }
+      return p.exec(sql, ...args);
+    },
+    transaction: p.transaction,
+  };
+  assert.throws(() => syncAs(failing, [{ type: "podcast.listen", id: "rb", set: { title: "Roll" }, clocks: { title: clock(NOW + 6) } }]), /simulated failure/);
+  assert.equal(seenCountsWrite, true);
+  assert.equal(rows(p, "SELECT value FROM meta WHERE key = 'head'")[0].value, beforeHead);
+  assert.deepEqual(space.counts(p), beforeRollback);
+
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, NULL, ?)",
+    "podcast.listen", "unknown-writer", '{"title":"raw"}', JSON.stringify({ title: clock(NOW + 7) }), Number(beforeHead) + 1);
+  p.exec("UPDATE meta SET value = ? WHERE key = 'head'", String(Number(beforeHead) + 1));
+  checkParity("unknown writer advancing head self-heals");
+
+  space.wipe(p, { space: "sp_acc", now: NOW + 8 });
+  assert.deepEqual(space.counts(p), {});
+  checkParity("wipe clears counts");
+});
+
+test("warm space.counts() performs no records scan after sync(), setCalendarPreference(), or withdrawConsent()", () => {
+  const p = port();
+  space.setConsent(p, "health", { version: "1", at: NOW });
+  syncAs(p, [
+    { type: "core.smartSettings", id: "smart-settings", set: { v: { calendarIDsAreGoogle: true, settings: { excludedCalendarIDs: [], mutedCalendarIDs: [] } } }, clocks: { v: clock(NOW) } },
+    { type: "food.meal", id: "m1", set: { title: "Oats" }, clocks: { title: clock(NOW) } },
+  ]);
+  assert.deepEqual(space.counts(p), { "core.smartSettings": 1, "food.meal": 1 });
+
+  const assertCountsUsesOnlyMeta = (label, expected) => {
+    const queries = [];
+    const plans = [];
+    const original = p.exec;
+    p.exec = (sql, ...args) => {
+      queries.push(sql);
+      if (/^\s*SELECT/i.test(sql)) {
+        plans.push(...original("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail));
+      }
+      return original(sql, ...args);
+    };
+    try {
+      assert.deepEqual(space.counts(p), expected, label);
+    } finally {
+      p.exec = original;
+    }
+    assert.ok(!queries.some((sql) => /\brecords\b/i.test(sql)), `${label}: unexpected records query: ${queries.join("; ")}`);
+    assert.ok(!plans.some((d) => /SCAN\s+records/i.test(d)), `${label}: unexpected table scan: ${plans.join("; ")}`);
+    assert.ok(plans.some((d) => /SEARCH\s+meta/i.test(d)), `${label}: expected indexed meta lookup: ${plans.join("; ")}`);
+  };
+
+  syncAs(p, [{ type: "podcast.listen", id: "l1", set: { title: "Ep 1" }, clocks: { title: clock(NOW + 1) } }]);
+  assertCountsUsesOnlyMeta("after sync create", { "core.smartSettings": 1, "food.meal": 1, "podcast.listen": 1 });
+
+  space.setCalendarPreference(p, { calendarID: "cal-a", preference: "included", enabled: false, now: NOW + 2 });
+  assertCountsUsesOnlyMeta("after setCalendarPreference", { "core.smartSettings": 1, "food.meal": 1, "podcast.listen": 1 });
+
+  space.withdrawConsent(p, "health", { space: "sp_acc" });
+  assertCountsUsesOnlyMeta("after withdrawConsent", { "core.smartSettings": 1, "podcast.listen": 1 });
+
+  syncAs(p, [{ type: "podcast.listen", id: "l1", set: {}, clocks: {}, delete: clock(NOW + 3) }]);
+  assertCountsUsesOnlyMeta("after sync delete", { "core.smartSettings": 1 });
+});
+
+test("cold-start space.counts() skips JSON.parse(clocks) when deleted is null and warms meta counts", () => {
+  const p = port();
+  space.counts(p);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, NULL, ?)",
+    "podcast.listen", "alive", '{"title":"a"}', "not-valid-json", 1);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)",
+    "podcast.listen", "hidden", '{"title":"b"}', JSON.stringify({ title: clock(NOW) }), clock(NOW + 1), 2);
+  p.exec("INSERT INTO records (type, id, fields, clocks, deleted, seq) VALUES (?, ?, ?, ?, ?, ?)",
+    "podcast.listen", "resurrected", '{"title":"c"}', JSON.stringify({ title: clock(NOW + 2) }), clock(NOW + 1), 3);
+  p.exec("INSERT INTO meta (key, value) VALUES ('head', '3') ON CONFLICT (key) DO UPDATE SET value = excluded.value");
+  p.exec("DELETE FROM meta WHERE key = 'counts'");
+
+  assert.deepEqual(space.counts(p), { "podcast.listen": 2 });
+  assert.deepEqual(JSON.parse(rows(p, "SELECT value FROM meta WHERE key = 'counts'")[0].value), { head: "3", counts: { "podcast.listen": 2 } });
+
+  syncAs(p, [{ type: "plan.extra", id: "e1", set: { title: "Next" }, clocks: { title: clock(NOW + 3) } }], { since: 3 });
+  assert.deepEqual(JSON.parse(rows(p, "SELECT value FROM meta WHERE key = 'counts'")[0].value), { head: "4", counts: { "podcast.listen": 2, "plan.extra": 1 } });
+});
+
+test("batched sync executes <= 25 SQL statements for 500 new records, <= 15 for 500 idempotent replays, and uses indexed query plans", () => {
+  const digest = (n) => n.toString(16).padStart(64, "0");
+  for (const withBlob of [false, true]) {
+    const p = port();
+    const plans = [];
+    let count = 0;
+    const watched = {
+      transaction: p.transaction,
+      exec(sql, ...args) {
+        count++;
+        if (sql.includes("json_each(?)") && /^\s*(SELECT|DELETE)/i.test(sql)) {
+          const plan = p.exec("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail).join("\n");
+          plans.push({ sql, plan });
+        }
+        return p.exec(sql, ...args);
+      },
+    };
+    syncAs(watched, [], { space: "sp_batch" });
+    if (withBlob) {
+      p.transaction(() => {
+        for (let i = 0; i < 500; i++) space.recordBlob(p, digest(i + 1), 1024, NOW, "notes.voiceNote", "sp_batch");
+      });
+    }
+    const changes = Array.from({ length: 500 }, (_, i) => {
+      const c = clock(NOW, i, "phone");
+      return withBlob
+        ? {
+            type: "notes.voiceNote",
+            id: `vn-${i}`,
+            set: { createdAt: NOW + i, title: `Note ${i}`, audio: { $blob: digest(i + 1), size: 1024, ext: "m4a" } },
+            clocks: { createdAt: c, title: c, audio: c },
+          }
+        : {
+            type: "notes.voiceNote",
+            id: `vn-${i}`,
+            set: { createdAt: NOW + i, title: `Note ${i}` },
+            clocks: { createdAt: c, title: c },
+          };
+    });
+
+    count = 0;
+    const first = syncAs(watched, changes, { space: "sp_batch" });
+    const newCalls = count;
+    assert.deepEqual(first.answer.rejected, []);
+    assert.equal(first.answer.applied.length, 500);
+    assert.equal(first.answer.head, 500);
+    assert.ok(newCalls <= 25, `expected <= 25 port.exec calls for 500 new records (withBlob=${withBlob}), got ${newCalls}`);
+
+    count = 0;
+    const replay = syncAs(watched, changes, { since: first.answer.head, space: "sp_batch" });
+    const replayCalls = count;
+    assert.deepEqual(replay.answer.rejected, []);
+    assert.equal(replay.answer.applied.length, 500);
+    assert.equal(replay.answer.head, 500);
+    assert.equal(replay.accepted.length, 0);
+    assert.ok(replayCalls <= 15, `expected <= 15 port.exec calls for 500 idempotent replays (withBlob=${withBlob}), got ${replayCalls}`);
+
+    const recordPlan = plans.find((entry) => entry.sql.includes("JOIN records r"));
+    assert.ok(recordPlan, "expected batched records prefetch query");
+    assert.match(recordPlan.plan, /SEARCH r USING INDEX sqlite_autoindex_records_1/);
+    assert.doesNotMatch(recordPlan.plan, /SCAN r\b/);
+    if (withBlob) {
+      const blobPlan = plans.find((entry) => entry.sql.includes("JOIN blobs b"));
+      assert.ok(blobPlan, "expected batched blobs prefetch query");
+      assert.match(blobPlan.plan, /SEARCH b USING COVERING INDEX sqlite_autoindex_blobs_1/);
+      assert.doesNotMatch(blobPlan.plan, /SCAN b\b/);
+    }
+  }
+});
+
+test("batched sync merges duplicate (type, id) mutations sequentially and preserves all history rows", () => {
+  const p = port();
+  const res = syncAs(p, [
+    { type: "plan.extra", id: "dup", set: { title: "First", note: "A" }, clocks: { title: clock(NOW, 1), note: clock(NOW, 1) } },
+    { type: "plan.extra", id: "dup", set: { title: "Second" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "dup", set: { title: "Second" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "dup", set: {}, clocks: {}, delete: clock(NOW, 3) },
+    { type: "plan.extra", id: "dup", set: { title: "Back" }, clocks: { title: clock(NOW, 4) } },
+  ]);
+  assert.deepEqual(res.answer.rejected, []);
+  assert.equal(res.answer.head, 4);
+  assert.equal(res.answer.applied.length, 5);
+  assert.deepEqual(res.accepted.map((a) => a.op), ["create", "update", "delete", "update"]);
+  assert.deepEqual(space.read(p, "plan.extra", "dup"), { title: "Back", note: "A" });
+  assert.deepEqual(space.counts(p), { "plan.extra": 1 });
+
+  const rec = rows(p, "SELECT fields, clocks, deleted, seq FROM records WHERE type = 'plan.extra' AND id = 'dup'");
+  assert.equal(rec.length, 1);
+  assert.equal(rec[0].seq, 4);
+  assert.deepEqual(JSON.parse(rec[0].fields), { title: "Back", note: "A" });
+
+  const hist = rows(p, "SELECT seq, before, after FROM history ORDER BY seq");
+  assert.deepEqual(hist.map((h) => h.seq), [1, 2, 3, 4]);
+  assert.equal(hist[0].before, null);
+  assert.deepEqual(JSON.parse(hist[1].before).fields, { title: "First" });
+  assert.deepEqual(JSON.parse(hist[1].after).fields, { title: "Second" });
+  assert.equal(JSON.parse(hist[2].after).deleted, clock(NOW, 3));
+  assert.deepEqual(JSON.parse(hist[3].after).fields, { title: "Back" });
+});
+
+test("batched sync preserves exact rejection ordering across mixed valid, pre-validation, and in-loop rejections", () => {
+  const p = port();
+  const c = clock(NOW);
+  const res = syncAs(p, [
+    { type: "notes.voiceNote", id: "missing-blob", set: { audio: { $blob: sha(9) } }, clocks: { audio: c } },
+    { type: "nope.type", id: "u1", set: { a: 1 }, clocks: { a: c } },
+    { type: "plan.extra", id: "ok1", set: { title: "Valid 1" }, clocks: { title: c } },
+    { type: "plan.extra", id: "big", set: { body: "x".repeat(256 * 1024) }, clocks: { body: c } },
+    { type: "plan.extra", id: "fast", set: { title: "Future" }, clocks: { title: clock(NOW + 10 * 60_000) } },
+    { type: "food.meal", id: "m1", set: { title: "No consent" }, clocks: { title: c } },
+    { type: "plan.extra", id: "ok2", set: { title: "Valid 2" }, clocks: { title: clock(NOW, 1) } },
+    "bad-item",
+  ], { platform: "mac" });
+
+  assert.deepEqual(res.answer.rejected, [
+    { type: "notes.voiceNote", id: "missing-blob", reason: "blob_missing" },
+    { type: "nope.type", id: "u1", reason: "unknown_type" },
+    { type: "plan.extra", id: "big", reason: "too_large" },
+    { type: "plan.extra", id: "fast", reason: "clock" },
+    { type: "food.meal", id: "m1", reason: "consent" },
+    { type: null, id: null, reason: "bad" },
+  ]);
+  assert.deepEqual(res.answer.applied.map((a) => a.id), ["ok1", "ok2"]);
+  assert.equal(res.answer.head, 2);
+});
+
+test("batched sync enforces storage_limit and budget_initializing mid-batch while allowing removing deletes", () => {
+  const p = port();
+  const limits = { blobCount: 10, blobBytes: 1000, historyCount: 2, historyBytes: 10_000 };
+  const first = syncAs(p, [
+    { type: "plan.extra", id: "e1", set: { title: "One" }, clocks: { title: clock(NOW, 1) } },
+    { type: "plan.extra", id: "e2", set: { title: "Two" }, clocks: { title: clock(NOW, 2) } },
+    { type: "plan.extra", id: "e3", set: { title: "Three" }, clocks: { title: clock(NOW, 3) } },
+    { type: "plan.extra", id: "e1", set: {}, clocks: {}, delete: clock(NOW, 4) },
+  ], { limits });
+
+  assert.deepEqual(first.answer.rejected, [{ type: "plan.extra", id: "e3", reason: "storage_limit" }]);
+  assert.deepEqual(first.answer.applied.map((a) => a.id), ["e1", "e2", "e1"]);
+  assert.equal(first.answer.head, 3);
+  assert.equal(space.read(p, "plan.extra", "e1"), null);
+  assert.deepEqual(space.read(p, "plan.extra", "e2"), { title: "Two" });
+  assert.equal(rows(p, "SELECT edits FROM space_usage WHERE singleton=1")[0].edits, 3);
+
+  const bytePort = port();
+  const smallChange = { type: "plan.extra", id: "b1", set: { title: "A" }, clocks: { title: clock(NOW, 1) } };
+  const largeChange = { type: "plan.extra", id: "b2", set: { title: "X".repeat(500) }, clocks: { title: clock(NOW, 2) } };
+  const byteRes = syncAs(bytePort, [smallChange, largeChange], {
+    limits: { blobCount: 10, blobBytes: 1000, historyCount: 100, historyBytes: 200 },
+  });
+  assert.deepEqual(byteRes.answer.applied.map((a) => a.id), ["b1"]);
+  assert.deepEqual(byteRes.answer.rejected, [{ type: "plan.extra", id: "b2", reason: "storage_limit" }]);
+  assert.equal(rows(bytePort, "SELECT edits FROM space_usage WHERE singleton=1")[0].edits, 1);
+
+  const initPort = port();
+  initPort.exec("CREATE TABLE records (type TEXT NOT NULL, id TEXT NOT NULL, fields TEXT NOT NULL, clocks TEXT NOT NULL, deleted TEXT, seq INTEGER NOT NULL, PRIMARY KEY (type, id))");
+  initPort.exec("CREATE TABLE history (seq INTEGER NOT NULL, type TEXT NOT NULL, id TEXT NOT NULL, device TEXT NOT NULL, at INTEGER NOT NULL, before TEXT, after TEXT NOT NULL)");
+  initPort.exec("CREATE TABLE blobs (sha TEXT PRIMARY KEY, size INTEGER NOT NULL, at INTEGER NOT NULL, type TEXT NOT NULL, tier TEXT NOT NULL)");
+  initPort.exec("INSERT INTO records VALUES ('plan.extra', 'existing', '{\"title\":\"Keep\"}', ?, NULL, 1)", JSON.stringify({ title: clock(NOW) }));
+  for (let n = 1; n <= 130; n++) {
+    initPort.exec("INSERT INTO history VALUES (?, 'plan.extra', 'old', 'phone', ?, NULL, '{\"a\":1}')", n, NOW);
+  }
+  const initRes = syncAs(initPort, [
+    { type: "plan.extra", id: "blocked", set: { title: "No" }, clocks: { title: clock(NOW, 1) } },
+    { type: "plan.extra", id: "existing", set: {}, clocks: {}, delete: clock(NOW, 2) },
+  ]);
+  assert.deepEqual(initRes.answer.rejected, [{ type: "plan.extra", id: "blocked", reason: "budget_initializing" }]);
+  assert.deepEqual(initRes.answer.applied.map((a) => a.id), ["existing"]);
+  assert.equal(space.read(initPort, "plan.extra", "existing"), null);
+});
+
+test('batched sync keep "latest" blob replacement handles mid-batch blob_missing, same-batch create+replace, and shared refs', () => {
+  const p = port();
+  const plans = [];
+  const watched = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.includes("json_each(?)") && (sql.includes("blob_refs") || sql.includes("DELETE FROM blobs"))) {
+        const plan = p.exec("EXPLAIN QUERY PLAN " + sql, ...args).map((r) => r.detail).join("\n");
+        plans.push({ sql, plan });
+      }
+      return p.exec(sql, ...args);
+    },
+  };
+  space.setConsent(watched, "health", { version: "1", at: NOW });
+  for (const n of [1, 2, 3, 4, 5, 6]) space.recordBlob(watched, sha(n), n * 10, NOW, "health.snapshot", "sp_acc");
+
+  const snap = (id, n, ms) => ({ type: "health.snapshot", id, set: { v: { $blob: sha(n), ext: "json" } }, clocks: { v: clock(ms) } });
+  const work = (id, n, ms) => ({ type: "health.workout", id, set: { samples: { $blob: sha(n) } }, clocks: { samples: clock(ms) } });
+
+  syncAs(watched, [snap("hub", 1, NOW)], { space: "sp_acc" });
+
+  const replaced = syncAs(watched, [
+    snap("hub", 2, NOW + 1),
+    work("w-late", 1, NOW + 2),
+  ], { space: "sp_acc" });
+  assert.equal(replaced.trashed, 1);
+  assert.deepEqual(replaced.answer.applied.map((a) => a.id), ["hub"]);
+  assert.deepEqual(replaced.answer.rejected, [{ type: "health.workout", id: "w-late", reason: "blob_missing" }]);
+  assert.deepEqual(space.trashList(watched, 10).shas, [sha(1)]);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ?", sha(1)).length, 0);
+
+  const sameBatch = syncAs(watched, [
+    snap("hub2", 3, NOW + 3),
+    snap("hub2", 4, NOW + 4),
+    work("w-gone", 3, NOW + 5),
+  ], { space: "sp_acc" });
+  assert.equal(sameBatch.trashed, 1);
+  assert.deepEqual(sameBatch.answer.rejected, [{ type: "health.workout", id: "w-gone", reason: "blob_missing" }]);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ?", sha(3)).length, 0);
+  assert.deepEqual(space.trashList(watched, 10).shas, [sha(1), sha(3)]);
+
+  syncAs(watched, [snap("hub3", 5, NOW + 6)], { space: "sp_acc" });
+  const shared = syncAs(watched, [
+    work("w-keep", 5, NOW + 7),
+    snap("hub3", 6, NOW + 8),
+    work("w-also", 5, NOW + 9),
+  ], { space: "sp_acc" });
+  assert.equal(shared.trashed, 0);
+  assert.deepEqual(shared.answer.rejected, []);
+  assert.equal(rows(watched, "SELECT 1 FROM blobs WHERE sha = ?", sha(5)).length, 1);
+  assert.equal(rows(watched, "SELECT 1 FROM blob_refs WHERE sha = ? AND type = 'health.snapshot' AND id = 'hub3'", sha(5)).length, 0);
+
+  const refPrefetch = plans.find((entry) => entry.sql.includes("JOIN blob_refs r ON r.sha = j.value"));
+  assert.ok(refPrefetch, "expected batched blob_refs prefetch");
+  assert.match(refPrefetch.plan, /SEARCH r USING INDEX blob_refs_sha/);
+
+  const refDelete = plans.find((entry) => entry.sql.includes("DELETE FROM blob_refs"));
+  assert.ok(refDelete, "expected batched blob_refs delete");
+  assert.match(refDelete.plan, /SEARCH r USING INDEX blob_refs_sha/);
+
+  const blobDelete = plans.find((entry) => entry.sql.includes("DELETE FROM blobs"));
+  assert.ok(blobDelete, "expected batched blobs delete");
+  assert.match(blobDelete.plan, /SEARCH blobs USING COVERING INDEX sqlite_autoindex_blobs_1/);
+});
+
+
+test("small edits to large records keep batched SQL parameters bounded and preserve each update", () => {
+  const p = port();
+  const body = "語".repeat(62000);
+  const changes = Array.from({ length: 12 }, (_, i) => ({
+    type: "notes.voiceNote", id: String(i), set: { body }, clocks: { body: clock(NOW, i) },
+  }));
+  for (const change of changes) assert.deepEqual(syncAs(p, [change]).answer.rejected, []);
+  const sizes = [];
+  const watched = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.includes("INSERT INTO records") && sql.includes("json_each(?)")) sizes.push(Buffer.byteLength(args[0]));
+      return p.exec(sql, ...args);
+    },
+  };
+  const result = syncAs(watched, changes.map(({ type, id }) => ({
+    type, id, set: { title: id }, clocks: { title: clock(NOW, 20) },
+  })));
+  assert.deepEqual(result.answer.rejected, []);
+  assert.ok(sizes.length > 1 && sizes.length < changes.length);
+  assert.ok(sizes.every(size => size <= 4 * space.MOST_FIELD_BYTES));
+  const saved = rows(p, "SELECT id, fields FROM records");
+  assert.equal(saved.length, changes.length);
+  for (const row of saved) assert.deepEqual(JSON.parse(row.fields), { body, title: row.id });
+});

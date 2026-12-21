@@ -34,7 +34,7 @@ struct MealPhotoThumb: View {
                 Image(decorative: image, scale: 1).resizable().scaledToFill()
             } else {
                 Rectangle().fill(Color.primary.opacity(DS.Tint.subtle))
-                    .overlay(Image(systemName: "photo").foregroundStyle(.tertiary))
+                    .overlay { Image(systemName: "photo").foregroundStyle(.tertiary) }
             }
         }
         .frame(width: size, height: size)

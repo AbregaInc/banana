@@ -82,7 +82,7 @@ final class VoiceNoteStore: ObservableObject {
 
     static var audioDirectory: URL {
         let directory = AppSupport.directory
-            .appendingPathComponent("VoiceNotes", isDirectory: true)
+            .appending(path: "VoiceNotes", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(
             at: directory,
             withIntermediateDirectories: true)
@@ -90,7 +90,7 @@ final class VoiceNoteStore: ObservableObject {
     }
 
     private var storeURL: URL {
-        Self.audioDirectory.appendingPathComponent("notes.json")
+        Self.audioDirectory.appending(path: "notes.json")
     }
 
     private init() {
@@ -392,7 +392,7 @@ final class VoiceNoteStore: ObservableObject {
             meetingBypassAECByFilename.removeValue(forKey: filename)
             #endif
             try? FileManager.default.removeItem(
-                at: Self.audioDirectory.appendingPathComponent(filename))
+                at: Self.audioDirectory.appending(path: filename))
             if let trace {
                 DiagnosticJournal.shared.finish(
                     trace,
@@ -500,7 +500,7 @@ final class VoiceNoteStore: ObservableObject {
                 "engine": useParakeet ? LocalTranscriptionEngine.parakeet.rawValue : LocalTranscriptionEngine.apple.rawValue,
             ])
 
-        guard let url = audioURL(for: initial), FileManager.default.fileExists(atPath: url.path) else {
+        guard let url = audioURL(for: initial), FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             initial.status = .failed
             initial.updatedAt = Date()
             persist(initial)
@@ -874,7 +874,7 @@ final class VoiceNoteStore: ObservableObject {
     }
 
     nonisolated static let watchInbox = VoiceNoteHandoff(
-        folder: AppSupport.directory.appendingPathComponent("WatchVoiceNotes", isDirectory: true))
+        folder: AppSupport.directory.appending(path: "WatchVoiceNotes", directoryHint: .isDirectory))
 
     func ingestWatchInbox() {
         guard previewNotes == nil, repository != nil else { return }
@@ -970,29 +970,29 @@ final class VoiceNoteStore: ObservableObject {
     func audioURL(for note: VoiceNote) -> URL? {
         let name = note.audioFilename
         guard !name.isEmpty, (name as NSString).lastPathComponent == name, name != "..", name != "." else { return nil }
-        return Self.audioDirectory.appendingPathComponent(name)
+        return Self.audioDirectory.appending(path: name)
     }
 
     func ensureAudio(for note: VoiceNote) async -> URL? {
         guard let url = audioURL(for: note) else { return nil }
-        if FileManager.default.fileExists(atPath: url.path) { return url }
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { return url }
         guard SpaceSyncFlag.isOn,
               await SpaceSyncLaunch.ensureBlob(type: VoiceNoteAdapter.type, id: note.id.uuidString,
                                                field: VoiceNoteAdapter.audioField) else { return nil }
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 
     func hasAudio(for note: VoiceNote) -> Bool {
-        audioURL(for: note).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        audioURL(for: note).map { FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) } ?? false
     }
 
     private func dualTrackURLs(for audioFilename: String) -> (mic: URL, system: URL?)? {
         guard !audioFilename.isEmpty else { return nil }
         let stem = (audioFilename as NSString).deletingPathExtension
-        let mic = Self.audioDirectory.appendingPathComponent("\(stem)-mic.caf")
-        guard FileManager.default.fileExists(atPath: mic.path) else { return nil }
-        let sys = Self.audioDirectory.appendingPathComponent("\(stem)-sys.caf")
-        let hasSys = FileManager.default.fileExists(atPath: sys.path)
+        let mic = Self.audioDirectory.appending(path: "\(stem)-mic.caf")
+        guard FileManager.default.fileExists(atPath: mic.path(percentEncoded: false)) else { return nil }
+        let sys = Self.audioDirectory.appending(path: "\(stem)-sys.caf")
+        let hasSys = FileManager.default.fileExists(atPath: sys.path(percentEncoded: false))
         return (mic, hasSys ? sys : nil)
     }
 
@@ -1002,7 +1002,7 @@ final class VoiceNoteStore: ObservableObject {
         let stem = (note.audioFilename as NSString).deletingPathExtension
         if !stem.isEmpty {
             for suffix in ["-mic.caf", "-sys.caf", "-mic.clean.caf"] {
-                try? FileManager.default.removeItem(at: Self.audioDirectory.appendingPathComponent("\(stem)\(suffix)"))
+                try? FileManager.default.removeItem(at: Self.audioDirectory.appending(path: "\(stem)\(suffix)"))
             }
         }
     }
@@ -1108,7 +1108,7 @@ final class VoiceNoteStore: ObservableObject {
 
     private func load() {
         do {
-            repository = try NoteRepository(url: Self.audioDirectory.appendingPathComponent("notes.sqlite"), legacyURL: storeURL)
+            repository = try NoteRepository(url: Self.audioDirectory.appending(path: "notes.sqlite"), legacyURL: storeURL)
             refreshCounts()
         } catch {
             saveIsUnsafe = true
@@ -1156,13 +1156,6 @@ final class VoiceNoteStore: ObservableObject {
         }
     }
 
-    func cloudNotesSnapshot() -> [VoiceNote] { notes }
-
-    func adoptCloudNote(_ remote: VoiceNote) {
-        guard takeNote(remote) else { return }
-        SyncReport.changed(VoiceNoteAdapter.type, [remote.id.uuidString])
-    }
-
     @discardableResult
     private func takeNote(_ remote: VoiceNote) -> Bool {
         if let local = note(remote.id) {
@@ -1175,11 +1168,6 @@ final class VoiceNoteStore: ObservableObject {
     func removeCloudNote(_ id: UUID) {
         guard let note = note(id), storeBatch([], removing: [id]) else { return }
         removeAudio(of: note)
-    }
-
-    func pruneLegacyNotes(notIn cloudIDs: Set<UUID>) {
-        let stale = allNoteIDs().filter { !cloudIDs.contains($0) }
-        for id in stale { removeCloudNote(id) }
     }
 
     #if DEBUG
@@ -1248,8 +1236,8 @@ private enum VoiceNoteCloudFiles {
         guard AppCloud.mayUseCloud(arguments: ProcessInfo.processInfo.arguments, entitled: AppCloud.hasContainerEntitlement), LegacyCloud.mayRead(.personal), let container = FileManager.default.url(
             forUbiquityContainerIdentifier: AppCloud.containerID) else { return nil }
         let directory = container
-            .appendingPathComponent("Documents", isDirectory: true)
-            .appendingPathComponent("VoiceNotes", isDirectory: true)
+            .appending(path: "Documents", directoryHint: .isDirectory)
+            .appending(path: "VoiceNotes", directoryHint: .isDirectory)
         if LegacyCloud.mayWrite(.personal) {
             try? FileManager.default.createDirectory(
                 at: directory,
@@ -1261,13 +1249,13 @@ private enum VoiceNoteCloudFiles {
     static func write(note: VoiceNote, localAudioURL: URL?, includeAudio: Bool) {
         guard LegacyCloud.mayWrite(.personal), let root else { return }
         let stem = note.id.uuidString.lowercased()
-        let audioURL = root.appendingPathComponent(stem).appendingPathExtension("m4a")
-        let metadataURL = root.appendingPathComponent(stem).appendingPathExtension("json")
-        let tombstoneURL = root.appendingPathComponent(stem).appendingPathExtension("deleted")
+        let audioURL = root.appending(path: stem).appendingPathExtension("m4a")
+        let metadataURL = root.appending(path: stem).appendingPathExtension("json")
+        let tombstoneURL = root.appending(path: stem).appendingPathExtension("deleted")
 
         do {
             if includeAudio, let localAudioURL,
-               !FileManager.default.fileExists(atPath: audioURL.path),
+               !FileManager.default.fileExists(atPath: audioURL.path(percentEncoded: false)),
                let audio = try? Data(contentsOf: localAudioURL) {
                 try audio.write(to: audioURL, options: .atomic)
             }
@@ -1284,9 +1272,9 @@ private enum VoiceNoteCloudFiles {
     static func delete(id: UUID, at date: Date) {
         guard LegacyCloud.mayWrite(.personal), let root else { return }
         let stem = id.uuidString.lowercased()
-        let tombstoneURL = root.appendingPathComponent(stem).appendingPathExtension("deleted")
-        let metadataURL = root.appendingPathComponent(stem).appendingPathExtension("json")
-        let audioURL = root.appendingPathComponent(stem).appendingPathExtension("m4a")
+        let tombstoneURL = root.appending(path: stem).appendingPathExtension("deleted")
+        let metadataURL = root.appending(path: stem).appendingPathExtension("json")
+        let audioURL = root.appending(path: stem).appendingPathExtension("m4a")
         do {
             try Data(String(date.timeIntervalSince1970).utf8)
                 .write(to: tombstoneURL, options: .atomic)
@@ -1325,10 +1313,10 @@ private enum VoiceNoteCloudFiles {
             notes.append(note)
 
             guard includeAudio, !note.isWritten else { continue }
-            let localAudio = localAudioDirectory.appendingPathComponent(note.audioFilename)
-            guard !FileManager.default.fileExists(atPath: localAudio.path) else { continue }
+            let localAudio = localAudioDirectory.appending(path: note.audioFilename)
+            guard !FileManager.default.fileExists(atPath: localAudio.path(percentEncoded: false)) else { continue }
             let cloudAudio = root
-                .appendingPathComponent(note.id.uuidString.lowercased())
+                .appending(path: note.id.uuidString.lowercased())
                 .appendingPathExtension("m4a")
             try? FileManager.default.startDownloadingUbiquitousItem(at: cloudAudio)
             if let audio = try? Data(contentsOf: cloudAudio) {
@@ -1343,7 +1331,7 @@ extension VoiceNoteStore: VoiceNoteSyncSource {
     var syncNotes: [VoiceNote] { notes }
 
     func syncAudioFile(_ note: VoiceNote) -> URL? {
-        guard let url = audioURL(for: note), FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard let url = audioURL(for: note), FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
         return url
     }
 

@@ -22,7 +22,7 @@ public enum WhatsAppAction {
     case contacts, groups, linkedAccount
     case vote(chat: String, poll: String, options: [String])
     case createPoll(chat: String, question: String, options: [String], multiple: Bool)
-    case attach(chat: String, file: URL, caption: String, quote: String = "", sender: String = "")
+    case attach(chat: String, file: URL, caption: String, quote: String = "", sender: String = "", mentions: [String] = [])
     case voice(chat: String, file: URL)
     case reply(chat: String, message: String, sender: String, text: String, mentions: [String] = [])
     case forward(chat: String, message: String, to: String)
@@ -43,6 +43,11 @@ extension WhatsAppAction {
     public static func message(_ chat: String, text: String, mentions: [WhatsAppMention]) -> Self {
         let (wire, jids) = WhatsAppMention.outgoing(text, mentions: mentions)
         return .send(chat, wire, mentions: jids)
+    }
+
+    public static func attachment(_ chat: String, file: URL, caption: String, quote: String = "", sender: String = "", mentions: [WhatsAppMention]) -> Self {
+        let (wire, jids) = WhatsAppMention.outgoing(caption, mentions: mentions)
+        return .attach(chat: chat, file: file, caption: wire, quote: quote, sender: sender, mentions: jids)
     }
 
     public func acknowledged(_ data: Data, in chat: String, names: WhatsAppNames) -> Bool {
@@ -80,6 +85,29 @@ extension WhatsAppAction {
               let id = receipt["id"] as? String, !id.isEmpty else { return nil }
         return id
     }
+
+    public var confirmationKind: WhatsAppReply.ActionKind {
+        switch self {
+        case .send, .attach, .voice, .reply:
+            return .send
+        case .edit:
+            return .edit
+        case .forward:
+            return .forward
+        case .timer:
+            return .timer
+        case .createPoll:
+            return .poll
+        case .revoke:
+            return .delete
+        case let .respond(_, _, action, _):
+            return action == .addOption ? .addOption : .cardAction
+        case .select:
+            return .cardAction
+        default:
+            return .cardAction
+        }
+    }
 }
 
 public enum WhatsAppFailure: Error {
@@ -97,11 +125,11 @@ public struct WhatsAppModule {
     }
 
     public static func socketStore(_ directory: URL) throws -> URL {
-        if directory.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
+        if directory.appending(path: ".send.sock").path(percentEncoded: false).utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
             return directory
         }
         var info = stat()
-        guard stat(directory.path, &info) == 0 else { throw CocoaError(.fileNoSuchFile) }
+        guard stat(directory.path(percentEncoded: false), &info) == 0 else { throw CocoaError(.fileNoSuchFile) }
         return URL(filePath: "/.vol/\(UInt32(bitPattern: info.st_dev))/\(info.st_ino)")
     }
 
@@ -126,7 +154,7 @@ public struct WhatsAppModule {
     }
 
     public func process(for action: WhatsAppAction) throws -> Process {
-        var arguments = ["--store", store.path]
+        var arguments = ["--store", store.path(percentEncoded: false)]
         switch action {
         case .pair: arguments += ["auth"]
         case .pairInApp: arguments += ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"]
@@ -198,19 +226,20 @@ public struct WhatsAppModule {
                   Set(options.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }).count == options.count else { throw WhatsAppFailure.invalidConversation }
             arguments += ["--json","send","poll","--to",chat,"--question",question,"--multi",String(multiple ? options.count : 1)]
             arguments += options.flatMap { ["--option",$0] }
-        case let .attach(chat, file, caption, quote, sender):
+        case let .attach(chat, file, caption, quote, sender, mentions):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
-            arguments += ["--json","send","file","--to",chat,"--file",file.path]
+            arguments += ["--json","send","file","--to",chat,"--file",file.path(percentEncoded: false)]
             if !caption.isEmpty { arguments += ["--caption",caption] }
             if !quote.isEmpty {
                 arguments += ["--reply-to", quote]
                 if !sender.isEmpty { try validate(sender); arguments += ["--reply-to-sender", sender] }
             }
+            for jid in mentions { try validate(jid); guard !jid.hasSuffix("@g.us") else { throw WhatsAppFailure.invalidConversation }; arguments += ["--mention", jid] }
         case let .voice(chat,file):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
-            arguments += ["--json","send","voice","--to",chat,"--file",file.path]
+            arguments += ["--json","send","voice","--to",chat,"--file",file.path(percentEncoded: false)]
         case let .reply(chat, message, sender, text, mentions):
             try validate(chat)
             guard !message.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }

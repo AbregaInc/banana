@@ -50,6 +50,14 @@ test('Google Mail transport streams a bounded body and encodes individual resour
  const oversized=createGoogle({},async()=>new Response('small',{headers:{'content-length':String(41*1024*1024)}}));
  await assert.rejects(oversized.mailRead('access',{resource:'profile',query:[]}),{name:'GoogleError'});
 });
+test('the send-as list is one fixed read with no id or query, at the settings path',async()=>{
+ assert.deepEqual(parseMailRead(request({resource:'sendAs'})),{email:'noor@plan.example',resource:'sendAs',id:null,attachmentID:null,query:[]});
+ for(const extra of [{resource:'sendAs',id:'alias@plan.example'},{resource:'sendAs',query:[{name:'maxResults',value:'5'}]}])assert.equal(parseMailRead(request(extra)),null);
+ let captured;
+ const google=createGoogle({},async url=>{captured=url;return Response.json({sendAs:[]});});
+ await google.mailRead('access',{resource:'sendAs',query:[]});
+ assert.equal(captured,'https://gmail.googleapis.com/gmail/v1/users/me/settings/sendAs?');
+});
 test('queued reads recheck revoked grants before contacting Gmail',async()=>{
  const s=setup(),a=await signed(s);let reads=0;
  s.google.mailRead=async()=>{reads++;return {status:200,body:{}};};

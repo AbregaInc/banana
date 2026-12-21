@@ -47,9 +47,9 @@ final class SearchRedrawProbe: ObservableObject {
             "searchMode": searchMode, "conversationShowing": PageChrome.shared.showAssistant, "renders": renders,
         ]
         let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("search-redraw-probe.json")
+            .appending(path: "search-redraw-probe.json")
         try? JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic)
-        print("SEARCH_REDRAW_PROBE \(url.path)")
+        print("SEARCH_REDRAW_PROBE \(url.path(percentEncoded: false))")
         summary = "searchMode=\(searchMode) updates=\(updates) searchPublications=\(searchPublications) " +
             "ShellSearchResults=\(renders["ShellSearchResults", default: 0])"
     }

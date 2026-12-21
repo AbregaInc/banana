@@ -360,12 +360,12 @@ private struct ShellFieldRow: View {
         HStack(spacing: 0) {
             Button { session.reply(.replyAll) } label: {
                 HStack(spacing: DS.Space.s) {
-                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(.secondary)
+                    Image(systemName: "arrowshape.turn.up.left").foregroundStyle(DS.Palette.quietText)
                     ViewThatFits(in: .horizontal) {
                         Text("Reply or ask").fixedSize()
                         Text("Reply").fixedSize()
                         Color.clear.frame(width: 0, height: 1)
-                    }.foregroundStyle(.secondary)
+                    }.foregroundStyle(DS.Palette.quietText)
                     Spacer(minLength: 0)
                 }
                 .padding(.leading, DS.Space.l)
@@ -375,7 +375,7 @@ private struct ShellFieldRow: View {
             }
             .buttonStyle(.plain)
             .disabled(!session.allowsComposing)
-            .accessibilityLabel("Reply")
+            .accessibilityLabel(MailReplyAudience.spoken(MailReplyAudience.answeringEveryone(in: session.navigation.reader?.conversation)))
             .accessibilityIdentifier("shell.reply")
             #if BANANA_MODULE_PODCASTS
             if showsChip { ShellPlayerChip().padding(.trailing, 4) }
@@ -394,7 +394,7 @@ private struct ShellFieldRow: View {
             }
             .buttonStyle(.glass)
             .buttonBorderShape(.circle)
-            .tint(DS.Palette.accent)
+            .tint(.primary)
             .disabled(!session.canPerform(.done))
             .accessibilityLabel("Archive")
             .accessibilityIdentifier("shell.archive")
@@ -905,7 +905,7 @@ private struct ShellPageModifier: ViewModifier {
             .scrollEdgeEffectStyle(bottomBar ? .soft : .automatic, for: .bottom)
             .modifier(ShellToastInsetProvider())
             .toolbarVisibility(switcher ? .automatic : .hidden, for: .tabBar)
-            .background(TabBarHider(shows: switcher))
+            .background { TabBarHider(shows: switcher) }
     }
 }
 

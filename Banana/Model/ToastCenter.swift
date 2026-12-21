@@ -39,8 +39,10 @@ final class ToastCenter: ObservableObject {
     private var pendingCommit: (() async -> Void)?
     private var expiry: Task<Void, Never>?
     private var observers: [NSObjectProtocol] = []
+    private let announce: @MainActor (String) -> Void
 
-    init() {
+    init(announce: @escaping @MainActor (String) -> Void = { AccessibilityNotification.Announcement($0).post() }) {
+        self.announce = announce
         #if os(iOS)
         let name = UIApplication.didEnterBackgroundNotification
         #else
@@ -173,6 +175,7 @@ final class ToastCenter: ObservableObject {
                       window: Duration? = nil, hostID: UUID? = nil) {
         undoAction = undo
         toast = Toast(message: message, canUndo: undo != nil, actionTitle: actionTitle, hostID: hostID)
+        announce(message)
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: window ?? Self.window)

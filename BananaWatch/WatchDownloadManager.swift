@@ -158,7 +158,7 @@ extension WatchDownloadManager: URLSessionDownloadDelegate {
 
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didFinishDownloadingTo location: URL) {
-        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let staged = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try? FileManager.default.moveItem(at: location, to: staged)
         let id = downloadTask.taskIdentifier
         Self.lastBucket.withLock { $0[id] = nil }

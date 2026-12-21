@@ -66,7 +66,6 @@ extension Intelligence {
 extension Intelligence {
     static var current: Availability {
         #if canImport(FoundationModels)
-        guard #available(iOS 26.0, macOS 26.0, *) else { return .nothing }
         var availability = Availability()
         availability.deviceAvailable = SystemLanguageModel.default.availability == .available
 
@@ -96,7 +95,6 @@ extension Intelligence {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26.0, macOS 26.0, *)
 extension Intelligence {
     static func session(for need: Need,
                         instructions: String,
@@ -156,7 +154,7 @@ extension Intelligence {
         try await withThrowingTaskGroup(of: T.self) { group in
             group.addTask { try await operation() }
             group.addTask {
-                try await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+                try await Task.sleep(for: .seconds(seconds))
                 throw TimedOut()
             }
             defer { group.cancelAll() }
@@ -176,8 +174,8 @@ enum CloudModelGuard {
     private static var directory: URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     }
-    private static var inFlightURL: URL { directory.appendingPathComponent("cloud-model-call-in-flight") }
-    private static var blockedURL: URL { directory.appendingPathComponent("cloud-model-blocked-os") }
+    private static var inFlightURL: URL { directory.appending(path: "cloud-model-call-in-flight") }
+    private static var blockedURL: URL { directory.appending(path: "cloud-model-blocked-os") }
 
     static var osBuild: String {
         let v = ProcessInfo.processInfo.operatingSystemVersion
@@ -190,7 +188,7 @@ enum CloudModelGuard {
 
     @discardableResult
     static func checkAtLaunch() -> Bool {
-        guard FileManager.default.fileExists(atPath: inFlightURL.path) else { return false }
+        guard FileManager.default.fileExists(atPath: inFlightURL.path(percentEncoded: false)) else { return false }
         try? FileManager.default.removeItem(at: inFlightURL)
         try? osBuild.write(to: blockedURL, atomically: true, encoding: .utf8)
         return true

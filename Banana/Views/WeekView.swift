@@ -274,7 +274,6 @@ struct MacWeekView: View {
     }()
 
     @State private var visibleSmartRevision = 0
-    @State private var showSettings = false
     @State private var editing: Routine?
     @State private var movingOccurrence: Occurrence?
     @State private var inspectingCue: Occurrence?
@@ -287,8 +286,7 @@ struct MacWeekView: View {
     @State private var dragDayShift: Int = 0
     @State private var pendingRecurringMove: PendingEventMove?
     @State private var moveError: String?
-    @State private var optimisticStart: [String: Date] = [:]
-    @State private var savingEventIDs: Set<String> = []
+    @State private var moveState = CalendarEventMoveState()
     @State private var deletingMeeting: PendingEventDelete?
     @State private var mountedOverdueReminders: [Occurrence]?
     private var overdueReminders: [Occurrence] {
@@ -308,13 +306,6 @@ struct MacWeekView: View {
     @State private var draftSelection: MacGridSelection?
     @State private var weekOffset = 0
     @State private var loading = CalendarPageLoading()
-    private static let nativeViewport: Bool = {
-        #if DEBUG
-        !ProcessInfo.processInfo.arguments.contains("--calendar-reference-mac")
-        #else
-        true
-        #endif
-    }()
     @State private var nativeInitialOffset: CGFloat?
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
@@ -363,6 +354,7 @@ struct MacWeekView: View {
                             items: macViewportItems(width: geometry.size.width, now: now),
                             contentSize: CGSize(width: geometry.size.width, height: gridHeight),
                             background: AnyView(timeGrid(now: now)),
+                            backgroundKey: macViewportBackgroundKey(now: now),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
@@ -410,7 +402,6 @@ struct MacWeekView: View {
             .macToolbarLeading { plannerPaging }
             .macToolbarStatus { plannerStatus }
             .macToolbarActions { plannerActions }
-            .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
             .sheet(item: $eventSheet) {
                 CalendarEventSheetView(sheet: $0) {
                     Task {
@@ -448,39 +439,13 @@ struct MacWeekView: View {
                 }
                 Button("Cancel", role: .cancel) { deletingMeeting = nil }
             }
-            .confirmationDialog(
-                "This event repeats",
-                isPresented: Binding(get: { pendingRecurringMove != nil },
-                                     set: { if !$0 { pendingRecurringMove = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("Move this event only") {
-                    if let move = pendingRecurringMove {
-                        commitMove(move.meeting, occurrenceID: move.occurrenceID,
-                                   to: move.newStart, span: .thisEvent)
-                    }
-                    pendingRecurringMove = nil
-                }
-                Button("Move entire series") {
-                    if let move = pendingRecurringMove {
-                        commitMove(move.meeting, occurrenceID: move.occurrenceID,
-                                   to: move.newStart, span: .allEvents)
-                    }
-                    pendingRecurringMove = nil
-                }
-                Button("Cancel", role: .cancel) { pendingRecurringMove = nil }
-            } message: {
-                if let move = pendingRecurringMove {
-                    Text("Move “\(move.meeting.title)” to \(move.newStart.formatted(.dateTime.weekday().hour().minute()))?")
-                }
-            }
-            .modifier(CalendarMoveRecoveryModifier(smart: smart))
-            .alert("Couldn't move that event",
-                   isPresented: Binding(get: { moveError != nil }, set: { if !$0 { moveError = nil } })) {
-                Button("OK", role: .cancel) { moveError = nil }
-            } message: {
-                Text(moveError ?? "")
-            }
+            .modifier(CalendarMoveDialogsModifier(
+                pendingRecurringMove: $pendingRecurringMove,
+                moveState: $moveState,
+                moveError: $moveError,
+                smart: smart,
+                occurrences: occurrences
+            ))
             .sheet(item: $movingOccurrence, onDismiss: runAfterSheet) { occurrence in
                 OccurrenceTimeSheet(title: "Move \(occurrence.title)", initial: occurrence.start) { newStart in
                     if let key = occurrence.occurrenceKey {
@@ -493,69 +458,32 @@ struct MacWeekView: View {
                                                                         occurrenceID: occurrence.id,
                                                                         newStart: newStart)
                             } else {
-                                commitMove(meeting, occurrenceID: occurrence.id, to: newStart, span: .thisEvent)
+                                CalendarMoveCoordinator.commitMove(
+                                    meeting, occurrenceID: occurrence.id, to: newStart, span: .thisEvent,
+                                    moveState: $moveState, moveError: $moveError,
+                                    smart: smart, occurrences: occurrences
+                                )
                             }
                         }
                     }
                 }
             }
-            .sheet(item: $inspectingCue, onDismiss: runAfterSheet) { occurrence in
-                if let routine = routine(of: occurrence) {
-                    CueOccurrenceSheet(occurrence: occurrence, routine: routine, plan: smart.plan) { action in
-                        switch action {
-                        case .move: afterSheet = { movingOccurrence = occurrence }
-                        case .edit: afterSheet = { editing = routine }
-                        case .addAnother: afterSheet = { addingExtraFor = routine }
-                        }
-                    }
-                    .frame(minWidth: 380, minHeight: 380)
-                }
-            }
-            .sheet(item: $addingExtraFor) { routine in
-                OccurrenceTimeSheet(title: "Add \(routine.name)", initial: Date().addingTimeInterval(3600)) { start in
-                    ExceptionStore.shared.addExtra(seriesID: routine.id.uuidString, start: start)
-                    Task { await occurrences.recompute() }
-                }
-            }
-            .confirmationDialog(
-                "This event hasn\u{2019}t been saved",
-                isPresented: Binding(get: { failedWriteToResolve != nil },
-                                     set: { if !$0 { failedWriteToResolve = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("Try again") {
-                    if let ticket = failedWriteToResolve { occurrences.retryPendingWrite(ticket) }
-                    failedWriteToResolve = nil
-                }
-                Button("Discard", role: .destructive) {
-                    if let ticket = failedWriteToResolve { occurrences.discardPendingWrite(ticket) }
-                    failedWriteToResolve = nil
-                }
-                Button("Keep for later", role: .cancel) { failedWriteToResolve = nil }
-            } message: {
-                Text(failedWriteToResolve
-                        .flatMap { occurrences.pendingWrites.entry($0)?.lastError }
-                        ?? "It couldn\u{2019}t be written to your calendar.")
-            }
-            .sheet(item: $reschedulingTask) { occurrence in
-                OccurrenceTimeSheet(
-                    title: "Reschedule \(occurrence.title)",
-                    initial: occurrence.hasScheduledTime
-                        ? occurrence.start
-                        : Date().addingTimeInterval(3_600)
-                ) { newDue in
-                    if let id = occurrence.reminderID {
-                        Task { await occurrences.rescheduleTask(reminderID: id, to: newDue) }
-                    }
-                }
-            }
-            .sheet(item: $editingTask) { occurrence in
-                if let id = occurrence.reminderID {
-                    NewTaskSheet(reminderID: id, editingOccurrenceID: occurrence.id, title: occurrence.title,
-                                 tick: (occurrence.completed, { TaskTick.toggle(occurrence) }),
-                                 missed: NewTaskSheet.Missed(occurrence))
-                }
-            }
+            .modifier(CalendarSharedSheetsModifier(
+                editing: $editing,
+                inspectingCue: $inspectingCue,
+                addingExtraFor: $addingExtraFor,
+                reschedulingTask: $reschedulingTask,
+                editingTask: $editingTask,
+                afterCueSheet: $afterSheet,
+                smart: smart,
+                occurrences: occurrences,
+                routines: routines,
+                onMoveCue: { movingOccurrence = $0 }
+            ))
+            .modifier(CalendarFailedWriteDialogModifier(
+                failedWriteToResolve: $failedWriteToResolve,
+                occurrences: occurrences
+            ))
             .onAdd(.event, .reminder, .alarm) { kind in
                 switch kind {
                 case .event:
@@ -707,14 +635,6 @@ struct MacWeekView: View {
         }
         #endif
         visibleSmartRevision &+= 1
-    }
-
-    private var headerLabel: String {
-        if dayMode { return weekOffset == 0 ? "TODAY" : "DAY OF" }
-        if weekSpan.isAlignedWeek {
-            return weekOffset == 0 ? "THIS WEEK" : "WEEK OF"
-        }
-        return weekOffset == 0 ? "NEXT \(weekSpan.rawValue) DAYS" : "\(weekSpan.rawValue) DAYS FROM"
     }
 
     private var plannerPaging: some View {
@@ -914,7 +834,7 @@ struct MacWeekView: View {
                                 }
                             }
                             if day.isToday, attention.count > 0 {
-                                PlanAttentionChips(desktop: true)
+                                PlanAttentionChips(desktop: true, onOpenRoutine: { inspectingCue = $0 })
                                     .frame(maxWidth: .infinity, minHeight: reminderRowHeight - 3, alignment: .leading)
                             }
                             if folded || (remindersExpanded && line.count > maxVisibleReminderRows) {
@@ -953,11 +873,89 @@ struct MacWeekView: View {
         #endif
     }()
 
-    private struct MacViewportTravelBand {
+    private struct MacViewportTravelBand: Equatable, Hashable {
         let y: CGFloat
         let height: CGFloat
         let minutes: Int
         let detail: TravelLegDetail?
+    }
+
+    private struct MacViewportRect: Equatable, Hashable {
+        let minX: CGFloat
+        let minY: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+
+        init(_ rect: CGRect) {
+            minX = rect.minX
+            minY = rect.minY
+            width = rect.width
+            height = rect.height
+        }
+    }
+
+    private struct MacViewportBackgroundDayKey: Equatable, Hashable {
+        let date: Date
+        let isToday: Bool
+        let blockedTint: Color?
+    }
+
+    private struct MacViewportBackgroundKey: Equatable, Hashable {
+        let days: [MacViewportBackgroundDayKey]
+        let secondaryZoneID: String?
+        let todayNow: Date?
+        let draftSelection: MacGridSelection?
+        let hourHeight: CGFloat
+    }
+
+    private struct MacViewportEventContentKey: Equatable, Hashable {
+        let occurrence: Occurrence
+        let eventFrame: MacViewportRect
+        let localFrame: MacViewportRect
+        let columnWidth: CGFloat
+        let dayDate: Date
+        let blocked: Bool
+        let outbound: MacViewportTravelBand?
+        let returning: MacViewportTravelBand?
+        let returnCaption: String?
+        let tint: Color
+        let ribbons: [Color]
+        let displayStart: Date
+        let optimisticStart: Date?
+        let isSaving: Bool
+        let isDragging: Bool
+        let dragOffsetY: CGFloat
+        let dragDayShift: Int
+    }
+
+    private struct MacViewportOverflowContentKey: Equatable, Hashable {
+        let start: Date
+        let hidden: Int
+        let items: [Occurrence]
+        let itemTints: [Color]
+        let columnWidth: CGFloat
+    }
+
+    private struct MacViewportNowContentKey: Equatable, Hashable {
+        let isToday: Bool
+    }
+
+    private func macViewportBackgroundKey(now: Date) -> MacViewportBackgroundKey {
+        let includesToday = days.contains(where: \.isToday)
+        return MacViewportBackgroundKey(
+            days: days.map { day in
+                let blockedBy = day.items.first(where: \.blocksWholeDay)
+                return MacViewportBackgroundDayKey(
+                    date: day.date,
+                    isToday: day.isToday,
+                    blockedTint: blockedBy.map { blockTint(for: $0) }
+                )
+            },
+            secondaryZoneID: secondaryZone?.identifier,
+            todayNow: includesToday ? now : nil,
+            draftSelection: draftSelection,
+            hourHeight: hourHeight
+        )
     }
 
     private func macViewportItems(width: CGFloat, now: Date) -> [CalendarMacViewportItem] {
@@ -968,13 +966,14 @@ struct MacWeekView: View {
             let placements = layout.placements
             let neighbors = CalendarMacLaneNeighbors.make(placements.map {
                 .init(lane: $0.lane, start: $0.occurrence.start, end: $0.occurrence.resolvedEnd,
-                      displayedStart: displayStart($0.occurrence))
+                      displayedStart: moveState.displayStart($0.occurrence))
             })
             let dayKey = Occurrence.dayKey(day.date)
             let blocked = day.items.contains(where: \.blocksWholeDay)
             let events = zip(placements, neighbors).map { placement, neighbor in
                 let x = laneX(totalWidth: columnWidth, lane: placement.lane, lanes: placement.laneCount)
-                let y = gridY(for: displayStart(placement.occurrence), on: day.date)
+                let displayStart = moveState.displayStart(placement.occurrence)
+                let y = gridY(for: displayStart, on: day.date)
                 let blockWidth = laneWidth(totalWidth: columnWidth, lanes: placement.laneCount) * CGFloat(placement.laneSpan) + 2 * CGFloat(placement.laneSpan - 1)
                 let room = neighbor.nextDisplayedStart.map { gridY(for: $0, on: day.date) - y }
                 let height = min(blockHeight(for: placement.occurrence, on: day.date, endingAt: neighbor.visualEnd),
@@ -982,6 +981,7 @@ struct MacWeekView: View {
                 let eventFrame = CGRect(x: x, y: y, width: blockWidth, height: height)
                 let outward: MacViewportTravelBand?
                 let returning: MacViewportTravelBand?
+                let returnCaption: String?
                 var top = y
                 var bottom = y + height
                 if let outbound = outboundBand(forGrid: placement.occurrence) {
@@ -996,15 +996,45 @@ struct MacWeekView: View {
                     let returnEnd = ret.end ?? ret.start
                     let bandTop = max(gridY(for: ret.start, on: day.date), y + height)
                     let bandHeight = max(6, gridY(for: returnEnd, on: day.date) - bandTop)
-                    returning = .init(y: bandTop, height: bandHeight,
-                                      minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60), detail: ret.travel)
+                    let mins = Int(returnEnd.timeIntervalSince(ret.start) / 60)
+                    returning = .init(y: bandTop, height: bandHeight, minutes: mins, detail: ret.travel)
                     bottom = max(bottom, bandTop + bandHeight)
-                } else { returning = nil }
+                    if height >= DS.Event.twoLineMinHeight {
+                        returnCaption = height >= 48 ? "Home by \(TimeRangeText.time(ret.start)) · \(mins) min"
+                            : TimeRangeText.time(ret.start)
+                    } else { returnCaption = nil }
+                } else {
+                    returning = nil
+                    returnCaption = nil
+                }
                 let localFrame = CGRect(x: x, y: top, width: blockWidth, height: bottom - top)
                 let frame = localFrame.offsetBy(dx: timeGutterWidth + CGFloat(dayIndex) * columnWidth, dy: 0)
+                let tint = blockTint(for: placement.occurrence)
+                let ribbons = EventStateStyle.ribbonColors(placement.occurrence, tint: tint, colors: smart.calendarColorHex)
+                let isDragging = draggingEventID == placement.occurrence.id
+                let contentKey = MacViewportEventContentKey(
+                    occurrence: placement.occurrence,
+                    eventFrame: MacViewportRect(eventFrame),
+                    localFrame: MacViewportRect(localFrame),
+                    columnWidth: columnWidth,
+                    dayDate: day.date,
+                    blocked: blocked,
+                    outbound: outward,
+                    returning: returning,
+                    returnCaption: returnCaption,
+                    tint: tint,
+                    ribbons: ribbons,
+                    displayStart: displayStart,
+                    optimisticStart: moveState.optimisticStart[placement.occurrence.id],
+                    isSaving: moveState.isSaving(placement.occurrence.id),
+                    isDragging: isDragging,
+                    dragOffsetY: isDragging ? dragOffsetY : 0,
+                    dragDayShift: isDragging ? dragDayShift : 0
+                )
                 return CalendarMacViewportItem(
                     id: dayKey + "|" + placement.occurrence.id,
-                    frame: frame, zIndex: draggingEventID == placement.occurrence.id ? 3 : 0) {
+                    frame: frame, zIndex: isDragging ? 3 : 0,
+                    contentKey: contentKey) {
                         AnyView(macPlacementLayer(placement, frame: eventFrame, outbound: outward, returning: returning,
                                                   day: day.date, width: columnWidth)
                             .frame(width: columnWidth, height: gridHeight, alignment: .topLeading)
@@ -1016,11 +1046,19 @@ struct MacWeekView: View {
             }
             let overflow = layout.overflow.map { cluster in
                 let x = max(4, columnWidth - 34)
+                let contentKey = MacViewportOverflowContentKey(
+                    start: cluster.start,
+                    hidden: cluster.hidden,
+                    items: cluster.items,
+                    itemTints: cluster.items.map { blockTint(for: $0) },
+                    columnWidth: columnWidth
+                )
                 return CalendarMacViewportItem(
                     id: dayKey + "|overflow|" + String(describing: cluster.id),
                     frame: CGRect(x: timeGutterWidth + CGFloat(dayIndex) * columnWidth + x,
                                   y: gridY(for: cluster.start, on: day.date) + 2,
-                                  width: max(1, columnWidth - x), height: 26), zIndex: 2) {
+                                  width: max(1, columnWidth - x), height: 26), zIndex: 2,
+                    contentKey: contentKey) {
                     AnyView(macOverflowControl(cluster, width: columnWidth)
                         .frame(width: columnWidth, height: 26, alignment: .topLeading)
                         .offset(x: -x)
@@ -1035,7 +1073,8 @@ struct MacWeekView: View {
                     frame: CGRect(x: timeGutterWidth + CGFloat(dayIndex) * columnWidth,
                                   y: day.isToday ? y - 3.5 : y,
                                   width: columnWidth, height: day.isToday ? 7 : 1),
-                    zIndex: 1, allowsHitTesting: false) {
+                    zIndex: 1, allowsHitTesting: false,
+                    contentKey: MacViewportNowContentKey(isToday: day.isToday)) {
                         AnyView(Group {
                             if day.isToday {
                                 HStack(spacing: 0) {
@@ -1283,12 +1322,12 @@ struct MacWeekView: View {
                 eventContent
                     .modifier(CalendarEventDragFeedback(
                         enabled: placement.occurrence.behavior == .event && placement.occurrence.meeting != nil && placement.occurrence.pendingWriteID == nil,
-                        columnWidth: width, showProgress: savingEventIDs.contains(placement.occurrence.id),
+                        columnWidth: width, showProgress: moveState.isSaving(placement.occurrence.id),
                         finish: { finishMoveGesture(for: placement.occurrence, on: day,
                             translation: $0, columnWidth: width) }))
                     .offset(x: frame.minX,
                             y: frame.minY)
-                    .animation(.snappy(duration: 0.18), value: optimisticStart[placement.occurrence.id])
+                    .animation(.snappy(duration: 0.18), value: moveState.optimisticStart[placement.occurrence.id])
             } else {
                 let isDragging = draggingEventID == placement.occurrence.id
                 eventContent
@@ -1296,7 +1335,7 @@ struct MacWeekView: View {
                 .shadow(color: .black.opacity(isDragging ? 0.25 : 0), radius: isDragging ? 6 : 0, y: 3)
                 .zIndex(isDragging ? 1 : 0)
                 .overlay(alignment: .topTrailing) {
-                    if savingEventIDs.contains(placement.occurrence.id) {
+                    if moveState.isSaving(placement.occurrence.id) {
                         ProgressView()
                             .controlSize(.small)
                             .padding(3)
@@ -1308,7 +1347,7 @@ struct MacWeekView: View {
                     y: frame.minY
                         + (isDragging ? dragOffsetY : 0)
                 )
-                .animation(.snappy(duration: 0.18), value: optimisticStart[placement.occurrence.id])
+                .animation(.snappy(duration: 0.18), value: moveState.optimisticStart[placement.occurrence.id])
                 .gesture(moveGesture(for: placement.occurrence, on: day, columnWidth: width))
             }
         }
@@ -1325,7 +1364,7 @@ struct MacWeekView: View {
             returnCaption = height >= 48 ? "Home by \(TimeRangeText.time(ret.start)) · \(mins) min"
                 : TimeRangeText.time(ret.start)
         } else { returnCaption = nil }
-        let start = displayStart(occurrence)
+        let start = moveState.displayStart(occurrence)
         let end = start.addingTimeInterval(occurrence.resolvedEnd.timeIntervalSince(occurrence.start))
         let timeRange = TimeRangeText.compact(start, end)
         let paint = CalendarEventPaint(occurrence: occurrence, tint: tint, ribbons: ribbons,
@@ -1373,7 +1412,7 @@ struct MacWeekView: View {
             .padding(.horizontal, DS.Space.s - 2)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             .background(solid ? tint : outlined ? Color.clear : tint.opacity(DS.Event.fill), in: shape)
-            .overlay(shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1))
+            .overlay { shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1) }
         }
         .buttonStyle(.plain)
         .opacity(occurrence.completed || occurrence.skipped ? 0.48 : 1)
@@ -1477,15 +1516,15 @@ struct MacWeekView: View {
             Task { await MacCommandCenter.shared.reply(to: meeting, with: response) }
             #else
             Task {
-                if response == .declined {
-                    await InvitationReply.decline(meeting)
-                } else {
-                    do {
+                do {
+                    if response == .declined {
+                        try await InvitationReply.decline(meeting)
+                    } else {
                         try await InvitationReply.send(response, to: meeting)
                         ToastCenter.shared.notify(response.confirmation(title: meeting.title))
-                    } catch {
-                        ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                     }
+                } catch {
+                    ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
                 }
             }
             #endif
@@ -1825,11 +1864,11 @@ struct MacWeekView: View {
                                on day: Date,
                                preferred: CGFloat,
                                neighbors: [CalendarMacLaneNeighbors.Result]? = nil) -> CGFloat {
-        let start = displayStart(placement.occurrence)
+        let start = moveState.displayStart(placement.occurrence)
         var top = preferred
         for (index, other) in placements.enumerated() where other.lane == placement.lane
             && other.occurrence.id != placement.occurrence.id {
-            let otherStart = displayStart(other.occurrence)
+            let otherStart = moveState.displayStart(other.occurrence)
             guard otherStart < start else { continue }
             let end = neighbors?[index].visualEnd ?? visualEnd(for: other, among: placements)
             let bottom = gridY(for: otherStart, on: day)
@@ -1843,28 +1882,6 @@ struct MacWeekView: View {
         guard occurrence.behavior == .event, let meeting = occurrence.meeting else { return nil }
         let departure = meeting.end ?? meeting.start
         return occurrences.returnTravel(startingAt: departure)
-    }
-
-    private func commitMove(_ meeting: MeetingInfo, occurrenceID: String, to newStart: Date, span: CalendarEditSpan) {
-        optimisticStart[occurrenceID] = newStart
-        savingEventIDs.insert(occurrenceID)
-        Task { @MainActor in
-            let failure = await smart.moveMeeting(meeting, to: newStart, span: span)
-            savingEventIDs.remove(occurrenceID)
-            if let failure {
-                optimisticStart[occurrenceID] = nil
-                moveError = failure
-            } else {
-                ToastCenter.shared.offerMoveUndo(meeting, from: meeting.start, to: newStart,
-                                                         span: span, smart: smart)
-                await occurrences.recompute()
-                optimisticStart[occurrenceID] = nil
-            }
-        }
-    }
-
-    private func displayStart(_ occ: Occurrence) -> Date {
-        optimisticStart[occ.id] ?? occ.start
     }
 
     private func moveGesture(for occ: Occurrence, on day: Date, columnWidth: CGFloat) -> some Gesture {
@@ -1894,7 +1911,11 @@ struct MacWeekView: View {
                                                     occurrenceID: occ.id,
                                                     newStart: newStart)
         } else {
-            commitMove(meeting, occurrenceID: occ.id, to: newStart, span: .thisEvent)
+            CalendarMoveCoordinator.commitMove(
+                meeting, occurrenceID: occ.id, to: newStart, span: .thisEvent,
+                moveState: $moveState, moveError: $moveError,
+                smart: smart, occurrences: occurrences
+            )
         }
     }
 
@@ -1989,7 +2010,23 @@ struct MacWeekView: View {
 
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { moveWeek(periodOffset(to: start) - weekOffset) }
-        guard !target.cancelled, target.eventID != nil else { return }
+        guard !target.cancelled else { return }
+        if let taskID = target.taskID {
+            var task = occurrences.occurrences.first(where: {
+                $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+            })
+            if task == nil {
+                await occurrences.recompute()
+                task = occurrences.occurrences.first(where: {
+                    $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+                })
+            }
+            guard let task else { return }
+            if target.start == nil { moveWeek(periodOffset(to: task.start) - weekOffset) }
+            if task.reminderID != nil { editingTask = task }
+            return
+        }
+        guard target.eventID != nil else { return }
         var meeting = BookingPushes.meeting(for: target)
         if meeting == nil {
             await smart.refreshCalendar()
@@ -2170,7 +2207,7 @@ private struct MacNewEventRequest: Identifiable {
     var phrase: String? = nil
 }
 
-private struct MacGridSelection {
+private struct MacGridSelection: Equatable, Hashable {
     let day: Date
     let start: Date
     let durationMinutes: Int
@@ -3649,30 +3686,7 @@ struct WeekView: View {
     @State private var dragDayShift: Int = 0
     @State private var pendingRecurringMove: PendingEventMove?
     @State private var moveError: String?
-    @State private var optimisticStart: [String: Date] = [:]
-    @State private var savingEventIDs: Set<String> = []
-
-    private func commitMove(_ meeting: MeetingInfo, occurrenceID: String, to newStart: Date, span: CalendarEditSpan) {
-        optimisticStart[occurrenceID] = newStart
-        savingEventIDs.insert(occurrenceID)
-        Task { @MainActor in
-            let failure = await smart.moveMeeting(meeting, to: newStart, span: span)
-            savingEventIDs.remove(occurrenceID)
-            if let failure {
-                optimisticStart[occurrenceID] = nil
-                moveError = failure
-            } else {
-                ToastCenter.shared.offerMoveUndo(meeting, from: meeting.start, to: newStart,
-                                                         span: span, smart: smart)
-                await occurrences.recompute()
-                optimisticStart[occurrenceID] = nil
-            }
-        }
-    }
-
-    private func displayStart(_ occ: Occurrence) -> Date {
-        optimisticStart[occ.id] ?? occ.start
-    }
+    @State private var moveState = CalendarEventMoveState()
     @State private var showBriefing = false
     @State private var showingAvailability = false
     @State private var days: [DayData] = []
@@ -3772,7 +3786,6 @@ struct WeekView: View {
         false
         #endif
     }()
-    struct Geo: Equatable { var content: CGFloat; var container: CGFloat }
 
     var body: some View {
 
@@ -3783,50 +3796,22 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
-            .confirmationDialog(
-                "This event repeats",
-                isPresented: Binding(get: { pendingRecurringMove != nil },
-                                     set: { if !$0 { pendingRecurringMove = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("Move this event only") {
-                    if let move = pendingRecurringMove {
-                        commitMove(move.meeting, occurrenceID: move.occurrenceID,
-                                   to: move.newStart, span: .thisEvent)
-                    }
-                    pendingRecurringMove = nil
-                }
-                Button("Move entire series") {
-                    if let move = pendingRecurringMove {
-                        commitMove(move.meeting, occurrenceID: move.occurrenceID,
-                                   to: move.newStart, span: .allEvents)
-                    }
-                    pendingRecurringMove = nil
-                }
-                Button("Cancel", role: .cancel) { pendingRecurringMove = nil }
-            } message: {
-                if let move = pendingRecurringMove {
-                    Text("Move \u{201C}\(move.meeting.title)\u{201D} to \(move.newStart.formatted(.dateTime.weekday().hour().minute()))?")
-                }
-            }
-            .modifier(CalendarMoveRecoveryModifier(smart: smart))
-            .alert("Couldn\u{2019}t move that event",
-                   isPresented: Binding(get: { moveError != nil }, set: { if !$0 { moveError = nil } })) {
-                Button("OK", role: .cancel) { moveError = nil }
-            } message: {
-                Text(moveError ?? "")
-            }
+            .modifier(CalendarMoveDialogsModifier(
+                pendingRecurringMove: $pendingRecurringMove,
+                moveState: $moveState,
+                moveError: $moveError,
+                smart: smart,
+                occurrences: occurrences
+            ))
             .navigationBarTitleDisplayMode(.inline)
             .toolbarVisibility(bottomBarShell && !verticalBarShell ? .hidden : .automatic, for: .navigationBar)
             .safeAreaInset(edge: .top, spacing: 0) {
                 if bottomBarShell {
-                    VStack(spacing: 0) {
-                        if !titleRowInBar { mobileTopRow }
-                    }
-                    .frame(maxWidth: .infinity)
-                    .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
+                    mobileTopRow
+                        .frame(maxWidth: .infinity)
+                        .anchorPreference(key: ShellPageHeaderBounds.self, value: .bounds) { [.plan: $0] }
                 }
             }
             .toolbar {
@@ -3856,11 +3841,6 @@ struct WeekView: View {
                     }
                     .sharedBackgroundVisibility(.hidden)
                 } else if verticalBarShell {
-                    if titleRowInBar {
-                        ToolbarItem(placement: .topBarLeading) { mobileTopRow }
-                            .sharedBackgroundVisibility(.hidden)
-                            .horizontalBarOnly()
-                    }
                     ToolbarItem(placement: .topBarTrailing) {
                         MoreMenu(identifier: "mobile.week.more", accessibilityName: "Plan options") {
                             if booking.canShare { BookingShareButton() }
@@ -3926,7 +3906,6 @@ struct WeekView: View {
                     await openFromPush(pending)
                 }
             }
-            .sheet(item: $editing) { RoutineEditorView(draft: $0, isNew: false) }
             .sheet(item: $eventSheet) { eventDetail($0) }
             #if DEBUG
             .task {
@@ -3936,43 +3915,22 @@ struct WeekView: View {
                 }
             }
             #endif
-            .sheet(item: $inspectingCue, onDismiss: {
-                afterCueSheet?()
-                afterCueSheet = nil
-            }) { occ in
-                if let routine = routines.routines.first(where: { $0.id == occ.routineID }) {
-                    CueOccurrenceSheet(occurrence: occ, routine: routine, plan: smart.plan) { action in
-                        switch action {
-                        case .move: afterCueSheet = { movingOcc = occ }
-                        case .edit: afterCueSheet = { editing = routine }
-                        case .addAnother: afterCueSheet = { addingExtraFor = routine }
-                        }
-                    }
-                }
-            }
+            .modifier(CalendarSharedSheetsModifier(
+                editing: $editing,
+                inspectingCue: $inspectingCue,
+                addingExtraFor: $addingExtraFor,
+                reschedulingTask: $reschedulingTask,
+                editingTask: $editingTask,
+                afterCueSheet: $afterCueSheet,
+                smart: smart,
+                occurrences: occurrences,
+                routines: routines,
+                onMoveCue: { movingOcc = $0 }
+            ))
             .sheet(item: $movingOcc) { occ in
                 OccurrenceTimeSheet(title: "Move \(occ.title)", initial: occ.start) { newStart in
                     if let key = occ.occurrenceKey { ExceptionStore.shared.reschedule(key, to: newStart) }
                     Task { await occurrences.recompute() }
-                }
-            }
-            .sheet(item: $addingExtraFor) { routine in
-                OccurrenceTimeSheet(title: "Add \(routine.name)", initial: Date().addingTimeInterval(3600)) { start in
-                    ExceptionStore.shared.addExtra(seriesID: routine.id.uuidString, start: start)
-                    Task { await occurrences.recompute() }
-                }
-            }
-            .sheet(item: $reschedulingTask) { occ in
-                OccurrenceTimeSheet(title: "Reschedule \(occ.title)",
-                                    initial: occ.hasScheduledTime ? occ.start : Date().addingTimeInterval(3600)) { newDue in
-                    if let id = occ.reminderID { Task { await occurrences.rescheduleTask(reminderID: id, to: newDue) } }
-                }
-            }
-            .sheet(item: $editingTask) { occ in
-                if let id = occ.reminderID {
-                    NewTaskSheet(reminderID: id, editingOccurrenceID: occ.id, title: occ.title,
-                                 tick: (occ.completed, { TaskTick.toggle(occ) }),
-                                 missed: NewTaskSheet.Missed(occ))
                 }
             }
             .sheet(item: $mobileDayList, onDismiss: activateMobileDayListSelection) { presentation in
@@ -3989,26 +3947,10 @@ struct WeekView: View {
                     initialStart: request.start,
                     initialDurationMinutes: request.durationMinutes, initialPhrase: request.phrase)
             }
-            .confirmationDialog(
-                "This event hasn't been saved",
-                isPresented: Binding(get: { failedWriteToResolve != nil },
-                                     set: { if !$0 { failedWriteToResolve = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button("Try again") {
-                    if let ticket = failedWriteToResolve { occurrences.retryPendingWrite(ticket) }
-                    failedWriteToResolve = nil
-                }
-                Button("Discard", role: .destructive) {
-                    if let ticket = failedWriteToResolve { occurrences.discardPendingWrite(ticket) }
-                    failedWriteToResolve = nil
-                }
-                Button("Keep for later", role: .cancel) { failedWriteToResolve = nil }
-            } message: {
-                Text(failedWriteToResolve
-                        .flatMap { occurrences.pendingWrites.entry($0)?.lastError }
-                        ?? "It couldn't be written to your calendar.")
-            }
+            .modifier(CalendarFailedWriteDialogModifier(
+                failedWriteToResolve: $failedWriteToResolve,
+                occurrences: occurrences
+            ))
             .sheet(isPresented: $showingNewTask, onDismiss: { newTaskDue = nil }) {
                 NewTaskSheet(initialDue: newTaskDue)
             }
@@ -4146,10 +4088,6 @@ struct WeekView: View {
         SetupMenuItem()
     }
 
-    private var titleRowInBar: Bool {
-        SideBarControls.titleRowInBar(verticalBar: verticalBarShell, accessibilityText: typeSize.isAccessibilitySize)
-    }
-
     private var mobileTopRow: some View {
         Group {
             if typeSize.isAccessibilitySize {
@@ -4170,7 +4108,7 @@ struct WeekView: View {
                 }
             }
         }
-        .padding(.horizontal, titleRowInBar ? 0 : DS.Space.l)
+        .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.xs)
     }
 
@@ -4178,7 +4116,7 @@ struct WeekView: View {
         let days = dayMode ? 1 : 7
         let dates = PlanPaging.dates(start: mobileVisibleWeekStart, days: days)
         return PlanPagingRow(days: days, step: { moveMobileWeek($0) }) {
-            PlanPeriodMenu(dates: dates, datesPlace: .under, fills: true)
+            PlanPeriodMenu(dates: dates, datesPlace: .under)
                 .frame(maxWidth: .infinity)
         }
     }
@@ -4321,7 +4259,7 @@ struct WeekView: View {
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(moments) { untimedCueChip($0) }
                 ForEach(shown) { reminderChip($0) }
-                if attends { PlanAttentionChips(limit: Self.attentionLineLimit) }
+                if attends { PlanAttentionChips(limit: Self.attentionLineLimit, onOpenRoutine: { inspectingCue = $0 }) }
                 if reminders.count > Self.reminderLineLimit {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { showsEveryReminder.toggle() }
@@ -4362,7 +4300,7 @@ struct WeekView: View {
                     ForEach(events) { allDayEventChip($0) }
                     ForEach(moments) { untimedCueChip($0) }
                     ForEach(reminders) { reminderChip($0) }
-                    if attends { PlanAttentionChips() }
+                    if attends { PlanAttentionChips(onOpenRoutine: { inspectingCue = $0 }) }
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.xs + 2)
@@ -4439,8 +4377,8 @@ struct WeekView: View {
             .accessibilityLabel("Open \(reminder.title)")
             .accessibilityIdentifier("mobile.reminder.open.\(reminder.reminderID ?? reminder.id)")
         }
-        .background(Capsule().fill(Color(.systemBackground)))
-        .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+        .background(Color(.systemBackground), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
         .contextMenu { taskMenu(reminder) }
     }
 
@@ -4449,7 +4387,7 @@ struct WeekView: View {
             let timeWidth = mobileGutterWidth
             let visibleDays = dayMode ? 1 : (geometry.size.width >= 700 ? 7
                 : (geometry.size.width >= 520 ? 5 : 3))
-            let measured = geometry.size.width > 100 ? geometry.size.width : UIScreen.main.bounds.width
+            let measured = geometry.size.width > 100 ? geometry.size.width : (ShellChrome.keyWindow?.bounds.width ?? geometry.size.width)
             let dayWidth = dayMode
                 ? max(64, measured - timeWidth)
                 : max(64, (geometry.size.width - timeWidth) / CGFloat(visibleDays))
@@ -4807,7 +4745,7 @@ struct WeekView: View {
         let returning = returnLeg(forGrid: occurrence).flatMap { ($0.end ?? $0.start) > Date() ? $0 : nil }
         let isDragging = draggingEventID == occurrence.id
         let frames = CalendarMobileFrames(
-            span: mobileLaneSpan(placement, width: width), start: displayStart(occurrence),
+            span: mobileLaneSpan(placement, width: width), start: moveState.displayStart(occurrence),
             visualEnd: geometry.visualEnd, nextTop: geometry.nextTop, outboundTop: travelTop,
             returnLeg: returning.map { (start: $0.start, end: $0.end ?? $0.start) },
             clock: clock, visibleStart: visibleStart, visibleEnd: visibleEnd,
@@ -4906,7 +4844,7 @@ struct WeekView: View {
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
-                        } else if savingEventIDs.contains(occurrence.id) {
+                        } else if moveState.isSaving(occurrence.id) {
                             ProgressView().controlSize(.small).padding(3)
                         }
                     }
@@ -4920,7 +4858,7 @@ struct WeekView: View {
                               let ticket = occurrence.pendingWriteID else { return }
                         failedWriteToResolve = ticket
                     }
-                    .animation(.snappy(duration: 0.18), value: optimisticStart[occurrence.id])
+                    .animation(.snappy(duration: 0.18), value: moveState.optimisticStart[occurrence.id])
                     .accessibilitySortPriority(-occurrence.start.timeIntervalSince(day.date))
                     .gesture(mobileMoveGesture(for: occurrence, on: day.date,
                                                columnWidth: width, hourHeight: hourHeight))
@@ -5013,8 +4951,8 @@ struct WeekView: View {
                     meeting: confirmedMeeting.map { _ in {
                         CalendarMeetingCell(paint: gridPaint(occurrence, height: blockHeight),
                             label: gridLabel(occurrence), size: CGSize(width: laneWidth, height: blockHeight),
-                            blocked: blockedBy != nil, saving: savingEventIDs.contains(occurrence.id),
-                            optimisticStart: optimisticStart[occurrence.id],
+                            blocked: blockedBy != nil, saving: moveState.isSaving(occurrence.id),
+                            optimisticStart: moveState.optimisticStart[occurrence.id],
                             sortPriority: -occurrence.start.timeIntervalSince(day.date))
                     } },
                     openMeeting: confirmedMeeting.map { meeting in {
@@ -5024,7 +4962,7 @@ struct WeekView: View {
                     .overlay(alignment: .topTrailing) {
                         if let sync = occurrence.syncState {
                             EventSyncBadge(state: sync)
-                        } else if savingEventIDs.contains(occurrence.id) {
+                        } else if moveState.isSaving(occurrence.id) {
                             ProgressView().controlSize(.small).padding(3)
                         }
                     }
@@ -5035,7 +4973,7 @@ struct WeekView: View {
                               let ticket = occurrence.pendingWriteID else { return }
                         failedWriteToResolve = ticket
                     }
-                    .animation(.snappy(duration: 0.18), value: optimisticStart[occurrence.id])
+                    .animation(.snappy(duration: 0.18), value: moveState.optimisticStart[occurrence.id])
                     .accessibilitySortPriority(-occurrence.start.timeIntervalSince(day.date))
                     .gesture(mobileMoveGesture(for: occurrence, on: day.date,
                                                columnWidth: width, hourHeight: hourHeight),
@@ -5079,14 +5017,6 @@ struct WeekView: View {
     ) {
         let top = min(startY, currentY)
         let bottom = max(startY, currentY)
-        func snappedDate(_ y: CGFloat, rounding: FloatingPointRoundingRule) -> Date {
-            let maximumMinutes = CGFloat(23 * 60 + 55 - startHour * 60)
-            let minutesAtPoint = y / hourHeight * 60
-            let raw = min(maximumMinutes, max(0, minutesAtPoint))
-            let minutes = Int((raw / 5).rounded(rounding)) * 5 + startHour * 60
-            return Calendar.current.date(byAdding: .minute, value: minutes,
-                                         to: Calendar.current.startOfDay(for: day)) ?? day
-        }
         let start = BookingGrid.snappedStart(
             on: day,
             atY: top + CGFloat(startHour * 60) / 60 * hourHeight,
@@ -5161,7 +5091,11 @@ struct WeekView: View {
         if smart.meetingRecurs(meeting) {
             pendingRecurringMove = PendingEventMove(meeting: meeting, occurrenceID: occ.id, newStart: newStart)
         } else {
-            commitMove(meeting, occurrenceID: occ.id, to: newStart, span: .thisEvent)
+            CalendarMoveCoordinator.commitMove(
+                meeting, occurrenceID: occ.id, to: newStart, span: .thisEvent,
+                moveState: $moveState, moveError: $moveError,
+                smart: smart, occurrences: occurrences
+            )
         }
         return true
     }
@@ -5177,7 +5111,7 @@ struct WeekView: View {
     ) -> [String: CalendarMobileNeighbors.Result]? {
         let inputs = placements.map { placement in
             let occurrence = placement.occurrence
-            let start = displayStart(occurrence)
+            let start = moveState.displayStart(occurrence)
             return CalendarMobileNeighbors.Input(id: occurrence.id, start: start,
                 end: CalendarMoveGeometry.end(originalStart: occurrence.start,
                     originalEnd: occurrence.resolvedEnd, displayedStart: start),
@@ -5192,11 +5126,11 @@ struct WeekView: View {
         visibleStart: Date, clock: CalendarDayClockGeometry
     ) -> CGFloat? {
         let mine = mobileLaneSpan(placement, width: width)
-        let myStart = displayStart(placement.occurrence)
+        let myStart = moveState.displayStart(placement.occurrence)
         return placements
-            .filter { $0.occurrence.id != placement.occurrence.id && displayStart($0.occurrence) > myStart }
+            .filter { $0.occurrence.id != placement.occurrence.id && moveState.displayStart($0.occurrence) > myStart }
             .filter { mobileLaneSpan($0, width: width).overlaps(mine) }
-            .map { clock.y(max(displayStart($0.occurrence), visibleStart)) }
+            .map { clock.y(max(moveState.displayStart($0.occurrence), visibleStart)) }
             .min()
     }
 
@@ -5204,14 +5138,14 @@ struct WeekView: View {
         let occurrence = placement.occurrence
         let end = CalendarMoveGeometry.end(originalStart: occurrence.start,
                                            originalEnd: occurrence.resolvedEnd,
-                                           displayedStart: displayStart(occurrence))
+                                           displayedStart: moveState.displayStart(occurrence))
         guard let next = placements
             .filter({ $0.occurrence.id != occurrence.id && $0.lane == placement.lane
-                && displayStart($0.occurrence) >= end })
-            .min(by: { displayStart($0.occurrence) < displayStart($1.occurrence) }),
-              displayStart(next.occurrence).timeIntervalSince(end) <= 5 * 60
+                && moveState.displayStart($0.occurrence) >= end })
+            .min(by: { moveState.displayStart($0.occurrence) < moveState.displayStart($1.occurrence) }),
+              moveState.displayStart(next.occurrence).timeIntervalSince(end) <= 5 * 60
         else { return end }
-        return displayStart(next.occurrence)
+        return moveState.displayStart(next.occurrence)
     }
 
     private func updateMobileSecondaryZone() {
@@ -5358,7 +5292,23 @@ struct WeekView: View {
 
     private func openFromPush(_ target: BananaService.BookingPushTarget) async {
         if let start = target.start { showMobileDay(start) }
-        guard !target.cancelled, target.eventID != nil else { return }
+        guard !target.cancelled else { return }
+        if let taskID = target.taskID {
+            var task = occurrences.occurrences.first(where: {
+                $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+            })
+            if task == nil {
+                await occurrences.recompute()
+                task = occurrences.occurrences.first(where: {
+                    $0.behavior == .task && ($0.id == taskID || $0.reminderID == taskID)
+                })
+            }
+            guard let task else { return }
+            if target.start == nil { showMobileDay(task.start) }
+            if task.reminderID != nil { editingTask = task }
+            return
+        }
+        guard target.eventID != nil else { return }
         var meeting = BookingPushes.meeting(for: target)
         if meeting == nil {
             await smart.refreshCalendar()
@@ -5622,11 +5572,11 @@ struct WeekView: View {
                                      clock: CalendarDayClockGeometry,
                                      preferred: CGFloat,
                                      neighbors: [String: CalendarMobileNeighbors.Result]?) -> CGFloat {
-        let start = displayStart(placement.occurrence)
+        let start = moveState.displayStart(placement.occurrence)
         var top = preferred
         for other in placements where other.lane == placement.lane
             && other.occurrence.id != placement.occurrence.id {
-            let otherStart = displayStart(other.occurrence)
+            let otherStart = moveState.displayStart(other.occurrence)
             guard otherStart < start else { continue }
             let otherTop = clock.y(otherStart)
             let end = neighbors?[other.occurrence.id]?.visualEnd ?? mobileVisualEnd(for: other, among: placements)
@@ -5683,11 +5633,11 @@ private struct OfferedSlotsOverlay: View {
                 let height = max(14, CGFloat(slot.duration / 3600) * hourHeight - 2)
                 RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                     .fill(DS.Palette.accent.opacity(DS.Tint.subtle))
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                             .strokeBorder(DS.Palette.accent.opacity(0.8),
                                           style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
+                    }
                     .overlay(alignment: .topLeading) {
                         Text(TimeRangeText.compact(slot.start, slot.end))
                             .font(DS.Typeface.eventMeta.weight(.semibold))
@@ -5705,24 +5655,3 @@ private struct OfferedSlotsOverlay: View {
     }
 }
 #endif
-
-private struct AgendaDayAccessibility: ViewModifier {
-    let date: Date
-    let index: Int
-    private static let enabled: Bool = {
-        #if DEBUG
-        return !ProcessInfo.processInfo.arguments.contains("--calendar-ungrouped-agenda-accessibility")
-        #else
-        return true
-        #endif
-    }()
-    @ViewBuilder func body(content: Content) -> some View {
-        if Self.enabled {
-            content.accessibilityElement(children: .contain)
-                .accessibilityLabel(date.formatted(date: .complete, time: .omitted))
-                .accessibilityIdentifier("plan.agenda.day.\(index)")
-        } else {
-            content
-        }
-    }
-}

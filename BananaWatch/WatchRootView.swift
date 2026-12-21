@@ -103,6 +103,8 @@ struct WatchRootView: View {
             if phase == .active {
                 WatchDownloadManager.shared.escalateStalled()
                 NightMotionHarvester.shared.harvestIfDue()
+            } else if phase == .background {
+                DiagnosticJournal.shared.flush()
             }
         }
     }
@@ -242,7 +244,7 @@ struct WatchWorkoutView: View {
             #if DEBUG
             if ProcessInfo.processInfo.arguments.contains("--workout-nav-preview") {
                 recorder.isAuthorized = true
-                try? await Task.sleep(nanoseconds: 300_000_000)
+                try? await Task.sleep(for: .milliseconds(300))
                 pickerScrollID = "history"
                 return
             }

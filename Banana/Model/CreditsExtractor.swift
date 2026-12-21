@@ -66,37 +66,35 @@ enum CreditsExtractor {
 
     static var available: Bool {
         #if canImport(FoundationModels)
-        if #available(iOS 26, *) {
-            return SystemLanguageModel.default.availability == .available
-        }
-        #endif
+        return SystemLanguageModel.default.availability == .available
+        #else
         return false
+        #endif
     }
 
     static func extract(title: String, showNotes: String) async -> Outcome {
         #if canImport(FoundationModels)
-        if #available(iOS 26, *) {
-            guard SystemLanguageModel.default.availability == .available else { return .credits(nil) }
-            let notes = cleaned(showNotes)
-            guard !notes.isEmpty else { return .credits(nil) }
-            do {
-                let session = LanguageModelSession(instructions: instructions)
-                let prompt = """
-                Episode title: \(title)
+        guard SystemLanguageModel.default.availability == .available else { return .credits(nil) }
+        let notes = cleaned(showNotes)
+        guard !notes.isEmpty else { return .credits(nil) }
+        do {
+            let session = LanguageModelSession(instructions: instructions)
+            let prompt = """
+            Episode title: \(title)
 
-                Show notes:
-                \(notes.prefix(4000))
-                """
-                let response = try await session.respond(to: prompt, generating: GeneratedCredits.self)
-                return .credits(response.content.asCredits)
-            } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
-                return .permanentlyUnavailable
-            } catch {
-                return .credits(nil)
-            }
+            Show notes:
+            \(notes.prefix(4000))
+            """
+            let response = try await session.respond(to: prompt, generating: GeneratedCredits.self)
+            return .credits(response.content.asCredits)
+        } catch LanguageModelSession.GenerationError.exceededContextWindowSize {
+            return .permanentlyUnavailable
+        } catch {
+            return .credits(nil)
         }
-        #endif
+        #else
         return .credits(nil)
+        #endif
     }
 
     private static func cleaned(_ html: String) -> String {
@@ -119,7 +117,6 @@ enum CreditsExtractor {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, *)
 @Generable
 private struct GeneratedCredits {
     @Guide(description: "The main host or presenter, if named.")
@@ -147,7 +144,6 @@ private struct GeneratedCredits {
     }
 }
 
-@available(iOS 26, *)
 @Generable
 private struct GeneratedNarrator {
     @Guide(description: "The explicitly credited narrator's name.")

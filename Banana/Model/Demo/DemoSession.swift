@@ -20,15 +20,15 @@ final class DemoSession: ObservableObject {
         #else
         let name = "Banana Demo"
         #endif
-        var directory = directory ?? base.appendingPathComponent(name).appendingPathComponent(DemoRepository.directoryName)
+        var directory = directory ?? base.appending(path: name).appending(path: DemoRepository.directoryName)
         var fixture = initial ?? DemoFixtures.review()
         var io = io
         #if DEBUG
         let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: "--demo-test-session"), arguments.indices.contains(index + 1),
            let id = UUID(uuidString: arguments[index + 1]) {
-            directory = FileManager.default.temporaryDirectory.appendingPathComponent("BananaDemoUITests")
-                .appendingPathComponent(id.uuidString).appendingPathComponent(DemoRepository.directoryName)
+            directory = FileManager.default.temporaryDirectory.appending(path: "BananaDemoUITests")
+                .appending(path: id.uuidString).appending(path: DemoRepository.directoryName)
         }
         if let index = arguments.firstIndex(of: "--demo-test-clock"), arguments.indices.contains(index + 1),
            let date = ISO8601DateFormatter().date(from: arguments[index + 1]) {

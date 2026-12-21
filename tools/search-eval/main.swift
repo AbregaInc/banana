@@ -18,9 +18,41 @@ struct Occurrence {
     var meeting: MeetingInfo?
 }
 
+struct PlanSearchSnapshot {
+    let occurrences: [Occurrence]
+    let index: PlanSearchIndex
+
+    func select(_ query: String, limit: Int, now: Date = Date(), calendar: Calendar = .current) -> [Occurrence] {
+        index.select(query, in: occurrences, limit: limit, now: now, calendar: calendar)
+    }
+}
+
 final class OccurrenceStore {
     static let shared = OccurrenceStore()
-    var occurrences: [Occurrence] = []
+    private var cachedPlanSearchIndex: PlanSearchIndex?
+    var occurrences: [Occurrence] = [] {
+        didSet {
+            cachedPlanSearchIndex = nil
+        }
+    }
+
+    var planSearchIndex: PlanSearchIndex {
+        if let cachedPlanSearchIndex { return cachedPlanSearchIndex }
+        let index = PlanSearchIndex(
+            occurrences,
+            start: \.start,
+            title: \.title,
+            address: { $0.meeting?.address },
+            searchDetails: { $0.meeting?.searchDetails },
+            isAvailabilityOnly: { $0.meeting?.isAvailabilityOnly ?? true }
+        )
+        cachedPlanSearchIndex = index
+        return index
+    }
+
+    func currentPlanSearchSnapshot() -> PlanSearchSnapshot {
+        PlanSearchSnapshot(occurrences: occurrences, index: planSearchIndex)
+    }
 }
 
 struct Query {
@@ -96,9 +128,24 @@ controls[0].meeting?.isAvailabilityOnly = true
 controls[1].meeting?.searchDetails = "Café, Zürich"
 controls[2].title = "Zürich review"
 let isolated = Array(controls.prefix(3))
+OccurrenceStore.shared.occurrences = isolated
 for (query, expected) in [("hiddenword", []), ("zur", [2, 1]), ("rev caf", [1]), ("afé", [])] {
-    let result = Replay.selectPlanOccurrences(query, in: isolated, limit: 5, now: now)
-    precondition(result.map(\.id) == expected, "Unexpected calendar match for \(query)")
+    let baseline = Replay.selectPlanOccurrences(query, in: isolated, limit: 5, now: now)
+    let indexed = Replay.matchingPlanOccurrences(query, limit: 5, now: now)
+    precondition(baseline.map(\.id) == expected, "Unexpected calendar match for \(query)")
+    precondition(indexed.map(\.id) == expected, "Unexpected indexed calendar match for \(query)")
 }
+var mutated = isolated
+mutated.append(Occurrence(id: 99, title: "Cobalt sync", start: now.addingTimeInterval(600),
+                          notes: "", location: "", participant: "", email: "", organizer: "", meeting: nil))
+OccurrenceStore.shared.occurrences = mutated
+precondition(Replay.matchingPlanOccurrences("cobalt", limit: 5, now: now).map(\.id) == [99])
+mutated[3].title = "Quartz sync"
+OccurrenceStore.shared.occurrences = mutated
+precondition(Replay.matchingPlanOccurrences("cobalt", limit: 5, now: now).isEmpty)
+precondition(Replay.matchingPlanOccurrences("quartz", limit: 5, now: now).map(\.id) == [99])
+mutated.removeLast()
+OccurrenceStore.shared.occurrences = mutated
+precondition(Replay.matchingPlanOccurrences("quartz", limit: 5, now: now).isEmpty)
 let data = try JSONSerialization.data(withJSONObject: runs)
-FileHandle.standardOutput.write(data)
+try FileHandle.standardOutput.write(contentsOf: data)

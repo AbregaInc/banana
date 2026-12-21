@@ -19,24 +19,24 @@ struct MailStores: Sendable {
         MailMainQueueGuard.requireOffMainQueue("MailStores.open", store: nil)
 
         let index = try opening(.index) {
-            try DatabasePool(path: directories.indexDatabase.path, configuration: configuration(Settings.index))
+            try DatabasePool(path: directories.indexDatabase.path(percentEncoded: false), configuration: configuration(Settings.index))
         }
         try migrate(index, with: migrations.index, file: .index)
 
         let blobs = try opening(.blobs) {
-            try DatabasePool(path: directories.blobsDatabase.path, configuration: configuration(Settings.blobs))
+            try DatabasePool(path: directories.blobsDatabase.path(percentEncoded: false), configuration: configuration(Settings.blobs))
         }
         try migrate(blobs, with: migrations.blobs, file: .blobs)
 
         let searchWriter = try opening(.search) {
-            try DatabaseQueue(path: directories.searchDatabase.path,
+            try DatabaseQueue(path: directories.searchDatabase.path(percentEncoded: false),
                               configuration: configuration(Settings.searchWriter))
         }
         try migrate(searchWriter, with: migrations.search, file: .search)
 
         let searchReader = try opening(.search) {
             try DatabaseQueue(
-                path: directories.searchDatabase.path,
+                path: directories.searchDatabase.path(percentEncoded: false),
                 configuration: configuration(Settings.searchReader, attaching: [
                     Attachment(url: directories.indexDatabase, name: attachedIndexName,
                                cacheKiB: Settings.searchReaderIndexCacheKiB),
@@ -52,8 +52,8 @@ struct MailStores: Sendable {
     func checkpointOversizedLogs() {
         MailMainQueueGuard.requireOffMainQueue("MailStores.checkpointOversizedLogs", store: nil)
         let writers: [(String, any DatabaseWriter)] = [
-            (directories.indexDatabase.path, index), (directories.blobsDatabase.path, blobs),
-            (directories.searchDatabase.path, searchWriter),
+            (directories.indexDatabase.path(percentEncoded: false), index), (directories.blobsDatabase.path(percentEncoded: false), blobs),
+            (directories.searchDatabase.path(percentEncoded: false), searchWriter),
         ]
         for (path, writer) in writers {
             var info = stat()
@@ -67,7 +67,7 @@ struct MailStores: Sendable {
     static func openIndexForCounting(at url: URL) throws -> DatabaseQueue {
         MailMainQueueGuard.requireOffMainQueue("MailStores.openIndexForCounting", store: .index)
         return try opening(.index) {
-            try DatabaseQueue(path: url.path, configuration: configuration(Settings.indexCount))
+            try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration(Settings.indexCount))
         }
     }
 
@@ -94,7 +94,7 @@ struct MailStores: Sendable {
         MailMainQueueGuard.requireOffMainQueue("MailStores.openIntentQueue", store: .intent)
 
         return try opening(.intent) {
-            let queue = try DatabaseQueue(path: url.path, configuration: configuration(Settings.intent))
+            let queue = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: configuration(Settings.intent))
             try queue.writeWithoutTransaction { db in
                 try makeDurable(db)
                 let synchronous = try Int.fetchOne(db, sql: "PRAGMA synchronous")
@@ -182,7 +182,7 @@ struct MailStores: Sendable {
                 try makeDurable(db)
             }
             for file in files {
-                try db.execute(sql: "ATTACH DATABASE ? AS \(file.name)", arguments: [file.url.path])
+                try db.execute(sql: "ATTACH DATABASE ? AS \(file.name)", arguments: [file.url.path(percentEncoded: false)])
                 try db.execute(sql: "PRAGMA \(file.name).cache_size = -\(file.cacheKiB)")
             }
             let file = settings.file

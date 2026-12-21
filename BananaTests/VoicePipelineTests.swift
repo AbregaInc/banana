@@ -114,6 +114,142 @@ final class VoicePipelineTests: XCTestCase {
         XCTAssertEqual(reloaded.failedDictations.count, DictationRecoveryStore.maxRetainedCount - 1)
     }
 
+    @MainActor
+    func testDictationRecoveryStoreTwoPhaseTranscribeRetainsUntilDiscard() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "recovery-two-phase-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let validURL = root.appending(path: "valid.wav")
+        try writeSineWAV(to: validURL, durationSeconds: 0.8)
+
+        let failingStore = DictationRecoveryStore(directory: root.appending(path: "fail")) { _, _ in
+            throw VoiceFailure.recording
+        }
+        let failingItem = try XCTUnwrap(failingStore.save(wavURL: validURL, failureMessage: "initial", hints: ["KestrelDB"]))
+        do {
+            _ = try await failingStore.transcribe(failingItem.id)
+            XCTFail("Expected transcription error")
+        } catch {
+            XCTAssertNotNil(failingStore.record(for: failingItem.id))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: failingStore.audioURL(for: failingItem).path))
+        }
+
+        let store = DictationRecoveryStore(directory: root.appending(path: "ok")) { _, hints in
+            XCTAssertEqual(hints, ["KestrelDB"])
+            return "  Recovered transcript  "
+        }
+        let item = try XCTUnwrap(store.save(wavURL: validURL, failureMessage: "network", hints: ["KestrelDB"]))
+        let audio = store.audioURL(for: item)
+
+        XCTAssertTrue(store.beginRetry(item.id))
+        XCTAssertFalse(store.beginRetry(item.id))
+        XCTAssertTrue(store.retryGuard.isRetrying(item.id))
+        let text = try await store.transcribe(item.id)
+        XCTAssertFalse(store.beginRetry(item.id))
+        store.endRetry(item.id)
+        XCTAssertFalse(store.retryGuard.isRetrying(item.id))
+        XCTAssertEqual(text, "Recovered transcript")
+        XCTAssertNotNil(store.record(for: item.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
+
+        store.discard(item.id)
+        XCTAssertNil(store.record(for: item.id))
+        XCTAssertFalse(store.beginRetry(item.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
+    }
+
+    @MainActor
+    func testDictationHUDLifecycleDownloadCancellationResurfaceWarmUpReadyAndPersistentFailures() async throws {
+        let lifecycle = DictationHUDLifecycle()
+        lifecycle.readyDismissDelay = .milliseconds(40)
+        var observedPhases: [DictationHUDPhase] = []
+        lifecycle.onPhaseChange = { observedPhases.append($0) }
+
+        XCTAssertTrue(lifecycle.beginCaptureWarmUp())
+        XCTAssertEqual(lifecycle.phase, .preparing)
+        XCTAssertFalse(lifecycle.hasPendingDismissTimer)
+
+        @MainActor
+        final class DownloadState {
+            var started = false
+            var cancelled = false
+        }
+        let downloadState = DownloadState()
+        lifecycle.startModelDownload(bytes: 1_000) { report in
+            downloadState.started = true
+            report(400)
+            try await withTaskCancellationHandler {
+                while !Task.isCancelled {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                throw CancellationError()
+            } onCancel: {
+                Task { @MainActor in downloadState.cancelled = true }
+            }
+        }
+        try await waitUntil { downloadState.started && lifecycle.phase == .downloading(400, 1_000) }
+        XCTAssertTrue(lifecycle.isDownloadingModel)
+
+        XCTAssertFalse(lifecycle.beginCaptureWarmUp())
+        XCTAssertEqual(lifecycle.phase, .downloading(400, 1_000))
+
+        lifecycle.handleMissingModel(bytes: 1_000)
+        XCTAssertEqual(lifecycle.phase, .downloading(400, 1_000))
+
+        lifecycle.dismiss()
+        XCTAssertEqual(lifecycle.phase, .hidden)
+        XCTAssertFalse(lifecycle.isDownloadingModel)
+        try await waitUntil { downloadState.cancelled }
+
+        observedPhases.removeAll()
+        lifecycle.startModelDownload(bytes: 500) { report in
+            report(250)
+            report(500)
+        }
+        try await waitUntil { observedPhases.contains(.ready) }
+        try await waitUntil { lifecycle.phase == .hidden }
+
+        lifecycle.startModelDownload(bytes: 500) { _ in
+            throw VoiceFailure.recording
+        }
+        try await waitUntil {
+            lifecycle.phase == .failed(VoiceFailure.recording.localizedDescription, retry: .downloadModel(500))
+        }
+        XCTAssertFalse(lifecycle.hasPendingDismissTimer)
+
+        lifecycle.startModelDownload(bytes: 700) { _ in throw CancellationError() }
+        try await waitUntil { !lifecycle.isDownloadingModel }
+        guard case .failed(_, .downloadModel(700)) = lifecycle.phase else {
+            return XCTFail("Interrupted download must offer retry")
+        }
+
+        let recoveryID = UUID()
+        lifecycle.showRecoverableFailure(message: "Transcription failed", recoveryID: recoveryID)
+        XCTAssertEqual(lifecycle.phase, .failed("Transcription failed", retry: .recovery(recoveryID)))
+        XCTAssertFalse(lifecycle.hasPendingDismissTimer)
+        XCTAssertEqual(DictationHUDRetryAction.recovery(recoveryID).subtitle, "Saved in Settings")
+        XCTAssertNil(DictationHUDRetryAction.downloadModel(500).subtitle)
+    }
+
+    func testDictationRecoveryRetryGuardPreventsConcurrentDoubleTap() {
+        var guardState = DictationRecoveryRetryGuard()
+        let first = UUID()
+        let second = UUID()
+
+        XCTAssertFalse(guardState.isRetrying(first))
+        XCTAssertTrue(guardState.begin(first))
+        XCTAssertTrue(guardState.isRetrying(first))
+        XCTAssertFalse(guardState.begin(first))
+
+        XCTAssertTrue(guardState.begin(second))
+        XCTAssertTrue(guardState.isRetrying(second))
+
+        guardState.finish(first)
+        XCTAssertFalse(guardState.isRetrying(first))
+        XCTAssertTrue(guardState.isRetrying(second))
+        XCTAssertTrue(guardState.begin(first))
+    }
+
     func testVocabularyURLProtectionAliasesAndShortcuts() throws {
         let aliases = [
             VocabularyAlias(observed: "nor hadad", target: "Noor Haddad"),
@@ -433,30 +569,30 @@ final class VoicePipelineTests: XCTestCase {
 
         gate.arm(sessionID: 1, attemptID: 1)
         gate.signalFirstPCM(sessionID: 1, attemptID: 1)
-        let preSignaled = await gate.wait(sessionID: 1, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let preSignaled = await gate.wait(sessionID: 1, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(preSignaled, .ready)
 
         gate.arm(sessionID: 2, attemptID: 1)
         let liveSignaler = Task {
-            try? await Task.sleep(nanoseconds: 10_000_000)
+            try? await Task.sleep(for: .milliseconds(10))
             gate.signalFirstPCM(sessionID: 2, attemptID: 1)
         }
-        let liveReady = await gate.wait(sessionID: 2, attemptID: 1, timeoutNanoseconds: 500_000_000)
+        let liveReady = await gate.wait(sessionID: 2, attemptID: 1, timeout: .milliseconds(500))
         await liveSignaler.value
         XCTAssertEqual(liveReady, .ready)
 
         gate.arm(sessionID: 3, attemptID: 1)
-        let timedOut = await gate.wait(sessionID: 3, attemptID: 1, timeoutNanoseconds: 25_000_000)
+        let timedOut = await gate.wait(sessionID: 3, attemptID: 1, timeout: .milliseconds(25))
         XCTAssertEqual(timedOut, .timedOut)
 
         gate.arm(sessionID: 4, attemptID: 1)
         gate.cancelActive()
-        let cancelled = await gate.wait(sessionID: 4, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let cancelled = await gate.wait(sessionID: 4, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(cancelled, .cancelled)
 
         gate.arm(sessionID: 5, attemptID: 1)
         gate.arm(sessionID: 6, attemptID: 1)
-        let stale = await gate.wait(sessionID: 5, attemptID: 1, timeoutNanoseconds: 200_000_000)
+        let stale = await gate.wait(sessionID: 5, attemptID: 1, timeout: .milliseconds(200))
         XCTAssertEqual(stale, .staleSession)
     }
 
@@ -662,6 +798,18 @@ final class VoicePipelineTests: XCTestCase {
             interleaved: false
         )
         try file.write(from: buffer)
+    }
+
+    @MainActor
+    private func waitUntil(timeout: Duration = .seconds(5), _ condition: @MainActor () -> Bool) async throws {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("condition not met in time")
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
     }
 }
 

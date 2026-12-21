@@ -26,7 +26,7 @@ final class RoutineStore: ObservableObject {
     private let fileURL: URL = {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("routines.json")
+        return dir.appending(path: "routines.json")
     }()
 
     private static let seedVersion = 2
@@ -79,11 +79,6 @@ final class RoutineStore: ObservableObject {
         routines.putBack(removed)
         save()
         ControlChangeReporter.changed(.routine, removed.item.id.uuidString)
-    }
-
-    func newRoutine() -> Routine {
-        Routine(name: "New cue", icon: "circle.fill", color: .blue, triggerKind: .time,
-                hour: 12, minute: 0, autonomy: .nudge, sourceLabel: "Not set", group: .day)
     }
 
     var manualRoutines: [Routine] { routines.filter { $0.enabled && $0.triggerKind == .manual } }

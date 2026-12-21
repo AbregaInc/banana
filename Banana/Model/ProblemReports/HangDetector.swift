@@ -37,7 +37,7 @@ final class HangDetector: @unchecked Sendable {
            let token = arguments.dropFirst(option + 1).first.flatMap(UUID.init(uuidString:)) {
             let mode = "run-loop"
             let folder = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let file = folder.appendingPathComponent("stress-hang-recovery-" + mode + ".json")
+            let file = folder.appending(path: "stress-hang-recovery-" + mode + ".json")
             onHang = { seconds, stack in
                 let value: [String: Any] = ["mode": mode, "run": token.uuidString, "seconds": seconds,
                                             "capturedStack": stack?.isEmpty == false]

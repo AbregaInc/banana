@@ -244,12 +244,12 @@ enum GoogleEventSync {
 
 enum GoogleEventDiskCache {
     static var directory: URL {
-        AppSupport.directory.appendingPathComponent("GoogleEventCache", isDirectory: true)
+        AppSupport.directory.appending(path: "GoogleEventCache", directoryHint: .isDirectory)
     }
 
     static func url(forCalendarID id: String, in directory: URL = directory) -> URL {
         let name = id.utf8.map { String(format: "%02x", $0) }.joined()
-        return directory.appendingPathComponent(name).appendingPathExtension("json")
+        return directory.appending(path: name).appendingPathExtension("json")
     }
 
     static func load(calendarID: String, in directory: URL = directory) -> GoogleEventSync.Snapshot? {
@@ -268,9 +268,9 @@ enum GoogleEventDiskCache {
 
     static func prune(keeping keep: Set<String>, in directory: URL = directory) {
         let wanted = Set(keep.map { url(forCalendarID: $0, in: directory).lastPathComponent })
-        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) else { return }
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)) else { return }
         for file in files where file.hasSuffix(".json") && !wanted.contains(file) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(file))
+            try? FileManager.default.removeItem(at: directory.appending(path: file))
         }
     }
 }

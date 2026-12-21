@@ -139,7 +139,7 @@ enum WhatsAppAudio {
             defer { try? input.close() }
             guard try input.read(upToCount: 4) == Data("OggS".utf8) else { throw CocoaError(.fileReadCorruptFile) }
             let output = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".m4a")
-            try convert(["-f","m4af","-d","aac",url.path,output.path], output: output)
+            try convert(["-f","m4af","-d","aac",url.path(percentEncoded: false),output.path(percentEncoded: false)], output: output)
             return output
         }.value
     }
@@ -152,7 +152,7 @@ enum WhatsAppAudio {
         guard let encoder = voiceEncoder else { throw CocoaError(.executableNotLoadable) }
         return try await Task.detached(priority: .utility) {
             let output = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".ogg")
-            try convert(["-nostdin","-loglevel","error","-i",source.path,"-vn","-ac","1","-ar","48000","-c:a","libopus","-b:a","32k","-f","ogg",output.path],
+            try convert(["-nostdin","-loglevel","error","-i",source.path(percentEncoded: false),"-vn","-ac","1","-ar","48000","-c:a","libopus","-b:a","32k","-f","ogg",output.path(percentEncoded: false)],
                         output: output, executable: encoder)
             return output
         }.value

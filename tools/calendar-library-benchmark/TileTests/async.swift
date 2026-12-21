@@ -11,7 +11,7 @@ private final class Heartbeat {
     func run() async {
         started = true
         while running {
-            try? await Task.sleep(nanoseconds: 1_000_000)
+            try? await Task.sleep(for: .milliseconds(1))
             stamps.append(ProcessInfo.processInfo.systemUptime)
         }
     }
@@ -43,7 +43,7 @@ struct AsyncTileChecks {
                     "eventsPerDay": config.density, "fixture": store.fixtureSummary, "samples": samples]
                 try? JSONSerialization.data(withJSONObject: failure, options: [.prettyPrinted, .sortedKeys])
                     .write(to: URL(fileURLWithPath: config.value("--output", "/tmp/calendar-async-tiles.json")))
-                FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1)
+                try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1)
             }
         }
         func stamp() -> Double { ProcessInfo.processInfo.systemUptime }

@@ -148,7 +148,7 @@ final class WorkoutRecorder: NSObject, ObservableObject {
     private var healthKitEndRequestedAt: Date?
     private let recoveryStore = WorkoutRecoveryStore(directory:
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("WorkoutRecovery", isDirectory: true))
+            .appending(path: "WorkoutRecovery", directoryHint: .isDirectory))
 
     private let motion = CMMotionManager()
     private let motionQueue = OperationQueue()
@@ -238,9 +238,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         savedSessions.removeAll { $0.id == id }
         summaryStore.save(savedSessions)
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Sessions", isDirectory: true)
+            .appending(path: "Sessions", directoryHint: .isDirectory)
         for ext in ["lz", "bin", "jsonl"] {
-            try? FileManager.default.removeItem(at: dir.appendingPathComponent("session-\(id.uuidString).\(ext)"))
+            try? FileManager.default.removeItem(at: dir.appending(path: "session-\(id.uuidString).\(ext)"))
         }
     }
 
@@ -656,6 +656,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         error: Error? = nil
     ) {
         writer?.close()
+        if writer?.failed == true {
+            lastError = "Couldn’t save all workout samples."
+        }
         let sampleCount = writer?.count ?? 0
         let transferURL = writer?.compressedForTransfer()
         let recordedPauses = WorkoutPauses.closed(pauses, openSince: pausedSince, at: end.timeIntervalSince(start))
@@ -1130,7 +1133,7 @@ extension WorkoutRecorder: CLLocationManagerDelegate {
 private struct SummaryStore {
     private var url: URL {
         let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-        let file = dir.appendingPathComponent("workout_summaries.json")
+        let file = dir.appending(path: "workout_summaries.json")
         HealthFileProtection.protectExisting(file)
         return file
     }

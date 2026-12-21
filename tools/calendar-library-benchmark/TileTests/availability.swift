@@ -16,7 +16,7 @@ struct TileAvailability {
         var samples: [[String: Any]] = [], checks = 0
         func check(_ value: Bool, _ message: String) {
             checks += 1
-            if !value { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !value { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         for (width, scale) in [(393.0, 3.0), (1200.0, 2.0)] {
             for trial in 0..<7 {
@@ -51,7 +51,7 @@ struct TileAvailability {
                     if available.allSatisfy({ $0 }) { break }
                     check(elapsed < 5_000, "Preparation did not produce every requested tile")
                     polls += 1
-                    try await Task.sleep(nanoseconds: 1_000_000)
+                    try await Task.sleep(for: .milliseconds(1))
                 }
                 let allMS = (ProcessInfo.processInfo.systemUptime - began) * 1000
                 let bytes = renderer.cache.bytes

@@ -51,8 +51,7 @@ final class MailDraftDriverTests: XCTestCase {
             return try JSONEncoder().encode(GmailDraftReference(id: request.id ?? "gmail-draft", message: .init(id: request.operationID, threadId: "thread")))
         }
     }
-    private func draft() -> MailDraft {
-        let id = MailDraftID(raw: UUID().uuidString)
+    private func draft(id: MailDraftID = MailDraftID(raw: UUID().uuidString)) -> MailDraft {
         return MailDraft(id: id, conversation: .init(account: "noor@plan.example", thread: "local:" + id.raw),
             account: "noor@plan.example", isReply: false, isForward: false,
             from: .init(account: "noor@plan.example", address: "noor@plan.example", name: "Noor", isDefault: true, hasSignature: false),
@@ -68,9 +67,14 @@ final class MailDraftDriverTests: XCTestCase {
         }.value
         return (values.0, values.1, Provider())
     }
-    private func driver(_ store: MailIntentStore, _ api: Provider, scope: String = "account-context") -> MailDraftDriver {
+    actor Aliases {
+        var addresses: Set<String> = []
+        func set(_ value: Set<String>) { addresses = value }
+    }
+    private func driver(_ store: MailIntentStore, _ api: Provider, scope: String = "account-context",
+                        aliases: Aliases = Aliases()) -> MailDraftDriver {
         MailDraftDriver(scope: scope, store: store, api: api, token: { _ in "routing-reference" }, allowed: { _ in true },
-                        compose: { try GmailDraftComposition(snapshot: $0) })
+                        compose: { try GmailDraftComposition(snapshot: $0) }, sendAs: { _ in await aliases.addresses })
     }
     private func remote(_ version: String, subject: String, attachment: Bool = false) -> GmailDraftValue {
         let body = GmailPart(partId: "body", mimeType: "text/plain", body: GmailPartBody(size: 5, data: Data("Hello".utf8).base64EncodedString()))
@@ -444,6 +448,49 @@ final class MailDraftDriverTests: XCTestCase {
         _ = try await source.syncPage(account: "noor@plan.example")
         let readsAfter = await api.reads
         XCTAssertEqual(readsAfter, reads, "a converted draft is not downloaded again")
+    }
+
+    func testADraftFromAnAliasTheAccountSendsAsOpensEditableAndKeepsItsFrom() async throws {
+        let (_, store, api) = try await setup(); let aliases = Aliases(); await aliases.set(["hello@plan.example"])
+        let source = driver(store, api, aliases: aliases)
+        try await source.importDraft(gmailDraft(#"<div dir="ltr">Hello</div>"#, plain: "Hello", from: "Plan Desk <Hello@plan.example>"),
+                                     account: "noor@plan.example")
+        let records = try await source.records()
+        let imported = try XCTUnwrap(records.first?.snapshot)
+        XCTAssertEqual(imported.format, .banana)
+        XCTAssertEqual(imported.from.address.lowercased(), "hello@plan.example")
+        XCTAssertEqual(imported.from.name, "Plan Desk")
+        XCTAssertFalse(imported.from.isDefault)
+    }
+
+    func testADraftFromAnAddressTheAccountCannotSendAsStaysWithGmail() async throws {
+        let (_, store, api) = try await setup(); let aliases = Aliases(); await aliases.set(["hello@plan.example"])
+        let source = driver(store, api, aliases: aliases)
+        try await source.importDraft(gmailDraft(#"<div dir="ltr">Hello</div>"#, plain: "Hello", from: "Sam Lee <sam@lee.example>"),
+                                     account: "noor@plan.example")
+        let records = try await source.records()
+        XCTAssertEqual(records.first?.snapshot.format, .foreign)
+    }
+
+    func testAnAliasDraftReadBeforeItsAliasWasKnownBecomesEditableOnTheNextScan() async throws {
+        let (_, store, api) = try await setup(); let aliases = Aliases(); let source = driver(store, api, aliases: aliases)
+        let wire = gmailDraft(#"<div dir="ltr">Hello</div>"#, plain: "Hello", from: "Plan Desk <hello@plan.example>")
+        await api.setFetched(wire)
+        try await source.importDraft(wire, account: "noor@plan.example")
+        let records = try await source.records()
+        let id = try XCTUnwrap(records.first?.snapshot.id)
+        let before = try await source.record(id)
+        XCTAssertEqual(before?.snapshot.format, .foreign)
+        await api.setListing(GmailDraftPage(drafts: [GmailDraft(id: wire.id, message: GmailMessage(id: wire.message.id, threadId: wire.message.threadId))]))
+        let reads = await api.reads
+        _ = try await source.syncPage(account: "noor@plan.example")
+        let readsWhileUnknown = await api.reads
+        XCTAssertEqual(readsWhileUnknown, reads, "an unchanged draft from an unknown address is not downloaded again")
+        await aliases.set(["hello@plan.example"])
+        _ = try await source.syncPage(account: "noor@plan.example")
+        let after = try await source.record(id)
+        XCTAssertEqual(after?.snapshot.format, .banana)
+        XCTAssertEqual(after?.snapshot.from.address, "hello@plan.example")
     }
 
     func testGmailAuthoredReplyOpensEditableWithItsFormattingSignatureAndQuote() async throws {
@@ -911,5 +958,25 @@ extension MailDraftDriverTests {
         let pPrepared = try MailHTMLPreparer.prepare(plain: nil, html: pHTML, preserveBlankLines: true)
         XCTAssertEqual(String(MailRichText.attributed(pPrepared.text).characters), "Alpha\n\n\nBeta")
         XCTAssertEqual(MailBodyHTML.html(pPrepared.text), "<p>Alpha</p><p><br></p><p>Beta</p>")
+    }
+
+    func testDraftStatesIdentifyOvernightAIDraftsSeparatelyFromHumanDrafts() async throws {
+        let (_, store, api) = try await setup()
+        let source = driver(store, api)
+
+        var human = draft()
+        human.conversation = MailConversationID(account: human.account, thread: "thread-human")
+        try await source.create(human)
+
+        let aiConversation = MailConversationID(account: human.account, thread: "thread-overnight")
+        let anchor = MailMessageID(account: human.account, message: "msg-1")
+        var ai = draft(id: MailOvernightDrafts.draftID(for: aiConversation, anchor: anchor))
+        ai.conversation = aiConversation
+        try await source.create(ai)
+
+        let states = try await source.draftStates(among: [human.conversation, aiConversation])
+        XCTAssertEqual(states.active, [human.conversation, aiConversation])
+        XCTAssertEqual(states.aiActive, [aiConversation])
+        XCTAssertTrue(states.suppressed.isEmpty)
     }
 }

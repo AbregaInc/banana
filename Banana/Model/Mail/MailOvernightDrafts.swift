@@ -11,10 +11,16 @@ final class MailOvernightSavePermit: @unchecked Sendable {
 }
 
 enum MailOvernightDrafts {
+    static let draftIDPrefix = "overnight-"
+
     static func draftID(for conversation: MailConversationID, anchor: MailMessageID) -> MailDraftID {
         let key = [conversation.account, conversation.thread, anchor.message].joined(separator: "\u{0}")
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
-        return MailDraftID(raw: "overnight-" + digest)
+        return MailDraftID(raw: draftIDPrefix + digest)
+    }
+
+    static func isOvernightDraft(_ id: MailDraftID) -> Bool {
+        id.raw.hasPrefix(draftIDPrefix)
     }
 
     static let notForReplies = ["SENT", "DRAFT", "TRASH", "SPAM", "CATEGORY_PROMOTIONS", "CATEGORY_SOCIAL", "CATEGORY_FORUMS"]
@@ -40,6 +46,12 @@ enum MailOvernightDrafts {
 
     static func replyRecipients(to message: MailMessage, myAddresses: Set<String>) -> MailReplyRules.Recipients {
         MailReplyRules.recipients(for: .replyAll(to: message.id), original: message, myAddresses: myAddresses)
+    }
+}
+
+extension MailDraftID {
+    var isOvernightAI: Bool {
+        MailOvernightDrafts.isOvernightDraft(self)
     }
 }
 #endif

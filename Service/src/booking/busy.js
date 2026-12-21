@@ -1,3 +1,4 @@
+import { runPool } from "../pool.js";
 import { calendarInfoID, calendarBlocksTime } from "../calendar-preferences.js";
 import { accessToken } from "../calendar.js";
 import { GoogleRefused } from "../google.js";
@@ -32,12 +33,12 @@ function exclusions(settings) {
   return { ids, named };
 }
 
-export async function readBusy(deps, vault, account, { from, to, settings = null, zone = null }) {
+export async function readBusy(deps, vault, account, { from, to, settings = null, zone = null, serial = false }) {
   const links = await deps.db.all(
     "SELECT sub, account_id, email, refresh_token, scopes, status FROM google_links WHERE account_id = ? AND status <> 'unlinked' ORDER BY created_at, sub", account);
   const { ids: excluded, named } = exclusions(settings);
   const out = { busy: [], calendars: [], unknown: 0, failed: 0, write: null };
-  await Promise.all(links.map(async (link) => {
+  await runPool(links, serial ? 1 : links.length, async (link) => {
     if (link.status !== "ok" || !link.refresh_token || !canRead(link.scopes)) { out.unknown++; return; }
     let access;
     try { access = await accessToken(deps, vault, link); }
@@ -47,15 +48,15 @@ export async function readBusy(deps, vault, account, { from, to, settings = null
     catch { out.failed++; return; }
     const calendars = list.filter((c) => c?.id && calendarBlocksTime(settings, c, link.email) && !c.hidden && !c.deleted && !excluded.has(c.id) && !excluded.has(calendarInfoID(c.id))
       && !named.has(`${link.email}\n${c.summary ?? ""}`));
-    await Promise.all(calendars.map(async (c) => {
+    await runPool(calendars, serial ? 1 : calendars.length, async (c) => {
       const tz = canonicalZone(c.timeZone) ?? canonicalZone(zone) ?? "UTC";
       try {
         const page = await deps.google.listEvents(access, c.id, { timeMin: new Date(from).toISOString(), timeMax: new Date(to).toISOString(), fields: FIELDS });
         out.busy.push(...busyFromEvents(page.events, tz));
         out.calendars.push({ sub: link.sub, id: c.id, tz, ...(c.primary ? { primary: true } : {}) });
       } catch { out.failed++; }
-    }));
-  }));
+    });
+  });
   const writers = links.filter((l) => l.status === "ok" && l.refresh_token && canWrite(l.scopes));
   out.write = writers[0] ? { sub: writers[0].sub, email: writers[0].email } : null;
   out.writers = writers.map((l) => ({ sub: l.sub, email: l.email }));
@@ -71,7 +72,7 @@ async function fromSpace(deps, account) {
   return { records, settings, whereabouts };
 }
 
-export async function rebuildSnapshot(deps, account, { vault, force = false }) {
+export async function rebuildSnapshot(deps, account, { vault, force = false, serial = false }) {
   const { db, now } = deps;
   await db.run("INSERT INTO busy_snapshot (account_id, horizon_json, computed_at) VALUES (?, '{}', 0) ON CONFLICT (account_id) DO NOTHING", account);
   for (let round = 0; round < 3; round++) {
@@ -97,7 +98,7 @@ export async function rebuildSnapshot(deps, account, { vault, force = false }) {
       const types = typesFrom(records, zone);
       const days = Math.min(91, Math.max(31, ...types.filter((x) => x.active).map((x) => x.horizonDays + 1)));
       const from = t, to = t + days * DAY;
-      const read = await readBusy(deps, vault, account, { from, to, settings, zone });
+      const read = await readBusy(deps, vault, account, { from, to, settings, zone, serial });
       const previous = await db.first("SELECT computed_at FROM busy_snapshot WHERE account_id = ?", account);
       const horizon = { from, to, busy: read.busy, calendars: read.calendars, unknown: read.unknown, write: read.write, writers: read.writers };
       if (read.failed && Number(previous?.computed_at) > 0) {

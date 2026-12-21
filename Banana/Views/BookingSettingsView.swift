@@ -148,7 +148,7 @@ struct BookingSettingsView: View {
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.secondary)
-            .background(ShareAnchorView(anchor: shareAnchor))
+            .background { ShareAnchorView(anchor: shareAnchor) }
             .accessibilityIdentifier("booking.shareLink")
             #else
             ShareLink(item: link) {
@@ -650,7 +650,7 @@ struct BookingShareButton: View {
             } label: {
                 Label("Share booking link", systemImage: "square.and.arrow.up")
             }
-            .background(ShareAnchorView(anchor: anchor))
+            .background { ShareAnchorView(anchor: anchor) }
             .accessibilityIdentifier("booking.share")
             #else
             ShareLink(item: BookingLinkItem(url: url), subject: Text("Book a time"),

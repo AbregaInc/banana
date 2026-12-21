@@ -523,7 +523,7 @@ final class MacWhatsAppInputTextView: NSTextView {
         }
         return urls.first { url in
             let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            return !isDirectory && FileManager.default.isReadableFile(atPath: url.path)
+            return !isDirectory && FileManager.default.isReadableFile(atPath: url.path(percentEncoded: false))
         }
     }
 

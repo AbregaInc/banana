@@ -51,7 +51,7 @@ actor ParakeetVocabularyBooster {
     nonisolated static func isCachedLocally(at directory: URL? = nil) -> Bool {
         let dir = directory ?? CtcModels.defaultCacheDirectory(for: .ctc110m)
         return CtcModels.modelsExist(at: dir)
-            && FileManager.default.fileExists(atPath: dir.appendingPathComponent("tokenizer.json").path)
+            && FileManager.default.fileExists(atPath: dir.appending(path: "tokenizer.json").path(percentEncoded: false))
     }
 
     func unload() {
@@ -125,7 +125,7 @@ actor ParakeetVocabularyBooster {
             let parent = dir.deletingLastPathComponent()
             try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
             if CtcModels.modelsExist(at: dir),
-               !FileManager.default.fileExists(atPath: dir.appendingPathComponent("tokenizer.json").path) {
+               !FileManager.default.fileExists(atPath: dir.appending(path: "tokenizer.json").path(percentEncoded: false)) {
                 try? FileManager.default.removeItem(at: dir)
             }
             let handler: ProgressHandler? = if let progress {
@@ -137,7 +137,7 @@ actor ParakeetVocabularyBooster {
                 to: dir,
                 variant: .ctc110m,
                 progressHandler: handler
-            ), FileManager.default.fileExists(atPath: dir.appendingPathComponent("tokenizer.json").path) else {
+            ), FileManager.default.fileExists(atPath: dir.appending(path: "tokenizer.json").path(percentEncoded: false)) else {
                 return nil
             }
             Self.excludeFromBackup(dir)
@@ -175,7 +175,7 @@ actor ParakeetVocabularyBooster {
         guard !AsrModels.modelsExist(at: parakeetDir, version: .v3) else {
             return
         }
-        if FileManager.default.fileExists(atPath: cacheDirectory.path) {
+        if FileManager.default.fileExists(atPath: cacheDirectory.path(percentEncoded: false)) {
             try? FileManager.default.removeItem(at: cacheDirectory)
         }
     }

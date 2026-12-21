@@ -94,16 +94,16 @@ enum AppSupport {
         let base = FileManager.default.urls(
             for: .applicationSupportDirectory, in: .userDomainMask)[0]
         #if PI_DEVELOPMENT
-        let dir = base.appendingPathComponent(isPiVerification ? "Banana Pi Verification" : isPiUITest ? "Banana Pi UI Tests" : isPiSampleWorkspace ? "Banana Pi Sample Verification" : "Banana Pi", isDirectory: true)
+        let dir = base.appending(path: isPiVerification ? "Banana Pi Verification" : isPiUITest ? "Banana Pi UI Tests" : isPiSampleWorkspace ? "Banana Pi Sample Verification" : "Banana Pi", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
         #elseif BANANA_DEVELOPMENT
-        let dir = base.appendingPathComponent("Banana Dev", isDirectory: true)
+        let dir = base.appending(path: "Banana Dev", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         HealthFileProtection.protectLegacyFiles(in: dir)
         return dir
         #elseif BANANA_BETA
-        let dir = base.appendingPathComponent("Banana Beta", isDirectory: true)
+        let dir = base.appending(path: "Banana Beta", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         HealthFileProtection.protectLegacyFiles(in: dir)
         return dir
@@ -119,7 +119,7 @@ enum ScaleStressFixtureDirectory {
 
     static func make(in temporary: URL, fileManager: FileManager = .default) -> URL {
         removeStale(in: temporary, fileManager: fileManager)
-        let isolated = temporary.appendingPathComponent(prefix + UUID().uuidString, isDirectory: true)
+        let isolated = temporary.appending(path: prefix + UUID().uuidString, directoryHint: .isDirectory)
         try? fileManager.createDirectory(at: isolated, withIntermediateDirectories: true)
         return isolated
     }

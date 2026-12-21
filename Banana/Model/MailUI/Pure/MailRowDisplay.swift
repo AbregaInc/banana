@@ -15,6 +15,7 @@ struct MailRowDisplay: Equatable, Sendable {
     var isInvitation: Bool
     var draft: String?
     var showsDraftPrefix: Bool
+    var isAIDraft: Bool
     var isSending: Bool
     var scheduled: String?
     var isLate: Bool
@@ -44,8 +45,12 @@ struct MailRowDisplay: Equatable, Sendable {
         isInvitation = row.isInvitation
         if case .keptAfterRemoval? = row.reason { isKeptAfterRemoval = true } else { isKeptAfterRemoval = false }
         switch row.reason {
-        case .draft(let firstLine)?: draft = firstLine
-        default: draft = nil
+        case .draft(let firstLine, let isAI)?:
+            draft = firstLine
+            isAIDraft = isAI
+        default:
+            draft = nil
+            isAIDraft = false
         }
         showsDraftPrefix = draft != nil && (!inDrafts || row.id.isWhatsApp)
         if case .held? = row.reason { isSending = true } else { isSending = false }

@@ -62,66 +62,6 @@ extension LegacyChannel {
     func drainKept() {}
 }
 
-final class HeldDeletes: @unchecked Sendable {
-    private let lock = NSLock()
-    private let defaults: UserDefaults
-    private let key: String
-    private let tierOf: @Sendable (String) -> LegacyTier
-    private var handedOver: Set<String> = []
-
-    init(key: String, defaults: UserDefaults = .standard, tierOf: @escaping @Sendable (String) -> LegacyTier = { _ in .personal }) {
-        self.key = key
-        self.defaults = defaults
-        self.tierOf = tierOf
-    }
-
-    private var drainedKey: String { key + ".drained" }
-
-    private var drained: Set<String> { Set(defaults.stringArray(forKey: drainedKey) ?? []) }
-
-    var all: Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        return Set(defaults.stringArray(forKey: key) ?? [])
-    }
-
-    func add(_ names: some Sequence<String>) {
-        lock.lock()
-        defer { lock.unlock() }
-        let drained = drained
-        var held = Set(defaults.stringArray(forKey: key) ?? [])
-        let before = held.count
-        held.formUnion(names.filter { !drained.contains(tierOf($0).rawValue) })
-        if held.count != before { defaults.set(held.sorted(), forKey: key) }
-    }
-
-    func remove(_ names: some Sequence<String>) {
-        lock.lock()
-        defer { lock.unlock() }
-        var held = Set(defaults.stringArray(forKey: key) ?? [])
-        let before = held.count
-        held.subtract(names)
-        if held.count != before { defaults.set(held.sorted(), forKey: key) }
-    }
-
-    func handOver() -> Set<String> {
-        lock.lock()
-        defer { lock.unlock() }
-        handedOver = Set(defaults.stringArray(forKey: key) ?? [])
-        return handedOver
-    }
-
-    func kept(tier: LegacyTier) {
-        lock.lock()
-        defer { lock.unlock() }
-        let going = handedOver.filter { tierOf($0) == tier }
-        handedOver.subtract(going)
-        let held = Set(defaults.stringArray(forKey: key) ?? []).subtracting(going)
-        defaults.set(held.sorted(), forKey: key)
-        defaults.set(drained.union([tier.rawValue]).sorted(), forKey: drainedKey)
-    }
-}
-
 final class LegacyCloudModeStore: @unchecked Sendable {
     private let lock = NSLock()
     private let defaults: UserDefaults
@@ -281,29 +221,6 @@ enum LegacyCloud {
         scopes.append(scope)
         defer { if let index = scopes.lastIndex(where: { $0.types == scope.types && $0.everything == scope.everything }) { scopes.remove(at: index) } }
         return try await body()
-    }
-}
-
-enum LegacyDrainError: Error {
-    case notRunning(String)
-}
-
-struct LegacyOutbox<Change> {
-    let mode: () -> LegacyCloudMode
-    let add: ([Change]) -> Void
-    let remove: ([Change]) -> Void
-
-    @discardableResult
-    func queue(_ changes: [Change]) -> Bool {
-        guard !changes.isEmpty else { return true }
-        guard mode().writes else { return false }
-        add(changes)
-        return true
-    }
-
-    func unqueue(_ changes: [Change]) {
-        guard !changes.isEmpty else { return }
-        remove(changes)
     }
 }
 

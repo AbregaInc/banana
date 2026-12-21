@@ -14,6 +14,7 @@ struct VoiceEnvironment {
     var requestPermission: @MainActor () async -> Bool
     var canRecord: @MainActor () -> Bool
     var record: (@MainActor (_ hints: [String]) async throws -> String)?
+    var makeSpeaker: @MainActor () -> any VoiceSpeechPlayer = { StreamingSpeaker() }
 
     @MainActor static let live = VoiceEnvironment(
         status: { try await DictationModel.shared.status() },
@@ -58,12 +59,13 @@ final class VoiceSession: ObservableObject {
     static var prepareAudio: @MainActor () throws -> Void = {}
     static var diagnostics: @MainActor (_ event: String, _ detail: String) -> Void = { _, _ in }
     var environment = VoiceEnvironment.live
+    var recoveryStore: DictationRecoveryStore = .shared
     private static var recording = false
     static var systemCaptureActive = false
     static var inUse: Bool { owner != nil || recording || systemCaptureActive }
 
     private var task: Task<Void, Never>?
-    private var speech: StreamingSpeaker?
+    private var speech: (any VoiceSpeechPlayer)?
     private var onInterrupt: (@MainActor () -> Void)?
     private var observers = Set<AnyCancellable>()
     private var finishRequested = false
@@ -203,24 +205,38 @@ final class VoiceSession: ObservableObject {
 
     func finish() { finishRequested = true }
 
+    func restoreLastRecovery(_ id: UUID) {
+        lastRecoveryID = id
+    }
+
     func retryLastFailure() {
         guard let recoveryID = lastRecoveryID,
+              !recoveryStore.retryGuard.isRetrying(recoveryID),
               let deliver = activeDelivery else { return }
+        let hints = activeHints
         run {
             try Task.checkCancellation()
+            guard !Self.inUse else { throw VoiceFailure.busy }
+            Self.owner = self
+            defer { if !Task.isCancelled { self.release() } }
             self.phase = .transcribing
             self.healthWarning = nil
             do {
-                let text = try await DictationRecoveryStore.shared.retry(recoveryID)
+                let recovery = self.recoveryStore
+                guard recovery.beginRetry(recoveryID) else { throw VoiceFailure.busy }
+                defer { recovery.endRetry(recoveryID) }
+                let text = try await recovery.transcribe(recoveryID)
                 try Task.checkCancellation()
-                self.lastRecoveryID = nil
-                self.phase = .waiting
-                _ = try await deliver(text) { _ in }
-                try Task.checkCancellation()
+                try await self.deliverAndSpeak(text, delivery: deliver) {
+                    recovery.discard(recoveryID)
+                    self.lastRecoveryID = nil
+                }
+            }
+            try Task.checkCancellation()
+            if self.conversation {
+                try await self.listen(hints: hints, delivery: deliver)
+            } else {
                 self.phase = .idle
-            } catch {
-                guard !Task.isCancelled else { throw error }
-                throw error
             }
         }
     }
@@ -249,7 +265,7 @@ final class VoiceSession: ObservableObject {
 
     private func listen(hints: [String], delivery: StreamDelivery) async throws {
         try Task.checkCancellation()
-        guard !Self.inUse else { throw VoiceFailure.busy }
+        guard Self.owner === self || !Self.inUse else { throw VoiceFailure.busy }
         Self.owner = self
         defer { if !Task.isCancelled { release() } }
         repeat {
@@ -260,46 +276,55 @@ final class VoiceSession: ObservableObject {
             try Task.checkCancellation()
             partialTranscript = ""
             guard !text.isEmpty else { throw VoiceFailure.empty }
-            phase = .waiting
-
-            let speaker = StreamingSpeaker()
-            speech = speaker
-            var chunker = SpokenChunker()
-            var streamedAnySentence = false
-
-            let finalReply: String? = try await delivery(text) { [weak self] delta in
-                guard let self else { return }
-                let ready = chunker.push(delta)
-                guard !ready.isEmpty, self.conversation else { return }
-                if self.phase != .speaking { self.phase = .speaking }
-                streamedAnySentence = true
-                for sentence in ready { speaker.enqueue(sentence) }
-            }
-            try Task.checkCancellation()
-            guard conversation else { break }
-
-            let tail = chunker.flush()
-            if !tail.isEmpty {
-                if phase != .speaking { phase = .speaking }
-                streamedAnySentence = true
-                for sentence in tail { speaker.enqueue(sentence) }
-            } else if !streamedAnySentence, let finalReply, !finalReply.isEmpty {
-                if phase != .speaking { phase = .speaking }
-                streamedAnySentence = true
-                speaker.enqueue(finalReply)
-            }
-
-            if streamedAnySentence {
-                do {
-                    try await speaker.finishStream()
-                } catch VoiceFailure.interrupted {
-                    guard !Task.isCancelled else { throw CancellationError() }
-                }
-            }
-            try Task.checkCancellation()
-            speech = nil
+            try await deliverAndSpeak(text, delivery: delivery)
         } while conversation
         phase = .idle
+    }
+
+    private func deliverAndSpeak(
+        _ text: String,
+        delivery: StreamDelivery,
+        onDelivered: (() -> Void)? = nil
+    ) async throws {
+        phase = .waiting
+
+        let speaker = environment.makeSpeaker()
+        speech = speaker
+        defer { speech = nil }
+        var chunker = SpokenChunker()
+        var streamedAnySentence = false
+
+        let finalReply: String? = try await delivery(text) { [weak self] delta in
+            guard let self else { return }
+            let ready = chunker.push(delta)
+            guard !ready.isEmpty, self.conversation else { return }
+            if self.phase != .speaking { self.phase = .speaking }
+            streamedAnySentence = true
+            for sentence in ready { speaker.enqueue(sentence) }
+        }
+        try Task.checkCancellation()
+        onDelivered?()
+        guard conversation else { return }
+
+        let tail = chunker.flush()
+        if !tail.isEmpty {
+            if phase != .speaking { phase = .speaking }
+            streamedAnySentence = true
+            for sentence in tail { speaker.enqueue(sentence) }
+        } else if !streamedAnySentence, let finalReply, !finalReply.isEmpty {
+            if phase != .speaking { phase = .speaking }
+            streamedAnySentence = true
+            speaker.enqueue(finalReply)
+        }
+
+        if streamedAnySentence {
+            do {
+                try await speaker.finishStream()
+            } catch VoiceFailure.interrupted {
+                guard !Task.isCancelled else { throw CancellationError() }
+            }
+        }
+        try Task.checkCancellation()
     }
 
     #if DEBUG
@@ -310,7 +335,7 @@ final class VoiceSession: ObservableObject {
               testAudioQueueIndex < items.count else { return nil }
         let entry = items[testAudioQueueIndex]
         testAudioQueueIndex += 1
-        if FileManager.default.fileExists(atPath: entry), let fileData = try? Data(contentsOf: URL(fileURLWithPath: entry)) {
+        if FileManager.default.fileExists(atPath: entry), let fileData = try? Data(contentsOf: URL(filePath: entry)) {
             return fileData
         }
         return Data(base64Encoded: entry)
@@ -350,7 +375,7 @@ final class VoiceSession: ObservableObject {
             return try await DictationModel.shared.transcribe(outcome.wavURL, hints: hints)
         } catch {
             if !Task.isCancelled {
-                if let saved = DictationRecoveryStore.shared.save(
+                if let saved = recoveryStore.save(
                     wavURL: outcome.wavURL,
                     startedAt: sessionStartedAt,
                     durationSeconds: outcome.durationSeconds,
@@ -433,7 +458,7 @@ final class VoiceSession: ObservableObject {
             return UtteranceOutcome(wavURL: finish.wavURL, durationSeconds: finish.durationSeconds, decodedText: decoded)
         } catch {
             if !Task.isCancelled,
-               let saved = DictationRecoveryStore.shared.save(
+               let saved = recoveryStore.save(
                    wavURL: finish.wavURL,
                    startedAt: sessionStartedAt,
                    durationSeconds: finish.durationSeconds,

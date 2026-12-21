@@ -61,8 +61,8 @@ final class PendingCalendarWriteStore: ObservableObject {
          jitter: @escaping () -> Double = RetryPause.jitter) {
         self.clock = clock
         self.jitter = jitter
-        self.url = directory.appendingPathComponent("pending-calendar-writes.json")
-        assistantReceiptsURL = directory.appendingPathComponent("assistant-calendar-receipts.json")
+        self.url = directory.appending(path: "pending-calendar-writes.json")
+        assistantReceiptsURL = directory.appending(path: "assistant-calendar-receipts.json")
         if let data = try? Data(contentsOf: assistantReceiptsURL),
            let receipts = try? JSONDecoder().decode([UUID].self, from: data) {
             assistantReceipts = Array(receipts.suffix(128))

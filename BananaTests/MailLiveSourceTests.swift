@@ -301,7 +301,6 @@ import CoreText
     }
 
     #if BANANA_AI
-    @available(iOS 26.0, macOS 26.0, *)
     private final class OvernightRig {
         let stores: MailStores
         let source: MailLiveSource
@@ -334,11 +333,12 @@ import CoreText
         }
 
         var replies = 0
+        var lastSummary: MailOvernightRunSummary?
 
         func pass(minute: Int, model: @escaping ([String: Any]) async throws -> String, reply: String = "Yes, the room is Oak.") async {
             let date = start.addingTimeInterval(Double(minute * 60))
             let pass = MailOvernightPass(suiteName: suite, clock: { date }, accounts: [account], isEnabled: { _ in true })
-            await pass.run(night: night, source: source, isEditing: { _ in false },
+            lastSummary = await pass.run(night: night, source: source, isEditing: { _ in false },
                 invalidations: Empty<Void, Never>().eraseToAnyPublisher(), moduleEnabled: { true },
                 makeProvider: { model }, makeWriter: { .wrapping(model) }, calendarAuthorized: { _ in true },
                 reply: { context, _, _, _ in
@@ -366,7 +366,6 @@ import CoreText
         }
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     private func overnightRig() async throws -> OvernightRig {
         let stores = try await stores()
         let access = Access(); access.grant = .granted
@@ -381,7 +380,6 @@ import CoreText
         return rig
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOvernightDraftsAnsweredArchivedMailToEveryoneOnItButNotPromotions() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"
@@ -401,7 +399,6 @@ import CoreText
         XCTAssertEqual(rig.replies, 1)
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOneFailingEmailNeitherStopsTheRestNorRepeatsAllNight() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"
@@ -420,7 +417,20 @@ import CoreText
         XCTAssertEqual(afterRetries.count, 1)
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
+    func testOvernightPassReturnsRunSummaryWithTalliesAndFailures() async throws {
+        let rig = try await overnightRig()
+        let question = "Can you confirm the room is Oak?"
+        try await rig.receive("trouble", "Something the model chokes on. " + question, minute: 2)
+        try await rig.receive("fine", "The venue lists the room as Oak. " + question, minute: 1)
+        await rig.pass(minute: 5, model: OvernightRig.model(asking: question, failingOn: "chokes"))
+        let summary = try XCTUnwrap(rig.lastSummary)
+        XCTAssertEqual(summary.drafted, 1)
+        XCTAssertEqual(summary.failed, 1)
+        XCTAssertTrue(summary.hasFailures)
+        XCTAssertEqual(summary.statusText, "Overnight drafting: 1 draft · 1 failed")
+        XCTAssertEqual(summary.errors, ["\(rig.account): NSURLErrorDomain -1001"])
+    }
+
     func testATimesheetSentToTheOwnerAndAColleagueIsDraftedOvernight() async throws {
         let rig = try await overnightRig()
         let timesheet = "Day Task Hours\nMon intake calls 2\nTotal 2\nHi,\nPlease see my timesheet for this week.\nThanks,\nSam"
@@ -432,7 +442,6 @@ import CoreText
         XCTAssertEqual(rig.lines, ["\(rig.account): drafted 1 · apple-foundation"])
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testAnUnreadableTriageAnswerIsJournalledAndRetriedInsteadOfCountedAsNoReplyNeeded() async throws {
         let rig = try await overnightRig()
         try await rig.receive("garbled", "The session feed dropped three times when I shared the chart.", minute: 0)
@@ -455,7 +464,6 @@ import CoreText
                        "noor@plan.example: drafted 2 · no reply needed 9 · failed 1 · gemma-4-26b-a4b-it-4bit")
     }
 
-    @available(iOS 26.0, macOS 26.0, *)
     func testOvernightSchedulerWritesReviewDraftAndScansLaterArrival() async throws {
         let rig = try await overnightRig()
         let question = "Can you confirm the room is Oak?"

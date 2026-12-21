@@ -63,7 +63,8 @@ enum HandPathScene {
 
     static func project(_ point: WorkoutHandPath.Point, radiusMeters: Double, camera: Camera) -> ProjectedPoint {
         let displayRadius = radiusMeters * max(camera.radiusExaggeration, 0)
-        return Rotation(camera: camera).project(axial: Double(point.axial), angle: Double(point.angle), radius: displayRadius)
+        let rotation = Workout3DSceneGeometry.EulerRotation(azimuth: camera.azimuth, elevation: camera.elevation)
+        return projectCylindrical(axial: Double(point.axial), angle: Double(point.angle), radius: displayRadius, rotation: rotation)
     }
 
     private static let startMarkerAngle: Double = 0
@@ -74,7 +75,7 @@ enum HandPathScene {
             return Drawing(segments: [], laneBehind: [], laneFront: [], markers: [])
         }
         let displayRadius = radiusMeters * max(camera.radiusExaggeration, 0)
-        let rotation = Rotation(camera: camera)
+        let rotation = Workout3DSceneGeometry.EulerRotation(azimuth: camera.azimuth, elevation: camera.elevation)
 
         let segments = tubeSegments(points: lap.points, radius: displayRadius, rotation: rotation)
 
@@ -99,8 +100,8 @@ enum HandPathScene {
         front.sort { $0.depth > $1.depth }
 
         let markers = [
-            CapMarker(point: rotation.project(axial: 0, angle: startMarkerAngle, radius: displayRadius), kind: .start),
-            CapMarker(point: rotation.project(axial: lap.lengthMeters, angle: endMarkerAngle, radius: displayRadius), kind: .end),
+            CapMarker(point: projectCylindrical(axial: 0, angle: startMarkerAngle, radius: displayRadius, rotation: rotation), kind: .start),
+            CapMarker(point: projectCylindrical(axial: lap.lengthMeters, angle: endMarkerAngle, radius: displayRadius, rotation: rotation), kind: .end),
         ]
 
         return Drawing(segments: segments, laneBehind: behind, laneFront: front, markers: markers)
@@ -126,15 +127,16 @@ enum HandPathScene {
     static let fallbackContentAspectRatio = 2.2
 
     static func aspectRatio(for drawing: Drawing) -> Double {
-        guard let box = boundingBox(drawing: drawing) else { return fallbackContentAspectRatio }
-        let spanX = max(box.maxX - box.minX, 0.001)
-        let spanY = max(box.maxY - box.minY, 0.001)
-        return min(max(spanX / spanY, minContentAspectRatio), maxContentAspectRatio)
+        Workout3DSceneGeometry.clampedAspectRatio(box: boundingBox(drawing: drawing), min: minContentAspectRatio,
+                                                  max: maxContentAspectRatio, fallback: fallbackContentAspectRatio)
     }
 
-    private static func tubeSegments(points: [WorkoutHandPath.Point], radius: Double, rotation: Rotation) -> [Segment] {
+    private static func tubeSegments(points: [WorkoutHandPath.Point], radius: Double,
+                                     rotation: Workout3DSceneGeometry.EulerRotation) -> [Segment] {
         guard points.count > 1 else { return [] }
-        let projected = points.map { (point: rotation.project(axial: Double($0.axial), angle: Double($0.angle), radius: radius), effort: $0.effort) }
+        let projected = points.map {
+            (point: projectCylindrical(axial: Double($0.axial), angle: Double($0.angle), radius: radius, rotation: rotation), effort: $0.effort)
+        }
         let depths = projected.map { $0.point.depth }
         let minDepth = depths.min() ?? 0
         let maxDepth = depths.max() ?? 0
@@ -158,15 +160,16 @@ enum HandPathScene {
     }
 
     private static func ringMark(axial: Double, angleA: Double, angleB: Double, radius: Double,
-                                  rotation: Rotation, kind: LaneMark.Kind) -> LaneMark {
-        let a = rotation.project(axial: axial, angle: angleA, radius: radius)
-        let b = rotation.project(axial: axial, angle: angleB, radius: radius)
+                                  rotation: Workout3DSceneGeometry.EulerRotation, kind: LaneMark.Kind) -> LaneMark {
+        let a = projectCylindrical(axial: axial, angle: angleA, radius: radius, rotation: rotation)
+        let b = projectCylindrical(axial: axial, angle: angleB, radius: radius, rotation: rotation)
         let depth = (a.depth + b.depth) / 2
         let axisDepth = rotation.axisDepth(axial: axial)
         return LaneMark(a: a, b: b, depth: depth, kind: kind, isBehindAxis: depth > axisDepth)
     }
 
-    private static func ring(axial: Double, radius: Double, rotation: Rotation, kind: LaneMark.Kind) -> [LaneMark] {
+    private static func ring(axial: Double, radius: Double, rotation: Workout3DSceneGeometry.EulerRotation,
+                             kind: LaneMark.Kind) -> [LaneMark] {
         guard radius > 0 else { return [] }
         let n = ringPointsPerTurn
         var marks: [LaneMark] = []
@@ -179,7 +182,8 @@ enum HandPathScene {
         return marks
     }
 
-    private static func silhouetteLines(length: Double, radius: Double, rotation: Rotation, camera: Camera) -> [LaneMark] {
+    private static func silhouetteLines(length: Double, radius: Double,
+                                        rotation: Workout3DSceneGeometry.EulerRotation, camera: Camera) -> [LaneMark] {
         guard radius > 0, length > 0 else { return [] }
         let c = sin(camera.elevation)
         let d = cos(camera.azimuth) * cos(camera.elevation)
@@ -187,40 +191,17 @@ enum HandPathScene {
         let angle1 = atan2(d, c)
         let angle2 = angle1 + .pi
         return [angle1, angle2].map { angle in
-            let a = rotation.project(axial: 0, angle: angle, radius: radius)
-            let b = rotation.project(axial: length, angle: angle, radius: radius)
+            let a = projectCylindrical(axial: 0, angle: angle, radius: radius, rotation: rotation)
+            let b = projectCylindrical(axial: length, angle: angle, radius: radius, rotation: rotation)
             let depth = (a.depth + b.depth) / 2
             return LaneMark(a: a, b: b, depth: depth, kind: .silhouette, isBehindAxis: a.depth > 0)
         }
     }
 
-    private struct Rotation {
-        let cosAz: Double
-        let sinAz: Double
-        let cosEl: Double
-        let sinEl: Double
-
-        init(camera: Camera) {
-            cosAz = cos(camera.azimuth)
-            sinAz = sin(camera.azimuth)
-            cosEl = cos(camera.elevation)
-            sinEl = sin(camera.elevation)
-        }
-
-        func project(axial: Double, angle: Double, radius: Double) -> ProjectedPoint {
-            let y = radius * cos(angle)
-            let z = radius * sin(angle)
-            let x1 = axial * cosAz - z * sinAz
-            let z1 = axial * sinAz + z * cosAz
-            let y1 = y
-            let y2 = y1 * cosEl - z1 * sinEl
-            let z2 = y1 * sinEl + z1 * cosEl
-            return ProjectedPoint(x: x1, y: y2, depth: z2)
-        }
-
-        func axisDepth(axial: Double) -> Double {
-            axial * sinAz * cosEl
-        }
+    private static func projectCylindrical(axial: Double, angle: Double, radius: Double,
+                                           rotation: Workout3DSceneGeometry.EulerRotation) -> ProjectedPoint {
+        let r = rotation.project(x: axial, y: radius * cos(angle), z: radius * sin(angle))
+        return ProjectedPoint(x: r.x, y: r.y, depth: r.depth)
     }
 }
 #endif

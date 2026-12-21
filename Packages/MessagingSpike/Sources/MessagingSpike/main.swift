@@ -9,11 +9,12 @@ messaging-spike whatsapp pair | watch | checkpoint | changes CHECKPOINT | chats 
 For send, supply the reviewed draft on standard input. Set WACLI to the absolute wacli executable path.
 """
 func writeLine(_ data: Data) {
-    FileHandle.standardOutput.write(data + Data([10]))
+    try? FileHandle.standardOutput.write(contentsOf: data + Data([10]))
 }
 
 func draft() throws -> String {
-    guard let text = String(data: FileHandle.standardInput.readDataToEndOfFile(), encoding: .utf8) else {
+    let data = (try FileHandle.standardInput.readToEnd()) ?? Data()
+    guard let text = String(data: data, encoding: .utf8) else {
         throw CocoaError(.fileReadInapplicableStringEncoding)
     }
     return text
@@ -73,7 +74,7 @@ func run() async throws {
             let pipe = Pipe()
             process.standardOutput = pipe
             try process.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
             process.waitUntilExit()
             guard process.terminationStatus == 0 else { exit(process.terminationStatus) }
             print(try await DraftContext(source: .whatsApp, thread: args[2], data: data).draft())
@@ -90,6 +91,6 @@ enum SpikeError: Error { case usage, missingWacli }
 
 do { try await run() }
 catch {
-    FileHandle.standardError.write(Data("\(error)\n\(usage)\n".utf8))
+    try? FileHandle.standardError.write(contentsOf: Data("\(error)\n\(usage)\n".utf8))
     exit(1)
 }

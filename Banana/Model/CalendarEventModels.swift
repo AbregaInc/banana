@@ -27,20 +27,6 @@ enum CalendarEventCreationError: LocalizedError {
     }
 }
 
-enum CalendarEventMoveError: LocalizedError {
-    case originalCouldNotBeDeleted(String)
-    case duplicateLeftAfterFailedRollback(String)
-
-    var errorDescription: String? {
-        switch self {
-        case .originalCouldNotBeDeleted(let detail):
-            return "The original event couldn’t be removed, so Banana removed the new copy. Nothing was moved. \(detail)"
-        case .duplicateLeftAfterFailedRollback(let detail):
-            return "The new copy was created, but the original couldn’t be removed. Both events still exist; delete one manually. \(detail)"
-        }
-    }
-}
-
 enum CalendarEventAvailability: String, CaseIterable, Identifiable, Codable {
     case busy, free, tentative, unavailable
 
@@ -169,7 +155,7 @@ struct MeetingAttendee: Codable, Hashable, Sendable {
     var isCurrentUser: Bool = false
 }
 
-enum MeetingResponse: String, Codable, Hashable {
+enum MeetingResponse: String, Codable, Hashable, Sendable {
     case accepted, tentative, needsAction
 
     init?(googleStatus: String?) {

@@ -21,6 +21,15 @@ final class ToastCenterTests: XCTestCase {
         XCTAssertTrue(global.isVisible(in: host))
     }
 
+    func testEveryToastIsSpokenWhenItAppears() async {
+        var spoken: [String] = []
+        let center = ToastCenter { spoken.append($0) }
+        center.present("Sending \u{00B7} archived") {}
+        center.notify("Nothing to send")
+        await center.offerRetry("Couldn\u{2019}t send") {}
+        XCTAssertEqual(spoken, ["Sending \u{00B7} archived", "Nothing to send", "Couldn\u{2019}t send"])
+    }
+
     func testScopedDismissCannotCloseANewerToast() throws {
         let center = ToastCenter()
         center.present("Mail action")

@@ -26,7 +26,7 @@ final class MealBacklogProcessor: ObservableObject {
         self.photos = photos
     }
 
-    private let inFlightURL = AppSupport.directory.appendingPathComponent("meal-estimate-in-flight")
+    private let inFlightURL = AppSupport.directory.appending(path: "meal-estimate-in-flight")
     private var statusTimer: Timer?
     private var backgroundObserver: NSObjectProtocol?
     private var leftToMac: Set<UUID> = []
@@ -154,7 +154,7 @@ final class MealBacklogProcessor: ObservableObject {
         }
         scheduleRecheck(waiting)
         #if os(iOS)
-        if startedForSomeoneHere, #available(iOS 26, *) {
+        if startedForSomeoneHere {
             ContinuedMealEstimates.startIfNeeded(meals: pendingHere.count)
         }
         #endif

@@ -139,43 +139,6 @@ struct PodcastDetailView: View {
         }
     }
 
-    static func listenedRuns(
-        _ ordered: [Episode],
-        completed: Set<String>,
-        currentID: String?
-    ) -> [(listened: Bool, range: Range<Int>)] {
-        var runs: [(listened: Bool, range: Range<Int>)] = []
-        var start = 0
-        var index = 0
-        func flush(_ listened: Bool, upTo end: Int) {
-            guard end > start else { return }
-            runs.append((listened, start..<end))
-            start = end
-        }
-        while index < ordered.count {
-            let episode = ordered[index]
-            let isListened = completed.contains(episode.id) && episode.id != currentID
-            let runStart = index
-            while index < ordered.count {
-                let e = ordered[index]
-                let listened = completed.contains(e.id) && e.id != currentID
-                guard listened == isListened else { break }
-                index += 1
-            }
-            let fold = isListened && (index - runStart) >= 2
-            flush(!fold ? false : true, upTo: index)
-        }
-        var merged: [(listened: Bool, range: Range<Int>)] = []
-        for run in runs {
-            if let last = merged.last, !last.listened, !run.listened {
-                merged[merged.count - 1] = (false, last.range.lowerBound..<run.range.upperBound)
-            } else {
-                merged.append(run)
-            }
-        }
-        return merged
-    }
-
     @ViewBuilder private func episodeListRow(_ episode: Episode, in podcast: Podcast) -> some View {
         HStack(spacing: 8) {
             EpisodeRow(

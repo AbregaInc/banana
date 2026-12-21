@@ -927,6 +927,64 @@ test("the page cache: a booking changes the key; every hit has its own nonce, th
   assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
 });
 
+test("the page cache: __BOOKING_NONCE__ in host name or type title is preserved on cache hits while every script nonce rotates", async () => {
+  const s = await hostReady();
+  const { memoryPageCache } = await import("../src/booking/guard.js");
+  s.deps.pageCache = memoryPageCache();
+  await s.call("PUT", "/v1/booking", { session: s.session, body: { handle: "noor", name: "Noor __BOOKING_NONCE__" } });
+  const clock = `${String(s.now()).padStart(13, "0")}.0001.phone`;
+  await s.call("POST", "/v2/sync", { session: s.session, body: { device: "phone-0001", changes: [
+    { type: "plan.bookingType", id: "t-nonce", set: { title: "Chat __BOOKING_NONCE__", slug: "chat" }, clocks: { title: clock, slug: clock } },
+  ] } });
+  await s.settle();
+  const one = await s.page("GET", "/noor/chat", { cookies: new Map() });
+  const two = await s.page("GET", "/noor/chat", { cookies: new Map() });
+  assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
+  assert.match(two.headers.get("server-timing"), /cache;desc=fresh/);
+  const cspNonce1 = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(one.headers.get("content-security-policy"))[1];
+  const cspNonce2 = /'nonce-([A-Za-z0-9+/=_-]{8,})'/.exec(two.headers.get("content-security-policy"))[1];
+  assert.notEqual(cspNonce1, cspNonce2);
+  const scriptNonces = [...two.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(scriptNonces.length >= 2);
+  for (const n of scriptNonces) assert.equal(n, cspNonce2);
+  assert.equal(/<title>([^<]*)<\/title>/.exec(two.text)[1], "Chat __BOOKING_NONCE__ · Noor __BOOKING_NONCE__");
+  assert.equal(/<p class="host">([^<]*)<\/p>/.exec(two.text)[1], "Noor __BOOKING_NONCE__");
+  const data = pageData(two.text);
+  assert.equal(data.h.name, "Noor __BOOKING_NONCE__");
+  assert.equal(data.ty.title, "Chat __BOOKING_NONCE__");
+  assert.ok(!two.text.includes(`Noor ${cspNonce2}`));
+  assert.ok(!two.text.includes(`Chat ${cspNonce2}`));
+});
+
+test("the page cache: workersPageCache persists per-entry placeholder and legacy entries without one miss cleanly", async () => {
+  const s = await hostReady();
+  const { workersPageCache } = await import("../src/booking/guard.js");
+  const store = new Map();
+  const mockCache = {
+    async match(url) { const r = store.get(url); return r ? r.clone() : undefined; },
+    async put(url, res) { store.set(url, res.clone()); },
+    async delete(url) { store.delete(url); },
+  };
+  s.deps.pageCache = workersPageCache(mockCache);
+  const one = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  const two = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  assert.match(one.headers.get("server-timing"), /cache;desc=miss/);
+  assert.match(two.headers.get("server-timing"), /cache;desc=fresh/);
+  assert.equal(two.headers.get("x-page-nonce"), null);
+  const n1 = /'nonce-([^']+)'/.exec(one.headers.get("content-security-policy"))[1];
+  const n2 = /'nonce-([^']+)'/.exec(two.headers.get("content-security-policy"))[1];
+  assert.notEqual(n1, n2);
+  for (const m of two.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)) assert.equal(m[1], n2);
+  const [cachedUrl, cachedRes] = [...store.entries()][0];
+  const legacyHeaders = new Headers(cachedRes.headers);
+  legacyHeaders.delete("x-page-nonce");
+  store.set(cachedUrl, new Response(await cachedRes.text(), { status: cachedRes.status, headers: legacyHeaders }));
+  const three = await s.page("GET", "/noor/meeting", { cookies: new Map() });
+  assert.match(three.headers.get("server-timing"), /cache;desc=miss/);
+  const n3 = /'nonce-([^']+)'/.exec(three.headers.get("content-security-policy"))[1];
+  for (const m of three.text.matchAll(/<script\b[^>]*\bnonce="([^"]+)"/g)) assert.equal(m[1], n3);
+});
+
 test("guest rows: nothing until a booking is made; a stranger typing someone's email changes nothing of theirs", async () => {
   const s = await hostReady();
   const slots = await s.slots();
@@ -1484,4 +1542,243 @@ test("host booking emails: confirmed, moved, cancelled reach the host in their z
   s.google.events.set("primary-refresh-noor", []);
   await s.page("GET", `/m/${ref(deleted.json.booking)}`);
   assert.equal(s.mails("hostCancelled").length, confirmedBeforeHostDelete, "host-deleted event sends no self-cancel mail");
+});
+
+test("a first-time cookieless guest receives a refreshed CSRF token on book and code verify", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+  const jar = new Map();
+  const initial = await s.page("GET", "/noor/meeting", { cookies: jar });
+  const initialCsrf = pageData(initial.text).c;
+  assert.equal(jar.has("__Host-bk"), false);
+  const booked = await s.page("POST", "/noor/meeting/book", {
+    body: { key: "first-visit-undo", start: slots[0].start, name: "Sam Lee", email: "sam@example.com", zone: "Europe/London" },
+    cookies: jar, csrf: initialCsrf,
+  });
+  assert.equal(booked.status, 200, booked.text);
+  assert.ok(jar.has("__Host-bk"));
+  const refreshed = booked.json.csrf;
+  assert.ok(refreshed && refreshed !== initialCsrf);
+  assert.equal(booked.headers.get("x-csrf-token"), refreshed);
+  assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(booked.json.booking) }, cookies: jar, csrf: initialCsrf })).status, 403);
+  assert.equal((await s.page("POST", "/b/undo", { body: { manage: ref(booked.json.booking) }, cookies: jar, csrf: refreshed })).status, 204);
+  assert.equal((await s.row()).status, "cancelled");
+
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" }, cookies: jar, csrf: refreshed })).status, 204);
+  const code = /^(\d{6}) is your Banana code$/.exec(s.mails("code").at(-1).subject)[1];
+  const verified = await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code }, cookies: jar, csrf: refreshed });
+  assert.equal(verified.status, 204);
+  const verifiedCsrf = verified.headers.get("x-csrf-token");
+  assert.ok(verifiedCsrf && verifiedCsrf !== refreshed);
+  assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: refreshed })).status, 403);
+  assert.equal((await s.page("POST", "/b/not-me", { cookies: jar, csrf: verifiedCsrf })).status, 204);
+});
+
+test("bookingQuarter stale host and guest grant queries use bounded index seeks and handle creation seeds busy_snapshot", async () => {
+  const { STALE_BOOKING_HOSTS_SQL, STALE_GUEST_GRANTS_SQL } = await import("../src/booking/jobs.js");
+  const s = setup();
+  s.google.person("c1", "sub-noor", "noor@plan.example", "refresh-noor");
+  const { session, account } = (await s.signIn("c1", device("phone-0001"))).json;
+  const put = await s.call("PUT", "/v1/booking", { body: { handle: "noor", timeZone: "America/New_York" }, session });
+  assert.equal(put.status, 200);
+  const seeded = await s.db.first("SELECT horizon_json, computed_at FROM busy_snapshot WHERE account_id = ?", account.id);
+  assert.deepEqual(seeded, { horizon_json: "{}", computed_at: 0 });
+
+  const plan = async (sql, ...args) => (await s.db.all("EXPLAIN QUERY PLAN " + sql, ...args)).map((r) => r.detail).join("\n");
+  const checks = [
+    ["stale booking hosts", STALE_BOOKING_HOSTS_SQL, [s.now(), 25], /SEARCH s USING COVERING INDEX busy_snapshot_computed/],
+    ["stale guest grants", STALE_GUEST_GRANTS_SQL, [s.now() - DAY, 100], /SEARCH guest_grants USING INDEX guest_grants_check/],
+  ];
+  for (const [label, sql, args, pattern] of checks) {
+    const out = await plan(sql, ...args);
+    assert.match(out, pattern, `${label}: ${out}`);
+    assert.doesNotMatch(out, /\bSCAN\b/, `${label} must not scan: ${out}`);
+    assert.doesNotMatch(out, /USE TEMP B-TREE/, `${label} must not use temp B-tree: ${out}`);
+  }
+});
+
+test("unhandled GET errors return styled 500 HTML with retry, never Nothing here", async () => {
+  const s = await hostReady();
+  const realFirst = s.db.first.bind(s.db);
+  s.db.first = async () => { throw new Error("boom"); };
+  try {
+    const res = await s.page("GET", "/noor/meeting");
+    assert.equal(res.status, 500);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.match(res.text, /Something went wrong/);
+    assert.match(res.text, /Try again/);
+    assert.doesNotMatch(res.text, /Nothing here/);
+  } finally {
+    s.db.first = realFirst;
+  }
+});
+
+test("rate-limited GET pages return styled 429 HTML with no-store and security headers", async () => {
+  let allow = true;
+  const s = await hostReady({ deps: { limit: async () => allow } });
+  const [first] = await s.slots();
+  const booked = await s.book(first.start);
+  await s.settle();
+  const m = ref(booked.json.booking);
+  allow = false;
+  for (const path of ["/noor", "/noor/meeting", `/m/${m}`]) {
+    const res = await s.page("GET", path);
+    assert.equal(res.status, 429, path);
+    assert.match(res.headers.get("content-type"), /text\/html/, path);
+    assert.equal(res.headers.get("cache-control"), "no-store", path);
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer", path);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+    assert.match(res.headers.get("content-security-policy"), /default-src 'none'/, path);
+    assert.match(res.text, /<!doctype html>/, path);
+    assert.match(res.text, /Too many requests/, path);
+    assert.match(res.text, /Wait a moment and try again\./, path);
+  }
+});
+
+test("valid signed manage links for expired, taken, and failed bookings render status pages while invalid links return 404", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+
+  const expiredBook = await s.book(slots[0].start);
+  await s.settle();
+  const expiredRef = ref(expiredBook.json.booking);
+
+  s.events().push({ id: "busy-taken", status: "confirmed", start: { dateTime: slots[1].start }, end: { dateTime: slots[1].end } });
+  const takenBook = await s.book(slots[1].start, { email: "taken@example.com", cookies: new Map() });
+  await s.settle();
+  const takenRef = ref(takenBook.json.booking);
+  assert.equal((await s.row("guest_email = 'taken@example.com'")).status, "taken");
+
+  const takenRes = await s.page("GET", `/m/${takenRef}`);
+  assert.equal(takenRes.status, 200);
+  assert.equal(takenRes.headers.get("cache-control"), "no-store");
+  assert.match(takenRes.text, /That time was taken/);
+  assert.match(takenRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  s.google.failInsert = 10;
+  const failedBook = await s.book(slots[2].start, { email: "failed@example.com", cookies: new Map() });
+  await s.settle();
+  s.advance(61 * 1000);
+  await s.minute();
+  s.advance(5 * MIN + 1000);
+  await s.minute();
+  await s.settle();
+  const failedRef = ref(failedBook.json.booking);
+  assert.equal((await s.row("guest_email = 'failed@example.com'")).status, "failed");
+
+  const failedRes = await s.page("GET", `/m/${failedRef}`);
+  assert.equal(failedRes.status, 200);
+  assert.match(failedRes.text, /Booking didn&#39;t go through/);
+  assert.match(failedRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  const endAt = Number((await s.row("guest_email = 'sam@example.com'")).end_at);
+  s.advance(endAt - s.now() + 61 * MIN);
+  const expiredRes = await s.page("GET", `/m/${expiredRef}`);
+  assert.equal(expiredRes.status, 200);
+  assert.match(expiredRes.text, /This time has passed/);
+  assert.match(expiredRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  const tampered = `${expiredRef.slice(0, -1)}${expiredRef.endsWith("A") ? "B" : "A"}`;
+  const badSig = await s.page("GET", `/m/${tampered}`);
+  assert.equal(badSig.status, 404);
+  assert.match(badSig.text, /Nothing here/);
+  const bogus = await s.page("GET", "/m/not-a-valid-ref");
+  assert.equal(bogus.status, 404);
+  assert.match(bogus.text, /Nothing here/);
+});
+
+test("times page links to host profile when other active meeting types exist", async () => {
+  const s = await hostReady();
+  const single = await s.page("GET", "/noor/meeting");
+  assert.equal(single.status, 200);
+  assert.doesNotMatch(single.text, /id="others"/);
+
+  const clock = (n) => `${String(s.now()).padStart(13, "0")}.000${n}.phone`;
+  await s.call("POST", "/v2/sync", { session: s.session, body: { device: "phone-0001", changes: [
+    { type: "plan.bookingType", id: "t-a", set: { title: "Quick", slug: "quick", minutes: 15 }, clocks: { title: clock(1), slug: clock(1), minutes: clock(1) } },
+    { type: "plan.bookingType", id: "t-b", set: { title: "Deep", slug: "deep", minutes: 60 }, clocks: { title: clock(2), slug: clock(2), minutes: clock(2) } },
+  ] } });
+  await s.settle();
+  const multi = await s.page("GET", "/noor/quick");
+  assert.equal(multi.status, 200);
+  assert.match(multi.text, /id="others"[^>]*><a class="lk" href="\/noor">Other meeting types<\/a>/);
+});
+
+test("GET /b/forget and GET /b/code are request-first, send zero emails on GET, and offer browser-only forget", async () => {
+  const s = await hostReady();
+  const [first] = await s.slots();
+  await s.book(first.start);
+  await s.settle();
+
+  const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const forgetRemembered = await s.page("GET", "/b/forget");
+  assert.equal(forgetRemembered.status, 200);
+  assert.equal(s.mails("code").length, 0, "GET /b/forget never sends an email");
+  assert.doesNotMatch(visible(forgetRemembered.text), /Code sent to/);
+  assert.match(forgetRemembered.text, /sam@example\.com/);
+  assert.match(forgetRemembered.text, /id="send"[^>]*>Send code</);
+  assert.match(forgetRemembered.text, /id="fgb"[^>]*>Forget this browser</);
+  assert.doesNotMatch(forgetRemembered.text, /id="ce"/);
+  const rememberedData = pageData(forgetRemembered.text);
+  assert.equal(rememberedData.email, "sam@example.com");
+  assert.equal(rememberedData.known, true);
+  assert.equal(rememberedData.u.ret, "/b/forget");
+
+  const anonCode = await s.page("GET", "/b/code", { cookies: new Map() });
+  assert.equal(anonCode.status, 200);
+  assert.equal(s.mails("code").length, 0);
+  assert.doesNotMatch(visible(anonCode.text), /Code sent to/);
+  assert.match(anonCode.text, /id="ce"/);
+  assert.match(anonCode.text, /id="send"[^>]*>Send code</);
+  assert.doesNotMatch(anonCode.text, /id="fgb"/);
+
+  const anonForget = await s.page("GET", "/b/forget", { cookies: new Map() });
+  assert.equal(anonForget.status, 200);
+  assert.equal(s.mails("code").length, 0);
+  assert.doesNotMatch(visible(anonForget.text), /Code sent to/);
+  assert.match(anonForget.text, /id="ce"/);
+  assert.doesNotMatch(anonForget.text, /id="fgb"/);
+
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" } })).status, 204);
+  assert.equal(s.mails("code").length, 1);
+  const code = /^(\d{6}) is your Banana code$/.exec(s.mails("code")[0].subject)[1];
+  assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code } })).status, 204);
+  const forgetVerified = await s.page("GET", "/b/forget");
+  assert.equal(forgetVerified.status, 200);
+  assert.match(forgetVerified.text, /Your upcoming time stays on the host/);
+  assert.match(forgetVerified.text, /id="fg"[^>]*>Forget me</);
+
+  const jar2 = new Map();
+  const [, second] = await s.slots();
+  await s.book(second.start, { email: "pat@example.com", name: "Pat Kim", cookies: jar2 });
+  await s.settle();
+  assert.equal((await s.page("POST", "/b/forget", { cookies: jar2 })).status, 204);
+  assert.equal(jar2.has("__Host-bk"), false);
+  assert.equal(await s.count("guests", "email = 'pat@example.com'"), 1, "unverified forget preserves guest record");
+  assert.equal(await s.count("bookings", "guest_email = 'pat@example.com'"), 1, "unverified forget preserves booking record");
+});
+
+test("GET /b/forget with email disabled: remembered guest gets browser-only forget, anonymous visitor gets 404", async () => {
+  const s = await hostReady();
+  const [first] = await s.slots();
+  await s.book(first.start);
+  await s.settle();
+  s.email.enabled = false;
+
+  const anon = await s.page("GET", "/b/forget", { cookies: new Map() });
+  assert.equal(anon.status, 404);
+
+  const remembered = await s.page("GET", "/b/forget");
+  assert.equal(remembered.status, 200);
+  assert.match(remembered.text, /Clears your saved details on this browser\./);
+  assert.match(remembered.text, /id="fg"[^>]*>Forget me</);
+  assert.doesNotMatch(remembered.text, /Code sent to/);
+
+  assert.equal((await s.page("POST", "/b/forget")).status, 204);
+  assert.equal(s.jar.has("__Host-bk"), false);
+  assert.equal(await s.count("sessions", "kind = 'guest'"), 0);
+  assert.equal(await s.count("guests", "email = 'sam@example.com'"), 1);
+  assert.equal(await s.count("bookings", "guest_email = 'sam@example.com'"), 1);
 });

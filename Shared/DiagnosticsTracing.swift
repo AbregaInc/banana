@@ -157,7 +157,7 @@ public struct DiagnosticRecoveredOperation: Equatable, Sendable {
 public final class DiagnosticJournal: @unchecked Sendable {
     public static let shared = DiagnosticJournal()
 
-    private struct ActiveSpanRecord: Codable {
+    private struct ActiveSpanRecord: Codable, Sendable {
         var span: DiagnosticSpan
         var processSessionID: UUID
         var lastCheckpointAt: Date
@@ -182,11 +182,18 @@ public final class DiagnosticJournal: @unchecked Sendable {
     private let now: @Sendable () -> Date
     private let uptime: @Sendable () -> TimeInterval
     private let lock = NSLock()
+    private let ioQueue = DispatchQueue(
+        label: "banana.diagnostics.journal.io",
+        qos: .utility)
     private let encoder: JSONEncoder
-    private let decoder: JSONDecoder
     private var active: [String: ActiveSpanRecord] = [:]
+    private var activeDirty = false
+    private var activeWritePending = false
     private var signpostIDs: [String: OSSignpostID] = [:]
     private var processStarted = false
+    private var journalHandle: FileHandle?
+    private var currentBytes = 0
+    private var activeWriteCount = 0
 
     public convenience init() {
         self.init(directory: Self.defaultDirectory())
@@ -200,9 +207,9 @@ public final class DiagnosticJournal: @unchecked Sendable {
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.directory = directory
-        journalURL = directory.appendingPathComponent("events.ndjson")
-        activeURL = directory.appendingPathComponent("active-spans.json")
-        peersDirectory = directory.appendingPathComponent("Peers", isDirectory: true)
+        journalURL = directory.appending(path: "events.ndjson")
+        activeURL = directory.appending(path: "active-spans.json")
+        peersDirectory = directory.appending(path: "Peers", directoryHint: .isDirectory)
         self.maxBytes = max(1_024, maxBytes)
         self.processSessionID = processSessionID
         self.now = now
@@ -212,33 +219,52 @@ public final class DiagnosticJournal: @unchecked Sendable {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         self.encoder = encoder
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        self.decoder = decoder
 
         prepareDirectory(directory)
         prepareDirectory(peersDirectory)
-        if !FileManager.default.fileExists(atPath: journalURL.path) {
-            FileManager.default.createFile(atPath: journalURL.path, contents: nil)
+        if !FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)) {
+            FileManager.default.createFile(atPath: journalURL.path(percentEncoded: false), contents: nil)
         }
         active = loadActiveRecords()
+    }
+
+    deinit {
+        if let handle = journalHandle {
+            try? handle.close()
+        }
+    }
+
+    public func flush() {
+        ioQueue.sync {
+            flushActiveRecordsOnIOQueue()
+        }
     }
 
     @discardableResult
     public func startProcessSession(
         attributes: [String: String] = [:]
     ) -> [DiagnosticRecoveredOperation] {
-        lock.lock()
-        defer { lock.unlock() }
-        guard !processStarted else { return [] }
-        processStarted = true
-
         let launchedAt = now()
-        var recovered: [DiagnosticRecoveredOperation] = []
+        let monotonic = currentMonotonicNanoseconds()
+
+        lock.lock()
+        guard !processStarted else {
+            lock.unlock()
+            return []
+        }
+        processStarted = true
         let staleRecords = active.filter {
             $0.value.processSessionID != processSessionID
         }
-        for (spanID, record) in staleRecords {
+        for spanID in staleRecords.keys {
+            active[spanID] = nil
+        }
+        let scheduleActiveWrite = markActiveDirtyLocked()
+        lock.unlock()
+
+        var recovered: [DiagnosticRecoveredOperation] = []
+        var pendingEvents: [DiagnosticEvent] = []
+        for (_, record) in staleRecords {
             recovered.append(DiagnosticRecoveredOperation(
                 span: record.span,
                 previousProcessSessionID: record.processSessionID,
@@ -255,23 +281,36 @@ public final class DiagnosticJournal: @unchecked Sendable {
             if let checkpoint = record.lastCheckpoint {
                 incidentAttributes["last_checkpoint"] = checkpoint
             }
-            emitLocked(
+            pendingEvents.append(makeEvent(
                 operation: record.span.operation,
                 kind: .recoveredIncomplete,
                 context: record.span.context,
                 status: .failed,
                 name: "previous_process_ended_without_terminal_event",
                 attributes: resourceEnriched(incidentAttributes),
-                at: launchedAt)
-            active[spanID] = nil
+                at: launchedAt,
+                monotonicNanoseconds: monotonic))
         }
-        saveActiveRecordsLocked()
-        emitLocked(
+        pendingEvents.append(makeEvent(
             operation: "process",
             kind: .processLaunched,
             name: "launch",
             attributes: resourceEnriched(attributes),
-            at: launchedAt)
+            at: launchedAt,
+            monotonicNanoseconds: monotonic))
+
+        for event in pendingEvents {
+            logEvent(event)
+        }
+        let eventsToPersist = pendingEvents
+        ioQueue.async {
+            for event in eventsToPersist {
+                self.appendEventOnIOQueue(event)
+            }
+            if scheduleActiveWrite {
+                self.flushActiveRecordsOnIOQueue()
+            }
+        }
         return recovered.sorted { $0.lastCheckpointAt < $1.lastCheckpointAt }
     }
 
@@ -282,9 +321,11 @@ public final class DiagnosticJournal: @unchecked Sendable {
         attributes: [String: String] = [:]
     ) -> DiagnosticSpan {
         let at = now()
+        let monotonic = currentMonotonicNanoseconds()
         let context = parent?.child() ?? DiagnosticTraceContext()
         let span = DiagnosticSpan(operation: operation, context: context, startedAt: at)
         let cleanAttributes = Self.sanitized(attributes)
+        let signpostID = OSSignpostID(log: Self.signpostLog)
 
         lock.lock()
         active[context.spanID] = ActiveSpanRecord(
@@ -293,17 +334,20 @@ public final class DiagnosticJournal: @unchecked Sendable {
             lastCheckpointAt: at,
             lastCheckpoint: "started",
             attributes: cleanAttributes)
-        saveActiveRecordsLocked()
-        let signpostID = OSSignpostID(log: Self.signpostLog)
         signpostIDs[context.spanID] = signpostID
-        emitLocked(
+        let scheduleActiveWrite = markActiveDirtyLocked()
+        lock.unlock()
+
+        let event = makeEvent(
             operation: operation,
             kind: .spanStarted,
             context: context,
             name: "started",
             attributes: resourceEnriched(cleanAttributes),
-            at: at)
-        lock.unlock()
+            at: at,
+            monotonicNanoseconds: monotonic)
+        logEvent(event)
+        enqueuePersist(event: event, flushActive: scheduleActiveWrite)
 
         os_signpost(
             .begin,
@@ -322,26 +366,33 @@ public final class DiagnosticJournal: @unchecked Sendable {
         attributes: [String: String] = [:]
     ) {
         let at = now()
+        let monotonic = currentMonotonicNanoseconds()
+        let cleanAttributes = Self.sanitized(attributes)
+        let limitedName = Self.limited(name, to: 160)
+
         lock.lock()
         guard var record = active[span.context.spanID] else {
             lock.unlock()
             return
         }
-        let cleanAttributes = Self.sanitized(attributes)
         record.lastCheckpointAt = at
-        record.lastCheckpoint = Self.limited(name, to: 160)
+        record.lastCheckpoint = limitedName
         record.attributes.merge(cleanAttributes) { _, new in new }
         active[span.context.spanID] = record
-        saveActiveRecordsLocked()
         let signpostID = signpostIDs[span.context.spanID]
-        emitLocked(
+        let scheduleActiveWrite = markActiveDirtyLocked()
+        lock.unlock()
+
+        let event = makeEvent(
             operation: span.operation,
             kind: .checkpoint,
             context: span.context,
             name: name,
             attributes: resourceEnriched(cleanAttributes),
-            at: at)
-        lock.unlock()
+            at: at,
+            monotonicNanoseconds: monotonic)
+        logEvent(event)
+        enqueuePersist(event: event, flushActive: scheduleActiveWrite)
 
         if let signpostID {
             os_signpost(
@@ -362,25 +413,30 @@ public final class DiagnosticJournal: @unchecked Sendable {
         attributes: [String: String] = [:]
     ) {
         let at = now()
+        let monotonic = currentMonotonicNanoseconds()
         var finalAttributes = Self.sanitized(attributes)
         finalAttributes["duration_ms"] =
             String(Int(max(0, at.timeIntervalSince(span.startedAt)) * 1_000))
 
         lock.lock()
         let existed = active.removeValue(forKey: span.context.spanID) != nil
-        saveActiveRecordsLocked()
+        let scheduleActiveWrite = existed ? markActiveDirtyLocked() : false
         let signpostID = signpostIDs.removeValue(forKey: span.context.spanID)
+        lock.unlock()
+
         if existed {
-            emitLocked(
+            let event = makeEvent(
                 operation: span.operation,
                 kind: .spanEnded,
                 context: span.context,
                 status: status,
                 name: reason,
                 attributes: finalAttributes,
-                at: at)
+                at: at,
+                monotonicNanoseconds: monotonic)
+            logEvent(event)
+            enqueuePersist(event: event, flushActive: scheduleActiveWrite)
         }
-        lock.unlock()
 
         if let signpostID {
             os_signpost(
@@ -401,38 +457,45 @@ public final class DiagnosticJournal: @unchecked Sendable {
         name: String,
         attributes: [String: String] = [:]
     ) {
-        lock.lock()
-        emitLocked(
+        let at = now()
+        let monotonic = currentMonotonicNanoseconds()
+        let event = makeEvent(
             operation: operation,
             kind: .event,
             context: parent,
             name: name,
             attributes: Self.sanitized(attributes),
-            at: now())
-        lock.unlock()
+            at: at,
+            monotonicNanoseconds: monotonic)
+        logEvent(event)
+        enqueuePersist(event: event, flushActive: false)
     }
 
     public func readEvents() -> [DiagnosticEvent] {
-        lock.lock()
-        let data = (try? Data(contentsOf: journalURL)) ?? Data()
-        lock.unlock()
+        let data: Data = ioQueue.sync {
+            flushActiveRecordsOnIOQueue()
+            return (try? Data(contentsOf: journalURL)) ?? Data()
+        }
+        let decoder = Self.makeDecoder()
         return data.split(separator: 0x0A).compactMap {
             try? decoder.decode(DiagnosticEvent.self, from: Data($0))
         }
     }
 
     public func readExportText(additionalFiles: [URL] = []) -> String {
-        lock.lock()
-        let local = (try? String(contentsOf: journalURL, encoding: .utf8)) ?? ""
-        let peers = ((try? FileManager.default.contentsOfDirectory(
-            at: peersDirectory,
-            includingPropertiesForKeys: nil)) ?? [])
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .compactMap { url -> (String, String)? in
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
-                return (url.lastPathComponent, text)
-            }
-        lock.unlock()
+        let (local, peers): (String, [(String, String)]) = ioQueue.sync {
+            flushActiveRecordsOnIOQueue()
+            let local = (try? String(contentsOf: journalURL, encoding: .utf8)) ?? ""
+            let peers = ((try? FileManager.default.contentsOfDirectory(
+                at: peersDirectory,
+                includingPropertiesForKeys: nil)) ?? [])
+                .sorted { $0.lastPathComponent < $1.lastPathComponent }
+                .compactMap { url -> (String, String)? in
+                    guard let text = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+                    return (url.lastPathComponent, text)
+                }
+            return (local, peers)
+        }
 
         var sections = ["# Banana diagnostics — local\n\(local)"]
         sections += peers.map { "# Peer diagnostics — \($0.0)\n\($0.1)" }
@@ -445,7 +508,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
 
     public func exportSnapshot(additionalFiles: [URL] = []) -> URL? {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("banana-diagnostics-\(UUID().uuidString.lowercased()).txt")
+            .appending(path: "banana-diagnostics-\(UUID().uuidString.lowercased()).txt")
         guard let data = readExportText(additionalFiles: additionalFiles).data(using: .utf8),
               (try? data.write(to: url, options: .atomic)) != nil
         else { return nil }
@@ -461,36 +524,40 @@ public final class DiagnosticJournal: @unchecked Sendable {
             }
         }
         let safeSource = source.map { $0.isLetter || $0.isNumber ? $0 : "-" }
-        let destination = peersDirectory.appendingPathComponent(
-            "\(String(safeSource))-\(Int(now().timeIntervalSince1970))-\(UUID().uuidString.lowercased()).ndjson")
+        let destination = peersDirectory.appending(
+            path: "\(String(safeSource))-\(Int(now().timeIntervalSince1970))-\(UUID().uuidString.lowercased()).ndjson")
 
-        lock.lock()
-        defer { lock.unlock() }
-        try data.write(to: destination, options: .atomic)
-        let peerFiles = ((try? FileManager.default.contentsOfDirectory(
-            at: peersDirectory,
-            includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .sorted {
-                let left = (try? $0.resourceValues(forKeys: [.contentModificationDateKey])
-                    .contentModificationDate) ?? .distantPast
-                let right = (try? $1.resourceValues(forKeys: [.contentModificationDateKey])
-                    .contentModificationDate) ?? .distantPast
-                return left > right
+        try ioQueue.sync {
+            flushActiveRecordsOnIOQueue()
+            try data.write(to: destination, options: .atomic)
+            let peerFiles = ((try? FileManager.default.contentsOfDirectory(
+                at: peersDirectory,
+                includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
+                .sorted {
+                    let left = (try? $0.resourceValues(forKeys: [.contentModificationDateKey])
+                        .contentModificationDate) ?? .distantPast
+                    let right = (try? $1.resourceValues(forKeys: [.contentModificationDateKey])
+                        .contentModificationDate) ?? .distantPast
+                    return left > right
+                }
+            for stale in peerFiles.dropFirst(10) {
+                try? FileManager.default.removeItem(at: stale)
             }
-        for stale in peerFiles.dropFirst(10) {
-            try? FileManager.default.removeItem(at: stale)
         }
     }
 
     public func clearEvents() {
-        lock.lock()
-        try? Data().write(to: journalURL, options: .atomic)
-        for peer in (try? FileManager.default.contentsOfDirectory(
-            at: peersDirectory,
-            includingPropertiesForKeys: nil)) ?? [] {
-            try? FileManager.default.removeItem(at: peer)
+        ioQueue.sync {
+            flushActiveRecordsOnIOQueue()
+            closeJournalHandleOnIOQueue()
+            try? Data().write(to: journalURL, options: .atomic)
+            currentBytes = 0
+            for peer in (try? FileManager.default.contentsOfDirectory(
+                at: peersDirectory,
+                includingPropertiesForKeys: nil)) ?? [] {
+                try? FileManager.default.removeItem(at: peer)
+            }
         }
-        lock.unlock()
     }
 
     public static func resourceAttributes() -> [String: String] {
@@ -504,19 +571,39 @@ public final class DiagnosticJournal: @unchecked Sendable {
         return attributes
     }
 
-    private func emitLocked(
+    internal func debugActiveWriteCount() -> Int {
+        ioQueue.sync { activeWriteCount }
+    }
+
+    internal func enqueueIOBarrierForTesting(_ work: @escaping @Sendable () -> Void) {
+        ioQueue.async(execute: work)
+    }
+
+    private func currentMonotonicNanoseconds() -> UInt64 {
+        UInt64(max(0, uptime()) * 1_000_000_000)
+    }
+
+    private func markActiveDirtyLocked() -> Bool {
+        activeDirty = true
+        guard !activeWritePending else { return false }
+        activeWritePending = true
+        return true
+    }
+
+    private func makeEvent(
         operation: String,
         kind: DiagnosticEventKind,
         context: DiagnosticTraceContext? = nil,
         status: DiagnosticSpanStatus? = nil,
         name: String? = nil,
         attributes: [String: String],
-        at: Date
-    ) {
-        let event = DiagnosticEvent(
+        at: Date,
+        monotonicNanoseconds: UInt64
+    ) -> DiagnosticEvent {
+        DiagnosticEvent(
             processSessionID: processSessionID,
             wallTime: at,
-            monotonicNanoseconds: UInt64(max(0, uptime()) * 1_000_000_000),
+            monotonicNanoseconds: monotonicNanoseconds,
             platform: Self.platformName,
             operation: Self.limited(operation, to: 120),
             kind: kind,
@@ -524,41 +611,115 @@ public final class DiagnosticJournal: @unchecked Sendable {
             status: status,
             name: name.map { Self.limited($0, to: 160) },
             attributes: Self.sanitized(attributes))
-        guard var line = try? encoder.encode(event) else { return }
-        line.append(0x0A)
-        appendLocked(line)
-        Self.logger.notice(
-            "\(event.operation, privacy: .public) \(kind.rawValue, privacy: .public) \(event.name ?? "", privacy: .public) trace=\(context?.traceID ?? "-", privacy: .public)")
     }
 
-    private func appendLocked(_ data: Data) {
-        if let handle = try? FileHandle(forWritingTo: journalURL) {
-            defer { try? handle.close() }
-            _ = try? handle.seekToEnd()
-            try? handle.write(contentsOf: data)
-        } else {
-            try? data.write(to: journalURL)
+    private func logEvent(_ event: DiagnosticEvent) {
+        Self.logger.notice(
+            "\(event.operation, privacy: .public) \(event.kind.rawValue, privacy: .public) \(event.name ?? "", privacy: .public) trace=\(event.context?.traceID ?? "-", privacy: .public)")
+    }
+
+    private func enqueuePersist(event: DiagnosticEvent, flushActive: Bool) {
+        ioQueue.async {
+            self.appendEventOnIOQueue(event)
+            if flushActive {
+                self.flushActiveRecordsOnIOQueue()
+            }
         }
-        guard let size = try? FileManager.default.attributesOfItem(
-            atPath: journalURL.path)[.size] as? Int,
-              size > maxBytes,
-              let contents = try? Data(contentsOf: journalURL)
-        else { return }
+    }
+
+    private func appendEventOnIOQueue(_ event: DiagnosticEvent) {
+        guard var line = try? encoder.encode(event) else { return }
+        line.append(0x0A)
+        appendDataOnIOQueue(line)
+    }
+
+    private func ensureJournalHandleOnIOQueue() -> FileHandle? {
+        if let journalHandle {
+            return journalHandle
+        }
+        if !FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)) {
+            FileManager.default.createFile(atPath: journalURL.path(percentEncoded: false), contents: nil)
+        }
+        guard let handle = try? FileHandle(forWritingTo: journalURL) else {
+            return nil
+        }
+        guard let endOffset = try? handle.seekToEnd() else {
+            try? handle.close()
+            return nil
+        }
+        currentBytes = Int(endOffset)
+        journalHandle = handle
+        return handle
+    }
+
+    private func closeJournalHandleOnIOQueue() {
+        if let handle = journalHandle {
+            try? handle.close()
+            journalHandle = nil
+        }
+    }
+
+    private func appendDataOnIOQueue(_ data: Data) {
+        for _ in 0..<2 {
+            guard let handle = ensureJournalHandleOnIOQueue() else { return }
+            do {
+                try handle.write(contentsOf: data)
+                currentBytes += data.count
+                if currentBytes > maxBytes { rotateJournalOnIOQueue() }
+                return
+            } catch {
+                let restored = (try? handle.truncate(atOffset: UInt64(currentBytes))) != nil
+                closeJournalHandleOnIOQueue()
+                if !restored { return }
+            }
+        }
+    }
+
+    private func rotateJournalOnIOQueue() {
+        closeJournalHandleOnIOQueue()
+        guard let contents = try? Data(contentsOf: journalURL) else { return }
         let tail = contents.suffix(maxBytes / 2)
         let start = tail.firstIndex(of: 0x0A).map { tail.index(after: $0) } ?? tail.startIndex
-        try? Data(tail[start...]).write(to: journalURL, options: .atomic)
+        let compacted = Data(tail[start...])
+        guard (try? compacted.write(to: journalURL, options: .atomic)) != nil else { return }
+        currentBytes = compacted.count
+        _ = ensureJournalHandleOnIOQueue()
     }
 
     private func loadActiveRecords() -> [String: ActiveSpanRecord] {
+        let decoder = Self.makeDecoder()
         guard let data = try? Data(contentsOf: activeURL),
               let records = try? decoder.decode([String: ActiveSpanRecord].self, from: data)
         else { return [:] }
         return records
     }
 
-    private func saveActiveRecordsLocked() {
-        guard let data = try? encoder.encode(active) else { return }
-        try? data.write(to: activeURL, options: .atomic)
+    private func flushActiveRecordsOnIOQueue() {
+        lock.lock()
+        activeWritePending = false
+        guard activeDirty else {
+            lock.unlock()
+            return
+        }
+        activeDirty = false
+        let snapshot = active
+        lock.unlock()
+
+        do {
+            let data = try encoder.encode(snapshot)
+            try data.write(to: activeURL, options: .atomic)
+            activeWriteCount += 1
+        } catch {
+            lock.lock()
+            activeDirty = true
+            lock.unlock()
+        }
+    }
+
+    private static func makeDecoder() -> JSONDecoder {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return decoder
     }
 
     private func resourceEnriched(_ attributes: [String: String]) -> [String: String] {
@@ -578,7 +739,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
         #if os(iOS) || os(watchOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-            ofItemAtPath: url.path)
+            ofItemAtPath: url.path(percentEncoded: false))
         #endif
     }
 
@@ -587,8 +748,8 @@ public final class DiagnosticJournal: @unchecked Sendable {
             for: .applicationSupportDirectory,
             in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let app = Bundle.main.bundleIdentifier ?? "Banana"
-        return root.appendingPathComponent(app, isDirectory: true)
-            .appendingPathComponent("Diagnostics", isDirectory: true)
+        return root.appending(path: app, directoryHint: .isDirectory)
+            .appending(path: "Diagnostics", directoryHint: .isDirectory)
     }
 
     private static func sanitized(_ attributes: [String: String]) -> [String: String] {

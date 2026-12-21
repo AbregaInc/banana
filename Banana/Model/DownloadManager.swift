@@ -37,11 +37,6 @@ final class DownloadManager: NSObject, ObservableObject {
 
     static var peerPairingToken: String { PodcastPeerTransfer.loadGroupToken() }
 
-    static func setPeerPairingToken(_ token: String) {
-        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleaned.isEmpty else { return }
-        UserDefaults.standard.set(cleaned, forKey: PodcastPeerTransfer.tokenOverrideKey)
-    }
     weak var library: PodcastLibrary?
     weak var settings: AppSettings?
     weak var skipPlans: SkipPlanService?
@@ -92,7 +87,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private var downloadsDir: URL {
         let dir = AppSupport.directory
-            .appendingPathComponent("Downloads", isDirectory: true)
+            .appending(path: "Downloads", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
@@ -103,10 +98,10 @@ final class DownloadManager: NSObject, ObservableObject {
     private var indexDirty = false
     private var manualDirty = false
 
-    private var indexURL: URL { downloadsDir.appendingPathComponent("index.json") }
-    private var transferredURL: URL { downloadsDir.appendingPathComponent("transferred.json") }
-    private var manualURL: URL { downloadsDir.appendingPathComponent("manual.json") }
-    private var instructedURL: URL { downloadsDir.appendingPathComponent("watch-instructed.json") }
+    private var indexURL: URL { downloadsDir.appending(path: "index.json") }
+    private var transferredURL: URL { downloadsDir.appending(path: "transferred.json") }
+    private var manualURL: URL { downloadsDir.appending(path: "manual.json") }
+    private var instructedURL: URL { downloadsDir.appending(path: "watch-instructed.json") }
 
     private var watchInstructedAt: [String: Date] = [:]
 
@@ -303,8 +298,8 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func localURL(for episodeID: String) -> URL? {
         guard let name = index[episodeID] else { return nil }
-        let url = downloadsDir.appendingPathComponent(name)
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let url = downloadsDir.appending(path: name)
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 
     func state(_ episodeID: String) -> State {
@@ -447,7 +442,7 @@ final class DownloadManager: NSObject, ObservableObject {
 
     func delete(_ episodeID: String) {
         if let name = index[episodeID] {
-            try? FileManager.default.removeItem(at: downloadsDir.appendingPathComponent(name))
+            try? FileManager.default.removeItem(at: downloadsDir.appending(path: name))
         }
         index[episodeID] = nil
         manualDownloads.remove(episodeID)
@@ -571,7 +566,7 @@ final class DownloadManager: NSObject, ObservableObject {
     #if DEBUG
     func debugRegisterDownload(episodeID: String, file: URL) -> URL? {
         let name = "cpu-probe.\(file.pathExtension)"
-        let dest = downloadsDir.appendingPathComponent(name)
+        let dest = downloadsDir.appending(path: name)
         try? FileManager.default.removeItem(at: dest)
         do { try FileManager.default.copyItem(at: file, to: dest) } catch { return nil }
         index[episodeID] = name
@@ -585,7 +580,7 @@ final class DownloadManager: NSObject, ObservableObject {
     func performanceRegisterDownloads(episodeIDs: [String], fixture: URL) throws -> URL {
         let ext = fixture.pathExtension.isEmpty ? "m4a" : fixture.pathExtension
         let name = "performance-fixture.\(ext)"
-        let destination = downloadsDir.appendingPathComponent(name)
+        let destination = downloadsDir.appending(path: name)
         try? FileManager.default.removeItem(at: destination)
         do {
             try FileManager.default.moveItem(at: fixture, to: destination)
@@ -623,7 +618,7 @@ final class DownloadManager: NSObject, ObservableObject {
         resumeData[episodeID] = nil
         resumeDataOrder.removeAll { $0 == episodeID }
         let name = "\(UUID().uuidString).\(ext)"
-        let dest = downloadsDir.appendingPathComponent(name)
+        let dest = downloadsDir.appending(path: name)
         do {
             try FileManager.default.moveItem(at: tempURL, to: dest)
         } catch {
@@ -708,10 +703,10 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private static func outboxURL(_ episodeID: String) -> URL {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("WatchOutbox", isDirectory: true)
+            .appending(path: "WatchOutbox", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let digest = SHA256.hash(data: Data(episodeID.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
-        return dir.appendingPathComponent("\(digest).m4a")
+        return dir.appending(path: "\(digest).m4a")
     }
 }
 
@@ -733,7 +728,7 @@ extension DownloadManager: URLSessionDownloadDelegate {
     nonisolated func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                                 didFinishDownloadingTo location: URL) {
         let ext = downloadTask.originalRequest?.url?.pathExtension ?? ""
-        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let staged = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try? FileManager.default.moveItem(at: location, to: staged)
 
         let response = downloadTask.response as? HTTPURLResponse
@@ -1060,10 +1055,10 @@ private final class PodcastPeerTransfer: NSObject {
               let requestID = UUID(uuidString: name),
               pending[requestID] != nil,
               let temporaryURL,
-              let size = (try? FileManager.default.attributesOfItem(atPath: temporaryURL.path)[.size] as? NSNumber)?.intValue,
+              let size = (try? FileManager.default.attributesOfItem(atPath: temporaryURL.path(percentEncoded: false))[.size] as? NSNumber)?.intValue,
               size > 0, size <= Self.mostResourceBytes else { return }
         let staged = FileManager.default.temporaryDirectory
-            .appendingPathComponent("peer-\(UUID().uuidString)")
+            .appending(path: "peer-\(UUID().uuidString)")
         do {
             try FileManager.default.copyItem(at: temporaryURL, to: staged)
             resolve(requestID: requestID, file: staged)

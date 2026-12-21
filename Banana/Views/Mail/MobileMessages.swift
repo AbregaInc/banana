@@ -21,6 +21,7 @@ private actor MobileWhatsAppTransport {
         var limit = 100
         var unread = false
         var options: [String] = []
+        var mentions: [String] = []
         var file = ""
         var mime = ""
     }
@@ -253,6 +254,9 @@ private actor MobileWhatsAppTransport {
     var names: WhatsAppNames { activeInbox.names }
 
     private func publish(_ next: Inbox) {
+        if next.viaRelay || next.owner == nil || (inbox.owner != nil && inbox.owner != next.owner) {
+            cancelPreviewHydration()
+        }
         if next.viaRelay || next.owner == nil { contactRefresh = nil }
         guard inbox != next else { return }
         inbox = next
@@ -261,6 +265,14 @@ private actor MobileWhatsAppTransport {
 
     private var listLimit = 50
     private var contactRefresh: WhatsAppInbox.ContactRefresh?
+    private var previewHydrationTask: Task<Void, Never>?
+    private var previewHydrationGeneration = 0
+
+    private func cancelPreviewHydration() {
+        previewHydrationGeneration += 1
+        previewHydrationTask?.cancel()
+        previewHydrationTask = nil
+    }
     private static let legacyOwnerKey = "whatsapp.mobile.legacyDraftOwner"
     private static let outboxKey = "whatsapp.mobile.outbox.v1"
     @Published private(set) var outbox: WhatsAppOutbox = {
@@ -279,11 +291,11 @@ private actor MobileWhatsAppTransport {
     }
     let stagedMedia = WhatsAppStagedMedia(root: URL.applicationSupportDirectory.appending(path: "WhatsApp", directoryHint: .isDirectory)
         .appending(path: "outbox", directoryHint: .isDirectory))
+    let composerDrafts = WhatsAppComposerDraftStore()
     @Published private(set) var sendCompletionRevision = 0
-    private var sendQueues: [String: Task<Void, Never>] = [:]
-    private var reactionDeliveries = Set<String>()
+    private let outboxQueue = WhatsAppOutboxQueue()
     private let chatsSubject = PassthroughSubject<Void, Never>()
-    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appending(path: "pending-whatsapp-reads.json"),
                                                   journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private let transport = MobileWhatsAppTransport()
     private var cancellables: Set<AnyCancellable> = []
@@ -344,7 +356,7 @@ private actor MobileWhatsAppTransport {
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
         guard savedLinkedJID == nil, !directStatus.Linked,
               try await Task.detached(priority: .utility, operation: { try store.linkedDevices() }).value == 0 else { return }
-        _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path))
+        _ = try await transport.run(.init(op: "unlink", directory: Self.whatsAppFolder.path(percentEncoded: false)))
         try? FileManager.default.removeItem(at: Self.hubArchiveFile)
         hubArchive = nil
         MessagesBackfill.shared.line = nil
@@ -356,7 +368,7 @@ private actor MobileWhatsAppTransport {
         guard savedLinkedJID == nil else { return }
         let store = WhatsAppPeerArchive(directory: Self.whatsAppFolder)
         let held = await Task.detached(priority: .utility) { (try? store.holdsMessages()) ?? false }.value
-        guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path) else { return }
+        guard held || FileManager.default.fileExists(atPath: Self.hubArchiveFile.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
         let running = hubArchiveTask
         hubArchiveTask = nil
@@ -388,7 +400,7 @@ private actor MobileWhatsAppTransport {
     private func settleHubArchive(linked owner: String?) async {
         let file = Self.hubArchiveFile
         guard let owner = owner.map(WhatsAppNames.userIdentity), !owner.isEmpty,
-              FileManager.default.fileExists(atPath: file.path) else { return }
+              FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         hubArchiveGeneration += 1
         hubArchive = nil
         MessagesBackfill.shared.line = nil
@@ -513,9 +525,8 @@ private actor MobileWhatsAppTransport {
             if !hasSavedSession { startHubSync() }
             chatsSubject.send()
         } else {
-            sendQueues.values.forEach { $0.cancel() }
-            sendQueues.removeAll()
-            reactionDeliveries.removeAll()
+            cancelPreviewHydration()
+            outboxQueue.cancelAll()
             endLinkTime()
             directLinking = false
             hasCheckedDirectStatus = false
@@ -610,7 +621,7 @@ private actor MobileWhatsAppTransport {
     }
 
     private var hasDirectStoreFiles: Bool {
-        FileManager.default.fileExists(atPath: Self.sessionDatabaseURL.path)
+        FileManager.default.fileExists(atPath: Self.sessionDatabaseURL.path(percentEncoded: false))
     }
 
     private var savedLinkedJID: String? {
@@ -643,7 +654,7 @@ private actor MobileWhatsAppTransport {
         values.isExcludedFromBackup = true
         try folder.setResourceValues(values)
         let label = WhatsAppDeviceLabel.make(UIDevice.current.name)
-        _ = try await transport.run(.init(op: "open", directory: folder.path, deviceLabel: label))
+        _ = try await transport.run(.init(op: "open", directory: folder.path(percentEncoded: false), deviceLabel: label))
         _ = try await transport.run(.init(op: "resume"))
         opened = true
     }
@@ -731,12 +742,48 @@ private actor MobileWhatsAppTransport {
         let statusData = try await refreshStatus()
         guard let owner = ownerAccount, !isUsingMacHub else { return }
         let requested = max(listLimit, limit)
+        cancelPreviewHydration()
+        let generation = previewHydrationGeneration
         let (page, contacts) = try await directInbox(owner: owner, statusData: statusData, unread: unread,
                                                      requested: requested, limit: polling ? limit : requested,
                                                      current: activeInbox, previous: contactRefresh)
-        guard !Task.isCancelled, !isUsingMacHub, owner == ownerAccount, requested >= listLimit else { return }
+        guard !Task.isCancelled, isAccessAllowed, !isUsingMacHub, generation == previewHydrationGeneration,
+              owner == ownerAccount, requested >= listLimit else { return }
         contactRefresh = contacts
         publish(page)
+        hydratePreviews(for: page)
+    }
+
+    private func hydratePreviews(for page: Inbox) {
+        cancelPreviewHydration()
+        guard let owner = page.owner, !page.viaRelay else { return }
+        let listed = page.chats + (page.unreadChats ?? [])
+        let directory = page.names
+        let snapshot = page.book
+        guard !snapshot.unresolved(listed, names: directory).isEmpty else { return }
+        let generation = previewHydrationGeneration
+        let transport = transport
+        previewHydrationTask = Task.detached(priority: .utility) { [weak self] in
+            await snapshot.histories(listed, names: directory) { chat in
+                try WhatsAppInbox.records(await transport.run(.init(op: "history", chat: chat.jid, limit: Self.previewHistoryLimit)))
+            } onBatch: { @MainActor [weak self] batch in
+                self?.applyHydratedPreviews(batch, owner: owner, generation: generation)
+            }
+            await MainActor.run { [weak self] in
+                guard let self, self.previewHydrationGeneration == generation else { return }
+                self.previewHydrationTask = nil
+            }
+        }
+    }
+
+    private func applyHydratedPreviews(_ batch: [WhatsAppPreviewBook.ChatHistory], owner: String, generation: Int) {
+        guard isAccessAllowed, !isUsingMacHub, previewHydrationGeneration == generation,
+              ownerAccount == owner, inbox.owner == owner, !inbox.viaRelay, !batch.isEmpty else { return }
+        var next = inbox
+        next.book.absorb(batch, names: next.names)
+        let listed = next.chats + (next.unreadChats ?? [])
+        next.previews = next.book.previews(listed, names: next.names)
+        publish(next)
     }
 
     private nonisolated func directInbox(owner: String, statusData: Data, unread: Bool, requested: Int,
@@ -775,9 +822,6 @@ private actor MobileWhatsAppTransport {
         let listed = all.chats + (filtered?.chats ?? [])
         var book = current.owner == owner && !current.viaRelay ? current.book : WhatsAppPreviewBook()
         book.absorb(recent: records, complete: records.count < pollLimit, chats: listed, names: directory)
-        book.absorb(await book.histories(listed, names: directory) { chat in
-            try WhatsAppInbox.records(await transport.run(.init(op: "history", chat: chat.jid, limit: Self.previewHistoryLimit)))
-        }, names: directory)
         let page = Inbox(owner: owner, chats: all.chats, previews: book.previews(listed, names: directory), book: book, names: directory,
                          unreadChats: filtered?.chats, moreChats: all.hasMore, moreUnreadChats: filtered?.hasMore ?? false)
         return (page, contacts)
@@ -995,9 +1039,13 @@ private actor MobileWhatsAppTransport {
             let data: Receipt?
             let error: String?
         }
+        let (wireText, mentionJIDs) = WhatsAppMention.outgoing(text, mentions: mentions)
+        guard mentionJIDs.allSatisfy(WhatsAppMention.isValidJID) else {
+            throw MobileWhatsAppRelayError.actionFailed("Invalid mention recipient.")
+        }
         let mime = media.flatMap { UTType(filenameExtension: $0.file.pathExtension)?.preferredMIMEType } ?? ""
-        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: text,
-                                                        file: media?.file.path ?? "", mime: mime)),
+        guard let data = try? await transport.run(.init(op: "send", owner: WhatsAppNames.userIdentity(owner), chat: chat, text: wireText,
+                                                        mentions: mentionJIDs, file: media?.file.path(percentEncoded: false) ?? "", mime: mime)),
               let result = try? JSONDecoder().decode(Result.self, from: data) else { throw MobileWhatsAppRelayError.unconfirmed }
         if !result.success && result.data == nil {
             throw MobileWhatsAppRelayError.actionFailed(result.error ?? "WhatsApp could not send this message.")
@@ -1032,7 +1080,7 @@ private actor MobileWhatsAppTransport {
             text: text,
             wireText: wire,
             createdAt: Date(),
-            attachmentPath: attachment?.path,
+            attachmentPath: attachment?.path(percentEncoded: false),
             attachmentName: attachment?.lastPathComponent,
             mentionJIDs: mentionJIDs,
             mentions: mentionJIDs.isEmpty ? [] : mentions,
@@ -1058,7 +1106,9 @@ private actor MobileWhatsAppTransport {
             next.chats.sort { $0.last_message_ts > $1.last_message_ts }
         }
         publish(next)
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
         return item
     }
 
@@ -1068,7 +1118,7 @@ private actor MobileWhatsAppTransport {
         for (index, status) in [WhatsAppPendingMessage.Status.failed, .sending].enumerated() {
             guard let file = try? stagedMedia.stage(Self.reviewPhoto(index), named: "photo-review-\(index).jpg") else { continue }
             outbox.enqueue(WhatsAppPendingMessage(account: owner, chatJID: chatJID, text: status == .sending ? "Trail map for Saturday" : "",
-                                                  createdAt: Date().addingTimeInterval(Double(index)), attachmentPath: file.path,
+                                                  createdAt: Date().addingTimeInterval(Double(index)), attachmentPath: file.path(percentEncoded: false),
                                                   attachmentName: file.lastPathComponent, status: status,
                                                   errorMessage: status == .failed ? "Mac is offline" : nil))
         }
@@ -1078,7 +1128,9 @@ private actor MobileWhatsAppTransport {
         guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.account == ownerAccount, item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
     }
 
     func dismissPending(id: String) {
@@ -1115,7 +1167,9 @@ private actor MobileWhatsAppTransport {
         guard isAccessAllowed, let owner = ownerAccount, row.canInteract else { return nil }
         let item = outbox.react(emoji, to: row.id, sender: row.SenderJID, in: row.ChatJID, account: owner, names: names)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
         return item
     }
 
@@ -1124,7 +1178,9 @@ private actor MobileWhatsAppTransport {
         if let action = item.relayActionID { relayClient.cancelAction(id: action) }
         outbox.markReactionSending(id: id)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
     }
 
     func dismissReaction(id: String) {
@@ -1145,8 +1201,8 @@ private actor MobileWhatsAppTransport {
 
     func resumeReactions() {
         guard isAccessAllowed, let owner = ownerAccount else { return }
-        for item in outbox.resumableReactions where item.account == owner && !reactionDeliveries.contains(item.id) {
-            scheduleReaction(item)
+        outboxQueue.resumeReactions(in: outbox, account: owner, names: names) { [weak self] item in
+            await self?.deliverReaction(id: item.id)
         }
     }
 
@@ -1166,18 +1222,6 @@ private actor MobileWhatsAppTransport {
         }
     }
 
-    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
-        reactionDeliveries.insert(item.id)
-        let queueKey = item.account + ":" + names.key(item.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverReaction(id: item.id)
-            self?.reactionDeliveries.remove(item.id)
-        }
-        sendQueues[queueKey] = task
-    }
-
     private func deliverReaction(id: String) async {
         guard let item = outbox.reactions.first(where: { $0.id == id }), item.status == .sending,
               isAccessAllowed, item.account == ownerAccount, !Task.isCancelled else { return }
@@ -1190,16 +1234,6 @@ private actor MobileWhatsAppTransport {
             outbox.markReactionFailed(id: id, message: error.localizedDescription)
         }
         saveOutbox()
-    }
-
-    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
-        let queueKey = pending.account + ":" + names.key(pending.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverPending(id: pending.id)
-        }
-        sendQueues[queueKey] = task
     }
 
     private func deliverPending(id: String) async {
@@ -1236,13 +1270,13 @@ private actor MobileWhatsAppTransport {
     }
 
     func unlink() async throws {
+        cancelPreviewHydration()
         let folder = Self.whatsAppFolder
-        _ = try await transport.run(.init(op: "unlink", directory: folder.path))
-        sendQueues.values.forEach { $0.cancel() }
-        sendQueues.removeAll()
-        reactionDeliveries.removeAll()
+        _ = try await transport.run(.init(op: "unlink", directory: folder.path(percentEncoded: false)))
+        outboxQueue.cancelAll()
         outbox = WhatsAppOutbox()
         saveOutbox()
+        composerDrafts.clearAll(staging: stagedMedia)
         listLimit = 50
         opened = false
         directLinking = false
@@ -1400,8 +1434,16 @@ struct MobileWhatsAppReader: View {
     @State private var unreadFits: Bool?
     @State private var layout = ReaderLayout()
     @State private var readBoundary = WhatsAppInbox.ReadBoundary()
+    private enum RetryComposerAction {
+        case attach(PhotosPickerItem)
+        case vote(WhatsAppText, [String])
+        case send
+    }
+
     @State private var checkRevision = 0
-    @State private var error: String?
+    @State private var threadLoad = WhatsAppThreadLoadState()
+    @State private var errors = WhatsAppMobileComposerErrors()
+    @State private var retryComposerAction: RetryComposerAction?
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
     @State private var reactions: [String: [String: String]] = [:]
     @State private var items: [WhatsAppInbox.ChatItem] = []
@@ -1431,7 +1473,13 @@ struct MobileWhatsAppReader: View {
         _unreadPending = State(initialValue: anchor.wrappedValue == nil)
         let initial = MobileWhatsApp.shared.legacyDraft(owner: owner, chat: chat.id)
         let thread = MessagingSyncAdapter.threadRecordID(ownerJID: owner, chatJID: chat.id)
-        _draft = AppStorage(wrappedValue: initial, "whatsappMobileDraft:" + thread)
+        let draftKey = "whatsappMobileDraft:" + thread
+        let currentDraft = UserDefaults.standard.string(forKey: draftKey) ?? initial
+        _draft = AppStorage(wrappedValue: initial, draftKey)
+        let restored = MobileWhatsApp.shared.composerDrafts.load(owner: owner, chat: chat.id, staging: MobileWhatsApp.shared.stagedMedia)
+        let restoredMentions = WhatsAppMention.afterEditing(currentDraft, to: currentDraft, mentions: restored.mentions.map(\.whatsAppMention))
+        _mentions = State(initialValue: restoredMentions)
+        _attachment = State(initialValue: restored.attachment.map { WhatsAppComposerAttachment(isVideo: $0.isVideo, file: $0.file, thumbnail: nil) })
     }
     var body: some View {
         if account.ownerAccount == owner {
@@ -1443,6 +1491,9 @@ struct MobileWhatsAppReader: View {
 
     private var conversation: some View {
         let shownReactions = account.shownReactions(reactions, in: chat.id)
+        let pendingList = WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id), in: messages, names: account.names)
+        let queued = account.queuedActions(for: chat.id)
+        let hasDisplayedContent = !items.isEmpty || !pendingList.isEmpty || !queued.isEmpty
         return VStack {
             if anchor != nil { Button("Jump to latest") { anchor = nil } }
             ScrollViewReader { proxy in
@@ -1509,7 +1560,15 @@ struct MobileWhatsAppReader: View {
                                                         else if poll.limit == 1 { votes = [option] }
                                                         else if poll.limit == 0 || votes.count < poll.limit { votes.insert(option) }
                                                         onReading?()
-                                                        Task { do { try await account.vote(poll.options.filter(votes.contains), on: message) } catch { self.error = error.localizedDescription } }
+                                                        let selected = poll.options.filter(votes.contains)
+                                                        Task {
+                                                            do {
+                                                                try await account.vote(selected, on: message)
+                                                            } catch {
+                                                                errors.setComposer(error.localizedDescription)
+                                                                retryComposerAction = .vote(message, selected)
+                                                            }
+                                                        }
                                                     } label: { HStack { Text(option); Spacer(); Text(String(poll.count(for: option))) } }
                                                 }
                                             } else if !item.photos.isEmpty {
@@ -1541,7 +1600,6 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(item.id)
                     }
-                    let pendingList = WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id), in: messages, names: account.names)
                     ForEach(pendingList) { pending in
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
@@ -1567,7 +1625,6 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(pending.id)
                     }
-                    let queued = account.queuedActions(for: chat.id)
                     ForEach(queued, id: \.id) { pending in
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
@@ -1611,6 +1668,38 @@ struct MobileWhatsAppReader: View {
                 .coordinateSpace(.named(Self.content))
                 .padding(.horizontal)
             }
+            .overlay {
+                if !hasDisplayedContent {
+                    if threadLoad.isInitialLoading {
+                        ProgressView("Loading conversation\u{2026}")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("whatsapp.reader.loading")
+                    } else if let initialError = threadLoad.initialFailureMessage {
+                        VStack(spacing: DS.Space.m) {
+                            Text(initialError)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            HStack(spacing: DS.Space.m) {
+                                Button("Retry") { retryHistory() }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("whatsapp.reader.historyError.retry")
+                                Button("Dismiss") { dismissHistoryError() }
+                                    .accessibilityIdentifier("whatsapp.reader.historyError.dismiss")
+                            }
+                        }
+                        .padding(.horizontal, DS.Space.l)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("whatsapp.reader.historyError")
+                    } else if threadLoad.isEmpty {
+                        Text("No messages yet")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("whatsapp.reader.empty")
+                    }
+                }
+            }
             .defaultScrollAnchor(keepsLatestInView ? .bottom : nil, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
             .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, extent in
@@ -1635,12 +1724,50 @@ struct MobileWhatsAppReader: View {
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
             }
-            if let error { Text(error).font(.caption) }
+            if let historyError = errors.history, threadLoad.initialFailureMessage == nil {
+                HStack(spacing: DS.Space.s) {
+                    Text(historyError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Retry") { retryHistory() }
+                        .font(.caption.weight(.medium))
+                        .accessibilityIdentifier("whatsapp.reader.historyError.retry")
+                    Button("Dismiss") { dismissHistoryError() }
+                        .font(.caption)
+                        .accessibilityIdentifier("whatsapp.reader.historyError.dismiss")
+                }
+                .padding(.horizontal, DS.Space.l)
+                .accessibilityIdentifier("whatsapp.reader.historyError")
+            }
+            if let composerError = errors.composer {
+                HStack(spacing: DS.Space.s) {
+                    Text(composerError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if retryComposerAction != nil {
+                        Button("Retry") { retryComposer() }
+                            .font(.caption.weight(.medium))
+                            .accessibilityIdentifier("whatsapp.composer.error.retry")
+                    }
+                    Button("Dismiss") { dismissComposerError() }
+                        .font(.caption)
+                        .accessibilityIdentifier("whatsapp.composer.error.dismiss")
+                }
+                .padding(.horizontal, DS.Space.l)
+                .accessibilityIdentifier("whatsapp.composer.error")
+            }
+            if let notice = composerPolicy.statusNotice {
+                Text(notice)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, DS.Space.l)
+                    .accessibilityIdentifier("whatsapp.composer.offlineMediaNotice")
+            }
             mentionSuggestions
             HStack(alignment: .bottom, spacing: DS.Space.xs) {
-                let prompt = account.status.Online
-                    ? "Message via WhatsApp"
-                    : (account.canSendNow ? "Queue for Mac" : (account.isUsingMacHub ? "Mac offline" : "WhatsApp offline"))
+                let prompt = composerPolicy.prompt
                 PhotosPicker(selection: $picked, matching: .any(of: [.images, .videos]), preferredItemEncoding: .compatible) {
                     Image(systemName: "plus")
                         .font(.title3)
@@ -1654,9 +1781,12 @@ struct MobileWhatsAppReader: View {
                         WhatsAppAttachmentChip(attachment: attachment, remove: discardAttachment)
                     }
                     TextField(prompt, text: Binding(get: { draft }, set: { value in
-                        mentions = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                        let updated = WhatsAppMention.afterEditing(draft, to: value, mentions: mentions)
+                        let changed = updated != mentions
+                        mentions = updated
                         draft = value
-                    }), prompt: Text(prompt).foregroundColor(.secondary), axis: .vertical)
+                        if changed { persistComposerDraft() }
+                    }), prompt: Text(prompt).foregroundStyle(.secondary), axis: .vertical)
                         .focused($replyFocused)
                         .onReceive(replyRequests) { replyFocused = true }
                         .textFieldStyle(.plain)
@@ -1681,6 +1811,12 @@ struct MobileWhatsAppReader: View {
         .onChange(of: picked) { _, item in
             guard let item else { return }
             attach(item)
+        }
+        .task(id: attachment?.file) {
+            guard let current = attachment, let file = current.file, current.thumbnail == nil else { return }
+            let thumbnail = await WhatsAppMediaPreparation.thumbnail(of: file, video: current.isVideo)
+            guard attachment?.id == current.id else { return }
+            attachment?.thumbnail = thumbnail
         }
         .task {
             guard MobileWhatsApp.reviewsMedia else { return }
@@ -1777,12 +1913,25 @@ struct MobileWhatsAppReader: View {
                               sendRevision: account.sendCompletionRevision, checkRevision: checkRevision, marksRead: marksRead)
     }
 
+    private func retryHistory() {
+        errors.clearHistory()
+        threadLoad.retry(hasExistingMessages: !messages.isEmpty)
+        checkRevision += 1
+    }
+
+    private func dismissHistoryError() {
+        errors.clearHistory()
+        threadLoad.dismissError(hasExistingMessages: !messages.isEmpty)
+    }
+
     private func refreshHistoryPage(_ reader: inout WhatsAppInbox.HistoryReader) async {
         guard owner == account.ownerAccount else { return }
+        let kind: WhatsAppThreadLoadState.LoadKind = threadLoad.hasLoadedHistory ? .refresh : .initial
+        threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
             let page = try await account.history(&reader)
             guard !Task.isCancelled, owner == account.ownerAccount, inFront, phase == .active else { return }
-            if error != nil { error = nil }
+            errors.clearHistory()
             if let page {
                 if hasEarlier != (page.cursor != nil) { hasEarlier = page.cursor != nil }
                 if messages != page.messages { messages = page.messages; items = WhatsAppInbox.chatItems(messages, names: account.names) }
@@ -1798,6 +1947,7 @@ struct MobileWhatsAppReader: View {
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
+            threadLoad.finishLoad(hasMessages: !messages.isEmpty)
             guard marksRead, anchor == nil, atBottom, !defersReadForBand,
                   let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
             onReading?()
@@ -1808,7 +1958,10 @@ struct MobileWhatsAppReader: View {
             } catch { readBoundary.finish(id, accepted: false) }
         } catch {
             guard !Task.isCancelled, owner == account.ownerAccount else { return }
-            if self.error != error.localizedDescription { self.error = error.localizedDescription }
+            threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
+            if let message = threadLoad.activeErrorMessage {
+                errors.setHistory(message)
+            }
         }
     }
     private func placeUnreadBand(hasEarlier: Bool) {
@@ -1819,52 +1972,98 @@ struct MobileWhatsAppReader: View {
         hold.showUnread(divider.band)
     }
 
-    private var canSend: Bool {
-        guard account.canSendNow else { return false }
-        if let attachment { return attachment.file != nil }
-        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    private var composerPolicy: WhatsAppMobileComposerPolicy {
+        WhatsAppMobileComposerPolicy(
+            isUsingMacHub: account.isUsingMacHub,
+            isOnline: account.status.Online,
+            canSendNow: account.canSendNow,
+            draft: draft,
+            hasAttachment: attachment != nil,
+            attachmentReady: attachment?.file != nil
+        )
     }
 
+    private var canSend: Bool { composerPolicy.canSend }
+
     private func send() {
-        guard canSend, account.ownerAccount == owner,
-              account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else { return }
+        guard canSend, account.ownerAccount == owner else { return }
+        guard account.enqueueSend(draft, in: chat.id, mentions: mentions, attachment: attachment?.file) != nil else {
+            errors.setComposer("Message couldn’t be sent")
+            retryComposerAction = .send
+            return
+        }
         onReading?()
+        account.composerDrafts.clearOnSend(owner: owner, chat: chat.id)
         draft = ""
         mentions = []
         attachment = nil
         picked = nil
-        error = nil
+        dismissComposerError()
     }
 
     private func attach(_ item: PhotosPickerItem) {
-        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        if let file = attachment?.file { account.stagedMedia.remove(file.path(percentEncoded: false)) }
         let preparing = WhatsAppComposerAttachment(isVideo: WhatsAppMediaPreparation.isVideo(item))
         attachment = preparing
-        error = nil
+        dismissComposerError()
         let staging = account.stagedMedia
         Task {
             do {
                 let file = try await WhatsAppMediaPreparation.prepare(item, staging: staging)
                 let thumbnail = await WhatsAppMediaPreparation.thumbnail(of: file, video: preparing.isVideo)
                 guard attachment?.id == preparing.id else {
-                    staging.remove(file.path)
+                    staging.remove(file.path(percentEncoded: false))
                     return
                 }
                 attachment?.file = file
                 attachment?.thumbnail = thumbnail
+                persistComposerDraft()
             } catch {
                 guard attachment?.id == preparing.id else { return }
                 attachment = nil
                 picked = nil
-                self.error = error.localizedDescription
+                persistComposerDraft()
+                errors.setComposer(error.localizedDescription)
+                retryComposerAction = .attach(item)
             }
         }
     }
 
     private func discardAttachment() {
-        if let file = attachment?.file { account.stagedMedia.remove(file.path) }
+        if let file = attachment?.file { account.stagedMedia.remove(file.path(percentEncoded: false)) }
         attachment = nil
         picked = nil
+        account.composerDrafts.discardAttachment(owner: owner, chat: chat.id, mentions: mentions.map(MessagingRelayMention.init), staging: account.stagedMedia)
+    }
+
+    private func persistComposerDraft() {
+        let staged = attachment?.file.map { WhatsAppComposerDraftStore.RestoredAttachment(file: $0, isVideo: attachment?.isVideo ?? false) }
+        account.composerDrafts.save(owner: owner, chat: chat.id, mentions: mentions.map(MessagingRelayMention.init), attachment: staged)
+    }
+
+    private func dismissComposerError() {
+        errors.dismissComposer()
+        retryComposerAction = nil
+    }
+
+    private func retryComposer() {
+        guard let action = retryComposerAction else { return }
+        dismissComposerError()
+        switch action {
+        case let .attach(item):
+            attach(item)
+        case .send:
+            send()
+        case let .vote(message, selected):
+            Task {
+                do {
+                    try await account.vote(selected, on: message)
+                } catch {
+                    errors.setComposer(error.localizedDescription)
+                    retryComposerAction = .vote(message, selected)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var mentionSuggestions: some View {
@@ -1877,6 +2076,7 @@ struct MobileWhatsAppReader: View {
                             let name = account.names.person(jid, suggested: "")
                             Button {
                                 (draft, mentions) = WhatsAppMention.picking(jid: jid, name: name, in: draft, mentions: mentions)
+                                persistComposerDraft()
                             } label: {
                                 Text(name)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)

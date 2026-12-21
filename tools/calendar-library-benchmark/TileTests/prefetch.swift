@@ -16,7 +16,7 @@ struct TilePrefetchChecks {
         var checks = 0, waits: [Double] = []
         func check(_ condition: Bool, _ message: String) {
             checks += 1
-            if !condition { FileHandle.standardError.write(Data((message+"\n").utf8)); exit(1) }
+            if !condition { try? FileHandle.standardError.write(contentsOf: Data((message+"\n").utf8)); exit(1) }
         }
         func install(_ y: Double, width: Double = 800, preload: Bool = false) {
             check(renderer.install(days:model.layouts,width:width,height:1920,gutter:48,scale:2,
@@ -25,7 +25,7 @@ struct TilePrefetchChecks {
         func waitFor(_ predicate: () -> Bool) async {
             let start = ProcessInfo.processInfo.systemUptime
             while !predicate() && ProcessInfo.processInfo.systemUptime-start < 5 {
-                try? await Task.sleep(nanoseconds:5_000_000)
+                try? await Task.sleep(for: .milliseconds(5))
             }
             waits.append((ProcessInfo.processInfo.systemUptime-start)*1000)
             check(predicate(),"Tile preparation did not complete")
@@ -52,14 +52,14 @@ struct TilePrefetchChecks {
         renderer.evict()
         let received = renderer.prefetchedBuilds
         check(renderer.contentsPresent && renderer.cache.bytes == 0,"Eviction lost active pixels")
-        try? await Task.sleep(nanoseconds:250_000_000)
+        try? await Task.sleep(for: .milliseconds(250))
         check(renderer.cache.bytes == 0 && renderer.prefetchedBuilds == received,"Canceled work repopulated evicted cache")
         install(0,width:400)
         renderer.preloadPages(store:store,date:model.date,dayCount:model.dayCount,width:400,height:1920,
             gutter:48,scale:2,viewport:CGRect(x:0,y:0,width:400,height:800),style:style)
         renderer.clear()
         let afterClear = renderer.prefetchedBuilds
-        try? await Task.sleep(nanoseconds:250_000_000)
+        try? await Task.sleep(for: .milliseconds(250))
         check(!renderer.contentsPresent && renderer.prefetchedBuilds == afterClear,"Retired generation published tiles")
         check(renderer.cache.bytes <= 64*1024*1024 && renderer.cache.count <= 24,"Prefetch exceeded cache bounds")
         for lookahead in [false, true] {

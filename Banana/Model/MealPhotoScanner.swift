@@ -54,7 +54,7 @@ final class MealPhotoScanner: NSObject, ObservableObject {
         return prefs
     }
     private var macTimer: Timer?
-    private let stateURL = AppSupport.directory.appendingPathComponent("meal-photo-scan.json")
+    private let stateURL = AppSupport.directory.appending(path: "meal-photo-scan.json")
 
     private override init() {
         super.init()

@@ -639,16 +639,16 @@ enum PersonalVocabularyMailReader {
         """
 
     static func loadDocuments(directories: MailDirectories, messageLimitPerLabel: Int = 400, bodyLimit: Int = 80) -> [VocabularySourceDocument] {
-        guard FileManager.default.fileExists(atPath: directories.indexDatabase.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: directories.indexDatabase.path(percentEncoded: false)) else { return [] }
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(1)
-        guard let indexDB = try? DatabaseQueue(path: directories.indexDatabase.path, configuration: config) else {
+        guard let indexDB = try? DatabaseQueue(path: directories.indexDatabase.path(percentEncoded: false), configuration: config) else {
             return []
         }
 
-        let blobsDB: DatabaseQueue? = FileManager.default.fileExists(atPath: directories.blobsDatabase.path)
-            ? (try? DatabaseQueue(path: directories.blobsDatabase.path, configuration: config))
+        let blobsDB: DatabaseQueue? = FileManager.default.fileExists(atPath: directories.blobsDatabase.path(percentEncoded: false))
+            ? (try? DatabaseQueue(path: directories.blobsDatabase.path(percentEncoded: false), configuration: config))
             : nil
 
         return (try? indexDB.read { db in
@@ -791,16 +791,16 @@ enum PersonalVocabularyWhatsAppReader {
 
         var docs: [VocabularySourceDocument] = []
         for dir in subdirs {
-            let dbURL = dir.appendingPathComponent("wacli.db")
-            guard FileManager.default.fileExists(atPath: dbURL.path) else { continue }
+            let dbURL = dir.appending(path: "wacli.db")
+            guard FileManager.default.fileExists(atPath: dbURL.path(percentEncoded: false)) else { continue }
             var config = Configuration()
             config.readonly = true
             config.busyMode = .timeout(1)
-            guard let db = try? DatabaseQueue(path: dbURL.path, configuration: config) else { continue }
+            guard let db = try? DatabaseQueue(path: dbURL.path(percentEncoded: false), configuration: config) else { continue }
 
-            let historyURL = dir.appendingPathComponent("banana-history.sqlite")
-            let historyDB: DatabaseQueue? = FileManager.default.fileExists(atPath: historyURL.path)
-                ? (try? DatabaseQueue(path: historyURL.path, configuration: config))
+            let historyURL = dir.appending(path: "banana-history.sqlite")
+            let historyDB: DatabaseQueue? = FileManager.default.fileExists(atPath: historyURL.path(percentEncoded: false))
+                ? (try? DatabaseQueue(path: historyURL.path(percentEncoded: false), configuration: config))
                 : nil
 
             let accountDocs = (try? db.read { db -> [VocabularySourceDocument] in
@@ -886,11 +886,11 @@ enum PersonalVocabularyNotesReader {
 
     static func loadDocuments(notesDatabaseURL: URL, limit: Int = 100) -> [VocabularySourceDocument] {
         #if BANANA_MODULE_NOTES
-        guard FileManager.default.fileExists(atPath: notesDatabaseURL.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: notesDatabaseURL.path(percentEncoded: false)) else { return [] }
         var config = Configuration()
         config.readonly = true
         config.busyMode = .timeout(1)
-        guard let db = try? DatabaseQueue(path: notesDatabaseURL.path, configuration: config) else { return [] }
+        guard let db = try? DatabaseQueue(path: notesDatabaseURL.path(percentEncoded: false), configuration: config) else { return [] }
         let decoder = JSONDecoder()
 
         return (try? db.read { db in
@@ -949,9 +949,9 @@ actor PersonalVocabularyRefresher {
             return
         }
 
-        let resolvedMailRoot = mailRoot ?? AppSupport.directory.appendingPathComponent("BananaMail", isDirectory: true)
-        let resolvedWhatsAppRoot = whatsappRoot ?? URL.applicationSupportDirectory.appendingPathComponent("WhatsApp", isDirectory: true)
-        let resolvedNotesDB = notesDatabaseURL ?? AppSupport.directory.appendingPathComponent("VoiceNotes", isDirectory: true).appendingPathComponent("notes.sqlite")
+        let resolvedMailRoot = mailRoot ?? AppSupport.directory.appending(path: "BananaMail", directoryHint: .isDirectory)
+        let resolvedWhatsAppRoot = whatsappRoot ?? URL.applicationSupportDirectory.appending(path: "WhatsApp", directoryHint: .isDirectory)
+        let resolvedNotesDB = notesDatabaseURL ?? AppSupport.directory.appending(path: "VoiceNotes", directoryHint: .isDirectory).appending(path: "notes.sqlite")
 
         let snapshot = await Task.detached(priority: .utility) { () -> DerivedVocabularySnapshot in
             var docs: [VocabularySourceDocument] = []
@@ -985,7 +985,7 @@ actor PersonalVocabularyRefresher {
         formatter.dateFormat = "yyyy-MM-dd"
         var docs: [VocabularySourceDocument] = []
         for folder in files {
-            let fileURL = folder.appendingPathComponent("profile.json")
+            let fileURL = folder.appending(path: "profile.json")
             guard let data = try? Data(contentsOf: fileURL),
                   let profile = try? decoder.decode(PersonalContextProfile.self, from: data) else { continue }
             for contact in profile.frequentContacts {

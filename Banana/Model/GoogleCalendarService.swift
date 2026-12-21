@@ -110,11 +110,6 @@ struct GoogleCalendarAttendee: Identifiable, Codable, Equatable, Sendable {
     var id: String { email }
 }
 
-struct GoogleCalendarMeetingFetch {
-    let meetings: [MeetingInfo]
-    let succeeded: Bool
-}
-
 struct GoogleWindowFetch {
     let window: CalendarEventWindow
     let isComplete: Bool
@@ -136,8 +131,6 @@ final class GoogleCalendarService: ObservableObject {
     private static let requiredScopes = [eventsScope, calendarListScope]
     private static let accountHintKey = "googleCalendar.accountHint.v1"
     private static let log = Logger(subsystem: "com.boris.banana", category: "google")
-    private static let calendarIDPrefix = "google-calendar:"
-    private static let eventIDPrefix = "google-event:"
 
     @Published private(set) var accounts: [GoogleAccountCredential] = []
 
@@ -503,7 +496,7 @@ final class GoogleCalendarService: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw GoogleCalendarError.malformedResponse }
             if http.statusCode == 401, attempt == 1 { tokenCache[account.id] = nil; continue }
-            if http.statusCode == 404, url.path.hasSuffix("/channels/stop") { return data }
+            if http.statusCode == 404, url.decodedPathWithoutTrailingSlashes.hasSuffix("/channels/stop") { return data }
             guard (200..<300).contains(http.statusCode) else {
                 let message = (try? JSONDecoder().decode(GoogleAPIErrorEnvelope.self, from: data))?.error.message
                 throw GoogleCalendarError.api(status: http.statusCode, message: message)
@@ -608,15 +601,6 @@ final class GoogleCalendarService: ObservableObject {
 
     func meetings(from start: Date, to end: Date, excluding excludedIDs: Set<String>) async -> [MeetingInfo] {
         await windowFetch(from: start, to: end, excluding: excludedIDs).window.meetings
-    }
-
-    func meetingFetch(
-        from start: Date,
-        to end: Date,
-        excluding excludedIDs: Set<String>
-    ) async -> GoogleCalendarMeetingFetch {
-        let fetch = await windowFetch(from: start, to: end, excluding: excludedIDs)
-        return GoogleCalendarMeetingFetch(meetings: fetch.window.meetings, succeeded: fetch.isComplete)
     }
 
     func windowFetch(from start: Date, to end: Date,
@@ -2046,7 +2030,7 @@ final class GoogleCalendarService: ObservableObject {
         guard let credential = accounts.first(where: { $0.id == accountEmail.lowercased() }) else {
             throw GoogleCalendarError.notConnected
         }
-        let url = Self.eventsURL(calendarID: calendarID).appendingPathComponent("import")
+        let url = Self.eventsURL(calendarID: calendarID).appending(path: "import")
         let imported: GoogleEvent = try await request(url: url, method: "POST", body: body, account: credential)
         noteOwnWrite(imported.id)
         lastError = nil
@@ -2436,7 +2420,7 @@ final class GoogleCalendarService: ObservableObject {
             .flatMap(\.windows)
             .first(where: \.isKeyWindow)?.rootViewController
         var current = root
-        while let presented = current?.presentedViewController { current = presented }
+        while let presented = current?.presentedViewController, !presented.isBeingDismissed { current = presented }
         if let navigation = current as? UINavigationController { return navigation.visibleViewController }
         if let tabs = current as? UITabBarController { return tabs.selectedViewController }
         return current
@@ -2704,7 +2688,7 @@ final class GoogleCalendarService: ObservableObject {
 
     private func invalidateCachesAfterMutation(for url: URL) {
         invalidateEventCache(calendarID: GoogleRequestRouting.calendarID(fromRequestURL: url))
-        if url.path.hasSuffix("/move"),
+        if url.decodedPathWithoutTrailingSlashes.hasSuffix("/move"),
            let destination = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "destination" })?.value {
             invalidateEventCache(calendarID: destination)
@@ -2813,7 +2797,7 @@ final class GoogleCalendarService: ObservableObject {
             reconnectReasons[account.id] = reason
             accountsNeedingReconnect.insert(account.id)
             tokenCache[account.id] = nil
-            lastError = "Google signed \(account.email) out\(reason.map { " (\($0))" } ?? ""). Reconnect it in Settings."
+            lastError = GoogleTokenMinter.reconnectGuidance(for: reason)
             throw GoogleCalendarError.notConnected
         }
     }

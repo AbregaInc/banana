@@ -247,7 +247,7 @@ func jsonString(_ object: Any) throws -> String {
 enum CalendarEmailDriverMain {
     static func main() throws {
         do {
-            let data = FileHandle.standardInput.readDataToEndOfFile()
+            let data = (try FileHandle.standardInput.readToEnd()) ?? Data()
             let input = try JSONDecoder().decode(DriverInput.self, from: data)
             var cal = Calendar(identifier: .gregorian)
             cal.timeZone = TimeZone(identifier: input.timeZone)!

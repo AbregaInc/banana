@@ -393,7 +393,7 @@ struct MacWorkoutReviewSnapshotHarness: View {
                 do {
                     try FileManager.default.createDirectory(at: outputURL.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try png.write(to: outputURL, options: .atomic)
-                    fputs("Workout review snapshot: \(outputURL.path)\n", stderr)
+                    fputs("Workout review snapshot: \(outputURL.path(percentEncoded: false))\n", stderr)
                     exit(EXIT_SUCCESS)
                 } catch {
                     fputs("Workout review snapshot failed: \(error)\n", stderr)

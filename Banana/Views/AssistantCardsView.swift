@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AssistantCard: Decodable, Equatable {
     struct EventItem: Decodable, Equatable {
+        var eventKey: String? = nil
         var title: String
         var date: String
         var weekday: String?
@@ -24,7 +25,9 @@ struct AssistantCard: Decodable, Equatable {
     }
 
     struct TaskItem: Decodable, Equatable {
+        var id: String? = nil
         var title: String
+        var date: String? = nil
         var due: String?
         var overdue: Bool
         var completed: Bool
@@ -308,7 +311,10 @@ struct AssistantCardView: View, Equatable {
             if index > 0 { Divider() }
             HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
                 Button {
-                    AssistantWorkspace.open(.plan)
+                    AssistantWorkspace.open(
+                        .plan,
+                        itemID: AssistantPlanTarget.eventItemID(eventKey: item.eventKey, date: item.date)
+                    )
                 } label: {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.title)
@@ -387,7 +393,10 @@ struct AssistantCardView: View, Equatable {
         ForEach(Array(tasks.enumerated()), id: \.offset) { index, task in
             if index > 0 { Divider() }
             Button {
-                AssistantWorkspace.open(.plan)
+                AssistantWorkspace.open(
+                    .plan,
+                    itemID: AssistantPlanTarget.taskItemID(id: task.id, date: task.date, due: task.due)
+                )
             } label: {
                 HStack(spacing: DS.Space.s) {
                     Image(systemName: task.completed ? "checkmark.circle.fill" : "circle")

@@ -977,13 +977,6 @@ private struct EditableFoodRow: Identifiable {
         return found
     }
 
-    mutating func setGrams(_ newGrams: Double) {
-        let current = MealItem(name: name, serving: serving, macros: macros, grams: grams, reference: reference)
-        let updated = current.withGrams(newGrams)
-        macros = updated.macros
-        grams = updated.grams
-    }
-
     @MainActor init() {
         self.init(.init(name: "", serving: "1 serving", macros: .init(), confidence: 0, source: .manual))
     }

@@ -2,8 +2,20 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { setup, device, DAY, pushToken } from "./helpers.js";
 import { fakeGmail } from "./fake-gmail.js";
-import { sha256Hex } from "../src/crypto.js";
+import { sha256Hex, createVault } from "../src/crypto.js";
 import * as box from "../src/mail-mailbox.js";
+import {
+  createMailbox,
+  contentKey,
+  contentAAD,
+  TEXT_KEY,
+  FETCH_CONCURRENCY,
+  SENDER_BACKFILL_CONCURRENCY,
+  R2_CONCURRENCY,
+  ALERT_CLEAR_CONCURRENCY,
+} from "../src/mailbox.js";
+import { MAX_GOOGLE_CONCURRENCY } from "../src/pool.js";
+import { mailContent, CONTENT_BYTES_MOST, CONTENT_FETCH_CONCURRENCY } from "../src/mail-sync.js";
 import { sqlitePort } from "../src/adapters/spaces-sqlite.js";
 import { DatabaseSync } from "node:sqlite";
 
@@ -1155,4 +1167,812 @@ test("delayed mail uses topmost Received delivery time and minimal reads never r
     },
   }, { floor: 250, now: wed + 4_000 });
   assert.equal(box.feed(port, { after: null, limit: 10 }).entries.find((e) => e.id === "m-late-full").date, wed);
+});
+
+test("Mailbox.contents batches 50 IDs in 10 or fewer SQLite statements using primary key lookups", async () => {
+  const db = new DatabaseSync(":memory:");
+  const basePort = sqlitePort(db);
+  let recording = false;
+  const executed = [];
+  const plans = [];
+  const port = {
+    exec(sql, ...args) {
+      if (recording) {
+        executed.push({ sql, args });
+        if (/^\s*(SELECT|UPDATE|DELETE)\b/i.test(sql)) {
+          plans.push({
+            sql,
+            details: db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...args).map((r) => r.detail).join("\n"),
+          });
+        }
+      }
+      return basePort.exec(sql, ...args);
+    },
+    transaction(fn) {
+      return basePort.transaction(fn);
+    },
+  };
+  let clock = Date.UTC(2026, 9, 15);
+  const s = setup();
+  const mb = createMailbox({
+    port,
+    deps: { ...s.deps, db: { ...s.deps.db, run: async () => {} }, now: () => clock },
+    vault: createVault(s.deps.config.tokenKey, s.deps.random),
+    blobs: s.deps.blobs,
+    alarm: { set() {} },
+  });
+  await mb.ensure({ sub: "sub-noor", email: EMAIL, account: "acc-1" });
+  const ids = [];
+  for (let i = 1; i <= 50; i++) {
+    const id = `m${i}`;
+    ids.push(id);
+    box.applyRead(port, { id, threadId: `t${i}`, labelIds: ["INBOX"], historyId: String(100 + i), internalDate: String(clock) }, { now: clock });
+    box.markCached(port, id, 2000 + i, clock);
+    if (i % 2 === 0) box.textDone(port, id, 1, 500 + i);
+  }
+  box.applyRead(port, { id: "m-gone", threadId: "t-gone", labelIds: ["INBOX"], historyId: "200", internalDate: String(clock) }, { now: clock });
+  box.applyGone(port, "m-gone", { now: clock });
+  box.applyRead(port, { id: "m-uncached", threadId: "t-uncached", labelIds: ["INBOX"], historyId: "201", internalDate: String(clock) }, { now: clock });
+
+  clock += 60_000;
+  recording = true;
+  const states = await mb.contents(ids);
+  recording = false;
+
+  assert.equal(states.length, 50);
+  assert.deepEqual(states.map((st) => st.id), ids);
+  assert.ok(executed.length <= 10, `expected <= 10 SQLite statements for 50 IDs, got ${executed.length}`);
+  assert.equal(states[0].bytes, 2001);
+  assert.equal(states[0].textKey, undefined);
+  assert.equal(states[1].bytes, 2002);
+  assert.equal(states[1].textBytes, 502);
+  assert.ok(states[1].textKey);
+  assert.equal(basePort.exec("SELECT used_at FROM msg WHERE id = ?", "m1")[0].used_at, clock);
+  assert.equal(basePort.exec("SELECT used_at FROM msg WHERE id = ?", "m50")[0].used_at, clock);
+
+  const batchedPlans = plans.filter((p) => p.sql.includes("IN ("));
+  assert.equal(batchedPlans.length, 3);
+  for (const plan of batchedPlans) {
+    assert.match(plan.details, /SEARCH/, `${plan.sql} -> ${plan.details}`);
+    assert.doesNotMatch(plan.details, /\bSCAN\b/, `${plan.sql} -> ${plan.details}`);
+  }
+
+  const mixed = await mb.contents(["m-gone", "m-uncached", "m-missing", "m2"]);
+  assert.deepEqual(mixed.map((st) => ({ id: st.id, gone: st.gone, missing: st.missing, hasKey: Boolean(st.key) })), [
+    { id: "m-gone", gone: true, missing: undefined, hasKey: false },
+    { id: "m-uncached", gone: undefined, missing: true, hasKey: false },
+    { id: "m-missing", gone: undefined, missing: true, hasKey: false },
+    { id: "m2", gone: undefined, missing: undefined, hasKey: true },
+  ]);
+
+  plans.length = 0;
+  recording = true;
+  await mb.lost(["m1", "m2", "m3"]);
+  recording = false;
+  const lostPlans = plans.filter((p) => p.sql.includes("IN ("));
+  assert.equal(lostPlans.length, 3);
+  for (const plan of lostPlans) {
+    assert.match(plan.details, /SEARCH/, `${plan.sql} -> ${plan.details}`);
+    assert.doesNotMatch(plan.details, /\bSCAN\b/, `${plan.sql} -> ${plan.details}`);
+  }
+  assert.equal(basePort.exec("SELECT cached FROM msg WHERE id = ?", "m2")[0].cached, 0);
+  assert.equal(basePort.exec("SELECT state FROM text WHERE id = ?", "m2").length, 0);
+});
+
+test("mailContent pre-slices cached bytes, preserves order, falls back on text errors, cancels overflow streams, and batches lost", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  s.google.person("noor", "sub-noor", EMAIL, "mail-noor", { scopes: "https://www.googleapis.com/auth/gmail.modify" });
+  const user = (await s.signIn("noor", device("device-phone", { capabilities: ["mail"] }))).json;
+  await s.db.run("INSERT INTO feature_access VALUES (?,?,1,NULL,?)", user.account.id, "email", s.now());
+  await s.db.run("INSERT INTO mail_mailboxes (google_sub, account_id, created_at, read_at) VALUES (?, ?, ?, ?)", "sub-noor", user.account.id, s.now(), s.now());
+
+  const enc = new TextEncoder();
+  const store = new Map();
+  const sealInto = async (key, aad, value, sizeOverride) => {
+    const sealed = await vault.sealBytes(aad, enc.encode(JSON.stringify(value)));
+    store.set(key, { bytes: sealed, size: sizeOverride ?? sealed.length });
+  };
+  const keyOf = (id, att = null) => contentKey("sub-noor", id, att);
+  const aadOf = (id, att = null) => contentAAD("sub-noor", id, att);
+
+  const kCorrupt1 = await keyOf("m-corrupt-1");
+  const kCorrupt1Text = await keyOf("m-corrupt-1", TEXT_KEY);
+  const kOk1 = await keyOf("m-ok-1");
+  const kOk1Text = await keyOf("m-ok-1", TEXT_KEY);
+  const kCorrupt2 = await keyOf("m-corrupt-2");
+  const kOk2 = await keyOf("m-ok-2");
+  const kOk2Text = await keyOf("m-ok-2", TEXT_KEY);
+  const kLater = await keyOf("m-later");
+
+  store.set(kCorrupt1, { bytes: new Uint8Array([1, 2, 3, 4]), size: 4 });
+  await sealInto(kCorrupt1Text, aadOf("m-corrupt-1", TEXT_KEY), { version: 1, parts: [{ partId: "1", name: "a.txt", text: "unused" }] });
+  await sealInto(kOk1, aadOf("m-ok-1"), { id: "m-ok-1", labelIds: ["OLD"], historyId: "1" });
+  store.set(kOk1Text, { bytes: new Uint8Array([9, 9, 9]), size: 3 });
+  await sealInto(kOk2, aadOf("m-ok-2"), { id: "m-ok-2", labelIds: ["OLD"], historyId: "2" });
+  await sealInto(kOk2Text, aadOf("m-ok-2", TEXT_KEY), { version: 1, parts: [{ partId: "2", name: "notes.txt", text: "hello" }] });
+  await sealInto(kLater, aadOf("m-later"), { id: "m-later" });
+
+  const requestedKeys = [];
+  const cancelledKeys = [];
+  const lostCalls = [];
+  const fakeBlobs = {
+    async get(key) {
+      requestedKeys.push(key);
+      const item = store.get(key);
+      if (!item) return null;
+      let sent = false;
+      const body = new ReadableStream({
+        pull(controller) {
+          if (!sent) {
+            sent = true;
+            controller.enqueue(item.bytes);
+            controller.close();
+          }
+        },
+        cancel() {
+          cancelledKeys.push(key);
+        },
+      });
+      return { body, size: item.size };
+    },
+  };
+  const fakeMailbox = {
+    async contents() {
+      return [
+        { id: "m-gone", gone: true },
+        { id: "m-uncached", missing: true },
+        { id: "m-corrupt-1", key: kCorrupt1, aad: aadOf("m-corrupt-1"), bytes: 100, textKey: kCorrupt1Text, textAAD: aadOf("m-corrupt-1", TEXT_KEY), textBytes: 100, known: true, labels: ["INBOX"], history: 10 },
+        { id: "m-ok-1", key: kOk1, aad: aadOf("m-ok-1"), bytes: 3 * 1024 * 1024, textKey: kOk1Text, textAAD: aadOf("m-ok-1", TEXT_KEY), textBytes: 1 * 1024 * 1024, known: false, labels: [], history: 0 },
+        { id: "m-corrupt-2", key: kCorrupt2, aad: aadOf("m-corrupt-2"), bytes: 100, known: true, labels: ["INBOX"], history: 20 },
+        { id: "m-ok-2", key: kOk2, aad: aadOf("m-ok-2"), bytes: 3 * 1024 * 1024, textKey: kOk2Text, textAAD: aadOf("m-ok-2", TEXT_KEY), textBytes: 0, known: true, labels: ["INBOX", "STARRED"], history: 999 },
+        { id: "m-later", key: kLater, aad: aadOf("m-later"), bytes: 3 * 1024 * 1024, known: true, labels: ["INBOX"], history: 30 },
+      ];
+    },
+    async lost(ids) {
+      lostCalls.push(ids);
+    },
+  };
+
+  const deps = { ...s.deps, blobs: fakeBlobs, mailboxes: { get: () => fakeMailbox } };
+  const ids = ["m-gone", "m-uncached", "m-corrupt-1", "m-ok-1", "m-corrupt-2", "m-ok-2", "m-later"];
+  const answer = await mailContent(deps, vault, user.account.id, { email: EMAIL, ids });
+
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.version, 1);
+  assert.deepEqual(answer.body.messages.map((m) => m.id), ids);
+  assert.deepEqual(answer.body.messages[0], { id: "m-gone", gone: true });
+  assert.deepEqual(answer.body.messages[1], { id: "m-uncached", missing: true });
+  assert.deepEqual(answer.body.messages[2], { id: "m-corrupt-1", missing: true });
+  assert.equal(answer.body.messages[3].message.id, "m-ok-1");
+  assert.deepEqual(answer.body.messages[3].message.labelIds, ["OLD"]);
+  assert.equal(answer.body.messages[3].attachmentText, undefined);
+  assert.deepEqual(answer.body.messages[4], { id: "m-corrupt-2", missing: true });
+  assert.equal(answer.body.messages[5].message.id, "m-ok-2");
+  assert.deepEqual(answer.body.messages[5].message.labelIds, ["INBOX", "STARRED"]);
+  assert.equal(answer.body.messages[5].message.historyId, "999");
+  assert.deepEqual(answer.body.messages[5].attachmentText, [{ partId: "2", name: "notes.txt", text: "hello" }]);
+  assert.deepEqual(answer.body.messages[6], { id: "m-later", later: true });
+  assert.equal(requestedKeys.includes(kLater), false);
+  assert.equal(cancelledKeys.includes(kCorrupt1Text), true);
+  assert.deepEqual(lostCalls, [["m-corrupt-1", "m-corrupt-2"]]);
+
+  const kOver1 = await keyOf("m-over-1");
+  const kOver2 = await keyOf("m-over-2");
+  const kOver2Text = await keyOf("m-over-2", TEXT_KEY);
+  await sealInto(kOver1, aadOf("m-over-1"), { id: "m-over-1" }, 5 * 1024 * 1024);
+  await sealInto(kOver2, aadOf("m-over-2"), { id: "m-over-2" }, 5 * 1024 * 1024);
+  await sealInto(kOver2Text, aadOf("m-over-2", TEXT_KEY), { version: 1, parts: [{ partId: "1", name: "x.txt", text: "x" }] });
+  let releaseOver2;
+  const over2Gate = new Promise((resolve) => { releaseOver2 = resolve; });
+  cancelledKeys.length = 0;
+  const overflowBlobs = {
+    async get(key) {
+      if (key === kOver2 || key === kOver2Text) await over2Gate;
+      const result = await fakeBlobs.get(key);
+      if (key === kOver1) setTimeout(releaseOver2, 10);
+      return result;
+    },
+  };
+  const overflowMailbox = {
+    async contents() {
+      return [
+        { id: "m-over-1", key: kOver1, aad: aadOf("m-over-1"), bytes: 1000, known: true, labels: ["INBOX"], history: 1 },
+        { id: "m-over-2", key: kOver2, aad: aadOf("m-over-2"), bytes: 1000, textKey: kOver2Text, textAAD: aadOf("m-over-2", TEXT_KEY), textBytes: 100, known: true, labels: ["INBOX"], history: 2 },
+      ];
+    },
+    async lost() {},
+  };
+  const overflowAnswer = await mailContent(
+    { ...s.deps, blobs: overflowBlobs, mailboxes: { get: () => overflowMailbox } },
+    vault,
+    user.account.id,
+    { email: EMAIL, ids: ["m-over-1", "m-over-2"] },
+  );
+  assert.equal(overflowAnswer.status, 200);
+  assert.equal(overflowAnswer.body.messages[0].message.id, "m-over-1");
+  assert.deepEqual(overflowAnswer.body.messages[1], { id: "m-over-2", later: true });
+  assert.ok(cancelledKeys.includes(kOver2), "overflow body stream must be cancelled");
+  assert.ok(cancelledKeys.includes(kOver2Text), "overflow attachment text stream must be cancelled");
+  assert.equal(CONTENT_BYTES_MOST, 8 * 1024 * 1024);
+});
+
+test("mailContent fetches 50 messages with attachment text concurrently under 250 ms at 20 ms R2 delay", async () => {
+  const s = setup();
+  const vault = createVault(s.deps.config.tokenKey, s.deps.random);
+  s.google.person("noor", "sub-noor", EMAIL, "mail-noor", { scopes: "https://www.googleapis.com/auth/gmail.modify" });
+  const user = (await s.signIn("noor", device("device-phone", { capabilities: ["mail"] }))).json;
+  await s.db.run("INSERT INTO feature_access VALUES (?,?,1,NULL,?)", user.account.id, "email", s.now());
+  await s.db.run("INSERT INTO mail_mailboxes (google_sub, account_id, created_at, read_at) VALUES (?, ?, ?, ?)", "sub-noor", user.account.id, s.now(), s.now());
+
+  const enc = new TextEncoder();
+  const store = new Map();
+  const states = [];
+  const ids = [];
+  for (let i = 1; i <= 50; i++) {
+    const id = `m${i}`;
+    ids.push(id);
+    const key = await contentKey("sub-noor", id);
+    const aad = contentAAD("sub-noor", id);
+    const textKey = await contentKey("sub-noor", id, TEXT_KEY);
+    const textAAD = contentAAD("sub-noor", id, TEXT_KEY);
+    const bodySealed = await vault.sealBytes(aad, enc.encode(JSON.stringify({ id, payload: { headers: [{ name: "Subject", value: `Subject ${id}` }] } })));
+    const textSealed = await vault.sealBytes(textAAD, enc.encode(JSON.stringify({ version: 1, parts: [{ partId: "1", name: `file-${i}.txt`, text: `text ${i}` }] })));
+    store.set(key, bodySealed);
+    store.set(textKey, textSealed);
+    states.push({ id, key, aad, bytes: bodySealed.length, textKey, textAAD, textBytes: textSealed.length, known: true, labels: ["INBOX"], history: 100 + i });
+  }
+
+  let inFlight = 0;
+  let maxConcurrentR2 = 0;
+  let totalR2Gets = 0;
+  const mockBlobs = {
+    async get(key) {
+      totalR2Gets++;
+      inFlight++;
+      if (inFlight > maxConcurrentR2) maxConcurrentR2 = inFlight;
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        const bytes = store.get(key);
+        if (!bytes) return null;
+        return { body: new Blob([bytes]).stream(), size: bytes.length };
+      } finally {
+        inFlight--;
+      }
+    },
+  };
+  const mockMailbox = {
+    async contents() { return states; },
+    async lost() { assert.fail("no lost blobs expected"); },
+  };
+
+  const started = performance.now();
+  const answer = await mailContent(
+    { ...s.deps, blobs: mockBlobs, mailboxes: { get: () => mockMailbox } },
+    vault,
+    user.account.id,
+    { email: EMAIL, ids },
+  );
+  const elapsedMs = performance.now() - started;
+
+  assert.equal(answer.status, 200);
+  assert.equal(answer.body.messages.length, 50);
+  assert.deepEqual(answer.body.messages.map((m) => m.id), ids);
+  assert.equal(answer.body.messages[0].message.payload.headers[0].value, "Subject m1");
+  assert.equal(answer.body.messages[49].attachmentText[0].text, "text 50");
+  assert.equal(totalR2Gets, 100);
+  assert.ok(maxConcurrentR2 > 1, `expected concurrent R2 reads, got maxConcurrentR2=${maxConcurrentR2}`);
+  assert.ok(maxConcurrentR2 <= CONTENT_FETCH_CONCURRENCY * 2, `expected bounded R2 concurrency <= ${CONTENT_FETCH_CONCURRENCY * 2}, got ${maxConcurrentR2}`);
+  assert.ok(elapsedMs < 250, `expected 50-message batch < 250 ms at 20 ms R2 delay, got ${elapsedMs.toFixed(1)} ms`);
+});
+
+test("senderPolicy and fresh feed do not stall behind active senderBackfill", async () => {
+  const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
+  for (let i = 1; i <= 6; i++) t.gmail.messages.get(`m${i}`).from = `sender${i}@shop.example`;
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  const { cursor } = await t.all(t.phone);
+  const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+  const rawDb = new DatabaseSync(dbPath);
+  rawDb.exec("DELETE FROM meta WHERE key = 'sender_backfill'");
+  rawDb.close();
+  const realGet = t.s.deps.blobs.get.bind(t.s.deps.blobs);
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let held = false;
+  t.s.deps.blobs.get = async (key) => {
+    if (!held && key.startsWith("mail/")) {
+      held = true;
+      startedResolve();
+      await gate;
+    }
+    return realGet(key);
+  };
+  await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+  const runTask = t.s.mailboxes.due();
+  await started;
+  const policyRes = await policyRequest(t, t.phone, "spam@shop.example", { blocked: true, revision: 0, operation: policyOperation(101) });
+  assert.equal(policyRes.status, 200);
+  assert.equal(policyRes.json.blocked, true);
+  t.gmail.modify("m1", [], ["INBOX"]);
+  t.s.advance(3_000);
+  const feedRes = await t.feed(t.phone, { after: cursor, fresh: true });
+  assert.equal(feedRes.status, 200);
+  assert.deepEqual(t.latest(feedRes.json.entries).get("m1").labels, []);
+  t.gmail.remove("m2");
+  t.s.advance(3_000);
+  const dropRes = await t.feed(t.phone, { after: feedRes.json.cursor, fresh: true });
+  assert.equal(dropRes.status, 200);
+  assert.equal(t.latest(dropRes.json.entries).get("m2").deleted, true);
+  release();
+  await runTask;
+  t.s.deps.blobs.get = realGet;
+});
+
+test("senderPolicy and fresh feed do not stall behind active textStep and tolerate concurrent dropContent", async () => {
+  const t = await mailbox({ count: 3, labels: () => ["INBOX"] });
+  t.gmail.messages.get("m1").attachments = [{ filename: "report.pdf", text: "quarterly numbers" }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let held = false;
+  t.s.deps.ai = {
+    async toMarkdown(doc) {
+      if (!held) {
+        held = true;
+        startedResolve();
+        await gate;
+      }
+      return { name: doc.name, format: "markdown", data: "extracted text" };
+    },
+  };
+  assert.equal((await t.feed(t.phone)).status, 200);
+  const runTask = t.drain(async () => (await t.status())?.counts.textTodo === 0, 50);
+  await started;
+  const policyRes = await policyRequest(t, t.phone, "pdfspam@shop.example", { blocked: true, revision: 0, operation: policyOperation(102) });
+  assert.equal(policyRes.status, 200);
+  assert.equal(policyRes.json.blocked, true);
+  t.gmail.modify("m2", [], ["INBOX"]);
+  t.gmail.remove("m1");
+  t.s.advance(3_000);
+  const feedRes = await t.feed(t.phone, { fresh: true });
+  assert.equal(feedRes.status, 200);
+  const entries = t.latest(feedRes.json.entries);
+  assert.deepEqual(entries.get("m2").labels, []);
+  assert.equal(entries.get("m1").deleted, true);
+  release();
+  await runTask;
+  const textKey = `mail/${await sha256Hex("sub-noor")}/${await sha256Hex("m1")}/a-${await sha256Hex("banana-attachment-text-v1")}`;
+  assert.equal(await t.s.deps.blobs.head(textKey), null);
+});
+
+test("fetchNext yields syncLock early when an interactive fresh feed arrives mid-batch", async () => {
+  const t = await mailbox({ count: 6, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  for (let i = 7; i <= 10; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+  t.s.advance(11_000);
+  assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+  const realRead = t.s.google.mailRead;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  let fullCount = 0;
+  let freshDoneAtFullCount = null;
+  t.s.google.mailRead = async (token, request) => {
+    if (request.resource === "message" && request.query.some((q) => q.name === "format" && q.value === "full")) {
+      fullCount++;
+      if (fullCount === 1) {
+        startedResolve();
+        await gate;
+      }
+    }
+    return realRead(token, request);
+  };
+  await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+  const runTask = t.s.mailboxes.due();
+  await started;
+  t.s.advance(3_000);
+  const feedTask = t.feed(t.phone, { fresh: true }).then((res) => {
+    freshDoneAtFullCount = fullCount;
+    return res;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [feedRes] = await Promise.all([feedTask, runTask]);
+  assert.equal(feedRes.status, 200);
+  assert.equal(freshDoneAtFullCount, 1);
+  t.s.google.mailRead = realRead;
+});
+
+test("background alarm steps throw Retry instead of sleeping when pacing is backed up", async () => {
+  const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+  assert.equal((await t.feed(t.phone)).status, 200);
+  await t.drain(t.settled);
+  let sleepCalls = 0;
+  const realSleep = t.s.deps.sleep;
+  t.s.deps.sleep = async (ms) => { sleepCalls++; return realSleep(ms); };
+  const start = t.s.now();
+  await t.s.db.run("UPDATE mail_read_pacing SET next_at = ? WHERE google_sub = 'sub-noor'", start + 8_000);
+  await t.s.mailboxes.get("sub-noor").wake();
+  await t.s.mailboxes.due();
+  assert.equal(sleepCalls, 0);
+  assert.ok(t.s.mailboxes.wakes()["sub-noor"] >= start + 8_000);
+  t.s.deps.sleep = realSleep;
+});
+
+test("wipe during active maintenanceLock leaves no orphaned rows, blobs, or unhandled rejections", async () => {
+  const t = await mailbox({ count: 3, labels: () => ["INBOX"] });
+  t.gmail.messages.get("m1").attachments = [{ filename: "contract.pdf", text: "terms" }];
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  let startedResolve;
+  const started = new Promise((resolve) => { startedResolve = resolve; });
+  t.s.deps.ai = {
+    async toMarkdown(doc) {
+      startedResolve();
+      await gate;
+      return { name: doc.name, format: "markdown", data: "converted" };
+    },
+  };
+  assert.equal((await t.feed(t.phone)).status, 200);
+  const runTask = t.drain(async () => (await t.status()) === null, 50);
+  await started;
+  const wipeTask = t.s.mailboxes.get("sub-noor").wipe();
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  await Promise.all([wipeTask, runTask]);
+  const prefix = `mail/${await sha256Hex("sub-noor")}/`;
+  assert.deepEqual(await t.s.deps.blobs.list(prefix, 100), []);
+  assert.equal(await t.status(), null);
+  assert.equal(await t.s.count("mail_mailboxes"), 0);
+});
+
+test("Mailbox sync, backfill, alert clear, dropContent, and wipe run with bounded concurrency", async () => {
+  const delay = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+  const track = (fn, ms = 20) => {
+    let calls = 0;
+    let inFlight = 0;
+    let peak = 0;
+    const wrapped = async (...args) => {
+      calls++;
+      inFlight++;
+      if (inFlight > peak) peak = inFlight;
+      try {
+        await delay(ms);
+        return await fn(...args);
+      } finally {
+        inFlight--;
+      }
+    };
+    return { wrapped, stats: () => ({ calls, peak }) };
+  };
+
+  {
+    const t = await mailbox({ count: 10, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    await t.s.mailboxes.get("sub-noor").noteAction(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
+    const realRead = t.s.google.mailRead;
+    let calls = 0, inFlight = 0, peak = 0;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "message") {
+        calls++;
+        inFlight++;
+        if (inFlight > peak) peak = inFlight;
+        try {
+          await delay(20);
+          return await realRead(token, req);
+        } finally {
+          inFlight--;
+        }
+      }
+      return realRead(token, req);
+    };
+    const started = performance.now();
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    await t.s.mailboxes.due();
+    const elapsed = performance.now() - started;
+    t.s.google.mailRead = realRead;
+    assert.equal(calls, 10);
+    assert.ok(peak > 1 && peak <= MAX_GOOGLE_CONCURRENCY, `verifyBatch peak=${peak}`);
+    assert.ok(elapsed < 180, `verifyBatch took ${elapsed.toFixed(1)} ms`);
+  }
+
+  {
+    const t = await mailbox({ count: 2, labels: () => ["INBOX"], config: { mailFetchConcurrency: 2 } });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    for (let i = 3; i <= 6; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+    t.s.advance(11_000);
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const realRead = t.s.google.mailRead;
+    const inst = track((token, req) => realRead(token, req));
+    t.s.google.mailRead = inst.wrapped;
+    const started = performance.now();
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    await t.s.mailboxes.due();
+    const elapsed = performance.now() - started;
+    t.s.google.mailRead = realRead;
+    const stats = inst.stats();
+    assert.equal(stats.calls, 4);
+    assert.ok(stats.peak > 1 && stats.peak <= FETCH_CONCURRENCY, `fetch peak=${stats.peak}`);
+    assert.ok(elapsed < 180, `syncStep fetch took ${elapsed.toFixed(1)} ms`);
+  }
+
+  {
+    const t = await mailbox({ count: 4, labels: () => ["INBOX", "UNREAD"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    t.s.advance(10 * 60_000 + 1000);
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const realRead = t.s.google.mailRead;
+    let calls = 0, inFlight = 0, peak = 0;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "messages") {
+        calls++;
+        inFlight++;
+        if (inFlight > peak) peak = inFlight;
+        try {
+          await delay(20);
+          return await realRead(token, req);
+        } finally {
+          inFlight--;
+        }
+      }
+      return realRead(token, req);
+    };
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    await t.s.mailboxes.due();
+    t.s.google.mailRead = realRead;
+    assert.equal(calls, 2);
+    assert.equal(peak, 2);
+  }
+
+  {
+    const t = await mailbox({ count: 24, labels: () => ["INBOX"] });
+    for (let i = 1; i <= 24; i++) t.gmail.messages.get(`m${i}`).from = `s${i}@shop.example`;
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+    const raw = new DatabaseSync(dbPath);
+    raw.exec("DELETE FROM meta WHERE key = 'sender_backfill'");
+    raw.close();
+    const realGet = t.s.deps.blobs.get.bind(t.s.deps.blobs);
+    const inst = track((key) => realGet(key));
+    t.s.deps.blobs.get = inst.wrapped;
+    const started = performance.now();
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    await t.s.mailboxes.due();
+    const elapsed = performance.now() - started;
+    t.s.deps.blobs.get = realGet;
+    const stats = inst.stats();
+    assert.equal(stats.calls, 24);
+    assert.ok(stats.peak > 1 && stats.peak <= SENDER_BACKFILL_CONCURRENCY, `senderBackfill peak=${stats.peak}`);
+    assert.ok(elapsed < 300, `senderBackfill took ${elapsed.toFixed(1)} ms`);
+  }
+
+  {
+    const t = await mailbox({ count: 16, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    for (let i = 1; i <= 16; i++) t.gmail.remove(`m${i}`);
+    t.s.advance(11_000);
+    const realList = t.s.deps.blobs.list.bind(t.s.deps.blobs);
+    const realDelete = t.s.deps.blobs.delete.bind(t.s.deps.blobs);
+    const listInst = track((prefix, limit) => realList(prefix, limit));
+    const deleteInst = track((key) => realDelete(key));
+    t.s.deps.blobs.list = listInst.wrapped;
+    t.s.deps.blobs.delete = deleteInst.wrapped;
+    const started = performance.now();
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const elapsed = performance.now() - started;
+    t.s.deps.blobs.list = realList;
+    t.s.deps.blobs.delete = realDelete;
+    const ls = listInst.stats();
+    const ds = deleteInst.stats();
+    assert.equal(ls.calls, 16);
+    assert.equal(ds.calls, 16);
+    assert.ok(ls.peak > 1 && ls.peak <= R2_CONCURRENCY, `dropContent list peak=${ls.peak}`);
+    assert.ok(ds.peak > 1 && ds.peak <= R2_CONCURRENCY, `dropContent delete peak=${ds.peak}`);
+    assert.ok(elapsed < 350, `dropContent took ${elapsed.toFixed(1)} ms`);
+  }
+
+  {
+    const t = await mailbox({ count: 24, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    const realDelete = t.s.deps.blobs.delete.bind(t.s.deps.blobs);
+    const inst = track((key) => realDelete(key));
+    t.s.deps.blobs.delete = inst.wrapped;
+    const started = performance.now();
+    await t.s.mailboxes.get("sub-noor").wipe();
+    const elapsed = performance.now() - started;
+    t.s.deps.blobs.delete = realDelete;
+    const stats = inst.stats();
+    assert.equal(stats.calls, 24);
+    assert.ok(stats.peak > 1 && stats.peak <= R2_CONCURRENCY, `wipe peak=${stats.peak}`);
+    assert.ok(elapsed < 300, `wipe took ${elapsed.toFixed(1)} ms`);
+  }
+
+  {
+    const t = await mailbox({ count: 12, labels: () => ["INBOX", "UNREAD"], push: true });
+    await t.s.db.run("UPDATE devices SET capabilities = ?", JSON.stringify(["mail", "mailAlerts"]));
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    const recent = Array.from({ length: 12 }, (_, i) => ({ id: `m${i + 1}`, thread: `t-m${i + 1}` }));
+    const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+    const raw = new DatabaseSync(dbPath);
+    raw.prepare("INSERT INTO meta (key, value) VALUES ('mail_alerts', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value")
+      .run(JSON.stringify({ recent, burst: [], burstCount: 0 }));
+    raw.close();
+    for (let i = 1; i <= 12; i++) t.gmail.modify(`m${i}`, [], ["UNREAD"]);
+    t.s.advance(11_000);
+    const realSend = t.s.apns.send.bind(t.s.apns);
+    let calls = 0, inFlight = 0, peak = 0;
+    const collapseIds = new Set();
+    t.s.apns.send = async (p) => {
+      calls++;
+      inFlight++;
+      if (inFlight > peak) peak = inFlight;
+      collapseIds.add(p.collapseId);
+      try {
+        await delay(20);
+        if (p.collapseId === "mail-clear:m3") throw new Error("apns transient");
+        return await realSend(p);
+      } finally {
+        inFlight--;
+      }
+    };
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    t.s.apns.send = realSend;
+    assert.equal(collapseIds.size, 12);
+    assert.ok(calls >= 12);
+    assert.ok(peak > 1 && peak <= ALERT_CLEAR_CONCURRENCY * 2, `alert clear peak=${peak}`);
+  }
+});
+
+test("urgentFeeds prevents new items from starting in verifyBatch and syncStep fetch batches", async () => {
+  {
+    const concurrency = 3;
+    const t = await mailbox({ count: 10, labels: () => ["INBOX"], config: { mailVerifyConcurrency: concurrency } });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    await t.s.mailboxes.get("sub-noor").noteAction(Array.from({ length: 10 }, (_, i) => `m${i + 1}`));
+    const realRead = t.s.google.mailRead;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let batchReadyResolve;
+    const batchReady = new Promise((resolve) => { batchReadyResolve = resolve; });
+    let verifyReads = 0;
+    let readsWhenFreshDone = null;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "message") {
+        verifyReads++;
+        if (verifyReads <= concurrency) {
+          if (verifyReads === concurrency) batchReadyResolve();
+          await gate;
+        }
+      }
+      return realRead(token, req);
+    };
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    const runTask = t.s.mailboxes.due();
+    await batchReady;
+    t.s.advance(3_000);
+    const feedTask = t.s.mailboxes.get("sub-noor").feed({ after: null, limit: 10, fresh: true }).then((res) => {
+      readsWhenFreshDone = verifyReads;
+      return res;
+    });
+    release();
+    const [feedRes] = await Promise.all([feedTask, runTask]);
+    assert.equal(feedRes.ready, true);
+    assert.equal(readsWhenFreshDone, concurrency);
+    t.s.google.mailRead = realRead;
+  }
+
+  {
+    const t = await mailbox({ count: 2, labels: () => ["INBOX"], config: { mailFetchConcurrency: 2 } });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    for (let i = 3; i <= 6; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+    t.s.advance(11_000);
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const realRead = t.s.google.mailRead;
+    let release;
+    const gate = new Promise((resolve) => { release = resolve; });
+    let batchReadyResolve;
+    const batchReady = new Promise((resolve) => { batchReadyResolve = resolve; });
+    let fullReads = 0;
+    let readsWhenFreshDone = null;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "message" && req.query.some((q) => q.name === "format" && q.value === "full")) {
+        fullReads++;
+        if (fullReads <= 2) {
+          if (fullReads === 2) batchReadyResolve();
+          await gate;
+        }
+      }
+      return realRead(token, req);
+    };
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    const runTask = t.s.mailboxes.due();
+    await batchReady;
+    t.s.advance(3_000);
+    const feedTask = t.s.mailboxes.get("sub-noor").feed({ after: null, limit: 10, fresh: true }).then((res) => {
+      readsWhenFreshDone = fullReads;
+      return res;
+    });
+    release();
+    const [feedRes] = await Promise.all([feedTask, runTask]);
+    assert.equal(feedRes.ready, true);
+    assert.equal(readsWhenFreshDone, 2);
+    t.s.google.mailRead = realRead;
+  }
+});
+
+test("concurrent verifyBatch and syncStep fetch preserve Retry, Paced, and Unauthorized semantics", async () => {
+  {
+    const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    for (let i = 3; i <= 6; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+    t.s.advance(11_000);
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const realRead = t.s.google.mailRead;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "message" && req.id === "m4") return { status: 500, body: { error: { code: 500 } } };
+      return realRead(token, req);
+    };
+    const start = t.s.now();
+    await t.s.mailboxes.get("sub-noor").arm(start);
+    await t.s.mailboxes.due();
+    t.s.google.mailRead = realRead;
+    const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+    const raw = new DatabaseSync(dbPath);
+    const row = raw.prepare("SELECT prio FROM fetch WHERE id = 'm4'").get();
+    raw.close();
+    assert.equal(row.prio, 11);
+    assert.ok(t.s.mailboxes.wakes()["sub-noor"] >= start + 60_000);
+  }
+
+  {
+    const t = await mailbox({ count: 2, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    for (let i = 3; i <= 6; i++) t.gmail.add(`m${i}`, ["INBOX"]);
+    t.s.advance(11_000);
+    assert.equal((await t.feed(t.phone, { fresh: true })).status, 200);
+    const start = t.s.now();
+    await t.s.db.run("UPDATE mail_read_pacing SET next_at = ? WHERE google_sub = 'sub-noor'", start + 8_000);
+    await t.s.mailboxes.get("sub-noor").arm(start);
+    await t.s.mailboxes.due();
+    const dbPath = `${t.s.dir}/mailboxes/${await sha256Hex("sub-noor")}.sqlite`;
+    const raw = new DatabaseSync(dbPath);
+    const rows = raw.prepare("SELECT id, prio FROM fetch ORDER BY id").all();
+    raw.close();
+    assert.equal(rows.length, 4);
+    assert.ok(rows.every((r) => r.prio === 1));
+    assert.ok(t.s.mailboxes.wakes()["sub-noor"] >= start + 8_000);
+  }
+
+  {
+    const t = await mailbox({ count: 4, labels: () => ["INBOX"] });
+    assert.equal((await t.feed(t.phone)).status, 200);
+    await t.drain(t.settled);
+    await t.s.mailboxes.get("sub-noor").noteAction(["m1", "m2", "m3", "m4"]);
+    const realRead = t.s.google.mailRead;
+    t.s.google.mailRead = async (token, req) => {
+      if (req.resource === "message" && req.id === "m2") return { status: 401, body: { error: { code: 401 } } };
+      return realRead(token, req);
+    };
+    await t.s.mailboxes.get("sub-noor").arm(t.s.now());
+    await t.s.mailboxes.due();
+    t.s.google.mailRead = realRead;
+    assert.equal(await t.status(), null);
+  }
 });

@@ -27,8 +27,9 @@ final class ProofScene: UIResponder, UIWindowSceneDelegate {
         guard lifecycleEnabled, !completed, backgroundTask == .invalid else { return }
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "Close Pi durable session") { [weak self] in
             MainActor.assumeIsolated {
-                self?.context?.stop()
+                let host = self?.context
                 self?.context = nil
+                if let host { Task { await host.stop() } }
                 self?.endBackgroundTask()
             }
         }
@@ -38,9 +39,14 @@ final class ProofScene: UIResponder, UIWindowSceneDelegate {
         guard lifecycleEnabled, !completed else { return }
         wasBackgrounded = true
         let assertion = backgroundTask
-        context?.setForeground(false) { [weak self] result, passed in
-            if !passed { print("Pi background close failed: \(result)") }
-            if self?.backgroundTask == assertion { self?.endBackgroundTask() }
+        guard let context else { return }
+        Task {
+            await context.setForeground(false) { [weak self] result, passed in
+                Task { @MainActor [weak self] in
+                    if !passed { print("Pi background close failed: \(result)") }
+                    if self?.backgroundTask == assertion { self?.endBackgroundTask() }
+                }
+            }
         }
     }
 
@@ -49,8 +55,10 @@ final class ProofScene: UIResponder, UIWindowSceneDelegate {
         guard lifecycleEnabled, wasBackgrounded, !completed else { return }
         wasBackgrounded = false
         if let context {
-            context.setForeground(true) { result, passed in
-                if !passed { print("Pi foreground resume failed: \(result)") }
+            Task {
+                await context.setForeground(true) { result, passed in
+                    if !passed { print("Pi foreground resume failed: \(result)") }
+                }
             }
         } else { run() }
     }
@@ -104,14 +112,19 @@ final class ProofScene: UIResponder, UIWindowSceneDelegate {
         timeout = Timer.scheduledTimer(withTimeInterval: 90, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.finish("Timed out after 90 seconds", passed: false, mode: mode, group: group) }
         }
-        do {
-            context = try startPiProof(mode: mode, databasePath: database.path,
-                                      sourceDirectory: Bundle.main.resourceURL!, bundleURL: Bundle.main.url(forResource: "pi", withExtension: "js")!) {
-                [weak self] result, passed in
-                self?.finish(result, passed: passed, mode: mode, group: group)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                self.context = try await startPiProof(mode: mode, databasePath: database.path,
+                                                      sourceDirectory: Bundle.main.resourceURL!, bundleURL: Bundle.main.url(forResource: "pi", withExtension: "js")!) {
+                    [weak self] result, passed in
+                    Task { @MainActor [weak self] in
+                        self?.finish(result, passed: passed, mode: mode, group: group)
+                    }
+                }
+            } catch {
+                self.finish(String(describing: error), passed: false, mode: mode, group: group)
             }
-        } catch {
-            finish(String(describing: error), passed: false, mode: mode, group: group)
         }
     }
 

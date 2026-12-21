@@ -3,96 +3,6 @@ import Foundation
 import CryptoKit
 #endif
 
-struct AssistantAction: Codable, Equatable, Identifiable {
-    enum Kind: String, Codable {
-        case meal, event, eventUpdate, eventCancel, eventRsvp
-        case mailDraft, mailTriage
-        case note, task, search, navigation
-    }
-    struct Food: Codable, Equatable { var name: String; var quantity: String }
-    struct Result: Codable, Equatable, Identifiable {
-        var id: String; var title: String; var detail: String; var section: String
-    }
-    struct MailTargetSummary: Codable, Equatable, Identifiable {
-        var id: String
-        var conversationID: String
-        var subject: String
-        var sender: String
-        var date: String
-        var account: String
-    }
-    var id: String
-    var kind: Kind
-    var title: String
-    var day: String?
-    var foods: [Food]?
-    var start: String?
-    var end: String?
-    var isAllDay: Bool?
-    var location: String?
-    var notes: String?
-    var section: String?
-    var query: String?
-    var results: [Result]?
-    var hasMoreResults: Bool? = nil
-    var nextCursor: String? = nil
-    var searchedRemote: Bool? = nil
-    var sourceRequest: String?
-    var mailAccessFingerprint: String?
-    var priority: Int? = nil
-    var hasTime: Bool? = nil
-
-    var calendarID: String? = nil
-    var calendarTitle: String? = nil
-    var guests: [String]? = nil
-    var addedGuests: [String]? = nil
-    var removedGuests: [String]? = nil
-    var recurrenceRule: String? = nil
-    var recurrenceSummary: String? = nil
-    var targetEventID: String? = nil
-    var targetCalendarID: String? = nil
-    var targetEtag: String? = nil
-    var originalTitle: String? = nil
-    var originalStart: String? = nil
-    var originalEnd: String? = nil
-    var originalIsAllDay: Bool? = nil
-    var originalLocation: String? = nil
-    var originalCalendarTitle: String? = nil
-    var originalNotes: String? = nil
-    var isRecurring: Bool? = nil
-    var guestCount: Int? = nil
-    var editScope: String? = nil
-    var rsvpResponse: String? = nil
-    var originalRsvp: String? = nil
-
-    var mailDraftMode: String? = nil
-    var mailAccount: String? = nil
-    var mailConversationID: String? = nil
-    var mailMessageID: String? = nil
-    var mailTo: [String]? = nil
-    var mailCc: [String]? = nil
-    var mailBcc: [String]? = nil
-    var mailSubject: String? = nil
-    var mailBody: String? = nil
-    var mailTriageAction: String? = nil
-    var mailTriageLabel: String? = nil
-    var mailTriageLabelID: String? = nil
-    var mailSnoozeUntil: String? = nil
-    var mailUnsubscribeURL: String? = nil
-    var mailTargets: [MailTargetSummary]? = nil
-}
-
-struct AssistantWorkspaceState: Decodable {
-    var revision: Int
-    var action: AssistantAction?
-    var actions: [AssistantAction]? = nil
-
-    var allActions: [AssistantAction] {
-        if let actions, !actions.isEmpty { return actions }
-        return action.map { [$0] } ?? []
-    }
-}
-
 #if BANANA_AI
 @MainActor
 enum AssistantWorkspace {
@@ -519,7 +429,7 @@ enum AssistantWorkspace {
             guard !query.isEmpty, query.count <= 120 else { throw AssistantFailure(message: "Enter a short search phrase.") }
             action.query = query; action.title = "Results for “\(query)”"
             if action.section == AppSection.plan.rawValue {
-                let found = calendarSearch(query)
+                let found = await calendarSearch(query)
                 action.results = found.results
                 action.hasMoreResults = found.hasMore ? true : nil
             } else {
@@ -1024,10 +934,19 @@ enum AssistantWorkspace {
         #else
         shell.state = routedState(section, itemID: itemID, from: shell.state, mealDay: { _ in nil })
         #endif
-        if section == .plan, let itemID, itemID.hasPrefix("plan:"),
-           let occurrence = OccurrenceStore.shared.occurrences.first(where: { $0.id == String(itemID.dropFirst(5)) }) {
-            let route = occurrence.meeting?.eventID.flatMap(GoogleCalendarIDs.rawEventRoute(from:))
-            PlanOpenRequests.shared.pending = .init(calendarID: route?.calendarID, eventID: route?.eventID, start: occurrence.start)
+        if section == .plan, let itemID {
+            let candidates = OccurrenceStore.shared.occurrences.map { occurrence in
+                AssistantPlanTarget.OccurrenceCandidate(
+                    id: occurrence.id,
+                    start: occurrence.start,
+                    isTask: occurrence.behavior == .task,
+                    eventID: occurrence.meeting?.eventID,
+                    reminderID: occurrence.reminderID
+                )
+            }
+            if let target = AssistantPlanTarget.resolve(itemID: itemID, occurrences: candidates, calendar: Calendar.app) {
+                PlanOpenRequests.shared.pending = target
+            }
         }
         #if !BANANA_PUBLIC
         if section == .mail, let mailQuery, FeatureAccessStore.shared.mailContext != nil,
@@ -1052,8 +971,8 @@ enum AssistantWorkspace {
         NotificationCenter.default.post(name: .assistantOpenSection, object: section.rawValue)
     }
 
-    private static func calendarSearch(_ query: String) -> (results: [AssistantAction.Result], hasMore: Bool) {
-        let matches = ShellSearch.matchingPlanOccurrences(query, limit: 7)
+    private static func calendarSearch(_ query: String) async -> (results: [AssistantAction.Result], hasMore: Bool) {
+        let matches = await ShellSearch.searchPlanOccurrences(query, limit: 7)
         let results = matches.prefix(6).map { occurrence in
             let date = occurrence.hasScheduledTime && occurrence.behavior != .allDay
                 ? occurrence.start.formatted(date: .abbreviated, time: .shortened)

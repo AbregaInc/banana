@@ -68,11 +68,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
         store: { [writer, clock] fetched, account in
             let nowMS = Int64(clock.now.timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
-                var change = MailStoreChange()
+                var importBatch = MailMessageImporter.Batch()
                 for message in fetched {
-                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                    try importBatch.stage(message, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 }
-                return change
+                return try importBatch.rebuild(myAddresses: [account], in: db)
             }
         },
         accounts: { [weak self] in
@@ -145,6 +145,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
     private var inboxCountReadAt = Date.distantPast
     private var labelCatalog = MailLabelCatalog.Reading()
     private var labelTasks: [String: Task<Void, Never>] = [:]
+    private var sendAsIdentities: [String: [MailIdentity]] = [:]
     private var labelReadTask: Task<Void, Never>?
     private var pages: [String: GmailPageCursor] = [:]
     private var pageTasks: [String: Task<Void, Never>] = [:]
@@ -273,7 +274,7 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
             }
             return MailAccount(id: account, shortName: account.components(separatedBy: "@").first ?? account,
                 state: state, health: syncHealth[account] ?? (failures.contains(account) ? .offline : .catchingUp),
-                lastSyncAt: lastSync[account], identities: [MailIdentity(account: account, address: account, name: nil, isDefault: true, hasSignature: true)], keptAfterRemoval: keptCounts[account] ?? 0,
+                lastSyncAt: lastSync[account], identities: sendAsIdentities[account] ?? GmailSendAsList().identities(account: account), keptAfterRemoval: keptCounts[account] ?? 0,
                 checkingForNewMail: checkingForNewMail.contains(account),
                 downloadingOlderMail: archiveSync.contains(account) || cloudArchiveFill == account)
         }
@@ -785,11 +786,11 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                     if !fetched.isEmpty {
                         let nowMS = Int64(self.clock.now.timeIntervalSince1970 * 1_000)
                         _ = try await writer.transact { db in
-                            var change = MailStoreChange()
+                            var importBatch = MailMessageImporter.Batch()
                             for message in fetched {
-                                change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                                try importBatch.stage(message, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                             }
-                            return change
+                            return try importBatch.rebuild(myAddresses: [account], in: db)
                         }
                         importedAny = true
                     }
@@ -1809,8 +1810,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                             let rowID = snapshot.rows[index].id
                             if states?.suppressed.contains(rowID) == true, case .draft? = snapshot.rows[index].reason {
                                 snapshot.rows[index].reason = nil
-                            } else if snapshot.rows[index].reason == nil, states?.active.contains(rowID) == true {
-                                snapshot.rows[index].reason = .draft(firstLine: "")
+                            } else if states?.active.contains(rowID) == true {
+                                let isAI = states?.aiActive.contains(rowID) == true
+                                if snapshot.rows[index].reason == nil {
+                                    snapshot.rows[index].reason = .draft(firstLine: "", isAI: isAI)
+                                } else if isAI, case .draft(let firstLine, false)? = snapshot.rows[index].reason {
+                                    snapshot.rows[index].reason = .draft(firstLine: firstLine, isAI: true)
+                                }
                             }
                         }
                     }
@@ -1843,8 +1849,14 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                                              suppressProviderDraft: draftStates?.suppressed.contains(convID) == true)
                 }
                 if let active = draftStates?.active {
-                    for index in mapped.indices where mapped[index].reason == nil && active.contains(mapped[index].id) {
-                        mapped[index].reason = .draft(firstLine: "")
+                    let aiActive = draftStates?.aiActive ?? []
+                    for index in mapped.indices where active.contains(mapped[index].id) {
+                        let isAI = aiActive.contains(mapped[index].id)
+                        if mapped[index].reason == nil {
+                            mapped[index].reason = .draft(firstLine: "", isAI: isAI)
+                        } else if isAI, case .draft(let firstLine, false)? = mapped[index].reason {
+                            mapped[index].reason = .draft(firstLine: firstLine, isAI: true)
+                        }
                     }
                 }
                 guard !Task.isCancelled, allowedAccounts == self.readAccounts else { return }
@@ -1931,6 +1943,13 @@ enum MailOnDemandLoadResult: Equatable, Sendable {
                 let token = try await self.access.mailAccessToken(accountID: account).value
                 try await MailLabelCatalog.fetch(account: account, api: self.api, token: token, writer: self.writer)
                 guard !Task.isCancelled else { return }
+                if let aliases = try? await self.api.sendAs(token: token), !Task.isCancelled {
+                    let identities = GmailSendAsList(sendAs: aliases).identities(account: account)
+                    if self.sendAsIdentities[account] != identities {
+                        self.sendAsIdentities[account] = identities
+                        self.publishAccounts()
+                    }
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.recordReadFailure(error, account: account)
@@ -3388,7 +3407,9 @@ extension MailLiveSource {
             allowed: { [weak self] account in
                 guard await contextAllowed() else { return false }
                 return await self?.canDeliverDraft(account, session: session) ?? false
-            }, compose: compose, changed: { [weak self] record, becamePending in
+            }, compose: compose, sendAs: { [weak self] account in
+                await self?.aliasAddresses(account) ?? []
+            }, changed: { [weak self] record, becamePending in
                 Task { @MainActor in
                     guard let self, self.draftSession == session else { return }
                     self.draftChanged(record)
@@ -3430,7 +3451,7 @@ extension MailLiveSource {
             subject: draft.subject, snippet: String(snippet.prefix(300)), isUnread: false, isStarred: false,
             isImportant: false, hasAttachment: !draft.attachments.isEmpty, isInvitation: false,
             inInbox: false, isMuted: false, hasPendingChange: record.needsDelivery, fromGmailSearch: false,
-            labels: [], reason: .draft(firstLine: String(snippet.prefix(100))))
+            labels: [], reason: .draft(firstLine: String(snippet.prefix(100)), isAI: MailOvernightDrafts.isOvernightDraft(draft.id)))
     }
     private func draftReceipt() -> MailReceipt {
         let sequence = nextActionSequence; nextActionSequence += 1
@@ -3981,6 +4002,10 @@ extension MailLiveSource {
         return (try? await stores.index.read { db in
             try MailCorrespondents.search(text, limit: limit, mine: mine, in: db)
         }) ?? []
+    }
+
+    func aliasAddresses(_ account: String) -> Set<String> {
+        Set((sendAsIdentities[account] ?? []).map { $0.address.lowercased() }).subtracting([account.lowercased()])
     }
 
     func changeIdentity(of id: MailDraftID, to address: String) async -> MailDraft? {

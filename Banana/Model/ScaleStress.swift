@@ -179,7 +179,7 @@ final class ScaleStress: ObservableObject {
         VoiceNoteStore.shared.injectStress(notes)
         Self.recordMemoryStage("notesInstalled")
         await library.whenLoaded()
-        let catalogURL = AppSupport.directory.appendingPathComponent("podcast-catalog.sqlite")
+        let catalogURL = AppSupport.directory.appending(path: "podcast-catalog.sqlite")
         let shows: [Podcast]
         do {
             shows = try await Task.detached(priority: .userInitiated) {
@@ -232,7 +232,7 @@ final class ScaleStress: ObservableObject {
             summary["scope"] = "Supplementary full-app timed events; legacy component fixture unchanged; no provider sync/recurrence expansion"
             let data = try! JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys])
             calendarFixtureSummary = String(decoding: data, as: UTF8.self)
-            try! data.write(to: Self.reportDirectory.appendingPathComponent("scale-calendar-fixture.json"), options: .atomic)
+            try! data.write(to: Self.reportDirectory.appending(path: "scale-calendar-fixture.json"), options: .atomic)
         } else {
             precondition(!ProcessInfo.processInfo.arguments.contains("--stress-events-per-day"),
                          "Density overrides require the supplementary varied-v1 fixture")
@@ -263,13 +263,16 @@ final class ScaleStress: ObservableObject {
         #if STRESS_DEVICE_AUDIT && os(iOS)
         if ProcessInfo.processInfo.arguments.contains("--stress-calendar-snapshot-work") {
             try! await Self.measureCalendarSnapshotWork(OccurrenceStore.shared.occurrences, from: now,
-                to: Self.reportDirectory.appendingPathComponent("calendar-snapshot-work.json"))
+                to: Self.reportDirectory.appending(path: "calendar-snapshot-work.json"))
         }
         #endif
         #if targetEnvironment(simulator)
         if ProcessInfo.processInfo.arguments.contains("--stress-plan-attention") {
             try! PlanAttentionBenchmark.run(events: OccurrenceStore.shared.occurrences,
-                                            to: Self.reportDirectory.appendingPathComponent("plan-attention.json"))
+                                            to: Self.reportDirectory.appending(path: "plan-attention.json"))
+        }
+        if ProcessInfo.processInfo.arguments.contains("--stress-plan-search") {
+            try! PlanSearchBenchmark.run(to: Self.reportDirectory.appending(path: "plan-search.json"))
         }
         #endif
         #if !BANANA_PUBLIC
@@ -278,7 +281,7 @@ final class ScaleStress: ObservableObject {
         }
         #if STRESS_DEVICE_AUDIT && os(iOS)
         if ProcessInfo.processInfo.arguments.contains("--stress-mail-disk-reader") {
-            try! await MailDiskReaderFixture.install(in: mail, root: AppSupport.directory.appendingPathComponent("reader-store"))
+            try! await MailDiskReaderFixture.install(in: mail, root: AppSupport.directory.appending(path: "reader-store"))
         }
         #endif
         #endif
@@ -333,12 +336,12 @@ final class ScaleStress: ObservableObject {
             do {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-                let url = Self.reportDirectory.appendingPathComponent("scale-stress.json")
+                let url = Self.reportDirectory.appending(path: "scale-stress.json")
                 try encoder.encode(report).write(to: url, options: .atomic)
-                print("SCALE_STRESS_RESULT \(url.path)")
+                print("SCALE_STRESS_RESULT \(url.path(percentEncoded: false))")
             } catch { assertionFailure("Stress report: \(error)") }
         }
-        print("SCALE_STRESS_READY \(AppSupport.directory.path)")
+        print("SCALE_STRESS_READY \(AppSupport.directory.path(percentEncoded: false))")
         ready = true
         let arguments = ProcessInfo.processInfo.arguments
         #if STRESS_DEVICE_AUDIT && os(iOS) && !BANANA_PUBLIC
@@ -407,7 +410,7 @@ final class ScaleStress: ObservableObject {
                 artwork["preparedPolicyEnabled"] = CalendarPreparedArtwork.enabled
                 report["calendarArtwork"] = artwork
             }
-            let url = Self.reportDirectory.appendingPathComponent("scale-idle.json")
+            let url = Self.reportDirectory.appending(path: "scale-idle.json")
             do { try JSONSerialization.data(withJSONObject: report, options: [.prettyPrinted, .sortedKeys]).write(to: url, options: .atomic) }
             catch { assertionFailure("Stress idle report: \(error)") }
         }

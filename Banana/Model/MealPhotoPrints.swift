@@ -12,7 +12,7 @@ actor MealPhotoPrints {
     private var memory: [UUID: [Float]] = [:]
     private var unreadable: Set<UUID> = []
 
-    init(directory: URL = AppSupport.directory.appendingPathComponent("MealPhotoPrints", isDirectory: true)) {
+    init(directory: URL = AppSupport.directory.appending(path: "MealPhotoPrints", directoryHint: .isDirectory)) {
         self.directory = directory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
@@ -22,7 +22,7 @@ actor MealPhotoPrints {
     }
 
     nonisolated func url(_ id: UUID) -> URL {
-        directory.appendingPathComponent("\(id.uuidString).r\(Self.revision).print")
+        directory.appending(path: "\(id.uuidString).r\(Self.revision).print")
     }
 
     func prints(_ photos: [UUID: URL]) -> [UUID: [Float]] {
@@ -47,13 +47,13 @@ actor MealPhotoPrints {
 
     func prune(keeping referenced: Set<UUID>) {
         memory = memory.filter { referenced.contains($0.key) }
-        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         for name in files {
             let parts = name.split(separator: ".")
             let id = parts.first.flatMap { UUID(uuidString: String($0)) }
             let current = parts.count == 3 && parts[1] == "r\(Self.revision)" && parts[2] == "print"
             if let id, current, referenced.contains(id) { continue }
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
     }
 

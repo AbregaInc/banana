@@ -24,7 +24,7 @@ final class NarratorVoiceStore: ObservableObject {
     private var saveTask: Task<Void, Never>?
 
     init(directory: URL = AppSupport.directory) {
-        self.url = directory.appendingPathComponent("narrator-voices.json")
+        self.url = directory.appending(path: "narrator-voices.json")
         switch SnapshotLoader.load(from: url, as: Stored.self) {
         case .empty:
             readings = [:]
@@ -86,10 +86,6 @@ final class NarratorVoiceStore: ObservableObject {
             }
         }
         saveSoon()
-    }
-
-    func narratorsNeedingAVerdict(from roster: Set<String>) -> Set<String> {
-        roster.filter { narratorGenders[Self.key($0)] == nil }
     }
 
     private static func legacyReadings(at url: URL) -> [String: Reading]? {

@@ -20,16 +20,16 @@ private enum PerfCLIError: LocalizedError {
         case .usage(let detail): return detail
         case .commandFailed(let command, let status, let log):
             return "\(command) failed with status \(status)"
-                + (log.map { "; log: \($0.path)" } ?? "")
-        case .missingFile(let url): return "Required file is missing: \(url.path)"
-        case .runDirectoryExists(let url): return "Run directory already exists: \(url.path)"
+                + (log.map { "; log: \($0.path(percentEncoded: false))" } ?? "")
+        case .missingFile(let url): return "Required file is missing: \(url.path(percentEncoded: false))"
+        case .runDirectoryExists(let url): return "Run directory already exists: \(url.path(percentEncoded: false))"
         case .resultTimedOut: return "Timed out waiting for the app's result.json."
         case .collectedBundleMissing(let runID):
             return "The copied app container did not contain run \(runID)."
         case .preparationMismatch:
             return "The requested device does not match the prepared run."
         case .traceMetadataMissing(let url):
-            return "Trace metadata is missing or invalid: \(url.path)"
+            return "Trace metadata is missing or invalid: \(url.path(percentEncoded: false))"
         }
     }
 }
@@ -121,7 +121,7 @@ private func run(
     allowFailure: Bool = false
 ) throws -> String {
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
+    process.executableURL = URL(filePath: executable)
     process.arguments = arguments
 
     let pipe: Pipe?
@@ -130,7 +130,7 @@ private func run(
         try FileManager.default.createDirectory(
             at: log.deletingLastPathComponent(),
             withIntermediateDirectories: true)
-        FileManager.default.createFile(atPath: log.path, contents: nil)
+        FileManager.default.createFile(atPath: log.path(percentEncoded: false), contents: nil)
         let handle = try FileHandle(forWritingTo: log)
         process.standardOutput = handle
         process.standardError = handle
@@ -146,7 +146,7 @@ private func run(
     try process.run()
     process.waitUntilExit()
     try? logHandle?.close()
-    let data = pipe?.fileHandleForReading.readDataToEndOfFile() ?? Data()
+    let data = (try pipe?.fileHandleForReading.readToEnd()) ?? Data()
     let output = String(decoding: data, as: UTF8.self)
     guard allowFailure || process.terminationStatus == 0 else {
         throw PerfCLIError.commandFailed(
@@ -159,10 +159,10 @@ private func run(
 
 private func repositoryRoot() throws -> URL {
     let current = URL(
-        fileURLWithPath: FileManager.default.currentDirectoryPath,
-        isDirectory: true)
+        filePath: FileManager.default.currentDirectoryPath,
+        directoryHint: .isDirectory)
     guard FileManager.default.fileExists(
-        atPath: current.appendingPathComponent("Banana.xcodeproj").path)
+        atPath: current.appending(path: "Banana.xcodeproj").path(percentEncoded: false))
     else {
         throw PerfCLIError.usage(
             "Run perfctl from the repository root containing Banana.xcodeproj.")
@@ -172,23 +172,23 @@ private func repositoryRoot() throws -> URL {
 
 private func absoluteURL(_ path: String, relativeTo root: URL) -> URL {
     if path.hasPrefix("/") {
-        return URL(fileURLWithPath: path).standardizedFileURL
+        return URL(filePath: path).standardizedFileURL
     }
-    return root.appendingPathComponent(path).standardizedFileURL
+    return root.appending(path: path).standardizedFileURL
 }
 
 private func gitCommit(root: URL) throws -> String {
     let commit = try run(
         "/usr/bin/git",
-        ["-C", root.path, "rev-parse", "HEAD"])
+        ["-C", root.path(percentEncoded: false), "rev-parse", "HEAD"])
     let dirty = try run(
         "/usr/bin/git",
-        ["-C", root.path, "status", "--porcelain", "--untracked-files=no"])
+        ["-C", root.path(percentEncoded: false), "status", "--porcelain", "--untracked-files=no"])
     return dirty.isEmpty ? commit : "\(commit)-dirty"
 }
 
 private func digestAndSize(_ url: URL) throws -> (digest: String, bytes: UInt64) {
-    guard FileManager.default.fileExists(atPath: url.path) else {
+    guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
         throw PerfCLIError.missingFile(url)
     }
     let handle = try FileHandle(forReadingFrom: url)
@@ -246,12 +246,12 @@ private func runRoot(
     output: URL,
     runID: String
 ) throws -> URL {
-    let directory = output.appendingPathComponent(runID, isDirectory: true)
-    guard !FileManager.default.fileExists(atPath: directory.path) else {
+    let directory = output.appending(path: runID, directoryHint: .isDirectory)
+    guard !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else {
         throw PerfCLIError.runDirectoryExists(directory)
     }
     try FileManager.default.createDirectory(
-        at: directory.appendingPathComponent("host", isDirectory: true),
+        at: directory.appending(path: "host", directoryHint: .isDirectory),
         withIntermediateDirectories: true)
     return directory
 }
@@ -273,16 +273,16 @@ private func writePreparation(_ preparation: HostPreparation, to directory: URL)
     let data = try encoder().encode(preparation)
     try data.write(
         to: directory
-            .appendingPathComponent("host", isDirectory: true)
-            .appendingPathComponent("preparation.json"),
+            .appending(path: "host", directoryHint: .isDirectory)
+            .appending(path: "preparation.json"),
         options: .atomic)
 }
 
 private func readPreparation(from directory: URL) throws -> HostPreparation {
     let url = directory
-        .appendingPathComponent("host", isDirectory: true)
-        .appendingPathComponent("preparation.json")
-    guard FileManager.default.fileExists(atPath: url.path) else {
+        .appending(path: "host", directoryHint: .isDirectory)
+        .appending(path: "preparation.json")
+    guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
         throw PerfCLIError.missingFile(url)
     }
     return try decoder().decode(HostPreparation.self, from: Data(contentsOf: url))
@@ -301,11 +301,11 @@ private func build(
 ) throws -> URL {
     var arguments = [
         "xcodebuild", "-quiet",
-        "-project", root.appendingPathComponent("Banana.xcodeproj").path,
+        "-project", root.appending(path: "Banana.xcodeproj").path(percentEncoded: false),
         "-scheme", "Banana",
         "-configuration", "Release",
         "-destination", destination,
-        "-derivedDataPath", derivedData.path,
+        "-derivedDataPath", derivedData.path(percentEncoded: false),
         "OTHER_SWIFT_FLAGS=$(inherited) -DPERFORMANCE_TESTING",
     ]
     if !signed {
@@ -321,10 +321,10 @@ private func build(
     try run("/usr/bin/xcrun", arguments, log: log)
     let platform = signed ? "Release-iphoneos" : "Release-iphonesimulator"
     let app = derivedData
-        .appendingPathComponent("Build/Products")
-        .appendingPathComponent(platform)
-        .appendingPathComponent("Banana.app")
-    guard FileManager.default.fileExists(atPath: app.path) else {
+        .appending(path: "Build/Products")
+        .appending(path: platform)
+        .appending(path: "Banana.app")
+    guard FileManager.default.fileExists(atPath: app.path(percentEncoded: false)) else {
         throw PerfCLIError.missingFile(app)
     }
     if stripEmbeddedExtensions {
@@ -333,8 +333,8 @@ private func build(
                 "--strip-extensions requires --entitlements and --signing-identity.")
         }
         for embeddedDirectory in ["PlugIns", "Watch"] {
-            let url = app.appendingPathComponent(embeddedDirectory, isDirectory: true)
-            if FileManager.default.fileExists(atPath: url.path) {
+            let url = app.appending(path: embeddedDirectory, directoryHint: .isDirectory)
+            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: url)
             }
         }
@@ -343,10 +343,10 @@ private func build(
             [
                 "--force",
                 "--sign", signingIdentity,
-                "--entitlements", root.appendingPathComponent(entitlements).path,
+                "--entitlements", root.appending(path: entitlements).path(percentEncoded: false),
                 "--generate-entitlement-der",
                 "--timestamp=none",
-                app.path,
+                app.path(percentEncoded: false),
             ],
             log: log)
     }
@@ -360,7 +360,7 @@ private func copyRunBundle(
 ) throws -> URL {
     var bundle: URL?
     if FileManager.default.fileExists(
-        atPath: source.appendingPathComponent("manifest.json").path) {
+        atPath: source.appending(path: "manifest.json").path(percentEncoded: false)) {
         bundle = source
     } else if let enumerator = FileManager.default.enumerator(
         at: source,
@@ -378,7 +378,7 @@ private func copyRunBundle(
     guard let bundle else {
         throw PerfCLIError.collectedBundleMissing(runID)
     }
-    let destination = runRoot.appendingPathComponent("run", isDirectory: true)
+    let destination = runRoot.appending(path: "run", directoryHint: .isDirectory)
     try? FileManager.default.removeItem(at: destination)
     try FileManager.default.copyItem(at: bundle, to: destination)
     return destination
@@ -386,9 +386,9 @@ private func copyRunBundle(
 
 private func printSummary(runDirectory: URL) throws {
     let summary = try PerformanceBundleValidator.validate(directory: runDirectory)
-    let result = CommandResult(runDirectory: runDirectory.path, summary: summary)
-    FileHandle.standardOutput.write(try encoder().encode(result))
-    FileHandle.standardOutput.write(Data([0x0A]))
+    let result = CommandResult(runDirectory: runDirectory.path(percentEncoded: false), summary: summary)
+    try FileHandle.standardOutput.write(contentsOf: encoder().encode(result))
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func runSimulator(arguments: [String]) throws {
@@ -421,12 +421,12 @@ private func runSimulator(arguments: [String]) throws {
         root: root)
     let directory = try runRoot(output: output, runID: preparation.request.runID)
     try writePreparation(preparation, to: directory)
-    let host = directory.appendingPathComponent("host", isDirectory: true)
+    let host = directory.appending(path: "host", directoryHint: .isDirectory)
     let persistentDerived = option("--derived-data", in: arguments)
         .map { absoluteURL($0, relativeTo: root) }
     let derived = persistentDerived
         ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("BananaPerformance-\(preparation.request.runID)")
+            .appending(path: "BananaPerformance-\(preparation.request.runID)")
     defer {
         if persistentDerived == nil {
             try? FileManager.default.removeItem(at: derived)
@@ -441,47 +441,47 @@ private func runSimulator(arguments: [String]) throws {
         entitlements: nil,
         stripEmbeddedExtensions: false,
         signingIdentity: nil,
-        log: host.appendingPathComponent("build.log"))
+        log: host.appending(path: "build.log"))
 
     _ = try run(
         "/usr/bin/xcrun",
         ["simctl", "uninstall", device, defaultBundleIdentifier],
         allowFailure: true)
-    try run("/usr/bin/xcrun", ["simctl", "install", device, app.path])
-    let container = URL(fileURLWithPath: try run(
+    try run("/usr/bin/xcrun", ["simctl", "install", device, app.path(percentEncoded: false)])
+    let container = URL(filePath: try run(
         "/usr/bin/xcrun",
         ["simctl", "get_app_container", device, defaultBundleIdentifier, "data"]),
-        isDirectory: true)
+        directoryHint: .isDirectory)
     if let audio {
         let fixtureDirectory = container
-            .appendingPathComponent("Documents/PerformanceFixtures", isDirectory: true)
+            .appending(path: "Documents/PerformanceFixtures", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(
             at: fixtureDirectory,
             withIntermediateDirectories: true)
-        let seededAudio = fixtureDirectory.appendingPathComponent(
-            "audio." + (audio.pathExtension.isEmpty ? "m4a" : audio.pathExtension))
+        let seededAudio = fixtureDirectory.appending(
+            path: "audio." + (audio.pathExtension.isEmpty ? "m4a" : audio.pathExtension))
         try FileManager.default.copyItem(at: audio, to: seededAudio)
     }
 
-    let stdout = host.appendingPathComponent("app.stdout.log")
-    let stderr = host.appendingPathComponent("app.stderr.log")
+    let stdout = host.appending(path: "app.stdout.log")
+    let stderr = host.appending(path: "app.stderr.log")
     try run(
         "/usr/bin/xcrun",
         [
             "simctl", "launch", "--terminate-running-process",
-            "--stdout=\(stdout.path)", "--stderr=\(stderr.path)",
+            "--stdout=\(stdout.path(percentEncoded: false))", "--stderr=\(stderr.path(percentEncoded: false))",
             device, defaultBundleIdentifier,
         ] + PerformanceLaunchArguments.make(for: preparation.request))
 
     let source = container
-        .appendingPathComponent("Documents/PerformanceRuns", isDirectory: true)
-        .appendingPathComponent(preparation.request.runID, isDirectory: true)
+        .appending(path: "Documents/PerformanceRuns", directoryHint: .isDirectory)
+        .appending(path: preparation.request.runID, directoryHint: .isDirectory)
     let timeout = Date().addingTimeInterval(
         preparation.request.durationSeconds
             + preparation.request.settleSeconds
             + 90)
     while !FileManager.default.fileExists(
-        atPath: source.appendingPathComponent("result.json").path) {
+        atPath: source.appending(path: "result.json").path(percentEncoded: false)) {
         guard Date() < timeout else { throw PerfCLIError.resultTimedOut }
         Thread.sleep(forTimeInterval: 0.25)
     }
@@ -547,20 +547,20 @@ private func prepareDevice(arguments: [String]) throws {
         root: root)
     let directory = try runRoot(output: output, runID: preparation.request.runID)
     try writePreparation(preparation, to: directory)
-    let host = directory.appendingPathComponent("host", isDirectory: true)
+    let host = directory.appending(path: "host", directoryHint: .isDirectory)
     try run(
         "/usr/bin/xcrun",
         [
             "devicectl", "device", "info", "details",
             "--device", device,
-            "--json-output", host.appendingPathComponent("device-before.json").path,
-            "--log-output", host.appendingPathComponent("device-before.log").path,
+            "--json-output", host.appending(path: "device-before.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "device-before.log").path(percentEncoded: false),
         ])
     let persistentDerived = option("--derived-data", in: arguments)
         .map { absoluteURL($0, relativeTo: root) }
     let derived = persistentDerived
         ?? FileManager.default.temporaryDirectory
-            .appendingPathComponent("BananaPerformance-\(preparation.request.runID)")
+            .appending(path: "BananaPerformance-\(preparation.request.runID)")
     defer {
         if persistentDerived == nil {
             try? FileManager.default.removeItem(at: derived)
@@ -575,15 +575,15 @@ private func prepareDevice(arguments: [String]) throws {
         entitlements: entitlements,
         stripEmbeddedExtensions: stripEmbeddedExtensions,
         signingIdentity: signingIdentity,
-        log: host.appendingPathComponent("build.log"))
+        log: host.appending(path: "build.log"))
 
     try run(
         "/usr/bin/xcrun",
         [
             "devicectl", "device", "install", "app",
-            "--device", device, app.path,
-            "--json-output", host.appendingPathComponent("install.json").path,
-            "--log-output", host.appendingPathComponent("install.log").path,
+            "--device", device, app.path(percentEncoded: false),
+            "--json-output", host.appending(path: "install.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "install.log").path(percentEncoded: false),
         ])
     if let audio {
         try run(
@@ -591,24 +591,24 @@ private func prepareDevice(arguments: [String]) throws {
             [
                 "devicectl", "device", "copy", "to",
                 "--device", device,
-                "--source", audio.path,
+                "--source", audio.path(percentEncoded: false),
                 "--destination", "Documents/PerformanceFixtures/\(audio.lastPathComponent)",
                 "--domain-type", "appDataContainer",
                 "--domain-identifier", bundleIdentifier,
-                "--json-output", host.appendingPathComponent("seed.json").path,
-                "--log-output", host.appendingPathComponent("seed.log").path,
+                "--json-output", host.appending(path: "seed.json").path(percentEncoded: false),
+                "--log-output", host.appending(path: "seed.log").path(percentEncoded: false),
             ])
     }
     let response: [String: Any] = [
-        "runDirectory": directory.path,
+        "runDirectory": directory.path(percentEncoded: false),
         "runID": preparation.request.runID,
-        "next": ".build/debug/perfctl launch-device --run-dir \(directory.path)",
+        "next": ".build/debug/perfctl launch-device --run-dir \(directory.path(percentEncoded: false))",
     ]
     let data = try JSONSerialization.data(
         withJSONObject: response,
         options: [.prettyPrinted, .sortedKeys])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func launchDevice(arguments: [String]) throws {
@@ -618,14 +618,14 @@ private func launchDevice(arguments: [String]) throws {
         relativeTo: root)
     let preparation = try readPreparation(from: directory)
     let bundleIdentifier = preparation.bundleIdentifier ?? defaultBundleIdentifier
-    let host = directory.appendingPathComponent("host", isDirectory: true)
+    let host = directory.appending(path: "host", directoryHint: .isDirectory)
     try run(
         "/usr/bin/xcrun",
         [
             "devicectl", "device", "info", "details",
             "--device", preparation.deviceID,
-            "--json-output", host.appendingPathComponent("device-at-launch.json").path,
-            "--log-output", host.appendingPathComponent("device-at-launch.log").path,
+            "--json-output", host.appending(path: "device-at-launch.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "device-at-launch.log").path(percentEncoded: false),
         ])
     try run(
         "/usr/bin/xcrun",
@@ -633,8 +633,8 @@ private func launchDevice(arguments: [String]) throws {
             "devicectl", "device", "process", "launch",
             "--device", preparation.deviceID,
             "--terminate-existing",
-            "--json-output", host.appendingPathComponent("launch.json").path,
-            "--log-output", host.appendingPathComponent("launch.log").path,
+            "--json-output", host.appending(path: "launch.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "launch.log").path(percentEncoded: false),
             bundleIdentifier,
         ] + PerformanceLaunchArguments.make(for: preparation.request))
     let action: String
@@ -648,7 +648,7 @@ private func launchDevice(arguments: [String]) throws {
         action = "Disconnect USB now, lock the phone, and leave the on-device Power Profiler recording. This scenario never starts audio."
     }
     let response: [String: Any] = [
-        "runDirectory": directory.path,
+        "runDirectory": directory.path(percentEncoded: false),
         "runID": preparation.request.runID,
         "settleSeconds": preparation.request.settleSeconds,
         "action": action,
@@ -656,8 +656,8 @@ private func launchDevice(arguments: [String]) throws {
     let data = try JSONSerialization.data(
         withJSONObject: response,
         options: [.prettyPrinted, .sortedKeys])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func collectDevice(arguments: [String]) throws {
@@ -667,16 +667,16 @@ private func collectDevice(arguments: [String]) throws {
         relativeTo: root)
     let preparation = try readPreparation(from: directory)
     let bundleIdentifier = preparation.bundleIdentifier ?? defaultBundleIdentifier
-    let host = directory.appendingPathComponent("host", isDirectory: true)
+    let host = directory.appending(path: "host", directoryHint: .isDirectory)
     try run(
         "/usr/bin/xcrun",
         [
             "devicectl", "device", "info", "details",
             "--device", preparation.deviceID,
-            "--json-output", host.appendingPathComponent("device-at-collection.json").path,
-            "--log-output", host.appendingPathComponent("device-at-collection.log").path,
+            "--json-output", host.appending(path: "device-at-collection.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "device-at-collection.log").path(percentEncoded: false),
         ])
-    let incoming = directory.appendingPathComponent("incoming", isDirectory: true)
+    let incoming = directory.appending(path: "incoming", directoryHint: .isDirectory)
     try? FileManager.default.removeItem(at: incoming)
     try FileManager.default.createDirectory(at: incoming, withIntermediateDirectories: true)
     try run(
@@ -685,11 +685,11 @@ private func collectDevice(arguments: [String]) throws {
             "devicectl", "device", "copy", "from",
             "--device", preparation.deviceID,
             "--source", "Documents/PerformanceRuns/\(preparation.request.runID)",
-            "--destination", incoming.path,
+            "--destination", incoming.path(percentEncoded: false),
             "--domain-type", "appDataContainer",
             "--domain-identifier", bundleIdentifier,
-            "--json-output", host.appendingPathComponent("collect.json").path,
-            "--log-output", host.appendingPathComponent("collect.log").path,
+            "--json-output", host.appending(path: "collect.json").path(percentEncoded: false),
+            "--log-output", host.appending(path: "collect.log").path(percentEncoded: false),
         ])
     let normalized = try copyRunBundle(
         from: incoming,
@@ -709,10 +709,10 @@ private func importTrace(arguments: [String]) throws {
         try requiredOption("--trace", in: arguments),
         relativeTo: root)
     let trace = try digestAndSize(source)
-    let traces = directory.appendingPathComponent("traces", isDirectory: true)
+    let traces = directory.appending(path: "traces", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: traces, withIntermediateDirectories: true)
-    let destination = traces.appendingPathComponent(source.lastPathComponent)
-    guard !FileManager.default.fileExists(atPath: destination.path) else {
+    let destination = traces.appending(path: source.lastPathComponent)
+    guard !FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) else {
         throw PerfCLIError.runDirectoryExists(destination)
     }
     try FileManager.default.copyItem(at: source, to: destination)
@@ -724,9 +724,9 @@ private func importTrace(arguments: [String]) throws {
     let data = try JSONSerialization.data(
         withJSONObject: metadata,
         options: [.prettyPrinted, .sortedKeys])
-    try data.write(to: traces.appendingPathComponent("trace.json"), options: .atomic)
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try data.write(to: traces.appending(path: "trace.json"), options: .atomic)
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func firstFile(withExtension pathExtension: String, under directory: URL) -> URL? {
@@ -748,36 +748,36 @@ private func analyzeTrace(arguments: [String]) throws {
         try requiredOption("--run-dir", in: arguments),
         relativeTo: root)
     _ = try readPreparation(from: directory)
-    let traces = directory.appendingPathComponent("traces", isDirectory: true)
-    let metadataURL = traces.appendingPathComponent("trace.json")
+    let traces = directory.appending(path: "traces", directoryHint: .isDirectory)
+    let metadataURL = traces.appending(path: "trace.json")
     guard let metadata = try? JSONSerialization.jsonObject(
               with: Data(contentsOf: metadataURL)) as? [String: Any],
           let filename = metadata["filename"] as? String else {
         throw PerfCLIError.traceMetadataMissing(metadataURL)
     }
-    let archive = traces.appendingPathComponent(filename)
-    guard FileManager.default.fileExists(atPath: archive.path) else {
+    let archive = traces.appending(path: filename)
+    guard FileManager.default.fileExists(atPath: archive.path(percentEncoded: false)) else {
         throw PerfCLIError.missingFile(archive)
     }
 
-    let analysisDirectory = traces.appendingPathComponent("PowerProfilerAnalysis", isDirectory: true)
+    let analysisDirectory = traces.appending(path: "PowerProfilerAnalysis", directoryHint: .isDirectory)
     try? FileManager.default.removeItem(at: analysisDirectory)
     try FileManager.default.createDirectory(at: analysisDirectory, withIntermediateDirectories: true)
-    try run("/usr/bin/aa", ["extract", "-i", archive.path, "-d", analysisDirectory.path])
+    try run("/usr/bin/aa", ["extract", "-i", archive.path(percentEncoded: false), "-d", analysisDirectory.path(percentEncoded: false)])
     guard let atrc = firstFile(withExtension: "atrc", under: analysisDirectory) else {
-        throw PerfCLIError.missingFile(analysisDirectory.appendingPathComponent("*.atrc"))
+        throw PerfCLIError.missingFile(analysisDirectory.appending(path: "*.atrc"))
     }
 
-    let normalizedTrace = analysisDirectory.appendingPathComponent("PowerProfiler.trace")
+    let normalizedTrace = analysisDirectory.appending(path: "PowerProfiler.trace")
     _ = try run(
         "/usr/bin/xcrun",
         [
             "xctrace", "import",
-            "--input", atrc.path,
+            "--input", atrc.path(percentEncoded: false),
             "--template", "Power Profiler",
-            "--output", normalizedTrace.path,
+            "--output", normalizedTrace.path(percentEncoded: false),
         ],
-        log: analysisDirectory.appendingPathComponent("import.log"))
+        log: analysisDirectory.appending(path: "import.log"))
 
     let schemas = [
         "ProcessLifecycleChange",
@@ -792,33 +792,33 @@ private func analyzeTrace(arguments: [String]) throws {
             "/usr/bin/xcrun",
             [
                 "xctrace", "export",
-                "--input", normalizedTrace.path,
+                "--input", normalizedTrace.path(percentEncoded: false),
                 "--xpath", "/trace-toc/run[@number=\"1\"]/data/table[@schema=\"\(schema)\"]",
-                "--output", analysisDirectory.appendingPathComponent("\(schema).xml").path,
+                "--output", analysisDirectory.appending(path: "\(schema).xml").path(percentEncoded: false),
             ],
-            log: analysisDirectory.appendingPathComponent("export-\(schema).log"))
+            log: analysisDirectory.appending(path: "export-\(schema).log"))
     }
 
-    let output = analysisDirectory.appendingPathComponent("analysis.json")
+    let output = analysisDirectory.appending(path: "analysis.json")
     _ = try run(
         "/usr/bin/python3",
         [
-            root.appendingPathComponent("tools/analyze_power_trace.py").path,
-            "--tables", analysisDirectory.path,
-            "--run", directory.appendingPathComponent("run", isDirectory: true).path,
-            "--output", output.path,
+            root.appending(path: "tools/analyze_power_trace.py").path(percentEncoded: false),
+            "--tables", analysisDirectory.path(percentEncoded: false),
+            "--run", directory.appending(path: "run", directoryHint: .isDirectory).path(percentEncoded: false),
+            "--output", output.path(percentEncoded: false),
         ],
-        log: analysisDirectory.appendingPathComponent("analyze.log"))
-    FileHandle.standardOutput.write(try Data(contentsOf: output))
+        log: analysisDirectory.appending(path: "analyze.log"))
+    try FileHandle.standardOutput.write(contentsOf: Data(contentsOf: output))
 }
 
 private func listDevices(arguments: [String]) throws {
     let output: URL
     if let path = option("--output", in: arguments) {
-        output = URL(fileURLWithPath: path)
+        output = URL(filePath: path)
     } else {
         output = FileManager.default.temporaryDirectory
-            .appendingPathComponent("perfctl-devices-\(UUID().uuidString).json")
+            .appending(path: "perfctl-devices-\(UUID().uuidString).json")
     }
     defer {
         if option("--output", in: arguments) == nil {
@@ -827,9 +827,9 @@ private func listDevices(arguments: [String]) throws {
     }
     try run(
         "/usr/bin/xcrun",
-        ["devicectl", "list", "devices", "--json-output", output.path])
-    FileHandle.standardOutput.write(try Data(contentsOf: output))
-    FileHandle.standardOutput.write(Data([0x0A]))
+        ["devicectl", "list", "devices", "--json-output", output.path(percentEncoded: false)])
+    try FileHandle.standardOutput.write(contentsOf: Data(contentsOf: output))
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
@@ -841,8 +841,8 @@ do {
         guard arguments.count == 2 else { usage() }
         try printSummary(
             runDirectory: URL(
-                fileURLWithPath: arguments[1],
-                isDirectory: true))
+                filePath: arguments[1],
+                directoryHint: .isDirectory))
     case "devices":
         try listDevices(arguments: Array(arguments.dropFirst()))
     case "run-simulator":

@@ -35,13 +35,13 @@ actor GmailConversationLoader {
             let batch = Array(messages[offset..<min(offset + 20, messages.count)])
             let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
             _ = try await writer.transact { db in
-                var changes = MailStoreChange()
+                var importBatch = MailMessageImporter.Batch()
                 for message in batch {
-                    changes.formUnion(try MailMessageImporter.apply(
+                    try importBatch.stage(
                         FetchedMessage(wire: message, floor: floor, headers: MessageHeaders(payload: message.payload), structure: nil),
-                        account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                        account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 }
-                return changes
+                return try importBatch.rebuild(myAddresses: [account], in: db)
             }
         }
         return messages.map { MailMessageID(account: account, message: $0.id!) }
@@ -265,14 +265,15 @@ actor GmailConversationLoader {
         try Task.checkCancellation()
         let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         return try await writer.transactValue { db in
+            var importBatch = MailMessageImporter.Batch()
             var change = MailStoreChange(), result = CloudStored()
             for (full, items) in [(true, ready), (false, headed)] {
                 for item in items {
                     guard let id = item.fetched.wire.id else { continue }
-                    var applied = MailStoreChange()
+                    var staged: MailMessageImporter.Staged?
                     do {
                         try db.inSavepoint {
-                            applied = try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db)
+                            staged = try MailMessageImporter.stage(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                             if full {
                                 try db.execute(sql: "UPDATE message SET fetch_state=2,prep_state=2 WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)", arguments: [item.rowID, id, account])
                             }
@@ -282,11 +283,12 @@ actor GmailConversationLoader {
                         result.problems.append(Self.describe(error))
                         continue
                     }
-                    change.formUnion(applied)
+                    importBatch.record(staged)
                     change.conversations.insert(MailConversationID(account: account, thread: item.thread))
                     if full { result.stored.append(id) } else { result.headersOnly.append(id) }
                 }
             }
+            change.formUnion(try importBatch.rebuild(myAddresses: [account], in: db))
             return (result, change)
         }
     }
@@ -344,12 +346,14 @@ actor GmailConversationLoader {
         try Task.checkCancellation()
         let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
         _ = try await writer.transact { db in
+            var importBatch = MailMessageImporter.Batch()
             var change = MailStoreChange()
             for item in ready {
-                change.formUnion(try MailMessageImporter.apply(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                try importBatch.stage(item.fetched, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 try db.execute(sql: "UPDATE message SET fetch_state=2,prep_state=2 WHERE msg_pk=? AND gmail_id=? AND account_pk=(SELECT account_pk FROM account WHERE email=?)", arguments: [item.rowID, item.fetched.wire.id, account])
                 change.conversations.insert(MailConversationID(account: account, thread: item.thread))
             }
+            change.formUnion(try importBatch.rebuild(myAddresses: [account], in: db))
             return change
         }
     }

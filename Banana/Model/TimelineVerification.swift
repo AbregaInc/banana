@@ -401,7 +401,7 @@ enum TimelineVerification {
                 return false
             }
             group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+                try? await Task.sleep(for: .seconds(timeout))
                 return false
             }
             let r = await group.next() ?? false
@@ -461,7 +461,7 @@ enum TimelineVerification {
 
     private static let reportURL: URL = {
         let dir = AppSupport.directory
-        return dir.appendingPathComponent("verify-report.txt")
+        return dir.appending(path: "verify-report.txt")
     }()
     private static var buffer = ""
     private static func line(_ s: String) {

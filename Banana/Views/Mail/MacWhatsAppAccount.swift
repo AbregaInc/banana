@@ -205,7 +205,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if names != oldValue { chatsSubject.send() } }
     }
     private let chatsSubject = PassthroughSubject<Void, Never>()
-    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appending(path: "pending-whatsapp-reads.json"),
                                                   journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private var accessObservation: AnyCancellable?
     private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
@@ -213,6 +213,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
     private var directoryTask: (account: String, task: Task<(names: WhatsAppNames, complete: Bool), Never>)?
+    private var previewTask: Task<Void, Never>?
     private var directoryComplete = false
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
@@ -228,8 +229,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     }() {
         didSet { if outbox.items != oldValue.items { chatsSubject.send() } }
     }
-    private var sendQueues: [String: Task<Void, Never>] = [:]
-    private var reactionDeliveries = Set<String>()
+    private let outboxQueue = WhatsAppOutboxQueue()
     private var lastCheckpoint: String?
     @Published private(set) var desktopAccessNeeded = false
     private var desktopFolder: URL?
@@ -245,7 +245,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         panel.message = "Choose the WhatsApp Desktop folder containing ChatStorage.sqlite."
         panel.begin { result in
             guard result == .OK, let folder = panel.url, let id = self.accountID,
-                  FileManager.default.fileExists(atPath: folder.appending(path: "ChatStorage.sqlite").path),
+                  FileManager.default.fileExists(atPath: folder.appending(path: "ChatStorage.sqlite").decodedPathWithoutTrailingSlashes),
                   let bookmark = (try? folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil))
                     ?? (try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)) else { return }
             UserDefaults.standard.set(bookmark,forKey: "whatsAppDesktopFolder")
@@ -261,13 +261,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func addDesktopImportEnvironment(id: String, to env: inout [String:String]) {
         env["BANANA_AUTO_HISTORY"] = "1"
-        env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path
+        env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).decodedPathWithoutTrailingSlashes
         var stale = false
         if let bookmark = UserDefaults.standard.data(forKey: "whatsAppDesktopFolder"),
            let folder = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope,.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale))
                ?? (try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)) {
             if folder.startAccessingSecurityScopedResource() { desktopFolder = folder }
-            env["BANANA_DESKTOP_PATH"] = folder.path
+            env["BANANA_DESKTOP_PATH"] = folder.decodedPathWithoutTrailingSlashes
         }
     }
 
@@ -363,9 +363,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func disconnect() {
         let previousAccount = accountID
         stop()
-        sendQueues.values.forEach { $0.cancel() }
-        sendQueues.removeAll()
-        reactionDeliveries.removeAll()
+        outboxQueue.cancelAll()
         directoryTask?.task.cancel()
         directoryTask = nil
         mediaLoads.values.forEach { $0.cancel() }
@@ -402,7 +400,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         chatsSubject.send()
     }
 
+    private func cancelPreviewHydration() {
+        previewTask?.cancel()
+        previewTask = nil
+    }
+
     private func stop() {
+        cancelPreviewHydration()
         if let process, process.isRunning { process.terminate() }
         process = nil
         activeConnector = nil
@@ -439,6 +443,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                             if let code = event.data?.code { connection = .qr(code) }
                         case "connected":
                             if accountID != id {
+                                cancelPreviewHydration()
                                 selected = nil
                                 listing.forget()
                                 chats = []
@@ -507,12 +512,12 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func removeStagedAttachment(at path: String?) {
         guard let path else { return }
-        let outboxRoot = FileManager.default.temporaryDirectory.appending(path: "whatsapp-outbox", directoryHint: .isDirectory).standardizedFileURL.path
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        guard url.path.hasPrefix(outboxRoot + "/") else { return }
+        let outboxRoot = FileManager.default.temporaryDirectory.appending(path: "whatsapp-outbox", directoryHint: .isDirectory).standardizedFileURL.decodedPathWithoutTrailingSlashes
+        let url = URL(filePath: path).standardizedFileURL
+        guard url.decodedPathWithoutTrailingSlashes.hasPrefix(outboxRoot + "/") else { return }
         try? FileManager.default.removeItem(at: url)
         let parent = url.deletingLastPathComponent()
-        if parent.path != outboxRoot {
+        if parent.decodedPathWithoutTrailingSlashes != outboxRoot {
             try? FileManager.default.removeItem(at: parent)
         }
     }
@@ -577,7 +582,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         if draftChats[chat.id] != nil {
             recordDraft(chat, account: account, hasText: false)
         }
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
         return item
     }
 
@@ -585,7 +592,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, let item = outbox.items.first(where: { $0.id == id }), item.canRetry else { return }
         outbox.markSending(id: id)
         saveOutbox()
-        scheduleSend(item)
+        outboxQueue.scheduleSend(account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverPending(id: item.id)
+        }
     }
 
     func dismissPending(id: String) {
@@ -618,7 +627,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, accountID == account, message.canInteract else { return nil }
         let item = outbox.react(emoji, to: message.id, sender: sender, in: message.ChatJID, account: account, names: names)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
         return item
     }
 
@@ -626,7 +637,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         guard isAccessAllowed, let item = outbox.reactions.first(where: { $0.id == id }), item.account == accountID, item.canRetry else { return }
         outbox.markReactionSending(id: id)
         saveOutbox()
-        scheduleReaction(item)
+        outboxQueue.scheduleReaction(id: item.id, account: item.account, chatJID: item.chatJID, names: names) { [weak self] in
+            await self?.deliverReaction(id: item.id)
+        }
     }
 
     func dismissReaction(id: String) {
@@ -643,21 +656,9 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func resumeReactions() {
         guard isAccessAllowed, let accountID else { return }
-        for item in outbox.resumableReactions where item.account == accountID && !reactionDeliveries.contains(item.id) {
-            scheduleReaction(item)
-        }
-    }
-
-    private func scheduleReaction(_ item: WhatsAppPendingReaction) {
-        reactionDeliveries.insert(item.id)
-        let queueKey = item.account + ":" + names.key(item.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
+        outboxQueue.resumeReactions(in: outbox, account: accountID, names: names) { [weak self] item in
             await self?.deliverReaction(id: item.id)
-            self?.reactionDeliveries.remove(item.id)
         }
-        sendQueues[queueKey] = task
     }
 
     private func deliverReaction(id: String) async {
@@ -684,16 +685,6 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         saveOutbox()
     }
 
-    private func scheduleSend(_ pending: WhatsAppPendingMessage) {
-        let queueKey = pending.account + ":" + names.key(pending.chatJID)
-        let previous = sendQueues[queueKey]
-        let task = Task { @MainActor [weak self] in
-            _ = await previous?.value
-            await self?.deliverPending(id: pending.id)
-        }
-        sendQueues[queueKey] = task
-    }
-
     private func deliverPending(id: String) async {
         guard let item = outbox.items.first(where: { $0.id == id }), item.status == .sending else { return }
         guard isAccessAllowed, accountID == item.account else {
@@ -708,8 +699,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
         let action: WhatsAppAction
         if let path = item.attachmentPath {
-            action = .attach(chat: item.chatJID, file: URL(fileURLWithPath: path), caption: item.wireText,
-                             quote: item.quoteID, sender: item.quoteSender)
+            action = .attach(chat: item.chatJID, file: URL(filePath: path), caption: item.wireText,
+                             quote: item.quoteID, sender: item.quoteSender, mentions: item.mentionJIDs)
         } else if !item.quoteID.isEmpty {
             action = .reply(chat: item.chatJID, message: item.quoteID, sender: item.quoteSender,
                             text: item.wireText, mentions: item.mentionJIDs)
@@ -762,7 +753,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
             command.standardOutput = pipe
             command.standardError = FileHandle.nullDevice
             try command.run()
-            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            let data = (try pipe.fileHandleForReading.readToEnd()) ?? Data()
             command.waitUntilExit()
             guard command.terminationStatus == 0 else {
                 if let message = WhatsAppInbox.errorMessage(from: data) {
@@ -787,7 +778,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         guard isAccessAllowed, accountID == account, message.isSticker || message.isPhoto || message.canOpenAttachment else { throw WhatsAppInbox.Failure.invalidResponse }
-        if let path = message.BananaMediaFile { return URL(fileURLWithPath: path) }
+        if let path = message.BananaMediaFile { return URL(filePath: path) }
         let key = account + ":" + message.ChatJID + ":" + message.id
         if let pending = mediaLoads[key] { return try await pending.value }
         let lane = nextMediaLane
@@ -834,7 +825,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func send(_ text: String, to jid: String, account: String) async {
         let key = account + ":" + jid
         let reply = WhatsAppReply(account: account, jid: jid)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin(.send) else { return }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -883,8 +874,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
         let key = account + ":" + chat
-        let pending = WhatsAppReply(account: account,jid: chat)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
+        let pending = WhatsAppReply(account: account, jid: chat)
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin(action.confirmationKind) else { return false }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -896,7 +887,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 if accountID == account { refreshID += 1 }
                 return false
             }
-            UserDefaults.standard.removeObject(forKey: pending.pendingKey)
+            pending.clearPending()
             refreshID += 1
             return true
         } catch {
@@ -1138,15 +1129,27 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func resolvePreviews(_ chats: [WhatsAppChat], account: String) async {
         let directory = names
-        guard accountID == account, !previewBook.unresolved(chats, names: directory).isEmpty else { return }
-        let histories = await previewBook.histories(chats, names: directory) { [weak self] chat in
-            guard let self else { throw CancellationError() }
-            return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+        let snapshot = previewBook
+        guard accountID == account, !snapshot.unresolved(chats, names: directory).isEmpty else { return }
+        cancelPreviewHydration()
+        let task = Task { [weak self] in
+            await snapshot.histories(chats, names: directory) { [weak self] chat in
+                guard let self else { throw CancellationError() }
+                return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+            } onBatch: { @MainActor [weak self] batch in
+                guard let self, self.accountID == account, !Task.isCancelled else { return }
+                var book = self.previewBook
+                book.absorb(batch, names: directory)
+                if book != self.previewBook { self.previewBook = book }
+            }
         }
-        guard accountID == account, !histories.isEmpty else { return }
-        var book = previewBook
-        book.absorb(histories, names: directory)
-        if book != previewBook { previewBook = book }
+        previewTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if previewTask == task { previewTask = nil }
     }
 
     func preview(for chat: WhatsAppChat) -> WhatsAppChatPreview? {

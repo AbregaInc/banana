@@ -51,7 +51,7 @@ final class RecordMirror: Sendable {
 
     static func url(account: String, in directory: URL = AppSupport.directory) -> URL {
         let safe = account.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) || "-_".unicodeScalars.contains($0) ? String($0) : "_" }.joined()
-        return directory.appendingPathComponent("sync", isDirectory: true).appendingPathComponent("\(safe).sqlite")
+        return directory.appending(path: "sync", directoryHint: .isDirectory).appending(path: "\(safe).sqlite")
     }
 
     init(url: URL) throws {
@@ -60,7 +60,7 @@ final class RecordMirror: Sendable {
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         try? folder.setResourceValues(values)
-        queue = try DatabaseQueue(path: url.path)
+        queue = try DatabaseQueue(path: url.path(percentEncoded: false))
         try Self.migrator.migrate(queue)
     }
 

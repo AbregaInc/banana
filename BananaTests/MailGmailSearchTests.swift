@@ -104,7 +104,7 @@ import GRDB
             guard let query else { return GmailIDPage(messages: []) }
             asked.append((query, pageToken))
             if hold.contains(query) {
-                do { try await Task.sleep(nanoseconds: 20_000_000_000) } catch { cancelled.append(query); throw error }
+                do { try await Task.sleep(for: .seconds(20)) } catch { cancelled.append(query); throw error }
             }
             if let failure { throw failure }
             let page = pages[query]?[pageToken ?? ""] ?? Page(refs: [], next: nil)
@@ -218,7 +218,7 @@ import GRDB
         var askedAlpha = false
         let alpha = source.observeList(MailScope(place: .search("alpha")), limit: 50) { _ in }
         while !askedAlpha {
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(for: .milliseconds(50))
             askedAlpha = await gmail.asked.contains { $0.query == "alpha" }
         }
         started.fulfill()
@@ -227,7 +227,7 @@ import GRDB
         alpha.cancel()
         var cancelled: [String] = []
         for _ in 0..<100 where cancelled.isEmpty {
-            try await Task.sleep(nanoseconds: 50_000_000)
+            try await Task.sleep(for: .milliseconds(50))
             cancelled = await gmail.cancelled
         }
         beta.cancel()

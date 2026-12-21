@@ -63,7 +63,7 @@ final class BookingTypeStore: ObservableObject, BookingTypeSyncSource {
     var now: () -> Date = Date.init
 
     init(directory: URL) {
-        file = directory.appendingPathComponent("booking-types.json")
+        file = directory.appending(path: "booking-types.json")
         load()
     }
 

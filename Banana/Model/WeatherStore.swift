@@ -232,7 +232,7 @@ final class WeatherStore: NSObject, ObservableObject {
 
     private static let snapshotURL: URL = {
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        return dir.appendingPathComponent("weather-snapshot.json")
+        return dir.appending(path: "weather-snapshot.json")
     }()
 
     private func loadSnapshot() {

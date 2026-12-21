@@ -399,6 +399,19 @@ export function uncache(port, id) {
   port.exec("DELETE FROM text WHERE id = ?", id);
   port.exec("DELETE FROM text_todo WHERE id = ?", id);
 }
+export function uncacheMany(port, ids) {
+  const unique = [...new Set(ids)];
+  if (!unique.length) return;
+  port.transaction(() => {
+    for (let i = 0; i < unique.length; i += 90) {
+      const part = unique.slice(i, i + 90);
+      const marks = part.map(() => "?").join(",");
+      port.exec(`UPDATE msg SET cached = 0, used_at = NULL WHERE id IN (${marks})`, ...part);
+      port.exec(`DELETE FROM text WHERE id IN (${marks})`, ...part);
+      port.exec(`DELETE FROM text_todo WHERE id IN (${marks})`, ...part);
+    }
+  });
+}
 
 export function textQueue(port, id, parts) {
   port.exec("INSERT INTO text_todo (id, parts) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET parts = excluded.parts, tries = 0",
@@ -468,12 +481,63 @@ export function fillNext(port, { after = null, limit = 1 }) {
 export const fillSkips = (r, since) =>
   (r.labels !== null && (labelsOf(r).includes("SPAM") || labelsOf(r).includes("TRASH"))) || (since !== null && r.date !== null && r.date < since);
 
-export function contentStates(port, ids) {
-  return ids.map((id) => ({ id, state: contentState(port, id) }));
+export function contentStates(port, ids, now = null) {
+  if (!ids.length) return [];
+  const unique = [...new Set(ids)];
+  return port.transaction(() => {
+    const rows = new Map();
+    for (let i = 0; i < unique.length; i += 90) {
+      const part = unique.slice(i, i + 90);
+      const marks = part.map(() => "?").join(",");
+      for (const r of port.exec(`SELECT id, thread, hist, labels, known, date, gone, cached FROM msg WHERE id IN (${marks})`, ...part)) {
+        rows.set(r.id, r);
+      }
+    }
+    const cachedIds = unique.filter((id) => {
+      const r = rows.get(id);
+      return r && !r.gone && r.cached > 0;
+    });
+    const texts = new Map();
+    if (cachedIds.length) {
+      for (let i = 0; i < cachedIds.length; i += 90) {
+        const part = cachedIds.slice(i, i + 90);
+        const marks = part.map(() => "?").join(",");
+        for (const r of port.exec(`SELECT id, state, bytes FROM text WHERE id IN (${marks})`, ...part)) {
+          texts.set(r.id, { state: r.state, bytes: r.bytes });
+        }
+      }
+      if (now !== null) {
+        for (let i = 0; i < cachedIds.length; i += 90) {
+          const part = cachedIds.slice(i, i + 90);
+          const marks = part.map(() => "?").join(",");
+          port.exec(`UPDATE msg SET used_at = ? WHERE id IN (${marks}) AND cached > 0`, now, ...part);
+        }
+      }
+    }
+    return ids.map((id) => {
+      const r = rows.get(id);
+      if (!r) return { id, state: null };
+      const text = texts.get(id) ?? null;
+      return {
+        id,
+        state: {
+          gone: Boolean(r.gone),
+          cached: r.cached,
+          known: Boolean(r.known),
+          labels: labelsOf(r),
+          history: r.hist,
+          thread: r.thread,
+          date: r.date,
+          textState: text?.state ?? null,
+          textBytes: text?.bytes ?? 0,
+        },
+      };
+    });
+  });
 }
 
 export function drop(port) {
-  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied", "sender_seen"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
+  for (const table of ["meta", "msg", "mark", "verify", "fetch", "label", "snooze", "snooze_dirty", "sender_policy", "sender_policy_applied", "sender_seen", "text", "text_todo"]) port.exec(`DROP TABLE IF EXISTS ${table}`);
   banana.delete(port);
 }
 

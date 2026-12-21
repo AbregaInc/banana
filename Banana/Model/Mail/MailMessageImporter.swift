@@ -6,9 +6,69 @@ enum MailMessageImporter {
     enum Failure: Error { case transactionRequired, invalidIdentity, changedThread, corruptRecipients }
     struct Recipients: Codable { var to: [String]; var cc: [String]; var bcc: [String] }
 
+    struct Staged: Equatable, Sendable {
+        let threadPK: Int64
+        let msgPK: Int64
+        let labelsChanged: Bool
+    }
+
+    struct Batch {
+        private(set) var threads: [Int64] = []
+        private var seenThreads = Set<Int64>()
+        private var messagesByThread: [Int64: [Int64]] = [:]
+        private(set) var labelsChanged = false
+
+        mutating func record(_ staged: Staged?) {
+            guard let staged else { return }
+            if seenThreads.insert(staged.threadPK).inserted {
+                threads.append(staged.threadPK)
+            }
+            messagesByThread[staged.threadPK, default: []].append(staged.msgPK)
+            labelsChanged = labelsChanged || staged.labelsChanged
+        }
+
+        mutating func stage(_ fetched: FetchedMessage, account: String, myAddresses: Set<String>,
+                            nowMS: Int64? = nil, in db: Database) throws {
+            record(try MailMessageImporter.stage(fetched, account: account, myAddresses: myAddresses, nowMS: nowMS, in: db))
+        }
+
+        mutating func include(threadPK: Int64) {
+            if seenThreads.insert(threadPK).inserted {
+                threads.append(threadPK)
+            }
+        }
+
+        @discardableResult
+        func rebuild(myAddresses: Set<String>, in db: Database) throws -> MailStoreChange {
+            guard db.isInsideTransaction else { throw Failure.transactionRequired }
+            var change = MailStoreChange()
+            let updateVis = try db.cachedStatement(sql: "UPDATE message SET vis=? WHERE msg_pk=?")
+            for threadPK in threads {
+                let facts = try MailMessageImporter.facts(threadPK: threadPK, in: db)
+                if let stagedMessages = messagesByThread[threadPK], !stagedMessages.isEmpty {
+                    let target = Set(stagedMessages)
+                    for fact in facts where target.contains(fact.rowID) {
+                        try updateVis.execute(arguments: [fact.vis, fact.rowID])
+                    }
+                }
+                change.formUnion(try MailIndexWriter.rebuildThread(threadPK, facts: facts, myAddresses: myAddresses, in: db))
+            }
+            change.labelsChanged = change.labelsChanged || labelsChanged
+            return change
+        }
+    }
+
     @discardableResult
     static func apply(_ fetched: FetchedMessage, account: String, myAddresses: Set<String>,
                       nowMS: Int64? = nil, in db: Database) throws -> MailStoreChange {
+        var batch = Batch()
+        try batch.stage(fetched, account: account, myAddresses: myAddresses, nowMS: nowMS, in: db)
+        return try batch.rebuild(myAddresses: myAddresses, in: db)
+    }
+
+    @discardableResult
+    static func stage(_ fetched: FetchedMessage, account: String, myAddresses: Set<String>,
+                      nowMS: Int64? = nil, in db: Database) throws -> Staged? {
         guard db.isInsideTransaction else { throw Failure.transactionRequired }
         let account = account.lowercased(), wire = fetched.wire
         guard MailAddressRules.isValid(account), let id = wire.id, !id.isEmpty,
@@ -16,7 +76,7 @@ enum MailMessageImporter {
         try db.execute(sql: "INSERT OR IGNORE INTO account(email) VALUES (?)", arguments: [account])
         let accountPK = try Int64.fetchOne(db, sql: "SELECT account_pk FROM account WHERE email=?", arguments: [account])!
         if try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM tombstone WHERE account_pk=? AND gmail_id=?)",
-                             arguments: [accountPK, id]) == true { return MailStoreChange() }
+                             arguments: [accountPK, id]) == true { return nil }
         try db.execute(sql: "INSERT OR IGNORE INTO thread(account_pk,gmail_id,tie) VALUES (?,?,?)",
                        arguments: [accountPK, threadID, tie(account: account, thread: threadID)])
         let threadPK = try Int64.fetchOne(db, sql: "SELECT thread_pk FROM thread WHERE account_pk=? AND gmail_id=?",
@@ -28,11 +88,11 @@ enum MailMessageImporter {
         let msgPK: Int64 = stored[0], oldThread: Int64 = stored[1]
         guard oldThread == threadPK else { throw Failure.changedThread }
         let visibility: Int = stored[4]
-        guard visibility != 4 else { return MailStoreChange() }
+        guard visibility != 4 else { return nil }
         let historyText: String? = stored[2]
         let oldHistory = historyText.flatMap(GmailNumber.unsigned)
         let incomingHistory = max(fetched.floor, wire.historyId ?? 0)
-        if let oldHistory, incomingHistory < oldHistory { return MailStoreChange() }
+        if let oldHistory, incomingHistory < oldHistory { return nil }
         var labelsChanged = false
         var flags = MailMessageFlags(rawValue: stored[3])
         if let labels = wire.labelIds, incomingHistory >= (oldHistory ?? 0) {
@@ -84,13 +144,7 @@ enum MailMessageImporter {
             UPDATE message SET flags=?,internal_date=max(internal_date,coalesce(?,internal_date)),
               snippet=coalesce(?,snippet),size_estimate=coalesce(?,size_estimate) WHERE msg_pk=?
             """, arguments: [flags.rawValue, effectiveDate, wire.snippet.map(MailHeaderText.display), wire.sizeEstimate, msgPK])
-        let facts = try facts(threadPK: threadPK, in: db)
-        if let imported = facts.first(where: { $0.rowID == msgPK }) {
-            try db.execute(sql: "UPDATE message SET vis=? WHERE msg_pk=?", arguments: [imported.vis, msgPK])
-        }
-        var change = try MailIndexWriter.rebuildThread(threadPK, facts: facts, myAddresses: myAddresses, in: db)
-        change.labelsChanged = change.labelsChanged || labelsChanged
-        return change
+        return Staged(threadPK: threadPK, msgPK: msgPK, labelsChanged: labelsChanged)
     }
 
     static func facts(threadPK: Int64, reuseStatements: Bool = true, in db: Database) throws -> [MessageFacts] {

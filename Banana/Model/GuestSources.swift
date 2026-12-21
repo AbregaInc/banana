@@ -56,7 +56,7 @@ enum GuestSources {
         #endif
         let status = CNContactStore.authorizationStatus(for: .contacts)
         #if os(iOS)
-        if #available(iOS 18, *), status == .limited { return true }
+        if status == .limited { return true }
         #endif
         return status == .authorized
     }

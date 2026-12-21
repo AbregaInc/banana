@@ -18,13 +18,13 @@ struct CalendarColorsView: View {
             if smart.availableCalendars.isEmpty {
                 Text("No calendars available").foregroundStyle(.secondary)
             } else {
-                Section {} footer: {
-                    Text("Automatic separates similar colours. Changes apply only in Banana.")
+                Section { EmptyView() } footer: {
+                    Text("Automatic separates similar colors. Changes apply only in Banana.")
                 }
             }
         }
         .settingsFormStyle()
-        .navigationTitle("Calendar colours")
+        .navigationTitle("Calendar colors")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif

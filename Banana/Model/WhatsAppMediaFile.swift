@@ -17,7 +17,7 @@ enum WhatsAppMediaFile {
         let openable = openable(file, mimeType: mimeType)
         guard openable != file else { return file }
         let manager = FileManager.default
-        func identity(_ url: URL) -> Int? { (try? manager.attributesOfItem(atPath: url.path))?[.systemFileNumber] as? Int }
+        func identity(_ url: URL) -> Int? { (try? manager.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.systemFileNumber] as? Int }
         if let shared = identity(openable), shared == identity(file) { return openable }
         try? manager.removeItem(at: openable)
         do { try manager.linkItem(at: file, to: openable) } catch {
@@ -31,7 +31,7 @@ enum WhatsAppMediaFile {
         guard openable != file else { return file }
         let manager = FileManager.default
         do {
-            if manager.fileExists(atPath: openable.path) { try manager.removeItem(at: openable) }
+            if manager.fileExists(atPath: openable.path(percentEncoded: false)) { try manager.removeItem(at: openable) }
             try manager.moveItem(at: file, to: openable)
         } catch { return file }
         return openable

@@ -13,7 +13,7 @@ extension SyncAdapters {
                 guard let engine = await MainActor.run(body: { SpaceSyncLaunch.engine }) else { return }
                 await engine.replay(types: types)
             })
-        let directory = AppSupport.directory.appendingPathComponent("SpaceSync", isDirectory: true)
+        let directory = AppSupport.directory.appending(path: "SpaceSync", directoryHint: .isDirectory)
 
         let snapshot = HealthSnapshotAdapter(port: stores.health, isHub: isHub, directory: directory)
         stores.health.onSnapshotChange = { [weak snapshot] urgent in snapshot?.snapshotChanged(urgent: urgent) }

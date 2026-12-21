@@ -1002,7 +1002,7 @@ struct GuestAvatar: View {
             Circle()
                 .fill(Color.primary.opacity(DS.Tint.soft))
                 .frame(width: 30, height: 30)
-                .overlay(Text(String(person.displayName.prefix(1)).uppercased()).font(.footnote.weight(.semibold)))
+                .overlay { Text(String(person.displayName.prefix(1)).uppercased()).font(.footnote.weight(.semibold)) }
             if person.isFavorite {
                 Image(systemName: "star.fill")
                     .font(DS.Typeface.small(.bold))

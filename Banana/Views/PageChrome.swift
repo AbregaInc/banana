@@ -596,11 +596,13 @@ struct PageTitleMenu<Items: View>: View {
     var fills = false
     var labelWidth: CGFloat?
     var fitLabel = false
+    var centersSubtitle = false
     @ViewBuilder var items: Items
 
     var body: some View {
         Menu { items } label: {
-            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills || fitLabel)
+            PageTitleLabel(title: title, subtitle: subtitle, badge: badge, chevron: true, fitsWidth: fills || fitLabel,
+                           centersSubtitle: centersSubtitle)
                 .frame(maxWidth: fills ? .infinity : nil)
                 .frame(width: labelWidth)
                 .contentShape(Rectangle())
@@ -630,11 +632,12 @@ private struct PageTitleLabel: View {
     let badge: Int
     let chevron: Bool
     var fitsWidth = false
+    var centersSubtitle = false
     @Environment(\.layoutClass) private var layoutClass
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
-            VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: centersSubtitle ? .center : .leading, spacing: 0) {
                 HStack(spacing: DS.Space.s) {
                     Text(title)
                         .font(.title3.weight(.bold))
@@ -647,7 +650,7 @@ private struct PageTitleLabel: View {
                 }
                 if let subtitle, layoutClass == .compact {
                     Text(subtitle)
-                        .font(.caption)
+                        .font(centersSubtitle ? .footnote : .caption)
                         .foregroundStyle(.secondary)
                         .minimumScaleFactor(fitsWidth ? 0.8 : 1)
                 }

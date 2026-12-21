@@ -80,7 +80,7 @@ final class Metrics: NSObject, MXMetricManagerSubscriber {
                 if let c = d.exceptionCode { parts.append("code=\(c)") }
                 if let tree = d.callStackTree.jsonRepresentation() as Data? {
                     let name = "crash-\(Int(Date().timeIntervalSince1970)).json"
-                    let url = AppSupport.directory.appendingPathComponent(name)
+                    let url = AppSupport.directory.appending(path: name)
                     try? tree.write(to: url, options: .atomic)
                     parts.append("stack=\(name)")
                     Self.pruneCrashStacks()

@@ -7,60 +7,68 @@ struct MailComposerView: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let frame: Frame
+    var sharedAssistant: MailComposerAssistantCoordinator? = nil
+    @StateObject private var ownedAssistant = MailComposerAssistantCoordinator()
+
+    var body: some View {
+        MailComposerViewBody(session: session, model: model, frame: frame, assistant: sharedAssistant ?? ownedAssistant)
+    }
+}
+
+private struct MailComposerViewBody: View {
+    let session: MailSession
+    @ObservedObject var model: MailComposerModel
+    let frame: MailComposerView.Frame
+    @ObservedObject var assistant: MailComposerAssistantCoordinator
 
     @FocusState private var focused: MailComposerModel.Field?
+    @FocusState private var instructing: Bool
     @State private var footerHasRoom = false
     @State private var linking = false
+    @State private var confirmingDiscard = false
+
+    private var actions: MailComposerActions {
+        MailComposerActions(session: session, model: model, assistant: assistant,
+                            focused: $focused, linking: $linking, confirmingDiscard: $confirmingDiscard)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.s) {
-            if session.isSample {
-                MailSampleChip(text: "Sample \u{2014} nothing is really sent")
-                    .accessibilityIdentifier(MailID.composerSampleNote)
-            }
-            if frame == .sheet {
-                Text(model.title).font(.headline)
-            }
-            if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
-                Link("Continue in Gmail", destination: url)
-            }
-            if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
-            MailRecipientsView(model: model, focused: $focused).disabled(model.isForeign)
-            MailSubjectRow(model: model, focused: $focused).disabled(model.isForeign)
-            MailDivider(axis: .horizontal)
-            MailComposerBodyArea(session: session, model: model, focused: $focused,
-                                 linking: $linking, toolsBelow: !footerHasRoom || pinnedFooter).disabled(model.isForeign)
-            MailSignatureBlock(model: model).disabled(model.isForeign)
-            if let quote = model.quote {
-                MailQuotedBlock(part: quote)
-            }
+            MailComposerFields(session: session, model: model, assistant: assistant,
+                               focused: $focused, linking: $linking,
+                               sheetTitle: frame == .sheet ? model.title : nil,
+                               toolsBelow: !footerHasRoom || pinnedFooter)
             MailDivider(axis: .horizontal)
             if model.allowsScheduling { MailSendLaterPanel(model: model) }
-            if !pinnedFooter { MailComposerFooter(session: session, model: model, showsTools: footerHasRoom) }
+            if assistant.asking {
+                MailComposerAssistantBar(session: session, model: model, assistant: assistant, instructing: $instructing) {
+                    focused = .body
+                }
+            } else if !pinnedFooter {
+                MailComposerFooter(
+                    session: session,
+                    model: model,
+                    showsTools: footerHasRoom,
+                    onAsk: MailDraftAssistant.isAvailable ? {
+                        assistant.beginAsking()
+                        instructing = true
+                    } : nil
+                )
+            }
             #if os(macOS)
             MailKeyHints()
             #endif
         }
         .disabled(model.isResolving)
+        .mailComposerAssistant(session: session, model: model, assistant: assistant)
         .padding(DS.Space.m)
         .onGeometryChange(for: Bool.self) { $0.size.width >= MailComposerTools.footerRoom } action: { footerHasRoom = $0 }
         .modifier(MailComposerChrome(frame: frame))
-        .mailAttachmentIntake(model.files)
-        .background { MailLeaveComposerButton(action: escape) }
-        .onKeyPress(.escape) {
-            escape()
-            return .handled
+        .background { MailLeaveComposerButton(action: { actions.escape() }) }
+        .onChange(of: assistant.asking) { _, isAsking in
+            if isAsking { instructing = true }
         }
-        .onChange(of: model.focusRequest, initial: true) { _, request in
-            if let request { focused = request.field }
-        }
-        .task(id: model.focusRequest) { await chaseCaret() }
-        .onChange(of: focused) { previous, field in
-            model.focusLeft(previous, movingTo: field)
-            if let field { model.focusLanded(on: field) }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MailID.composer)
+        .mailComposerLifecycle(actions: actions, instructing: $instructing)
     }
 
     private var pinnedFooter: Bool {
@@ -70,26 +78,46 @@ struct MailComposerView: View {
         false
         #endif
     }
+}
 
-    private func escape() {
-        if linking {
-            linking = false
-            focused = .body
-        } else if model.timePicker != nil {
-            model.toggleTimePicker()
-            focused = .body
-        } else {
-            session.closeComposer()
+struct MailComposerLoadFailureBanner: View {
+    let retry: () -> Void
+
+    var body: some View {
+        HStack(spacing: DS.Space.s) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.subheadline)
+                .foregroundStyle(DS.Palette.warning)
+                .accessibilityHidden(true)
+            Text("Couldn’t load draft")
+                .font(.subheadline)
+                .foregroundStyle(.primary)
+            Spacer(minLength: DS.Space.s)
+            Button("Retry", action: retry)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier(MailID.composerLoadRetry)
         }
+        .padding(.horizontal, DS.Space.m)
+        .padding(.vertical, DS.Space.xs)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DS.Palette.warning.opacity(DS.Tint.soft), in: RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(MailID.composerLoadFailure)
     }
+}
 
-    private func chaseCaret() async {
-        guard let request = model.focusRequest else { return }
-        await MailCaretChase.run(
-            isWanted: { !Task.isCancelled && model.isAsking(for: request) },
-            isThere: { focused == request.field },
-            ask: { focused = request.field },
-            landed: { model.focusLanded(on: request.field) })
+struct MailComposerDiscardConfirmation: ViewModifier {
+    @Binding var isPresented: Bool
+    let onDiscard: () -> Void
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Discard unsaved edits?", isPresented: $isPresented, titleVisibility: .visible) {
+            Button("Discard edits", role: .destructive, action: onDiscard)
+            Button("Keep open", role: .cancel) {}
+        } message: {
+            Text("This draft couldn’t load. Closing it will discard what you typed.")
+        }
     }
 }
 
@@ -219,6 +247,7 @@ struct MailComposerFooter: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
     let showsTools: Bool
+    var onAsk: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: DS.Space.s) {
@@ -232,7 +261,18 @@ struct MailComposerFooter: View {
             .accessibilityLabel("Discard draft")
             .accessibilityIdentifier(MailID.discard)
             .help("Discard draft (\u{21E7}\u{2318},)")
-            if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign) }
+            if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isEditingDisabled).disabled(model.isEditingDisabled) }
+            if let onAsk {
+                Button(action: onAsk) {
+                    BananaAIIcon(placement: .bottomLeading)
+                        .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .disabled(model.isEditingDisabled)
+                .accessibilityLabel("Write with Banana")
+                .accessibilityIdentifier(MailID.composerAssistant)
+            }
             Spacer(minLength: DS.Space.s)
             #if os(iOS)
             MailSendSplitButton(session: session, model: model)

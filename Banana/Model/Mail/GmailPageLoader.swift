@@ -87,11 +87,11 @@ actor GmailPageLoader {
             let account = scope.account
             let nowMS = Int64(Date().timeIntervalSince1970 * 1_000)
             let committed = try await writer.transact { db in
-                var change = MailStoreChange()
+                var importBatch = MailMessageImporter.Batch()
                 for message in batch {
-                    change.formUnion(try MailMessageImporter.apply(message, account: account, myAddresses: [account], nowMS: nowMS, in: db))
+                    try importBatch.stage(message, account: account, myAddresses: [account], nowMS: nowMS, in: db)
                 }
-                return change
+                return try importBatch.rebuild(myAddresses: [account], in: db)
             }
             change.formUnion(committed)
         }

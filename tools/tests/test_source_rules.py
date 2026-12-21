@@ -65,6 +65,60 @@ class SourceRulesTests(unittest.TestCase):
         self.assertEqual(rules.page_menu_findings('Banana/Views/A.swift', other), [])
         self.assertEqual(rules.page_menu_findings('tools/x/main.swift', page), [])
 
+    def test_modern_url_path_rule_enforces_migrated_targets_only(self):
+        legacy = (
+            'let a = dir.appendingPathComponent("file.json")\n'
+            'let b = URL(fileURLWithPath: "/tmp/a", isDirectory: true)\n'
+            'let c = FileManager.default.fileExists(atPath: a.path)\n'
+            'let d = "path: \\(b.path)"\n'
+            'var e = a\n'
+            'e.appendPathComponent("sub", isDirectory: true)\n'
+        )
+        self.assertEqual(len(rules.url_path_findings('Shared/A.swift', legacy)), 5)
+        self.assertEqual(len(rules.url_path_findings('Banana/Model/A.swift', legacy)), 5)
+        self.assertEqual(rules.url_path_findings('BananaTests/A.swift', legacy), [])
+        self.assertEqual(rules.url_path_findings('tools/A.swift', legacy), [])
+
+        modern = (
+            'let a = dir.appending(path: "file.json")\n'
+            'let b = URL(filePath: "/tmp/a", directoryHint: .isDirectory)\n'
+            'let c = FileManager.default.fileExists(atPath: a.path(percentEncoded: false))\n'
+            'let d = "waveform.path.ecg"\n'
+            'var comps = URLComponents(string: "https://example.com")!\n'
+            'comps.path = "/v1/test"\n'
+            'comps.path += "/items"\n'
+            'let p = comps.path\n'
+            'reporter.path.start(queue: q)\n'
+            'let row: (path: String, mime: String?)? = nil\n'
+            'let ok = row.path\n'
+        )
+        self.assertEqual(rules.url_path_findings('Banana/Model/A.swift', modern), [])
+
+        mixed = (
+            'func first() {\n'
+            '    var url = URLComponents(string: "https://example.com")!\n'
+            '    url.path = "/v1"\n'
+            '}\n'
+            'func second(_ url: URL) -> Bool {\n'
+            '    url.path.hasSuffix("/move")\n'
+            '}\n'
+        )
+        self.assertEqual(len(rules.url_path_findings('Banana/Model/A.swift', mixed)), 1)
+
+    def test_url_path_detection_uses_types_instead_of_receiver_names(self):
+        code = (
+            'func save(_ record: Receipt, _ item: Attachment?) {\n'
+            '    let destination = URL(filePath: record.path)\n'
+            '    let other = item?.path\n'
+            '    print(destination.path)\n'
+            '}\n'
+            'func show(_ saved: URL, _ attachment: URL?) {\n'
+            '    print(saved.path, attachment?.path)\n'
+            '}\n'
+        )
+        findings = rules.url_path_findings('Banana/Model/A.swift', code)
+        self.assertEqual([f.split(':')[1] for f in findings], ['4', '7', '7'])
+
     def test_agent_doc_links_must_resolve(self):
         exists = {'docs/agents/OPERATIONS.md', 'tools/config.sh'}.__contains__
         good = 'See [ops](docs/agents/OPERATIONS.md) and `tools/config.sh`.'

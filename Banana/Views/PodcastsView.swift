@@ -478,8 +478,10 @@ struct Artwork: View {
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: DS.artworkRadius(for: size), style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.artworkRadius(for: size), style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.artworkRadius(for: size), style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
+        }
         .task(id: "\(url?.absoluteString ?? "none")|\(displayScale)") {
             guard let url else { image = nil; return }
             let targetPixels = size * displayScale

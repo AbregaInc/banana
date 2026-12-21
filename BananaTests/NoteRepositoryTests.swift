@@ -364,4 +364,218 @@ final class NoteRepositoryTests: XCTestCase {
         XCTAssertFalse(partial.matchesAllSearchTokens(["noor", "haddad", "parakeet"]))
         XCTAssertTrue(partial.matchesAllSearchTokens([]))
     }
+
+    func testFTSMigrationBackfillsV2BlobsAndNormalizesToText() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteMigrationV3-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let legacy = root.appendingPathComponent("notes.json")
+        let database = root.appendingPathComponent("notes.sqlite")
+        let meeting = VoiceNote(
+            audioFilename: "v2.m4a",
+            transcript: "Quarterly roadmap review",
+            kind: .meeting,
+            context: .init(
+                episodeID: "ep-v2",
+                episodeTitle: "Episode Highlights",
+                podcastTitle: "Systems Cast",
+                transcriptExcerpt: "Latency budget excerpt",
+                eventID: "evt-v2",
+                eventTitle: "Architecture Sync"
+            ),
+            status: .transcribed,
+            userNotes: "Follow up on trigram index"
+        )
+        let special = VoiceNote(
+            audioFilename: "special.m4a",
+            transcript: "before\0needle Café",
+            status: .transcribed
+        )
+        let db = try DatabaseQueue(path: database.path)
+        var migrator = DatabaseMigrator()
+        migrator.registerMigration("paged-notes-v1") { db in
+            try db.execute(sql: """
+                CREATE TABLE noteState (key TEXT PRIMARY KEY);
+                CREATE TABLE notes (id TEXT PRIMARY KEY, created DOUBLE NOT NULL, archived INTEGER NOT NULL,
+                    updated DOUBLE NOT NULL, episode TEXT, pending INTEGER NOT NULL, missingExcerpt INTEGER NOT NULL,
+                    transcript TEXT, episodeTitle TEXT, podcastTitle TEXT, excerpt TEXT,
+                    searchASCII INTEGER NOT NULL, payload BLOB NOT NULL);
+                CREATE INDEX notesBrowse ON notes(archived, created DESC, id);
+                CREATE INDEX notesEpisode ON notes(episode, missingExcerpt);
+                CREATE INDEX notesPending ON notes(pending);
+                INSERT INTO noteState VALUES ('imported');
+                """)
+        }
+        migrator.registerMigration("note-reminder-outbox-v1") { db in
+            try db.execute(sql: "CREATE TABLE noteReminderOutbox (id TEXT PRIMARY KEY REFERENCES notes(id) ON DELETE CASCADE)")
+        }
+        migrator.registerMigration("meeting-notes-v2") { db in
+            try db.execute(sql: """
+                ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'general';
+                ALTER TABLE notes ADD COLUMN eventId TEXT;
+                ALTER TABLE notes ADD COLUMN eventTitle TEXT;
+                ALTER TABLE notes ADD COLUMN userNotes TEXT;
+                CREATE INDEX notesEvent ON notes(eventId, created DESC, id);
+                CREATE INDEX notesKind ON notes(kind, archived, created DESC, id);
+                """)
+            let encoder = JSONEncoder()
+            try db.execute(
+                sql: "INSERT INTO notes VALUES (?, ?, 0, ?, ?, 0, 0, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)",
+                arguments: [
+                    meeting.id.uuidString,
+                    meeting.createdAt.timeIntervalSinceReferenceDate,
+                    meeting.syncDate.timeIntervalSinceReferenceDate,
+                    meeting.context?.episodeID,
+                    Data("Quarterly roadmap review".utf8),
+                    Data("Episode Highlights".utf8),
+                    Data("Systems Cast".utf8),
+                    Data("Latency budget excerpt".utf8),
+                    try encoder.encode(meeting),
+                    meeting.kind.rawValue,
+                    meeting.context?.eventID,
+                    Data("Architecture Sync".utf8),
+                    Data("Follow up on trigram index".utf8),
+                ]
+            )
+            try db.execute(
+                sql: "INSERT INTO notes VALUES (?, ?, 0, ?, NULL, 0, 1, ?, NULL, NULL, NULL, 0, ?, 'general', NULL, NULL, NULL)",
+                arguments: [
+                    special.id.uuidString,
+                    special.createdAt.timeIntervalSinceReferenceDate,
+                    special.syncDate.timeIntervalSinceReferenceDate,
+                    Data("before\0needle Café".utf8),
+                    try encoder.encode(special),
+                ]
+            )
+        }
+        try migrator.migrate(db)
+
+        let reopened = try NoteRepository(url: database, legacyURL: legacy)
+        XCTAssertEqual(try reopened.page(search: "roadmap", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "Highlights", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "Systems", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "excerpt", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "Architecture", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "trigram", archived: false).rows, [meeting])
+        XCTAssertEqual(try reopened.page(search: "needle", archived: false).rows, [special])
+        XCTAssertEqual(try reopened.page(search: "CAFÉ", archived: false).rows, [special])
+
+        let inspector = try DatabaseQueue(path: database.path)
+        try inspector.write { db in
+            let types = try String.fetchAll(db, sql: "SELECT typeof(transcript) FROM notes")
+            XCTAssertTrue(types.allSatisfy { $0 == "text" })
+            try db.execute(sql: "INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')")
+        }
+    }
+
+    func testFTSTriggersStaySynchronizedAcrossApplyUpdateDeleteAndIgnoredStaleSync() throws {
+        let (store, legacy) = try make()
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+        let stamp = Date(timeIntervalSinceReferenceDate: 814310821)
+        let initial = VoiceNote(
+            createdAt: stamp,
+            updatedAt: stamp,
+            audioFilename: "sync.m4a",
+            transcript: "Alpha baseline transcript",
+            status: .transcribed,
+            userNotes: "Initial remark"
+        )
+        XCTAssertTrue(try store.apply([initial]))
+        XCTAssertEqual(try store.page(search: "baseline", archived: false).rows, [initial])
+
+        var updated = initial
+        updated.updatedAt = stamp.addingTimeInterval(10)
+        updated.transcript = "Bravo updated transcript"
+        updated.userNotes = "Revised remark"
+        XCTAssertTrue(try store.apply([updated]))
+        XCTAssertTrue(try store.page(search: "baseline", archived: false).rows.isEmpty)
+        XCTAssertEqual(try store.page(search: "Bravo", archived: false).rows, [updated])
+        XCTAssertEqual(try store.page(search: "Revised", archived: false).rows, [updated])
+
+        var stale = initial
+        stale.updatedAt = stamp.addingTimeInterval(-10)
+        stale.transcript = "Stale overwritten transcript"
+        XCTAssertFalse(try store.apply([stale]))
+        XCTAssertTrue(try store.page(search: "Stale", archived: false).rows.isEmpty)
+        XCTAssertEqual(try store.page(search: "Bravo", archived: false).rows, [updated])
+
+        XCTAssertTrue(try store.remove(initial.id))
+        XCTAssertTrue(try store.page(search: "Bravo", archived: false).rows.isEmpty)
+
+        let inspector = try DatabaseQueue(path: legacy.deletingLastPathComponent().appendingPathComponent("notes.sqlite").path)
+        try inspector.write { db in
+            try db.execute(sql: "INSERT INTO notes_fts(notes_fts) VALUES('integrity-check')")
+        }
+    }
+
+    func testSearchQueryPlanUsesFTS5AndSinglePassCount() throws {
+        let notes = (0..<12).map { i in
+            VoiceNote(
+                createdAt: Date(timeIntervalSinceReferenceDate: Double(i)),
+                audioFilename: "",
+                transcript: "Café NEEDLE sample \(i)",
+                status: .transcribed
+            )
+        }
+        let (store, legacy) = try make(notes)
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+
+        for term in ["needle", "café"] {
+            let pageClause = try XCTUnwrap(NoteRepository.pageClauseAndArguments(search: term, archived: false))
+            let plan = try store.explainQueryPlan(
+                sql: NoteRepository.pageSQL(clause: pageClause.clause, countMatches: true),
+                arguments: pageClause.arguments + [5, 0]
+            ).joined(separator: " ")
+            XCTAssertTrue(plan.contains("notes_fts"), plan)
+            XCTAssertFalse(plan.contains("notesBrowse"), plan)
+        }
+
+        let traced = try store.pageStatements(search: "needle", archived: false, offset: 0, limit: 5)
+        XCTAssertEqual(traced.page.rows.count, 5)
+        XCTAssertEqual(traced.page.total, 12)
+        let applicationStatements = traced.statements.filter { !$0.hasPrefix("-- ") }
+        XCTAssertEqual(applicationStatements.count, 1, traced.statements.joined(separator: "\n"))
+        XCTAssertFalse(traced.statements.contains { $0.lowercased().contains("select count(*)") })
+    }
+
+    func testMidWordSubstringsPunctuationAndUnicodeFoldingMatchFoundation() throws {
+        let texts = [
+            "ordinary NEEDLE",
+            "Draft venue was Quartz.",
+            "say \"quoted\" value",
+            "a*b:c (d) a%b_c",
+            "foo AND bar NOT baz",
+            "Café",
+            "Cafe\u{301}",
+            "Straße",
+            "STRASSE",
+            "Kelvin",
+            "kelvin",
+            "東京タワー",
+        ]
+        let notes = texts.map { VoiceNote(audioFilename: "", transcript: $0, status: .transcribed) }
+        let (store, legacy) = try make(notes)
+        defer { try? FileManager.default.removeItem(at: legacy.deletingLastPathComponent()) }
+
+        let queries = [
+            "eedl",
+            "uartz",
+            "\"quo",
+            "a*b",
+            "a%b_c",
+            "AND",
+            "NOT",
+            "CAFÉ",
+            "café",
+            "Straße",
+            "STRASSE",
+            "Kelvin",
+            "kelvin",
+            "東京タ",
+        ]
+        for query in queries {
+            let expected = Set(notes.filter { $0.transcript!.localizedCaseInsensitiveContains(query) }.map(\.id))
+            XCTAssertEqual(Set(try store.page(search: query, archived: false).rows.map(\.id)), expected, query)
+        }
+    }
 }

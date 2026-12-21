@@ -117,7 +117,7 @@ enum SpaceSyncLaunch {
             }
             let url = RecordMirror.url(account: account)
             var removed = false
-            for path in [url.path, url.path + "-wal", url.path + "-shm", url.path + "-journal"] {
+            for path in [url.path(percentEncoded: false), url.path(percentEncoded: false) + "-wal", url.path(percentEncoded: false) + "-shm", url.path(percentEncoded: false) + "-journal"] {
                 if (try? FileManager.default.removeItem(atPath: path)) != nil { removed = true }
             }
             LocalEditJournal.discard(account: account)

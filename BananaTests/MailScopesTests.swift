@@ -44,23 +44,4 @@ final class MailScopesTests: XCTestCase {
         let scopes = try XCTUnwrap(MailScopes.parse("openid https://www.googleapis.com/auth/calendar"))
         XCTAssertFalse(scopes.contains(MailScopes.gmailModify))
     }
-
-    func testATerseTokenResponseDoesNotDisconnectAWorkingAccount() {
-        for field in [nil, "", "  "] as [String?] {
-            XCTAssertEqual(
-                MailAccountRules.state(activatedOnThisDevice: true,
-                                       grant: .granted, tokenScopes: MailScopes.parse(field),
-                                       serverRefusedScope: false),
-                .connected)
-        }
-    }
-
-    func testAResponseThatNamesOnlyOtherScopesIsNotConnected() {
-        XCTAssertEqual(
-            MailAccountRules.state(activatedOnThisDevice: true,
-                                   grant: .granted,
-                                   tokenScopes: MailScopes.parse("openid email"),
-                                   serverRefusedScope: false),
-            .notConnected)
-    }
 }

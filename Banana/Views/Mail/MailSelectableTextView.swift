@@ -186,7 +186,7 @@ private enum MailSelectableRenderer {
             let markerFont = platformFont(for: kind, style: [])
             block.append(NSAttributedString(string: marker, attributes: [
                 .font: markerFont,
-                .foregroundColor: secondaryLabelColor,
+                .foregroundColor: quietColor,
             ]))
         }
 
@@ -328,13 +328,7 @@ private enum MailSelectableRenderer {
         #endif
     }
 
-    private static var secondaryLabelColor: PlatformColor {
-        #if os(iOS)
-        .secondaryLabel
-        #else
-        .secondaryLabelColor
-        #endif
-    }
+    private static var quietColor: PlatformColor { DS.Palette.quietInk }
 
     private static var linkColor: PlatformColor {
         #if os(iOS)
@@ -345,13 +339,7 @@ private enum MailSelectableRenderer {
     }
 
     private static func foregroundColor(for kind: MailTextBlock.Kind, secondary: Bool) -> PlatformColor {
-        if secondary { return secondaryLabelColor }
-        switch kind {
-        case .quote, .fineprint:
-            return secondaryLabelColor
-        default:
-            return primaryLabelColor
-        }
+        MailTextInk.of(kind, secondary: secondary) == .quiet ? quietColor : primaryLabelColor
     }
 
     private static func brandMarkImage() -> PlatformImage? {

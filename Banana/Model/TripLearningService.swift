@@ -24,7 +24,7 @@ final class TripLearningService: NSObject, CLLocationManagerDelegate {
     private var settings: SmartScheduleSettings { SmartScheduleStore.shared.settings }
 
     private override init() {
-        log = TripVisitLog(fileURL: AppSupport.directory.appendingPathComponent("trip-learning.json"))
+        log = TripVisitLog(fileURL: AppSupport.directory.appending(path: "trip-learning.json"))
         super.init()
         manager.delegate = self
     }

@@ -471,4 +471,256 @@ final class MailLocalSearchTests: XCTestCase {
         XCTAssertEqual(remainingDirty, 0)
         print("RANKED_PACE_BENCHMARK docs=\(count) build_ms=\(String(format: "%.1f", buildMS)) update_ms=\(String(format: "%.1f", updateMS)) commit_cycles_before_128=3 commit_cycles_after_1024=\(batchSleeps.count)")
     }
+
+    @MainActor func testSnapshotReturnsRankedResultsDuringActiveSyncAndPacingSleep() async throws {
+        final class SleepGate: @unchecked Sendable {
+            private let lock = NSLock()
+            private var entered = false
+            private var released = false
+            private var enteredWaiter: CheckedContinuation<Void, Never>?
+            private var releaseWaiter: CheckedContinuation<Void, Never>?
+
+            func pause() async {
+                await withCheckedContinuation { continuation in
+                    let alreadyReleased: Bool = lock.withLock {
+                        entered = true
+                        enteredWaiter?.resume()
+                        enteredWaiter = nil
+                        if released { return true }
+                        releaseWaiter = continuation
+                        return false
+                    }
+                    if alreadyReleased { continuation.resume() }
+                }
+            }
+
+            func waitUntilPaused() async {
+                await withCheckedContinuation { continuation in
+                    let alreadyEntered: Bool = lock.withLock {
+                        if entered { return true }
+                        enteredWaiter = continuation
+                        return false
+                    }
+                    if alreadyEntered { continuation.resume() }
+                }
+            }
+
+            func release() {
+                let waiter: CheckedContinuation<Void, Never>? = lock.withLock {
+                    released = true
+                    let current = releaseWaiter
+                    releaseWaiter = nil
+                    return current
+                }
+                waiter?.resume()
+            }
+        }
+
+        let reader = try await makeReader(count: 40), stores = reader.stores
+        let gate = SleepGate()
+        final class GateArmed: @unchecked Sendable {
+            let lock = NSLock()
+            var armed = false
+        }
+        let armed = GateArmed()
+        let ranked = MailRankedIndex(
+            stores,
+            pace: { .paced(share: 0.2) },
+            sleep: { _ in
+                if armed.lock.withLock({ armed.armed }) {
+                    await gate.pause()
+                }
+            }
+        )
+        try await ranked.synchronize()
+        armed.lock.withLock { armed.armed = true }
+
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET snippet='updated budget planning' WHERE msg_pk=2")
+        }
+
+        let search = MailGmailSearch(
+            stores: stores,
+            ranked: ranked,
+            dependencies: .init(
+                api: MailGmailSearchTests.Gmail(),
+                token: { _ in throw GmailError.networkDisabled },
+                store: { _, _ in },
+                accounts: { [] },
+                changed: {}
+            )
+        )
+        search.warm()
+        await gate.waitUntilPaused()
+
+        try await stores.index.write { db in
+            try db.execute(sql: """
+                INSERT INTO thread(thread_pk,account_pk,gmail_id,tie,last_date,subject,people,recipients)
+                VALUES (99,1,'t99',99,99999,'Newly arrived budget','[]','[]');
+                INSERT INTO message(msg_pk,account_pk,gmail_id,thread_pk,subject,snippet,from_addr,recipients)
+                VALUES (99,1,'m99',99,'Newly arrived budget','newlyarrived planning','sender@example.com','{}');
+                """)
+        }
+
+        let allowed: Set<String> = ["a@example.com"]
+        let budgetScope = MailScope(place: .search("budget"))
+        let duringSync = try await search.snapshot(budgetScope, limit: 50, fresh: true, allowedAccounts: allowed, through: 0) {
+            MailRowMapper.row($0, labels: [], reason: nil, in: budgetScope)
+        }
+        XCTAssertTrue(duringSync.rows.contains { $0.key.group == -1 })
+        XCTAssertTrue(duringSync.rows.contains { $0.id.thread == "t99" && $0.key.group == 0 })
+
+        let freshScope = MailScope(place: .search("newlyarrived"))
+        let dirtyOnly = try await search.snapshot(freshScope, limit: 20, fresh: true, allowedAccounts: allowed, through: 0) {
+            MailRowMapper.row($0, labels: [], reason: nil, in: freshScope)
+        }
+        XCTAssertEqual(dirtyOnly.rows.map(\.id.thread), ["t99"])
+        XCTAssertEqual(dirtyOnly.rows.first?.key.group, 0)
+
+        gate.release()
+        for _ in 0..<50 {
+            let remaining = try await stores.index.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ranked_dirty") } ?? 0
+            if remaining == 0 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let afterSync = try await search.snapshot(freshScope, limit: 20, fresh: true, allowedAccounts: allowed, through: 0) {
+            MailRowMapper.row($0, labels: [], reason: nil, in: freshScope)
+        }
+        XCTAssertEqual(afterSync.rows.first?.id.thread, "t99")
+        XCTAssertEqual(afterSync.rows.first?.key.group, -1)
+    }
+
+    func testDirtyRenameAndDeleteExcludedFromPageBeforeSyncCommits() async throws {
+        let stores = try await makeReader(count: 6).stores
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET subject='Legacyreport unique' WHERE msg_pk=4")
+        }
+        try await stores.blobs.write { db in
+            try db.execute(sql: "INSERT INTO attachment(account,gmail_id,part_id,filename) VALUES ('a@example.com','m2','1','expense-report.pdf')")
+        }
+        let ranked = MailRankedIndex(stores)
+        try await ranked.synchronize()
+
+        try await stores.blobs.write { db in
+            try db.execute(sql: "UPDATE attachment SET filename='itinerary.txt' WHERE account='a@example.com' AND gmail_id='m2'")
+        }
+        try await stores.index.write { db in
+            try db.execute(sql: "DELETE FROM message WHERE msg_pk=4")
+        }
+
+        let renamed = try await ranked.page("expense-report.pdf", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertNotNil(renamed)
+        XCTAssertTrue(renamed?.rows.isEmpty == true)
+        XCTAssertEqual(renamed?.needsSync, true)
+
+        let deleted = try await ranked.page("legacyreport", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertNotNil(deleted)
+        XCTAssertTrue(deleted?.rows.isEmpty == true)
+        XCTAssertEqual(deleted?.needsSync, true)
+
+        let clean = try await ranked.page("budget", allowed: ["a@example.com"], before: nil, limit: 20)
+        XCTAssertNotNil(clean)
+        XCTAssertEqual(clean?.needsSync, true)
+        XCTAssertTrue(clean?.ids.contains(6) == true)
+        XCTAssertFalse(clean?.ids.contains(2) == true)
+        XCTAssertFalse(clean?.ids.contains(4) == true)
+    }
+
+    func testDirtyLookupQueriesUsePrimaryKeyIndexes() async throws {
+        let stores = try await makeReader(count: 10).stores
+        let plans = try await stores.searchReader.read { db in
+            try MailRankedIndex.dirtyQueryStatements([1, 2, 3]).map { statement in
+                try Row.fetchAll(db, sql: "EXPLAIN QUERY PLAN " + statement.sql, arguments: statement.arguments)
+                    .map { $0["detail"] as String }
+                    .joined(separator: "\n")
+            }
+        }
+        XCTAssertEqual(plans.count, 2)
+        XCTAssertTrue(plans[0].contains("SEARCH") && plans[0].contains("PRIMARY KEY"), plans[0])
+        XCTAssertFalse(plans[0].contains("SCAN"), plans[0])
+        XCTAssertTrue(plans[1].contains("SEARCH") && plans[1].contains("PRIMARY KEY"), plans[1])
+        XCTAssertFalse(plans[1].contains("SCAN"), plans[1])
+        XCTAssertFalse(plans[1].contains("TEMP B-TREE"), plans[1])
+    }
+
+    func testConcurrentRankedReadsAndSynchronizeCommitsStress() async throws {
+        let stores = try await makeReader(count: 120).stores
+        let ranked = MailRankedIndex(stores)
+        try await ranked.synchronize()
+
+        let writerTask = Task {
+            for round in 1...6 {
+                let startID = (round - 1) * 15 + 1
+                let endID = startID + 14
+                try await stores.index.write { db in
+                    try db.execute(
+                        sql: "UPDATE message SET snippet=? WHERE msg_pk BETWEEN ? AND ?",
+                        arguments: ["budget round \(round)", startID, endID]
+                    )
+                }
+                _ = try await ranked.synchronize()
+            }
+        }
+
+        try await withThrowingTaskGroup(of: Int.self) { group in
+            for worker in 0..<4 {
+                group.addTask {
+                    let account = worker % 2 == 0 ? "a@example.com" : "b@example.com"
+                    var completed = 0
+                    for step in 0..<25 {
+                        let term = step % 2 == 0 ? "budget" : "project"
+                        let page = try await ranked.page(term, allowed: [account], before: nil, limit: 20)
+                        XCTAssertNotNil(page)
+                        XCTAssertTrue(page?.rows.allSatisfy { $0.account == account } == true)
+                        completed += 1
+                    }
+                    return completed
+                }
+            }
+            var total = 0
+            for try await count in group { total += count }
+            XCTAssertEqual(total, 100)
+        }
+        try await writerTask.value
+    }
+
+    func testConcurrentSearchLatencyUnderDailyChurnBenchmark() async throws {
+        let stores = try await makeReader(count: 2_000).stores
+        let ranked = MailRankedIndex(
+            stores,
+            pace: { .paced(share: 0.2) },
+            sleep: { _ in try await Task.sleep(for: .milliseconds(20)) }
+        )
+        try await ranked.synchronize()
+
+        try await stores.index.write { db in
+            try db.execute(sql: "UPDATE message SET snippet='daily churn budget' WHERE msg_pk <= 1024")
+        }
+
+        let syncTask = Task { try await ranked.synchronize() }
+        var samples: [Double] = []
+        samples.reserveCapacity(30)
+        for _ in 0..<30 {
+            let start = ContinuousClock.now
+            let page = try await ranked.page("budget", allowed: ["a@example.com"], before: nil, limit: 50)
+            let elapsed = start.duration(to: .now).components
+            let ms = Double(elapsed.seconds) * 1000 + Double(elapsed.attoseconds) / 1e15
+            XCTAssertNotNil(page)
+            XCTAssertFalse(page?.rows.isEmpty == true)
+            samples.append(ms)
+        }
+        _ = try await syncTask.value
+
+        let sorted = samples.sorted()
+        func percentile(_ p: Double) -> Double {
+            let index = min(sorted.count - 1, max(0, Int(ceil(p * Double(sorted.count))) - 1))
+            return sorted[index]
+        }
+        let p50 = percentile(0.50)
+        let p95 = percentile(0.95)
+        let p99 = percentile(0.99)
+        let maxMS = sorted.last ?? 0
+        print("RANKED_CONCURRENT_BENCHMARK samples=\(sorted.count) p50_ms=\(String(format: "%.2f", p50)) p95_ms=\(String(format: "%.2f", p95)) p99_ms=\(String(format: "%.2f", p99)) max_ms=\(String(format: "%.2f", maxMS))")
+        XCTAssertLessThan(maxMS, 100)
+    }
 }

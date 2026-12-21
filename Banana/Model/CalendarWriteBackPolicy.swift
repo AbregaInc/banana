@@ -256,6 +256,16 @@ struct LegacyAdoptionReport: Codable, Equatable {
     var failedChecks = 0
     var errors: [String] = []
 
+    var skippedCount: Int {
+        max(0, examined - adopted - alreadyAdopted)
+    }
+
+    var confirmationSummary: String {
+        let ready = "\(adopted) ready to take over"
+        guard skippedCount > 0 else { return "\(ready). Nothing else changes." }
+        return "\(ready), \(skippedCount) left alone. Nothing else changes."
+    }
+
     var summary: String {
         "\(dryRun ? "DRY RUN — " : "")examined \(examined): adopted \(adopted), already adopted \(alreadyAdopted), gone \(goneFromAppleCalendar), not on Google \(notOnGoogle), not found in Google \(notFoundInGoogle), other build \(otherVariant), failed checks \(failedChecks), errors \(errors.count)"
     }

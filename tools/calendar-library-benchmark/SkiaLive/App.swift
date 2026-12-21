@@ -106,7 +106,7 @@ final class FlippedDocument: NSView { override var isFlipped: Bool { true } }
             styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false, screen: screen)
         window.title = "Calendar Metal Review — isolated fixture"
         window.contentViewController = controller; window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         LiveLog.shared.add("display", ["maximumFramesPerSecond": screen.maximumFramesPerSecond, "name": screen.localizedName])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
@@ -180,8 +180,8 @@ final class MetalCanvas: UIView {
     }
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        let screen = view.window?.windowScene?.screen ?? UIScreen.main
-        let scale = Int(screen.scale), width = Int(scroll.bounds.width)
+        let displayScale = max(1, view.window?.windowScene?.screen.scale ?? traitCollection.displayScale)
+        let scale = Int(displayScale), width = Int(scroll.bounds.width)
         scroll.contentSize = CGSize(width: width, height: 1920)
         canvas.metal.contentsScale = CGFloat(scale)
         let drawableSize = CGSize(width: width*scale, height: Int(canvas.bounds.height)*scale)

@@ -22,7 +22,7 @@ def declaration(path, start, end):
     return source[source.index(start):source.index(end, source.index(start))]
 
 
-rules = declaration("Banana/Model/ShellRules.swift", "enum ShellSearchRules {", "/// Where the podcast player")
+rules = declaration("Banana/Model/ShellRules.swift", "enum ShellSearchRules {", "enum ShellPlayerPlacement:")
 if args.reference_matcher:
     start = rules.index("    static func containsPrefix(")
     end = rules.index("    static func words(", start)
@@ -32,17 +32,19 @@ if args.reference_matcher:
 
 """ + rules[end:]
 selector = declaration("Banana/Views/Shell/ShellSearch.swift", "    static func matchingPlanOccurrences", "    private static func plan(")
+index_source = (root / "Banana/Model/PlanSearchIndex.swift").read_text()
 with tempfile.TemporaryDirectory() as temp:
     directory = Path(temp)
     swift = directory / "Selector.swift"
     swift.write_text("import Foundation\n" + rules + "\nenum Replay {\n" + selector + "}\n")
     binary = directory / "benchmark"
     subprocess.run([root / "tools/agents/xcode-lock.sh", "swiftc", "-O", swift,
+                    root / "Banana/Model/PlanSearchIndex.swift",
                     Path(__file__).with_name("main.swift"), "-o", binary], check=True)
     results = json.loads(subprocess.check_output([binary]))
 report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip(),
           "referenceMatcher": args.reference_matcher,
-          "selectorSHA256": hashlib.sha256((rules + selector).encode()).hexdigest(),
+          "selectorSHA256": hashlib.sha256((rules + selector + index_source).encode()).hexdigest(),
           "fixtureSHA256": hashlib.sha256(Path(__file__).with_name("main.swift").read_bytes()).hexdigest(),
           "platform": [platform.machine(), platform.mac_ver()[0]],
           "scope": "Host Swift selector only. Synthetic in-memory occurrences; no debounce, rendering, provider or disk.",

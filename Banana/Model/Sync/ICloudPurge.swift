@@ -179,7 +179,7 @@ final class ICloudPurge {
         if step("iCloud Drive", &report) {
             if let documents = await deps.drive.documents(container: deps.container) {
                 for item in Self.driveItems {
-                    do { report.driveFiles += try await deps.drive.remove(documents.appendingPathComponent(item)) } catch {
+                    do { report.driveFiles += try await deps.drive.remove(documents.appending(path: item)) } catch {
                         report.failures.append("Drive \(item): \(error.localizedDescription)")
                     }
                 }
@@ -193,7 +193,7 @@ final class ICloudPurge {
             if let documents = await deps.drive.documents(container: legacy) {
                 report.legacyReachable = true
                 for item in Self.legacyDriveItems {
-                    do { report.legacyFiles += try await deps.drive.remove(documents.appendingPathComponent(item)) } catch {
+                    do { report.legacyFiles += try await deps.drive.remove(documents.appending(path: item)) } catch {
                         report.failures.append("legacy \(item): \(error.localizedDescription)")
                     }
                 }
@@ -238,7 +238,7 @@ final class ICloudPurge {
             if defaults.object(forKey: key) == nil { cleared += 1 }
         }
         for name in LocalState.files {
-            let url = deps.supportDirectory.appendingPathComponent(name)
+            let url = deps.supportDirectory.appending(path: name)
             if (try? FileManager.default.removeItem(at: url)) != nil { cleared += 1 }
         }
         return cleared

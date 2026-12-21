@@ -94,7 +94,7 @@ import Testing
     func execute(_ name: String, _ sql: String) throws {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        try #require(sqlite3_open(store.appending(path: name).path, &db) == SQLITE_OK)
+        try #require(sqlite3_open(store.appending(path: name).path(percentEncoded: false), &db) == SQLITE_OK)
         try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
     }
     try execute("ChatStorage.sqlite", """
@@ -147,7 +147,7 @@ import Testing
     try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: store) }
     var db: OpaquePointer?
-    try #require(sqlite3_open(store.appending(path: "wacli.db").path, &db) == SQLITE_OK)
+    try #require(sqlite3_open(store.appending(path: "wacli.db").path(percentEncoded: false), &db) == SQLITE_OK)
     defer { sqlite3_close(db) }
     let sql = """
     CREATE TABLE message_payload_purges(chat_jid TEXT,msg_id TEXT,PRIMARY KEY(chat_jid,msg_id));
@@ -224,7 +224,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: directory) }
     let file = directory.appending(path: "wacli.db")
     var db: OpaquePointer?
-    try #require(sqlite3_open(file.path,&db) == SQLITE_OK)
+    try #require(sqlite3_open(file.path(percentEncoded: false),&db) == SQLITE_OK)
     defer { sqlite3_close(db) }
     let schema = "PRAGMA journal_mode=WAL;CREATE TABLE group_participants(group_jid TEXT,user_jid TEXT,PRIMARY KEY(group_jid,user_jid));INSERT INTO group_participants VALUES('1@g.us','2@lid');"
     try #require(sqlite3_exec(db,schema,nil,nil,nil) == SQLITE_OK)
@@ -255,7 +255,7 @@ import Testing
     func execute(_ name: String, _ sql: String) throws {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        try #require(sqlite3_open(store.appending(path: name).path, &db) == SQLITE_OK)
+        try #require(sqlite3_open(store.appending(path: name).path(percentEncoded: false), &db) == SQLITE_OK)
         try #require(sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK)
     }
     try execute("ChatStorage.sqlite", """

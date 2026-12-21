@@ -58,7 +58,7 @@ final class MailVoiceAdapterManager: ObservableObject {
             return nil
         }
         return MacLocalInference.VoiceAdapterSelection(
-            directory: selection.directory.path,
+            directory: selection.directory.path(percentEncoded: false),
             digest: selection.digest
         )
     }
@@ -70,7 +70,7 @@ final class MailVoiceAdapterManager: ObservableObject {
             return nil
         }
         return MacLocalInference.VoiceAdapterSelection(
-            directory: sole.directory.path,
+            directory: sole.directory.path(percentEncoded: false),
             digest: sole.digest
         )
     }
@@ -219,7 +219,7 @@ final class MailVoiceAdapterManager: ObservableObject {
               let manifest = LocalModel.shared.manifest else { return }
         guard mlxServeSupportsLoRA() else { return }
         guard let runtimePython = MacLocalInference.runtimePython,
-              FileManager.default.isExecutableFile(atPath: runtimePython.path),
+              FileManager.default.isExecutableFile(atPath: runtimePython.path(percentEncoded: false)),
               let trainerScript = Bundle.main.url(forResource: "pi-voice-trainer", withExtension: "py") else { return }
         guard isOnACPower() else { return }
         guard !MacLocalInference.shared.isGeneratingOrBusy else { return }
@@ -341,15 +341,15 @@ final class MailVoiceAdapterManager: ObservableObject {
             isTraining = false
         }
 
-        let stagingRoot = store.stagingDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let outputDir = stagingRoot.appendingPathComponent("output", isDirectory: true)
-        let sftDataURL = stagingRoot.appendingPathComponent("sft_train.jsonl", isDirectory: false)
-        let logURL = stagingRoot.appendingPathComponent("trainer.log", isDirectory: false)
+        let stagingRoot = store.stagingDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        let outputDir = stagingRoot.appending(path: "output", directoryHint: .isDirectory)
+        let sftDataURL = stagingRoot.appending(path: "sft_train.jsonl", directoryHint: .notDirectory)
+        let logURL = stagingRoot.appending(path: "trainer.log", directoryHint: .notDirectory)
         defer { try? FileManager.default.removeItem(at: stagingRoot) }
 
         do {
             try FileManager.default.createDirectory(at: stagingRoot, withIntermediateDirectories: true)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagingRoot.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stagingRoot.path(percentEncoded: false))
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             var payload = Data()
@@ -358,28 +358,28 @@ final class MailVoiceAdapterManager: ObservableObject {
                 payload.append(0x0A)
             }
             try payload.write(to: sftDataURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sftDataURL.path)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sftDataURL.path(percentEncoded: false))
 
             let modelFolder = PinnedModelFiles.folder(for: manifest)
-            FileManager.default.createFile(atPath: logURL.path, contents: nil, attributes: [.posixPermissions: 0o600])
+            FileManager.default.createFile(atPath: logURL.path(percentEncoded: false), contents: nil, attributes: [.posixPermissions: 0o600])
             let logHandle = try FileHandle(forWritingTo: logURL)
             defer { try? logHandle.close() }
 
             let proc = Process()
             proc.executableURL = runtimePython
             proc.arguments = [
-                "-I", "-B", trainerScript.path,
+                "-I", "-B", trainerScript.path(percentEncoded: false),
                 "--parent-pid", String(ProcessInfo.processInfo.processIdentifier),
-                "--model", modelFolder.path,
-                "--sft-data", sftDataURL.path,
-                "--output-dir", outputDir.path,
+                "--model", modelFolder.path(percentEncoded: false),
+                "--sft-data", sftDataURL.path(percentEncoded: false),
+                "--output-dir", outputDir.path(percentEncoded: false),
                 "--num-layers", "8",
                 "--rank", "8",
                 "--scale", "2.0",
                 "--grad-checkpoint",
             ]
             proc.environment = [
-                "HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                "HOME": FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false),
                 "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                 "TMPDIR": NSTemporaryDirectory(),
                 "PYTHONUNBUFFERED": "1",
@@ -428,7 +428,7 @@ final class MailVoiceAdapterManager: ObservableObject {
             }
 
             guard !Task.isCancelled else { return false }
-            let validationURL = outputDir.appendingPathComponent("validation.json", isDirectory: false)
+            let validationURL = outputDir.appending(path: "validation.json", directoryHint: .notDirectory)
             guard exitStatus == 0 else {
                 let code = Self.safeErrorCode(logURL: logURL, validationURL: validationURL, exitStatus: exitStatus)
                 try? store.recordAttemptFailure(account: accountKey, nowMillis: Int64(Date().timeIntervalSince1970 * 1_000), reason: code)

@@ -3,7 +3,6 @@
 import Foundation
 import BackgroundTasks
 
-@available(iOS 26, *)
 @MainActor
 enum ContinuedTranscription {
 

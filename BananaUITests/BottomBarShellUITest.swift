@@ -448,6 +448,26 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertFalse(any(app, "shell.results").exists || any(app, "page.add.list").exists)
     }
 
+    func testAnEmptyQuickSearchSaysWhereItLookedBeforeOfferingWiderSearches() throws {
+        let app = try launch(["--tab", "mail", "--mail-fresh"])
+        let field = app.textFields["shell.field"]
+        field.tap()
+        field.typeText("zxqv987654")
+        let none = app.staticTexts["shell.results.none"]
+        XCTAssertTrue(none.waitForExistence(timeout: 8), app.debugDescription)
+        XCTAssertEqual(none.label, "No matches on this device")
+        let wider = any(app, "shell.more.mail")
+        XCTAssertTrue(wider.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertLessThan(none.frame.maxY, wider.frame.minY, "the result comes before the ways to search further")
+        let capture = XCTAttachment(screenshot: app.screenshot())
+        capture.name = "Empty quick search"
+        capture.lifetime = .keepAlways
+        add(capture)
+        wider.tap()
+        XCTAssertTrue(any(app, "mail.search.close").waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertEqual(field.value as? String, "zxqv987654", "the wider search keeps the words")
+    }
+
     func testResultsFromMailListMailFirstAndShowAllOpensMailsSearch() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh"])
         let field = app.textFields["shell.field"]

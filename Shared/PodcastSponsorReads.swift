@@ -292,7 +292,7 @@ struct PodcastSponsorLibrary: Codable, Sendable {
     }
 
     static func load(from directory: URL) -> PodcastSponsorLibrary {
-        let url = directory.appendingPathComponent(fileName)
+        let url = directory.appending(path: fileName)
         switch SnapshotLoader.load(from: url, as: PodcastSponsorLibrary.self) {
         case .loaded(let library): return library
         case .empty, .corrupt: return PodcastSponsorLibrary()
@@ -300,7 +300,7 @@ struct PodcastSponsorLibrary: Codable, Sendable {
     }
 
     func save(to directory: URL) throws {
-        let url = directory.appendingPathComponent(Self.fileName)
+        let url = directory.appending(path: Self.fileName)
         try JSONEncoder().encode(self).write(to: url, options: .atomic)
     }
 

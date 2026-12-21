@@ -81,7 +81,7 @@ final class SkipPlanStore {
     private var declaredDirty = false
 
     init(directory: URL? = nil) {
-        let dir = directory ?? AppSupport.directory.appendingPathComponent("AdSkip", isDirectory: true)
+        let dir = directory ?? AppSupport.directory.appending(path: "AdSkip", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.directory = dir
         loadCorrections()
@@ -89,9 +89,9 @@ final class SkipPlanStore {
         loadDeclared()
     }
 
-    private var plansURL: URL { directory.appendingPathComponent("skip-plans.json") }
-    private var declaredURL: URL { directory.appendingPathComponent("declared-ad-slots.json") }
-    private var correctionsURL: URL { directory.appendingPathComponent("skip-corrections.json") }
+    private var plansURL: URL { directory.appending(path: "skip-plans.json") }
+    private var declaredURL: URL { directory.appending(path: "declared-ad-slots.json") }
+    private var correctionsURL: URL { directory.appending(path: "skip-corrections.json") }
 
     func plan(for episodeID: String, audioByteCount: Int64?) -> EpisodeSkipPlan? {
         guard let stored = plans[episodeID] else { return nil }

@@ -81,6 +81,30 @@ final class TripTimeZoneTests: XCTestCase {
         XCTAssertTrue(["CEST", "Berlin"].contains(TripTimeZone.shortName(berlin, at: day(6))))
         XCTAssertFalse(TripTimeZone.shortName(kolkata, at: day(6)).isEmpty)
     }
+
+    func testDisplayNamesHideRawIANAIdentifiers() {
+        let en = Locale(identifier: "en_US")
+        let buenosAires = TimeZone(identifier: "America/Argentina/Buenos_Aires")!
+        let utc = TimeZone(identifier: "UTC")!
+
+        let nyName = TripTimeZone.displayName(newYork, at: day(6), locale: en)
+        XCTAssertTrue(nyName.hasPrefix("New York"))
+        XCTAssertFalse(nyName.contains("/"))
+        XCTAssertFalse(nyName.contains("_"))
+
+        let baName = TripTimeZone.displayName(buenosAires, at: day(6), locale: en)
+        XCTAssertTrue(baName.hasPrefix("Buenos Aires"))
+        XCTAssertFalse(baName.contains("/"))
+        XCTAssertFalse(baName.contains("_"))
+
+        let berlinName = TripTimeZone.displayName(berlin, at: day(6), locale: en)
+        XCTAssertTrue(berlinName.hasPrefix("Berlin"))
+        XCTAssertFalse(berlinName.contains("/"))
+
+        let utcName = TripTimeZone.displayName(utc, at: day(6), locale: en)
+        XCTAssertFalse(utcName.isEmpty)
+        XCTAssertFalse(utcName.contains("/"))
+    }
     func testSameArrivalOffsetDoesNotHideDifferentDSTDuringStay() throws {
         let bogota = TimeZone(identifier: "America/Bogota")!
         let arrival = try Date("2027-03-10T15:00:00Z", strategy: .iso8601)

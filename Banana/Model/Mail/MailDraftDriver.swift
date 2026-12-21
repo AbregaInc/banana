@@ -12,15 +12,17 @@ actor MailDraftDriver {
     private let token: @Sendable (String) async throws -> String
     private let allowed: @Sendable (String) async -> Bool
     private let compose: @Sendable (MailDraftRecord.Snapshot) throws -> GmailDraftComposition
+    private let sendAs: @Sendable (String) async -> Set<String>
     private let changed: @Sendable (MailDraftRecord, _ becamePending: Bool) -> Void
     private var running = Set<MailDraftID>()
     init(scope: String, store: MailIntentStore, api: any GmailDraftAPI,
          token: @escaping @Sendable (String) async throws -> String,
          allowed: @escaping @Sendable (String) async -> Bool,
          compose: @escaping @Sendable (MailDraftRecord.Snapshot) throws -> GmailDraftComposition,
+         sendAs: @escaping @Sendable (String) async -> Set<String> = { _ in [] },
          changed: @escaping @Sendable (MailDraftRecord, Bool) -> Void = { _, _ in }) {
         self.scope = scope; self.store = store; self.api = api; self.token = token
-        self.allowed = allowed; self.compose = compose; self.changed = changed
+        self.allowed = allowed; self.compose = compose; self.sendAs = sendAs; self.changed = changed
     }
     func record(_ id: MailDraftID) async throws -> MailDraftRecord? { try await store.draftRecord(scope: scope, id: id) }
     func create(_ draft: MailDraft, inReplyTo: String? = nil, forwardMessageID: String? = nil,
@@ -104,7 +106,7 @@ actor MailDraftDriver {
     func conversationsWithDrafts(among conversations: [MailConversationID]) async throws -> Set<MailConversationID> {
         try await store.conversationsWithDrafts(scope: scope, among: conversations)
     }
-    func draftStates(among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
+    func draftStates(among conversations: [MailConversationID]) async throws -> (active: Set<MailConversationID>, aiActive: Set<MailConversationID>, suppressed: Set<MailConversationID>) {
         try await store.draftStates(scope: scope, among: conversations)
     }
     func page(account: String?, outbox: Bool, before: MailOrderKey?, limit: Int) async throws -> [MailDraftRecord] {
@@ -118,14 +120,16 @@ actor MailDraftDriver {
         guard await allowed(account) else { return nil }
         let reference = try await token(account)
         let page = try await api.drafts(token: reference, pageToken: pageToken)
+        let aliases = await sendAs(account)
         for item in page.drafts ?? [] {
             try Task.checkCancellation()
             guard await allowed(account) else { return nil }
             guard let remoteID = item.id, let messageID = item.message?.id else { continue }
             let existing = try await store.draftRecord(scope: scope, account: account, remoteID: remoteID)
             if let scan { try await store.markDraftSeen(scope: scope, account: account, remoteID: remoteID, scan: scan) }
-            if existing?.remote?.message.id == messageID,
-               existing?.snapshot.format != .foreign || existing?.snapshot.importRules == Self.importRules { continue }
+            if let existing, existing.remote?.message.id == messageID,
+               existing.snapshot.format != .foreign || (existing.snapshot.importRules == Self.importRules
+                   && !aliases.contains(existing.snapshot.from.address.lowercased())) { continue }
             if existing?.pending != nil { continue }
             let wire = try await api.draft(token: reference, id: remoteID)
             guard wire.id == remoteID, await allowed(account) else { continue }
@@ -206,7 +210,8 @@ actor MailDraftDriver {
         }
         let editable = extracted.html.flatMap { try? MailHTMLPreparer.editableDraftHTML($0) }
         let references = headers.value("References")?.split(whereSeparator: \.isWhitespace).map(String.init)
-        let canEditDirectly = Self.editableDraftMIME(payload) && Self.bananaCanWrite(headers, account: account)
+        let aliases = await sendAs(account)
+        let canEditDirectly = Self.editableDraftMIME(payload) && Self.bananaCanWrite(headers, account: account, aliases: aliases)
         func people(_ name: String) -> [MailPerson] {
             headers.addresses(name).mailboxes.map {
                 MailPerson(name: MailAddressRules.displayName($0.name, address: $0.address), address: $0.address,
@@ -268,9 +273,10 @@ actor MailDraftDriver {
         return written == found
     }
 
-    static func bananaCanWrite(_ headers: MessageHeaders, account: String) -> Bool {
-        (headers.value("From") == nil || headers.sender != nil)
-            && (headers.sender?.key ?? account.lowercased()) == account.lowercased()
+    static func bananaCanWrite(_ headers: MessageHeaders, account: String, aliases: Set<String> = []) -> Bool {
+        let sender = headers.sender?.key ?? account.lowercased()
+        return (headers.value("From") == nil || headers.sender != nil)
+            && (sender == account.lowercased() || aliases.contains(sender))
             && ["To", "Cc", "Bcc", "Reply-To"].allSatisfy {
                 let list = headers.addresses($0)
                 return list.isComplete && !list.hasGroup

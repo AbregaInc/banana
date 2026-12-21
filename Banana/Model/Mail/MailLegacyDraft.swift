@@ -24,8 +24,8 @@ struct MailLegacyDraft: Decodable {
         }
         let files = content.attachments.map { attachment in
             MailDraftAttachment(id: attachment.id, name: attachment.filename, bytes: attachment.size,
-                file: attachment.source == nil ? attachmentsDirectory.appendingPathComponent(content.localID, isDirectory: true)
-                    .appendingPathComponent(attachment.id) : nil, isExecutable: false)
+                file: attachment.source == nil ? attachmentsDirectory.appending(path: content.localID, directoryHint: .isDirectory)
+                    .appending(path: attachment.id) : nil, isExecutable: false)
         }
         let bodyBytes = content.body.blocks.reduce(0) { total, block in
             min(MailTuning.maxEncodedBytes + 1, total + block.runs.reduce(1) {

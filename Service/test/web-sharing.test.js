@@ -829,3 +829,47 @@ test('feeds: signatures use a key per purpose; links signed with TOKEN_KEY itsel
   oldImage.searchParams.set('sig', legacyBlob.replace(/^./, c => c === '0' ? '1' : '0'));
   assert.equal((await f.s.app.request(oldImage)).status, 401);
 });
+
+test('shared records endpoint filters by date window, validates bounds, and enforces sharing and Health consent', async () => {
+  const f = await fixture();
+  const base = Date.UTC(2026, 9, 19, 12, 0, 0);
+  const dayStart = Date.UTC(2026, 9, 19, 0, 0, 0), dayEnd = dayStart + 86_400_000;
+  await f.put('food.meal', 'meal-old', { date: dayStart - 3600000, name: 'Yesterday' });
+  await f.put('food.meal', 'meal-now', { date: base, name: 'Today' });
+  await f.put('food.dose', 'dose-old', { day: '20261018', date: dayStart - 3600000, status: 'taken' });
+  await f.put('food.dose', 'dose-now', { day: '20261019', date: base, status: 'taken' });
+  await f.put('food.dose', 'dose-fallback', { date: base + 1000, status: 'taken' });
+  await f.put('plan.override', 'r|main|2026-10-18', { completed: { at: dayStart - 3600000 } });
+  await f.put('plan.override', 'r|main|2026-10-19', { completed: { at: base } });
+
+  const p = policy('nutrition', 'personalPlan');
+  const d = await f.draft(p); await f.send(d);
+  const guest = await f.login('trainer', d.id);
+  const read = query => f.call('GET', `/app/api/shared/${d.id}/records?${query}`, null, guest.cookie);
+
+  assert.equal((await read(`type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`)).status, 403);
+  assert.equal((await read('type=food.meal&from=200&to=100')).status, 400);
+  assert.equal((await read('type=food.meal&from=bad&to=100')).status, 400);
+  assert.equal((await read('type=plan.override&fromDay=2026-10-20&toDay=2026-10-19')).status, 400);
+  assert.equal((await read('type=plan.override&from=100&to=200')).status, 400);
+
+  const meals = await (await read(`type=food.meal&from=${dayStart}&to=${dayEnd}`)).json();
+  assert.deepEqual(meals.records.map(r => r.id), ['meal-now']);
+  assert.equal(meals.next, null);
+
+  const overrides = await (await read('type=plan.override&fromDay=2026-10-19&toDay=2026-10-19')).json();
+  assert.deepEqual(overrides.records.map(r => r.id), ['r|main|2026-10-19']);
+  assert.equal(overrides.next, null);
+
+  const withTaken = policy('nutrition', 'taken');
+  const d2 = await f.draft(withTaken); await f.send(d2);
+  const guest2 = await f.login('trainer', d2.id);
+  const doses = await (await f.call('GET', `/app/api/shared/${d2.id}/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`, null, guest2.cookie)).json();
+  assert.deepEqual(doses.records.map(r => r.id).sort(), ['dose-fallback', 'dose-now']);
+  assert.equal(doses.next, null);
+
+  await f.space.withdrawConsent('health');
+  assert.deepEqual((await (await read(`type=food.meal&from=${dayStart}&to=${dayEnd}`)).json()).records, []);
+  assert.deepEqual((await (await f.call('GET', `/app/api/shared/${d2.id}/records?type=food.dose&fromDay=2026-10-19&toDay=2026-10-19&from=${dayStart}&to=${dayEnd}`, null, guest2.cookie)).json()).records, []);
+});
+

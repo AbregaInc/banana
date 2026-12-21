@@ -335,6 +335,7 @@ final class MailComposerBoxUITest: MailUITestCase {
         options.tap()
         app.buttons["Send and archive"].firstMatch.tap()
         XCTAssertTrue(waitUntil(timeout: 5) { send.label == "Send and archive" })
+        XCTAssertTrue(send.isHittable)
         send.tap()
         XCTAssertTrue(waitForToast(containing: "Sending"), "sent, with Undo\n\(app.debugDescription)")
         XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5))
@@ -362,5 +363,116 @@ final class MailComposerBoxUITest: MailUITestCase {
         grip.press(forDuration: 0.05, thenDragTo: grip.withOffset(CGVector(dx: 0, dy: 700)), withVelocity: .fast, thenHoldForDuration: 0)
         XCTAssertTrue(waitGone(element(MailID.composerBody), timeout: 5), "put away\n\(app.debugDescription)")
         XCTAssertTrue(element(MailID.draftMarker).waitForExistence(timeout: 5), "the draft is kept and marked in the conversation")
+    }
+
+    private func chooseDockedFrom(_ address: String) {
+        let from = element(MailID.composerFrom)
+        XCTAssertTrue(from.waitForExistence(timeout: 5))
+        from.tap()
+        let identified = element(MailID.composerFromChoice(address))
+        if identified.waitForExistence(timeout: 2) {
+            identified.tap()
+        } else {
+            let item = app.buttons[address].firstMatch
+            XCTAssertTrue(item.waitForExistence(timeout: 5), "\(address) in docked From menu\n\(app.debugDescription)")
+            item.tap()
+        }
+    }
+
+    private func replyStyleChoice(_ title: String) -> XCUIElement {
+        let identified = element(MailID.composerReplyStyleChoice(title))
+        if identified.waitForExistence(timeout: 1) { return identified }
+        return menuItem(title)
+    }
+
+    func testDockedAndFullReplyFromSwitchingWithoutHeaderOverlap() {
+        launchShell()
+        let handle = openReply()
+        let from = element(MailID.composerFrom)
+        let expand = element(MailID.composerExpand)
+        XCTAssertTrue(from.waitForExistence(timeout: 5), "From shows in docked header\n\(app.debugDescription)")
+        XCTAssertEqual(from.label, "From noor@plan.example")
+        XCTAssertTrue(from.isHittable)
+        XCTAssertFalse(from.frame.intersects(handle.frame), "docked From must not overlap drag handle")
+        XCTAssertFalse(from.frame.intersects(expand.frame), "docked From must not overlap expand button")
+        XCTAssertFalse(handle.frame.intersects(expand.frame), "drag handle must not overlap expand button")
+
+        let replyStyle = element(MailID.composerReplyStyle)
+        XCTAssertTrue(replyStyle.waitForExistence(timeout: 5))
+        replyStyle.tap()
+        let replyAllItem = replyStyleChoice("Reply all")
+        XCTAssertTrue(replyAllItem.waitForExistence(timeout: 3))
+        XCTAssertTrue(replyStyleChoice("Reply").exists)
+        XCTAssertTrue(replyStyleChoice("Forward").exists)
+        XCTAssertFalse(app.buttons["hello@plan.example"].exists, "reply style menu must not contain From items")
+        XCTAssertFalse(app.buttons["noor@work.example"].exists, "reply style menu must not contain From items")
+        replyAllItem.tap()
+
+        chooseDockedFrom("hello@plan.example")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From hello@plan.example" })
+        snap("docked-from-switched")
+
+        expand.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).frame.minY > self.element(MailID.composerHandle).frame.maxY })
+        XCTAssertEqual(element(MailID.composerFrom).label, "From hello@plan.example")
+        XCTAssertTrue(proseExists(containing: "I read this address every morning.", timeout: 5))
+        snap("full-from-row")
+
+        element(MailID.composerFrom).tap()
+        let primaryChoice = element(MailID.composerFromChoice("noor@plan.example"))
+        XCTAssertTrue(primaryChoice.waitForExistence(timeout: 5))
+        primaryChoice.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From noor@plan.example" })
+        XCTAssertTrue(proseExists(containing: "Abrega Inc. \u{00B7} plan.example", timeout: 5))
+
+        expand.tap()
+        XCTAssertTrue(waitUntil(timeout: 5) { abs(self.element(MailID.composerFrom).frame.midY - self.element(MailID.composerHandle).frame.midY) < 12 })
+        XCTAssertEqual(element(MailID.composerFrom).label, "From noor@plan.example")
+    }
+
+    func testNewMessageShowsFromInDockedHeaderAndNotInToRow() {
+        launchShell()
+        if isPad {
+            element("mail.more").tap()
+            let new = app.buttons["New message"].firstMatch
+            XCTAssertTrue(new.waitForExistence(timeout: 5))
+            new.tap()
+        } else {
+            app.buttons["mail.conversation.back"].tap()
+            app.buttons["mail.list.compose"].tap()
+        }
+        let handle = element(MailID.composerHandle)
+        let from = element(MailID.composerFrom)
+        let expand = element(MailID.composerExpand)
+        let to = app.textFields[MailID.composerTo].firstMatch
+        XCTAssertTrue(handle.waitForExistence(timeout: 5))
+        XCTAssertTrue(from.waitForExistence(timeout: 5))
+        XCTAssertTrue(to.waitForExistence(timeout: 5))
+        XCTAssertEqual(from.label, "From noor@plan.example")
+        XCTAssertLessThan(from.frame.maxY, to.frame.minY + 1, "docked From sits in the header above the To row")
+        XCTAssertFalse(from.frame.intersects(handle.frame))
+        XCTAssertFalse(from.frame.intersects(expand.frame))
+        snap("new-message-docked-from")
+
+        chooseDockedFrom("hello@plan.example")
+        XCTAssertTrue(waitUntil(timeout: 5) { self.element(MailID.composerFrom).label == "From hello@plan.example" })
+        expand.tap()
+        XCTAssertTrue(proseExists(containing: "I read this address every morning.", timeout: 5))
+    }
+
+    func testDockedHeaderFromDoesNotOverlapAtLargeText() {
+        launchShell(largeText: true)
+        let handle = openReply()
+        let from = element(MailID.composerFrom)
+        let expand = element(MailID.composerExpand)
+        XCTAssertTrue(from.waitForExistence(timeout: 5))
+        let window = app.windows.firstMatch.frame
+        XCTAssertTrue(window.contains(from.frame))
+        XCTAssertTrue(window.contains(handle.frame))
+        XCTAssertTrue(window.contains(expand.frame))
+        XCTAssertFalse(from.frame.intersects(handle.frame))
+        XCTAssertFalse(from.frame.intersects(expand.frame))
+        XCTAssertFalse(handle.frame.intersects(expand.frame))
+        snap("docked-from-large-text")
     }
 }

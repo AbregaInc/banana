@@ -43,6 +43,7 @@ struct NotesView: View {
     }
     @State private var loadedPage: PageSnapshot?
     @State private var pageOffset = 0
+    @State private var retryAttempt = 0
     @State private var isLoading = true
     @State private var showLoading = false
     @State private var pageError: String?
@@ -56,18 +57,11 @@ struct NotesView: View {
     private var archivedPage: [VoiceNote] { displayedPage?.archived.rows ?? [] }
     private var query: QueryKey {
         QueryKey(revision: store.revision, search: search, filter: filter, day: filter.interval()?.start,
-                 archived: includesArchived, offset: pageOffset)
+                 archived: includesArchived, offset: pageOffset, retryAttempt: retryAttempt)
     }
     private var hasArchived: Bool { store.archivedCount > 0 }
     private var includesArchived: Bool { filter.value("archived") == "true" || (filter.value("archived") == nil && (smart.settings.showArchivedNotes || !filter.isEmpty)) }
-    fileprivate struct QueryKey: Hashable {
-        let revision: Int
-        let search: String
-        let filter: LiveFilter
-        let day: Date?
-        let archived: Bool
-        let offset: Int
-    }
+    fileprivate typealias QueryKey = NotesQueryKey
     fileprivate struct PageSnapshot {
         let query: QueryKey
         let active: NoteRepository.Page
@@ -128,14 +122,36 @@ struct NotesView: View {
             #endif
         }
         .safeAreaInset(edge: .top) {
-            if let error = store.reminderWriteError {
-                HStack {
-                    Text(error).font(.caption)
-                    Spacer()
-                    Button("Retry") { store.retryReminderWrites() }
+            if store.storageError != nil || store.reminderWriteError != nil {
+                VStack(spacing: 0) {
+                    if let error = store.storageError {
+                        HStack(spacing: DS.Space.s) {
+                            Text(error)
+                                .font(.callout)
+                                .foregroundStyle(.red)
+                            Spacer(minLength: DS.Space.s)
+                            Button("Retry") {
+                                pageError = nil
+                                retryAttempt += 1
+                                Task { await store.refreshFromCloud(force: true) }
+                            }
+                            .buttonStyle(.secondarySmall)
+                            .accessibilityIdentifier("notes.storageError.retry")
+                        }
+                        .padding()
+                        .background(.regularMaterial)
+                        .accessibilityIdentifier("notes.storageError")
+                    }
+                    if let error = store.reminderWriteError {
+                        HStack {
+                            Text(error).font(.caption)
+                            Spacer()
+                            Button("Retry") { store.retryReminderWrites() }
+                        }
+                        .padding().background(.regularMaterial)
+                        .accessibilityIdentifier("notes.reminderWriteBack.pending")
+                    }
                 }
-                .padding().background(.regularMaterial)
-                .accessibilityIdentifier("notes.reminderWriteBack.pending")
             }
         }
         .onAppear { RenderStats.note("Notes.appear") }
@@ -155,6 +171,7 @@ struct NotesView: View {
             }
             let _ = RenderStats.note("Notes.loadPage")
             isLoading = true
+            pageError = nil
             let offset = request.offset
             do {
                 try Task.checkCancellation()
@@ -176,7 +193,7 @@ struct NotesView: View {
                 pageError = nil
             } catch {
                 guard !Task.isCancelled else { return }
-                pageError = error.localizedDescription
+                pageError = NotesErrorFeedback.loadErrorMessage(for: error)
             }
             isLoading = false
         }
@@ -189,10 +206,24 @@ struct NotesView: View {
             showLoading = true
         }
         .overlay {
-            if showLoading && isLoading && filteredNotes.isEmpty && archivedNotes.isEmpty {
+            if showLoading && isLoading && pageError == nil && filteredNotes.isEmpty && archivedNotes.isEmpty {
                 ProgressView("Loading notes…")
             }
-            if let pageError { ContentUnavailableView("Notes unavailable", systemImage: "exclamationmark.triangle", description: Text(pageError)) }
+            if let pageError {
+                ContentUnavailableView {
+                    Label("Couldn\u{2019}t load notes", systemImage: "exclamationmark.triangle")
+                } description: {
+                    Text(pageError)
+                } actions: {
+                    Button("Try again") {
+                        self.pageError = nil
+                        retryAttempt += 1
+                    }
+                    .buttonStyle(.primary)
+                    .accessibilityIdentifier("notes.error.retry")
+                }
+                .accessibilityIdentifier("notes.error")
+            }
         }
         .sheet(item: Binding(
             get: { shell.state.noteComposer.map(NoteComposerTarget.init(id:)) },
@@ -257,12 +288,10 @@ struct NotesView: View {
         .navigationSplitViewStyle(.balanced)
     }
 
-    private var inColumn: Bool { layoutClass == .regular }
-
     private var notesList: some View {
             List {
                 if filteredNotes.isEmpty && archivedNotes.isEmpty {
-                    if !waitingForFirstPage {
+                    if NotesEmptyState.shouldShowEmptyState(isEmpty: true, waitingForFirstPage: waitingForFirstPage, pageError: pageError) {
                         emptyState
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
@@ -380,7 +409,9 @@ struct NotesView: View {
                 VStack(spacing: 0) {
                     filterBar
                     if filteredNotes.isEmpty && archivedNotes.isEmpty {
-                        if !waitingForFirstPage { emptyState }
+                        if NotesEmptyState.shouldShowEmptyState(isEmpty: true, waitingForFirstPage: waitingForFirstPage, pageError: pageError) {
+                            emptyState
+                        }
                     } else {
                         List(selection: Binding(get: { selection }, set: { selection = $0 })) {
                             ForEach(filteredNotes) { note in
@@ -506,20 +537,6 @@ struct NotesView: View {
 
     #endif
 
-    private var macHeader: some View {
-        HStack(spacing: DS.Space.s) {
-            Text("Notes").font(.headline)
-            if let displayedPage {
-                Text("\(displayedPage.active.total + displayedPage.archived.total)")
-                    .font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
-            }
-            Spacer()
-            syncIndicator
-        }
-        .padding(.horizontal, DS.Space.l)
-        .frame(height: DS.Mail.header)
-    }
-
     @ViewBuilder private var syncIndicator: some View {
         switch store.syncState {
         case .syncing:
@@ -531,31 +548,29 @@ struct NotesView: View {
         case .unavailable:
             Image(systemName: "icloud.slash")
                 .foregroundStyle(.secondary)
-                .help("iCloud notes are unavailable in this build or account")
+                .help(NotesSyncIndicatorText.unavailableHelp)
         case .idle:
             EmptyView()
         }
     }
 
     private var emptyState: some View {
-        let searching = !filter.isEmpty || !search.isEmpty
-        let archivedOnly = !searching && hasArchived && !includesArchived && store.archivedCount == store.noteCount
+        let state = NotesEmptyState.resolve(
+            search: search,
+            hasArchived: hasArchived && store.archivedCount == store.noteCount,
+            showingArchived: includesArchived,
+            isFiltered: !filter.isEmpty
+        )
         return ContentUnavailableView {
-            if archivedOnly {
-                Label("All notes are archived", systemImage: "archivebox")
-            } else {
-                Label(searching ? "No matching notes" : "No notes yet", systemImage: "quote.bubble")
-            }
+            Label(state.title, systemImage: state.showsShowArchivedButton ? "archivebox" : "quote.bubble")
         } description: {
-            if searching {
-                Text("Try a podcast name, episode title, or words from the note.")
-            }
+            if let description = state.description { Text(description) }
         } actions: {
-            if archivedOnly {
+            if state.showsShowArchivedButton {
                 archivedToggleButton
                     .buttonStyle(.secondary)
                     .accessibilityIdentifier("notes.empty.showArchived")
-            } else if !searching && !hasArchived {
+            } else if state.showsWriteButton {
                 Button("Write a note", action: writeNote)
                     .buttonStyle(.primary)
                     .accessibilityIdentifier("notes.empty.write")
@@ -666,10 +681,15 @@ private struct VoiceNoteDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var audioPlayer: AVAudioPlayer?
     @State private var playing = false
+    @State private var loadingAudio = false
+    @State private var audioFetchTask: Task<Void, Never>?
+    @State private var audioFetchID: UUID?
+    @State private var audioError: String?
+    @State private var lastAudioTargetSecond: Int?
+    @State private var contextError: String?
     @State private var audioPosition: TimeInterval = 0
-    @State private var confirmDelete = false
     @State private var position: ScrollPosition
-    @State private var userNotesDraft = ""
+    @State private var notesDraft: PersonalNotesDraftState
     @State private var renamingSpeakerID: Int?
     @State private var speakerNameDraft = ""
     #if BANANA_AI
@@ -683,7 +703,7 @@ private struct VoiceNoteDetailView: View {
     init(noteID: UUID) {
         self.noteID = noteID
         _position = State(initialValue: ScrollPosition(y: NotesPresentation.shared.offsets[noteID] ?? 0))
-        _userNotesDraft = State(initialValue: VoiceNoteStore.shared.note(noteID)?.userNotes ?? "")
+        _notesDraft = State(initialValue: PersonalNotesDraftState(draft: VoiceNoteStore.shared.note(noteID)?.userNotes ?? ""))
     }
     @State private var ticker: AnyCancellable?
 
@@ -735,10 +755,18 @@ private struct VoiceNoteDetailView: View {
                 }
                 #endif
                 .onAppear {
-                    userNotesDraft = note.userNotes ?? ""
+                    notesDraft.syncFromStoreIfSafe(note.userNotes, storageError: store.storageError)
                 }
                 .onChange(of: note.id) { _, _ in
-                    userNotesDraft = store.note(noteID)?.userNotes ?? ""
+                    notesDraft.resetForNote(store.note(noteID)?.userNotes)
+                    cancelAudioFetch()
+                    audioPlayer?.stop()
+                    audioPlayer = nil
+                    playing = false
+                    audioPosition = 0
+                    audioError = nil
+                    lastAudioTargetSecond = nil
+                    contextError = nil
                 }
                 .alert(
                     "Rename speaker",
@@ -772,6 +800,7 @@ private struct VoiceNoteDetailView: View {
             if isPlaying { startTicker() } else { stopTicker() }
         }
         .onDisappear {
+            cancelAudioFetch()
             stopTicker()
             audioPlayer?.stop()
         }
@@ -854,12 +883,21 @@ private struct VoiceNoteDetailView: View {
             }
 
             HStack(spacing: DS.Space.m) {
-                if !note.isWritten && store.hasAudio(for: note) {
+                if canPlayAudio(note) {
                     Button { toggleAudio(note) } label: {
-                        Label(playing ? "Pause recording" : "Play recording",
-                              systemImage: playing ? "pause.fill" : "play.fill")
+                        if loadingAudio {
+                            HStack(spacing: DS.Space.s) {
+                                ProgressView().controlSize(.small)
+                                Text("Downloading audio…")
+                            }
+                        } else {
+                            Label(playing ? "Pause recording" : "Play recording",
+                                  systemImage: playing ? "pause.fill" : "play.fill")
+                        }
                     }
                     .buttonStyle(.primary)
+                    .disabled(loadingAudio)
+                    .accessibilityIdentifier("note.audio.play")
                 }
                 #if BANANA_AI
                 Button { askingBanana = true } label: {
@@ -870,7 +908,27 @@ private struct VoiceNoteDetailView: View {
                 #endif
             }
 
-            if !note.isWritten && store.hasAudio(for: note), let audioPlayer, audioPlayer.duration > 0 {
+            if let audioError {
+                HStack(spacing: DS.Space.s) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.red)
+                    Text(audioError)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                    Spacer(minLength: DS.Space.s)
+                    Button("Retry") {
+                        retryAudioPlayback(note)
+                    }
+                    .buttonStyle(.secondarySmall)
+                    .disabled(loadingAudio)
+                    .accessibilityIdentifier("note.audio.retry")
+                }
+                .padding(DS.Space.m)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityIdentifier("note.audio.error")
+            }
+
+            if canPlayAudio(note), let audioPlayer, audioPlayer.duration > 0 {
                 VStack(spacing: 4) {
                     Slider(value: Binding(
                         get: { min(audioPosition, audioPlayer.duration) },
@@ -987,16 +1045,32 @@ private struct VoiceNoteDetailView: View {
             Text("Personal notes")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-            TextEditor(text: $userNotesDraft)
+            TextEditor(text: Binding(
+                get: { notesDraft.draft },
+                set: { text in notesDraft.edit(text) { store.updateUserNotes(note.id, to: $0) } }
+            ))
                 .font(.body)
                 .frame(minHeight: 88)
                 .scrollContentBackground(.hidden)
                 .padding(8)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .onChange(of: userNotesDraft) { _, updated in
-                    store.updateUserNotes(note.id, to: updated)
-                }
                 .accessibilityIdentifier("note.userNotes")
+            if let error = notesDraft.saveError {
+                HStack(spacing: DS.Space.s) {
+                    Text(error)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                    Spacer(minLength: DS.Space.s)
+                    Button("Retry") {
+                        notesDraft.retry { store.updateUserNotes(note.id, to: $0) }
+                    }
+                    .buttonStyle(.secondarySmall)
+                    .accessibilityIdentifier("note.userNotes.retry")
+                }
+                .padding(DS.Space.m)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityIdentifier("note.userNotes.error")
+            }
         }
     }
 
@@ -1020,7 +1094,7 @@ private struct VoiceNoteDetailView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                         .buttonStyle(.plain)
-                        .disabled(!store.hasAudio(for: note))
+                        .disabled(!canPlayAudio(note) || loadingAudio)
 
                         VStack(alignment: .leading, spacing: 2) {
                             if let speakerID = turn.speakerID {
@@ -1079,35 +1153,120 @@ private struct VoiceNoteDetailView: View {
                 }
                 .buttonStyle(.secondary)
             }
+            if let contextError {
+                Label(contextError, systemImage: "exclamationmark.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("note.context.error")
+            }
         }
         .padding(DS.Space.l)
         .dsCard()
     }
 
+    private func canPlayAudio(_ note: VoiceNote) -> Bool {
+        guard !note.isWritten else { return false }
+        if store.hasAudio(for: note) { return true }
+        return SpaceSyncFlag.isOn && store.audioURL(for: note) != nil
+    }
+
+    private func cancelAudioFetch() {
+        audioFetchTask?.cancel()
+        audioFetchTask = nil
+        audioFetchID = nil
+        loadingAudio = false
+    }
+
+    private func retryAudioPlayback(_ note: VoiceNote) {
+        if let second = lastAudioTargetSecond {
+            playFromTimestamp(note, second: second)
+        } else {
+            toggleAudio(note)
+        }
+    }
+
+    private func fetchAndPlayAudio(_ note: VoiceNote, targetSecond: Int?) {
+        guard audioFetchTask == nil else {
+            if let targetSecond { lastAudioTargetSecond = max(0, targetSecond) }
+            return
+        }
+        let fetchID = UUID()
+        audioFetchID = fetchID
+        loadingAudio = true
+        audioError = nil
+        lastAudioTargetSecond = targetSecond.map { max(0, $0) }
+        audioFetchTask = Task { @MainActor in
+            defer {
+                if audioFetchID == fetchID {
+                    loadingAudio = false
+                    audioFetchTask = nil
+                    audioFetchID = nil
+                }
+            }
+            let fetched = await store.ensureAudio(for: note)
+            guard !Task.isCancelled else { return }
+            guard let fetched else {
+                audioError = NotesAudioFeedback.downloadFailedMessage
+                return
+            }
+            do {
+                let player = try AVAudioPlayer(contentsOf: fetched)
+                audioPlayer = player
+                startPlayback(player, at: lastAudioTargetSecond)
+            } catch {
+                playing = false
+                audioError = NotesAudioFeedback.playbackErrorMessage(for: error)
+            }
+        }
+    }
+
+    private func startPlayback(_ player: AVAudioPlayer, at targetSecond: Int?) {
+        if let targetSecond {
+            let clamped = min(TimeInterval(max(0, targetSecond)), max(0, player.duration - 0.1))
+            player.currentTime = clamped
+            audioPosition = player.currentTime
+        } else if player.currentTime >= player.duration {
+            player.currentTime = 0
+        }
+        if player.play() {
+            playing = true
+            audioError = nil
+        } else {
+            playing = false
+            audioError = NotesAudioFeedback.couldNotStartPlaybackMessage
+        }
+    }
+
     private func playFromTimestamp(_ note: VoiceNote, second: Int) {
-        let targetTime = TimeInterval(max(0, second))
+        let clampedSecond = max(0, second)
+        lastAudioTargetSecond = clampedSecond
+        audioError = nil
+        if audioFetchTask != nil { return }
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         #endif
-        if audioPlayer == nil, let url = store.audioURL(for: note) {
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
-                Task { @MainActor in
-                    guard let fetched = await store.ensureAudio(for: note) else { return }
-                    audioPlayer = try? AVAudioPlayer(contentsOf: fetched)
-                    audioPlayer?.currentTime = targetTime
-                    audioPlayer?.play()
-                    audioPosition = targetTime
-                    playing = audioPlayer?.isPlaying == true
-                }
+        if audioPlayer == nil {
+            guard let url = store.audioURL(for: note) else {
+                audioError = NotesAudioFeedback.unavailableMessage
                 return
             }
-            audioPlayer = try? AVAudioPlayer(contentsOf: url)
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                fetchAndPlayAudio(note, targetSecond: clampedSecond)
+                return
+            }
+            do {
+                audioPlayer = try AVAudioPlayer(contentsOf: url)
+            } catch {
+                playing = false
+                audioError = NotesAudioFeedback.playbackErrorMessage(for: error)
+                return
+            }
         }
-        guard let audioPlayer else { return }
-        audioPlayer.currentTime = min(targetTime, max(0, audioPlayer.duration - 0.1))
-        audioPosition = audioPlayer.currentTime
-        audioPlayer.play()
-        playing = audioPlayer.isPlaying
+        guard let audioPlayer else {
+            audioError = NotesAudioFeedback.unavailableMessage
+            return
+        }
+        startPlayback(audioPlayer, at: clampedSecond)
     }
 
     private func toggleAudio(_ note: VoiceNote) {
@@ -1116,36 +1275,48 @@ private struct VoiceNoteDetailView: View {
             playing = false
             return
         }
+        if audioFetchTask != nil { return }
+        lastAudioTargetSecond = nil
+        audioError = nil
         #if os(iOS)
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         #endif
-        if audioPlayer == nil, let url = store.audioURL(for: note) {
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
-                Task { @MainActor in
-                    guard let fetched = await store.ensureAudio(for: note) else { return }
-                    audioPlayer = try? AVAudioPlayer(contentsOf: fetched)
-                    audioPlayer?.play()
-                    playing = audioPlayer?.isPlaying == true
-                }
+        if audioPlayer == nil {
+            guard let url = store.audioURL(for: note) else {
+                audioError = NotesAudioFeedback.unavailableMessage
                 return
             }
-            audioPlayer = try? AVAudioPlayer(contentsOf: url)
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
+                fetchAndPlayAudio(note, targetSecond: nil)
+                return
+            }
+            do {
+                audioPlayer = try AVAudioPlayer(contentsOf: url)
+            } catch {
+                playing = false
+                audioError = NotesAudioFeedback.playbackErrorMessage(for: error)
+                return
+            }
         }
-        if let audioPlayer, audioPlayer.currentTime >= audioPlayer.duration {
-            audioPlayer.currentTime = 0
+        guard let audioPlayer else {
+            audioError = NotesAudioFeedback.unavailableMessage
+            return
         }
-        audioPlayer?.play()
-        playing = audioPlayer?.isPlaying == true
+        startPlayback(audioPlayer, at: nil)
     }
 
     private func playFromContext(_ context: VoiceNote.Context) {
         guard let episodeID = context.episodeID else { return }
         for podcast in library.podcasts {
             guard let episode = podcast.episode(episodeID) else { continue }
+            contextError = nil
             player.play(episode, in: podcast, autoSleepEligible: false)
             if let timestamp = context.timestamp { player.seek(to: timestamp) }
             return
         }
+        let message = NotesErrorFeedback.missingEpisodeMessage
+        contextError = message
+        ToastCenter.shared.notify(message)
     }
 
     private func shareText(_ note: VoiceNote) -> String {

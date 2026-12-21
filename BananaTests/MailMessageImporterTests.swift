@@ -293,4 +293,210 @@ final class MailMessageImporterTests: XCTestCase {
         let secondRun = try await MailReceivedDateRepair.runIfNeeded(stores: stores, writer: writer, nowMS: wed + 60_000)
         XCTAssertEqual(secondRun, 0)
     }
+
+    private func installRebuildCounter(in stores: MailStores) async throws {
+        try await stores.index.write { db in
+            try db.execute(sql: """
+                CREATE TABLE _test_thread_rebuilds(thread_pk INTEGER NOT NULL);
+                CREATE TRIGGER _test_count_thread_rebuild AFTER UPDATE OF message_count ON thread BEGIN
+                    INSERT INTO _test_thread_rebuilds(thread_pk) VALUES (NEW.thread_pk);
+                END;
+                """)
+        }
+    }
+
+    private func rebuildCount(in stores: MailStores) async throws -> Int {
+        try await stores.index.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM _test_thread_rebuilds") ?? 0
+        }
+    }
+
+    private func indexSnapshot(_ stores: MailStores) async throws -> (threads: [String], viewThreads: [String], visibilities: [String]) {
+        try await stores.index.read { db in
+            let threads = try Row.fetchAll(db, sql: """
+                SELECT gmail_id, tie, last_date, message_count, fetched_count, unread_count, flags,
+                       coalesce(subject, ''), coalesce(snippet, ''), coalesce(people, ''), people_total,
+                       coalesce(recipients, ''), recipients_total, coalesce(labels, ''),
+                       coalesce(wake_at, -1), coalesce(returned_at, -1), pending
+                FROM thread ORDER BY gmail_id
+                """).map { row in
+                try (0..<17).map { column -> String in
+                    guard column == 9 || column == 11 else { return String(describing: row[column] as DatabaseValue) }
+                    let value: String = row[column]
+                    guard !value.isEmpty else { return value }
+                    let people = try JSONDecoder().decode([SummaryPerson].self, from: Data(value.utf8))
+                    let encoder = JSONEncoder()
+                    encoder.outputFormatting = .sortedKeys
+                    return String(decoding: try encoder.encode(people), as: UTF8.self)
+                }.joined(separator: "|")
+            }
+            let viewThreads = try Row.fetchAll(db, sql: """
+                SELECT v.key, vt.sort_key, vt.tie, t.gmail_id, vt.unread
+                FROM view_thread vt
+                JOIN view v ON v.view_pk = vt.view_pk
+                JOIN thread t ON t.thread_pk = vt.thread_pk
+                ORDER BY v.key, vt.sort_key, vt.tie, t.gmail_id
+                """).map { row in
+                (0..<5).map { String(describing: row[$0] as DatabaseValue) }.joined(separator: "|")
+            }
+            let visibilities = try Row.fetchAll(db, sql: "SELECT gmail_id, vis FROM message ORDER BY gmail_id").map { row in
+                "\(row[0] as String)|\(row[1] as Int)"
+            }
+            return (threads, viewThreads, visibilities)
+        }
+    }
+
+    private func sameThreadMessages(threadID: String, count: Int, baseHistory: UInt64 = 100) -> [FetchedMessage] {
+        (0..<count).map { index in
+            let id = "\(threadID)-m\(index)"
+            let labels: [String]
+            if index == count - 1 { labels = ["INBOX", "UNREAD", "STARRED", "Label_Custom"] }
+            else if index == count - 2 { labels = ["TRASH"] }
+            else if index == count - 3 { labels = ["SPAM"] }
+            else if index % 3 == 0 { labels = ["SENT"] }
+            else { labels = ["INBOX"] }
+            let from = labels.contains("SENT")
+                ? "Me <a@example.com>"
+                : "Noor \(index) <noor\(index)@plan.example>"
+            let wire = GmailMessage(
+                id: id,
+                threadId: threadID,
+                labelIds: labels,
+                snippet: "Snippet \(index)",
+                historyId: baseHistory + UInt64(index),
+                internalDate: Int64(1_700_000_000_000 + index * 1_000),
+                sizeEstimate: 512 + index,
+                payload: GmailPart(headers: [
+                    GmailHeader(name: "From", value: from),
+                    GmailHeader(name: "To", value: "a@example.com"),
+                    GmailHeader(name: "Subject", value: "Long Thread \(threadID)"),
+                ])
+            )
+            return FetchedMessage(wire: wire, floor: baseHistory + UInt64(index), headers: MessageHeaders(payload: wire.payload), structure: nil)
+        }
+    }
+
+    func testSameThreadBatchRebuildsOnceAndMatchesPerMessageApply() async throws {
+        let reference = try await stores(), batched = try await stores()
+        try await installRebuildCounter(in: reference)
+        try await installRebuildCounter(in: batched)
+        let messages = sameThreadMessages(threadID: "t-long", count: 20)
+        let referenceChange = try await reference.index.write { db in
+            var change = MailStoreChange()
+            for message in messages {
+                change.formUnion(try MailMessageImporter.apply(message, account: "a@example.com", myAddresses: ["a@example.com"], in: db))
+            }
+            return change
+        }
+        let batchedChange = try await batched.index.write { db in
+            var batch = MailMessageImporter.Batch()
+            for message in messages {
+                try batch.stage(message, account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+            }
+            return try batch.rebuild(myAddresses: ["a@example.com"], in: db)
+        }
+        let referenceRebuilds = try await rebuildCount(in: reference)
+        let batchedRebuilds = try await rebuildCount(in: batched)
+        XCTAssertEqual(referenceRebuilds, 20)
+        XCTAssertEqual(batchedRebuilds, 1)
+        let transient = referenceChange.viewKeys.subtracting(batchedChange.viewKeys)
+        let transientViews = try Set(transient.map { try JSONDecoder().decode(MailViewKey.self, from: Data($0.utf8)) })
+        XCTAssertEqual(transientViews, [.done(account: nil), .done(account: "a@example.com")])
+        var committedChange = referenceChange
+        committedChange.viewKeys.subtract(transient)
+        XCTAssertEqual(batchedChange, committedChange)
+        XCTAssertTrue(batchedChange.labelsChanged)
+        let expected = try await indexSnapshot(reference)
+        let actual = try await indexSnapshot(batched)
+        XCTAssertEqual(actual.threads, expected.threads)
+        XCTAssertEqual(actual.viewThreads, expected.viewThreads)
+        XCTAssertEqual(actual.visibilities, expected.visibilities)
+    }
+
+    func testStagedBatchImportBenchmarkAgainstPerMessageApply() async throws {
+        let budget = CostBudget(self)
+        let threadBaseline = try await stores(), threadBatched = try await stores()
+        let feedBaseline = try await stores(), feedBatched = try await stores()
+        let threadWriters = [MailWriter(stores: threadBaseline, sink: nil), MailWriter(stores: threadBatched, sink: nil)]
+        let feedWriters = [MailWriter(stores: feedBaseline, sink: nil), MailWriter(stores: feedBatched, sink: nil)]
+        var threadSamples: [[Double]] = [[], []]
+        var feedSamples: [[Double]] = [[], []]
+
+        for round in 0..<6 {
+            let values = sameThreadMessages(threadID: "bench-t\(round)", count: 20, baseHistory: UInt64(1_000 + round * 100))
+            for variant in (round % 2 == 0 ? [0, 1] : [1, 0]) {
+                let start = ContinuousClock.now
+                _ = try await threadWriters[variant].transact { db in
+                    if variant == 0 {
+                        var change = MailStoreChange()
+                        for value in values {
+                            change.formUnion(try MailMessageImporter.apply(value, account: "a@example.com", myAddresses: ["a@example.com"], in: db))
+                        }
+                        return change
+                    }
+                    var batch = MailMessageImporter.Batch()
+                    for value in values {
+                        try batch.stage(value, account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+                    }
+                    return try batch.rebuild(myAddresses: ["a@example.com"], in: db)
+                }
+                let duration = start.duration(to: .now).components
+                threadSamples[variant].append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15)
+            }
+        }
+
+        for round in 0..<6 {
+            let values = (0..<100).map { index -> FetchedMessage in
+                let thread = "feed-r\(round)-t\(index % 25)"
+                let id = "feed-r\(round)-m\(index)"
+                let history = UInt64(10_000 + round * 200 + index)
+                let labels = index % 5 == 0 ? ["INBOX", "UNREAD"] : ["INBOX"]
+                let wire = GmailMessage(id: id, threadId: thread, labelIds: labels, historyId: history,
+                                        internalDate: Int64(1_700_000_000_000 + round * 100_000 + index * 100))
+                return FetchedMessage(wire: wire, floor: history, headers: MessageHeaders(payload: nil), structure: nil)
+            }
+            for variant in (round % 2 == 0 ? [0, 1] : [1, 0]) {
+                let start = ContinuousClock.now
+                _ = try await feedWriters[variant].transact { db in
+                    if variant == 0 {
+                        var change = MailStoreChange()
+                        for value in values {
+                            change.formUnion(try MailMessageImporter.apply(value, account: "a@example.com", myAddresses: ["a@example.com"], in: db))
+                        }
+                        return change
+                    }
+                    var batch = MailMessageImporter.Batch()
+                    for value in values {
+                        try batch.stage(value, account: "a@example.com", myAddresses: ["a@example.com"], in: db)
+                    }
+                    return try batch.rebuild(myAddresses: ["a@example.com"], in: db)
+                }
+                let duration = start.duration(to: .now).components
+                feedSamples[variant].append(Double(duration.seconds) * 1000 + Double(duration.attoseconds) / 1e15)
+            }
+        }
+
+        let threadRef = try await indexSnapshot(threadBaseline)
+        let threadNew = try await indexSnapshot(threadBatched)
+        XCTAssertEqual(threadNew.threads, threadRef.threads)
+        XCTAssertEqual(threadNew.viewThreads, threadRef.viewThreads)
+        XCTAssertEqual(threadNew.visibilities, threadRef.visibilities)
+
+        let feedRef = try await indexSnapshot(feedBaseline)
+        let feedNew = try await indexSnapshot(feedBatched)
+        XCTAssertEqual(feedNew.threads, feedRef.threads)
+        XCTAssertEqual(feedNew.viewThreads, feedRef.viewThreads)
+        XCTAssertEqual(feedNew.visibilities, feedRef.visibilities)
+
+        if let path = ProcessInfo.processInfo.environment["MAIL_BATCH_IMPORT_BENCHMARK_OUTPUT"] {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "sameThread20MS": ["perMessageApply": threadSamples[0], "stagedBatch": threadSamples[1]],
+                "cloudFeed100MS": ["perMessageApply": feedSamples[0], "stagedBatch": feedSamples[1]],
+            ], options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: URL(fileURLWithPath: path))
+        }
+        budget.expect(threadSamples[1], below: 100, "20-message same-thread staged batch import")
+        budget.expect(feedSamples[1], below: 100, "100-entry multi-thread staged batch import")
+        try budget.finish()
+    }
 }

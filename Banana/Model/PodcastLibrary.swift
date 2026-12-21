@@ -30,7 +30,7 @@ final class PodcastLibrary: ObservableObject {
     private var fileURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("podcasts.json")
+        return dir.appending(path: "podcasts.json")
     }
 
     init() {
@@ -39,7 +39,7 @@ final class PodcastLibrary: ObservableObject {
         let checkpointURL = checkpointURL
         Task.detached(priority: .userInitiated) { [weak self] in
             let catalogResult: Result<(PodcastCatalog, [Podcast]), Error> = Result {
-                let catalog = try PodcastCatalog.open(at: fileURL.deletingLastPathComponent().appendingPathComponent("podcast-catalog.sqlite"))
+                let catalog = try PodcastCatalog.open(at: fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite"))
                 return (catalog, try catalog.load(legacyURL: fileURL))
             }
             let stored = (try? Data(contentsOf: progressURL))
@@ -606,32 +606,11 @@ final class PodcastLibrary: ObservableObject {
         return podcasts.contains { $0.episode(id) != nil || $0.positions[id] != nil || $0.completed.contains(id) }
     }
 
-    func knownEpisodeIDs() -> Set<String> {
-        var ids = Set<String>()
-        for p in podcasts {
-            for e in p.episodes { ids.insert(e.id) }
-            ids.formUnion(p.positions.keys)
-            ids.formUnion(p.completed)
-        }
-        return ids
-    }
-
     func allProgressEpisodeIDs() -> [String] {
         var ids = Set<String>()
         for p in podcasts { ids.formUnion(p.positions.keys); ids.formUnion(p.completed) }
         if let live { ids.insert(live.episodeID) }
         return Array(ids)
-    }
-
-    func localWinsTie(episodeID: String, position: Double, completed: Bool, at rawAt: Date) -> Bool {
-        guard let prev = progressSyncedAt[episodeID],
-              ProgressTie.isTie(prev, PlaybackSyncClock.received(rawAt)),
-              let podcast = podcasts.first(where: {
-                  $0.episode(episodeID) != nil || $0.positions[episodeID] != nil || $0.completed.contains(episodeID)
-              }) else { return false }
-        let local = ProgressTie.Copy(completed: podcast.completed.contains(episodeID),
-                                     position: podcast.positions[episodeID])
-        return ProgressTie.beats(local, .init(completed: completed, position: position))
     }
 
     @discardableResult
@@ -674,8 +653,6 @@ final class PodcastLibrary: ObservableObject {
         if enqueueCloud { flushCloudPush() }
         return true
     }
-
-    func saveProgressSnapshot() { saveProgress() }
 
     func savePlaybackTransition() {
         guard live != nil else { return }
@@ -808,7 +785,7 @@ final class PodcastLibrary: ObservableObject {
         save()
     }
     func debugCatalogueURL() -> URL {
-        fileURL.deletingLastPathComponent().appendingPathComponent("podcast-catalog.sqlite")
+        fileURL.deletingLastPathComponent().appending(path: "podcast-catalog.sqlite")
     }
     func debugProgressURL() -> URL { progressURL }
     func debugWaitForProgressCompaction() async {
@@ -827,13 +804,13 @@ final class PodcastLibrary: ObservableObject {
     private var progressURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("progress.json")
+        return dir.appending(path: "progress.json")
     }
 
     private var checkpointURL: URL {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("live-progress.json")
+        return dir.appending(path: "live-progress.json")
     }
 
     private struct PlayheadCheckpoint: Codable, Sendable {
@@ -867,7 +844,7 @@ final class PodcastLibrary: ObservableObject {
         if let one = progressCheckpoints.values.first, progressCheckpoints.count == 1 {
             try JSONEncoder().encode(one).write(to: checkpointURL, options: .atomic)
         } else if progressCheckpoints.isEmpty {
-            if FileManager.default.fileExists(atPath: checkpointURL.path) {
+            if FileManager.default.fileExists(atPath: checkpointURL.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: checkpointURL)
             }
         } else {
@@ -1009,7 +986,7 @@ final class PodcastLibrary: ObservableObject {
         let entries = progressEntries(), live = live, stamps = progressSyncedAt
         let included = progressCheckpoints
         let destination = progressURL
-        let staged = destination.deletingLastPathComponent().appendingPathComponent(".progress-\(UUID().uuidString)")
+        let staged = destination.deletingLastPathComponent().appending(path: ".progress-\(UUID().uuidString)")
         compactingProgress = Task { [weak self] in
             let prepared = await Task.detached(priority: .utility) {
                 do {
@@ -1030,7 +1007,7 @@ final class PodcastLibrary: ObservableObject {
             }
             guard let self, prepared, self.progressEpoch == epoch, !self.catalogLoadFailed else { return }
             do {
-                if FileManager.default.fileExists(atPath: destination.path) {
+                if FileManager.default.fileExists(atPath: destination.path(percentEncoded: false)) {
                     _ = try FileManager.default.replaceItemAt(destination, withItemAt: staged)
                 } else {
                     try FileManager.default.moveItem(at: staged, to: destination)

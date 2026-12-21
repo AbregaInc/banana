@@ -225,7 +225,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let store = try WhatsAppModule.socketStore(directory)
-    #expect(store.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
+    #expect(store.appending(path: ".send.sock").path(percentEncoded: false).utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
     try Data("fixture".utf8).write(to: store.appending(path: "marker"))
     #expect(try Data(contentsOf: directory.appending(path: "marker")) == Data("fixture".utf8))
 }
@@ -252,16 +252,67 @@ import Testing
     let reply = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
     defaults.set("Original", forKey: reply.draftKey)
     #expect(reply.begin())
+    #expect(reply.pendingActionKind == .send)
     let restored = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
     #expect(!restored.begin())
+    #expect(restored.pendingActionKind == .send)
     #expect(defaults.string(forKey: restored.draftKey) == "Original")
     #expect(WhatsAppReply(account: "two", jid: "123@g.us", defaults: defaults).begin())
     defaults.set("Revision", forKey: reply.draftKey)
     #expect(!restored.accepted(text: "Original"))
+    #expect(restored.pendingActionKind == nil)
     #expect(defaults.string(forKey: reply.draftKey) == "Revision")
     #expect(reply.begin())
     #expect(reply.accepted(text: "Revision"))
     #expect(defaults.object(forKey: reply.draftKey) == nil)
+    #expect(defaults.object(forKey: reply.pendingActionKey) == nil)
+}
+
+@MainActor @Test func checkingAnOlderActionCannotUnlockADifferentPendingWrite() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let reply = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
+    #expect(reply.begin(.poll))
+    reply.clearCheckedAction(.send)
+    #expect(reply.pendingActionKind == .poll)
+    #expect(!reply.begin(.poll))
+    reply.clearCheckedAction(.poll)
+    #expect(reply.pendingActionKind == nil)
+}
+
+@MainActor @Test func unconfirmedActionKindPersistsClearAndSupportsLegacyPendingFlag() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let reply = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
+
+    defaults.set(true, forKey: reply.pendingKey)
+    #expect(reply.pendingActionKind == .send)
+    reply.clearPending()
+    #expect(reply.pendingActionKind == nil)
+    #expect(!defaults.bool(forKey: reply.pendingKey))
+    #expect(defaults.object(forKey: reply.pendingActionKey) == nil)
+
+    for kind in WhatsAppReply.ActionKind.allCases {
+        #expect(reply.begin(kind))
+        #expect(reply.pendingActionKind == kind)
+        #expect(!kind.unconfirmedBannerMessage.isEmpty)
+        #expect(!kind.unlockButtonTitle.isEmpty)
+        #expect(!reply.begin(.send))
+        reply.clearPending()
+        #expect(reply.pendingActionKind == nil)
+    }
+
+    #expect(WhatsAppAction.send("123@g.us", "Hi").confirmationKind == .send)
+    #expect(WhatsAppAction.edit(chat: "123@g.us", message: "m1", text: "Edited").confirmationKind == .edit)
+    #expect(WhatsAppAction.forward(chat: "123@g.us", message: "m1", to: "456@s.whatsapp.net").confirmationKind == .forward)
+    #expect(WhatsAppAction.timer(chat: "123@g.us", seconds: 86400).confirmationKind == .timer)
+    #expect(WhatsAppAction.createPoll(chat: "123@g.us", question: "Lunch?", options: ["A", "B"], multiple: false).confirmationKind == .poll)
+    #expect(WhatsAppAction.respond(chat: "123@g.us", message: "m1", action: .addOption, value: "C").confirmationKind == .addOption)
+    #expect(WhatsAppAction.revoke(chat: "123@g.us", message: "m1").confirmationKind == .delete)
+    #expect(WhatsAppAction.respond(chat: "123@g.us", message: "m1", action: .eventResponse, value: "GOING").confirmationKind == .cardAction)
+    #expect(WhatsAppAction.select(chat: "123@g.us", message: "m1", type: "quick_reply", option: "yes").confirmationKind == .cardAction)
 }
 
 @Test func accountFilterDistinguishesAllMailFromMixedMessages() {

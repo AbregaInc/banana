@@ -1855,5 +1855,132 @@ final class MailComposerTests: XCTestCase {
         XCTAssertFalse(s2.model.rows.contains { $0.id == id("q3") })
     }
 
+    func testOvernightDraftRegistrationEnablesOneClickUndoWithoutBreakingVoiceTracking() async throws {
+        let h = Harness()
+        var events: [MailVoiceDraftEvent] = []
+        h.session.onVoiceFeedback = { events.append($0) }
+        let composer = await h.reply()
+        let aiBody = "Tuesday at 2 PM works for me."
+        composer.body = aiBody
+        XCTAssertFalse(composer.canUndoAssistantDraft)
+
+        composer.registerOvernightAssistantDraft(
+            aiBody,
+            account: account,
+            register: "external",
+            inboundPrompt: "Can we meet Tuesday?"
+        )
+        XCTAssertTrue(composer.canUndoAssistantDraft)
+
+        composer.undoAssistantDraft()
+        XCTAssertEqual(composer.body, "")
+        XCTAssertFalse(composer.canUndoAssistantDraft)
+
+        let hEdited = Harness()
+        let editedComposer = await hEdited.reply()
+        editedComposer.body = "I already rewrote this reply."
+        editedComposer.registerOvernightAssistantDraft(
+            aiBody,
+            account: account,
+            register: "external",
+            inboundPrompt: "Can we meet Tuesday?"
+        )
+        XCTAssertFalse(editedComposer.canUndoAssistantDraft)
+        XCTAssertEqual(editedComposer.body, "I already rewrote this reply.")
+
+        h.session.discardComposer()
+        XCTAssertEqual(events.map(\.outcome), [.deletedWithoutReply])
+    }
+
+    func testLoadFailureLocksEditingAndRequiresDiscardConfirmationOnlyWithContent() async throws {
+        let h = Harness()
+        h.source.threads[id("q3")] = nil
+        h.session.begin(.reply(id("q3")))
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        XCTAssertTrue(composer.failed)
+        XCTAssertFalse(composer.isReady)
+        XCTAssertTrue(composer.isEditingDisabled)
+        XCTAssertFalse(composer.hasContent)
+        XCTAssertFalse(composer.needsDiscardConfirmation)
+
+        composer.body = "Typed before failure"
+        XCTAssertTrue(composer.hasContent)
+        XCTAssertTrue(composer.needsDiscardConfirmation)
+
+        composer.body = ""
+        XCTAssertFalse(composer.needsDiscardConfirmation)
+        h.session.closeComposer()
+        XCTAssertNil(h.composer)
+    }
+
+    func testTypingIsIgnoredWhenComposerLoadFailed() async throws {
+        let h = Harness()
+        h.source.threads[id("q3")] = nil
+        h.session.begin(.reply(id("q3")), requestFocus: false)
+        let composer = try XCTUnwrap(h.composer)
+        await composer.waitForDraft()
+        XCTAssertTrue(composer.failed)
+        XCTAssertFalse(composer.awaitingFocus)
+        XCTAssertNil(composer.focusRequest)
+
+        XCTAssertTrue(h.press("a"))
+        XCTAssertTrue(h.session.handle(.returnKey))
+        XCTAssertTrue(h.session.handle(.delete))
+        XCTAssertEqual(composer.typedAhead, "")
+        XCTAssertFalse(composer.awaitingFocus)
+        XCTAssertNil(composer.focusRequest)
+
+        XCTAssertTrue(h.session.handle(.escape))
+        XCTAssertNil(h.composer)
+    }
+
+    func testRetryLoadRecoversPreservingTypedTextAndInitialRecipient() async throws {
+        let h = Harness()
+        let stored = try XCTUnwrap(h.source.threads[id("q3")])
+        h.source.threads[id("q3")] = nil
+        h.session.begin(.reply(id("q3")))
+        let composer = try XCTUnwrap(h.composer)
+        composer.body = "Keep this text"
+        await composer.waitForDraft()
+        XCTAssertTrue(composer.failed)
+        XCTAssertFalse(composer.isReady)
+        XCTAssertTrue(composer.isEditingDisabled)
+        XCTAssertTrue(composer.needsDiscardConfirmation)
+
+        h.source.threads[id("q3")] = stored
+        composer.retryLoad()
+        XCTAssertFalse(composer.failed)
+        await composer.waitForDraft()
+        XCTAssertFalse(composer.failed)
+        XCTAssertTrue(composer.isReady)
+        XCTAssertFalse(composer.isEditingDisabled)
+        XCTAssertFalse(composer.needsDiscardConfirmation)
+        XCTAssertEqual(composer.body, "Keep this text")
+        composer.flush()
+        let draftID = try XCTUnwrap(composer.draftID)
+        let saved = await h.source.draft(draftID)
+        XCTAssertEqual(MailPlainText.string(try XCTUnwrap(saved).body), "Keep this text")
+
+        let h2 = Harness()
+        let draft = await h2.source.newDraft(.new(account: nil))
+        h2.source.drafts[draft.id] = nil
+        let recipient = MailPerson(name: "Noor Haddad", address: "noor@plan.example", isMe: false, isKnown: true, fromTheirMail: false)
+        h2.session.begin(.continuing(draft.id), recipient: recipient)
+        let retried = try XCTUnwrap(h2.composer)
+        await retried.waitForDraft()
+        XCTAssertTrue(retried.failed)
+        XCTAssertTrue(retried.to.isEmpty)
+
+        h2.source.drafts[draft.id] = draft
+        retried.retryLoad()
+        await retried.waitForDraft()
+        XCTAssertFalse(retried.failed)
+        XCTAssertTrue(retried.isReady)
+        XCTAssertFalse(retried.isEditingDisabled)
+        XCTAssertEqual(retried.to.map(\.address), ["noor@plan.example"])
+        XCTAssertEqual(retried.focusRequest?.field, .subject)
+    }
+
 }
 #endif

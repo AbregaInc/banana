@@ -53,6 +53,13 @@ extension WhatsAppMention {
         return (updated, kept + [Self(range: NSRange(location: prefix.utf16.count, length: token.utf16.count), jid: jid, name: name)])
     }
 
+    public static func isValidJID(_ jid: String) -> Bool {
+        let parts = jid.components(separatedBy: "@")
+        guard parts.count == 2, ["s.whatsapp.net", "lid"].contains(parts[1]),
+              !parts[0].isEmpty, parts[0].allSatisfy({ $0.isASCII && $0.isNumber }) else { return false }
+        return true
+    }
+
     public static func outgoing(_ text: String, mentions: [Self]) -> (String, [String]) {
         let result = NSMutableString(string: text)
         var jids = Set<String>()
@@ -60,7 +67,8 @@ extension WhatsAppMention {
         for item in mentions.sorted(by: { $0.range.location > $1.range.location }) {
             guard item.range.location >= 0, item.range.location <= boundary, item.range.length <= boundary - item.range.location,
                   result.substring(with: item.range) == "@" + item.name,
-                  let number = item.jid.split(separator: "@").first, number.allSatisfy(\.isNumber) else { continue }
+                  isValidJID(item.jid),
+                  let number = item.jid.split(separator: "@").first else { continue }
             result.replaceCharacters(in: item.range, with: "@" + number)
             boundary = item.range.location
             jids.insert(item.jid)

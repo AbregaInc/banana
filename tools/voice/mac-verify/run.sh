@@ -50,6 +50,7 @@ let package = Package(
 EOF
 
 cp \
+  "$ROOT/Shared/URLPath.swift" \
   "$ROOT/Banana/Model/LinkPolicy.swift" \
   "$ROOT/Banana/Model/MeetingLinkDetection.swift" \
   "$ROOT/Banana/Voice/SmoothedVad.swift" \

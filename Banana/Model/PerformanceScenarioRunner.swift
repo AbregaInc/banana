@@ -542,7 +542,7 @@ enum PerformanceScenarioRunner {
         }
         UIApplication.shared.isIdleTimerDisabled = false
         publishPhase("Performance run complete.")
-        fputs("PERF_RUN_COMPLETE \(recorder.directory.path)\n", stderr)
+        fputs("PERF_RUN_COMPLETE \(recorder.directory.path(percentEncoded: false))\n", stderr)
     }
 
     private struct DensePlannerFixtureResult {
@@ -740,7 +740,7 @@ enum PerformanceScenarioRunner {
                 measurements: [:],
                 wallTime: Date(),
                 monotonicNanoseconds: monotonicNanoseconds())
-            fputs("PERF_RUN_FAILED \(recorder.directory.path): \(error.localizedDescription)\n", stderr)
+            fputs("PERF_RUN_FAILED \(recorder.directory.path(percentEncoded: false)): \(error.localizedDescription)\n", stderr)
         } catch {
             fputs("PERF_RUN_UNRECORDED_FAILURE \(error)\n", stderr)
         }
@@ -750,7 +750,7 @@ enum PerformanceScenarioRunner {
         let directory = FileManager.default.urls(
             for: .documentDirectory,
             in: .userDomainMask)[0]
-            .appendingPathComponent("PerformanceFixtures", isDirectory: true)
+            .appending(path: "PerformanceFixtures", directoryHint: .isDirectory)
         let supported = Set(["m4a", "mp3", "aac", "wav", "caf"])
         let entries = try FileManager.default.contentsOfDirectory(
             at: directory,
@@ -767,8 +767,8 @@ enum PerformanceScenarioRunner {
 
     private static func runDirectory(runID: String) -> URL {
         FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("PerformanceRuns", isDirectory: true)
-            .appendingPathComponent(runID, isDirectory: true)
+            .appending(path: "PerformanceRuns", directoryHint: .isDirectory)
+            .appending(path: runID, directoryHint: .isDirectory)
     }
 
     private static func invalidReasons(

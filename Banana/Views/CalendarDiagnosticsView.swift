@@ -28,7 +28,7 @@ struct CalendarDiagnosticsView: View {
                         Label(account.email, systemImage: broken ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                             .foregroundStyle(broken ? .orange : .primary)
                         if let reason = google.reconnectReasons[account.id] {
-                            Text("Google said: \(reason)")
+                            Text(GoogleTokenMinter.reconnectGuidance(for: reason))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         } else if google.accountsNeedingServiceSignIn.contains(account.id) {

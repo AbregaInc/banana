@@ -10,7 +10,7 @@ enum MailBadgeLaunchRead {
         guard BananaAccount.shared.account != nil else { return nil }
         let accounts = Set(MailCloudAccess().connectedAccountIDs)
         guard !accounts.isEmpty else { return 0 }
-        let index = MailDirectories.indexDatabase(under: AppSupport.directory.appendingPathComponent("BananaMail", isDirectory: true))
+        let index = MailDirectories.indexDatabase(under: AppSupport.directory.appending(path: "BananaMail", directoryHint: .isDirectory))
         return try? await Task.detached(priority: .utility) {
             let queue = try MailStores.openIndexForCounting(at: index)
             let request = PageRequest(view: .unified(.inbox), account: nil, filters: [], before: nil, limit: 1,

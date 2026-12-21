@@ -106,7 +106,8 @@ struct PlanPeriodMenu: View {
 
     var body: some View {
         PageTitleMenu(title: name(choice.wrappedValue), subtitle: datesPlace != .hidden && !dates.isEmpty ? dates : nil,
-                      identifier: Self.identifier, fills: fills, labelWidth: labelWidth) {
+                      identifier: Self.identifier, fills: fills, labelWidth: labelWidth,
+                      centersSubtitle: datesPlace == .under) {
             Picker("View", selection: choice) {
                 ForEach(Self.choices, id: \.self) { Text(name($0)).tag($0) }
             }
@@ -252,7 +253,7 @@ struct PlanPagingRow<Period: View>: View {
             PlanStepButton(delta: 1, days: days, framed: true, step: step)
         }
         .font(.body.weight(.medium))
-        .glassEffect(.regular.interactive(), in: .capsule)
+        .background { Color.clear.glassEffect(.regular, in: .capsule) }
     }
 }
 

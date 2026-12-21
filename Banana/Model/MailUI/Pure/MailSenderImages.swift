@@ -143,9 +143,9 @@ actor MailSenderImages {
 
     func data(for id: String) async -> Data? {
         guard id.count == 64, id.allSatisfy(\.isHexDigit) else { return nil }
-        let file = directory.appendingPathComponent(id)
+        let file = directory.appending(path: id)
         if let data = try? Data(contentsOf: file) {
-            try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: file.path)
+            try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: file.path(percentEncoded: false))
             return data
         }
         if let running = downloads[id] { return await running.value }
@@ -179,7 +179,7 @@ actor MailSenderImages {
         }
     }
 
-    private var indexFile: URL { directory.appendingPathComponent("index.json") }
+    private var indexFile: URL { directory.appending(path: "index.json") }
 
     private func loadIfNeeded() {
         guard !loaded else { return }

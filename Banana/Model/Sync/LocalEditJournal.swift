@@ -39,7 +39,7 @@ final class LocalEditJournal: @unchecked Sendable {
         var config = GRDB.Configuration()
         config.journalMode = .wal
         config.prepareDatabase { db in try db.execute(sql: "PRAGMA wal_autocheckpoint = 0") }
-        let opened = try DatabaseQueue(path: url.path, configuration: config)
+        let opened = try DatabaseQueue(path: url.path(percentEncoded: false), configuration: config)
         try Self.migrator.migrate(opened)
         lastGen = try opened.read { try Int64.fetchOne($0, sql: "SELECT MAX(gen) FROM edit") } ?? 0
         try opened.writeWithoutTransaction { _ = try $0.cachedStatement(sql: Self.noteSQL) }
@@ -154,7 +154,7 @@ extension LocalEditJournal {
     static func discard(account: String, in directory: URL = AppSupport.directory) {
         let target = url(account: account, in: directory)
         opened.close(at: target)
-        for path in [target.path, target.path + "-wal", target.path + "-shm", target.path + "-journal"] {
+        for path in [target.path(percentEncoded: false), target.path(percentEncoded: false) + "-wal", target.path(percentEncoded: false) + "-shm", target.path(percentEncoded: false) + "-journal"] {
             try? FileManager.default.removeItem(atPath: path)
         }
     }
@@ -167,10 +167,10 @@ private final class OpenJournals: @unchecked Sendable {
     func journal(at url: URL) -> LocalEditJournal? {
         lock.lock()
         defer { lock.unlock() }
-        if let open = byPath[url.path] { return open }
+        if let open = byPath[url.path(percentEncoded: false)] { return open }
         do {
             let journal = try LocalEditJournal(url: url)
-            byPath[url.path] = journal
+            byPath[url.path(percentEncoded: false)] = journal
             return journal
         } catch {
             LocalEditJournal.report("couldn't open the edits kept on disk: \(error)")
@@ -180,7 +180,7 @@ private final class OpenJournals: @unchecked Sendable {
 
     func close(at url: URL) {
         lock.lock()
-        let open = byPath.removeValue(forKey: url.path)
+        let open = byPath.removeValue(forKey: url.path(percentEncoded: false))
         lock.unlock()
         open?.close()
     }

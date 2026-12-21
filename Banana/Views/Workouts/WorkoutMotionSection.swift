@@ -260,9 +260,7 @@ private struct MotionSignatureCard: View {
     @State private var camera: MotionSignatureScene.Camera = .default
     @State private var page: Int = -1
     @State private var isPlaying = false
-    private enum DragLock: Equatable { case none, horizontal, rejected }
-    @State private var dragLock: DragLock = .none
-    @State private var dragStartCamera: MotionSignatureScene.Camera?
+    @State private var orbitDragState = Workout3DOrbit.DragState()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     #if os(iOS)
@@ -461,35 +459,11 @@ private struct MotionSignatureCard: View {
     #endif
 
     private var orbitDrag: some Gesture {
-        DragGesture(minimumDistance: 4)
-            .onChanged { value in
-                if dragStartCamera == nil { dragStartCamera = camera }
-                if dragLock == .none {
-                    let width = abs(value.translation.width)
-                    let height = abs(value.translation.height)
-                    if width > height * 1.2 {
-                        dragLock = .horizontal
-                    } else if height > 6 {
-                        dragLock = .rejected
-                    } else {
-                        return
-                    }
-                }
-                guard dragLock == .horizontal, let start = dragStartCamera else { return }
-                let sensitivity = 0.012
-                camera.azimuth = start.azimuth + Double(value.translation.width) * sensitivity
-                camera.elevation = Self.clampElevation(start.elevation - Double(value.translation.height) * sensitivity)
-            }
-            .onEnded { _ in
-                dragLock = .none
-                dragStartCamera = nil
-            }
+        Workout3DOrbit.orbitDrag(azimuth: $camera.azimuth, elevation: $camera.elevation, state: $orbitDragState)
     }
 
-    private static func clampElevation(_ value: Double) -> Double { min(max(value, -1.45), 1.45) }
-
     private func resetCamera() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
+        Workout3DOrbit.resetCamera(reduceMotion: reduceMotion) {
             camera = .default
         }
     }
@@ -511,58 +485,23 @@ private struct MotionSignatureCard: View {
         return stride(from: 0, to: raw.count, by: step).map { raw[$0] }
     }
 
-    private struct FitTransform {
-        var scale: Double
-        var originX: Double
-        var originY: Double
-        var canvasCenter: CGPoint
-
-        func point(_ p: MotionSignatureScene.ProjectedPoint) -> CGPoint {
-            CGPoint(x: canvasCenter.x + CGFloat((p.x - originX) * scale),
-                    y: canvasCenter.y - CGFloat((p.y - originY) * scale))
-        }
-    }
-
-    private static func fitTransform(drawing: MotionSignatureScene.Drawing, size: CGSize) -> FitTransform {
-        let center = CGPoint(x: size.width / 2, y: size.height / 2)
-        guard let box = MotionSignatureScene.boundingBox(drawing: drawing) else {
-            return FitTransform(scale: 1, originX: 0, originY: 0, canvasCenter: center)
-        }
-        let spanX = max(box.maxX - box.minX, 0.001)
-        let spanY = max(box.maxY - box.minY, 0.001)
-        let margin = 0.86
-        let fitScale = min(Double(size.width) / spanX, Double(size.height) / spanY) * margin
-        return FitTransform(scale: fitScale, originX: (box.minX + box.maxX) / 2, originY: (box.minY + box.maxY) / 2,
-                             canvasCenter: center)
-    }
-
     private func canvas(for drawing: MotionSignatureScene.Drawing, identifier: String) -> some View {
         Canvas { context, size in
-            let transform = Self.fitTransform(drawing: drawing, size: size)
+            let transform = Workout3DOrbit.FitTransform(box: MotionSignatureScene.boundingBox(drawing: drawing), size: size)
             for point in drawing.points {
                 let center = transform.point(point)
                 let radius = max(2.4 * point.falloff, 1.0)
                 let rect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                let phaseFraction = Double(min(max(point.phase, 0), 99)) / 99
                 let color: Color = point.dim
                     ? WorkoutPalette.motionSignature.opacity(0.22 * point.falloff)
-                    : Self.phaseColor(point.phase).opacity(0.55 + 0.45 * point.falloff)
+                    : WorkoutPalette.effortColor(at: phaseFraction).opacity(0.55 + 0.45 * point.falloff)
                 context.fill(Path(ellipseIn: rect), with: .color(color))
             }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier(identifier)
         .accessibilityLabel("3D acceleration signature. Double tap to rotate.")
-    }
-
-    private static func phaseColor(_ phase: Int) -> Color {
-        let stops = WorkoutPalette.handPathEffortGradient
-        guard let first = stops.first else { return WorkoutPalette.motionSignature }
-        guard stops.count > 1 else { return first }
-        let clamped = Double(min(max(phase, 0), 99)) / 99
-        let scaled = clamped * Double(stops.count - 1)
-        let low = Int(scaled)
-        let high = min(low + 1, stops.count - 1)
-        return stops[low].mix(with: stops[high], by: scaled - Double(low))
     }
 }
 #endif

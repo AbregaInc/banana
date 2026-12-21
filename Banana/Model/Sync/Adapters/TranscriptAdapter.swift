@@ -96,7 +96,7 @@ enum TranscriptAdapter {
     }
 
     nonisolated static func packedURL(_ episodeID: String, in directory: URL) -> URL {
-        directory.appendingPathComponent(BlobFiles.sha256(of: Data(episodeID.utf8))).appendingPathExtension("lzfse")
+        directory.appending(path: BlobFiles.sha256(of: Data(episodeID.utf8))).appendingPathExtension("lzfse")
     }
 
     nonisolated static func unpack(_ file: URL) -> Transcript? {

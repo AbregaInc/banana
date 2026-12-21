@@ -16,11 +16,11 @@ final class ListenHistoryStore: ObservableObject {
     private let fileURL: URL = {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("listen_history.json")
+        return dir.appending(path: "listen_history.json")
     }()
     private let routesDirectory: URL = {
         let dir = AppSupport.directory
-            .appendingPathComponent("ListenRoutes", isDirectory: true)
+            .appending(path: "ListenRoutes", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
@@ -52,7 +52,7 @@ final class ListenHistoryStore: ObservableObject {
             }
             var needsMigration = false
             for index in decoded.indices {
-                let routeURL = routes.appendingPathComponent("\(decoded[index].id.uuidString).route")
+                let routeURL = routes.appending(path: "\(decoded[index].id.uuidString).route")
                 if let count = Self.routePointCount(at: routeURL), count > 0 {
                     decoded[index].routePointCount = count
                     decoded[index].route = []
@@ -227,7 +227,7 @@ final class ListenHistoryStore: ObservableObject {
         let decoded = await Task.detached(priority: .utility) {
             var result: [UUID: [ListenRoutePoint]] = [:]
             for id in targets {
-                let url = directory.appendingPathComponent("\(id.uuidString).route")
+                let url = directory.appending(path: "\(id.uuidString).route")
                 if let route = Self.decodeRoute(at: url), !route.isEmpty { result[id] = route }
             }
             return result
@@ -257,7 +257,7 @@ final class ListenHistoryStore: ObservableObject {
     }
 
     private func routeURL(_ id: UUID) -> URL {
-        routesDirectory.appendingPathComponent("\(id.uuidString).route")
+        routesDirectory.appending(path: "\(id.uuidString).route")
     }
 
     private func appendRoute(_ point: ListenRoutePoint, eventID: UUID) {
@@ -282,7 +282,7 @@ final class ListenHistoryStore: ObservableObject {
             for (id, points) in routes {
                 var data = Data(capacity: points.count * 24)
                 for point in points { data.append(Self.encodeRoutePoint(point)) }
-                try? data.write(to: directory.appendingPathComponent("\(id.uuidString).route"),
+                try? data.write(to: directory.appending(path: "\(id.uuidString).route"),
                                 options: .atomic)
             }
         }

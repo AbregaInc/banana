@@ -45,7 +45,7 @@
 
 ## Company and support
 
-- [About Banana](https://bananatheapp.com/about.md): Banana is made by Abrega, Inc. Learn about the daily planning app, the Banana team, and how to contact us.
+- [About Banana](https://bananatheapp.com/about.md): Banana is made by Abrega, Inc. Learn about our email and calendar app, meet our mascot Ben Anner, and find how to reach us.
 - [Support](https://bananatheapp.com/support.md): Help with Banana: how to reach us, connect Google, and delete your account.
 - [Privacy Policy](https://bananatheapp.com/privacy.md): What Banana does with information, in plain words.
 - [Terms](https://bananatheapp.com/terms.md): The terms for using Banana.

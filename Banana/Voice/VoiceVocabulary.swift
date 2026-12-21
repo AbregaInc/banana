@@ -63,8 +63,8 @@ final class VoiceVocabulary: ObservableObject {
     nonisolated static var defaultDerivedFileURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? FileManager.default.temporaryDirectory
-        return base.appendingPathComponent("Banana", isDirectory: true)
-            .appendingPathComponent("derived-vocabulary.json")
+        return base.appending(path: "Banana", directoryHint: .isDirectory)
+            .appending(path: "derived-vocabulary.json")
     }
 
     init(defaults: UserDefaults = .standard, derivedFileURL: URL? = nil) {
@@ -377,7 +377,7 @@ final class VoiceVocabulary: ObservableObject {
         let decoder = JSONDecoder()
         var out: [String] = []
         for entry in entries {
-            let fileURL = entry.pathExtension == "json" ? entry : entry.appendingPathComponent("profile.json")
+            let fileURL = entry.pathExtension == "json" ? entry : entry.appending(path: "profile.json")
             guard let data = try? Data(contentsOf: fileURL),
                   let profile = try? decoder.decode(PersonalContextProfile.self, from: data) else { continue }
             for contact in profile.frequentContacts {

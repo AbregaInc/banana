@@ -20,6 +20,10 @@ enum MailFixtureConversations {
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: that) ?? that
     }
 
+    nonisolated static var invitedMeeting: DateInterval {
+        DateInterval(start: date(day: 1, 9, 0), duration: 45 * 60)
+    }
+
     nonisolated static let me = MailPerson(name: "Noor", address: account, isMe: true, isKnown: true,
                                            fromTheirMail: false)
     nonisolated static let sam = person("Sam Lee", "sam@lee.example", known: true)

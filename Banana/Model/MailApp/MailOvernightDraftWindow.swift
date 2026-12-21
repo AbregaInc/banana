@@ -31,7 +31,7 @@ struct MailOvernightScan: Codable {
     }
 }
 
-struct MailOvernightTally: Equatable {
+struct MailOvernightTally: Equatable, Codable, Sendable {
     var drafted = 0
     var notNeeded = 0
     var needsOwner = 0
@@ -42,6 +42,36 @@ struct MailOvernightTally: Equatable {
             .filter { $0.0 > 0 }.map { "\($0.1) \($0.0)" }
         guard !parts.isEmpty else { return nil }
         return "\(account): " + parts.joined(separator: " · ") + " · " + model
+    }
+}
+
+struct MailOvernightRunSummary: Equatable, Codable, Sendable {
+    var finishedAt: Date
+    var drafted: Int
+    var notNeeded: Int
+    var needsOwner: Int
+    var failed: Int
+    var errors: [String]
+
+    var hasActivity: Bool {
+        drafted > 0 || notNeeded > 0 || needsOwner > 0 || failed > 0 || !errors.isEmpty
+    }
+
+    var hasFailures: Bool {
+        failed > 0 || !errors.isEmpty
+    }
+
+    var statusText: String? {
+        var parts: [String] = []
+        if drafted > 0 { parts.append(drafted == 1 ? "1 draft" : "\(drafted) drafts") }
+        if needsOwner > 0 { parts.append(needsOwner == 1 ? "1 needs review" : "\(needsOwner) need review") }
+        if failed > 0 { parts.append(failed == 1 ? "1 failed" : "\(failed) failed") }
+        if parts.isEmpty, let firstError = errors.first, !firstError.isEmpty {
+            return "Overnight drafting failed · \(firstError)"
+        }
+        guard !parts.isEmpty else { return nil }
+        let prefix = hasFailures ? "Overnight drafting: " : "Overnight drafts: "
+        return prefix + parts.joined(separator: " · ")
     }
 }
 

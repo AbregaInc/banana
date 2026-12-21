@@ -381,12 +381,6 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
         return String(decoding: payloadData, as: UTF8.self)
     }
 
-    func inspectableSummary() -> String {
-        let startStr = Self.formatClock(hour: workingHours.typicalStartHour, minute: workingHours.typicalStartMinute)
-        let endStr = Self.formatClock(hour: workingHours.typicalEndHour, minute: workingHours.typicalEndMinute)
-        return "\(account): \(startStr)-\(endStr) \(workingHours.timeZoneIdentifier), \(frequentContacts.count) contact(s), \(recurringWorkflows.count) workflow(s), \(preferences.count) preference(s)"
-    }
-
     private static func buildWorkingHours(
         events: [PersonalContextEventInput],
         schedule: PersonalContextScheduleInput,
@@ -767,7 +761,7 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
 
 struct PersonalContextStore: Sendable {
     static var defaultDirectory: URL {
-        AppSupport.directory.appendingPathComponent("PersonalContext", isDirectory: true)
+        AppSupport.directory.appending(path: "PersonalContext", directoryHint: .isDirectory)
     }
 
     static var shared: PersonalContextStore {
@@ -808,11 +802,11 @@ struct PersonalContextStore: Sendable {
     func accountDirectory(for account: String) -> URL {
         let hex = Self.encodeAccountHex(account)
         let folder = hex.isEmpty ? "default" : hex
-        return baseDirectory.appendingPathComponent(folder, isDirectory: true)
+        return baseDirectory.appending(path: folder, directoryHint: .isDirectory)
     }
 
     func fileURL(for account: String) -> URL {
-        accountDirectory(for: account).appendingPathComponent("profile.json", isDirectory: false)
+        accountDirectory(for: account).appending(path: "profile.json", directoryHint: .notDirectory)
     }
 
     func load(account: String) -> PersonalContextProfile? {
@@ -835,7 +829,7 @@ struct PersonalContextStore: Sendable {
         try ensureBaseDirectoryExists()
         let dir = accountDirectory(for: normalized)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path(percentEncoded: false))
 
         var normalizedProfile = profile
         normalizedProfile.account = normalized
@@ -844,7 +838,7 @@ struct PersonalContextStore: Sendable {
         let data = try encoder.encode(normalizedProfile)
         let url = fileURL(for: normalized)
         try data.write(to: url, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path(percentEncoded: false))
     }
 
     @discardableResult
@@ -902,8 +896,8 @@ struct PersonalContextStore: Sendable {
             return []
         }
         let decoded = entries.compactMap { entry -> String? in
-            let profilePath = entry.appendingPathComponent("profile.json", isDirectory: false)
-            guard FileManager.default.fileExists(atPath: profilePath.path) else { return nil }
+            let profilePath = entry.appending(path: "profile.json", directoryHint: .notDirectory)
+            guard FileManager.default.fileExists(atPath: profilePath.path(percentEncoded: false)) else { return nil }
             return Self.decodeAccountHex(entry.lastPathComponent)
         }
         return Array(Set(decoded)).sorted()
@@ -913,20 +907,20 @@ struct PersonalContextStore: Sendable {
         let normalized = Self.normalizeAccount(account)
         guard !normalized.isEmpty else { return }
         let dir = accountDirectory(for: normalized)
-        if FileManager.default.fileExists(atPath: dir.path) {
+        if FileManager.default.fileExists(atPath: dir.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: dir)
         }
     }
 
     func purgeAll() throws {
-        if FileManager.default.fileExists(atPath: baseDirectory.path) {
+        if FileManager.default.fileExists(atPath: baseDirectory.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: baseDirectory)
         }
     }
 
     private func ensureBaseDirectoryExists() throws {
         try FileManager.default.createDirectory(at: baseDirectory, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseDirectory.path(percentEncoded: false))
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
         var dir = baseDirectory

@@ -96,7 +96,7 @@ final class HealthKitStore: ObservableObject {
     init() {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        fileURL = dir.appendingPathComponent("health.json")
+        fileURL = dir.appending(path: "health.json")
         #if DEBUG
         if dummyMode { loadSampleData(); return }
         if let preview = EnergyBalance.Preview.requested() {
@@ -119,7 +119,7 @@ final class HealthKitStore: ObservableObject {
                     self.pendingRemovals = payload.pendingRemovals ?? []
                     self.storedTrends = payload.trends
                     self.workoutAnchorData = payload.workoutAnchor
-                    self.snapshotChangedAt = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                    self.snapshotChangedAt = (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)))?[.modificationDate] as? Date
                     self.refreshVisibleWorkouts()
                 }
             }
@@ -403,12 +403,6 @@ final class HealthKitStore: ObservableObject {
         guard hiddenWorkoutIDs.insert(id).inserted else { return }
         refreshVisibleWorkouts()
         persist(urgent: true)
-    }
-
-    func unhide(_ id: UUID) {
-        guard hiddenWorkoutIDs.remove(id) != nil else { return }
-        refreshVisibleWorkouts()
-        persist()
     }
 
     @discardableResult
@@ -995,12 +989,6 @@ final class HealthKitStore: ObservableObject {
         }
     }
 
-    func cloudSnapshot() -> Data? {
-        (try? JSONEncoder().encode(Payload(workouts: allWorkouts, trends: storedTrends, workoutAnchor: nil,
-                                           hiddenWorkoutIDs: hiddenWorkoutIDs)))
-            .flatMap(HealthSnapshotCoding.pack)
-    }
-
     func clearForAccountChange() {
         guard !DeviceRole.current.isHub else { return }
         cloudSnapshotGeneration += 1
@@ -1247,7 +1235,7 @@ extension HKWorkoutActivityType {
     static let shared = NightMotionStore()
 
     private(set) var windows: [NightMotionReport.Window] = []
-    private let url = AppSupport.directory.appendingPathComponent("night-motion.json")
+    private let url = AppSupport.directory.appending(path: "night-motion.json")
 
     private init() {
         if let data = try? Data(contentsOf: url),

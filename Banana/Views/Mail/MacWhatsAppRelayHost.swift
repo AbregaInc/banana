@@ -409,7 +409,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
 
         let owner = await resolvedOwnerJID(accountID: accountID)
         guard account.accountID == accountID else { throw WhatsAppRelayHostError.unavailable }
-        if !FileManager.default.fileExists(atPath: Self.hubDirectory.path) { Self.ensureHubDirectory() }
+        if !FileManager.default.fileExists(atPath: Self.hubDirectory.path(percentEncoded: false)) { Self.ensureHubDirectory() }
         return try await deliveries.execute(action, owner: owner, afterDelivery: { [self] in
             guard account.accountID == accountID else { return }
             Task {
@@ -435,8 +435,7 @@ final class MacWhatsAppRelayHost: ObservableObject, MessagingRelaySyncSource {
                 guard let attachment = action.attachment, let file = Self.uploads.file(for: attachment) else {
                     throw WhatsAppRelayHostError.actionFailed(WhatsAppRelayUploadFailure.stalled.localizedDescription)
                 }
-                let caption = action.text.map { WhatsAppMention.outgoing($0, mentions: action.whatsAppMentions).0 } ?? ""
-                let send = WhatsAppAction.attach(chat: action.chatJID, file: file, caption: caption)
+                let send = action.whatsAppAttachment(file: file)
                 receipt = action.unconfirmedReceipt
                 let data = try await account.read(send, account: accountID)
                 await account.resolveReceiptIdentity(data, target: action.chatJID, account: accountID)

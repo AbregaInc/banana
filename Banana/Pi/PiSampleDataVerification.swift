@@ -26,7 +26,7 @@ import Foundation
                   (baseline + [real, copy]).allSatisfy({ store.meals.contains($0) }) else {
                 throw AssistantFailure(message: "Removing samples changed a personal meal or saved copy")
             }
-            let file = AppSupport.directory.appendingPathComponent("wellness.json")
+            let file = AppSupport.directory.appending(path: "wellness.json")
             let persisted = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: file))
             guard !persisted.meals.contains(where: PiSampleMeals.contains), persisted.meals.contains(real), persisted.meals.contains(copy) else {
                 throw AssistantFailure(message: "Sample removal was not persisted correctly")

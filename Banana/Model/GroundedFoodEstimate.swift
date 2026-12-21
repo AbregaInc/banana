@@ -265,7 +265,6 @@ enum GroundedFoodEstimate {
                      learned: @escaping (String) -> FoodCorrection? = { _ in nil },
                      myFoods: [MyFood] = [], context: Context = Context()) async -> Outcome {
         #if canImport(FoundationModels)
-        guard #available(iOS 26, macOS 26, *) else { return .unavailable(unavailableText(photos: !images.isEmpty)) }
         let need: Intelligence.Need = images.isEmpty ? .knowledge : .vision
         let availability = Intelligence.current
         let route = Intelligence.route(need, given: availability)
@@ -318,8 +317,7 @@ enum GroundedFoodEstimate {
                                    context: Context, need: Intelligence.Need,
                                    availability: Intelligence.Availability) async -> Outcome {
         #if canImport(FoundationModels)
-        guard #available(iOS 26, macOS 26, *),
-              let (session, chosen) = Intelligence.session(for: need, instructions: sketchInstructions,
+        guard let (session, chosen) = Intelligence.session(for: need, instructions: sketchInstructions,
                                                            availability: availability) else {
             return .unavailable(unavailableText(photos: !images.isEmpty))
         }
@@ -380,7 +378,6 @@ enum GroundedFoodEstimate {
     static func item(name: String, quantity: String,
                      availability: Intelligence.Availability = Intelligence.current) async -> MealItem? {
         #if canImport(FoundationModels)
-        guard #available(iOS 26, macOS 26, *) else { return nil }
         let route = Intelligence.route(.knowledge, given: availability)
         if route == .device {
             guard let (session, chosen) = Intelligence.session(for: .knowledge, instructions: sketchInstructions,
@@ -440,7 +437,6 @@ enum GroundedFoodEstimate {
     }
 
     #if canImport(FoundationModels)
-    @available(iOS 26, macOS 26, *)
     static func failureText(_ error: Error) -> String {
         if let error = error as? LanguageModelSession.GenerationError {
             switch error {
@@ -538,7 +534,6 @@ enum GroundedFoodEstimate {
 }
 
 #if canImport(FoundationModels)
-@available(iOS 26, macOS 26, *)
 struct FoodSearchTool: Tool {
     let name = "searchFoods"
     let description = "Search the USDA food database. Returns matching foods, each with its id, calories and macros per 100 g, and common portion weights in grams."
@@ -562,7 +557,6 @@ struct FoodSearchTool: Tool {
     }
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedMealEstimate {
     @Guide(description: "A short name for the whole meal, e.g. 'Chicken curry with rice'")
@@ -571,7 +565,6 @@ struct GeneratedMealEstimate {
     var items: [GeneratedMealPart]
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedMealSketch {
     @Guide(description: "A short name for the whole meal, e.g. 'Chicken curry with rice'")
@@ -580,7 +573,6 @@ struct GeneratedMealSketch {
     var items: [GeneratedFoodSketch]
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedFoodSketch {
     @Guide(description: "The food in the person's own words, without the amount, e.g. 'white rice', 'beef bone broth'")
@@ -605,7 +597,6 @@ struct GeneratedFoodSketch {
     }
 }
 
-@available(iOS 26, macOS 26, *)
 @Generable
 struct GeneratedMealPart {
     @Guide(description: "What it is, in a few plain words, e.g. 'white rice'")

@@ -224,6 +224,14 @@ final class MessagingRelaySyncTests: XCTestCase {
         let decoded = try JSONDecoder().decode(MessagingRelayAction.self, from: fromOlderPhone)
         XCTAssertNil(decoded.mentions)
         XCTAssertEqual(decoded.text, "Hi all")
+
+        let media = MessagingRelayAttachment(uploadID: "pending:noor-media", filename: "photo.jpg", bytes: 4096)
+        let mediaWithMention = MessagingRelayAction(id: "send-3", ownerJID: "15550001111@s.whatsapp.net", kind: .send,
+                                                    chatJID: "120363000000000001@g.us", text: "Look @Noor Haddad", createdAtMS: 1,
+                                                    updatedAtMS: 1, status: .pending, mentions: [noor], attachment: media)
+        let decodedMedia = try JSONDecoder().decode(MessagingRelayAction.self, from: JSONEncoder().encode(mediaWithMention))
+        XCTAssertEqual(decodedMedia.attachment, media)
+        XCTAssertEqual(decodedMedia.mentions, [noor])
     }
 
     func testAnUnreadCountTravelsWithItsChatAndAnOlderMacSendsNone() throws {

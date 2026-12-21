@@ -83,7 +83,7 @@ enum AssistantVerification {
             guard VoiceNoteStore.shared.notes.filter({ $0.id == note.id }).count == 1 else {
                 throw AssistantFailure(message: "Native operation was duplicated")
             }
-            let storeFile = VoiceNoteStore.audioDirectory.appendingPathComponent("notes.json")
+            let storeFile = VoiceNoteStore.audioDirectory.appending(path: "notes.json")
             let saved = try JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: storeFile))
             guard saved.filter({ $0.id == note.id }).count == 1 else { throw AssistantFailure(message: "Native note was not durably saved") }
             let conversation = assistant.selected
@@ -216,12 +216,12 @@ enum AssistantVerification {
 
     static func reportURL(_ name: String) throws -> URL {
         #if os(macOS)
-        let directory = AppSupport.directory.appendingPathComponent("PiVerification", isDirectory: true)
+        let directory = AppSupport.directory.appending(path: "PiVerification", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #else
         let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         #endif
-        return directory.appendingPathComponent(name)
+        return directory.appending(path: name)
     }
 
     private static func sendAndWait(_ text: String, _ assistant: AssistantStore) async throws {

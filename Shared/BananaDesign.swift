@@ -155,35 +155,38 @@ enum DS {
         static let selection = Color.primary.opacity(0.08)
         static let todayWash = accent.opacity(Tint.wash)
 
-        static let quietText: Color = adaptive(light: 0x6C6C70, dark: 0x98989D,
-                                               lightHighContrast: 0x48484A, darkHighContrast: 0xC7C7CC)
+        private static let quiet = (light: UInt32(0x6C6C70), dark: UInt32(0x98989D),
+                                    lightHighContrast: UInt32(0x48484A), darkHighContrast: UInt32(0xC7C7CC))
 
-        private static func adaptive(light: UInt32, dark: UInt32, lightHighContrast: UInt32, darkHighContrast: UInt32) -> Color {
-            func rgb(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
-                (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
+        #if os(iOS)
+        static let quietInk = UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark, high = traits.accessibilityContrast == .high
+            let (r, g, b) = rgb(isDark ? (high ? quiet.darkHighContrast : quiet.dark) : (high ? quiet.lightHighContrast : quiet.light))
+            return UIColor(red: r, green: g, blue: b, alpha: 1)
+        }
+        static let quietText = Color(uiColor: quietInk)
+        #elseif os(macOS)
+        static let quietInk = NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+            let hex: UInt32 = switch match {
+            case .darkAqua: quiet.dark
+            case .accessibilityHighContrastAqua: quiet.lightHighContrast
+            case .accessibilityHighContrastDarkAqua: quiet.darkHighContrast
+            default: quiet.light
             }
-            #if os(iOS)
-            return Color(uiColor: UIColor { traits in
-                let isDark = traits.userInterfaceStyle == .dark, high = traits.accessibilityContrast == .high
-                let (r, g, b) = rgb(isDark ? (high ? darkHighContrast : dark) : (high ? lightHighContrast : light))
-                return UIColor(red: r, green: g, blue: b, alpha: 1)
-            })
-            #elseif os(macOS)
-            return Color(nsColor: NSColor(name: nil) { appearance in
-                let match = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
-                let hex: UInt32 = switch match {
-                case .darkAqua: dark
-                case .accessibilityHighContrastAqua: lightHighContrast
-                case .accessibilityHighContrastDarkAqua: darkHighContrast
-                default: light
-                }
-                let (r, g, b) = rgb(hex)
-                return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
-            })
-            #else
-            let (r, g, b) = rgb(dark)
+            let (r, g, b) = rgb(hex)
+            return NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+        }
+        static let quietText = Color(nsColor: quietInk)
+        #else
+        static let quietText: Color = {
+            let (r, g, b) = rgb(quiet.dark)
             return Color(red: r, green: g, blue: b)
-            #endif
+        }()
+        #endif
+
+        private static func rgb(_ hex: UInt32) -> (CGFloat, CGFloat, CGFloat) {
+            (CGFloat((hex >> 16) & 0xFF) / 255, CGFloat((hex >> 8) & 0xFF) / 255, CGFloat(hex & 0xFF) / 255)
         }
     }
 
@@ -371,34 +374,48 @@ struct KeyCap: View {
             .frame(minWidth: 18, minHeight: 18)
             .padding(.horizontal, key.count > 1 ? DS.Space.xs : 0)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-            )
+            }
     }
 }
 
 struct KeyCombo: View {
     let combo: String
 
+    struct Token: Equatable {
+        let text: String
+        let isSeparator: Bool
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(Array(Self.keys(combo).enumerated()), id: \.offset) { _, key in
-                if key == "then" || key == "/" || key == "–" {
-                    Text(key).font(.caption).foregroundStyle(DS.Palette.quietText)
+            ForEach(Array(Self.tokens(combo).enumerated()), id: \.offset) { _, token in
+                if token.isSeparator {
+                    Text(token.text).font(.caption).foregroundStyle(DS.Palette.quietText)
                 } else {
-                    KeyCap(key: key)
+                    KeyCap(key: token.text)
                 }
             }
         }
     }
 
-    static func keys(_ combo: String) -> [String] {
-        combo.split(separator: " ").flatMap { part -> [String] in
+    static func tokens(_ combo: String) -> [Token] {
+        combo.split(separator: " ").flatMap { part -> [Token] in
             let word = String(part)
-            if word.count > 1, word.allSatisfy({ $0.isLetter }) { return [word] }
-            return word.map { String($0) }
+            if word == "then" || word == "/" || word == "–" {
+                return [Token(text: word, isSeparator: true)]
+            }
+            if word.count > 1, word.allSatisfy({ $0.isLetter }) {
+                return [Token(text: word, isSeparator: false)]
+            }
+            return word.map { Token(text: String($0), isSeparator: false) }
         }
+    }
+
+    static func keys(_ combo: String) -> [String] {
+        tokens(combo).map(\.text)
     }
 }
 
@@ -486,7 +503,7 @@ struct DSCard: ViewModifier {
         #if os(macOS)
         content
             .background(Color.primary.opacity(DS.Tint.wash), in: shape)
-            .overlay(shape.strokeBorder(DS.Palette.separator))
+            .overlay { shape.strokeBorder(DS.Palette.separator) }
         #else
         content.background(Color(.secondarySystemGroupedBackground), in: shape)
         #endif

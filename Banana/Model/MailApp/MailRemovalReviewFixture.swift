@@ -19,8 +19,8 @@ enum MailRemovalReviewFixture {
     @MainActor static func make() async throws -> MailLiveSource {
         let reset = ProcessInfo.processInfo.arguments.contains("--reset-mail-removal-review")
         let (stores, intent) = try await Task.detached {
-            let root = FileManager.default.temporaryDirectory.appendingPathComponent("MailRemovalReviewFixture.noindex", isDirectory: true)
-            if reset, FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
+            let root = FileManager.default.temporaryDirectory.appending(path: "MailRemovalReviewFixture.noindex", directoryHint: .isDirectory)
+            if reset, FileManager.default.fileExists(atPath: root.path(percentEncoded: false)) { try FileManager.default.removeItem(at: root) }
             let directories = try MailDirectories(root: root)
             return (try MailStores.open(directories, migrations: MailSlices.migrations()), try MailIntentStore(directories: directories))
         }.value
