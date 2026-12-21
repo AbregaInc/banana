@@ -1519,11 +1519,28 @@ final class MailSessionTests: XCTestCase {
         XCTAssertTrue(h.session.commands.snapshot.paneHasReader)
         XCTAssertNil(h.session.commands.snapshot.draft)
 
+        var identicalMoves = 0
+        var changedMoves = 0
         for _ in 0..<5 {
+            let previous = h.session.commands.snapshot
+            let count = publications
             XCTAssertTrue(h.press("j"))
             h.fire(after: MailPaneModel.rest)
+            let row = try XCTUnwrap(h.model.rows.first { $0.id == h.model.cursor })
+            var expected = previous
+            expected.star = MailStarCommand([row])
+            XCTAssertEqual(h.session.commands.snapshot, expected)
+            XCTAssertEqual(expected.star.title, row.isStarred ? "Unstar" : "Star")
+            if previous == expected {
+                identicalMoves += 1
+                XCTAssertEqual(publications, count)
+            } else {
+                changedMoves += 1
+                XCTAssertEqual(publications, count + 1)
+            }
         }
-        XCTAssertEqual(publications, 1)
+        XCTAssertGreaterThan(identicalMoves, 0)
+        XCTAssertGreaterThan(changedMoves, 0)
 
         let draftRow = try XCTUnwrap(h.session.pane.reader?.id)
         h.session.reply(.reply)
