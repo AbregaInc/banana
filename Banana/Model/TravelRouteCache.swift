@@ -20,6 +20,11 @@ struct TravelCoordinate: Hashable, Sendable {
     }
 }
 
+struct TravelGeocodeKey: Hashable, Sendable {
+    let query: String
+    let origin: TravelCoordinate
+}
+
 enum TravelRouteCacheKey {
     static let nearTermHorizon: TimeInterval = 48 * 3_600
     static let bucketSeconds: TimeInterval = 900

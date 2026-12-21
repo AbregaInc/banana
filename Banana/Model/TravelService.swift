@@ -34,10 +34,10 @@ final class TravelService {
     private static let maxConcurrentMapKitRequests = 4
 
     private let routeCache = TravelCoalescingCache<String, TimeInterval>(
-        maxEntries: Self.maxRoutes, ttl: Self.routeTTL)
-    private let geocodeCache = TravelCoalescingCache<String, TravelCoordinate>(
-        maxEntries: Self.maxGeocodes, ttl: nil)
-    private let mapKitLimiter = AsyncConcurrencyLimiter(limit: Self.maxConcurrentMapKitRequests)
+        maxEntries: TravelService.maxRoutes, ttl: TravelService.routeTTL)
+    private let geocodeCache = TravelCoalescingCache<TravelGeocodeKey, TravelCoordinate>(
+        maxEntries: TravelService.maxGeocodes, ttl: nil)
+    private let mapKitLimiter = AsyncConcurrencyLimiter(limit: TravelService.maxConcurrentMapKitRequests)
 
     func travelTime(to meeting: MeetingInfo,
                     from home: CLLocationCoordinate2D,
@@ -66,7 +66,8 @@ final class TravelService {
             return ResolvedPlace(coordinate: place.coordinate, name: place.name,
                                  confidence: .saved, savedMode: place.mode)
         }
-        guard let resolved = await geocodeCache.value(for: text, compute: {
+        let key = TravelGeocodeKey(query: text, origin: TravelCoordinate(origin))
+        guard let resolved = await geocodeCache.value(for: key, compute: {
             await self.geocode(text, near: origin).map { TravelCoordinate($0) }
         }) else {
             return nil

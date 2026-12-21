@@ -22,6 +22,18 @@ final class TravelRouteCacheTests: XCTestCase {
         return components.date ?? Date(timeIntervalSince1970: 0)
     }
 
+    func testGeocodingTheSameQueryNearDifferentOriginsKeepsBothResults() async {
+        let first = TravelCoordinate(latitude: 10, longitude: 20)
+        let second = TravelCoordinate(latitude: 30, longitude: 40)
+        let cache = TravelCoalescingCache<TravelGeocodeKey, TravelCoordinate>(maxEntries: 8, ttl: nil)
+        for origin in [first, second, first] {
+            let key = TravelGeocodeKey(query: "Community hall", origin: origin)
+            let location = await cache.value(for: key) { origin }
+            XCTAssertEqual(location, origin)
+        }
+        XCTAssertEqual(cache.count, 2)
+    }
+
     func testNearTermRoutesUseFifteenMinuteTimestampBuckets() {
         let now = date(year: 2026, month: 5, day: 4, hour: 8, minute: 0)
         let home = CLLocationCoordinate2D(latitude: 40.7411, longitude: -74.0018)
@@ -134,7 +146,7 @@ final class TravelRouteCacheTests: XCTestCase {
         var geocodeComputes = 0
         let expectedCoord = TravelCoordinate(latitude: 40.746, longitude: -74.009)
         let geocodeResults = await TravelConcurrency.map(Array(0..<8), maxConcurrency: 8) { _ in
-            await geocodeCache.value(for: "62 Chelsea Piers") {
+            await geocodeCache.value(for: "Community hall") {
                 geocodeComputes += 1
                 try? await Task.sleep(for: .milliseconds(25))
                 return expectedCoord
