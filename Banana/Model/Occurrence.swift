@@ -221,4 +221,3 @@ struct PlanSearchSnapshot: @unchecked Sendable {
         index.select(query, in: occurrences, limit: limit, now: now, calendar: calendar)
     }
 }
-
