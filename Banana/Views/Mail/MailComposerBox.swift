@@ -94,42 +94,95 @@ struct MailComposerBox: View {
     }
 
     private var handle: some View {
-        ZStack(alignment: .trailing) {
-            Capsule()
-                .fill(Color.secondary.opacity(0.45))
-                .frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity)
-                .frame(height: 22)
-                .contentShape(Rectangle())
-                .gesture(
-                    DragGesture(minimumDistance: 4, coordinateSpace: .global)
-                        .onChanged { pull = $0.translation.height }
-                        .onEnded { value in
-                            pull = 0
-                            session.dock(.dragEnded(translation: Double(value.predictedEndTranslation.height)))
-                        }
-                )
-                .accessibilityElement()
-                .accessibilityLabel("Resize")
-                .accessibilityIdentifier(MailID.composerHandle)
-                .accessibilityAction(named: style == .full ? "Make smaller" : "Full height") {
-                    session.dock(style == .full ? .collapse : .expand)
+        HStack(spacing: DS.Space.s) {
+            ZStack(alignment: .leading) {
+                Color.clear
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
+                if style == .docked, model.showsFrom {
+                    dockedFromMenu
                 }
-                .accessibilityAction(named: "Put away") { actions.requestClose() }
-            Button { session.dock(style == .full ? .collapse : .expand) } label: {
-                Image(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 30, height: 30)
-                    .background(Color.primary.opacity(DS.Tint.soft), in: Circle())
-                    .contentShape(Circle())
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(style == .full ? "Make smaller" : "Full height")
-            .accessibilityIdentifier(MailID.composerExpand)
-            .help(style == .full ? "Make smaller" : "Full height")
+            .frame(maxWidth: .infinity, alignment: .leading)
+            dragHandle
+            expandButton
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .padding(.top, DS.Space.s)
+    }
+
+    private var dragHandle: some View {
+        Capsule()
+            .fill(Color.secondary.opacity(0.45))
+            .frame(width: 36, height: 5)
+            .frame(width: 44, height: 22)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 4, coordinateSpace: .global)
+                    .onChanged { pull = $0.translation.height }
+                    .onEnded { value in
+                        pull = 0
+                        session.dock(.dragEnded(translation: Double(value.predictedEndTranslation.height)))
+                    }
+            )
+            .accessibilityElement()
+            .accessibilityLabel("Resize")
+            .accessibilityIdentifier(MailID.composerHandle)
+            .accessibilityAction(named: style == .full ? "Make smaller" : "Full height") {
+                session.dock(style == .full ? .collapse : .expand)
+            }
+            .accessibilityAction(named: "Put away") { actions.requestClose() }
+    }
+
+    private var expandButton: some View {
+        Button { session.dock(style == .full ? .collapse : .expand) } label: {
+            Image(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(width: 30, height: 30)
+                .background(Color.primary.opacity(DS.Tint.soft), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(style == .full ? "Make smaller" : "Full height")
+        .accessibilityIdentifier(MailID.composerExpand)
+        .help(style == .full ? "Make smaller" : "Full height")
+    }
+
+    private var dockedFromMenu: some View {
+        Menu {
+            Section("From") {
+                ForEach(model.identities, id: \.address) { identity in
+                    Button { model.changeFrom(to: identity) } label: {
+                        if identity == model.from {
+                            Label(identity.address, systemImage: "checkmark")
+                        } else {
+                            Text(identity.address)
+                        }
+                    }
+                    .accessibilityIdentifier(MailID.composerFromChoice(identity.address))
+                }
+            }
+        } label: {
+            HStack(spacing: DS.Space.hair) {
+                Text(model.from?.address ?? "")
+                    .font(.footnote)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+            }
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 30)
+            .contentShape(Rectangle())
+        }
+        .menuStyle(.button)
+        .buttonStyle(.borderless)
+        .menuIndicator(.hidden)
+        .disabled(model.isEditingDisabled)
+        .accessibilityLabel(model.from.map { "From \($0.address)" } ?? "From")
+        .accessibilityIdentifier(MailID.composerFrom)
+        .help(model.from.map { "From \($0.address)" } ?? "From")
     }
 
     @ViewBuilder private var footer: some View {
