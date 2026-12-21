@@ -31,6 +31,19 @@ final class AssistantWorkspaceDraftStateTests: XCTestCase {
         )
     }
 
+    func testSavingFreezesReviewedDraftAndFailureReenablesEditing() {
+        let action = makeAction(id: "mail", kind: .mailDraft, mailBody: "Draft")
+        var entry = AssistantWorkspaceDraftState.Entry(action: action)
+        XCTAssertTrue(entry.canEdit)
+        for phase in [AssistantWorkspaceDraftState.Phase.saving, .saved, .undoing] {
+            entry.phase = phase
+            XCTAssertFalse(entry.canEdit)
+        }
+        entry.phase = .failed
+        XCTAssertTrue(entry.canEdit)
+        XCTAssertEqual(entry.mailBodyText, "Draft")
+    }
+
     func testSeedingTwiceDoesNotOverwriteModifiedFields() {
         let store = AssistantWorkspaceDraftState()
         let noteAction = makeAction(id: "note-1", kind: .note, title: "New note", notes: "Initial note")

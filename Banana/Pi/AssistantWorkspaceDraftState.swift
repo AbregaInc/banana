@@ -170,6 +170,10 @@ final class AssistantWorkspaceDraftState: ObservableObject {
             self.initialMailBodyText = seededMailBody
         }
 
+        var canEdit: Bool {
+            phase == .draft || phase == .failed
+        }
+
         var isDirty: Bool {
             noteText != initialNoteText
                 || scopeChoice != initialScopeChoice

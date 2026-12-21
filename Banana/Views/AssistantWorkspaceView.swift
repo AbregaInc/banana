@@ -128,6 +128,7 @@ struct AssistantWorkspaceView: View {
             get: { workspaceDrafts.entry(for: action)[keyPath: keyPath] },
             set: { newValue in
                 workspaceDrafts.update(for: action) { draft in
+                    guard draft.canEdit else { return }
                     draft[keyPath: keyPath] = newValue
                 }
             }
@@ -601,6 +602,7 @@ struct AssistantWorkspaceView: View {
                         .accessibilityIdentifier("assistant.workspace.mailDraft.save")
                 }
             }
+            .disabled(!current.canEdit)
         }
         #else
         Text("Email isn’t available in this build.").foregroundStyle(.secondary)
@@ -697,7 +699,7 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitEventUpdate() async {
-        guard entry.phase != .saving, entry.phase != .undoing else { return }
+        guard entry.canEdit else { return }
         let scope = selectedCalendarScope
         workspaceDrafts.update(for: action) { draft in
             draft.phase = .saving
@@ -717,7 +719,7 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitEventCancel() async {
-        guard entry.phase != .saving, entry.phase != .undoing else { return }
+        guard entry.canEdit else { return }
         let scope = selectedCalendarScope
         workspaceDrafts.update(for: action) { draft in
             draft.phase = .saving
@@ -737,7 +739,7 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitEventRSVP() async {
-        guard entry.phase != .saving, entry.phase != .undoing else { return }
+        guard entry.canEdit else { return }
         let choice = entry.rsvpChoice
         workspaceDrafts.update(for: action) { draft in
             draft.phase = .saving
@@ -766,7 +768,7 @@ struct AssistantWorkspaceView: View {
 
     private func commitMailDraft(openInComposer: Bool) async {
         let current = entry
-        guard current.phase != .saving, current.phase != .undoing else { return }
+        guard current.canEdit else { return }
         savingMailDraftInComposer = openInComposer
         defer { savingMailDraftInComposer = nil }
         workspaceDrafts.update(for: action) { draft in
@@ -790,7 +792,7 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitMailTriage() async {
-        guard entry.phase != .saving, entry.phase != .undoing else { return }
+        guard entry.canEdit else { return }
         workspaceDrafts.update(for: action) { draft in
             draft.phase = .saving
             draft.actionError = nil
