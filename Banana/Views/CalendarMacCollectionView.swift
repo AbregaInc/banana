@@ -162,6 +162,7 @@ final class CalendarMacScrollView: NSScrollView {
 
 final class CalendarMacEventItem: NSCollectionViewItem {
     private var hosting: NSHostingView<AnyView>?
+    var hostedContent: AnyView? { hosting?.rootView }
     private(set) var hostedID: String?
     private(set) var hostedContentKey: AnyHashable?
     private(set) var hostedEnvironment: CalendarMacEnvironmentToken?
@@ -188,9 +189,6 @@ final class CalendarMacEventItem: NSCollectionViewItem {
         hostedContentKey = contentKey
         hostedEnvironment = environment
         hostAssignments += 1
-    }
-    override func prepareForReuse() {
-        super.prepareForReuse()
     }
 }
 
@@ -223,6 +221,7 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
         private var items: [CalendarMacViewportItem] { layout.items }
         private var environment = EnvironmentValues()
         private var environmentToken = CalendarMacEnvironmentToken(EnvironmentValues())
+        private var movingContent: [String: (key: AnyHashable, view: AnyView)] = [:]
         private var renderedBackgroundKey: AnyHashable?
         private var renderedBackgroundSize: CGSize?
         private var renderedBackgroundEnvironment: CalendarMacEnvironmentToken?
@@ -327,7 +326,13 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
                     layout.invalidateLayout()
                 }
             }
+            movingContent.removeAll(keepingCapacity: true)
             if let edits {
+                for case let cell as CalendarMacEventItem in collection.visibleItems() {
+                    guard cell.hostedEnvironment == environmentToken, let id = cell.hostedID,
+                          let key = cell.hostedContentKey, let view = cell.hostedContent else { continue }
+                    movingContent[id] = (key, view)
+                }
                 NSAnimationContext.runAnimationGroup { context in
                     context.duration = 0
                     context.allowsImplicitAnimation = false
@@ -388,7 +393,13 @@ struct CalendarMacCollectionViewport: NSViewRepresentable {
             if item.matches(id: entry.id, contentKey: entry.contentKey, environment: environmentToken) {
                 return
             }
-            item.setContent(content(at: index), id: entry.id, contentKey: entry.contentKey,
+            let view: AnyView
+            if let moving = movingContent[entry.id], moving.key == entry.contentKey {
+                view = moving.view
+            } else {
+                view = content(at: index)
+            }
+            item.setContent(view, id: entry.id, contentKey: entry.contentKey,
                             environment: environmentToken)
             RenderStats.note("Grid.cellHost")
         }

@@ -366,6 +366,7 @@ keyed.update(CalendarMacCollectionViewport(
 keyed.scroll.layoutSubtreeIfNeeded()
 check(RenderStats.lifetimeCount("Grid.reload") == reloadsBeforeBatch)
 check(keyedCollection.numberOfItems(inSection: 0) == 4)
+check(keyedReads["w1|e0"] == 2 && keyedReads["w1|e2"] == 2 && keyedReads["w1|e3"] == 1)
 
 keyed.update(CalendarMacCollectionViewport(
     items: keyedItems([
