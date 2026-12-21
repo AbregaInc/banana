@@ -206,4 +206,23 @@ final class EventDetailLoadAndDeclineTests: XCTestCase {
         XCTAssertFalse(state.isSelected(.accepted, fallback: .needsAction))
         XCTAssertFalse(state.isSelected(.declined, fallback: .needsAction))
     }
+
+    func testRSVPFinishesOnlyTheActiveSubmissionAndPreservesConfirmedChoice() {
+        var state = EventRSVPSelectionState()
+        let first = state.begin(.accepted)
+        XCTAssertTrue(state.isPending)
+        state.reset()
+        XCTAssertFalse(state.isPending)
+        let current = state.begin(.tentative)
+        state.confirm(first)
+        XCTAssertTrue(state.isPending)
+        state.confirm(current)
+        XCTAssertFalse(state.isPending)
+        state.rollback(to: current)
+        XCTAssertTrue(state.isSelected(.tentative, fallback: nil))
+        let next = state.begin(.declined)
+        state.rollback(to: next)
+        XCTAssertFalse(state.isPending)
+        XCTAssertTrue(state.isSelected(.tentative, fallback: nil))
+    }
 }

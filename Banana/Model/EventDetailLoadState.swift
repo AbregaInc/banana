@@ -75,12 +75,13 @@ struct EventRSVPSelectionState: Equatable, Sendable {
 
     private(set) var reply: MeetingResponse?
     private(set) var declined = false
+    private(set) var isPending = false
     private var generation = 0
 
     var hasSelection: Bool { reply != nil || declined }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.reply == rhs.reply && lhs.declined == rhs.declined
+        lhs.reply == rhs.reply && lhs.declined == rhs.declined && lhs.isPending == rhs.isPending
     }
 
     func isSelected(_ rsvp: GoogleCalendarRSVP, fallback: MeetingResponse?) -> Bool {
@@ -96,6 +97,7 @@ struct EventRSVPSelectionState: Equatable, Sendable {
 
     @discardableResult
     mutating func begin(_ rsvp: GoogleCalendarRSVP) -> Snapshot {
+        isPending = true
         let previousReply = reply
         let previousDeclined = declined
         generation += 1
@@ -113,13 +115,20 @@ struct EventRSVPSelectionState: Equatable, Sendable {
         return Snapshot(reply: previousReply, declined: previousDeclined, generation: generation)
     }
 
+    mutating func confirm(_ snapshot: Snapshot) {
+        guard isPending, generation == snapshot.generation else { return }
+        isPending = false
+    }
+
     mutating func rollback(to snapshot: Snapshot) {
-        guard generation == snapshot.generation else { return }
+        guard isPending, generation == snapshot.generation else { return }
+        isPending = false
         reply = snapshot.reply
         declined = snapshot.declined
     }
 
     mutating func reset() {
+        isPending = false
         generation += 1
         reply = nil
         declined = false

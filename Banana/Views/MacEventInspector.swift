@@ -266,10 +266,13 @@ struct MacEventInspectorView: View {
     private func rsvpButton(_ title: String, _ rsvp: GoogleCalendarRSVP) -> some View {
         let selected = rsvpSelection.isSelected(rsvp, fallback: meeting.myResponse)
         return Button {
+            guard !rsvpSelection.isPending else { return }
             let snapshot = rsvpSelection.begin(rsvp)
             Task {
                 let succeeded = await MacCommandCenter.shared.reply(to: meeting, with: rsvp)
-                if !succeeded {
+                if succeeded {
+                    rsvpSelection.confirm(snapshot)
+                } else {
                     rsvpSelection.rollback(to: snapshot)
                 }
             }
@@ -278,7 +281,8 @@ struct MacEventInspectorView: View {
         }
         .buttonStyle(.secondarySmall)
         .tint(selected ? DS.Palette.accent : .secondary)
-        .disabled(rsvp == .declined && rsvpSelection.declined)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .disabled(rsvpSelection.isPending || (rsvp == .declined && rsvpSelection.declined))
         .help("Reply \(title) (E then \(title.prefix(1)))")
     }
 
