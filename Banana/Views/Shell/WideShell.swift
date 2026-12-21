@@ -16,7 +16,7 @@ struct ShellBadgeMark: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 18, minHeight: 18)
-                .background(Capsule().fill(Color.red))
+                .background(Color.red, in: Capsule())
                 .fixedSize()
                 .accessibilityHidden(true)
         }
@@ -482,16 +482,23 @@ struct ShellField: View {
                     .overlay(alignment: .leading) {
                         if search.text.isEmpty {
                             ViewThatFits(in: .horizontal) {
-                                Text(prompt).font(.footnote).fixedSize()
-                                Text("Search").font(.subheadline).fixedSize()
+                                Text(prompt).fixedSize()
+                                Text("Search").fixedSize()
                                 Color.clear.frame(width: 0, height: 1)
                             }
+                            .font(.subheadline)
                             .foregroundStyle(.secondary)
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                         }
                     }
                     .onSubmit { search.submitSearch() }
+                    .onKeyPress(.downArrow) {
+                        search.moveSelection(.down) ? .handled : .ignored
+                    }
+                    .onKeyPress(.upArrow) {
+                        search.moveSelection(.up) ? .handled : .ignored
+                    }
                     #if os(macOS)
                     .onExitCommand { search.clear() }
                     #else

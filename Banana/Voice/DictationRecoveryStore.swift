@@ -1,5 +1,6 @@
 #if BANANA_FEATURE_VOICE
 import AVFoundation
+import Combine
 import Foundation
 
 struct FailedDictation: Codable, Identifiable, Equatable, Sendable {
@@ -36,6 +37,16 @@ final class DictationRecoveryStore: ObservableObject {
     static let minimumDurationSeconds: TimeInterval = 0.3
 
     @Published private(set) var failedDictations: [FailedDictation] = []
+
+    @Published private(set) var retryGuard = DictationRecoveryRetryGuard()
+
+    func beginRetry(_ id: UUID) -> Bool {
+        record(for: id) != nil && retryGuard.begin(id)
+    }
+
+    func endRetry(_ id: UUID) {
+        retryGuard.finish(id)
+    }
 
     let directory: URL
     private let transcriber: Transcriber
@@ -130,6 +141,8 @@ final class DictationRecoveryStore: ObservableObject {
             throw VoiceFailure.empty
         }
         let text = try await transcriber(url, item.hints)
+        try Task.checkCancellation()
+        guard record(for: id) != nil else { throw VoiceFailure.empty }
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { throw VoiceFailure.empty }
         return cleaned

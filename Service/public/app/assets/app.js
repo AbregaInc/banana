@@ -74,7 +74,7 @@ const filterScope=()=>({plans:'plan',notes:'notes',workouts:'workouts'}[view]??'
 let planMode='day';try{planMode=localStorage.getItem('banana.plan.mode')==='week'?'week':'day';}catch{}
 const calendarScroll = new Map();
 const cache = new Map(), pending = new Map(), windowCache = new Map(), windowPending = new Map();
-let workoutHistoryError='', healthSnapshot, snapshotPromise, workoutEntries=[], currentWorkout=null, recordingWorker=null;
+let workoutHistoryError='', healthSnapshot, snapshotPromise, workoutEntries=[], workoutEntriesMemo=null, currentWorkout=null, recordingWorker=null;
 let guestHomeSession=null;
 let healthDay=dayKey(Date.now()), healthMode='week', hiddenMetrics=new Set();
 let trendThrough=stepDay(dayKey(Date.now()),-1),trendDays=90,trendGrouping='day',currentHealthMetric=null;
@@ -356,11 +356,22 @@ async function taken() {
     +(logs.length?section('Dose history',listHTML(logs,r=>{const f=fields(r);return row(r,names.get(f.supplementID)||'Dose',human(f.status),date(f.date),time(f.date));})): '');
 }
 async function combinedWorkouts(){
+  const epoch=generation;
   const summaries=await records('health.workout');
-  let data=null;workoutHistoryError='';
-  try{data=account.consents.health?await snapshot():null;}catch(error){workoutHistoryError=error.message;}
-  workoutEntries=mergeWorkouts(summaries,data,account.preferences?.ownBundleID);
-  return workoutEntries;
+  if(epoch!==generation||!account)return [];
+  let data=null,historyError='';
+  try{data=account.consents.health?await snapshot():null;}catch(error){historyError=error.message;}
+  if(epoch!==generation||!account)return [];
+  workoutHistoryError=historyError;
+  const ownBundleID=account.preferences?.ownBundleID;
+  if(workoutEntriesMemo&&workoutEntriesMemo.summaries===summaries&&workoutEntriesMemo.data===data&&workoutEntriesMemo.ownBundleID===ownBundleID){
+    workoutEntries=workoutEntriesMemo.entries;
+    return workoutEntries;
+  }
+  const entries=mergeWorkouts(summaries,data,ownBundleID);
+  workoutEntries=entries;
+  workoutEntriesMemo={summaries,data,ownBundleID,entries};
+  return entries;
 }
 async function workouts(){
   const pass=renderId,epoch=generation;
@@ -518,7 +529,7 @@ function forgetSavedViews() {
 function signedOut() {
   sharing.clear(); receivedFeeds.clear();
   hiddenMetrics=new Set();$('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
-  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;detailRecords=[];agendas.clear();workoutEntries=[];currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
+  generation++;detailGeneration++;account=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;filterStates.clear();clearTimeout(searchTimer);query='';liveFilter=parseFilters('','text');livePredicate=prepareFilters(liveFilter);cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;detailRecords=[];agendas.clear();workoutEntries=[];workoutEntriesMemo=null;currentWorkout=null;recordingWorker?.terminate();recordingWorker=null;
   $('#detail').close();$('#detail-content').replaceChildren();$('#content').replaceChildren();
   $('#workspace').hidden=true;$('#account-controls').hidden=true;$('#login').hidden=false;
   guestHomeSession=null;$('#shared-home').hidden=true;$('#share-banner').hidden=true;$('#share-banner').replaceChildren();
@@ -556,7 +567,7 @@ async function refresh({quiet=false}={}) {
     if(quiet)next=applyPreferences(await(await request(dataURL('account'))).json());
     if(!account)return;
     account=next;loadMetricPreferences();if(!canView(view)){view="overview";location.hash="overview";}updateAccount();
-    generation++;detailGeneration++;$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render();
+    generation++;detailGeneration++;$('#detail').close();$('#detail-content').replaceChildren();cache.clear();pending.clear();windowCache.clear();windowPending.clear();healthSnapshot=null;snapshotPromise=null;agendas.clear();workoutEntries=[];workoutEntriesMemo=null;filterSources=[];filterSourcesPromise=null;filterSourcesLoaded=false;await render();
     $('#refresh').textContent='Refresh';$('#refresh').removeAttribute('aria-label');
     if(!quiet)showNotice(account.shared?'The shared view is up to date.':'Up to date. Changes made in Banana appear here after your devices sync.');
   }catch(e){if(!quiet&&account)showNotice(e.message,true);}

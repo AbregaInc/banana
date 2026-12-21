@@ -211,6 +211,7 @@ final class VoiceSession: ObservableObject {
 
     func retryLastFailure() {
         guard let recoveryID = lastRecoveryID,
+              !recoveryStore.retryGuard.isRetrying(recoveryID),
               let deliver = activeDelivery else { return }
         let hints = activeHints
         run {
@@ -220,11 +221,16 @@ final class VoiceSession: ObservableObject {
             defer { if !Task.isCancelled { self.release() } }
             self.phase = .transcribing
             self.healthWarning = nil
-            let text = try await self.recoveryStore.transcribe(recoveryID)
-            try Task.checkCancellation()
-            try await self.deliverAndSpeak(text, delivery: deliver) {
-                self.recoveryStore.discard(recoveryID)
-                self.lastRecoveryID = nil
+            do {
+                let recovery = self.recoveryStore
+                guard recovery.beginRetry(recoveryID) else { throw VoiceFailure.busy }
+                defer { recovery.endRetry(recoveryID) }
+                let text = try await recovery.transcribe(recoveryID)
+                try Task.checkCancellation()
+                try await self.deliverAndSpeak(text, delivery: deliver) {
+                    recovery.discard(recoveryID)
+                    self.lastRecoveryID = nil
+                }
             }
             try Task.checkCancellation()
             if self.conversation {

@@ -386,6 +386,7 @@ final class VoiceTests: XCTestCase {
         session.retryLastFailure()
         try await waitUntil { session.phase == .failed(VoiceFailure.answer.localizedDescription) }
 
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
         XCTAssertEqual(session.lastRecoveryID, saved.id)
         XCTAssertNotNil(store.record(for: saved.id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))
@@ -449,6 +450,7 @@ final class VoiceTests: XCTestCase {
         }
         session.cancel()
 
+        XCTAssertFalse(store.retryGuard.isRetrying(saved.id))
         XCTAssertNil(session.lastRecoveryID)
         XCTAssertNil(store.record(for: saved.id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: store.audioURL(for: saved).path))

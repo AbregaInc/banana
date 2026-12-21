@@ -13,7 +13,7 @@ struct AccessibilityChecks {
         var checks = 0, samples: [[String: Any]] = []
         func check(_ value: Bool, _ message: String) {
             checks += 1
-            if !value { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !value { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         func elements() -> [NSAccessibilityElement] { surface.accessibilityChildren() as? [NSAccessibilityElement] ?? [] }
         func keyed() -> [String: NSAccessibilityElement] {

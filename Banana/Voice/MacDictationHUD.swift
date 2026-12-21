@@ -238,9 +238,9 @@ private struct MacDictationHUDView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(.regularMaterial, in: Capsule())
-        .overlay(
+        .overlay {
             Capsule().strokeBorder(.separator.opacity(0.45), lineWidth: 1)
-        )
+        }
     }
 
     private var dismissButton: some View {

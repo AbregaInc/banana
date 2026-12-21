@@ -60,8 +60,10 @@ h2{font:700 15px/1.4 var(--f)}
 .btn.ghost{background:none;box-shadow:none}
 .more{margin-top:8px;font-size:14px}
 #fc .lk{font-weight:400;padding-inline:0}
+#others .lk{padding-inline:0}
 .sec{margin-top:28px;padding-top:4px;border-top:2px solid var(--line)}
 .stack{display:grid;gap:12px;justify-items:start;margin-top:16px}
+.stack label{width:min(100%,336px)}
 footer{display:flex;flex-wrap:wrap;gap:0 18px;align-items:center;justify-content:center;margin-top:8px;font-size:13px;color:var(--dim)}
 .brand{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-weight:700;color:var(--ink);text-decoration:none}
 .brand svg{width:16px;height:16px}

@@ -13,9 +13,6 @@ struct AssistantView: View {
     @State private var eventContext: MeetingInfo?
     @State private var noteContext: (id: UUID, header: String)?
     @State private var selectedSlot: CalendarSlotDraft?
-    #if PI_DEVELOPMENT
-    @ObservedObject private var wellness = WellnessStore.shared
-    #endif
     var showsDoneButton = false
     var panelClose: (() -> Void)? = nil
     var initialEventContext: MeetingInfo? = nil

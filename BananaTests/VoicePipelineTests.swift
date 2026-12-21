@@ -141,13 +141,20 @@ final class VoicePipelineTests: XCTestCase {
         let item = try XCTUnwrap(store.save(wavURL: validURL, failureMessage: "network", hints: ["KestrelDB"]))
         let audio = store.audioURL(for: item)
 
+        XCTAssertTrue(store.beginRetry(item.id))
+        XCTAssertFalse(store.beginRetry(item.id))
+        XCTAssertTrue(store.retryGuard.isRetrying(item.id))
         let text = try await store.transcribe(item.id)
+        XCTAssertFalse(store.beginRetry(item.id))
+        store.endRetry(item.id)
+        XCTAssertFalse(store.retryGuard.isRetrying(item.id))
         XCTAssertEqual(text, "Recovered transcript")
         XCTAssertNotNil(store.record(for: item.id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: audio.path))
 
         store.discard(item.id)
         XCTAssertNil(store.record(for: item.id))
+        XCTAssertFalse(store.beginRetry(item.id))
         XCTAssertFalse(FileManager.default.fileExists(atPath: audio.path))
     }
 
@@ -209,6 +216,12 @@ final class VoicePipelineTests: XCTestCase {
             lifecycle.phase == .failed(VoiceFailure.recording.localizedDescription, retry: .downloadModel(500))
         }
         XCTAssertFalse(lifecycle.hasPendingDismissTimer)
+
+        lifecycle.startModelDownload(bytes: 700) { _ in throw CancellationError() }
+        try await waitUntil { !lifecycle.isDownloadingModel }
+        guard case .failed(_, .downloadModel(700)) = lifecycle.phase else {
+            return XCTFail("Interrupted download must offer retry")
+        }
 
         let recoveryID = UUID()
         lifecycle.showRecoverableFailure(message: "Transcription failed", recoveryID: recoveryID)

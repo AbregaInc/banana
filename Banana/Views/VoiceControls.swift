@@ -139,7 +139,6 @@ struct DictationSettings: View {
     @State private var status: DictationModel.Status?
     @State private var failure: String?
     @State private var confirming = false
-    @State private var retryGuard = DictationRecoveryRetryGuard()
     @State private var newTerm = ""
     @State private var newShortcutPhrase = ""
     @State private var newShortcutExpansion = ""
@@ -237,7 +236,7 @@ struct DictationSettings: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                if retryGuard.isRetrying(item.id) {
+                                if recovery.retryGuard.isRetrying(item.id) {
                                     ProgressView()
                                         .controlSize(.small)
                                 }
@@ -245,14 +244,14 @@ struct DictationSettings: View {
                                     retryRecovered(item.id)
                                 }
                                 .buttonStyle(.borderless)
-                                .disabled(retryGuard.isRetrying(item.id))
+                                .disabled(recovery.retryGuard.isRetrying(item.id))
                                 Button("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))", systemImage: "xmark.circle.fill") {
                                     recovery.discard(item.id)
                                 }
                                 .labelStyle(.iconOnly)
                                 .foregroundStyle(.secondary)
                                 .buttonStyle(.borderless)
-                                .disabled(retryGuard.isRetrying(item.id))
+                                .disabled(recovery.retryGuard.isRetrying(item.id))
                             }
                         }
                     }
@@ -372,10 +371,10 @@ struct DictationSettings: View {
     }
 
     private func retryRecovered(_ id: UUID) {
-        guard retryGuard.begin(id) else { return }
+        guard recovery.beginRetry(id) else { return }
         failure = nil
         Task {
-            defer { retryGuard.finish(id) }
+            defer { recovery.endRetry(id) }
             do {
                 let text = try await recovery.transcribe(id)
                 #if os(macOS)

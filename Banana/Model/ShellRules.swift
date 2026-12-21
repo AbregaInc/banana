@@ -134,6 +134,20 @@ enum PlanAttentionLine {
     }
 }
 
+struct PlanAttentionRoutineHandoff<Item> {
+    private(set) var pending: Item?
+
+    mutating func deferOpen(_ item: Item) {
+        pending = item
+    }
+
+    mutating func take() -> Item? {
+        let item = pending
+        pending = nil
+        return item
+    }
+}
+
 enum ShellRailVisibility {
     static let key = "shellRailShown"
 
@@ -260,6 +274,149 @@ extension ShellSearchGroups.Group {
         case .notes: .notes
         default: nil
         }
+    }
+}
+
+struct ShellSearchAttempt: Equatable, Sendable {
+    private let id = UUID()
+    let query: String
+
+    func isCurrent(_ active: Self?, answered: String?, text: String) -> Bool {
+        active == self && answered == query && ShellSearchRules.query(text) == query
+    }
+}
+
+enum ShellSearchProvider: String, CaseIterable, Hashable, Sendable {
+    case plan, mail, notes, whatsApp
+}
+
+enum ShellSearchProviderState: Equatable, Sendable {
+    case idle
+    case loading
+    case ready
+    case failed(String)
+
+    var isLoading: Bool { self == .loading }
+    var isReady: Bool { self == .ready }
+    var errorMessage: String? {
+        if case .failed(let message) = self { return message }
+        return nil
+    }
+    var isFailed: Bool { errorMessage != nil }
+}
+
+struct ShellSearchStatus: Equatable, Sendable {
+    private var states: [ShellSearchProvider: ShellSearchProviderState] = [:]
+
+    subscript(_ provider: ShellSearchProvider) -> ShellSearchProviderState {
+        get { states[provider] ?? .idle }
+        set {
+            if newValue == .idle {
+                states.removeValue(forKey: provider)
+            } else {
+                states[provider] = newValue
+            }
+        }
+    }
+
+    static func starting(active providers: Set<ShellSearchProvider>) -> Self {
+        var status = Self()
+        for provider in providers {
+            status[provider] = .loading
+        }
+        return status
+    }
+
+    mutating func set(_ provider: ShellSearchProvider, to state: ShellSearchProviderState) {
+        self[provider] = state
+    }
+
+    mutating func reset() {
+        states.removeAll()
+    }
+
+    var isLoading: Bool {
+        states.values.contains(.loading)
+    }
+
+    var hasFailure: Bool {
+        states.values.contains(where: \.isFailed)
+    }
+
+    var isSettled: Bool {
+        !states.isEmpty && !isLoading
+    }
+
+    func showsLoading(hasResults: Bool) -> Bool {
+        isLoading && !hasResults
+    }
+
+    func showsEmpty(hasResults: Bool) -> Bool {
+        isSettled && !hasResults && !hasFailure
+    }
+
+    func failureMessage(for provider: ShellSearchProvider) -> String? {
+        self[provider].errorMessage
+    }
+}
+
+enum ShellSearchMoveDirection: Equatable, Sendable {
+    case up, down
+}
+
+struct ShellSearchSelection<ID: Hashable & Sendable>: Equatable, Sendable {
+    private(set) var selectedID: ID?
+
+    init(selectedID: ID? = nil) {
+        self.selectedID = selectedID
+    }
+
+    static func orderedHits<Item: Identifiable>(
+        in groups: ShellSearchGroups<Item>,
+        from section: AppSection
+    ) -> [Item] where Item.ID == ID {
+        groups.ordered(from: section).flatMap { groups.items($0) }
+    }
+
+    func selectedIndex(in ids: [ID]) -> Int? {
+        guard let selectedID else { return nil }
+        return ids.firstIndex(of: selectedID)
+    }
+
+    func selectedHit<Item: Identifiable>(in hits: [Item]) -> Item? where Item.ID == ID {
+        guard let selectedID else { return nil }
+        return hits.first { $0.id == selectedID }
+    }
+
+    mutating func move(_ direction: ShellSearchMoveDirection, in ids: [ID]) -> Bool {
+        guard !ids.isEmpty else {
+            selectedID = nil
+            return false
+        }
+        switch direction {
+        case .down:
+            if let current = selectedIndex(in: ids) {
+                selectedID = ids[min(current + 1, ids.count - 1)]
+            } else {
+                selectedID = ids[0]
+            }
+            return true
+        case .up:
+            guard let current = selectedIndex(in: ids) else { return false }
+            selectedID = current == 0 ? nil : ids[current - 1]
+            return true
+        }
+    }
+
+    mutating func reconcile(with ids: [ID]) {
+        guard let selectedID else { return }
+        if !ids.contains(selectedID) {
+            self.selectedID = nil
+        }
+    }
+
+    mutating func reset() {
+        selectedID = nil
     }
 }
 
