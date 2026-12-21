@@ -1292,7 +1292,7 @@ struct MacWeekView: View {
             .padding(.horizontal, DS.Space.s - 2)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             .background(solid ? tint : outlined ? Color.clear : tint.opacity(DS.Event.fill), in: shape)
-            .overlay(shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1))
+            .overlay { shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1) }
         }
         .buttonStyle(.plain)
         .opacity(occurrence.completed || occurrence.skipped ? 0.48 : 1)
@@ -3647,7 +3647,7 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
             .modifier(CalendarMoveDialogsModifier(
                 pendingRecurringMove: $pendingRecurringMove,
@@ -4228,8 +4228,8 @@ struct WeekView: View {
             .accessibilityLabel("Open \(reminder.title)")
             .accessibilityIdentifier("mobile.reminder.open.\(reminder.reminderID ?? reminder.id)")
         }
-        .background(Capsule().fill(Color(.systemBackground)))
-        .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+        .background(Color(.systemBackground), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
         .contextMenu { taskMenu(reminder) }
     }
 
@@ -5484,11 +5484,11 @@ private struct OfferedSlotsOverlay: View {
                 let height = max(14, CGFloat(slot.duration / 3600) * hourHeight - 2)
                 RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                     .fill(DS.Palette.accent.opacity(DS.Tint.subtle))
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                             .strokeBorder(DS.Palette.accent.opacity(0.8),
                                           style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
+                    }
                     .overlay(alignment: .topLeading) {
                         Text(TimeRangeText.compact(slot.start, slot.end))
                             .font(DS.Typeface.eventMeta.weight(.semibold))

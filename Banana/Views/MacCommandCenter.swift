@@ -345,8 +345,10 @@ struct MacCommandMenu: View {
         }
         .frame(width: 560)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
-            .strokeBorder(Color.primary.opacity(DS.Tint.subtle), lineWidth: 0.5))
+        .overlay {
+            RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous)
+                .strokeBorder(Color.primary.opacity(DS.Tint.subtle), lineWidth: 0.5)
+        }
         .shadow(color: .black.opacity(DS.Tint.strong), radius: 30, y: 12)
         .onAppear { query = ""; selection = 0; focused = true }
         .onChange(of: query) { selection = 0 }

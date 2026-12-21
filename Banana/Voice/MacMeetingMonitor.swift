@@ -351,10 +351,10 @@ private struct MeetingPromptCardView: View {
         .padding(.vertical, 10)
         .frame(width: 320)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(.separator.opacity(0.4), lineWidth: 1)
-        )
+        }
     }
 }
 #endif
