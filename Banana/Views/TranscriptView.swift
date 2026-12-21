@@ -5,7 +5,6 @@ struct TranscriptView: View {
     let episode: Episode
     var embedded = false
     @EnvironmentObject var player: PlayerController
-    @EnvironmentObject var clock: PlaybackClock
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var downloads: DownloadManager
     @ObservedObject private var coordinator = TranscriptCoordinator.shared
@@ -16,7 +15,8 @@ struct TranscriptView: View {
     @State private var phrases: [Phrase] = []
     @State private var speakerLabels: [Int: String] = [:]
     @State private var credits: EpisodeCredits?
-    @State private var playhead: Double = 0
+    @State private var activeWordIndex: Int?
+    @State private var activePhraseID: Phrase.ID?
 
     private var status: TranscriptCoordinator.Status { coordinator.status(for: episode.id) }
 
@@ -38,16 +38,21 @@ struct TranscriptView: View {
                 #endif
             }
         }
-        .task { playhead = player.preciseTime(); await load() }
+        .task {
+            updateActiveCursor(for: player.preciseTime())
+            await load()
+        }
         .task(id: "\(visibility.isActive)-\(player.isPlaying)") {
             guard visibility.isActive, player.isPlaying else { return }
             while !Task.isCancelled {
-                playhead = player.preciseTime()
+                updateActiveCursor(for: player.preciseTime())
                 try? await Task.sleep(for: .milliseconds(200))
             }
         }
-        .onChange(of: clock.time) { _, newValue in
-            if !player.isPlaying { playhead = newValue }
+        .background {
+            TranscriptClockObserver(isPlaying: player.isPlaying) { newValue in
+                updateActiveCursor(for: newValue)
+            }
         }
         .onChange(of: downloads.state(episode.id)) { _, new in
             if new == .downloaded, transcript == nil, case .unavailable = status {
@@ -74,23 +79,19 @@ struct TranscriptView: View {
                     if let credits { creditsHeader(credits) }
                     LazyVStack(alignment: .leading, spacing: 14) {
                         ForEach(phrases) { phrase in
-                            if phrase.startsTurn, let name = phrase.speaker.flatMap({ speakerLabels[$0] }) {
-                                Text(name)
-                                    .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.accent)
-                                    .padding(.top, DS.Space.s)
-                                    .padding(.bottom, -DS.Space.s)
-                                    .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
-                                    .accessibilityIdentifier("transcript.speaker")
-                            }
-                            Text(attributed(phrase, activeWord: activeWordIndex))
-                                .font(embedded ? .body : .title3)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
-                                .id(phrase.id)
-                                .background { activeProbe(phrase, viewportHeight: outer.size.height) }
-                                .onTapGesture { player.seek(to: max(0, phrase.start - 0.15)) }
+                            let activeWordInPhrase = phrase.contains(activeWordIndex) ? activeWordIndex : nil
+                            let speakerName = phrase.startsTurn ? phrase.speaker.flatMap { speakerLabels[$0] } : nil
+                            TranscriptPhraseRow(
+                                phrase: phrase,
+                                words: transcript.words,
+                                speakerName: speakerName,
+                                activeWordInPhrase: activeWordInPhrase,
+                                embedded: embedded,
+                                viewportHeight: outer.size.height,
+                                onTap: { player.seek(to: max(0, phrase.start - 0.15)) }
+                            )
+                            .equatable()
+                            .id(phrase.id)
                         }
                     }
                     .padding()
@@ -100,7 +101,7 @@ struct TranscriptView: View {
                 #if DEBUG
                 if ProcessInfo.processInfo.arguments.contains("--transcript-demo") {
                     PlaybackDiagnostics.shared.log("transcript: phrase→\(id.map(String.init) ?? "nil")",
-                                                   "clock=\(String(format: "%.1f", clock.time)) word=\(activeWordIndex.map(String.init) ?? "nil")")
+                                                   "clock=\(String(format: "%.1f", player.preciseTime())) word=\(activeWordIndex.map(String.init) ?? "nil")")
                 }
                 #endif
                 guard let id else { return }
@@ -118,34 +119,6 @@ struct TranscriptView: View {
     }
 
     private var phrasesReady: Bool { !phrases.isEmpty }
-
-    @ViewBuilder private func activeProbe(_ phrase: Phrase, viewportHeight: CGFloat) -> some View {
-        #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("--transcript-demo"), phrase.contains(activeWordIndex) {
-            GeometryReader { g in
-                Color.clear.onAppear {}.onChange(of: g.frame(in: .scrollView).midY) { _, y in
-                    let pct = viewportHeight > 0 ? Int(y / viewportHeight * 100) : -1
-                    PlaybackDiagnostics.shared.log("transcript: active phrase midY=\(Int(y))",
-                                                   "viewport=\(Int(viewportHeight)) (\(pct)% down — 50% is centered)")
-                }
-            }
-        }
-        #endif
-    }
-
-    private func attributed(_ phrase: Phrase, activeWord: Int?) -> AttributedString {
-        var out = AttributedString()
-        for i in phrase.range {
-            var run = AttributedString(transcript?.words[i].text ?? "")
-            if i == activeWord {
-                run.foregroundColor = DS.Palette.accent
-                run.font = .title3.weight(.bold)
-            }
-            out += run
-            if i != phrase.range.upperBound - 1 { out += AttributedString(" ") }
-        }
-        return out
-    }
 
     private func creditsHeader(_ c: EpisodeCredits) -> some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -233,23 +206,11 @@ struct TranscriptView: View {
         }
     }
 
-    private var activeWordIndex: Int? { transcript?.index(at: playhead) }
-    private var activePhraseID: Phrase.ID? {
-        guard let i = activeWordIndex else { return nil }
-        var low = 0
-        var high = phrases.count - 1
-        while low <= high {
-            let mid = (low + high) / 2
-            let phrase = phrases[mid]
-            if i < phrase.range.lowerBound {
-                high = mid - 1
-            } else if i >= phrase.range.upperBound {
-                low = mid + 1
-            } else {
-                return phrase.id
-            }
-        }
-        return nil
+    private func updateActiveCursor(for time: TimeInterval) {
+        var cursor = TranscriptCursor(wordIndex: activeWordIndex, phraseID: activePhraseID)
+        guard cursor.update(for: time, transcript: transcript, phrases: phrases) else { return }
+        if activeWordIndex != cursor.wordIndex { activeWordIndex = cursor.wordIndex }
+        if activePhraseID != cursor.phraseID { activePhraseID = cursor.phraseID }
     }
 
     private func load(force: Bool = false) async {
@@ -275,14 +236,94 @@ struct TranscriptView: View {
         } else {
             result = await TranscriptStore.shared.transcriptAsync(for: episode.id)
         }
-        transcript = result
         let words = result?.words ?? []
         let prepared = await Task.detached(priority: .userInitiated) {
             (phrases: Phrase.segment(words), labels: result?.speakerLabels ?? [:])
         }.value
+        transcript = result
         speakerLabels = prepared.labels
         phrases = prepared.phrases
+        updateActiveCursor(for: player.preciseTime())
         credits = await coordinator.credits(for: episode)
+    }
+}
+
+private struct TranscriptClockObserver: View {
+    @EnvironmentObject var clock: PlaybackClock
+    let isPlaying: Bool
+    let onTimeChange: (Double) -> Void
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
+            .onChange(of: clock.time) { _, newValue in
+                if !isPlaying {
+                    onTimeChange(newValue)
+                }
+            }
+    }
+}
+
+private struct TranscriptPhraseRow: View, Equatable {
+    let phrase: Phrase
+    let words: [TranscriptWord]
+    let speakerName: String?
+    let activeWordInPhrase: Int?
+    let embedded: Bool
+    let viewportHeight: CGFloat
+    let onTap: () -> Void
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.phrase == rhs.phrase
+            && lhs.speakerName == rhs.speakerName
+            && lhs.activeWordInPhrase == rhs.activeWordInPhrase
+            && lhs.embedded == rhs.embedded
+            && lhs.viewportHeight == rhs.viewportHeight
+    }
+
+    var body: some View {
+        let isActive = activeWordInPhrase != nil
+        VStack(alignment: .leading, spacing: 14) {
+            if let speakerName {
+                Text(speakerName)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(DS.Palette.accent)
+                    .padding(.top, DS.Space.s)
+                    .padding(.bottom, -DS.Space.s)
+                    .opacity(isActive ? 1 : 0.6)
+                    .accessibilityIdentifier("transcript.speaker")
+            }
+            phraseText
+                .font(embedded ? .body : .title3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .opacity(isActive ? 1 : 0.6)
+                .background { activeProbe }
+                .onTapGesture(perform: onTap)
+        }
+    }
+
+    @ViewBuilder private var phraseText: some View {
+        if let activeWordInPhrase {
+            Text(phrase.attributedText(in: words, activeWord: activeWordInPhrase, accent: DS.Palette.accent))
+        } else {
+            Text(phrase.text)
+        }
+    }
+
+    @ViewBuilder private var activeProbe: some View {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("--transcript-demo"), activeWordInPhrase != nil {
+            GeometryReader { g in
+                Color.clear.onAppear {}.onChange(of: g.frame(in: .scrollView).midY) { _, y in
+                    let pct = viewportHeight > 0 ? Int(y / viewportHeight * 100) : -1
+                    PlaybackDiagnostics.shared.log("transcript: active phrase midY=\(Int(y))",
+                                                   "viewport=\(Int(viewportHeight)) (\(pct)% down — 50% is centered)")
+                }
+            }
+        }
+        #endif
     }
 }
 #endif
