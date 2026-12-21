@@ -63,7 +63,7 @@ private struct GoogleConsentIllustration: View {
         }
         .padding(.vertical, DS.Space.xs)
         .background(.background, in: RoundedRectangle(cornerRadius: DS.Radius.card))
-        .overlay(RoundedRectangle(cornerRadius: DS.Radius.card).strokeBorder(.quaternary))
+        .overlay { RoundedRectangle(cornerRadius: DS.Radius.card).strokeBorder(.quaternary) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Google’s screen with Select all and every permission ticked")
     }

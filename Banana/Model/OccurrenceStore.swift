@@ -307,7 +307,6 @@ final class OccurrenceStore: ObservableObject {
     private var heldTickBefore: [String: [String: (completed: Bool, at: Date?)]] = [:]
     private var taskCompletionFlush: Task<Void, Never>?
     private var taskCompletionReconcile: Task<Void, Never>?
-    @Published private(set) var settlingTaskCompletionIDs: Set<String> = []
     private var taskCompletionGeneration = 0
     private var settlingTicks: [String: TaskTicks.Tick] = [:]
     private var tickDisagreements: [String: Occurrence] = [:]
@@ -535,7 +534,6 @@ final class OccurrenceStore: ObservableObject {
 
     private func retireTaskTicks() {
         let waiting = Set(heldTaskCompletions.keys).union(pendingTaskCompletions.keys)
-        settlingTaskCompletionIDs = settlingTaskCompletionIDs.intersection(waiting)
         guard !settlingTicks.isEmpty else { return }
         let sorted = TaskTicks.retiring(settlingTicks, waiting: waiting)
         guard !sorted.retire.isEmpty else { return }
@@ -899,11 +897,6 @@ final class OccurrenceStore: ObservableObject {
         eventEditsDidChange()
     }
 
-    func markEventEditWritten(_ eventID: String) {
-        pendingEdits.markWritten(eventID)
-        eventEditsDidChange()
-    }
-
     func endEventEdit(_ eventID: String) {
         pendingEdits.end(eventID)
         eventEditsDidChange()
@@ -1047,7 +1040,6 @@ final class OccurrenceStore: ObservableObject {
         let before = heldTickBefore.removeValue(forKey: reminderID) ?? [:]
         taskCompletionGeneration += 1
         settlingTicks[reminderID] = nil
-        settlingTaskCompletionIDs.remove(reminderID)
         var updated = occurrences
         for index in planAttentionIndex.reminderOffsets[reminderID] ?? [] {
             guard let was = before[updated[index].id] else { continue }
@@ -1062,7 +1054,6 @@ final class OccurrenceStore: ObservableObject {
     func completeTask(reminderID: String, completed: Bool = true, onlyOccurrence: String? = nil,
                       holdingWrite: Bool = false) {
         taskCompletionGeneration += 1
-        settlingTaskCompletionIDs.insert(reminderID)
         let at = completed ? Date() : nil
         settlingTicks[reminderID] = TaskTicks.Tick(completed: completed, onlyOccurrence: onlyOccurrence, at: at)
         let attention = planAttentionIndex
@@ -1146,10 +1137,6 @@ final class OccurrenceStore: ObservableObject {
             ToastCenter.shared.notify(toastMessage)
         }
         return failures
-    }
-
-    func taskCompletionIsSettling(_ reminderID: String?) -> Bool {
-        reminderID.map(settlingTaskCompletionIDs.contains) ?? false
     }
 
     func markMissed(_ occurrence: Occurrence) async {
@@ -1290,16 +1277,6 @@ final class OccurrenceStore: ObservableObject {
     private var templateCache: (loadedAt: Date, templates: [CalendarEventTemplate])?
     private static let templateCacheKey = "eventAuthoringTemplates.google.v1"
     private static let templateCacheDateKey = "eventAuthoringTemplatesLoadedAt.google.v1"
-
-    @discardableResult
-    func createCalendarEvent(
-        input: CalendarEventInput,
-        calendarID: String?
-    ) async throws -> String {
-        let created = try await writeCalendarEventWithTarget(input: input, calendarID: calendarID)
-        requestRecompute(reason: "calendar event created")
-        return created.remoteID
-    }
 
     private func writeCalendarEventWithTarget(
         input: CalendarEventInput,
@@ -1466,11 +1443,6 @@ final class OccurrenceStore: ObservableObject {
         for window in windows {
             await refreshPlanningWindow(from: window.start, to: window.end, ensuringFreshRead: true)
         }
-    }
-
-    func loadPlanningWindow(from start: Date, to end: Date) async -> [Occurrence] {
-        await refreshPlanningWindow(from: start, to: end)
-        return planningWindow(from: start, to: end)
     }
 
     private func performPlanningWindowRefresh(from startDay: Date, to end: Date, key: String) async {

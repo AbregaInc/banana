@@ -655,6 +655,9 @@ final class WorkoutRecorder: NSObject, ObservableObject {
         error: Error? = nil
     ) {
         writer?.close()
+        if writer?.failed == true {
+            lastError = "Couldn’t save all workout samples."
+        }
         let sampleCount = writer?.count ?? 0
         let transferURL = writer?.compressedForTransfer()
         let recordedPauses = WorkoutPauses.closed(pauses, openSince: pausedSince, at: end.timeIntervalSince(start))

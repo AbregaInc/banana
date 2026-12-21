@@ -9,18 +9,7 @@ enum EventAlerts {
     static let declineAction = NotificationRoute.declineInvite
     static let localPrefix = NotificationRoute.eventLocalPrefix
 
-    static func sharedID(infoID: String, lead: String) -> String? {
-        let id = BananaService.alertID(planItemID: "\(infoID)#\(lead)")
-        return id.contains("|") ? id : nil
-    }
-
     static func route(of id: String) -> (calendarID: String, eventID: String)? { BananaService.alertRoute(of: id) }
-
-    static func isAlert(_ notification: UNNotification) -> Bool {
-        let content = notification.request.content
-        return content.categoryIdentifier == alertCategory || content.categoryIdentifier == inviteCategory
-            || notification.request.identifier.hasPrefix(localPrefix)
-    }
 
     static func id(of notification: UNNotification) -> String? {
         if let id = (notification.request.content.userInfo["b"] as? [AnyHashable: Any])?["id"] as? String { return id }

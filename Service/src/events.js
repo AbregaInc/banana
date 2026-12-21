@@ -6,6 +6,12 @@ import { accessToken } from "./calendar.js";
 import { createVault, sha256Hex } from "./crypto.js";
 import { GoogleError, GoogleRefused } from "./google.js";
 import { DEFAULT_LEADS, alertId, alertPayload, clearPayload, collapseId, decide } from "./alerts.js";
+import {
+  clampConcurrency,
+  DEFAULT_GOOGLE_CONCURRENCY,
+  MAX_GOOGLE_CONCURRENCY,
+  runPool,
+} from "./pool.js";
 
 const DAY = 24 * 60 * 60 * 1000;
 export const READ_BACK = DAY;
@@ -293,55 +299,98 @@ export const PLAN_AHEAD_SQL = `SELECT g.sub, g.account_id, g.email, g.refresh_to
     AND EXISTS (SELECT 1 FROM watches w WHERE w.google_sub = c.google_sub AND w.calendar_id = c.calendar_id AND w.status = 'live')
   ORDER BY COALESCE(c.planned_at, 0) LIMIT ?`;
 
-export async function planAhead(deps) {
+const googleConcurrency = (deps) =>
+  clampConcurrency(deps.config?.eventGoogleConcurrency ?? deps.config?.jobGoogleConcurrency, DEFAULT_GOOGLE_CONCURRENCY, MAX_GOOGLE_CONCURRENCY);
+
+const watchKey = (row) => `${row.sub}\0${row.calendar_id}`;
+
+function groupBy(rows, keyOf) {
+  const grouped = new Map();
+  for (const row of rows) {
+    const key = keyOf(row);
+    let list = grouped.get(key);
+    if (!list) {
+      list = [];
+      grouped.set(key, list);
+    }
+    list.push(row);
+  }
+  return grouped;
+}
+
+async function runPlanAhead(deps, vault, row, t) {
+  const { db } = deps;
+  try {
+    await db.run("UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", t, row.sub, row.calendar_id);
+  } catch (error) {
+    console.log(`alerts: plan ahead failed (${error.name} ${error.status ?? ""})`);
+    return 0;
+  }
+  try {
+    const access = await accessToken(deps, vault, row);
+    const page = await deps.google.listEvents(access, row.calendar_id, { timeMin: new Date(t).toISOString(), timeMax: new Date(t + READ_AHEAD).toISOString() });
+    const { leads, timeZone } = await alertSettings(db, row.account_id);
+    const eligible = sortAndCapEvents(page.events).filter((event) => {
+      if (!event?.id) return false;
+      const updated = Date.parse(event.updated ?? "");
+      return !(Number.isFinite(updated) && updated > Number(row.read_at));
+    });
+    const previousById = eligible.length
+      ? await loadEventStates(db, row.sub, row.calendar_id, [...new Set(eligible.map((event) => event.id))])
+      : new Map();
+    const alertsToUpsert = new Map();
+    const eventStatesToInsert = new Map();
+    for (const event of eligible) {
+      const previous = previousById.get(event.id) ?? null;
+      const d = decide({ event, calendarId: row.calendar_id, selfEmail: row.email, now: t, leads, timeZone, previous, baseline: true });
+      for (const a of withinMonth(d.alerts, t)) {
+        if (a.kind === "lead") alertsToUpsert.set(a.id, [a.id, event.id, a.kind, a.dueAt, a.title, a.body]);
+      }
+      if (!previous && d.state) {
+        previousById.set(event.id, d.state);
+        eventStatesToInsert.set(event.id, [event.id, d.state.start_at ?? null, d.state.end_at ?? null, d.state.status, d.state.response ?? null, d.state.title_hash]);
+      }
+    }
+    const statements = [];
+    for (const part of chunks([...alertsToUpsert.values()], WRITE_CHUNK)) {
+      statements.push({ sql: UPSERT_ALERTS_BATCH, params: [row.account_id, row.sub, row.calendar_id, t, JSON.stringify(part)] });
+    }
+    for (const part of chunks([...eventStatesToInsert.values()], WRITE_CHUNK)) {
+      statements.push({ sql: INSERT_EVENT_STATE_IGNORE_BATCH, params: [row.sub, row.calendar_id, t, JSON.stringify(part)] });
+    }
+    statements.push({ sql: "UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", params: [t, row.sub, row.calendar_id] });
+    await flushBatch(db, statements);
+    return 1;
+  } catch (error) {
+    console.log(`alerts: plan ahead failed (${error.name} ${error.status ?? ""})`);
+    try {
+      await db.run("UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", t - PLAN_EVERY + PLAN_RETRY, row.sub, row.calendar_id);
+    } catch { }
+    return 0;
+  }
+}
+
+export async function planAhead(deps, seen = new Set()) {
   const { db, now } = deps;
   const t = now();
   const due = await db.all(PLAN_AHEAD_SQL, t - PLAN_EVERY, PLANS_PER_RUN);
   if (!due.length) return 0;
+  const tasks = [];
+  for (const row of due) {
+    const key = watchKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tasks.push(row);
+  }
+  if (!tasks.length) return 0;
   const vault = createVault(deps.config.tokenKey, deps.random);
   let planned = 0;
-  for (const row of due) {
-    await db.run("UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", t, row.sub, row.calendar_id);
-    try {
-      const access = await accessToken(deps, vault, row);
-      const page = await deps.google.listEvents(access, row.calendar_id, { timeMin: new Date(t).toISOString(), timeMax: new Date(t + READ_AHEAD).toISOString() });
-      const { leads, timeZone } = await alertSettings(db, row.account_id);
-      const eligible = sortAndCapEvents(page.events).filter((event) => {
-        if (!event?.id) return false;
-        const updated = Date.parse(event.updated ?? "");
-        return !(Number.isFinite(updated) && updated > Number(row.read_at));
-      });
-      const previousById = eligible.length
-        ? await loadEventStates(db, row.sub, row.calendar_id, [...new Set(eligible.map((event) => event.id))])
-        : new Map();
-      const alertsToUpsert = new Map();
-      const eventStatesToInsert = new Map();
-      for (const event of eligible) {
-        const previous = previousById.get(event.id) ?? null;
-        const d = decide({ event, calendarId: row.calendar_id, selfEmail: row.email, now: t, leads, timeZone, previous, baseline: true });
-        for (const a of withinMonth(d.alerts, t)) {
-          if (a.kind === "lead") alertsToUpsert.set(a.id, [a.id, event.id, a.kind, a.dueAt, a.title, a.body]);
-        }
-        if (!previous && d.state) {
-          previousById.set(event.id, d.state);
-          eventStatesToInsert.set(event.id, [event.id, d.state.start_at ?? null, d.state.end_at ?? null, d.state.status, d.state.response ?? null, d.state.title_hash]);
-        }
-      }
-      const statements = [];
-      for (const part of chunks([...alertsToUpsert.values()], WRITE_CHUNK)) {
-        statements.push({ sql: UPSERT_ALERTS_BATCH, params: [row.account_id, row.sub, row.calendar_id, t, JSON.stringify(part)] });
-      }
-      for (const part of chunks([...eventStatesToInsert.values()], WRITE_CHUNK)) {
-        statements.push({ sql: INSERT_EVENT_STATE_IGNORE_BATCH, params: [row.sub, row.calendar_id, t, JSON.stringify(part)] });
-      }
-      statements.push({ sql: "UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", params: [t, row.sub, row.calendar_id] });
-      await flushBatch(db, statements);
-      planned++;
-    } catch (error) {
-      console.log(`alerts: plan ahead failed (${error.name} ${error.status ?? ""})`);
-      await db.run("UPDATE calendar_sync SET planned_at = ? WHERE google_sub = ? AND calendar_id = ?", t - PLAN_EVERY + PLAN_RETRY, row.sub, row.calendar_id);
+  await runPool(groupBy(tasks, (row) => row.sub), googleConcurrency(deps), async ([, rows]) => {
+    for (const row of rows) {
+      const done = await runPlanAhead(deps, vault, row, t);
+      planned += done;
     }
-  }
+  });
   return planned;
 }
 
@@ -430,22 +479,43 @@ export async function dispatchAlerts(deps, sleep = (ms) => new Promise((r) => se
     const page = await db.all(DUE_ACCOUNT_ALERTS, until, ALERTS_PER_ACCOUNT, JSON.stringify(accounts.slice(i, i + accountsPerPage)));
     for (const row of page) {
       lastAccount = row.account_id;
-      for (const [id, due_at] of JSON.parse(row.items).slice(0, ALERTS_PER_RUN - due.length)) due.push({id, due_at});
+      for (const [id, due_at] of JSON.parse(row.items).slice(0, ALERTS_PER_RUN - due.length)) {
+        due.push({ id, due_at, account_id: row.account_id });
+      }
       if (due.length === ALERTS_PER_RUN) break;
     }
   }
   await advanceJobCursor(db, "alerts", lastAccount);
-  due.sort((a,b) => a.due_at-b.due_at || a.id.localeCompare(b.id));
+  due.sort((a, b) => a.due_at - b.due_at || a.id.localeCompare(b.id));
+  const concurrency = googleConcurrency(deps);
   let sent = 0;
-  for (const row of due) {
-    const wait = Number(row.due_at) - now();
+  let cursor = 0;
+  while (cursor < due.length) {
+    const firstDue = Number(due[cursor].due_at);
+    const wait = firstDue - now();
     if (wait > 0) await sleep(wait);
-    sent += (await sendAlert(deps, row.id)) >= 0 ? 1 : 0;
+    const readyAt = now();
+    const group = [];
+    while (cursor < due.length && (Number(due[cursor].due_at) <= readyAt || Number(due[cursor].due_at) === firstDue)) {
+      group.push(due[cursor++]);
+    }
+    await runPool(groupBy(group, (row) => row.account_id), concurrency, async ([, rows]) => {
+      for (const row of rows) {
+        try {
+          if ((await sendAlert(deps, row.id)) >= 0) sent++;
+        } catch (error) {
+          console.log(`alert: dispatch failed (${error.name})`);
+        }
+      }
+    });
   }
-  const swept = await db.run("DELETE FROM alerts WHERE status IN ('sent', 'cleared') AND COALESCE(cleared_at, sent_at, created_at) < ?", t - KEEP_DONE);
-  await db.run("DELETE FROM alerts WHERE status = 'pending' AND kind = 'lead' AND due_at > ?", t + READ_AHEAD);
-  await db.run("DELETE FROM held_alerts WHERE device_id NOT IN (SELECT id FROM devices)");
-  return { due: due.length, sent, swept: swept.changes, first: await firstReads(deps), dirty: await dirtyReads(deps), planned: await planAhead(deps) };
+  const [swept] = await db.batch([
+    { sql: "DELETE FROM alerts WHERE status IN ('sent', 'cleared') AND COALESCE(cleared_at, sent_at, created_at) < ?", params: [t - KEEP_DONE] },
+    { sql: "DELETE FROM alerts WHERE status = 'pending' AND kind = 'lead' AND due_at > ?", params: [t + READ_AHEAD] },
+    { sql: "DELETE FROM held_alerts WHERE device_id NOT IN (SELECT id FROM devices)", params: [] },
+  ]);
+  const { first, dirty, planned } = await syncWatches(deps);
+  return { due: due.length, sent, swept: swept?.changes ?? 0, first, dirty, planned };
 }
 
 const DIRTY_READS_PER_RUN = 10;
@@ -455,25 +525,49 @@ export const DIRTY_READS_SQL = `SELECT w.channel_id, g.sub, g.account_id, g.emai
   ORDER BY w.dirty_at LIMIT ?`;
 export const DIRTY_CLEANUP_SQL = "UPDATE watches SET dirty_at = NULL WHERE dirty_at IS NOT NULL AND dirty_at < ?";
 
-export async function dirtyReads(deps) {
+async function runDirtyRead(deps, vault, row) {
+  let claimed;
+  try {
+    claimed = await deps.db.run("UPDATE watches SET dirty_at = NULL WHERE channel_id = ? AND dirty_at IS NOT NULL", row.channel_id);
+  } catch (error) {
+    console.log(`alerts: dirty read failed (${error.name} ${error.status ?? ""})`);
+    return 0;
+  }
+  if (!claimed.changes) return 0;
+  try {
+    const r = await syncCalendar(deps, vault, row, row.calendar_id);
+    return r.skipped ? 0 : 1;
+  } catch (error) {
+    console.log(`alerts: dirty read failed (${error.name} ${error.status ?? ""})`);
+    try {
+      await deps.db.run("UPDATE watches SET dirty_at = COALESCE(dirty_at, ?) WHERE channel_id = ?", deps.now(), row.channel_id);
+    } catch { }
+    return 0;
+  }
+}
+
+export async function dirtyReads(deps, seen = new Set()) {
   const marked = await deps.db.all(DIRTY_READS_SQL, DIRTY_READS_PER_RUN);
   if (!marked.length) {
     await deps.db.run(DIRTY_CLEANUP_SQL, deps.now() - 24 * 60 * 60 * 1000);
     return 0;
   }
+  const tasks = [];
+  for (const row of marked) {
+    const key = watchKey(row);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    tasks.push(row);
+  }
+  if (!tasks.length) return 0;
   const vault = createVault(deps.config.tokenKey, deps.random);
   let read = 0;
-  for (const row of marked) {
-    const claimed = await deps.db.run("UPDATE watches SET dirty_at = NULL WHERE channel_id = ? AND dirty_at IS NOT NULL", row.channel_id);
-    if (!claimed.changes) continue;
-    try {
-      const r = await syncCalendar(deps, vault, row, row.calendar_id);
-      if (!r.skipped) read++;
-    } catch (error) {
-      console.log(`alerts: dirty read failed (${error.name} ${error.status ?? ""})`);
-      await deps.db.run("UPDATE watches SET dirty_at = COALESCE(dirty_at, ?) WHERE channel_id = ?", deps.now(), row.channel_id);
+  await runPool(groupBy(tasks, (row) => row.sub), googleConcurrency(deps), async ([, rows]) => {
+    for (const row of rows) {
+      const done = await runDirtyRead(deps, vault, row);
+      read += done;
     }
-  }
+  });
   return read;
 }
 
@@ -483,20 +577,77 @@ export const FIRST_READS_SQL = `SELECT g.sub, g.account_id, g.email, g.refresh_t
   WHERE w.status = 'live' AND w.first_read_pending = 1 AND g.status = 'ok' AND g.refresh_token IS NOT NULL
   ORDER BY w.created_at, w.channel_id LIMIT ?`;
 
-export async function firstReads(deps) {
+async function runFirstRead(deps, vault, row) {
+  try {
+    const r = await syncCalendar(deps, vault, row, row.calendar_id);
+    return r.skipped ? 0 : 1;
+  } catch (error) {
+    console.log(`alerts: first read failed (${error.name} ${error.status ?? ""})`);
+    return 0;
+  }
+}
+
+export async function firstReads(deps, seen = new Set()) {
   const unread = await deps.db.all(FIRST_READS_SQL, FIRST_READS_PER_RUN);
   if (!unread.length) return 0;
-  const vault = createVault(deps.config.tokenKey, deps.random);
-  const seen = new Set();
-  let read = 0;
+  const tasks = [];
   for (const row of unread) {
-    const key = `${row.sub}\0${row.calendar_id}`;
+    const key = watchKey(row);
     if (seen.has(key)) continue;
     seen.add(key);
-    try {
-      const r = await syncCalendar(deps, vault, row, row.calendar_id);
-      if (!r.skipped) read++;
-    } catch (error) { console.log(`alerts: first read failed (${error.name} ${error.status ?? ""})`); }
+    tasks.push(row);
   }
+  if (!tasks.length) return 0;
+  const vault = createVault(deps.config.tokenKey, deps.random);
+  let read = 0;
+  await runPool(groupBy(tasks, (row) => row.sub), googleConcurrency(deps), async ([, rows]) => {
+    for (const row of rows) {
+      const done = await runFirstRead(deps, vault, row);
+      read += done;
+    }
+  });
   return read;
+}
+
+async function syncWatches(deps) {
+  const { db, now } = deps;
+  const planNow = now();
+  const [unread, marked, duePlan] = await Promise.all([
+    db.all(FIRST_READS_SQL, FIRST_READS_PER_RUN),
+    db.all(DIRTY_READS_SQL, DIRTY_READS_PER_RUN),
+    db.all(PLAN_AHEAD_SQL, planNow - PLAN_EVERY, PLANS_PER_RUN),
+  ]);
+  const seen = new Set();
+  const tasks = [];
+  const enqueue = (kind, rows) => {
+    for (const row of rows) {
+      const key = watchKey(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tasks.push({ kind, row });
+    }
+  };
+  enqueue("first", unread);
+  enqueue("dirty", marked);
+  enqueue("plan", duePlan);
+  const counts = { first: 0, dirty: 0, planned: 0 };
+  if (tasks.length) {
+    const vault = createVault(deps.config.tokenKey, deps.random);
+    await runPool(groupBy(tasks, (task) => task.row.sub), googleConcurrency(deps), async ([, group]) => {
+      for (const { kind, row } of group) {
+        if (kind === "first") {
+          const done = await runFirstRead(deps, vault, row);
+          counts.first += done;
+        } else if (kind === "dirty") {
+          const done = await runDirtyRead(deps, vault, row);
+          counts.dirty += done;
+        } else {
+          const done = await runPlanAhead(deps, vault, row, planNow);
+          counts.planned += done;
+        }
+      }
+    });
+  }
+  if (!marked.length) await db.run(DIRTY_CLEANUP_SQL, planNow - 24 * 60 * 60 * 1000);
+  return counts;
 }

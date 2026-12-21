@@ -9,7 +9,7 @@ struct RasterChecks {
         var checks = 0
         func check(_ ok: Bool, _ message: String) {
             checks += 1
-            if !ok { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !ok { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
         let date = Date(timeIntervalSince1970: 0)

@@ -57,6 +57,21 @@ enum TripTimeZone {
             ?? zone.identifier
     }
 
+    static func displayName(_ zone: TimeZone, at date: Date = Date(), locale: Locale = .current) -> String {
+        let components = zone.identifier.split(separator: "/")
+        if components.count >= 2, components[0] != "Etc", let rawCity = components.last {
+            let city = rawCity.replacingOccurrences(of: "_", with: " ")
+            if let abbreviation = zone.abbreviation(for: date), !abbreviation.hasPrefix("GMT"), abbreviation != city {
+                return "\(city) (\(abbreviation))"
+            }
+            return city
+        }
+        return zone.localizedName(for: .generic, locale: locale)
+            ?? zone.localizedName(for: .standard, locale: locale)
+            ?? zone.abbreviation(for: date)
+            ?? zone.identifier.replacingOccurrences(of: "_", with: " ")
+    }
+
     static let homeKey = "tripTimeZoneHome"
     static let enabledKey = "tripTimeZoneEnabled"
 

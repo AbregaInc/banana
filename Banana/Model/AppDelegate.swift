@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         #endif
     }
 
+    func applicationWillTerminate(_ application: UIApplication) {
+        DiagnosticJournal.shared.flush()
+    }
+
     func application(_ application: UIApplication,
                      handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {

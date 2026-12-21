@@ -134,6 +134,20 @@ enum PlanAttentionLine {
     }
 }
 
+struct PlanAttentionRoutineHandoff<Item> {
+    private(set) var pending: Item?
+
+    mutating func deferOpen(_ item: Item) {
+        pending = item
+    }
+
+    mutating func take() -> Item? {
+        let item = pending
+        pending = nil
+        return item
+    }
+}
+
 enum ShellRailVisibility {
     static let key = "shellRailShown"
 

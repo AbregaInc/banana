@@ -128,10 +128,11 @@ export function profile(view) {
 
 export function times(view) {
   const started = Date.now(), now = Date.now();
-  const { host = {}, type = {}, slots = [], guest = null, turnstileSiteKey = null, connect = null, busy = null, csrf = "", canEmail = true } = view || {};
+  const { host = {}, type = {}, slots = [], guest = null, turnstileSiteKey = null, connect = null, busy = null, csrf = "", canEmail = true, otherTypes = false } = view || {};
   const z = zoneOf(view), loc = localeOf(view), len = (type.minutes || 30) * 60000;
   const busyMs = (busy || []).map((b) => [Date.parse(b.start), Date.parse(b.end)]);
-  const starts = K.free(slots.map((s) => Date.parse(s.start)).filter((s) => Number.isFinite(s)).sort((a, b) => a - b), len, busyMs);
+  const allStarts = slots.map((s) => Date.parse(s.start)).filter((s) => Number.isFinite(s)).sort((a, b) => a - b);
+  const starts = K.free(allStarts, len, busyMs);
   const ds = K.days(starts, z), first = ds[0];
   const g = known(guest), base = page(host.handle, type.slug);
   const side = `<div class="side">${hostLine(host)}<h1>${esc(type.title)}</h1><p class="meta">${metaLine(type)}</p>` + guestBars(guest, z, loc, now) +
@@ -139,14 +140,16 @@ export function times(view) {
     `<div data-rl>${dayPicker(ds, first?.k, loc)}</div></div>`;
   const main = `<div data-rl><div class="row"><h2 id="day">${first ? esc(K.dayName(first.k, loc)) : ""}</h2>${zoneLink(z, nextTime(guest, now) ? "Time zone" : "Change")}</div>` +
     timesGrid(first, z, loc) + `<p class="none" id="none"${starts.length ? " hidden" : ""}>No times open</p>` +
-    (busy ? `<p class="more" id="fc">Hiding your busy times</p>` : connect?.url ? `<p class="more" id="fc"><a class="lk" href="${href(connect.url)}">Only times I'm free</a></p>` : "") + `</div>`;
+    (otherTypes && host.handle ? `<p class="more" id="others"${starts.length ? " hidden" : ""}><a class="lk" href="${esc(`/${encodeURIComponent(host.handle)}`)}">Other meeting types</a></p>` : "") +
+    (busy ? `<p class="more" id="fc">Hiding your busy times · <button type="button" class="lk" id="all-t">Show all times</button></p>` : connect?.url ? `<p class="more" id="fc"><a class="lk" href="${href(connect.url)}">Only times I'm free</a></p>` : "") +
+    `<p class="err" id="ferr" role="alert" hidden></p></div>`;
   const body = `<main class="w"><div class="cols">${side}${main}</div><div id="ts"></div></main>${footer(guest)}${SHEET}${zonesDialog(now)}${bookForm(type)}`;
   return shell({
     title: `${type.title || "Book"} · ${host.name || ""}`, body, zone: z, loc, started,
     data: {
       p: "times", z, l: loc, h: { name: host.name, handle: host.handle }, ty: typeData(type), mail: canEmail !== false, za: ALIASES,
       g: g ? { state: g.state, name: g.name, email: g.email, phone: g.phone || "" } : null,
-      s: K.pack(starts), ts: turnstileSiteKey || null, c: csrf,
+      s: K.pack(starts), ...(busy ? { a: K.pack(allStarts) } : {}), ts: turnstileSiteKey || null, c: csrf,
       u: { book: `${base}/book`, slots: `${base}/slots`, undo: "/b/undo", notMe: "/b/not-me" },
     },
   });
@@ -190,7 +193,7 @@ export function manage(view) {
   const main = `<div><section class="sec" id="change" data-rl><div class="row"><h2 id="day">${first ? esc(K.dayName(first.k, loc)) : ""}</h2>${zoneLink(z)}</div>` +
     timesGrid(first, z, loc, cur) + `</section>` +
     `<section class="sec" id="cancel"><div class="stack"><button type="button" class="btn ghost" id="cx">Cancel time</button>` +
-    `<div id="cxf" class="stack" hidden><label>Reason (optional)<textarea maxlength="1000"></textarea></label><button type="button" class="btn" id="cxgo">Cancel time</button></div></div></section></div>`;
+    `<div id="cxf" class="stack" hidden><label>Reason (optional)<textarea maxlength="1000"></textarea></label><p class="err" id="cxerr" role="alert" hidden></p><button type="button" class="btn" id="cxgo">Cancel time</button></div></div></section></div>`;
   const body = `<main class="w"><div class="cols">${side}${main}</div></main>${footer(guest)}${SHEET}${zonesDialog(now)}`;
   const bye = `<h1 tabindex="-1">Cancelled</h1><p class="meta">${esc(K.firstName(host.name))} knows.</p><p class="stack"><a class="btn" href="${esc(page(host.handle, type.slug))}">Book another time</a></p>`;
   return shell({
@@ -220,25 +223,64 @@ export function notFound() {
   return shell({ title: "Nothing here", body, status: 404, started: Date.now() });
 }
 
+export function serverError(view) {
+  const to = typeof view?.retryUrl === "string" && K.samePath(view.retryUrl) ? href(view.retryUrl) : "";
+  const body = `<main class="w narrow"><h1>Something went wrong</h1><p class="meta">Try again in a moment.</p><p class="stack"><a class="btn" href="${to}">Try again</a></p></main>${footer(null)}`;
+  return shell({ title: "Something went wrong", body, status: 500, started: Date.now(), extra: { "cache-control": "no-store" } });
+}
+
+export function rateLimited(view) {
+  const to = typeof view?.retryUrl === "string" && K.samePath(view.retryUrl) ? href(view.retryUrl) : "";
+  const body = `<main class="w narrow"><h1>Too many requests</h1><p class="meta">Wait a moment and try again.</p><p class="stack"><a class="btn" href="${to}">Try again</a></p></main>${footer(null)}`;
+  return shell({ title: "Too many requests", body, status: 429, started: Date.now(), extra: { "cache-control": "no-store" } });
+}
+
+export function manageEnded(view) {
+  const { host = {}, type = null, reason = "expired" } = view || {};
+  const copy = reason === "taken"
+    ? ["That time was taken", "This booking didn't go through."]
+    : reason === "failed"
+      ? ["Booking didn't go through", "Something went wrong while saving it."]
+      : ["This time has passed", "This booking can no longer be changed."];
+  const to = host?.handle ? (type?.slug ? page(host.handle, type.slug) : `/${encodeURIComponent(host.handle)}`) : "";
+  const body = `<main class="w narrow"><h1>${esc(copy[0])}</h1><p class="meta">${esc(copy[1])}</p>` +
+    (to ? `<p class="stack"><a class="btn" href="${esc(to)}">Book another time</a></p>` : "") + `</main>${footer(null)}`;
+  return shell({ title: copy[0], body, status: 200, started: Date.now(), extra: { "cache-control": "no-store" } });
+}
+
+const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
 export function code(view) {
-  const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null } = view || {};
-  const body = `<main class="w narrow"><h1>Check your email</h1><p class="meta">Code sent to ${esc(email)}</p>` +
-    `<div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr" autofocus>` +
-    `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div><p class="err" id="cerr" role="alert"></p>` +
-    `<p><button type="button" class="lk" id="resend">Send a new code</button></p><div id="ts"></div></main>${footer(null)}`;
+  const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null, known = false, forgetBrowser = false } = view || {};
+  const knownEmail = typeof email === "string" && email.length <= 254 && EMAIL.test(email) ? email : "";
   const ret = typeof returnTo === "string" && K.samePath(returnTo) ? returnTo : "/";
-  return shell({ title: "Check your email", body, started: Date.now(), extra: { "cache-control": "no-store" },
-    data: { p: "code", email, c: csrf, ts: turnstileSiteKey || null, u: { verify: "/b/code/verify", code: "/b/code", ret } } });
+  const forForget = ret === "/b/forget";
+  const heading = forForget ? "Forget me" : "Verify your email";
+  const intro = forForget
+    ? knownEmail ? `Verify ${knownEmail} to erase your Banana record.` : "Verify your email to erase your Banana record."
+    : knownEmail ? `Send a 6-digit code to ${knownEmail}.` : "Enter your email for a 6-digit code.";
+  const emailField = knownEmail ? "" : '<label>Email<input id="ce" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required autofocus aria-describedby="cerr"></label>';
+  const browserBtn = forgetBrowser ? '<button type="button" class="btn ghost" id="fgb">Forget this browser</button>' : "";
+  const body = `<main class="w narrow"><h1 id="ct">${heading}</h1><p class="meta" id="csub">${esc(intro)}</p>` +
+    `<form id="rq" class="stack" novalidate>${emailField}<button type="submit" class="btn" id="send">Send code</button>${browserBtn}</form>` +
+    `<div id="cstep" hidden><div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr">` +
+    `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div>` +
+    `<p><button type="button" class="lk" id="resend">Send a new code</button>${knownEmail ? "" : ' <button type="button" class="lk" id="change-email">Change email</button>'}</p></div>` +
+    `<p class="err" id="cerr" role="alert"></p><div id="ts"></div></main>${footer(null)}`;
+  return shell({ title: heading, body, started: Date.now(), extra: { "cache-control": "no-store" },
+    data: { p: "code", email: knownEmail, known: Boolean(known && knownEmail), c: csrf, ts: turnstileSiteKey || null,
+      u: { verify: "/b/code/verify", code: "/b/code", forget: "/b/forget", ret } } });
 }
 
 export function forget(view) {
-  const { guest = null, upcomingCount = 0, csrf = "" } = view || {};
+  const { guest = null, upcomingCount = 0, csrf = "", scope = "account" } = view || {};
   const n = Number(upcomingCount) || 0;
-  const cost = n > 1 ? `Your ${n} upcoming times stay on the hosts' calendars. Reminders stop.`
-    : n === 1 ? "Your upcoming time stays on the host's calendar. Reminders stop."
-      : "Banana forgets your name, email and number.";
+  const cost = scope === "browser" ? "Clears your saved details on this browser."
+    : n > 1 ? `Your ${n} upcoming times stay on the hosts' calendars. Reminders stop.`
+      : n === 1 ? "Your upcoming time stays on the host's calendar. Reminders stop."
+        : "Banana forgets your name, email and number.";
   const body = `<main class="w narrow"><h1>Forget me</h1><p class="meta">${esc(cost)}</p>` +
-    `<p class="stack"><button type="button" class="btn" id="fg">Forget me</button></p></main>${footer(null)}`;
+    `<div class="stack"><p class="err" id="fgerr" role="alert" hidden></p><button type="button" class="btn" id="fg">Forget me</button></div></main>${footer(null)}`;
   return shell({ title: "Forget me", body, started: Date.now(), extra: { "cache-control": "no-store" },
     data: { p: "forget", c: csrf, g: known(guest) ? { state: guest.state } : null, u: { forget: "/b/forget" } } });
 }

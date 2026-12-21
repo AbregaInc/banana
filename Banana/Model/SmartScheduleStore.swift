@@ -483,7 +483,6 @@ final class SmartScheduleStore: ObservableObject {
     private var remoteWakePlan: WakePlan?
     private var remoteExcludedCalendars: Set<CalendarIdentity>?
     private var remoteWriteBackExcludedCalendars: Set<CalendarIdentity>?
-    private var changeObserver: NSObjectProtocol?
     private var settingsApplyTask: Task<Void, Never>?
 
     struct CalendarIdentity: Codable, Hashable {
@@ -802,11 +801,14 @@ final class SmartScheduleStore: ObservableObject {
         writtenTravel = TravelBlockPolicy.writtenSpans(syncedBlocks, variant: .current)
         await preparseFlights(for: travelEvents)
 
-        let regularLegs = await computedCommuteLegs(
+        async let commuteTask = computedCommuteLegs(
             for: meetings,
             travelEvents: travelEvents
         )
-        let flights = await resolvedFlightLegs(from: travelEvents)
+        async let flightsTask = resolvedFlightLegs(from: travelEvents)
+        let commute = await commuteTask
+        let flights = await flightsTask
+        let regularLegs = commute.legs
         if commuteLegs != regularLegs { commuteLegs = regularLegs }
         if flightLegs != flights { flightLegs = flights }
         for leg in regularLegs where leg.detail?.needsConfirming == true {
@@ -829,7 +831,8 @@ final class SmartScheduleStore: ObservableObject {
         let returnHome = await returnHomeTravelOccurrences(
             from: meetings,
             outboundLegs: regularLegs,
-            syncedBlocks: syncedBlocks
+            syncedBlocks: syncedBlocks,
+            commute: commute
         )
         blocks.append(contentsOf: returnHome.blocks)
         for leg in flights {
@@ -901,10 +904,49 @@ final class SmartScheduleStore: ObservableObject {
         return blocks.filter { $0.resolvedEnd > $0.start }.sorted { $0.start < $1.start }
     }
 
+    private static let maxDayRoutingConcurrency = 4
+    private static let maxFlightRoutingConcurrency = 4
+
+    private struct MeetingPlaceKey: Hashable {
+        let id: String
+        let start: Date
+        let address: String?
+
+        init(_ meeting: MeetingInfo) {
+            self.id = meeting.id
+            self.start = meeting.start
+            self.address = meeting.address
+        }
+    }
+
+    private struct ReturnHomeDecisionKey: Hashable {
+        let originLatitude: Double
+        let originLongitude: Double
+        let departingAt: Date
+        let nextMeetingID: String
+        let nextMeetingStart: Date
+        let savedMode: TransitMode?
+
+        init(origin: CLLocationCoordinate2D, departingAt: Date, nextMeeting: MeetingInfo, savedMode: TransitMode?) {
+            self.originLatitude = origin.latitude
+            self.originLongitude = origin.longitude
+            self.departingAt = departingAt
+            self.nextMeetingID = nextMeeting.id
+            self.nextMeetingStart = nextMeeting.start
+            self.savedMode = savedMode
+        }
+    }
+
+    private struct CommutePassResult {
+        let legs: [NotificationService.CommuteLeg]
+        let resolvedPlaces: [MeetingPlaceKey: TravelService.ResolvedPlace]
+        let returnHomeDecisions: [ReturnHomeDecisionKey: Bool?]
+    }
+
     private func computedCommuteLegs(
         for meetings: [MeetingInfo],
         travelEvents: [TravelEvent]
-    ) async -> [NotificationService.CommuteLeg] {
+    ) async -> CommutePassResult {
         let now = Date()
         let cal = Calendar.current
         let lodging: [(range: ClosedRange<Date>, coordinate: CLLocationCoordinate2D)] = travelEvents.compactMap {
@@ -928,21 +970,27 @@ final class SmartScheduleStore: ObservableObject {
         let grouped = Dictionary(grouping: meetings.filter { $0.start > now }) {
             cal.startOfDay(for: $0.start)
         }
-        var legs: [NotificationService.CommuteLeg] = []
-        for day in grouped.keys.sorted() {
+        let sortedDays = grouped.keys.sorted()
+        let dayResults = await TravelConcurrency.map(
+            sortedDays,
+            maxConcurrency: Self.maxDayRoutingConcurrency
+        ) { day -> CommutePassResult in
             let dayMeetings = (grouped[day] ?? []).sorted { $0.start < $1.start }
             var origin = arrivals.last(where: { $0.date <= day })?.coordinate
                 ?? lodging.first(where: { $0.range.contains(day) })?.coordinate
-                ?? homeCoordinate
-                ?? workCoordinate
+                ?? self.homeCoordinate
+                ?? self.workCoordinate
             var previousPhysicalEnd: Date?
             var previousSavedMode: TransitMode?
+            var dayLegs: [NotificationService.CommuteLeg] = []
+            var dayPlaces: [MeetingPlaceKey: TravelService.ResolvedPlace] = [:]
+            var dayDecisions: [ReturnHomeDecisionKey: Bool?] = [:]
 
             for meeting in dayMeetings {
                 if let arrived = arrivals.last(where: { $0.date <= meeting.start && $0.date >= day }) {
                     origin = arrived.coordinate
                 }
-                if cachedParsedFlight(title: meeting.title, location: meeting.address, notes: nil) != nil {
+                if self.cachedParsedFlight(title: meeting.title, location: meeting.address, notes: nil) != nil {
                     continue
                 }
                 guard meeting.hasPhysicalLocation else { continue }
@@ -950,28 +998,37 @@ final class SmartScheduleStore: ObservableObject {
                     origin = meeting.coordinate
                     continue
                 }
-                if let previousPhysicalEnd,
-                   await shouldReturnHome(
-                    from: previousOrigin, departingAt: previousPhysicalEnd, before: meeting,
-                    savedMode: previousSavedMode) == true {
-                    origin = homeCoordinate
+                if let previousPhysicalEnd {
+                    let decision = await self.shouldReturnHome(
+                        from: previousOrigin, departingAt: previousPhysicalEnd, before: meeting,
+                        savedMode: previousSavedMode)
+                    dayDecisions[ReturnHomeDecisionKey(
+                        origin: previousOrigin,
+                        departingAt: previousPhysicalEnd,
+                        nextMeeting: meeting,
+                        savedMode: previousSavedMode
+                    )] = decision
+                    if decision == true {
+                        origin = self.homeCoordinate
+                    }
                 }
                 guard let routeOrigin = origin else { continue }
-                guard let estimate = await travel.estimate(
+                guard let estimate = await self.travel.estimate(
                     to: meeting,
                     from: routeOrigin,
-                    settings: settings
+                    settings: self.settings
                 ) else {
                     origin = meeting.coordinate ?? origin
                     continue
                 }
+                dayPlaces[MeetingPlaceKey(meeting)] = estimate.resolvedPlace
                 guard let routed = TravelBlockPolicy.blockDuration(
                     routeSeconds: estimate.duration,
                     fallbackMinutes: nil
                 ) else { continue }
                 let tripID = Self.travelOccurrenceID(
                     kind: "meeting", identity: "\(meeting.title)|\(meeting.start.timeIntervalSinceReferenceDate)")
-                let written = writtenTravel[tripID].flatMap {
+                let written = self.writtenTravel[tripID].flatMap {
                     abs($0.end.timeIntervalSince(meeting.start)) < 1 ? $0.duration : nil
                 }
                 let seconds = TravelBlockPolicy.settledDuration(computed: routed, written: written)
@@ -979,7 +1036,7 @@ final class SmartScheduleStore: ObservableObject {
                 detail.minutes = Int(seconds / 60)
                 detail.originLatitude = routeOrigin.latitude
                 detail.originLongitude = routeOrigin.longitude
-                legs.append(.init(
+                dayLegs.append(.init(
                     title: meeting.title,
                     start: meeting.start,
                     leaveBy: meeting.start.addingTimeInterval(-seconds),
@@ -988,10 +1045,32 @@ final class SmartScheduleStore: ObservableObject {
                 ))
                 origin = estimate.destination
                 previousPhysicalEnd = meeting.end ?? meeting.start
-                previousSavedMode = settings.savedPlaces.place(for: meeting.address)?.mode
+                previousSavedMode = self.settings.savedPlaces.place(for: meeting.address)?.mode
+            }
+            return CommutePassResult(
+                legs: dayLegs,
+                resolvedPlaces: dayPlaces,
+                returnHomeDecisions: dayDecisions
+            )
+        }
+
+        var legs: [NotificationService.CommuteLeg] = []
+        var resolvedPlaces: [MeetingPlaceKey: TravelService.ResolvedPlace] = [:]
+        var returnHomeDecisions: [ReturnHomeDecisionKey: Bool?] = [:]
+        for result in dayResults {
+            legs.append(contentsOf: result.legs)
+            for (key, place) in result.resolvedPlaces {
+                resolvedPlaces[key] = place
+            }
+            for (key, decision) in result.returnHomeDecisions {
+                returnHomeDecisions[key] = decision
             }
         }
-        return legs
+        return CommutePassResult(
+            legs: legs,
+            resolvedPlaces: resolvedPlaces,
+            returnHomeDecisions: returnHomeDecisions
+        )
     }
 
     private static var minimumHomeDwell: TimeInterval { TravelBlockPolicy.minimumHomeDwell }
@@ -1001,11 +1080,12 @@ final class SmartScheduleStore: ObservableObject {
     ) async -> Bool? {
         guard let home = homeCoordinate, next.hasPhysicalLocation else { return nil }
         let mode = homewardMode(from: origin, savedMode: savedMode)
-        guard let homeward = await travel.groundTime(
-                from: origin, to: home, arriveBy: nil, departAt: departingAt, mode: mode),
-              let outbound = await travel.estimate(
-                to: next, from: home, settings: settings)?.duration
-        else { return nil }
+        async let homewardTask = travel.groundTime(
+            from: origin, to: home, arriveBy: nil, departAt: departingAt, mode: mode)
+        async let outboundTask = travel.estimate(
+            to: next, from: home, settings: settings)
+        let (homeward, outboundEstimate) = await (homewardTask, outboundTask)
+        guard let homeward, let outbound = outboundEstimate?.duration else { return nil }
         return next.start.timeIntervalSince(departingAt)
             >= homeward + outbound + Self.minimumHomeDwell
     }
@@ -1013,22 +1093,33 @@ final class SmartScheduleStore: ObservableObject {
     private func returnHomeTravelOccurrences(
         from meetings: [MeetingInfo],
         outboundLegs: [NotificationService.CommuteLeg],
-        syncedBlocks: [CalendarSyncedTravelBlock]
+        syncedBlocks: [CalendarSyncedTravelBlock],
+        commute: CommutePassResult
     ) async -> (blocks: [Occurrence], declinedDepartures: [Date]) {
         guard let home = homeCoordinate else { return ([], []) }
         let calendar = Calendar.current
         let now = Date()
-        var blocks: [Occurrence] = []
-        var declined: [Date] = []
         let grouped = Dictionary(grouping: meetings.filter {
             $0.hasPhysicalLocation && ($0.end ?? $0.start) > now
         }, by: { calendar.startOfDay(for: $0.start) })
-        for dayMeetings in grouped.values {
-            let ordered = dayMeetings.sorted { $0.start < $1.start }
+        let sortedDays = grouped.keys.sorted()
+        let dayResults = await TravelConcurrency.map(
+            sortedDays,
+            maxConcurrency: Self.maxDayRoutingConcurrency
+        ) { day -> (blocks: [Occurrence], declined: [Date]) in
+            var blocks: [Occurrence] = []
+            var declined: [Date] = []
+            let ordered = (grouped[day] ?? []).sorted { $0.start < $1.start }
             for (index, meeting) in ordered.enumerated() {
                 let next = ordered.dropFirst(index + 1).first
                 let departure = meeting.end ?? meeting.start
-                let place = await travel.resolvePlace(for: meeting, near: home, saved: settings.savedPlaces)
+                let place: TravelService.ResolvedPlace?
+                if let cachedPlace = commute.resolvedPlaces[MeetingPlaceKey(meeting)] {
+                    place = cachedPlace
+                } else {
+                    place = await self.travel.resolvePlace(
+                        for: meeting, near: home, saved: self.settings.savedPlaces)
+                }
                 let origin = place?.coordinate
                 let outboundMinutes = outboundLegs.first {
                     $0.title == meeting.title
@@ -1045,9 +1136,19 @@ final class SmartScheduleStore: ObservableObject {
                 if let next {
                     let routedDecision: Bool?
                     if let origin {
-                        routedDecision = await shouldReturnHome(
-                            from: origin, departingAt: departure, before: next,
-                            savedMode: place?.savedMode)
+                        let decisionKey = ReturnHomeDecisionKey(
+                            origin: origin,
+                            departingAt: departure,
+                            nextMeeting: next,
+                            savedMode: place?.savedMode
+                        )
+                        if let cachedDecision = commute.returnHomeDecisions[decisionKey] {
+                            routedDecision = cachedDecision
+                        } else {
+                            routedDecision = await self.shouldReturnHome(
+                                from: origin, departingAt: departure, before: next,
+                                savedMode: place?.savedMode)
+                        }
                     } else {
                         routedDecision = nil
                     }
@@ -1065,10 +1166,10 @@ final class SmartScheduleStore: ObservableObject {
                     if next != nil { declined.append(departure) }
                     continue
                 }
-                let mode = origin.map { homewardMode(from: $0, savedMode: place?.savedMode) } ?? settings.transitMode
+                let mode = origin.map { self.homewardMode(from: $0, savedMode: place?.savedMode) } ?? self.settings.transitMode
                 let routedSeconds: TimeInterval?
                 if let origin {
-                    routedSeconds = await travel.groundTime(
+                    routedSeconds = await self.travel.groundTime(
                         from: origin, to: home, arriveBy: nil, departAt: departure, mode: mode)
                 } else {
                     routedSeconds = nil
@@ -1080,7 +1181,7 @@ final class SmartScheduleStore: ObservableObject {
                 )
                 else { continue }
                 let identity = "\(meeting.eventID ?? meeting.id)|\(departure.timeIntervalSinceReferenceDate)"
-                let written = writtenTravel[Self.travelOccurrenceID(kind: "return-home", identity: identity)].flatMap {
+                let written = self.writtenTravel[Self.travelOccurrenceID(kind: "return-home", identity: identity)].flatMap {
                     abs($0.start.timeIntervalSince(departure)) < 1 ? $0.duration : nil
                 }
                 let interval = DateInterval(
@@ -1092,14 +1193,15 @@ final class SmartScheduleStore: ObservableObject {
                     placeName: "Home", query: nil, confidence: .exact)
                 detail.originLatitude = origin?.latitude
                 detail.originLongitude = origin?.longitude
-                blocks.append(travelOccurrence(
+                blocks.append(self.travelOccurrence(
                     kind: "return-home", identity: identity, title: "Travel home",
                     start: interval.start, end: interval.end,
                     icon: mode.systemImage, detail: detail
                 ))
             }
+            return (blocks, declined)
         }
-        return (blocks, declined)
+        return (dayResults.flatMap(\.blocks), dayResults.flatMap(\.declined))
     }
 
     private func homewardMode(from origin: CLLocationCoordinate2D, savedMode: TransitMode?) -> TransitMode {
@@ -1184,7 +1286,9 @@ final class SmartScheduleStore: ObservableObject {
         func stayNear(_ airport: CLLocationCoordinate2D) -> (coord: CLLocationCoordinate2D, name: String)? {
             lodging.first { near(airport, $0.coord) }.map { ($0.coord, $0.name) }
         }
-        func legMinutes(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D, arriveBy: Date?) async -> (min: Int, sec: TimeInterval)? {
+        @MainActor @Sendable
+        func legMinutes(from a: CLLocationCoordinate2D?, to b: CLLocationCoordinate2D?, arriveBy: Date?) async -> (min: Int, sec: TimeInterval)? {
+            guard let a, let b else { return nil }
             let km = AirportTable.haversineKm(a.latitude, a.longitude, b.latitude, b.longitude)
             guard km < 150 else { return nil }
             if let sec = await travel.groundTime(from: a, to: b, arriveBy: arriveBy, mode: mode), sec < 6 * 3600 {
@@ -1225,8 +1329,13 @@ final class SmartScheduleStore: ObservableObject {
             }
         }.value
 
-        var legs: [FlightLeg] = []
-        for (index, (e, f)) in flights.enumerated() {
+        let indexedFlights = Array(flights.enumerated())
+        return await TravelConcurrency.map(
+            indexedFlights,
+            maxConcurrency: Self.maxFlightRoutingConcurrency
+        ) { entry -> FlightLeg in
+            let index = entry.offset
+            let (e, f) = entry.element
             let intl = f.origin.map { $0.country != f.destination.country } ?? false
             let boardingAt = boardingTimes[index]
             let buffer = boardingAt == nil ? (intl ? 120 : 90) : (intl ? 90 : 60)
@@ -1234,30 +1343,34 @@ final class SmartScheduleStore: ObservableObject {
             let depAirport = e.coordinate ?? f.origin?.coordinate
             let arrAirport = f.destination.coordinate
 
-            var leaveBy: Date?, toAirportMin: Int?
-            if let depAirport {
-                let origin: CLLocationCoordinate2D? = (home.map { near(depAirport, $0) } == true) ? home
-                    : (stayNear(depAirport)?.coord ?? home)
-                if let origin, let leg = await legMinutes(from: origin, to: depAirport,
-                                                          arriveBy: airportArrivalTarget) {
-                    toAirportMin = leg.min
-                    leaveBy = airportArrivalTarget.addingTimeInterval(-leg.sec)
-                }
+            let depOrigin: CLLocationCoordinate2D? = depAirport.flatMap { airport in
+                (home.map { near(airport, $0) } == true) ? home : (stayNear(airport)?.coord ?? home)
             }
-
-            var toStayMin: Int?, stayName: String?
             let dest: (coord: CLLocationCoordinate2D, name: String)? = (home.map { near(arrAirport, $0) } == true)
                 ? home.map { ($0, "home") } : stayNear(arrAirport)
-            if let dest, let leg = await legMinutes(from: arrAirport, to: dest.coord, arriveBy: e.end) {
-                toStayMin = leg.min; stayName = dest.name
-            }
 
-            legs.append(FlightLeg(flightStart: e.start, destCode: f.destination.code, arriveAt: e.end,
-                                  boardingAt: boardingAt,
-                                  leaveBy: leaveBy, toAirportMin: toAirportMin, bufferMin: buffer,
-                                  international: intl, toStayMin: toStayMin, stayName: stayName))
+            async let departureLegTask = legMinutes(
+                from: depOrigin,
+                to: depAirport,
+                arriveBy: airportArrivalTarget
+            )
+            async let arrivalLegTask = legMinutes(
+                from: dest == nil ? nil : arrAirport,
+                to: dest?.coord,
+                arriveBy: e.end
+            )
+            let (departureLeg, arrivalLeg) = await (departureLegTask, arrivalLegTask)
+
+            let toAirportMin = departureLeg?.min
+            let leaveBy = departureLeg.map { airportArrivalTarget.addingTimeInterval(-$0.sec) }
+            let toStayMin = arrivalLeg?.min
+            let stayName = arrivalLeg == nil ? nil : dest?.name
+
+            return FlightLeg(flightStart: e.start, destCode: f.destination.code, arriveAt: e.end,
+                             boardingAt: boardingAt,
+                             leaveBy: leaveBy, toAirportMin: toAirportMin, bufferMin: buffer,
+                             international: intl, toStayMin: toStayMin, stayName: stayName)
         }
-        return legs
     }
 
     private static func tidyStayName(_ title: String) -> String {
@@ -1281,7 +1394,7 @@ final class SmartScheduleStore: ObservableObject {
         let meetings = await GoogleCalendarService.shared.meetings(
             from: now, to: horizonEnd, excluding: excluded
         ).filter { $0.start >= now && $0.hasPhysicalLocation }
-        var legs = await computedCommuteLegs(for: meetings, travelEvents: [])
+        var legs = await computedCommuteLegs(for: meetings, travelEvents: []).legs
 
         let cal = Calendar.current
         let todayEnds = meetings

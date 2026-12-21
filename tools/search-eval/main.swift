@@ -148,4 +148,4 @@ mutated.removeLast()
 OccurrenceStore.shared.occurrences = mutated
 precondition(Replay.matchingPlanOccurrences("quartz", limit: 5, now: now).isEmpty)
 let data = try JSONSerialization.data(withJSONObject: runs)
-FileHandle.standardOutput.write(data)
+try FileHandle.standardOutput.write(contentsOf: data)

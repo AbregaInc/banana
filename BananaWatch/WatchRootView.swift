@@ -103,6 +103,8 @@ struct WatchRootView: View {
             if phase == .active {
                 WatchDownloadManager.shared.escalateStalled()
                 NightMotionHarvester.shared.harvestIfDue()
+            } else if phase == .background {
+                DiagnosticJournal.shared.flush()
             }
         }
     }

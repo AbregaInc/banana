@@ -42,6 +42,10 @@ final class MacAppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        DiagnosticJournal.shared.flush()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             guard SpaceSyncLaunch.flushesBeforeQuit else { return .terminateNow }

@@ -358,8 +358,32 @@ def build(out: Path, content: Path, today: date, preview: bool = False, store: s
         body = (HERE / "templates" / template).read_text().replace("$comparisons", f'<ul class="compare-list">{email_rows}</ul>').replace("$download", store_links.regions(store)["hero"])
         schema = {"@context": "https://schema.org", "@type": "WebPage", "url": ORIGIN + path, "name": title, "about": {"@id": ORIGIN + "/#application"}}
         write(path.lstrip("/") + "index.html", render(title, description, path, body, schema, image=EMAIL_IMAGE, email_download=path == "/email/"))
-    about_body = '<header class="intro"><p class="eyebrow">About Banana</p><h1>About Banana</h1><p>Banana brings Google calendars, reminders, routines, and travel time into one daily plan. You can ask Banana about your day with <a href="/local-ai/">local AI</a>, share a booking link, and use <a href="/email/">Email</a> in the same app.</p></header><div class="prose"><h2 id="team">Made by Abrega, Inc.</h2><p>The Banana team publishes engineering notes and product documentation on this site. We explain what the app does, the permissions it needs, and the limits that matter when you use it.</p>' + store_links.about(store) + '<h2>Get in touch</h2><p>For product questions, feedback, or corrections to a guide, write to <a href="mailto:support@abrega.com">support@abrega.com</a>.</p><p><a href="/blog/">Read the blog</a> · <a href="/support">Get help</a> · <a href="/privacy">Read the Privacy Policy</a></p></div>'
-    write("about.html", render("About Banana · Made by Abrega, Inc.", "Banana is made by Abrega, Inc. Learn about the daily planning app, the Banana team, and how to contact us.", "/about", about_body, {"@context": "https://schema.org", "@graph": [PUBLISHER, AUTHOR, {"@type": "AboutPage", "url": ORIGIN + "/about", "name": "About Banana", "about": {"@id": ORIGIN + "/#application"}}]}))
+    about_body = (
+        '<header class="intro"><h1>About Banana</h1>'
+        '<p>Banana brings <a href="/email/">Email</a>, <a href="/calendar/">Google calendars</a>, reminders, routines, and travel time into one app. '
+        'Ask <a href="/local-ai/">local AI</a> about your day, review overnight reply drafts prepared on your Mac, or share a booking link.</p></header>'
+        '<div class="prose"><h2 id="team">Made by Abrega, Inc.</h2>'
+        '<p>We build Banana in the open on <a href="https://github.com/AbregaInc/banana">GitHub</a> and share engineering notes on the <a href="/blog/">blog</a>, covering how the app works, what we measure, and the permissions it asks for.</p>'
+        + store_links.about(store)
+        + '<section aria-labelledby="ben-anner"><h2 id="ben-anner">Meet Ben Anner</h2>'
+        '<div class="mascot">'
+        '<img src="/assets/img/mark-192.webp?v=cf254d244c07" width="96" height="96" alt="Ben Anner, Banana’s smiling yellow mascot with wide eyes and a raised eyebrow" loading="lazy">'
+        '<p>Ben Anner is Banana’s mascot. He greets you during setup and shows up whenever you use Ask Banana. Watch where his eyes go as you create an event or review an email draft, or pick which way he looks in Settings.</p></div></section>'
+        '<h2>Get in touch</h2>'
+        '<p>Questions, feedback, or bug reports? Write to <a href="mailto:support@abrega.com">support@abrega.com</a>.</p>'
+        '<p><a href="/support">Support</a> · <a href="/privacy">Privacy Policy</a> · <a href="/terms">Terms</a></p></div>'
+    )
+    write(
+        "about.html",
+        render(
+            "About Banana · Made by Abrega, Inc.",
+            "Banana is made by Abrega, Inc. Learn about our email and calendar app, meet our mascot Ben Anner, and find how to reach us.",
+            "/about",
+            about_body,
+            {"@context": "https://schema.org", "@graph": [PUBLISHER, AUTHOR, {"@type": "AboutPage", "url": ORIGIN + "/about", "name": "About Banana", "about": {"@id": ORIGIN + "/#application"}}]},
+            image=EMAIL_IMAGE,
+        ),
+    )
     ET.register_namespace("atom", "http://www.w3.org/2005/Atom")
     rss = ET.Element("rss", version="2.0")
     channel = ET.SubElement(rss, "channel")
