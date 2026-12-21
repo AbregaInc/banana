@@ -77,10 +77,6 @@ struct OwnedBlockReadMemory: Codable, Equatable {
     mutating func disturbed(_ calendarID: String) {
         settledAt[calendarID] = nil
     }
-
-    mutating func forgetAll() {
-        settledAt = [:]
-    }
 }
 
 enum OwnedBlockReads {

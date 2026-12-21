@@ -188,29 +188,6 @@ final class AlarmStore: ObservableObject {
         persist()
     }
 
-    func scheduleSmartWakes(_ entries: [(minutes: Int, weekdays: [Int])]) async {
-        guard await ensureAuthorized() else { return }
-        cancelSmartWakes()
-        for entry in entries {
-            let weekdays = entry.weekdays.map(Self.localeWeekday)
-            guard !weekdays.isEmpty else { continue }
-            let id = UUID()
-            let title = "Wake · \(SmartScheduler.label(minutesOfDay: entry.minutes))"
-            do {
-                _ = try await manager.schedule(
-                    id: id,
-                    configuration: makeConfiguration(id: id, hour: entry.minutes / 60, minute: entry.minutes % 60,
-                                                     weekdays: weekdays, title: title))
-                smartAlarmIDs.append(id)
-            } catch AlarmManager.AlarmError.maximumLimitReached {
-                errorMessage = "iOS won't allow any more scheduled alarms right now."
-            } catch {
-                errorMessage = "Couldn't set the smart wake: \(error.localizedDescription)"
-            }
-        }
-        saveSmartIDs()
-    }
-
     func scheduleWakeOccurrences(_ dates: [Date]) async {
         let now = Date()
         let wanted = dates.filter { $0 > now }

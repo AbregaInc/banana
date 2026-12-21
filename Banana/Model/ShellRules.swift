@@ -134,6 +134,20 @@ enum PlanAttentionLine {
     }
 }
 
+struct PlanAttentionRoutineHandoff<Item> {
+    private(set) var pending: Item?
+
+    mutating func deferOpen(_ item: Item) {
+        pending = item
+    }
+
+    mutating func take() -> Item? {
+        let item = pending
+        pending = nil
+        return item
+    }
+}
+
 enum ShellRailVisibility {
     static let key = "shellRailShown"
 
@@ -260,6 +274,15 @@ extension ShellSearchGroups.Group {
         case .notes: .notes
         default: nil
         }
+    }
+}
+
+struct ShellSearchAttempt: Equatable, Sendable {
+    private let id = UUID()
+    let query: String
+
+    func isCurrent(_ active: Self?, answered: String?, text: String) -> Bool {
+        active == self && answered == query && ShellSearchRules.query(text) == query
     }
 }
 

@@ -16,7 +16,7 @@ struct TilePrefetchChecks {
         var checks = 0, waits: [Double] = []
         func check(_ condition: Bool, _ message: String) {
             checks += 1
-            if !condition { FileHandle.standardError.write(Data((message+"\n").utf8)); exit(1) }
+            if !condition { try? FileHandle.standardError.write(contentsOf: Data((message+"\n").utf8)); exit(1) }
         }
         func install(_ y: Double, width: Double = 800, preload: Bool = false) {
             check(renderer.install(days:model.layouts,width:width,height:1920,gutter:48,scale:2,

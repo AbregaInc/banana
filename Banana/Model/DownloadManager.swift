@@ -37,11 +37,6 @@ final class DownloadManager: NSObject, ObservableObject {
 
     static var peerPairingToken: String { PodcastPeerTransfer.loadGroupToken() }
 
-    static func setPeerPairingToken(_ token: String) {
-        let cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !cleaned.isEmpty else { return }
-        UserDefaults.standard.set(cleaned, forKey: PodcastPeerTransfer.tokenOverrideKey)
-    }
     weak var library: PodcastLibrary?
     weak var settings: AppSettings?
     weak var skipPlans: SkipPlanService?

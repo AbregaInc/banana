@@ -37,7 +37,7 @@ let model = MLXLanguageModel(configuration: ModelConfiguration(directory: folder
 
 let loadStart = Date()
 _ = try await LanguageModelSession(model: model).respond(to: "Say ok.", options: GenerationOptions(maximumResponseTokens: 4))
-FileHandle.standardError.write("loaded in \(Date().timeIntervalSince(loadStart))s\n".data(using: .utf8)!)
+try? FileHandle.standardError.write(contentsOf: "loaded in \(Date().timeIntervalSince(loadStart))s\n".data(using: .utf8)!)
 
 @MainActor func complete(_ body: [String: Any]) async throws -> [String: Any] {
     let messages = body["messages"] as? [[String: Any]] ?? []
@@ -98,5 +98,5 @@ func receive(_ connection: NWConnection, _ buffer: Data = Data()) {
 let listener = try NWListener(using: .tcp, on: NWEndpoint.Port(rawValue: port)!)
 listener.newConnectionHandler = { connection in connection.start(queue: .main); receive(connection) }
 listener.start(queue: .main)
-FileHandle.standardError.write("listening on \(port)\n".data(using: .utf8)!)
+try? FileHandle.standardError.write(contentsOf: "listening on \(port)\n".data(using: .utf8)!)
 while true { try await Task.sleep(for: .seconds(3600)) }

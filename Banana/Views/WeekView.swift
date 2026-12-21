@@ -274,7 +274,6 @@ struct MacWeekView: View {
     }()
 
     @State private var visibleSmartRevision = 0
-    @State private var showSettings = false
     @State private var editing: Routine?
     @State private var movingOccurrence: Occurrence?
     @State private var inspectingCue: Occurrence?
@@ -307,13 +306,6 @@ struct MacWeekView: View {
     @State private var draftSelection: MacGridSelection?
     @State private var weekOffset = 0
     @State private var loading = CalendarPageLoading()
-    private static let nativeViewport: Bool = {
-        #if DEBUG
-        !ProcessInfo.processInfo.arguments.contains("--calendar-reference-mac")
-        #else
-        true
-        #endif
-    }()
     @State private var nativeInitialOffset: CGFloat?
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
@@ -362,6 +354,7 @@ struct MacWeekView: View {
                             items: macViewportItems(width: geometry.size.width, now: now),
                             contentSize: CGSize(width: geometry.size.width, height: gridHeight),
                             background: AnyView(timeGrid(now: now)),
+                            backgroundKey: macViewportBackgroundKey(now: now),
                             initialOffset: nativeInitialOffset ?? openingScrollOffset(),
                             activeID: draggingEventID,
                             onOffset: { scrollBookkeeping.offset = $0.rounded() },
@@ -644,14 +637,6 @@ struct MacWeekView: View {
         visibleSmartRevision &+= 1
     }
 
-    private var headerLabel: String {
-        if dayMode { return weekOffset == 0 ? "TODAY" : "DAY OF" }
-        if weekSpan.isAlignedWeek {
-            return weekOffset == 0 ? "THIS WEEK" : "WEEK OF"
-        }
-        return weekOffset == 0 ? "NEXT \(weekSpan.rawValue) DAYS" : "\(weekSpan.rawValue) DAYS FROM"
-    }
-
     private var plannerPaging: some View {
         let dates = days.first.map { PlanPaging.dates(start: $0.date, days: visibleDayCount) } ?? ""
         return MacPeriodPagingControls(days: visibleDayCount, dates: dates, isCurrent: weekOffset == 0,
@@ -849,7 +834,7 @@ struct MacWeekView: View {
                                 }
                             }
                             if day.isToday, attention.count > 0 {
-                                PlanAttentionChips(desktop: true)
+                                PlanAttentionChips(desktop: true, onOpenRoutine: { inspectingCue = $0 })
                                     .frame(maxWidth: .infinity, minHeight: reminderRowHeight - 3, alignment: .leading)
                             }
                             if folded || (remindersExpanded && line.count > maxVisibleReminderRows) {
@@ -888,11 +873,89 @@ struct MacWeekView: View {
         #endif
     }()
 
-    private struct MacViewportTravelBand {
+    private struct MacViewportTravelBand: Equatable, Hashable {
         let y: CGFloat
         let height: CGFloat
         let minutes: Int
         let detail: TravelLegDetail?
+    }
+
+    private struct MacViewportRect: Equatable, Hashable {
+        let minX: CGFloat
+        let minY: CGFloat
+        let width: CGFloat
+        let height: CGFloat
+
+        init(_ rect: CGRect) {
+            minX = rect.minX
+            minY = rect.minY
+            width = rect.width
+            height = rect.height
+        }
+    }
+
+    private struct MacViewportBackgroundDayKey: Equatable, Hashable {
+        let date: Date
+        let isToday: Bool
+        let blockedTint: Color?
+    }
+
+    private struct MacViewportBackgroundKey: Equatable, Hashable {
+        let days: [MacViewportBackgroundDayKey]
+        let secondaryZoneID: String?
+        let todayNow: Date?
+        let draftSelection: MacGridSelection?
+        let hourHeight: CGFloat
+    }
+
+    private struct MacViewportEventContentKey: Equatable, Hashable {
+        let occurrence: Occurrence
+        let eventFrame: MacViewportRect
+        let localFrame: MacViewportRect
+        let columnWidth: CGFloat
+        let dayDate: Date
+        let blocked: Bool
+        let outbound: MacViewportTravelBand?
+        let returning: MacViewportTravelBand?
+        let returnCaption: String?
+        let tint: Color
+        let ribbons: [Color]
+        let displayStart: Date
+        let optimisticStart: Date?
+        let isSaving: Bool
+        let isDragging: Bool
+        let dragOffsetY: CGFloat
+        let dragDayShift: Int
+    }
+
+    private struct MacViewportOverflowContentKey: Equatable, Hashable {
+        let start: Date
+        let hidden: Int
+        let items: [Occurrence]
+        let itemTints: [Color]
+        let columnWidth: CGFloat
+    }
+
+    private struct MacViewportNowContentKey: Equatable, Hashable {
+        let isToday: Bool
+    }
+
+    private func macViewportBackgroundKey(now: Date) -> MacViewportBackgroundKey {
+        let includesToday = days.contains(where: \.isToday)
+        return MacViewportBackgroundKey(
+            days: days.map { day in
+                let blockedBy = day.items.first(where: \.blocksWholeDay)
+                return MacViewportBackgroundDayKey(
+                    date: day.date,
+                    isToday: day.isToday,
+                    blockedTint: blockedBy.map { blockTint(for: $0) }
+                )
+            },
+            secondaryZoneID: secondaryZone?.identifier,
+            todayNow: includesToday ? now : nil,
+            draftSelection: draftSelection,
+            hourHeight: hourHeight
+        )
     }
 
     private func macViewportItems(width: CGFloat, now: Date) -> [CalendarMacViewportItem] {
@@ -909,7 +972,8 @@ struct MacWeekView: View {
             let blocked = day.items.contains(where: \.blocksWholeDay)
             let events = zip(placements, neighbors).map { placement, neighbor in
                 let x = laneX(totalWidth: columnWidth, lane: placement.lane, lanes: placement.laneCount)
-                let y = gridY(for: moveState.displayStart(placement.occurrence), on: day.date)
+                let displayStart = moveState.displayStart(placement.occurrence)
+                let y = gridY(for: displayStart, on: day.date)
                 let blockWidth = laneWidth(totalWidth: columnWidth, lanes: placement.laneCount) * CGFloat(placement.laneSpan) + 2 * CGFloat(placement.laneSpan - 1)
                 let room = neighbor.nextDisplayedStart.map { gridY(for: $0, on: day.date) - y }
                 let height = min(blockHeight(for: placement.occurrence, on: day.date, endingAt: neighbor.visualEnd),
@@ -917,6 +981,7 @@ struct MacWeekView: View {
                 let eventFrame = CGRect(x: x, y: y, width: blockWidth, height: height)
                 let outward: MacViewportTravelBand?
                 let returning: MacViewportTravelBand?
+                let returnCaption: String?
                 var top = y
                 var bottom = y + height
                 if let outbound = outboundBand(forGrid: placement.occurrence) {
@@ -931,15 +996,45 @@ struct MacWeekView: View {
                     let returnEnd = ret.end ?? ret.start
                     let bandTop = max(gridY(for: ret.start, on: day.date), y + height)
                     let bandHeight = max(6, gridY(for: returnEnd, on: day.date) - bandTop)
-                    returning = .init(y: bandTop, height: bandHeight,
-                                      minutes: Int(returnEnd.timeIntervalSince(ret.start) / 60), detail: ret.travel)
+                    let mins = Int(returnEnd.timeIntervalSince(ret.start) / 60)
+                    returning = .init(y: bandTop, height: bandHeight, minutes: mins, detail: ret.travel)
                     bottom = max(bottom, bandTop + bandHeight)
-                } else { returning = nil }
+                    if height >= DS.Event.twoLineMinHeight {
+                        returnCaption = height >= 48 ? "Home by \(TimeRangeText.time(ret.start)) · \(mins) min"
+                            : TimeRangeText.time(ret.start)
+                    } else { returnCaption = nil }
+                } else {
+                    returning = nil
+                    returnCaption = nil
+                }
                 let localFrame = CGRect(x: x, y: top, width: blockWidth, height: bottom - top)
                 let frame = localFrame.offsetBy(dx: timeGutterWidth + CGFloat(dayIndex) * columnWidth, dy: 0)
+                let tint = blockTint(for: placement.occurrence)
+                let ribbons = EventStateStyle.ribbonColors(placement.occurrence, tint: tint, colors: smart.calendarColorHex)
+                let isDragging = draggingEventID == placement.occurrence.id
+                let contentKey = MacViewportEventContentKey(
+                    occurrence: placement.occurrence,
+                    eventFrame: MacViewportRect(eventFrame),
+                    localFrame: MacViewportRect(localFrame),
+                    columnWidth: columnWidth,
+                    dayDate: day.date,
+                    blocked: blocked,
+                    outbound: outward,
+                    returning: returning,
+                    returnCaption: returnCaption,
+                    tint: tint,
+                    ribbons: ribbons,
+                    displayStart: displayStart,
+                    optimisticStart: moveState.optimisticStart[placement.occurrence.id],
+                    isSaving: moveState.isSaving(placement.occurrence.id),
+                    isDragging: isDragging,
+                    dragOffsetY: isDragging ? dragOffsetY : 0,
+                    dragDayShift: isDragging ? dragDayShift : 0
+                )
                 return CalendarMacViewportItem(
                     id: dayKey + "|" + placement.occurrence.id,
-                    frame: frame, zIndex: draggingEventID == placement.occurrence.id ? 3 : 0) {
+                    frame: frame, zIndex: isDragging ? 3 : 0,
+                    contentKey: contentKey) {
                         AnyView(macPlacementLayer(placement, frame: eventFrame, outbound: outward, returning: returning,
                                                   day: day.date, width: columnWidth)
                             .frame(width: columnWidth, height: gridHeight, alignment: .topLeading)
@@ -951,11 +1046,19 @@ struct MacWeekView: View {
             }
             let overflow = layout.overflow.map { cluster in
                 let x = max(4, columnWidth - 34)
+                let contentKey = MacViewportOverflowContentKey(
+                    start: cluster.start,
+                    hidden: cluster.hidden,
+                    items: cluster.items,
+                    itemTints: cluster.items.map { blockTint(for: $0) },
+                    columnWidth: columnWidth
+                )
                 return CalendarMacViewportItem(
                     id: dayKey + "|overflow|" + String(describing: cluster.id),
                     frame: CGRect(x: timeGutterWidth + CGFloat(dayIndex) * columnWidth + x,
                                   y: gridY(for: cluster.start, on: day.date) + 2,
-                                  width: max(1, columnWidth - x), height: 26), zIndex: 2) {
+                                  width: max(1, columnWidth - x), height: 26), zIndex: 2,
+                    contentKey: contentKey) {
                     AnyView(macOverflowControl(cluster, width: columnWidth)
                         .frame(width: columnWidth, height: 26, alignment: .topLeading)
                         .offset(x: -x)
@@ -970,7 +1073,8 @@ struct MacWeekView: View {
                     frame: CGRect(x: timeGutterWidth + CGFloat(dayIndex) * columnWidth,
                                   y: day.isToday ? y - 3.5 : y,
                                   width: columnWidth, height: day.isToday ? 7 : 1),
-                    zIndex: 1, allowsHitTesting: false) {
+                    zIndex: 1, allowsHitTesting: false,
+                    contentKey: MacViewportNowContentKey(isToday: day.isToday)) {
                         AnyView(Group {
                             if day.isToday {
                                 HStack(spacing: 0) {
@@ -1308,7 +1412,7 @@ struct MacWeekView: View {
             .padding(.horizontal, DS.Space.s - 2)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             .background(solid ? tint : outlined ? Color.clear : tint.opacity(DS.Event.fill), in: shape)
-            .overlay(shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1))
+            .overlay { shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1) }
         }
         .buttonStyle(.plain)
         .opacity(occurrence.completed || occurrence.skipped ? 0.48 : 1)
@@ -2103,7 +2207,7 @@ private struct MacNewEventRequest: Identifiable {
     var phrase: String? = nil
 }
 
-private struct MacGridSelection {
+private struct MacGridSelection: Equatable, Hashable {
     let day: Date
     let start: Date
     let durationMinutes: Int
@@ -3653,7 +3757,6 @@ struct WeekView: View {
         false
         #endif
     }()
-    struct Geo: Equatable { var content: CGFloat; var container: CGFloat }
 
     var body: some View {
 
@@ -3664,7 +3767,7 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
             .modifier(CalendarMoveDialogsModifier(
                 pendingRecurringMove: $pendingRecurringMove,
@@ -4127,7 +4230,7 @@ struct WeekView: View {
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(moments) { untimedCueChip($0) }
                 ForEach(shown) { reminderChip($0) }
-                if attends { PlanAttentionChips(limit: Self.attentionLineLimit) }
+                if attends { PlanAttentionChips(limit: Self.attentionLineLimit, onOpenRoutine: { inspectingCue = $0 }) }
                 if reminders.count > Self.reminderLineLimit {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { showsEveryReminder.toggle() }
@@ -4168,7 +4271,7 @@ struct WeekView: View {
                     ForEach(events) { allDayEventChip($0) }
                     ForEach(moments) { untimedCueChip($0) }
                     ForEach(reminders) { reminderChip($0) }
-                    if attends { PlanAttentionChips() }
+                    if attends { PlanAttentionChips(onOpenRoutine: { inspectingCue = $0 }) }
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.xs + 2)
@@ -4245,8 +4348,8 @@ struct WeekView: View {
             .accessibilityLabel("Open \(reminder.title)")
             .accessibilityIdentifier("mobile.reminder.open.\(reminder.reminderID ?? reminder.id)")
         }
-        .background(Capsule().fill(Color(.systemBackground)))
-        .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+        .background(Color(.systemBackground), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
         .contextMenu { taskMenu(reminder) }
     }
 
@@ -4885,14 +4988,6 @@ struct WeekView: View {
     ) {
         let top = min(startY, currentY)
         let bottom = max(startY, currentY)
-        func snappedDate(_ y: CGFloat, rounding: FloatingPointRoundingRule) -> Date {
-            let maximumMinutes = CGFloat(23 * 60 + 55 - startHour * 60)
-            let minutesAtPoint = y / hourHeight * 60
-            let raw = min(maximumMinutes, max(0, minutesAtPoint))
-            let minutes = Int((raw / 5).rounded(rounding)) * 5 + startHour * 60
-            return Calendar.current.date(byAdding: .minute, value: minutes,
-                                         to: Calendar.current.startOfDay(for: day)) ?? day
-        }
         let start = BookingGrid.snappedStart(
             on: day,
             atY: top + CGFloat(startHour * 60) / 60 * hourHeight,
@@ -5509,11 +5604,11 @@ private struct OfferedSlotsOverlay: View {
                 let height = max(14, CGFloat(slot.duration / 3600) * hourHeight - 2)
                 RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                     .fill(DS.Palette.accent.opacity(DS.Tint.subtle))
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                             .strokeBorder(DS.Palette.accent.opacity(0.8),
                                           style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
+                    }
                     .overlay(alignment: .topLeading) {
                         Text(TimeRangeText.compact(slot.start, slot.end))
                             .font(DS.Typeface.eventMeta.weight(.semibold))

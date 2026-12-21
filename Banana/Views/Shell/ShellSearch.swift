@@ -272,7 +272,7 @@ final class ShellSearch: ObservableObject {
 
     #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
     private var whatsAppCursor: String?
-    private var whatsAppRequest: UUID?
+    private var whatsAppRequest: ShellSearchAttempt?
     private var whatsAppFailedMore = false
 
     func retryWhatsApp() {
@@ -283,6 +283,17 @@ final class ShellSearch: ObservableObject {
     }
 
     private func searchWhatsApp(_ query: String, more: Bool = false) async {
+        guard !Task.isCancelled, answered == query, ShellSearchRules.query(text) == query else { return }
+        let request = ShellSearchAttempt(query: query)
+        whatsAppRequest = request
+        whatsAppFailedMore = false
+        setProviderState(.whatsApp, .loading)
+        defer {
+            if request.isCurrent(whatsAppRequest, answered: answered, text: text), status[.whatsApp].isLoading {
+                whatsAppFailedMore = more
+                setProviderState(.whatsApp, .failed("WhatsApp search failed"))
+            }
+        }
         guard FeatureAccessStore.shared.whatsAppAvailable, searchSource.scope != .email else {
             setProviderState(.whatsApp, .ready)
             return
@@ -296,6 +307,7 @@ final class ShellSearch: ObservableObject {
         account.startHubSync()
         if account.ownerAccount == nil {
             _ = try? await account.refreshStatus()
+            guard !Task.isCancelled, request.isCurrent(whatsAppRequest, answered: answered, text: text) else { return }
         }
         guard let owner = account.ownerAccount, !owner.isEmpty else {
             setProviderState(.whatsApp, .ready)
@@ -313,10 +325,6 @@ final class ShellSearch: ObservableObject {
             setProviderState(.whatsApp, .ready)
             return
         }
-        let request = UUID()
-        whatsAppRequest = request
-        whatsAppFailedMore = false
-        setProviderState(.whatsApp, .loading)
         if more { setMore(.whatsApp, false) }
         do {
             let rows: [WhatsAppText]
@@ -335,8 +343,7 @@ final class ShellSearch: ObservableObject {
             rows = try WhatsAppInbox.records(data)
             nextCursor = try WhatsAppInbox.cursor(data)
             #endif
-            guard !Task.isCancelled, whatsAppRequest == request, answered == query,
-                  ShellSearchRules.query(text) == query else { return }
+            guard !Task.isCancelled, request.isCurrent(whatsAppRequest, answered: answered, text: text) else { return }
             let hits: [ShellSearchHit] = rows.compactMap { row in
                 guard !row.DeletedForMe, !row.Revoked, !row.isProtocolOnly, row.PayloadKind != "viewOnce",
                       row.ChatJID.hasSuffix("@g.us") || row.ChatJID.hasSuffix("@lid") || row.ChatJID.hasSuffix("@s.whatsapp.net") else { return nil }
@@ -352,24 +359,21 @@ final class ShellSearch: ObservableObject {
             setProviderState(.whatsApp, .ready)
             reconcileSelection()
         } catch {
-            guard !Task.isCancelled, !(error is CancellationError) else { return }
-            guard whatsAppRequest == request, answered == query, ShellSearchRules.query(text) == query else { return }
-            whatsAppFailedMore = more
-            setProviderState(.whatsApp, .failed("WhatsApp search failed"))
+            return
         }
     }
 
     #endif
     private func textChanged() {
         pending?.cancel()
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        whatsAppRequest = nil
+        whatsAppCursor = nil
+        whatsAppFailedMore = false
+        #endif
         if selection.selectedID != nil { selection.reset() }
         guard !(mode == .page || mode == .filtered), let query = ShellSearchRules.query(text) else {
             stopMail()
-            #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-            whatsAppRequest = nil
-            whatsAppCursor = nil
-            whatsAppFailedMore = false
-            #endif
             if !groups.isEmpty { groups = ShellSearchGroups() }
             answered = nil
             if status != ShellSearchStatus() { status.reset() }
@@ -442,12 +446,8 @@ final class ShellSearch: ObservableObject {
         let starting = ShellSearchStatus.starting(active: activeProviders)
         if status != starting { status = starting }
         var next = ShellSearchGroups<ShellSearchHit>()
-        let snapshot = OccurrenceStore.shared.occurrences
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let worker = Task.detached(priority: .userInitiated) {
-            Self.selectPlanOccurrences(query, in: snapshot, limit: shown + 1, now: Date())
-        }
-        let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        let matches = await Self.searchPlanOccurrences(query, limit: shown + 1, now: Date())
         guard !Task.isCancelled, ShellSearchRules.query(text) == query else { return }
         let planFound = Self.plan(matches)
         next.plan = Array(planFound.prefix(shown).map(\.hit))
@@ -469,15 +469,21 @@ final class ShellSearch: ObservableObject {
         setProviderState(.notes, .ready)
         reconcileSelection()
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        if FeatureAccessStore.shared.whatsAppAvailable {
-            await searchWhatsApp(query)
-            guard !Task.isCancelled, answered == query else { return }
-        }
+        await searchWhatsApp(query)
         #endif
     }
 
+    static func searchPlanOccurrences(_ query: String, limit: Int, now: Date = Date()) async -> [Occurrence] {
+        let snapshot = await OccurrenceStore.shared.planSearchSnapshot()
+        guard !Task.isCancelled else { return [] }
+        let worker = Task.detached(priority: .userInitiated) {
+            snapshot.select(query, limit: limit, now: now)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+
     static func matchingPlanOccurrences(_ query: String, limit: Int, now: Date = Date()) -> [Occurrence] {
-        selectPlanOccurrences(query, in: OccurrenceStore.shared.occurrences, limit: limit, now: now)
+        OccurrenceStore.shared.currentPlanSearchSnapshot().select(query, limit: limit, now: now)
     }
 
     nonisolated static func selectPlanOccurrences(_ query: String, in occurrences: [Occurrence], limit: Int, now: Date) -> [Occurrence] {

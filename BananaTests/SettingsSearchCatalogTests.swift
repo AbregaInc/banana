@@ -1,0 +1,179 @@
+import XCTest
+
+final class SettingsSearchCatalogTests: XCTestCase {
+    private var allPages: Set<SettingsPage> {
+        Set(SettingsPage.allCases)
+    }
+
+    private func fullMacContext() -> SettingsSearchCatalog.Context {
+        SettingsSearchCatalog.Context(
+            build: SettingsSearchCatalog.BuildFlags(
+                isMac: true,
+                isDirectMac: true,
+                hasAI: true,
+                hasTripLearning: true,
+                hasVoice: true,
+                hasDesktopLink: true,
+                hasMail: true,
+                hasWhatsApp: true
+            ),
+            shownPages: allPages,
+            whatsAppAvailable: true,
+            canShareUsage: true,
+            isBananaAccountSignedIn: true,
+            canSyncHealth: true,
+            canSyncDevice: true,
+            speakerLabellingAvailable: true
+        )
+    }
+
+    private func iosContext(shownPages: Set<SettingsPage>? = nil) -> SettingsSearchCatalog.Context {
+        SettingsSearchCatalog.Context(
+            build: SettingsSearchCatalog.BuildFlags(
+                isMac: false,
+                isDirectMac: false,
+                hasAI: true,
+                hasTripLearning: true,
+                hasVoice: true,
+                hasDesktopLink: true,
+                hasMail: true,
+                hasWhatsApp: false
+            ),
+            shownPages: shownPages ?? allPages,
+            whatsAppAvailable: false,
+            canShareUsage: true,
+            isBananaAccountSignedIn: true,
+            canSyncHealth: true,
+            canSyncDevice: false,
+            speakerLabellingAvailable: true
+        )
+    }
+
+    func testTokenizedMultiWordMatchingAcrossFields() {
+        let context = fullMacContext()
+
+        let googleHits = SettingsSearchCatalog.results(for: "google reconnect", in: context)
+        XCTAssertTrue(googleHits.contains { $0.title == "Google Calendar" && $0.page == .accounts })
+
+        let privacyHits = SettingsSearchCatalog.results(for: "privacy policy", in: context)
+        XCTAssertTrue(privacyHits.contains { $0.title == "Privacy Policy" && $0.page == .about })
+
+        let travelZoneHits = SettingsSearchCatalog.results(for: "travel time zone", in: context)
+        XCTAssertTrue(travelZoneHits.contains { $0.title == "Second time zone while traveling" && $0.page == .calendar })
+
+        let crossPageHits = SettingsSearchCatalog.results(for: "about terms", in: context)
+        XCTAssertTrue(crossPageHits.contains { $0.title == "Terms" && $0.page == .about })
+
+        let accountsColorsHits = SettingsSearchCatalog.results(for: "accounts colors", in: context)
+        XCTAssertTrue(accountsColorsHits.contains { $0.title == "Calendar colors" && $0.page == .accounts })
+    }
+
+    func testCaseDiacriticAndWhitespaceHandling() {
+        let context = fullMacContext()
+
+        XCTAssertTrue(SettingsSearchCatalog.results(for: "", in: context).isEmpty)
+        XCTAssertTrue(SettingsSearchCatalog.results(for: "   \t\n ", in: context).isEmpty)
+
+        let upperHits = SettingsSearchCatalog.results(for: "  GOOGLE   RECONNECT  ", in: context)
+        XCTAssertTrue(upperHits.contains { $0.title == "Google Calendar" })
+
+        let diacriticHits = SettingsSearchCatalog.results(for: "Pr\u{00ED}vacy P\u{00F3}licy", in: context)
+        XCTAssertTrue(diacriticHits.contains { $0.title == "Privacy Policy" })
+
+        let partialMiss = SettingsSearchCatalog.results(for: "google nonexistenttoken", in: context)
+        XCTAssertTrue(partialMiss.isEmpty)
+    }
+
+    func testAllPreviouslyUnindexedControlsAreSearchableWhenActive() {
+        let context = fullMacContext()
+        let expected: [(query: String, title: String, page: SettingsPage)] = [
+            ("share usage", "Share usage", .about),
+            ("privacy policy", "Privacy Policy", .about),
+            ("terms", "Terms", .about),
+            ("sync health", "Sync Health", .accounts),
+            ("sync this device", "Sync this device", .accounts),
+            ("sign out", "Sign out", .accounts),
+            ("all-day events", "All-day events", .accounts),
+            ("calendar colors", "Calendar colors", .accounts),
+            ("menu bar", "Next meeting in the menu bar", .calendar),
+            ("travel time zone", "Second time zone while traveling", .calendar),
+            ("who's speaking", "Label who\u{2019}s speaking", .podcasts),
+            ("ask about new meal photos", "Ask about new meal photos", .food),
+            ("updates", "Updates", .about),
+        ]
+
+        for item in expected {
+            let hits = SettingsSearchCatalog.results(for: item.query, in: context)
+            XCTAssertTrue(
+                hits.contains { $0.title == item.title && $0.page == item.page },
+                "Expected query '\(item.query)' to match '\(item.title)' on \(item.page.rawValue)"
+            )
+        }
+    }
+
+    func testControlsStayHiddenWhenPlatformFlagsOrModulesAreInactive() {
+        let ios = iosContext()
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "menu bar", in: ios).contains { $0.title == "Next meeting in the menu bar" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "travel time zone", in: ios).contains { $0.title == "Second time zone while traveling" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "morning briefing", in: ios).contains { $0.title == "Show morning briefing on Mac" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "updates", in: ios).contains { $0.title == "Updates" })
+
+        var appStoreMac = fullMacContext()
+        appStoreMac.build.isDirectMac = false
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "updates", in: appStoreMac).contains { $0.title == "Updates" })
+
+        var restricted = fullMacContext()
+        restricted.canShareUsage = false
+        restricted.isBananaAccountSignedIn = false
+        restricted.canSyncHealth = false
+        restricted.canSyncDevice = false
+        restricted.speakerLabellingAvailable = false
+        restricted.whatsAppAvailable = false
+        restricted.shownPages.remove(.food)
+        restricted.shownPages.remove(.podcasts)
+
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "share usage", in: restricted).contains { $0.title == "Share usage" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "sign out", in: restricted).contains { $0.title == "Sign out" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "sync health", in: restricted).contains { $0.title == "Sync Health" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "sync this device", in: restricted).contains { $0.title == "Sync this device" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "speaking", in: restricted).contains { $0.title == "Label who\u{2019}s speaking" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "meal photos", in: restricted).contains { $0.title == "Ask about new meal photos" })
+        XCTAssertFalse(SettingsSearchCatalog.results(for: "whatsapp", in: restricted).contains { $0.title == "WhatsApp" })
+    }
+
+    func testLabelAlignmentAndLegacyKeywordSupport() {
+        let context = fullMacContext()
+
+        let transcriptHits = SettingsSearchCatalog.results(for: "transcript engine", in: context)
+        XCTAssertTrue(transcriptHits.contains { $0.title == "Local fallback" && $0.page == .podcasts })
+        XCTAssertFalse(transcriptHits.contains { $0.title == "Transcript engine" })
+
+        let playbackLogHits = SettingsSearchCatalog.results(for: "playback log", in: context)
+        XCTAssertTrue(playbackLogHits.contains { $0.title == "Diagnostics" && $0.page == .about })
+        XCTAssertFalse(playbackLogHits.contains { $0.title == "Playback log" })
+
+        let britishColorHits = SettingsSearchCatalog.results(for: "calendar colours", in: context)
+        XCTAssertTrue(britishColorHits.contains { $0.title == "Calendar colors" && $0.page == .accounts })
+        XCTAssertFalse(britishColorHits.contains { $0.title == "Calendar colours" })
+    }
+
+    func testLegacyAdoptionConfirmationSummaryIsConcise() {
+        let mixed = LegacyAdoptionReport(
+            examined: 6,
+            adopted: 3,
+            alreadyAdopted: 1,
+            goneFromAppleCalendar: 1,
+            notOnGoogle: 1,
+            notFoundInGoogle: 0,
+            failedChecks: 0
+        )
+        XCTAssertEqual(mixed.skippedCount, 2)
+        XCTAssertEqual(mixed.confirmationSummary, "3 ready to take over, 2 left alone. Nothing else changes.")
+        XCTAssertFalse(mixed.confirmationSummary.contains("already gone"))
+        XCTAssertFalse(mixed.confirmationSummary.contains("safety check"))
+
+        let allReady = LegacyAdoptionReport(examined: 2, adopted: 2, alreadyAdopted: 0)
+        XCTAssertEqual(allReady.skippedCount, 0)
+        XCTAssertEqual(allReady.confirmationSummary, "2 ready to take over. Nothing else changes.")
+    }
+}

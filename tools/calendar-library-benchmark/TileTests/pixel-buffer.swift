@@ -22,7 +22,7 @@ struct PixelBufferChecks {
                 try? JSONSerialization.data(withJSONObject: ["status": "failed", "checks": checks,
                     "failure": message, "samples": samples], options: [.prettyPrinted, .sortedKeys])
                     .write(to: URL(fileURLWithPath: config.value("--output", "/tmp/calendar-pixel-buffer.json")))
-                FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1)
+                try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1)
             }
         }
         for (width, scale) in [(393.0,1.0),(393,2),(393,3),(1200,2),(1200,3)] {

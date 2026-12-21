@@ -26,7 +26,7 @@ struct OnboardingView: View {
             insertion: .move(edge: .trailing).combined(with: .opacity),
             removal: .move(edge: .leading).combined(with: .opacity)))
         .animation(reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88), value: onboarding.step)
-        .background(FirstRun.page.ignoresSafeArea())
+        .background(FirstRun.page, ignoresSafeAreaEdges: .all)
         .tint(FirstRun.ink)
         .task {
             #if DEBUG
@@ -217,7 +217,7 @@ struct OnboardingView: View {
                 .padding(DS.Space.l)
                 .frame(maxWidth: .infinity)
                 .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine))
+                .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("onboarding.calendars.empty")
             case .failed(let message):
@@ -235,7 +235,7 @@ struct OnboardingView: View {
                 .padding(DS.Space.l)
                 .frame(maxWidth: .infinity)
                 .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine))
+                .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
                 .accessibilityElement(children: .contain)
             }
         } actions: {
@@ -482,7 +482,7 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
         GeometryReader { window in
             if roomy { scrolling(window) } else { pinned(window) }
         }
-        .background(FirstRun.page.ignoresSafeArea())
+        .background(FirstRun.page, ignoresSafeAreaEdges: .all)
     }
 
     private func scrolling(_ window: GeometryProxy) -> some View {
@@ -525,7 +525,7 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
                 .padding(.horizontal, FirstRun.margin)
                 .padding(.top, DS.Space.s)
                 .padding(.bottom, DS.Space.s)
-                .background(FirstRun.page.ignoresSafeArea(.container, edges: [.bottom, .horizontal]))
+                .background { FirstRun.page.ignoresSafeArea(.container, edges: [.bottom, .horizontal]) }
                 .zIndex(1)
         }
     }
@@ -981,7 +981,7 @@ private struct CopySummary: View {
         .padding(DS.Space.l)
         .frame(maxWidth: .infinity)
         .background(FirstRun.card, in: RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine))
+        .overlay { RoundedRectangle(cornerRadius: DS.Radius.panel, style: .continuous).strokeBorder(FirstRun.cardLine) }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("onboarding.copies.summary")
     }

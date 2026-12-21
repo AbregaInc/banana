@@ -16,7 +16,7 @@ struct ShellBadgeMark: View {
                 .foregroundStyle(.white)
                 .padding(.horizontal, 5)
                 .frame(minWidth: 18, minHeight: 18)
-                .background(Capsule().fill(Color.red))
+                .background(Color.red, in: Capsule())
                 .fixedSize()
                 .accessibilityHidden(true)
         }

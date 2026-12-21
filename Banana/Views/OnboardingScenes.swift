@@ -116,7 +116,7 @@ struct CalendarPanel<Blocks: View>: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: art.length(24), style: .continuous)
                 .fill(FirstRun.card)
-                .overlay(RoundedRectangle(cornerRadius: art.length(24), style: .continuous).strokeBorder(FirstRun.cardLine, lineWidth: 1))
+                .overlay { RoundedRectangle(cornerRadius: art.length(24), style: .continuous).strokeBorder(FirstRun.cardLine, lineWidth: 1) }
                 .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
             VStack(spacing: 0) {
                 ForEach(0..<5, id: \.self) { _ in
@@ -323,7 +323,7 @@ struct MailPanel: View {
         ZStack(alignment: .topLeading) {
             RoundedRectangle(cornerRadius: art.length(24), style: .continuous)
                 .fill(FirstRun.card)
-                .overlay(RoundedRectangle(cornerRadius: art.length(24), style: .continuous).strokeBorder(FirstRun.cardLine, lineWidth: 1))
+                .overlay { RoundedRectangle(cornerRadius: art.length(24), style: .continuous).strokeBorder(FirstRun.cardLine, lineWidth: 1) }
                 .shadow(color: .black.opacity(0.06), radius: 6, y: 3)
             HStack(spacing: art.length(16)) {
                 Image(systemName: "envelope").font(art.font(34)).foregroundStyle(FirstRun.mint.text)

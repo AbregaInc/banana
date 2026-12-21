@@ -16,7 +16,7 @@ struct TileAvailability {
         var samples: [[String: Any]] = [], checks = 0
         func check(_ value: Bool, _ message: String) {
             checks += 1
-            if !value { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !value { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         for (width, scale) in [(393.0, 3.0), (1200.0, 2.0)] {
             for trial in 0..<7 {

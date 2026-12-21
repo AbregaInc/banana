@@ -1,6 +1,5 @@
 #if BANANA_MODULE_WORKOUTS
 import SwiftUI
-import MapKit
 
 struct WideWorkoutDetailView: View {
     let workout: FitnessSessionSummary
@@ -22,22 +21,11 @@ struct WideWorkoutDetailView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: WorkoutMetrics.sectionSpacing) {
-                    WorkoutHeroHeader(workout: workout)
-                        .id("hero")
-
-                    if WorkoutRouteMap.hasContent(for: workout, fullRate: fullRatePayload) {
-                        routeMapSection
-                            .id("route")
-                    }
-
-                    WorkoutChartsSection(workout: workout, cursorT: $cursorT)
-                        .id("charts")
-                    WorkoutSplitsSection(workout: workout)
-                        .id("splits")
-                    WorkoutComparisonCard(workout: workout)
-                        .id("comparison")
-                    WorkoutMotionSection(workout: workout)
-                        .id("motion")
+                    WorkoutDetailSections(
+                        workout: workout,
+                        fullRatePayload: fullRatePayload,
+                        cursorT: $cursorT
+                    )
                 }
                 .padding(DS.Space.xl)
                 .frame(maxWidth: WorkoutMetrics.detailContentMaxWidth)
@@ -57,9 +45,20 @@ struct WideWorkoutDetailView: View {
             .sheet(isPresented: $showTrim) {
                 TrimWorkoutView(summary: fitness.summaries.first { $0.id == workout.id } ?? workout)
             }
-            .task(id: workout.id) { await loadFullRatePayload() }
+            .task(id: workout.id) {
+                fullRatePayload = nil
+                fullRatePayload = await WorkoutRatePayloadLoader.load(for: workout.id, fitness: fitness)
+            }
             #if DEBUG
-            .task(id: workout.id) { await scrollToDebugSection(proxy) }
+            .task(id: workout.id) {
+                await WorkoutDetailDebugScroller.scrollIfRequested(
+                    workoutID: workout.id,
+                    fitness: fitness,
+                    proxy: proxy
+                ) {
+                    fullRatePayload != nil
+                }
+            }
             #endif
         }
     }
@@ -117,35 +116,5 @@ struct WideWorkoutDetailView: View {
         guard let current = cursorT else { return }
         cursorT = min(max(0, current + deltaSeconds), workout.duration)
     }
-
-    private var routeMapSection: some View {
-        WorkoutRouteMap(workout: workout, fullRate: fullRatePayload, cursorT: $cursorT)
-    }
-
-    private func loadFullRatePayload() async {
-        fullRatePayload = nil
-        guard await fitness.ensureSamples(workout.id) else { return }
-        let raw = await fitness.samples(for: workout.id, kinds: [.location, .altitude, .speed, .heartRate])
-        guard !raw.isEmpty else { return }
-        fullRatePayload = await Task.detached(priority: .userInitiated) {
-            FullRateRoutePayload.build(from: raw)
-        }.value
-    }
-
-    #if DEBUG
-    @MainActor
-    private func scrollToDebugSection(_ proxy: ScrollViewProxy) async {
-        guard let requested = WorkoutDetailSection.requested() else { return }
-        var attempts = 0
-        while fullRatePayload == nil, fitness.hasLocalSamples(workout.id), attempts < 40 {
-            try? await Task.sleep(for: .milliseconds(100))
-            attempts += 1
-        }
-        for delayMilliseconds in [500, 700, 1_200] {
-            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
-            proxy.scrollTo(requested.rawValue, anchor: .top)
-        }
-    }
-    #endif
 }
 #endif

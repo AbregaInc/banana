@@ -115,6 +115,7 @@ final class AssistantStore: ObservableObject {
     @Published private(set) var hasEarlier = false
     @Published private(set) var hasMoreConversations = false
     @Published private(set) var workspace: AssistantWorkspaceState?
+    let workspaceDrafts = AssistantWorkspaceDraftState()
     #if BANANA_MODULE_FOOD
     @Published private(set) var surface: AssistantNutritionSurface?
     #endif
@@ -836,6 +837,7 @@ final class AssistantStore: ObservableObject {
             surface = state.surface
             #endif
             workspace = state.workspace
+            workspaceDrafts.sync(with: state.workspace)
             #if os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
             selectionUsesPeer = state.usesPeer == true
             peerLockedLocal = state.peerLockedLocal == true
@@ -1043,11 +1045,15 @@ final class AssistantStore: ObservableObject {
         if let actionID {
             let currentIDs = workspace?.allActions.map(\.id) ?? []
             guard currentIDs.contains(actionID) else { return }
-            await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0, "actionId": actionID], "requestId": UUID().uuidString])
+            if await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0, "actionId": actionID], "requestId": UUID().uuidString]) {
+                workspaceDrafts.remove(actionID: actionID)
+            }
             return
         }
         guard !(workspace?.allActions.isEmpty ?? true) else { return }
-        await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
+        if await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString]) {
+            workspaceDrafts.removeAll()
+        }
     }
     private func resetRuntime() {
         historyGeneration &+= 1
@@ -1074,6 +1080,7 @@ final class AssistantStore: ObservableObject {
         conversations = []
         savedNotes = [:]
         workspace = nil
+        workspaceDrafts.removeAll()
         hasEarlier = false
         hasMoreConversations = false
         available = false
@@ -1379,7 +1386,7 @@ final class AssistantStore: ObservableObject {
                     try self.historyFiles.erase(self.historyOwner)
                 }
                 self.savedNotes = [:]
-                self.selected = nil; self.messages = []; self.conversations = []; self.workspace = nil; self.busy = false
+                self.selected = nil; self.messages = []; self.conversations = []; self.workspace = nil; self.workspaceDrafts.removeAll(); self.busy = false
                 #if os(iOS)
                 self.offline = AssistantOfflineLedger()
                 #endif
@@ -1426,10 +1433,17 @@ final class AssistantStore: ObservableObject {
         transitions = task
         await task.value
     }
-    private func perform(_ operation: String, _ payload: [String: Any] = [:]) async {
+    @discardableResult
+    private func perform(_ operation: String, _ payload: [String: Any] = [:]) async -> Bool {
         let generation = historyGeneration
-        do { error = nil; _ = try await call(operation, payload) }
-        catch { if historyGeneration == generation { self.error = Self.message(error) } }
+        do {
+            error = nil
+            _ = try await call(operation, payload)
+            return historyGeneration == generation
+        } catch {
+            if historyGeneration == generation { self.error = Self.message(error) }
+            return false
+        }
     }
 
     private static func message(_ error: Error) -> String {
