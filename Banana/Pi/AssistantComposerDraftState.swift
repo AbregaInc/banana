@@ -8,7 +8,7 @@ final class AssistantComposerDraftState: ObservableObject {
     @Published private(set) var pendingQuestion: String?
 
     private let defaults: UserDefaults
-    private let debounceNanoseconds: UInt64
+    private let debounceDuration: Duration
     private let writeDraft: (String, String) -> Void
     private var currentDraftKey = ""
     private var pendingWrite: (key: String, value: String)?
@@ -16,11 +16,11 @@ final class AssistantComposerDraftState: ObservableObject {
 
     init(
         defaults: UserDefaults = .standard,
-        debounceNanoseconds: UInt64 = 350_000_000,
+        debounceDuration: Duration = .milliseconds(350),
         writeDraft: ((String, String) -> Void)? = nil
     ) {
         self.defaults = defaults
-        self.debounceNanoseconds = debounceNanoseconds
+        self.debounceDuration = debounceDuration
         self.writeDraft = writeDraft ?? { value, key in
             defaults.set(value, forKey: key)
         }
@@ -113,10 +113,10 @@ final class AssistantComposerDraftState: ObservableObject {
         guard !key.isEmpty else { return }
         pendingWrite = (key: key, value: value)
         persistTask?.cancel()
-        let delay = debounceNanoseconds
+        let delay = debounceDuration
         persistTask = Task { [weak self] in
-            if delay > 0 {
-                try? await Task.sleep(nanoseconds: delay)
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
             }
             guard !Task.isCancelled else { return }
             self?.flushPendingWrite()
