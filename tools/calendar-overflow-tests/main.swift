@@ -3,7 +3,7 @@ import Foundation
 var checks = 0
 func check(_ value: Bool, _ message: String) {
     checks += 1
-    if !value { FileHandle.standardError.write(Data((message+"\n").utf8)); exit(1) }
+    if !value { try? FileHandle.standardError.write(contentsOf: Data((message+"\n").utf8)); exit(1) }
 }
 let anchor = Date(timeIntervalSince1970: 0)
 func item(_ id: String, _ start: Double, _ end: Double) -> CalendarOverflowRules.Item {

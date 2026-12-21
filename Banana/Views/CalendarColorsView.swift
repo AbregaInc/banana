@@ -18,11 +18,11 @@ struct CalendarColorsView: View {
             Section {
                 EmptyView()
             } footer: {
-                Text("Every calendar gets its own colour: Google\u{2019}s, unless another calendar already looks like it \u{2014} Google picks colours per account, so two accounts often share one. Choose any here; Google Calendar keeps its own.")
+                Text("Every calendar gets its own color: Google\u{2019}s, unless another calendar already looks like it \u{2014} Google picks colors per account, so two accounts often share one. Choose any here; Google Calendar keeps its own.")
             }
         }
         .settingsFormStyle()
-        .navigationTitle("Calendar colours")
+        .navigationTitle("Calendar colors")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
@@ -32,7 +32,7 @@ struct CalendarColorsView: View {
         let shown = smart.shownColor(calendar.id, google: calendar.colorHex)
         let chosen = smart.settings.calendarColorChoices[calendar.id]
         return Menu {
-            Picker("Colour", selection: Binding<String?>(
+            Picker("Color", selection: Binding<String?>(
                 get: { smart.settings.calendarColorChoices[calendar.id] },
                 set: { smart.settings.calendarColorChoices[calendar.id] = $0 })) {
                 Label("Automatic", systemImage: "wand.and.stars").tag(String?.none)

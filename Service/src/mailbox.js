@@ -1,5 +1,5 @@
 import * as box from "./mail-mailbox.js";
-import { reserveMailRead, nextMailReadAt, MAIL_READ_UNITS_PER_MINUTE } from "./mail-read-pacing.js";
+import { mailReadUnits, reserveMailRead, nextMailReadAt, MAIL_READ_UNITS_PER_MINUTE } from "./mail-read-pacing.js";
 import { mailLink } from "./mail-grant.js";
 import { featureAllowed, googleCapabilities } from "./feature-access.js";
 import { GoogleRefused } from "./google.js";
@@ -8,6 +8,7 @@ import { pushTo } from "./push.js";
 import { snoozeAssertions } from "./mail-snooze.js";
 import { buildMailClearPayload, consumeClearedAlerts, planMailAlert } from "./mail-alerts.js";
 import { senderAddress, hasBlockedSenders, matchingSenderPolicy, senderRuleWasApplied, recordSenderRuleApplied, senderPolicy, setSenderPolicy } from "./sender-policy.js";
+import { runPool, clampConcurrency, MAX_GOOGLE_CONCURRENCY, DEFAULT_GOOGLE_CONCURRENCY } from "./pool.js";
 
 const SECOND = 1000, MINUTE = 60 * SECOND, DAY = 24 * 60 * MINUTE;
 export const CACHE_MOST = 8 * 1024 * 1024;
@@ -32,6 +33,10 @@ export const PUSH_GAP = 15 * SECOND;
 export const MAIL_PUSH = { aps: { "content-available": 1 }, b: { k: "mail" } };
 const SNOOZE_THREADS = 5;
 const SENDER_BACKFILL_BATCH = 50;
+export const FETCH_CONCURRENCY = 4;
+export const SENDER_BACKFILL_CONCURRENCY = 8;
+export const R2_CONCURRENCY = 8;
+export const ALERT_CLEAR_CONCURRENCY = 6;
 
 class Retry extends Error { constructor(at) { super("retry"); this.at = at; } }
 class Paced extends Retry {}
@@ -211,11 +216,14 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   const q = (pairs) => Object.entries(pairs).filter(([, v]) => v !== null && v !== undefined).map(([name, value]) => ({ name, value: String(value) }));
 
   async function dropContent(ids) {
+    if (!ids.length) return;
     const who = box.identity(port);
-    for (const id of ids) {
+    const keys = [];
+    await runPool([...new Set(ids)], R2_CONCURRENCY, async (id) => {
       const prefix = (await contentKey(who.sub, id)).slice(0, -1);
-      for (const key of await blobs.list(prefix, 1000)) await blobs.delete(key);
-    }
+      keys.push(...await blobs.list(prefix, 1000));
+    });
+    await runPool(keys, R2_CONCURRENCY, (key) => blobs.delete(key));
   }
 
   const alarmPace = () => ({ maxWait: urgentFeeds > 0 ? 0 : SECOND });
@@ -328,16 +336,19 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   async function verifyBatch(who, { prio = null, limit = 10, maxWait } = {}) {
     const next = box.verifyNext(port, { limit, prio });
     const checkSenders = who.modify && hasBlockedSenders(port);
-    const paceOptions = maxWait === undefined ? {} : { maxWait };
+    const readInterval = Math.ceil(mailReadUnits({ resource: "message", query: q({ format: "minimal" }) }) * 60_000 / MAIL_READ_UNITS_PER_MINUTE);
+    const available = maxWait === undefined ? MAX_GOOGLE_CONCURRENCY : Math.max(1, Math.floor(maxWait / readInterval));
+    const concurrency = clampConcurrency(deps.config?.mailVerifyConcurrency, DEFAULT_GOOGLE_CONCURRENCY, Math.min(available, MAX_GOOGLE_CONCURRENCY));
     let processed = 0;
     try {
-      for (const { id } of next) {
-        if (urgentFeeds > 0) break;
+      await runPool(next, concurrency, async ({ id }) => {
+        if (urgentFeeds > 0) return;
+        const workerPace = maxWait === undefined ? {} : { maxWait };
         const floor = box.checkpoint(port);
         const answer = await gmailJSON(who, { resource: "message", id,
-          query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) }, paceOptions);
+          query: q({ format: checkSenders ? "metadata" : "minimal", ...(checkSenders ? { metadataHeaders: "From" } : {}) }) }, workerPace);
         if (answer.status === 200 && answer.body?.id === id) {
-          const value = await enforceSenderPolicy(who, answer.body, paceOptions);
+          const value = await enforceSenderPolicy(who, answer.body, workerPace);
           if (!box.applyRead(port, value, { floor, now: now() }).gone) await noteFrom(answer.body);
         }
         else if (answer.status === 404 && notFound(answer.body)) {
@@ -345,7 +356,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         } else if (answer.status === 400) box.verifyDone(port, id);
         else throw new Retry(now() + BACKOFF);
         processed++;
-      }
+      });
     } finally {
       if (processed > 0) await flushClearedMailAlerts();
     }
@@ -362,7 +373,9 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     const state = box.getMeta(port, "sender_backfill");
     if (state === "done") return false;
     const rows = box.senderBackfillNext(port, { after: Number(state ?? 0), limit: SENDER_BACKFILL_BATCH });
-    for (const r of rows) await noteFrom(await storedMessage(who, r.id));
+    await runPool(rows, SENDER_BACKFILL_CONCURRENCY, async (r) => {
+      await noteFrom(await storedMessage(who, r.id));
+    });
     box.setMeta(port, "sender_backfill", rows.length < SENDER_BACKFILL_BATCH ? "done" : rows.at(-1).r);
     return rows.length > 0;
   }
@@ -387,7 +400,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
   }
 
   async function labelCheck(who, options = {}) {
-    for (const label of ["INBOX", "UNREAD"]) {
+    await runPool(["INBOX", "UNREAD"], 2, async (label) => {
       const floor = box.checkpoint(port);
       const listed = new Set();
       let token = null, complete = false;
@@ -401,7 +414,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         if (!token) { complete = true; break; }
       }
       if (complete) box.checkLabelAbsence(port, { label, listed, floor, now: now() });
-    }
+    });
     box.setMeta(port, "label_check_at", now());
     await flushClearedMailAlerts();
   }
@@ -453,10 +466,11 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     if (pollDue()) { await poll(who, { push: true, ...pacing }); return { next: now() }; }
     if (box.getMeta(port, "labels_due") !== null) { await refreshLabels(who, pacing); return { next: now() }; }
     if (await snoozeStep(who, pacing)) return { next: now() };
-    const fetch = box.fetchNext(port, 4);
+    const fetch = box.fetchNext(port, FETCH_CONCURRENCY);
     if (fetch.length) {
-      for (const id of fetch) {
-        if (urgentFeeds > 0) break;
+      const concurrency = clampConcurrency(deps.config?.mailFetchConcurrency, 1, FETCH_CONCURRENCY);
+      await runPool(fetch, concurrency, async (id) => {
+        if (urgentFeeds > 0) return;
         try { await content(who, id, null, alarmPace()); }
         catch (error) {
           if (error instanceof Unauthorized || error instanceof Paced) throw error;
@@ -464,7 +478,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
           throw error;
         }
         box.fetchDone(port, id);
-      }
+      });
       return { next: now() };
     }
     const pushAt = await pushIfDue();
@@ -662,7 +676,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
     const who = box.identity(port);
     if (!who.account || !who.email || !deps.apns) return;
     const cleared = consumeClearedAlerts(port, box);
-    for (const entry of cleared) {
+    await runPool(cleared, ALERT_CLEAR_CONCURRENCY, async (entry) => {
       try {
         await pushTo(deps, who.account, {
           payload: buildMailClearPayload({ accountEmail: who.email, threadId: entry.thread, messageId: entry.id }),
@@ -671,7 +685,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
           feature: "mailAlerts",
         });
       } catch (error) { console.log(`mailbox: mail clear push failed (${error.name})`); }
-    }
+    });
   }
 
   async function watch(who) {
@@ -828,7 +842,7 @@ export function createMailbox({ port, deps, vault, blobs, alarm, destroy }) {
         for (;;) {
           const keys = await blobs.list(prefix, 1000);
           if (!keys.length) break;
-          for (const key of keys) await blobs.delete(key);
+          await runPool(keys, R2_CONCURRENCY, (key) => blobs.delete(key));
         }
         await deps.db.run("DELETE FROM mail_mailboxes WHERE google_sub = ?", who.sub);
       }

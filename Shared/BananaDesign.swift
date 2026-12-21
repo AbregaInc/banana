@@ -373,34 +373,48 @@ struct KeyCap: View {
             .frame(minWidth: 18, minHeight: 18)
             .padding(.horizontal, key.count > 1 ? DS.Space.xs : 0)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-            )
+            }
     }
 }
 
 struct KeyCombo: View {
     let combo: String
 
+    struct Token: Equatable {
+        let text: String
+        let isSeparator: Bool
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(Array(Self.keys(combo).enumerated()), id: \.offset) { _, key in
-                if key == "then" || key == "/" || key == "–" {
-                    Text(key).font(.caption).foregroundStyle(DS.Palette.quietText)
+            ForEach(Array(Self.tokens(combo).enumerated()), id: \.offset) { _, token in
+                if token.isSeparator {
+                    Text(token.text).font(.caption).foregroundStyle(DS.Palette.quietText)
                 } else {
-                    KeyCap(key: key)
+                    KeyCap(key: token.text)
                 }
             }
         }
     }
 
-    static func keys(_ combo: String) -> [String] {
-        combo.split(separator: " ").flatMap { part -> [String] in
+    static func tokens(_ combo: String) -> [Token] {
+        combo.split(separator: " ").flatMap { part -> [Token] in
             let word = String(part)
-            if word.count > 1, word.allSatisfy({ $0.isLetter }) { return [word] }
-            return word.map { String($0) }
+            if word == "then" || word == "/" || word == "–" {
+                return [Token(text: word, isSeparator: true)]
+            }
+            if word.count > 1, word.allSatisfy({ $0.isLetter }) {
+                return [Token(text: word, isSeparator: false)]
+            }
+            return word.map { Token(text: String($0), isSeparator: false) }
         }
+    }
+
+    static func keys(_ combo: String) -> [String] {
+        tokens(combo).map(\.text)
     }
 }
 
@@ -488,7 +502,7 @@ struct DSCard: ViewModifier {
         #if os(macOS)
         content
             .background(Color.primary.opacity(DS.Tint.wash), in: shape)
-            .overlay(shape.strokeBorder(DS.Palette.separator))
+            .overlay { shape.strokeBorder(DS.Palette.separator) }
         #else
         content.background(Color(.secondarySystemGroupedBackground), in: shape)
         #endif

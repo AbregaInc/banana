@@ -28,7 +28,7 @@ import CoreGraphics
         }
         let data = try JSONSerialization.data(withJSONObject: ["rows": rows, "failures": failures,
             "unmanagedFailures": unmanagedFailures, "scope": "Native color transform and opaque-background blend; not GPU edge/text parity"], options: [.prettyPrinted, .sortedKeys])
-        FileHandle.standardOutput.write(data)
+        try FileHandle.standardOutput.write(contentsOf: data)
         if failures != 0 || unmanagedFailures == 0 { exit(1) }
     }
 }

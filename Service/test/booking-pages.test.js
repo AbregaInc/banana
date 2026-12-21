@@ -8,6 +8,7 @@ import { jsonData } from "../src/booking/pages/index.js";
 import { ICON, LOGO } from "../src/booking/pages/brand.gen.js";
 import { kit } from "../src/booking/pages/kit.js";
 import { SCRIPTS, HEAD, KIT, SOURCE } from "../src/booking/pages/scripts.gen.js";
+import { codePart } from "../src/booking/pages/client.js";
 import { sources } from "../src/booking/pages/sources.js";
 import { hashOf } from "../tools/build-book-scripts.mjs";
 import { CSS } from "../src/booking/pages/style.js";
@@ -485,4 +486,99 @@ test("inline alerts, busy-filter toggle, host profile link, and client recovery 
   assert.match(forgetSrc, /err\.hidden = true/);
   assert.match(forgetSrc, /err\.hidden = false/);
   assert.match(forgetSrc, /say\(msg\)/);
+});
+
+test("pages.code starts in request state without claiming a code was sent, and pages.forget supports browser scope", () => {
+  const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const withEmail = pages.code({ email: "sam@example.com", known: true, csrf: "c", returnTo: "/b/forget", forgetBrowser: true }).html;
+  assert.doesNotMatch(visible(withEmail), /Code sent to/);
+  assert.match(withEmail, /<h1 id="ct">Forget me<\/h1>/);
+  assert.match(withEmail, /Verify sam@example\.com to erase your Banana record\./);
+  assert.match(withEmail, /<button type="submit" class="btn" id="send">Send code<\/button>/);
+  assert.match(withEmail, /<button type="button" class="btn ghost" id="fgb">Forget this browser<\/button>/);
+  assert.doesNotMatch(withEmail, /id="ce"/);
+  assert.match(withEmail, /<div id="cstep" hidden>/);
+
+  const blankEmail = pages.code({ email: "", csrf: "c", returnTo: "/noor/intro" }).html;
+  assert.doesNotMatch(visible(blankEmail), /Code sent to/);
+  assert.match(blankEmail, /<h1 id="ct">Verify your email<\/h1>/);
+  assert.match(blankEmail, /<input id="ce" name="email" type="email"/);
+  assert.match(blankEmail, /<button type="submit" class="btn" id="send">Send code<\/button>/);
+  assert.doesNotMatch(blankEmail, /id="fgb"/);
+
+  const browserForget = pages.forget({ guest: sam, upcomingCount: 0, csrf: "c", scope: "browser" }).html;
+  assert.match(browserForget, /Clears your saved details on this browser\./);
+  assert.match(browserForget, /id="fg">Forget me<\/button>/);
+
+  const codeSrc = sources().code;
+  assert.match(codeSrc, /"Code sent to " \+ em/);
+  assert.match(codeSrc, /"Enter a valid email\."/);
+  assert.match(codeSrc, /"That check didn't pass\. Try again\."/);
+  assert.match(codeSrc, /t\.id === "fgb"/);
+});
+
+test("code requests ignore repeated submission and allow correcting the address or requesting another code", async () => {
+  const controls = new Map(), handlers = [], sent = [];
+  const $ = (key) => {
+    if (!controls.has(key)) controls.set(key, {
+      id: key.slice(1), value: "", disabled: false, textContent: "", hidden: key === "#cstep",
+      addEventListener(event, handler) { this[event] = handler; },
+      focus() { this.focused = true; }, removeAttribute() {},
+    });
+    return controls.get(key);
+  };
+  const doc = { querySelectorAll: () => [] };
+  const sandbox = { $, doc, H: handlers, D: {}, U: { code: "/b/code" }, window: {}, say() {},
+    api: async (_, payload) => { sent.push(payload.email); return { s: 204 }; }, ok: (r) => r.s === 204 };
+  vm.runInNewContext("(" + codePart.toString() + ")()", sandbox);
+  const submit = () => $("#rq").submit({ preventDefault() {} });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  $("#ce").value = "noor@plan.example";
+  submit();
+  submit();
+  await settled();
+  assert.deepEqual(sent, ["noor@plan.example"]);
+  assert.equal($("#cstep").hidden, false);
+  handlers[0]($("#resend"));
+  await settled();
+  assert.equal($("#resend").disabled, false);
+  handlers[0]($("#change-email"));
+  assert.equal($("#ce").focused, true);
+  assert.equal($("#rq").hidden, false);
+  $("#ce").value = "guest@plan.example";
+  submit();
+  await settled();
+  assert.deepEqual(sent, ["noor@plan.example", "noor@plan.example", "guest@plan.example"]);
+});
+
+test("slot refresh ignores older responses and clears stale busy filters and unavailable messages", async () => {
+  const src = sources().times;
+  const refresh = src.slice(src.indexOf("function busyBar()"), src.indexOf("const fb ="));
+  const pending = [], states = [];
+  const filter = { innerHTML: "", replaceChildren() { this.innerHTML = ""; } };
+  const empty = {};
+  const sandbox = {
+    api: () => new Promise(resolve => pending.push(resolve)), U: { slots: "/slots" },
+    K, dur: 30 * 60000, host: { name: "Noor" }, H: [], refreshID: 0, showAll: false,
+    $: key => key === "#fc" ? filter : key === "#all-t" ? filter.innerHTML : key === "#none" ? empty : null,
+    draw: () => states.push("draw"),
+  };
+  vm.runInNewContext(refresh, sandbox);
+  sandbox.fresh("");
+  sandbox.fresh("");
+  pending[1]({ s: 200, j: { slots: [], busy: [] } });
+  await Promise.resolve();
+  assert.match(filter.innerHTML, /Show all times/);
+  pending[0]({ s: 200, j: { slots: [], taking: false } });
+  await Promise.resolve();
+  assert.equal(states.length, 1);
+  sandbox.fresh("");
+  pending[2]({ s: 200, j: { slots: [], taking: false } });
+  await Promise.resolve();
+  assert.equal(filter.innerHTML, "");
+  assert.match(empty.textContent, /taking bookings/);
+  sandbox.fresh("");
+  pending[3]({ s: 200, j: { slots: [] } });
+  await Promise.resolve();
+  assert.equal(empty.textContent, "No times open");
 });

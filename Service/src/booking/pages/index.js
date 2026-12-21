@@ -248,23 +248,37 @@ export function manageEnded(view) {
   return shell({ title: copy[0], body, status: 200, started: Date.now(), extra: { "cache-control": "no-store" } });
 }
 
+const EMAIL = /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
 export function code(view) {
-  const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null } = view || {};
-  const body = `<main class="w narrow"><h1>Check your email</h1><p class="meta">Code sent to ${esc(email)}</p>` +
-    `<div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr" autofocus>` +
-    `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div><p class="err" id="cerr" role="alert"></p>` +
-    `<p><button type="button" class="lk" id="resend">Send a new code</button></p><div id="ts"></div></main>${footer(null)}`;
+  const { email = "", csrf = "", returnTo = null, turnstileSiteKey = null, known = false, forgetBrowser = false } = view || {};
+  const knownEmail = typeof email === "string" && email.length <= 254 && EMAIL.test(email) ? email : "";
   const ret = typeof returnTo === "string" && K.samePath(returnTo) ? returnTo : "/";
-  return shell({ title: "Check your email", body, started: Date.now(), extra: { "cache-control": "no-store" },
-    data: { p: "code", email, c: csrf, ts: turnstileSiteKey || null, u: { verify: "/b/code/verify", code: "/b/code", ret } } });
+  const forForget = ret === "/b/forget";
+  const heading = forForget ? "Forget me" : "Verify your email";
+  const intro = forForget
+    ? knownEmail ? `Verify ${knownEmail} to erase your Banana record.` : "Verify your email to erase your Banana record."
+    : knownEmail ? `Send a 6-digit code to ${knownEmail}.` : "Enter your email for a 6-digit code.";
+  const emailField = knownEmail ? "" : '<label>Email<input id="ce" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="254" required autofocus aria-describedby="cerr"></label>';
+  const browserBtn = forgetBrowser ? '<button type="button" class="btn ghost" id="fgb">Forget this browser</button>' : "";
+  const body = `<main class="w narrow"><h1 id="ct">${heading}</h1><p class="meta" id="csub">${esc(intro)}</p>` +
+    `<form id="rq" class="stack" novalidate>${emailField}<button type="submit" class="btn" id="send">Send code</button>${browserBtn}</form>` +
+    `<div id="cstep" hidden><div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr">` +
+    `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div>` +
+    `<p><button type="button" class="lk" id="resend">Send a new code</button>${knownEmail ? "" : ' <button type="button" class="lk" id="change-email">Change email</button>'}</p></div>` +
+    `<p class="err" id="cerr" role="alert"></p><div id="ts"></div></main>${footer(null)}`;
+  return shell({ title: heading, body, started: Date.now(), extra: { "cache-control": "no-store" },
+    data: { p: "code", email: knownEmail, known: Boolean(known && knownEmail), c: csrf, ts: turnstileSiteKey || null,
+      u: { verify: "/b/code/verify", code: "/b/code", forget: "/b/forget", ret } } });
 }
 
 export function forget(view) {
-  const { guest = null, upcomingCount = 0, csrf = "" } = view || {};
+  const { guest = null, upcomingCount = 0, csrf = "", scope = "account" } = view || {};
   const n = Number(upcomingCount) || 0;
-  const cost = n > 1 ? `Your ${n} upcoming times stay on the hosts' calendars. Reminders stop.`
-    : n === 1 ? "Your upcoming time stays on the host's calendar. Reminders stop."
-      : "Banana forgets your name, email and number.";
+  const cost = scope === "browser" ? "Clears your saved details on this browser."
+    : n > 1 ? `Your ${n} upcoming times stay on the hosts' calendars. Reminders stop.`
+      : n === 1 ? "Your upcoming time stays on the host's calendar. Reminders stop."
+        : "Banana forgets your name, email and number.";
   const body = `<main class="w narrow"><h1>Forget me</h1><p class="meta">${esc(cost)}</p>` +
     `<div class="stack"><p class="err" id="fgerr" role="alert" hidden></p><button type="button" class="btn" id="fg">Forget me</button></div></main>${footer(null)}`;
   return shell({ title: "Forget me", body, started: Date.now(), extra: { "cache-control": "no-store" },

@@ -213,6 +213,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     private var mediaLanes: [Task<URL, Error>?] = [nil, nil]
     private var nextMediaLane = 0
     private var directoryTask: (account: String, task: Task<(names: WhatsAppNames, complete: Bool), Never>)?
+    private var previewTask: Task<Void, Never>?
     private var directoryComplete = false
     private var checkedIdentities = Set<String>()
     private var lastContactRead = Date.distantPast
@@ -399,7 +400,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         chatsSubject.send()
     }
 
+    private func cancelPreviewHydration() {
+        previewTask?.cancel()
+        previewTask = nil
+    }
+
     private func stop() {
+        cancelPreviewHydration()
         if let process, process.isRunning { process.terminate() }
         process = nil
         activeConnector = nil
@@ -436,6 +443,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                             if let code = event.data?.code { connection = .qr(code) }
                         case "connected":
                             if accountID != id {
+                                cancelPreviewHydration()
                                 selected = nil
                                 listing.forget()
                                 chats = []
@@ -817,7 +825,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func send(_ text: String, to jid: String, account: String) async {
         let key = account + ":" + jid
         let reply = WhatsAppReply(account: account, jid: jid)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin(.send) else { return }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -866,8 +874,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
         let key = account + ":" + chat
-        let pending = WhatsAppReply(account: account,jid: chat)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
+        let pending = WhatsAppReply(account: account, jid: chat)
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin(action.confirmationKind) else { return false }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -879,7 +887,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 if accountID == account { refreshID += 1 }
                 return false
             }
-            UserDefaults.standard.removeObject(forKey: pending.pendingKey)
+            pending.clearPending()
             refreshID += 1
             return true
         } catch {
@@ -1121,15 +1129,27 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func resolvePreviews(_ chats: [WhatsAppChat], account: String) async {
         let directory = names
-        guard accountID == account, !previewBook.unresolved(chats, names: directory).isEmpty else { return }
-        let histories = await previewBook.histories(chats, names: directory) { [weak self] chat in
-            guard let self else { throw CancellationError() }
-            return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+        let snapshot = previewBook
+        guard accountID == account, !snapshot.unresolved(chats, names: directory).isEmpty else { return }
+        cancelPreviewHydration()
+        let task = Task { [weak self] in
+            await snapshot.histories(chats, names: directory) { [weak self] chat in
+                guard let self else { throw CancellationError() }
+                return try WhatsAppInbox.records(await self.read(.history(chat.jid), account: account, background: true))
+            } onBatch: { @MainActor [weak self] batch in
+                guard let self, self.accountID == account, !Task.isCancelled else { return }
+                var book = self.previewBook
+                book.absorb(batch, names: directory)
+                if book != self.previewBook { self.previewBook = book }
+            }
         }
-        guard accountID == account, !histories.isEmpty else { return }
-        var book = previewBook
-        book.absorb(histories, names: directory)
-        if book != previewBook { previewBook = book }
+        previewTask = task
+        await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
+        if previewTask == task { previewTask = nil }
     }
 
     func preview(for chat: WhatsAppChat) -> WhatsAppChatPreview? {

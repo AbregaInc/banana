@@ -193,7 +193,7 @@ export function sheetPart() {
 
 export function bookPart() {
   const ikeys = {};
-  let draft = null, allStarts = D.a ? K.unpack(D.a) : null, freeStarts = starts, showAll = false, lastQ = "";
+  let draft = null, allStarts = D.a ? K.unpack(D.a) : null, freeStarts = starts, showAll = false, lastQ = "", refreshID = 0;
   const placeOf = (id) => spots.find((p) => p.id === id) || spots[0] || null;
   const needsPhone = (id) => { const p = placeOf(id); return !!p && p.kind === "phone_host_calls"; };
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
@@ -401,11 +401,13 @@ export function bookPart() {
       : 'Hiding your busy times · <button type="button" class="lk" id="all-t">Show all times</button>';
   }
   function fresh(q) {
+    const request = ++refreshID;
     lastQ = q;
     at = Date.now();
     const ferr = $("#ferr");
     if (ferr) { ferr.innerHTML = ""; ferr.hidden = true; }
     api(U.slots + q).then((r) => {
+      if (request !== refreshID) return;
       const j = r.j;
       if (r.s !== 200 || !j || !j.slots) {
         const msg = oops(r);
@@ -419,7 +421,8 @@ export function bookPart() {
       starts = j.busy && showAll ? allStarts : freeStarts;
       draw();
       if (j.busy) busyBar();
-      if (j.taking === false) $("#none").textContent = K.firstName(host.name) + " isn't taking bookings right now";
+      else if ($("#all-t")) $("#fc").replaceChildren();
+      $("#none").textContent = j.taking === false ? K.firstName(host.name) + " isn't taking bookings right now" : "No times open";
     });
   }
   H.push((t) => {
@@ -520,23 +523,36 @@ export function confirmedPart() {
 }
 
 export function codePart() {
-  const i = $("#cd"), bx = doc.querySelectorAll(".bx span");
+  const i = $("#cd"), bx = doc.querySelectorAll(".bx span"), rq = $("#rq"), ce = $("#ce"), err = $("#cerr"), send = $("#send");
+  const title = $("#ct").textContent, intro = $("#csub").textContent;
+  let em = D.email || "";
+  const validEmail = (s) => s.length <= 254 && /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(s);
+  const fail = (msg, badEmail) => {
+    err.textContent = msg;
+    if (ce) {
+      if (badEmail) { ce.setAttribute("aria-invalid", "true"); ce.focus(); }
+      else ce.removeAttribute("aria-invalid");
+    }
+    say(msg);
+  };
   function put() {
     i.value = i.value.replace(/\D/g, "").slice(0, 6);
     bx.forEach((b, n) => { b.textContent = i.value[n] || ""; b.classList.toggle("on", n === Math.min(i.value.length, 5)); });
     if (i.value.length < 6) return;
     i.disabled = true;
-    api(U.verify, { email: D.email, code: i.value }).then((r) => {
+    err.textContent = "";
+    api(U.verify, { email: em, code: i.value }).then((r) => {
       i.disabled = false;
       if (ok(r)) return location.replace(K.samePath(U.ret || "") ? U.ret : "/");
       i.value = "";
       put();
       i.focus();
-      $("#cerr").textContent = r.s === 400 ? "Wrong code" : oops(r);
+      err.textContent = r.s === 400 ? "Wrong code" : oops(r);
     });
   }
   i.addEventListener("input", put);
   put();
+  if (ce) ce.addEventListener("input", () => { ce.removeAttribute("aria-invalid"); err.textContent = ""; });
   let ts = null, tsId = null, tok = null;
   const waiting = [], got = (v) => { tok = v; waiting.splice(0).forEach((f) => f(v)); };
   window.bkTs = () => {
@@ -552,13 +568,76 @@ export function codePart() {
   }, 0));
   const token = () => (!D.ts ? Promise.resolve("") : tok != null ? Promise.resolve(tok) : new Promise((res) => { waiting.push(res); setTimeout(() => res(""), 5000); }))
     .then((v) => { tok = null; try { if (ts && tsId != null) ts.reset(tsId); } catch (e) { } return v; });
+  const postCode = (target, forceTs) => {
+    const skip = !forceTs && D.known && target === D.email;
+    return (skip ? Promise.resolve("") : token()).then((tk) => api(U.code, { email: target, turnstile: tk || undefined })).then((r) =>
+      (r.s === 400 && r.j && r.j.field === "turnstile" && skip ? postCode(target, true) : r));
+  };
+  const codeErr = (r) => (r.s === 400 && r.j && r.j.field === "email" ? "Enter a valid email."
+    : r.s === 400 && r.j && r.j.field === "turnstile" ? "That check didn't pass. Try again." : oops(r));
+  if (rq) rq.addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (send.disabled) return;
+    const target = (ce ? ce.value : em).trim().toLowerCase();
+    if (!validEmail(target)) return fail("Enter a valid email.", true);
+    if (ce) ce.removeAttribute("aria-invalid");
+    err.textContent = "";
+    send.disabled = true;
+    if (ce) ce.disabled = true;
+    postCode(target, false).then((r) => {
+      send.disabled = false;
+      if (ce) ce.disabled = false;
+      if (!ok(r)) {
+        return fail(codeErr(r), r.s === 400 && r.j && r.j.field === "email");
+      }
+      em = target;
+      $("#ct").textContent = "Check your email";
+      doc.title = "Check your email";
+      $("#csub").textContent = "Code sent to " + em;
+      rq.hidden = true;
+      $("#cstep").hidden = false;
+      err.textContent = "";
+      i.focus();
+      say("Code sent to " + em);
+    });
+  });
   H.push((t) => {
+    if (t.id === "fgb") {
+      t.disabled = true;
+      err.textContent = "";
+      api(U.forget || "/b/forget", {}).then((r) => {
+        if (!ok(r)) { t.disabled = false; return fail(oops(r)); }
+        $("main").innerHTML = '<h1 tabindex="-1">Forgotten</h1>';
+        $("h1").focus();
+        say("Forgotten");
+      });
+      return 1;
+    }
+    if (t.id === "change-email" && ce) {
+      if (i.disabled || $("#resend").disabled) return 1;
+      i.value = "";
+      put();
+      $("#cstep").hidden = true;
+      rq.hidden = false;
+      doc.title = $("#ct").textContent = title;
+      $("#csub").textContent = intro;
+      err.textContent = "";
+      ce.focus();
+      return 1;
+    }
     if (t.id !== "resend") return;
+    if (i.disabled || t.disabled) return 1;
     t.disabled = true;
-    token().then((tk) => api(U.code, { email: D.email, turnstile: tk || undefined })).then((r) => {
-      t.textContent = ok(r) ? "Sent" : r.s === 400 && r.j && r.j.field === "turnstile" ? "That check didn't pass. Try again." : oops(r);
-      say(t.textContent);
-      if (!ok(r)) t.disabled = false;
+    err.textContent = "";
+    postCode(em, false).then((r) => {
+      t.disabled = false;
+      if (ok(r)) {
+        i.value = "";
+        put();
+        i.focus();
+        return say("Code sent to " + em);
+      }
+      fail(codeErr(r));
     });
     return 1;
   });

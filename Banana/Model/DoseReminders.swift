@@ -7,10 +7,6 @@ enum DoseReminders {
     static let category = NotificationRoute.doseCategory
     static let takenAction = NotificationRoute.doseTakenAction
 
-    static func isDose(_ response: UNNotificationResponse) -> Bool {
-        SupplementSchedule.isReminder(notificationID: response.notification.request.identifier)
-    }
-
     @MainActor
     static func handle(_ response: UNNotificationResponse) async {
         let id = response.notification.request.identifier
