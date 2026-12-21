@@ -58,9 +58,14 @@ const SAMPLES = {
   cancelled: { host, type: type(), booking: booking(), zone: NY },
   notTaking: { host },
   notFound: undefined,
+  serverError: { retryUrl: "/noor/intro" },
+  rateLimited: { retryUrl: "/noor/intro" },
+  manageEnded: { host, type: type(), reason: "expired" },
   code: { email: "sam@example.com", csrf: "c", returnTo: "/noor/intro" },
   forget: { guest: sam, upcomingCount: 2, csrf: "c" },
 };
+
+const EXPECTED_STATUS = { notFound: 404, serverError: 500, rateLimited: 429 };
 
 const scriptsOf = (html) => [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map((m) => ({ attrs: m[1], body: m[2] }));
 
@@ -69,7 +74,7 @@ test("every page in CONTRACT.md renders, with its status and security headers", 
   for (const name of [...contract.matchAll(/^\| `(\w+)\(/gm)].map((m) => m[1])) assert.equal(typeof pages[name], "function", `${name} is exported`);
   for (const [name, view] of Object.entries(SAMPLES)) {
     const r = pages[name](view);
-    assert.equal(r.status, name === "notFound" ? 404 : 200, name);
+    assert.equal(r.status, EXPECTED_STATUS[name] ?? 200, name);
     assert.match(r.html, /^<!doctype html><html lang="en(-[A-Z]{2})?"/, name);
     assert.match(r.html, /<\/body><\/html>$/, name);
     const h = r.headers;
@@ -126,6 +131,9 @@ test("names, titles, notes and links from people are escaped everywhere", () => 
     manage: { ...SAMPLES.manage, host: { name: evil, handle: evil }, type: type({ title: evil }), booking: booking(SLOTS[3], { place: { id: "a", kind: "in_person", label: evil, address: evil }, placeDetail: evil, manageUrl: "/m/x\"><script>.sig" }) },
     cancelled: { host: { name: evil, handle: evil }, type: type({ title: evil, slug: evil }), booking: booking() },
     notTaking: { host: { name: evil } },
+    serverError: { retryUrl: `javascript:alert(5)` },
+    rateLimited: { retryUrl: `//evil.example/x` },
+    manageEnded: { host: { name: evil, handle: evil }, type: type({ title: evil, slug: evil }), reason: "failed" },
     code: { email: evil, csrf: evil, returnTo: "//evil.example" },
     forget: { guest: { state: "verified", name: evil, email: evil }, upcomingCount: evil, csrf: evil },
   };
@@ -406,4 +414,75 @@ test("the booking script refreshes D.c from responses and restores the card on n
   assert.match(undoSrc, /shown\(o\)/);
   assert.match(undoSrc, /follow\(o, 0\)/);
   assert.match(undoSrc, /r\.s === 409 \? "Too late to undo" : oops\(r\)/);
+});
+
+test("status pages: 500, 429 and ended manage links render styled recovery actions", () => {
+  const err = pages.serverError({ retryUrl: "/noor/intro" });
+  assert.equal(err.status, 500);
+  assert.equal(err.headers["cache-control"], "no-store");
+  assert.match(err.html, /<h1>Something went wrong<\/h1>/);
+  assert.match(err.html, /href="\/noor\/intro">Try again<\/a>/);
+  assert.doesNotMatch(err.html, /Nothing here/);
+  assert.match(pages.serverError({ retryUrl: "//evil.example" }).html, /href="">Try again<\/a>/);
+
+  const lim = pages.rateLimited({ retryUrl: "/noor" });
+  assert.equal(lim.status, 429);
+  assert.equal(lim.headers["cache-control"], "no-store");
+  assert.match(lim.html, /<h1>Too many requests<\/h1>/);
+  assert.match(lim.html, /Wait a moment and try again\./);
+  assert.match(lim.html, /href="\/noor">Try again<\/a>/);
+
+  const exp = pages.manageEnded({ host, type: type(), reason: "expired" });
+  assert.equal(exp.status, 200);
+  assert.equal(exp.headers["cache-control"], "no-store");
+  assert.match(exp.html, /<h1>This time has passed<\/h1>/);
+  assert.match(exp.html, /href="\/noor\/intro">Book another time<\/a>/);
+  assert.match(pages.manageEnded({ host, type: null, reason: "taken" }).html, /<h1>That time was taken<\/h1>[\s\S]*href="\/noor">Book another time<\/a>/);
+  assert.match(pages.manageEnded({ host, type: type(), reason: "failed" }).html, /<h1>Booking didn&#39;t go through<\/h1>[\s\S]*href="\/noor\/intro">Book another time<\/a>/);
+});
+
+test("inline alerts, busy-filter toggle, host profile link, and client recovery handlers", () => {
+  const manageHtml = pages.manage(SAMPLES.manage).html;
+  assert.match(manageHtml, /<p class="err" id="cxerr" role="alert" hidden><\/p><button type="button" class="btn" id="cxgo">Cancel time<\/button>/);
+  const forgetHtml = pages.forget(SAMPLES.forget).html;
+  assert.match(forgetHtml, /<div class="stack"><p class="err" id="fgerr" role="alert" hidden><\/p><button type="button" class="btn" id="fg">Forget me<\/button><\/div>/);
+
+  const allBusy = pages.times({ ...SAMPLES.times, slots: SLOTS.slice(0, 2), busy: [{ start: SLOTS[0].start, end: SLOTS[1].end }], otherTypes: true });
+  const data = JSON.parse(scriptsOf(allBusy.html).find((s) => /application\/json/.test(s.attrs)).body);
+  assert.deepEqual(K.unpack(data.s), []);
+  assert.deepEqual(K.unpack(data.a), [Date.parse(SLOTS[0].start), Date.parse(SLOTS[1].start)]);
+  assert.match(allBusy.html, /<p class="none" id="none">No times open<\/p>/);
+  assert.match(allBusy.html, /<p class="more" id="others"><a class="lk" href="\/noor">Other meeting types<\/a><\/p>/);
+  assert.match(allBusy.html, /id="fc">Hiding your busy times · <button type="button" class="lk" id="all-t">Show all times<\/button><\/p>/);
+  assert.match(allBusy.html, /<p class="err" id="ferr" role="alert" hidden><\/p>/);
+
+  const openWithOthers = pages.times({ ...SAMPLES.times, otherTypes: true }).html;
+  assert.match(openWithOthers, /<p class="more" id="others" hidden><a class="lk" href="\/noor">Other meeting types<\/a><\/p>/);
+  assert.ok(!pages.times(SAMPLES.times).html.includes('id="others"'));
+
+  const timesSrc = sources().times;
+  const takenSrc = timesSrc.slice(timesSrc.indexOf("function taken(o, near)"), timesSrc.indexOf("if (d.s) return tap(+d.s)"));
+  assert.match(takenSrc, /if \(!n\.length\)/);
+  assert.match(takenSrc, /That time just went<\/h2>/);
+  assert.match(takenSrc, /data-refresh>Refresh times<\/button>/);
+  assert.match(takenSrc, /data-x>Pick another day<\/button>/);
+  const freshSrc = timesSrc.slice(timesSrc.indexOf("function busyBar()"), timesSrc.indexOf("const fb ="));
+  assert.match(freshSrc, /id="retry-slots">Try again<\/button>/);
+  assert.match(freshSrc, /ferr\.hidden = false/);
+  assert.match(freshSrc, /t\.id === "all-t"/);
+  assert.match(freshSrc, /Hide busy times/);
+  assert.match(freshSrc, /Show all times/);
+
+  const manageSrc = sources().manage;
+  const cxSrc = manageSrc.slice(manageSrc.indexOf('if (t.id !== "cxgo")'));
+  assert.match(cxSrc, /#cxerr/);
+  assert.match(cxSrc, /err\.hidden = true/);
+  assert.match(cxSrc, /err\.hidden = false/);
+  assert.match(cxSrc, /say\(msg\)/);
+
+  const forgetSrc = sources().forget;
+  assert.match(forgetSrc, /#fgerr/);
+  assert.match(forgetSrc, /err\.hidden = true/);
+  assert.match(forgetSrc, /err\.hidden = false/);
+  assert.match(forgetSrc, /say\(msg\)/);
 });

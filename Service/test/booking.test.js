@@ -1597,3 +1597,113 @@ test("bookingQuarter stale host and guest grant queries use bounded index seeks 
   }
 });
 
+test("unhandled GET errors return styled 500 HTML with retry, never Nothing here", async () => {
+  const s = await hostReady();
+  const realFirst = s.db.first.bind(s.db);
+  s.db.first = async () => { throw new Error("boom"); };
+  try {
+    const res = await s.page("GET", "/noor/meeting");
+    assert.equal(res.status, 500);
+    assert.match(res.headers.get("content-type"), /text\/html/);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    assert.match(res.headers.get("content-security-policy"), /frame-ancestors 'none'/);
+    assert.match(res.text, /Something went wrong/);
+    assert.match(res.text, /Try again/);
+    assert.doesNotMatch(res.text, /Nothing here/);
+  } finally {
+    s.db.first = realFirst;
+  }
+});
+
+test("rate-limited GET pages return styled 429 HTML with no-store and security headers", async () => {
+  let allow = true;
+  const s = await hostReady({ deps: { limit: async () => allow } });
+  const [first] = await s.slots();
+  const booked = await s.book(first.start);
+  await s.settle();
+  const m = ref(booked.json.booking);
+  allow = false;
+  for (const path of ["/noor", "/noor/meeting", `/m/${m}`]) {
+    const res = await s.page("GET", path);
+    assert.equal(res.status, 429, path);
+    assert.match(res.headers.get("content-type"), /text\/html/, path);
+    assert.equal(res.headers.get("cache-control"), "no-store", path);
+    assert.equal(res.headers.get("referrer-policy"), "no-referrer", path);
+    assert.equal(res.headers.get("x-content-type-options"), "nosniff", path);
+    assert.match(res.headers.get("content-security-policy"), /default-src 'none'/, path);
+    assert.match(res.text, /<!doctype html>/, path);
+    assert.match(res.text, /Too many requests/, path);
+    assert.match(res.text, /Wait a moment and try again\./, path);
+  }
+});
+
+test("valid signed manage links for expired, taken, and failed bookings render status pages while invalid links return 404", async () => {
+  const s = await hostReady();
+  const slots = await s.slots();
+
+  const expiredBook = await s.book(slots[0].start);
+  await s.settle();
+  const expiredRef = ref(expiredBook.json.booking);
+
+  s.events().push({ id: "busy-taken", status: "confirmed", start: { dateTime: slots[1].start }, end: { dateTime: slots[1].end } });
+  const takenBook = await s.book(slots[1].start, { email: "taken@example.com", cookies: new Map() });
+  await s.settle();
+  const takenRef = ref(takenBook.json.booking);
+  assert.equal((await s.row("guest_email = 'taken@example.com'")).status, "taken");
+
+  const takenRes = await s.page("GET", `/m/${takenRef}`);
+  assert.equal(takenRes.status, 200);
+  assert.equal(takenRes.headers.get("cache-control"), "no-store");
+  assert.match(takenRes.text, /That time was taken/);
+  assert.match(takenRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  s.google.failInsert = 10;
+  const failedBook = await s.book(slots[2].start, { email: "failed@example.com", cookies: new Map() });
+  await s.settle();
+  s.advance(61 * 1000);
+  await s.minute();
+  s.advance(5 * MIN + 1000);
+  await s.minute();
+  await s.settle();
+  const failedRef = ref(failedBook.json.booking);
+  assert.equal((await s.row("guest_email = 'failed@example.com'")).status, "failed");
+
+  const failedRes = await s.page("GET", `/m/${failedRef}`);
+  assert.equal(failedRes.status, 200);
+  assert.match(failedRes.text, /Booking didn&#39;t go through/);
+  assert.match(failedRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  const endAt = Number((await s.row("guest_email = 'sam@example.com'")).end_at);
+  s.advance(endAt - s.now() + 61 * MIN);
+  const expiredRes = await s.page("GET", `/m/${expiredRef}`);
+  assert.equal(expiredRes.status, 200);
+  assert.match(expiredRes.text, /This time has passed/);
+  assert.match(expiredRes.text, /href="\/noor\/meeting">Book another time<\/a>/);
+
+  const tampered = `${expiredRef.slice(0, -1)}${expiredRef.endsWith("A") ? "B" : "A"}`;
+  const badSig = await s.page("GET", `/m/${tampered}`);
+  assert.equal(badSig.status, 404);
+  assert.match(badSig.text, /Nothing here/);
+  const bogus = await s.page("GET", "/m/not-a-valid-ref");
+  assert.equal(bogus.status, 404);
+  assert.match(bogus.text, /Nothing here/);
+});
+
+test("times page links to host profile when other active meeting types exist", async () => {
+  const s = await hostReady();
+  const single = await s.page("GET", "/noor/meeting");
+  assert.equal(single.status, 200);
+  assert.doesNotMatch(single.text, /id="others"/);
+
+  const clock = (n) => `${String(s.now()).padStart(13, "0")}.000${n}.phone`;
+  await s.call("POST", "/v2/sync", { session: s.session, body: { device: "phone-0001", changes: [
+    { type: "plan.bookingType", id: "t-a", set: { title: "Quick", slug: "quick", minutes: 15 }, clocks: { title: clock(1), slug: clock(1), minutes: clock(1) } },
+    { type: "plan.bookingType", id: "t-b", set: { title: "Deep", slug: "deep", minutes: 60 }, clocks: { title: clock(2), slug: clock(2), minutes: clock(2) } },
+  ] } });
+  await s.settle();
+  const multi = await s.page("GET", "/noor/quick");
+  assert.equal(multi.status, 200);
+  assert.match(multi.text, /id="others"[^>]*><a class="lk" href="\/noor">Other meeting types<\/a>/);
+});
+
+

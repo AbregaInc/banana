@@ -40,6 +40,8 @@ export function core(K, D) {
     if (soon) { soon.hidden = !starts.length; if (starts.length) { soon.dataset.s = starts[0]; $("#soon time").textContent = K.when(starts[0], zone, loc, Date.now()) + " " + K.time(starts[0], zone, loc); } }
     const none = $("#none");
     if (none) none.hidden = !!starts.length;
+    const others = $("#others");
+    if (others) others.hidden = !!starts.length;
   }
   function month(m, focusLabel) {
     if (!calEl) return;
@@ -164,7 +166,15 @@ export function sheetPart() {
     $("#card-t").focus();
   }
   function taken(o, near) {
-    const n = near.map((x) => Date.parse(x.start)).filter((x) => x > Date.now());
+    const n = (near || []).map((x) => Date.parse(x.start)).filter((x) => x > Date.now());
+    if (!n.length) {
+      pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">That time just went</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
+        '<p class="meta">Pick another day or refresh open times.</p><p class="two"><button type="button" class="btn" data-refresh>Refresh times</button>' +
+        '<button type="button" class="btn ghost" data-x>Pick another day</button></p></div>');
+      sheet.det = o.det;
+      $("#card-t").focus();
+      return;
+    }
     pop('<div class="sh"><header><h2 id="card-t" tabindex="-1">That time just went. Nearest:</h2><button type="button" class="x" data-x aria-label="Close">×</button></header>' +
       '<div class="grid near">' + n.map((x) => '<button type="button" class="t" data-n="' + x + '">' + K.esc(K.day(x, zone, loc) + ", " + K.time(x, zone, loc)) + "</button>").join("") + "</div></div>");
     sheet.det = o.det;
@@ -173,6 +183,7 @@ export function sheetPart() {
   H.push((t, d) => {
     if (d.s) return tap(+d.s), 1;
     if (d.n) return retry(+d.n), 1;
+    if ("refresh" in d) { sheet.close(); if (typeof fresh === "function" && U.slots) fresh(""); else location.reload(); return 1; }
     if (!("undo" in d || "edit" in d) || !cur) return;
     cur.state = "undone";
     say("Undone");
@@ -182,7 +193,7 @@ export function sheetPart() {
 
 export function bookPart() {
   const ikeys = {};
-  let draft = null;
+  let draft = null, allStarts = D.a ? K.unpack(D.a) : null, freeStarts = starts, showAll = false, lastQ = "";
   const placeOf = (id) => spots.find((p) => p.id === id) || spots[0] || null;
   const needsPhone = (id) => { const p = placeOf(id); return !!p && p.kind === "phone_host_calls"; };
   const uid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now());
@@ -287,6 +298,8 @@ export function bookPart() {
   }
   function gone(s) {
     starts = starts.filter((x) => x !== s);
+    freeStarts = freeStarts.filter((x) => x !== s);
+    if (allStarts) allStarts = allStarts.filter((x) => x !== s);
     draw();
   }
   const unbook = (b) => api(U.undo, { manage: String(b.manageUrl || "").split("/").pop() });
@@ -381,17 +394,44 @@ export function bookPart() {
     doc.head.appendChild(sc);
   }, 0));
   let at = Date.now();
+  function busyBar() {
+    const fc = $("#fc");
+    if (fc) fc.innerHTML = showAll
+      ? 'Showing all times · <button type="button" class="lk" id="all-t">Hide busy times</button>'
+      : 'Hiding your busy times · <button type="button" class="lk" id="all-t">Show all times</button>';
+  }
   function fresh(q) {
+    lastQ = q;
     at = Date.now();
+    const ferr = $("#ferr");
+    if (ferr) { ferr.innerHTML = ""; ferr.hidden = true; }
     api(U.slots + q).then((r) => {
       const j = r.j;
-      if (r.s !== 200 || !j || !j.slots) return;
-      starts = j.taking === false ? [] : K.free(j.slots.map((x) => Date.parse(x.start)), dur, (j.busy || []).map((x) => [Date.parse(x.start), Date.parse(x.end)]));
+      if (r.s !== 200 || !j || !j.slots) {
+        const msg = oops(r);
+        if (ferr) { ferr.innerHTML = K.esc(msg) + ' <button type="button" class="lk" id="retry-slots">Try again</button>'; ferr.hidden = false; }
+        return say(msg);
+      }
+      const raw = j.taking === false ? [] : j.slots.map((x) => Date.parse(x.start));
+      freeStarts = j.taking === false ? [] : K.free(raw, dur, (j.busy || []).map((x) => [Date.parse(x.start), Date.parse(x.end)]));
+      allStarts = j.busy ? raw : null;
+      if (!j.busy) showAll = false;
+      starts = j.busy && showAll ? allStarts : freeStarts;
       draw();
-      if (j.busy && $("#fc")) $("#fc").textContent = "Hiding your busy times";
+      if (j.busy) busyBar();
       if (j.taking === false) $("#none").textContent = K.firstName(host.name) + " isn't taking bookings right now";
     });
   }
+  H.push((t) => {
+    if (t.id === "all-t" && allStarts) {
+      showAll = !showAll;
+      starts = showAll ? allStarts : freeStarts;
+      draw();
+      busyBar();
+      return say(showAll ? "Showing all times" : "Hiding your busy times"), 1;
+    }
+    if (t.id === "retry-slots") return fresh(lastQ), 1;
+  });
   const fb = new URLSearchParams(location.search).get("fb");
   if (fb && U.slots) { history.replaceState(null, "", location.pathname); fresh("?fb=" + encodeURIComponent(fb)); }
   const back = () => { if (!doc.hidden && U.slots && Date.now() - at > 120000) fresh(""); };
@@ -446,9 +486,16 @@ export function managePart() {
   H.push((t) => {
     if (t.id === "cx") { $("#cxf").hidden = false; t.hidden = true; return $("#cxf textarea").focus(), 1; }
     if (t.id !== "cxgo") return;
+    const err = $("#cxerr");
+    if (err) { err.textContent = ""; err.hidden = true; }
     t.disabled = true;
     api(U.cancel, { reason: $("#cxf textarea").value.trim() || undefined }).then((r) => {
-      if (!ok(r)) return (t.disabled = false), say(oops(r));
+      if (!ok(r)) {
+        const msg = oops(r);
+        t.disabled = false;
+        if (err) { err.textContent = msg; err.hidden = false; }
+        return say(msg);
+      }
       $("main").innerHTML = D.bye;
       $("h1").focus();
       say("Cancelled");
@@ -520,9 +567,16 @@ export function codePart() {
 export function forgetPart() {
   H.push((t) => {
     if (t.id !== "fg") return;
+    const err = $("#fgerr");
+    if (err) { err.textContent = ""; err.hidden = true; }
     t.disabled = true;
     api(U.forget, {}).then((r) => {
-      if (!ok(r)) return (t.disabled = false), say(oops(r));
+      if (!ok(r)) {
+        const msg = oops(r);
+        t.disabled = false;
+        if (err) { err.textContent = msg; err.hidden = false; }
+        return say(msg);
+      }
       $("main").innerHTML = '<h1 tabindex="-1">Forgotten</h1>';
       $("h1").focus();
       say("Forgotten");
