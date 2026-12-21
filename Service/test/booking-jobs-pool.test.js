@@ -590,3 +590,42 @@ test("pooled bookingMinute and bookingQuarter achieve multi-fold wall-clock spee
     `expected >=2.5x bookingQuarter speedup, got serial=${serialQuarter.elapsed.toFixed(1)}ms pooled=${pooledQuarter.elapsed.toFixed(1)}ms`,
   );
 });
+
+test("bookingQuarter bounds calendar reads across hosts with multiple calendars", async () => {
+  const s = setup({ config: { bookUrl: BOOK, jobGoogleConcurrency: 2 } });
+  const work = bookingContext(s.deps, { push: (a, o) => pushTo(s.deps, a, o), signer });
+  await seedQuarterWorkload(s, { hosts: 4, guests: 0, grants: 0 });
+  const reads = tracker();
+  s.google.calendarList = async (access) => ["a", "b", "c"].map((id) => ({
+    id, summary: id, timeZone: "UTC", dataOwner: access.slice("access-refresh-".length) + "@plan.example",
+  }));
+  s.google.listEvents = () => reads.run(async () => {
+    await delay(10);
+    return { events: [] };
+  });
+  assert.equal((await bookingQuarter(work)).rebuilt, 4);
+  assert.equal(reads.total, 12);
+  assert.equal(reads.maxInFlight, 2);
+});
+
+test("batched results cannot change a newer guest grant and writes use the subject index", async () => {
+  const s = setup({ config: { bookUrl: BOOK } });
+  const work = bookingContext(s.deps, { push: (a, o) => pushTo(s.deps, a, o), signer });
+  await seedQuarterWorkload(s, { hosts: 0, guests: 0, grants: 2, refusedCount: 1 });
+  const batch = s.deps.db.batch.bind(s.deps.db);
+  let updates = 0;
+  s.deps.db.batch = async (list) => {
+    for (const { sql, params } of list) {
+      if (!sql.startsWith("UPDATE guest_grants")) continue;
+      const plan = await s.db.all("EXPLAIN QUERY PLAN " + sql, ...params);
+      assert.match(plan.map((row) => row.detail).join(" "), /SEARCH guest_grants USING INDEX .*sub=/);
+      updates++;
+    }
+    if (updates) await s.db.run("UPDATE guest_grants SET refresh_token = ?, checked_at = 1", "replacement");
+    return batch(list);
+  };
+  const out = await bookingQuarter(work);
+  assert.equal(updates, 2);
+  assert.equal(out.checked, 0);
+  assert.equal((await s.db.first("SELECT COUNT(*) AS n FROM guest_grants WHERE status = 'ok' AND refresh_token = 'replacement' AND checked_at = 1")).n, 2);
+});

@@ -1,7 +1,6 @@
 import { createVault } from "../crypto.js";
 import { GoogleRefused } from "../google.js";
 import {
-  batchInChunks,
   clampConcurrency,
   DB_BATCH_CHUNK,
   DEFAULT_GOOGLE_CONCURRENCY,
@@ -103,7 +102,7 @@ export async function reminders(ctx) {
   return sent;
 }
 
-export async function reconcile(ctx, account, horizon) {
+export async function reconcile(ctx, account, horizon, concurrency = googleConcurrency(ctx)) {
   const { db } = ctx.deps;
   if (!horizon?.busy) return 0;
   const seen = new Map(horizon.busy.filter((b) => b[2]).map((b) => [b[2], b]));
@@ -119,7 +118,7 @@ export async function reconcile(ctx, account, horizon) {
   let hostPromise = null;
   const loadHost = () => (hostPromise ??= readHost(ctx, { account }));
   let told = 0;
-  await runPool(drifted, googleConcurrency(ctx), async (row) => {
+  await runPool(drifted, concurrency, async (row) => {
     try {
       const live = await liveRow(ctx, row);
       if (!live.changed) return;
@@ -141,10 +140,10 @@ export async function bookingQuarter(ctx) {
   const stale = await db.all(STALE_BOOKING_HOSTS_SQL, t - STALE, BATCH);
   await runPool(stale, concurrency, async ({ account_id }) => {
     try {
-      const written = await rebuildSnapshot(deps, account_id, { vault: ctx.vault });
+      const written = await rebuildSnapshot(deps, account_id, { vault: ctx.vault, serial: true });
       if (written) {
         out.rebuilt++;
-        const told = await reconcile(ctx, account_id, written.horizon);
+        const told = await reconcile(ctx, account_id, written.horizon, 1);
         out.told += told;
       }
     } catch (error) { console.log(`booking: snapshot failed (${error?.name ?? "Error"})`); }
@@ -165,25 +164,28 @@ export async function bookingQuarter(ctx) {
     }
   });
   const staleGrants = await db.all(STALE_GUEST_GRANTS_SQL, t - DAY, 100);
-  const checkedSubs = [];
-  const refusedSubs = [];
+  const updates = [];
   await runPool(staleGrants, concurrency, async (g) => {
     try {
       await deps.google.refresh(await ctx.vault.open(`guest:${g.sub}`, g.refresh_token));
-      checkedSubs.push(g.sub);
+      updates.push({
+        sql: "UPDATE guest_grants SET checked_at = ? WHERE sub = ? AND refresh_token = ? AND status = 'ok'",
+        params: [t, g.sub, g.refresh_token], checked: true,
+      });
     } catch (error) {
-      if (error instanceof GoogleRefused) refusedSubs.push(g.sub);
+      if (error instanceof GoogleRefused) updates.push({
+        sql: "UPDATE guest_grants SET status = 'refused', refresh_token = NULL, updated_at = ? WHERE sub = ? AND refresh_token = ? AND status = 'ok'",
+        params: [t, g.sub, g.refresh_token], checked: false,
+      });
     }
   });
-  await batchInChunks(
-    db,
-    [
-      ...checkedSubs.map((sub) => ({ sql: "UPDATE guest_grants SET checked_at = ? WHERE sub = ?", params: [t, sub] })),
-      ...refusedSubs.map((sub) => ({ sql: "UPDATE guest_grants SET status = 'refused', refresh_token = NULL, updated_at = ? WHERE sub = ?", params: [t, sub] })),
-    ],
-    DB_BATCH_CHUNK,
-  );
-  out.checked = checkedSubs.length;
+  for (let offset = 0; offset < updates.length; offset += DB_BATCH_CHUNK) {
+    const chunk = updates.slice(offset, offset + DB_BATCH_CHUNK);
+    const results = await db.batch(chunk);
+    for (let i = 0; i < chunk.length; i++) {
+      if (chunk[i].checked) out.checked += results[i].changes;
+    }
+  }
   return out;
 }
 
