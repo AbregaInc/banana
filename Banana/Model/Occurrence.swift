@@ -199,3 +199,25 @@ struct PlanAttentionIndex {
         }
     }
 }
+
+extension PlanSearchIndex {
+    init(_ occurrences: [Occurrence]) {
+        self.init(
+            occurrences,
+            start: \.start,
+            title: \.title,
+            address: { $0.meeting?.address },
+            searchDetails: { $0.meeting?.searchDetails },
+            isAvailabilityOnly: { $0.meeting?.isAvailabilityOnly ?? true }
+        )
+    }
+}
+
+struct PlanSearchSnapshot: @unchecked Sendable {
+    let occurrences: [Occurrence]
+    let index: PlanSearchIndex
+
+    func select(_ query: String, limit: Int, now: Date = Date(), calendar: Calendar = .current) -> [Occurrence] {
+        index.select(query, in: occurrences, limit: limit, now: now, calendar: calendar)
+    }
+}

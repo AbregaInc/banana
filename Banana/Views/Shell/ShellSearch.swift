@@ -342,12 +342,8 @@ final class ShellSearch: ObservableObject {
     private func run(_ query: String) async {
         searchingNotes = true
         var next = ShellSearchGroups<ShellSearchHit>()
-        let snapshot = OccurrenceStore.shared.occurrences
         let shown = ShellSearchGroups<ShellSearchHit>.shownPerGroup
-        let worker = Task.detached(priority: .userInitiated) {
-            Self.selectPlanOccurrences(query, in: snapshot, limit: shown + 1, now: Date())
-        }
-        let matches = await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+        let matches = await Self.searchPlanOccurrences(query, limit: shown + 1, now: Date())
         guard !Task.isCancelled, ShellSearchRules.query(text) == query else { return }
         let planFound = Self.plan(matches)
         next.plan = Array(planFound.prefix(shown).map(\.hit))
@@ -373,8 +369,17 @@ final class ShellSearch: ObservableObject {
         searchingNotes = false
     }
 
+    static func searchPlanOccurrences(_ query: String, limit: Int, now: Date = Date()) async -> [Occurrence] {
+        let snapshot = await OccurrenceStore.shared.planSearchSnapshot()
+        guard !Task.isCancelled else { return [] }
+        let worker = Task.detached(priority: .userInitiated) {
+            snapshot.select(query, limit: limit, now: now)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+
     static func matchingPlanOccurrences(_ query: String, limit: Int, now: Date = Date()) -> [Occurrence] {
-        selectPlanOccurrences(query, in: OccurrenceStore.shared.occurrences, limit: limit, now: now)
+        OccurrenceStore.shared.currentPlanSearchSnapshot().select(query, limit: limit, now: now)
     }
 
     nonisolated static func selectPlanOccurrences(_ query: String, in occurrences: [Occurrence], limit: Int, now: Date) -> [Occurrence] {

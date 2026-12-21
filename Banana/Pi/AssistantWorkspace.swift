@@ -429,7 +429,7 @@ enum AssistantWorkspace {
             guard !query.isEmpty, query.count <= 120 else { throw AssistantFailure(message: "Enter a short search phrase.") }
             action.query = query; action.title = "Results for “\(query)”"
             if action.section == AppSection.plan.rawValue {
-                let found = calendarSearch(query)
+                let found = await calendarSearch(query)
                 action.results = found.results
                 action.hasMoreResults = found.hasMore ? true : nil
             } else {
@@ -971,8 +971,8 @@ enum AssistantWorkspace {
         NotificationCenter.default.post(name: .assistantOpenSection, object: section.rawValue)
     }
 
-    private static func calendarSearch(_ query: String) -> (results: [AssistantAction.Result], hasMore: Bool) {
-        let matches = ShellSearch.matchingPlanOccurrences(query, limit: 7)
+    private static func calendarSearch(_ query: String) async -> (results: [AssistantAction.Result], hasMore: Bool) {
+        let matches = await ShellSearch.searchPlanOccurrences(query, limit: 7)
         let results = matches.prefix(6).map { occurrence in
             let date = occurrence.hasScheduledTime && occurrence.behavior != .allDay
                 ? occurrence.start.formatted(date: .abbreviated, time: .shortened)
