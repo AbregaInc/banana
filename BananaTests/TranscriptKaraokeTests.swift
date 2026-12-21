@@ -206,6 +206,8 @@ final class TranscriptKaraokeTests: XCTestCase {
         }
         let afterElapsed = CFAbsoluteTimeGetCurrent() - afterStart
 
+        print("Karaoke ticks \(tickCount), rows \(realizedPhrases.count), words \(wordCount), updates \(cursorUpdates)")
+        print("Attributed strings \(beforeAttributedBuilds) to \(afterAttributedBuilds), seconds \(beforeElapsed) to \(afterElapsed)")
         XCTAssertEqual(beforeAttributedBuilds, tickCount * realizedPhrases.count)
         XCTAssertLessThan(cursorUpdates, tickCount)
         XCTAssertGreaterThan(inactiveRowEvaluations, 0)
