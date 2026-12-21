@@ -1,4 +1,5 @@
 #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+import BananaMCP
 import Combine
 import CryptoKit
 import Foundation
@@ -105,6 +106,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     private static let describe = "assistant.model.v1"
     private static let infer = "assistant.generate.v1"
     private static let inferStream = "assistant.generate.v2"
+    private static let mcp = "desktop.mcp.v1"
     private static let sync = "assistant.sync.v1"
 
     private static let addressKey = "desktopLink.tailscaleAddress"
@@ -160,6 +162,7 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
     #else
     @Published private(set) var targetHost: DiscoveredHost? {
         didSet {
+            if oldValue?.target != targetHost?.target { mcpTargetGeneration &+= 1 }
             isPaired = targetHost != nil
             PlaybackDiagnostics.shared.log("🖥 link", "host \(targetHost?.name ?? "none"), \(availableHosts.count) available")
             if targetHost != nil {
@@ -848,6 +851,18 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         }
     }
 
+    var mcpPeers: [MCPPeer] {
+        guard hostingEnabled, hosting else { return [] }
+        var keys = Set<String>()
+        return linkedDevices.compactMap { device in
+            guard !device.isDisconnected, !macState.revokedDeviceIDs.contains(device.id),
+                  let key = Data(base64Encoded: device.publicKey), key.count == 32,
+                  key.base64EncodedString() == device.publicKey,
+                  authorizeClient(publicKey: key) == .allowed, keys.insert(device.publicKey).inserted else { return nil }
+            return MCPPeer(id: device.publicKey, name: device.name, symbol: device.platform == "ipad" ? "ipad" : "iphone")
+        }
+    }
+
     private func processOpenedRequest(
         _ opened: DesktopPeerCrypto.OpenedRequest<DesktopPeerLink.Request>,
         direct: Bool,
@@ -871,6 +886,20 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
                 if opened.value.operation == Self.enroll {
                     let payload = try handleEnrollment(opened.value.payload, clientPublicKey: opened.clientPublicKey)
                     return DesktopPeerLink.Response(payload: payload, error: nil)
+                }
+                if opened.value.operation == Self.mcp {
+                    guard opened.value.version == 1 else { throw DesktopPeerLink.Failure.incompatible }
+                    guard let payload = opened.value.payload else { throw DesktopPeerLink.Failure.invalidMessage }
+                    let peer = opened.clientPublicKey.base64EncodedString()
+                    guard direct, !Task.isCancelled, mcpPeers.contains(where: { $0.id == peer }) else {
+                        throw DesktopPeerLink.Failure.unavailable
+                    }
+                    AssistantStore.shared.prepareConnections()
+                    let reply = await MCPConnections.shared.receive(payload: payload, peer: peer)
+                    guard !Task.isCancelled, mcpPeers.contains(where: { $0.id == peer }) else {
+                        throw DesktopPeerLink.Failure.unavailable
+                    }
+                    return DesktopPeerLink.Response(payload: reply, error: nil)
                 }
                 let payload = try await answer(opened.value, direct: direct, emitChunk: emitChunk)
                 return DesktopPeerLink.Response(
@@ -1084,7 +1113,13 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
             return lhs.name.localizedCaseInsensitiveCompare(rhs.name) == .orderedAscending
         }
         if linkedDevices != next {
+            let retained = Set(next.filter { !$0.isDisconnected }.map(\.publicKey))
+            let removed = Set(linkedDevices.map(\.publicKey)).subtracting(retained)
             linkedDevices = next
+            if !removed.isEmpty {
+                AssistantStore.shared.prepareConnections()
+                for key in removed { MCPConnections.shared.revoke(peer: key) }
+            }
         }
     }
 
@@ -1875,6 +1910,37 @@ final class DesktopAssistantLink: ObservableObject, DesktopPeerSyncSource {
         clientState.answeringHostIDs = answering
         savePersistedState()
         PlaybackDiagnostics.shared.log("🖥 link", "\(feature.rawValue) answered by \(host.name)")
+    }
+
+    private var mcpTargetGeneration: UInt64 = 0
+
+    private var mcpHost: DiscoveredHost? {
+        guard let host = targetHost, host.hostingEnabled, host.target != nil,
+              !clientState.locallyDisconnectedHostIDs.contains(host.id),
+              clientState.revokedByHostNames[host.id] == nil else { return nil }
+        if let synced = syncedRecords[DesktopPeerSyncAdapter.recordID(for: host.id)],
+           synced.hostingEnabled == false || synced.publicKey != host.publicKey { return nil }
+        return host
+    }
+
+    var mcpPeers: [MCPPeer] {
+        guard let host = mcpHost else { return [] }
+        return [MCPPeer(id: host.publicKey, name: host.name, symbol: "desktopcomputer")]
+    }
+
+    func mcpRequest(_ payload: String, macKey: String) async throws -> String {
+        try Task.checkCancellation()
+        guard let host = mcpHost, let target = host.target,
+              target.hostPublicKey.base64EncodedString() == macKey else { throw DesktopPeerLink.Failure.unavailable }
+        let generation = mcpTargetGeneration
+        let reply = try await sendRequest(.init(Self.mcp, payload: payload), to: target,
+                                          tailscaleAddress: awayAddress(for: host), timeout: .seconds(90),
+                                          allowCloud: false, allowAutoEnroll: false)
+        try Task.checkCancellation()
+        guard generation == mcpTargetGeneration, mcpHost?.target == target else {
+            throw DesktopPeerLink.Failure.unavailable
+        }
+        return reply.payload
     }
 
     func syncConversations(_ payload: String) async throws -> String {

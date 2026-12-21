@@ -1,3 +1,4 @@
+import { withConnection } from './connections.ts';
 import type { Api, Model } from '@earendil-works/pi-ai';
 import { nativeModelProvider, nativeRequest, requestNativeGeneration } from './apple-provider.ts';
 import { deviceOnlyMailTools, routeGeneration } from './capability-routing.ts';
@@ -19,7 +20,9 @@ export function macLocalProvider(
   options?: { allowPeerMail?: boolean },
 ) {
   const allowPeerMail = options?.allowPeerMail === true;
-  const runGeneration = configuration.directToolUse === true ? guardrailedGeneration : routeGeneration;
+  const standard = configuration.directToolUse === true ? guardrailedGeneration : routeGeneration;
+  const runGeneration = (request: NativeModelRequest, run: NativeGenerateFn, signal?: AbortSignal) =>
+    withConnection(request, run, (step, abort) => standard(step, run, abort), signal);
   const model: Model<Api> = {
     id: configuration.modelId,
     name: configuration.name,
@@ -51,7 +54,7 @@ export function macLocalProvider(
             ? { ...message, content: message.content.filter((part) => part.type !== 'thinking') }
             : message,
         );
-        return routeGeneration(device, generate ?? requestNativeGeneration, signal);
+        return withConnection(device, generate ?? requestNativeGeneration, (step, abort) => routeGeneration(step, generate ?? requestNativeGeneration, abort), signal);
       }
       if (!allowPeerMail) {
         input.tools = input.tools.filter((tool) => !deviceOnlyMailTools.includes(tool.name));

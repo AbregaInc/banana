@@ -60,11 +60,11 @@ struct SettingsView: View {
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         #if os(macOS)
         [
-            .init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"]),
+            .init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale", "MCP", "connections", "tools"]),
             .init(title: "Local model", page: .desktopLink, keywords: ["local", "model", "AI", "download", "Gemma", "Nemotron", "Qwen", "assistant"]),
         ]
         #else
-        [.init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale"])]
+        [.init(title: "Desktop Link", page: .desktopLink, keywords: ["assistant", "mac", "model", "pair", "QR", "Tailscale", "MCP", "connections", "tools"])]
         #endif
         #else
         []

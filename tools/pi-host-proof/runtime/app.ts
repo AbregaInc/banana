@@ -1,3 +1,4 @@
+import { attachConnection, connectedAction, detachConnection } from './connections.ts';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
@@ -171,10 +172,17 @@ const tool = <T extends ReturnType<typeof Type.Object>>(name: string, descriptio
     name,
     description,
     parameters,
-    replay: name === 'create_note' && configuration.testModel ? 'unsafe' : 'safe',
+    replay: name === connectedAction || (name === 'create_note' && configuration.testModel) ? 'unsafe' : 'safe',
     ...(deferredSet.has(name) ? { deferred: true as const } : {}),
     execute: async (args, api, ctx) => {
       const typedArgs = args as Record<string, unknown>;
+      if (name === connectedAction) {
+        const result = await nativeTool({ name, arguments: { ...typedArgs, chat: String(api.conversationId) } }, ctx.abortSignal);
+        return {
+          output: [{ type: 'text', text: JSON.stringify(result) }],
+          ...(result?.stopped === true ? { control: { terminate: true as const } } : {}),
+        };
+      }
       const operationId = await api.memo('banana-operation', uuid(), ctx);
       if (name === 'create_note' && !configuration.testModel) {
         const previous = await api.snapshot(WorkspaceDoc, api.conversationId, ctx);
@@ -316,6 +324,9 @@ registry.install(
   defineExtension({
     name: 'banana',
     tools: [
+      tool(connectedAction, 'Use the connection selected for this turn.', Type.Object({
+        source: Type.String(), ticket: Type.String(), activity: Type.String(), action: Type.String(), input: Type.String(),
+      })),
       tool(
         'list_notes',
         'Read or filter Banana voice and meeting notes with previews, meeting metadata, and cursor pagination. Always use list_notes when asked to check, read, or summarize notes or meetings; if truncated is true or speaker turns/personal notes are needed, call read_note with that id.',
@@ -750,6 +761,7 @@ async function open(options: { selected?: string | number } = {}) {
 }
 
 interface DisplayMessage {
+  connectionCall?: string;
   canBranch?: boolean;
   id: string;
   role: string;
@@ -802,6 +814,17 @@ const toolActivityLabels: Record<string, string> = {
 
 function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): DisplayMessage[] {
   const legacyAnswers = new Set<string>();
+  const stopped = new Map<string, string>();
+  for (const entry of entries) {
+    for (const message of entry.model ?? []) {
+      if (message.role !== 'toolResult' || message.toolName !== connectedAction || message.isError) continue;
+      const raw = message.content.map((part) => part.type === 'text' ? part.text : '').join('');
+      try {
+        const result = JSON.parse(raw);
+        if (result.stopped === true) stopped.set(message.toolCallId, String(result.reason));
+      } catch {}
+    }
+  }
   let legacyResult: string | undefined;
   let directAgenda = false;
   let toolResults = 0;
@@ -846,7 +869,10 @@ function displayMessages(entries: ReadonlyArray<EntryRecord>, busy = false): Dis
               .map((part) => (part.name === 'nutrition_view' && part.arguments.responseMode === 'answer' ? 'nutrition_read' : part.name));
             const result: DisplayMessage[] = [];
             if (text) result.push({ id, role: 'assistant', text, canBranch: canBranchReply(entry) });
-            if (calls.length) {
+            const connected = message.content.find((part): part is ToolCall => part.type === 'toolCall' && part.name === connectedAction);
+            if (connected) {
+              result.push({ id: id + ':tools', role: 'activity', text: [stopped.get(connected.id), connected.arguments.source, String(connected.arguments.action).replaceAll('_', ' ')].filter(Boolean).join(' · '), connectionCall: String(connected.arguments.activity) });
+            } else if (calls.length) {
               result.push({ id: id + ':tools', role: 'activity', text: calls.map((name) => toolActivityLabels[name] ?? name).join(' · ') });
             }
             if (message.stopReason === 'error' || message.stopReason === 'aborted') {
@@ -1095,9 +1121,10 @@ async function command(operation: string, payload: Record<string, any>) {
       const spoken = payload.spoken === true;
       const usesPeer = await conversationPeerAllowed(harness, selected!, peer, context);
       const chosen = peer && !usesPeer ? appleAgent : agent;
-      await conversation.configure({ instructions: currentInstructions({ spoken }), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, context);
+      const marker = attachConnection(payload.connection);
+      await conversation.configure({ instructions: currentInstructions({ spoken }) + (marker ? '\n' + marker : ''), model: chosen.model, thinkingLevel: chosen.thinkingLevel }, context);
       const submission = await conversation.submit({ type: 'input', content: payload.text.trim(), requestId: payload.requestId, whenBusy: 'reject' }, context);
-      void submission.wait(context).then(
+      void submission.wait(context).finally(() => detachConnection(marker)).then(
         () => publish(),
         () => {
           if (harness) void publish();

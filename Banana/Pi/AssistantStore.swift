@@ -1,4 +1,5 @@
 #if BANANA_AI
+import BananaMCP
 import Combine
 import Foundation
 import JavaScriptCore
@@ -15,6 +16,7 @@ struct AssistantMessage: Decodable, Identifiable, Equatable, ReportConversationM
     var agenda: AssistantAgenda? = nil
     var card: AssistantCard? = nil
     var canBranch: Bool? = nil
+    var connectionCall: String? = nil
 }
 
 struct AssistantAgenda: Decodable, Equatable {
@@ -242,7 +244,13 @@ final class AssistantStore: ObservableObject {
     #endif
     private var offlineURL: URL { directory.appendingPathComponent("offline-requests.json") }
     #endif
-    private struct PendingInput: Codable { var conversation: String; var text: String; var requestId: String; var spoken: Bool? }
+    private struct PendingInput: Codable {
+        var conversation: String
+        var text: String
+        var requestId: String
+        var spoken: Bool?
+        var connectionRevision: UUID?
+    }
     @Published private(set) var historyOwner: String?
     private let historyFiles: AssistantHistoryFiles
     private var historyGeneration: UInt64 = 0
@@ -264,6 +272,19 @@ final class AssistantStore: ObservableObject {
     private var selectionKey: String {
         if AppSupport.isPiVerification { return "assistant.verification.selection" }
         return diagnostic ? "assistant.test.selection" : historyKey("assistant.selection", owner: historyOwner)
+    }
+
+    func prepareConnections() {
+        #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+        #if os(iOS)
+        MCPConnections.shared.configure(owner: historyOwner, peers: { DesktopAssistantLink.shared.mcpPeers },
+                                        relay: { try await DesktopAssistantLink.shared.mcpRequest($0, macKey: $1) })
+        #else
+        MCPConnections.shared.configure(owner: historyOwner, peers: { DesktopAssistantLink.shared.mcpPeers })
+        #endif
+        #else
+        MCPConnections.shared.configure(owner: historyOwner, peers: { [] })
+        #endif
     }
 
     private init() {
@@ -397,6 +418,14 @@ final class AssistantStore: ObservableObject {
         let generation = historyGeneration
         host.toolHandler = { [weak self] request in
             guard let self, self.historyGeneration == generation else { throw AssistantFailure(message: "The assistant is unavailable.") }
+            if let packet = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
+               packet["name"] as? String == "connected_action" {
+                guard let args = packet["arguments"] as? [String: String], let chat = args["chat"], chat == self.selected,
+                      let ticket = args["ticket"], let id = args["activity"], let name = args["action"], let input = args["input"] else {
+                    throw AssistantFailure(message: "The connection is no longer available.")
+                }
+                return try await MCPActivity.shared.invoke(chat: chat, ticket: ticket, id: id, name: name, arguments: input)
+            }
             #if !BANANA_PUBLIC
             if let value = try JSONSerialization.jsonObject(with: Data(request.utf8)) as? [String: Any],
                let name = value["name"] as? String, ["read_mail_thread", "read_mail_inbox", "read_mail_attachments"].contains(name),
@@ -851,6 +880,7 @@ final class AssistantStore: ObservableObject {
             writeVerificationState()
             #endif
             refreshHostIfIdle()
+            if wasBusy && !state.busy { MCPActivity.shared.finish() }
             if wasBusy && !state.busy && !diagnostic {
                 Task { [weak self] in
                     await self?.postTurnSync()
@@ -898,9 +928,10 @@ final class AssistantStore: ObservableObject {
                 try await retryPendingInput()
                 return false
             }
-            let input = PendingInput(conversation: selected, text: trimmed, requestId: requestID, spoken: spoken ? true : nil)
+            let input = PendingInput(conversation: selected, text: trimmed, requestId: requestID, spoken: spoken ? true : nil,
+                                     connectionRevision: MCPConnections.shared.selectionRevision(selected))
             try JSONEncoder().encode(input).write(to: pendingURL, options: .atomic)
-            try await retryPendingInput()
+            try await retryPendingInput(submitting: requestID)
             return historyGeneration == generation
         } catch {
             if historyGeneration == generation { self.error = Self.message(error) }
@@ -908,7 +939,7 @@ final class AssistantStore: ObservableObject {
         }
     }
 
-    private func retryPendingInput() async throws {
+    private func retryPendingInput(submitting: String? = nil) async throws {
         guard active, !retryingInput, FileManager.default.fileExists(atPath: pendingURL.path) else { return }
         retryingInput = true
         let url = pendingURL, generation = historyGeneration
@@ -916,10 +947,22 @@ final class AssistantStore: ObservableObject {
         let input = try JSONDecoder().decode(PendingInput.self, from: Data(contentsOf: url))
         _ = try await call("select", ["id": input.conversation])
         guard historyGeneration == generation else { throw CancellationError() }
+        guard MCPConnections.shared.matches(input.connectionRevision, chat: input.conversation),
+              input.connectionRevision == nil || submitting == input.requestId else {
+            let draft = AssistantHistoryFiles.draftKey(legacyDraftKey, conversation: input.conversation)
+            if UserDefaults.standard.string(forKey: draft)?.isEmpty != false {
+                UserDefaults.standard.set(input.text, forKey: draft)
+            }
+            try FileManager.default.removeItem(at: url)
+            throw AssistantFailure(message: "Check the connection and send your draft again.")
+        }
         var sendPayload: [String: Any] = ["text": input.text, "requestId": input.requestId]
         if input.spoken == true { sendPayload["spoken"] = true }
+        sendPayload["connection"] = try MCPActivity.shared.begin(chat: input.conversation, model: modelLocation,
+                                                                 request: input.requestId, prompt: input.text)
         _ = try await call("send", sendPayload)
         guard historyGeneration == generation else { throw CancellationError() }
+        if !busy { MCPActivity.shared.finish() }
         try FileManager.default.removeItem(at: url)
     }
 
@@ -995,7 +1038,11 @@ final class AssistantStore: ObservableObject {
         AssistantStreamingState.shared.clear()
         await perform("select", ["id": id])
     }
-    func stop() async { AssistantStreamingState.shared.clear(); await perform("stop") }
+    func stop() async {
+        MCPActivity.shared.finish()
+        AssistantStreamingState.shared.clear()
+        await perform("stop")
+    }
     func loadEarlier() async { await perform("earlier") }
     func loadMoreConversations() async { await perform("moreConversations") }
     func compact() async { await perform("compact") }
@@ -1020,6 +1067,7 @@ final class AssistantStore: ObservableObject {
         await perform("workspace", ["fields": ["kind": "dismiss", "revision": workspace?.revision ?? 0], "requestId": UUID().uuidString])
     }
     private func resetRuntime() {
+        MCPActivity.shared.cancel()
         historyGeneration &+= 1
         syncMirror.removeAll()
         pendingCloudImports.removeAll()
@@ -1065,6 +1113,7 @@ final class AssistantStore: ObservableObject {
         guard !diagnostic, !AppSupport.isPiVerification, owner != historyOwner else { return }
         resetRuntime()
         historyOwner = owner
+        prepareConnections()
         historyFiles.bind(owner)
         loadSyncMirrorFromDisk()
         #if os(iOS)
@@ -1159,6 +1208,10 @@ final class AssistantStore: ObservableObject {
     func chooseOffline(_ choice: AssistantOfflineChoice, text: String) async -> Bool {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, selected != nil else { return false }
+        if choice == .sendWhenMacIsBack && MCPConnections.shared.hasSelection(selected) {
+            error = "Connected tools need a live connection. Reconnect your Mac and send the draft again."
+            return false
+        }
         if rememberedOfflineChoice != choice {
             rememberedOfflineChoice = choice
             choice.remember(in: .standard, key: offlineChoiceKey)
@@ -1248,7 +1301,7 @@ final class AssistantStore: ObservableObject {
             }
         }
         guard historyGeneration == generation, selected == item.conversation, macReachable,
-              offline.waiting.contains(item), await send(item.text, requestID: item.id),
+              !MCPConnections.shared.hasSelection(selected), offline.waiting.contains(item), await send(item.text, requestID: item.id),
               historyGeneration == generation else { return false }
         offline.handedToMac(item.id)
         saveOfflineLedger()

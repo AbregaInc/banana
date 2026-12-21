@@ -19989,7 +19989,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return requested ?? "low";
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/memory.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/memory.mjs
   var memory_exports = {};
   __export(memory_exports, {
     Assign: () => Assign,
@@ -20000,7 +20000,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     Update: () => Update
   });
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/metrics.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/metrics.mjs
   var Metrics = {
     assign: 0,
     create: 0,
@@ -20009,7 +20009,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     update: 0
   };
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/settings/settings.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/settings/settings.mjs
   var settings_exports = {};
   __export(settings_exports, {
     Get: () => Get,
@@ -20017,7 +20017,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     Set: () => Set2
   });
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/guard/guard.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/guard/guard.mjs
   var guard_exports = {};
   __export(guard_exports, {
     Counted: () => Counted,
@@ -20060,7 +20060,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     Values: () => Values
   });
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/guard/string.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/guard/string.mjs
   function IsBetween(value2, min, max) {
     return value2 >= min && value2 <= max;
   }
@@ -20167,7 +20167,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/guard/guard.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/guard/guard.mjs
   function IsArray(value2) {
     return Array.isArray(value2);
   }
@@ -20323,7 +20323,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsArray(left) ? DeepEqualArray(left, right) : IsObject(left) ? DeepEqualObject(left, right) : IsEqual(left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/guard/globals.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/guard/globals.mjs
   var globals_exports = {};
   __export(globals_exports, {
     IsBigInt64Array: () => IsBigInt64Array,
@@ -20404,7 +20404,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return value2 instanceof globalThis.Map;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/settings/settings.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/settings/settings.mjs
   var settings = {
     immutableTypes: false,
     maxErrors: 8,
@@ -20437,18 +20437,18 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return settings;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/freeze.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/freeze.mjs
   function Freeze(value2) {
     return settings_exports.Get().immutableTypes ? Object.freeze(value2) : value2;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/assign.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/assign.mjs
   function Assign(left, right) {
     Metrics.assign += 1;
     return Freeze({ ...left, ...right });
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/clone.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/clone.mjs
   function FromClassInstance(value2) {
     return value2;
   }
@@ -20508,7 +20508,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return FromValue(value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/create.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/create.mjs
   function MergeHidden(left, right) {
     for (const key of Object.keys(right)) {
       Object.defineProperty(left, key, {
@@ -20530,7 +20530,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return Freeze(withHidden);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/discard.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/discard.mjs
   function Discard(value2, propertyKeys) {
     Metrics.discard += 1;
     const result = {};
@@ -20544,7 +20544,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return Freeze(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/memory/update.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/memory/update.mjs
   function Update(current, hidden, enumerable) {
     Metrics.update += 1;
     const settings2 = settings_exports.Get();
@@ -20568,7 +20568,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return Freeze(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/schema.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/schema.mjs
   function IsKind(value2, kind) {
     return guard_exports.IsObject(value2) && guard_exports.HasPropertyKey(value2, "~kind") && guard_exports.IsEqual(value2["~kind"], kind);
   }
@@ -20576,7 +20576,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.IsObject(value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/deferred.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/deferred.mjs
   function Deferred(action, parameters, options) {
     return memory_exports.Create({ "~kind": "Deferred" }, { type: "deferred", action, parameters, options }, {});
   }
@@ -20584,7 +20584,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Deferred");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly/instantiate_add.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly/instantiate_add.mjs
   function AddReadonlyOperation(type) {
     return memory_exports.Update(type, { "~readonly": true }, {});
   }
@@ -20597,7 +20597,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddReadonlyAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/optional/instantiate_add.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/optional/instantiate_add.mjs
   function AddOptionalOperation(type) {
     return memory_exports.Update(type, { "~optional": true }, {});
   }
@@ -20610,7 +20610,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddOptionalAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/array.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/array.mjs
   function _Array_(items, options) {
     return memory_exports.Create({ "~kind": "Array" }, { type: "array", items }, options);
   }
@@ -20621,7 +20621,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "type", "items"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/constructor.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/constructor.mjs
   function Constructor(parameters, instanceType, options = {}) {
     return memory_exports.Create({ "~kind": "Constructor" }, { type: "constructor", parameters, instanceType }, options);
   }
@@ -20632,7 +20632,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "type", "parameters", "instanceType"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/function.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/function.mjs
   function _Function_(parameters, returnType, options = {}) {
     return memory_exports.Create({ ["~kind"]: "Function" }, { type: "function", parameters, returnType }, options);
   }
@@ -20643,7 +20643,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "type", "parameters", "returnType"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/ref.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/ref.mjs
   function Ref(ref, options) {
     return memory_exports.Create({ ["~kind"]: "Ref" }, { $ref: ref }, options);
   }
@@ -20651,7 +20651,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Ref");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/generic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/generic.mjs
   function Generic(parameters, expression) {
     return memory_exports.Create({ "~kind": "Generic" }, { type: "generic", parameters, expression });
   }
@@ -20659,7 +20659,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Generic");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/any.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/any.mjs
   function Any(options) {
     return memory_exports.Create({ ["~kind"]: "Any" }, {}, options);
   }
@@ -20667,7 +20667,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Any");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/never.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/never.mjs
   var NeverPattern = "(?!)";
   function Never(options) {
     return memory_exports.Create({ "~kind": "Never" }, { not: {} }, options);
@@ -20676,7 +20676,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Never");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/_add_optional.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/_add_optional.mjs
   function AddOptionalDeferred(type, options = {}) {
     return Deferred("AddOptional", [type], options);
   }
@@ -20684,7 +20684,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddOptionalAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/_optional.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/_optional.mjs
   function Optional2(type) {
     return AddOptional(type);
   }
@@ -20692,7 +20692,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(value2) && guard_exports.HasPropertyKey(value2, "~optional");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/properties.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/properties.mjs
   function RequiredArray(properties) {
     return guard_exports.Keys(properties).filter((key) => !IsOptional(properties[key]));
   }
@@ -20703,7 +20703,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.Values(properties);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/object.mjs
   function _Object_(properties, options = {}) {
     const requiredKeys = RequiredArray(properties);
     const required = requiredKeys.length > 0 ? { required: requiredKeys } : {};
@@ -20716,7 +20716,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "type", "properties", "required"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/unknown.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/unknown.mjs
   function Unknown(options) {
     return memory_exports.Create({ ["~kind"]: "Unknown" }, {}, options);
   }
@@ -20724,7 +20724,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Unknown");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/cyclic.mjs
   function Cyclic($defs, $ref, options) {
     const defs = guard_exports.Keys($defs).reduce((result, key) => {
       return { ...result, [key]: memory_exports.Update($defs[key], {}, { $id: key }) };
@@ -20735,7 +20735,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Cyclic");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/unsafe.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/unsafe.mjs
   function Unsafe(schema) {
     return memory_exports.Update(schema, { ["~unsafe"]: null }, {});
   }
@@ -20743,7 +20743,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.IsObjectNotArray(value2) && guard_exports.HasPropertyKey(value2, "~unsafe") && guard_exports.IsNull(value2["~unsafe"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/arguments/arguments.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/arguments/arguments.mjs
   var arguments_exports = {};
   __export(arguments_exports, {
     Match: () => Match
@@ -20754,7 +20754,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     })();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/infer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/infer.mjs
   function Infer(...args) {
     const [name, extends_] = arguments_exports.Match(args, {
       2: (name2, extends_2) => [name2, extends_2, extends_2],
@@ -20766,7 +20766,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Infer");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/dependent.mjs
   function Dependent(if_, then_, else_, options = {}) {
     return memory_exports.Create({ "~kind": "Dependent" }, { if: if_, then: then_, else: else_ }, options);
   }
@@ -20777,7 +20777,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "if", "then", "else"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/enum/typescript_enum_to_enum_values.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/enum/typescript_enum_to_enum_values.mjs
   function IsTypeScriptEnumLike(value2) {
     return guard_exports.IsObjectNotArray(value2);
   }
@@ -20786,7 +20786,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return keys.reduce((result, key) => [...result, type[key]], []);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/enum.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/enum.mjs
   function IsEnumValue(value2) {
     return guard_exports.IsString(value2) || guard_exports.IsNumber(value2);
   }
@@ -20798,7 +20798,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Enum");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/intersect.mjs
   function Intersect(types, options = {}) {
     return memory_exports.Create({ "~kind": "Intersect" }, { allOf: types }, options);
   }
@@ -20809,12 +20809,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "allOf"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/unreachable/unreachable.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/unreachable/unreachable.mjs
   function Unreachable() {
     throw new Error("Unreachable");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/system/hashing/hash.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/system/hashing/hash.mjs
   var ByteMarker;
   (function(ByteMarker2) {
     ByteMarker2[ByteMarker2["Array"] = 0] = "Array";
@@ -20843,7 +20843,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var F64Out = new Uint8Array(F64.buffer);
   var encoder2 = new TextEncoder();
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/_codec.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/_codec.mjs
   var EncodeBuilder = class {
     constructor(type, decode) {
       this.type = type;
@@ -20882,7 +20882,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(value2) && guard_exports.HasPropertyKey(value2, "~codec") && guard_exports.IsObject(value2["~codec"]) && guard_exports.HasPropertyKey(value2["~codec"], "encode") && guard_exports.HasPropertyKey(value2["~codec"], "decode");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/_immutable.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/_immutable.mjs
   function Immutable(type) {
     return AddImmutable(type);
   }
@@ -20890,7 +20890,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(value2) && guard_exports.HasPropertyKey(value2, "~immutable");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/_add_readonly.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/_add_readonly.mjs
   function AddReadonlyDeferred(type, options = {}) {
     return Deferred("AddReadonly", [type], options);
   }
@@ -20898,7 +20898,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddReadonlyAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/_readonly.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/_readonly.mjs
   function Readonly(type) {
     return AddReadonly(type);
   }
@@ -20906,7 +20906,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(value2) && guard_exports.HasPropertyKey(value2, "~readonly");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/_refine.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/_refine.mjs
   function RefineAdd(type, refinement) {
     const refinements = IsRefine(type) ? [...type["~refine"], refinement] : [refinement];
     return memory_exports.Update(type, { "~refine": refinements }, {});
@@ -20925,7 +20925,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(value2) && guard_exports.HasPropertyKey(value2, "~refine") && guard_exports.IsArray(value2["~refine"]) && guard_exports.Every(value2["~refine"], 0, (value3) => IsRefinement(value3));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/bigint.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/bigint.mjs
   var BigIntPattern = "-?(?:0|[1-9][0-9]*)n";
   function BigInt2(options) {
     return memory_exports.Create({ "~kind": "BigInt" }, { type: "bigint" }, options);
@@ -20934,7 +20934,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "BigInt");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/boolean.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/boolean.mjs
   function Boolean2(options) {
     return memory_exports.Create({ "~kind": "Boolean" }, { type: "boolean" }, options);
   }
@@ -20942,7 +20942,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Boolean");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/identifier.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/identifier.mjs
   function Identifier(name) {
     return memory_exports.Create({ "~kind": "Identifier" }, { name });
   }
@@ -20950,7 +20950,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Identifier");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/integer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/integer.mjs
   var IntegerPattern = "-?(?:0|[1-9][0-9]*)";
   function Integer(options) {
     return memory_exports.Create({ "~kind": "Integer" }, { type: "integer" }, options);
@@ -20959,7 +20959,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Integer");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/literal.mjs
   var InvalidLiteralValue = class extends Error {
     constructor(value2) {
       super(`Invalid Literal value`);
@@ -20992,7 +20992,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Literal");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/null.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/null.mjs
   function Null(options) {
     return memory_exports.Create({ "~kind": "Null" }, { type: "null" }, options);
   }
@@ -21000,7 +21000,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Null");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/number.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/number.mjs
   var NumberPattern = "-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?";
   function Number2(options) {
     return memory_exports.Create({ "~kind": "Number" }, { type: "number" }, options);
@@ -21009,7 +21009,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Number");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/symbol.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/symbol.mjs
   function Symbol2(options) {
     return memory_exports.Create({ "~kind": "Symbol" }, { type: "symbol" }, options);
   }
@@ -21017,7 +21017,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Symbol");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/parameter.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/parameter.mjs
   function Parameter(...args) {
     const [name, extends_, equals] = arguments_exports.Match(args, {
       3: (name2, extends_2, equals2) => [name2, extends_2, equals2],
@@ -21030,7 +21030,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Parameter");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/string.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/string.mjs
   var StringPattern = ".*";
   function String2(options) {
     return memory_exports.Create({ "~kind": "String" }, { type: "string" }, options);
@@ -21039,7 +21039,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "String");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/union.mjs
   function Union(anyOf2, options = {}) {
     return memory_exports.Create({ "~kind": "Union" }, { anyOf: anyOf2 }, options);
   }
@@ -21050,14 +21050,14 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "anyOf"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/patterns/pattern.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/patterns/pattern.mjs
   function ParsePatternIntoTypes(pattern) {
     const parsed = Pattern(pattern);
     const result = guard_exports.IsEqual(parsed.length, 2) ? parsed[0] : [];
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/template_literal/is_finite.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/template_literal/is_finite.mjs
   function FromLiteral(_value) {
     return true;
   }
@@ -21076,12 +21076,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/template_literal/create.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/template_literal/create.mjs
   function TemplateLiteralCreate(pattern) {
     return memory_exports.Create({ ["~kind"]: "TemplateLiteral" }, { type: "string", pattern }, {});
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/template_literal/decode.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/template_literal/decode.mjs
   function FromLiteralPush(variants, value2, result = []) {
     return guard_exports.ShiftLeft(variants, (left, right) => FromLiteralPush(right, value2, [...result, `${left}${value2}`]), () => result);
   }
@@ -21124,24 +21124,24 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/record_create.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/record_create.mjs
   function CreateRecord(key, value2) {
     const type = "object";
     const patternProperties = { [key]: value2 };
     return memory_exports.Create({ ["~kind"]: "Record" }, { type, patternProperties });
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_any.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_any.mjs
   function FromAnyKey(value2) {
     return CreateRecord(StringKey, value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_boolean.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_boolean.mjs
   function FromBooleanKey(value2) {
     return _Object_({ true: value2, false: value2 });
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/tuple.mjs
   function Tuple(types, options = {}) {
     const [items, minItems, additionalItems] = [types, types.length, false];
     return memory_exports.Create({ ["~kind"]: "Tuple" }, { type: "array", additionalItems, items, minItems }, options);
@@ -21153,7 +21153,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Discard(type, ["~kind", "type", "items", "minItems", "additionalItems"]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly/instantiate_remove.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly/instantiate_remove.mjs
   function RemoveReadonlyOperation(type) {
     return memory_exports.Discard(type, ["~readonly"]);
   }
@@ -21166,7 +21166,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RemoveReadonlyAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/_remove_readonly.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/_remove_readonly.mjs
   function RemoveReadonlyDeferred(type, options = {}) {
     return Deferred("RemoveReadonly", [type], options);
   }
@@ -21174,7 +21174,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RemoveReadonlyAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/optional/instantiate_remove.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/optional/instantiate_remove.mjs
   function RemoveOptionalOperation(type) {
     return memory_exports.Discard(type, ["~optional"]);
   }
@@ -21187,7 +21187,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RemoveOptionalAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/_remove_optional.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/_remove_optional.mjs
   function RemoveOptionalDeferred(type, options = {}) {
     return Deferred("RemoveOptional", [type], options);
   }
@@ -21195,7 +21195,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RemoveOptionalAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/tuple/to_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/tuple/to_object.mjs
   function TupleElementsToProperties(types) {
     const result = types.reduceRight((result2, right, index) => {
       return { [index]: right, ...result2 };
@@ -21208,7 +21208,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/composite.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/composite.mjs
   function CanComposite(type) {
     return IsObject2(type) || IsTuple(type);
   }
@@ -21247,7 +21247,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/narrow.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/narrow.mjs
   function NarrowCompareRule(left, right) {
     const result = Compare(left, right);
     return guard_exports.IsEqual(result, CompareResultLeftInside) ? left : guard_exports.IsEqual(result, CompareResultRightInside) ? right : guard_exports.IsEqual(result, CompareResultEqual) ? right : Never();
@@ -21261,7 +21261,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsNever(left) ? left : IsAny(left) ? left : IsUnknown(left) ? right : IsNever(right) ? right : IsAny(right) ? right : IsUnknown(right) ? left : NarrowCompositeRule(left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/distribute.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/distribute.mjs
   function ShouldEvaluate(left, right) {
     const result = IsUnion(left) || IsUnion(right);
     return result;
@@ -21283,7 +21283,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.ShiftLeft(types, (left, right) => IsUnion(left) ? Distribute(right, DistributeUnion(left.anyOf, result)) : Distribute(right, DistributeType(left, result)), () => result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/exclude/operation.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/exclude/operation.mjs
   function ExcludeType(left, right) {
     const check2 = Extends({}, left, right);
     const result = result_exports.IsExtendsTrueLike(check2) ? [] : [left];
@@ -21300,7 +21300,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/evaluate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/evaluate.mjs
   function EvaluateDependent(if_, then_, else_) {
     const intersected = EvaluateIntersect([if_, then_]);
     const excluded = ExcludeOperation(else_, if_);
@@ -21335,43 +21335,43 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_enum.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_enum.mjs
   function FromEnumKey(values, value2) {
     const unionKey = EvaluateEnum(values);
     const result = FromKey(unionKey, value2);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_integer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_integer.mjs
   function FromIntegerKey(_key, value2) {
     const result = CreateRecord(IntegerKey, value2);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_intersect.mjs
   function FromIntersectKey(types, value2) {
     const evaluatedKey = EvaluateIntersect(types);
     const result = FromKey(evaluatedKey, value2);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_literal.mjs
   function FromLiteralKey(key, value2) {
     return guard_exports.IsString(key) || guard_exports.IsNumber(key) ? _Object_({ [key]: value2 }) : guard_exports.IsEqual(key, false) ? _Object_({ false: value2 }) : guard_exports.IsEqual(key, true) ? _Object_({ true: value2 }) : _Object_({});
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_number.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_number.mjs
   function FromNumberKey(_key, value2) {
     const result = CreateRecord(NumberKey, value2);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_string.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_string.mjs
   function FromStringKey(key, value2) {
     return guard_exports.HasPropertyKey(key, "pattern") && (guard_exports.IsString(key.pattern) || key.pattern instanceof RegExp) ? CreateRecord(key.pattern.toString(), value2) : CreateRecord(StringKey, value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_template_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_template_literal.mjs
   function FromTemplateKey(pattern, value2) {
     const types = ParsePatternIntoTypes(pattern);
     const finite = IsTemplateLiteralFinite(types);
@@ -21379,7 +21379,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/flatten.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/flatten.mjs
   function FlattenType(type) {
     const result = IsUnion(type) ? Flatten(type.anyOf) : [type];
     return result;
@@ -21388,7 +21388,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.ShiftLeft(types, (left, right) => Flatten(right, [...result, ...FlattenType(left)]), () => result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key_union.mjs
   function StringOrNumberCheck(types) {
     return types.some((type) => IsString3(type) || IsNumber3(type) || IsInteger2(type));
   }
@@ -21411,13 +21411,13 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsSchema(record) ? record : CreateObject(flattened, value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/from_key.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/from_key.mjs
   function FromKey(key, value2) {
     const result = IsAny(key) ? FromAnyKey(value2) : IsBoolean3(key) ? FromBooleanKey(value2) : IsEnum(key) ? FromEnumKey(key.enum, value2) : IsInteger2(key) ? FromIntegerKey(key, value2) : IsIntersect(key) ? FromIntersectKey(key.allOf, value2) : IsLiteral(key) ? FromLiteralKey(key.const, value2) : IsNumber3(key) ? FromNumberKey(key, value2) : IsUnion(key) ? FromUnionKey(key.anyOf, value2) : IsString3(key) ? FromStringKey(key, value2) : IsTemplateLiteral(key) ? FromTemplateKey(key.pattern, value2) : _Object_({});
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/record/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/record/instantiate.mjs
   function RecordAction(key, value2, options) {
     const result = CanInstantiate([key]) ? memory_exports.Update(FromKey(key, value2), {}, options) : RecordDeferred(key, value2, options);
     return result;
@@ -21428,7 +21428,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RecordAction(instantiatedKey, instantiatedValue, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/record.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/record.mjs
   var IntegerKey = `^${IntegerPattern}$`;
   var NumberKey = `^${NumberPattern}$`;
   var StringKey = `^${StringPattern}$`;
@@ -21460,7 +21460,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Record");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/rest.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/rest.mjs
   function Rest(type) {
     return memory_exports.Create({ "~kind": "Rest" }, { type: "rest", items: type }, {});
   }
@@ -21468,7 +21468,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Rest");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/this.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/this.mjs
   function This(options) {
     return memory_exports.Create({ ["~kind"]: "This" }, { $ref: "#" }, options);
   }
@@ -21476,7 +21476,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "This");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/undefined.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/undefined.mjs
   function Undefined(options) {
     return memory_exports.Create({ "~kind": "Undefined" }, { type: "undefined" }, options);
   }
@@ -21484,7 +21484,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Undefined");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/void.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/void.mjs
   function Void(options) {
     return memory_exports.Create({ "~kind": "Void" }, { type: "void" }, options);
   }
@@ -21492,7 +21492,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Void");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/mapping.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/mapping.mjs
   function IntrinsicOrCall(ref, parameters) {
     return guard_exports.IsEqual(ref, "Array") ? _Array_(parameters[0]) : guard_exports.IsEqual(ref, "Capitalize") ? CapitalizeDeferred(parameters[0]) : guard_exports.IsEqual(ref, "ConstructorParameters") ? ConstructorParametersDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Evaluate") ? EvaluateDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Exclude") ? ExcludeDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "Extract") ? ExtractDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "Index") ? IndexDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "InstanceType") ? InstanceTypeDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Lowercase") ? LowercaseDeferred(parameters[0]) : guard_exports.IsEqual(ref, "NonNullable") ? NonNullableDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Omit") ? OmitDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "Parameters") ? ParametersDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Partial") ? PartialDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Pick") ? PickDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "Readonly") ? ReadonlyObjectDeferred(parameters[0]) : guard_exports.IsEqual(ref, "KeyOf") ? KeyOfDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Record") ? RecordDeferred(parameters[0], parameters[1]) : guard_exports.IsEqual(ref, "Required") ? RequiredDeferred(parameters[0]) : guard_exports.IsEqual(ref, "ReturnType") ? ReturnTypeDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Uncapitalize") ? UncapitalizeDeferred(parameters[0]) : guard_exports.IsEqual(ref, "Uppercase") ? UppercaseDeferred(parameters[0]) : CallConstruct(Ref(ref), parameters);
   }
@@ -21920,7 +21920,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return input;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/match.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/match.mjs
   function IsMatch(value2) {
     return IsEqual(value2.length, 2);
   }
@@ -21928,7 +21928,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsMatch(input) ? ok(input[0], input[1]) : fail();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/take.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/take.mjs
   function TakeVariant(variant, input) {
     return IsEqual(input.indexOf(variant), 0) ? [variant, input.slice(variant.length)] : [];
   }
@@ -21941,7 +21941,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return [];
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/char.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/char.mjs
   function Range(start, end) {
     return Array.from({ length: end - start + 1 }, (_, i) => String.fromCharCode(start + i));
   }
@@ -21961,7 +21961,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var DollarSign = "$";
   var Hyphen = "-";
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/trim.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/trim.mjs
   var LineComment = "//";
   var OpenComment = "/*";
   var CloseComment = "*/";
@@ -21987,12 +21987,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return trimmed.startsWith(OpenComment) ? Trim(DiscardMultilineComment(trimmed.slice(2))) : trimmed.startsWith(LineComment) ? Trim(DiscardLineComment(trimmed.slice(2))) : trimmed;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/optional.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/optional.mjs
   function Optional3(value2, input) {
     return Match2(Take([value2], input), (Optional5, Rest2) => [Optional5, Rest2], () => ["", input]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/internal/many.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/internal/many.mjs
   function IsDiscard(discard, input) {
     return discard.includes(input);
   }
@@ -22000,7 +22000,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return Match2(Take(allowed, input), (Char, Rest2) => IsDiscard(discard, Char) ? Many(allowed, discard, Rest2, result) : Many(allowed, discard, Rest2, `${result}${Char}`), () => [result, input]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/unsigned_integer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/unsigned_integer.mjs
   function TakeNonZero(input) {
     return Take(NonZero, input);
   }
@@ -22020,7 +22020,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeUnsignedInteger(Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/integer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/integer.mjs
   function TakeSign(input) {
     return Optional3(Hyphen, input);
   }
@@ -22036,7 +22036,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeSignedInteger(Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/bigint.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/bigint.mjs
   function TakeBigInt(input) {
     return Match2(
       Integer2(input),
@@ -22049,7 +22049,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeBigInt(input);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/const.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/const.mjs
   function TakeConst(const_, input) {
     return Take([const_], input);
   }
@@ -22057,7 +22057,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsEqual(const_, "") ? ["", input] : const_.startsWith(NewLine) ? TakeConst(const_, TrimWhitespace(input)) : const_.startsWith(WhiteSpace) ? TakeConst(const_, input) : TakeConst(const_, Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/ident.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/ident.mjs
   var Initial = [...Alpha, UnderScore, DollarSign];
   function TakeInitial(input) {
     return Take(Initial, input);
@@ -22078,7 +22078,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeIdent(Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/unsigned_number.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/unsigned_number.mjs
   var AllowedDigits2 = [...Digit, UnderScore];
   function IsLeadingDot(input) {
     return IsMatch(Take([Dot], input));
@@ -22114,7 +22114,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeUnsignedNumber(Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/number.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/number.mjs
   function TakeSign2(input) {
     return Optional3(Hyphen, input);
   }
@@ -22130,7 +22130,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeSignedNumber(Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/until.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/until.mjs
   function TakeOne(input) {
     const result = IsEqual(input, "") ? [] : [input.slice(0, 1), input.slice(1)];
     return result;
@@ -22146,7 +22146,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     );
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/span.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/span.mjs
   function MultiLine(start, end, input) {
     return Match2(
       Take([start], input),
@@ -22177,7 +22177,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return multiLine ? MultiLine(start, end, Trim(input)) : SingleLine(start, end, Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/string.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/string.mjs
   function TakeInitial2(quotes, input) {
     return Take(quotes, input);
   }
@@ -22191,12 +22191,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TakeString(quotes, Trim(input));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/token/until_1.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/token/until_1.mjs
   function Until_1(end, input) {
     return Match2(Until(end, input), (Until2, UntilRest) => IsEqual(Until2, "") ? [] : [Until2, UntilRest], () => []);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/parser.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/parser.mjs
   var If = (result, left, right = () => []) => result.length === 2 ? left(result) : right();
   var GenericParameterExtendsEquals = (input) => If(If(Ident(input), ([_0, input2]) => If(Const("extends", input2), ([_1, input3]) => If(Type(input3), ([_2, input4]) => If(Const("=", input4), ([_3, input5]) => If(Type(input5), ([_4, input6]) => [[_0, _1, _2, _3, _4], input6]))))), ([_0, input2]) => [GenericParameterExtendsEqualsMapping(_0), input2]);
   var GenericParameterExtends = (input) => If(If(Ident(input), ([_0, input2]) => If(Const("extends", input2), ([_1, input3]) => If(Type(input3), ([_2, input4]) => [[_0, _1, _2], input4]))), ([_0, input2]) => [GenericParameterExtendsMapping(_0), input2]);
@@ -22326,14 +22326,14 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   var Module = (input) => If(If(ModuleDeclaration(input), ([_0, input2]) => If(ModuleDeclarationList(input2), ([_1, input3]) => [[_0, _1], input3])), ([_0, input2]) => [ModuleMapping(_0), input2]);
   var Script = (input) => If(If(Module(input), ([_0, input2]) => [_0, input2], () => If(GenericType(input), ([_0, input2]) => [_0, input2], () => If(Type(input), ([_0, input2]) => [_0, input2], () => []))), ([_0, input2]) => [ScriptMapping(_0), input2]);
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/patterns/template.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/patterns/template.mjs
   function ParseTemplateIntoTypes(template) {
     const parsed = TemplateLiteralTypes(`\`${template}\``);
     const result = guard_exports.IsEqual(parsed.length, 2) ? parsed[0] : Unreachable();
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/template_literal/encode.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/template_literal/encode.mjs
   function JoinString(input) {
     return input.join("|");
   }
@@ -22390,7 +22390,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/template_literal/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/template_literal/instantiate.mjs
   function TemplateLiteralAction(types, options) {
     const result = CanInstantiate(types) ? memory_exports.Update(TemplateLiteralEncode(types), {}, options) : TemplateLiteralDeferred(types, options);
     return result;
@@ -22400,7 +22400,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return TemplateLiteralAction(instantiatedTypes, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/template_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/template_literal.mjs
   function TemplateLiteralDeferred(types, options = {}) {
     return Deferred("TemplateLiteral", [types], options);
   }
@@ -22422,7 +22422,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "TemplateLiteral");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/result.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/result.mjs
   var result_exports = {};
   __export(result_exports, {
     ExtendsFalse: () => ExtendsFalse,
@@ -22459,7 +22459,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsExtendsTrueLike(result) ? true_(result.inferred) : false_();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/extends_right.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/extends_right.mjs
   function ExtendsRightInfer(inferred, name, left, right) {
     return Match3(ExtendsLeft(inferred, left, right), (checkInferred) => ExtendsTrue(memory_exports.Assign(memory_exports.Assign(inferred, checkInferred), { [name]: left })), () => ExtendsFalse());
   }
@@ -22487,12 +22487,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsAny(right) ? ExtendsRightAny(inferred, left) : IsDependent(right) ? ExtendsRightDependent(inferred, left, right.if, right.then, right.else) : IsEnum(right) ? ExtendsRightEnum(inferred, left, right.enum) : IsInfer(right) ? ExtendsRightInfer(inferred, right.name, left, right.extends) : IsIntersect(right) ? ExtendsRightIntersect(inferred, left, right.allOf) : IsTemplateLiteral(right) ? ExtendsRightTemplateLiteral(inferred, left, right.pattern) : IsUnion(right) ? ExtendsRightUnion(inferred, left, right.anyOf) : IsUnknown(right) ? ExtendsTrue(inferred) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/any.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/any.mjs
   function ExtendsAny(inferred, left, right) {
     return IsInfer(right) ? ExtendsRight(inferred, left, right) : IsAny(right) ? ExtendsTrue(inferred) : IsUnknown(right) ? ExtendsTrue(inferred) : ExtendsUnion(inferred);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/array.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/array.mjs
   function ExtendsImmutable(left, right) {
     const isImmutableLeft = IsImmutable(left);
     const isImmutableRight = IsImmutable(right);
@@ -22502,17 +22502,17 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsArray2(right) ? ExtendsImmutable(arrayLeft, right) ? ExtendsLeft(inferred, left, right.items) : ExtendsFalse() : ExtendsRight(inferred, arrayLeft, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/bigint.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/bigint.mjs
   function ExtendsBigInt(inferred, left, right) {
     return IsBigInt2(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/boolean.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/boolean.mjs
   function ExtendsBoolean(inferred, left, right) {
     return IsBoolean3(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/parameters.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/parameters.mjs
   function ParameterCompare(inferred, left, leftRest, right, rightRest) {
     const checkLeft = IsInfer(right) ? left : right;
     const checkRight = IsInfer(right) ? right : left;
@@ -22530,44 +22530,44 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ParametersLeft(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/return_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/return_type.mjs
   function ExtendsReturnType(inferred, left, right) {
     return IsVoid(right) ? ExtendsTrue(inferred) : ExtendsLeft(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/constructor.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/constructor.mjs
   function ExtendsConstructor(inferred, parameters, returnType, right) {
     return IsAny(right) ? ExtendsTrue(inferred) : IsUnknown(right) ? ExtendsTrue(inferred) : IsConstructor2(right) ? Match3(ExtendsParameters(inferred, parameters, right["parameters"]), (inferred2) => ExtendsReturnType(inferred2, returnType, right["instanceType"]), () => ExtendsFalse()) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/dependent.mjs
   function ExtendsDependent(inferred, if_, then_, else_, right) {
     return Match3(ExtendsLeft(inferred, if_, right), () => ExtendsLeft(inferred, then_, right), () => ExtendsLeft(inferred, else_, right));
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/enum.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/enum.mjs
   function ExtendsEnum(inferred, left, right) {
     const evaluated = EvaluateEnum(left);
     return ExtendsLeft(inferred, evaluated, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/function.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/function.mjs
   function ExtendsFunction(inferred, parameters, returnType, right) {
     return IsAny(right) ? ExtendsTrue(inferred) : IsUnknown(right) ? ExtendsTrue(inferred) : IsFunction2(right) ? Match3(ExtendsParameters(inferred, parameters, right["parameters"]), (inferred2) => ExtendsReturnType(inferred2, returnType, right["returnType"]), () => ExtendsFalse()) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/integer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/integer.mjs
   function ExtendsInteger(inferred, left, right) {
     return IsInteger2(right) ? ExtendsTrue(inferred) : IsNumber3(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/intersect.mjs
   function ExtendsIntersect(inferred, left, right) {
     const evaluated = EvaluateIntersect(left);
     return ExtendsLeft(inferred, evaluated, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/literal.mjs
   function ExtendsLiteralValue(inferred, left, right) {
     return left === right ? ExtendsTrue(inferred) : ExtendsFalse();
   }
@@ -22587,22 +22587,22 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.IsBigInt(left.const) ? ExtendsLiteralBigInt(inferred, left.const, right) : guard_exports.IsBoolean(left.const) ? ExtendsLiteralBoolean(inferred, left.const, right) : guard_exports.IsNumber(left.const) ? ExtendsLiteralNumber(inferred, left.const, right) : guard_exports.IsString(left.const) ? ExtendsLiteralString(inferred, left.const, right) : Unreachable();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/never.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/never.mjs
   function ExtendsNever(inferred, left, right) {
     return IsInfer(right) ? ExtendsRight(inferred, left, right) : ExtendsTrue(inferred);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/null.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/null.mjs
   function ExtendsNull(inferred, left, right) {
     return IsNull2(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/number.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/number.mjs
   function ExtendsNumber(inferred, left, right) {
     return IsNumber3(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/object.mjs
   function ExtendsPropertyOptional(inferred, left, right) {
     return IsOptional(left) ? IsOptional(right) ? ExtendsTrue(inferred) : ExtendsFalse() : ExtendsTrue(inferred);
   }
@@ -22653,7 +22653,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsRecord(right) ? ExtendsObjectToRecord(inferred, left, RecordPattern(right), RecordValue(right)) : IsObject2(right) ? ExtendsObjectToObject(inferred, left, right.properties) : ExtendsRight(inferred, _Object_(left), right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/record.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/record.mjs
   function FromObject2(inferred, properties) {
     return guard_exports.IsEqual(guard_exports.Keys(properties).length, 0) ? ExtendsTrue(inferred) : ExtendsFalse();
   }
@@ -22664,23 +22664,23 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsRecord(right) ? FromRecord(inferred, RecordPatternToType(leftPattern), leftValue, RecordPatternToType(RecordPattern(right)), RecordValue(right)) : IsObject2(right) ? FromObject2(inferred, right.properties) : IsAny(right) ? ExtendsTrue(inferred) : IsUnknown(right) ? ExtendsTrue(inferred) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/string.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/string.mjs
   function ExtendsString(inferred, left, right) {
     return IsString3(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/symbol.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/symbol.mjs
   function ExtendsSymbol(inferred, left, right) {
     return IsSymbol2(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/template_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/template_literal.mjs
   function ExtendsTemplateLiteral(inferred, left, right) {
     const evaluated = EvaluateTemplateLiteral(left);
     return ExtendsLeft(inferred, evaluated, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/inference.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/inference.mjs
   function Inferrable(name, type) {
     return memory_exports.Create({ "~kind": "Inferrable" }, { name, type }, {});
   }
@@ -22705,7 +22705,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.IsArray(results) ? ExtendsTrue(memory_exports.Assign(inferred, { [name]: Union(results) })) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/tuple.mjs
   function Reverse(types) {
     return [...types].reverse();
   }
@@ -22747,12 +22747,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsTuple(right) ? ExtendsTupleToTuple(inferred, instantiatedLeft, right.items) : IsArray2(right) ? ExtendsTupleToArray(inferred, instantiatedLeft, right.items) : ExtendsRight(inferred, Tuple(instantiatedLeft), right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/undefined.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/undefined.mjs
   function ExtendsUndefined(inferred, left, right) {
     return IsVoid(right) ? ExtendsTrue(inferred) : IsUndefined2(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/union.mjs
   function ExtendsUnionSome(inferred, type, unionTypes) {
     return guard_exports.ShiftLeft(unionTypes, (head, tail) => Match3(ExtendsLeft(inferred, type, head), (inferred2) => ExtendsTrue(inferred2), () => ExtendsUnionSome(inferred, type, tail)), () => ExtendsFalse());
   }
@@ -22764,22 +22764,22 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsInferable(inferrable) ? InferUnionResult(inferred, inferrable.name, left, inferrable.type) : IsUnion(right) ? ExtendsUnionLeft(inferred, left, right.anyOf) : ExtendsUnionLeft(inferred, left, [right]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/unknown.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/unknown.mjs
   function ExtendsUnknown(inferred, left, right) {
     return IsInfer(right) ? ExtendsRight(inferred, left, right) : IsAny(right) ? ExtendsTrue(inferred) : IsUnknown(right) ? ExtendsTrue(inferred) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/void.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/void.mjs
   function ExtendsVoid(inferred, left, right) {
     return IsVoid(right) ? ExtendsTrue(inferred) : ExtendsRight(inferred, left, right);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/extends_left.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/extends_left.mjs
   function ExtendsLeft(inferred, left, right) {
     return IsAny(left) ? ExtendsAny(inferred, left, right) : IsArray2(left) ? ExtendsArray(inferred, left, left.items, right) : IsBigInt2(left) ? ExtendsBigInt(inferred, left, right) : IsBoolean3(left) ? ExtendsBoolean(inferred, left, right) : IsConstructor2(left) ? ExtendsConstructor(inferred, left.parameters, left.instanceType, right) : IsDependent(left) ? ExtendsDependent(inferred, left.if, left.then, left.else, right) : IsEnum(left) ? ExtendsEnum(inferred, left.enum, right) : IsFunction2(left) ? ExtendsFunction(inferred, left.parameters, left.returnType, right) : IsInteger2(left) ? ExtendsInteger(inferred, left, right) : IsIntersect(left) ? ExtendsIntersect(inferred, left.allOf, right) : IsLiteral(left) ? ExtendsLiteral(inferred, left, right) : IsNever(left) ? ExtendsNever(inferred, left, right) : IsNull2(left) ? ExtendsNull(inferred, left, right) : IsNumber3(left) ? ExtendsNumber(inferred, left, right) : IsObject2(left) ? ExtendsObject(inferred, left.properties, right) : IsRecord(left) ? ExtendsRecord(inferred, RecordPattern(left), RecordValue(left), right) : IsString3(left) ? ExtendsString(inferred, left, right) : IsSymbol2(left) ? ExtendsSymbol(inferred, left, right) : IsTemplateLiteral(left) ? ExtendsTemplateLiteral(inferred, left.pattern, right) : IsTuple(left) ? ExtendsTuple(inferred, left.items, right) : IsUndefined2(left) ? ExtendsUndefined(inferred, left, right) : IsUnion(left) ? ExtendsUnion2(inferred, left.anyOf, right) : IsUnknown(left) ? ExtendsUnknown(inferred, left, right) : IsVoid(left) ? ExtendsVoid(inferred, left, right) : ExtendsFalse();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/interface/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/interface/instantiate.mjs
   function InterfaceOperation(heritage, properties) {
     const result = EvaluateIntersect([...heritage, _Object_(properties)]);
     return result;
@@ -22794,7 +22794,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return InterfaceAction(instantiatedHeritage, instantiatedProperties, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/interface.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/interface.mjs
   function InterfaceDeferred(heritage, properties, options = {}) {
     return Deferred("Interface", [heritage, properties], options);
   }
@@ -22805,7 +22805,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return InterfaceAction(heritage, properties, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/check.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/check.mjs
   function FromRef(stack, context, ref) {
     return stack.includes(ref) ? true : FromType3([...stack, ref], context, context[ref]);
   }
@@ -22824,7 +22824,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/candidates.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/candidates.mjs
   function ResolveCandidateKeys(context, keys) {
     return keys.reduce((result, left) => {
       return CyclicCheck([left], context, context[left]) ? [...result, left] : result;
@@ -22836,7 +22836,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/dependencies.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/dependencies.mjs
   function FromRef2(context, ref, result) {
     return result.includes(ref) ? result : ref in context ? FromType4(context, context[ref], [...result, ref]) : Unreachable();
   }
@@ -22857,7 +22857,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/extends.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/extends.mjs
   function FromRef3(_ref) {
     return Any();
   }
@@ -22881,7 +22881,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return CyclicAnyFromParameters(type.$defs, type.$ref);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/instantiate.mjs
   function CyclicInterface(context, heritage, properties) {
     const instantiatedHeritage = InstantiateTypes(context, State([], []), heritage);
     const instantiatedProperties = InstantiateProperties({}, State([], []), properties);
@@ -22903,7 +22903,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/cyclic/target.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/cyclic/target.mjs
   function Resolve(defs, ref) {
     return ref in defs ? IsRef(defs[ref]) ? Resolve(defs, defs[ref].$ref) : defs[ref] : Never();
   }
@@ -22912,7 +22912,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/extends/extends.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/extends/extends.mjs
   function Canonical(type) {
     return IsCyclic(type) ? CyclicExtends(type) : IsUnsafe(type) ? Unknown() : type;
   }
@@ -22922,7 +22922,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ExtendsLeft(inferred, canonicalLeft, canonicalRight);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/compare.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/compare.mjs
   var CompareResultEqual = 0;
   var CompareResultDisjoint = 1;
   var CompareResultLeftInside = 2;
@@ -22932,7 +22932,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result_exports.IsExtendsTrueLike(extendsCheck[0]) && result_exports.IsExtendsTrueLike(extendsCheck[1]) ? CompareResultEqual : result_exports.IsExtendsTrueLike(extendsCheck[0]) && result_exports.IsExtendsFalse(extendsCheck[1]) ? CompareResultLeftInside : result_exports.IsExtendsFalse(extendsCheck[0]) && result_exports.IsExtendsTrueLike(extendsCheck[1]) ? CompareResultRightInside : CompareResultDisjoint;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/broaden.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/broaden.mjs
   function BroadenFilter(type, types, result = [], all = types) {
     return guard_exports.ShiftLeft(types, (left, right) => {
       const compare = Compare(type, left);
@@ -22964,7 +22964,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return flattened;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/evaluate/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/evaluate/instantiate.mjs
   function EvaluateAction(type, options) {
     const result = memory_exports.Update(EvaluateType(type), {}, options);
     return result;
@@ -22974,7 +22974,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return EvaluateAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/call/distribute_arguments.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/call/distribute_arguments.mjs
   function CollectDistributionNames(expression, result = []) {
     return (
       // Conditional
@@ -23014,7 +23014,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsDeferred(expression) && guard_exports.IsEqual(expression.action, "Conditional") ? Distribute2(zippedArguments) : IsDeferred(expression) && guard_exports.IsEqual(expression.action, "Mapped") ? Distribute2(zippedArguments) : [arguments_];
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/call/resolve_target.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/call/resolve_target.mjs
   function FromNotResolvable() {
     return ["(not-resolvable)", Never()];
   }
@@ -23034,7 +23034,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return FromType6(context, "(anonymous)", target, arguments_);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/call/resolve_arguments.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/call/resolve_arguments.mjs
   function AssertArgumentExtends(name, type, extends_) {
     if (IsInfer(type) || IsCall(type) || result_exports.IsExtendsTrueLike(Extends({}, type, extends_)))
       return;
@@ -23058,7 +23058,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return BindParameters(context, state, parameters, arguments_);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/call/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/call/instantiate.mjs
   var instantiationDepth = 0;
   var instantiationCount = 0;
   function InstantiationAssert() {
@@ -23115,7 +23115,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/types/call.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/types/call.mjs
   function CallConstruct(target, arguments_) {
     return memory_exports.Create({ ["~kind"]: "Call" }, { type: "call", target, arguments: arguments_ }, {});
   }
@@ -23126,7 +23126,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsKind(value2, "Call");
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/immutable/instantiate_remove.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/immutable/instantiate_remove.mjs
   function RemoveImmutableOperation(type) {
     return memory_exports.Discard(type, ["~immutable"]);
   }
@@ -23139,35 +23139,35 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RemoveImmutableAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/mapping.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/mapping.mjs
   function ApplyMapping(mapping, value2) {
     return mapping(value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/from_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/from_literal.mjs
   function FromLiteral3(mapping, value2) {
     return guard_exports.IsString(value2) ? Literal(ApplyMapping(mapping, value2)) : Literal(value2);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/from_template_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/from_template_literal.mjs
   function FromTemplateLiteral(mapping, pattern) {
     const evaluated = EvaluateTemplateLiteral(pattern);
     const result = FromType7(mapping, evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/from_union.mjs
   function FromUnion2(mapping, types) {
     const result = types.map((type) => FromType7(mapping, type));
     return Union(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/from_type.mjs
   function FromType7(mapping, type) {
     return IsLiteral(type) ? FromLiteral3(mapping, type.const) : IsTemplateLiteral(type) ? FromTemplateLiteral(mapping, type.pattern) : IsUnion(type) ? FromUnion2(mapping, type.anyOf) : type;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/capitalize.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/capitalize.mjs
   function CapitalizeDeferred(type, options = {}) {
     return Deferred("Capitalize", [type], options);
   }
@@ -23175,7 +23175,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return CapitalizeAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/lowercase.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/lowercase.mjs
   function LowercaseDeferred(type, options = {}) {
     return Deferred("Lowercase", [type], options);
   }
@@ -23183,7 +23183,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return LowercaseAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/uncapitalize.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/uncapitalize.mjs
   function UncapitalizeDeferred(type, options = {}) {
     return Deferred("Uncapitalize", [type], options);
   }
@@ -23191,7 +23191,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return UncapitalizeAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/uppercase.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/uppercase.mjs
   function UppercaseDeferred(type, options = {}) {
     return Deferred("Uppercase", [type], options);
   }
@@ -23199,7 +23199,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return UppercaseAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/intrinsics/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/intrinsics/instantiate.mjs
   var CapitalizeMapping = (input) => input[0].toUpperCase() + input.slice(1);
   var LowercaseMapping = (input) => input.toLowerCase();
   var UncapitalizeMapping = (input) => input[0].toLowerCase() + input.slice(1);
@@ -23237,7 +23237,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return UppercaseAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/conditional.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/conditional.mjs
   function ConditionalDeferred(left, right, true_, false_, options = {}) {
     return Deferred("Conditional", [left, right, true_, false_], options);
   }
@@ -23245,7 +23245,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ConditionalAction({}, State([], []), left, right, true_, false_, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/conditional/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/conditional/instantiate.mjs
   function ConditionalOperation(context, state, left, right, true_, false_) {
     const extendsResult = Extends(context, left, right);
     return result_exports.IsExtendsUnion(extendsResult) ? Union([InstantiateType(extendsResult.inferred, state, true_), InstantiateType(context, state, false_)]) : result_exports.IsExtendsTrue(extendsResult) ? InstantiateType(extendsResult.inferred, state, true_) : InstantiateType(context, state, false_);
@@ -23260,7 +23260,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ConditionalAction(context, state, instantiatedLeft, instantiatedRight, true_, false_, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/constructor_parameters.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/constructor_parameters.mjs
   function ConstructorParametersDeferred(type, options = {}) {
     return Deferred("ConstructorParameters", [type], options);
   }
@@ -23268,7 +23268,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ConstructorParametersAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/constructor_parameters/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/constructor_parameters/instantiate.mjs
   function ConstructorParametersOperation(type) {
     const parameters = IsConstructor2(type) ? type["parameters"] : [];
     const instantiatedParameters = InstantiateElements({}, State([], []), parameters);
@@ -23284,7 +23284,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ConstructorParametersAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/exclude.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/exclude.mjs
   function ExcludeDeferred(left, right, options = {}) {
     return Deferred("Exclude", [left, right], options);
   }
@@ -23292,7 +23292,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ExcludeAction(left, right, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/exclude/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/exclude/instantiate.mjs
   function ExcludeAction(left, right, options) {
     const result = CanInstantiate([left, right]) ? memory_exports.Update(ExcludeOperation(left, right), {}, options) : ExcludeDeferred(left, right, options);
     return result;
@@ -23303,7 +23303,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ExcludeAction(instantiatedLeft, instantiatedRight, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/extract.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/extract.mjs
   function ExtractDeferred(left, right, options = {}) {
     return Deferred("Extract", [left, right], options);
   }
@@ -23311,7 +23311,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ExtractAction(left, right, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/extract/operation.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/extract/operation.mjs
   function ExtractType(left, right) {
     const check2 = Extends({}, left, right);
     const result = result_exports.IsExtendsTrueLike(check2) ? [left] : [];
@@ -23328,7 +23328,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/extract/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/extract/instantiate.mjs
   function ExtractAction(left, right, options) {
     const result = CanInstantiate([left, right]) ? memory_exports.Update(ExtractOperation(left, right), {}, options) : ExtractDeferred(left, right, options);
     return result;
@@ -23339,7 +23339,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ExtractAction(instantiatedLeft, instantiatedRight, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/helpers/keys_to_indexer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/helpers/keys_to_indexer.mjs
   function KeysToLiterals(keys) {
     return keys.reduce((result, left) => {
       return IsLiteralValue(left) ? [...result, Literal(left)] : result;
@@ -23351,7 +23351,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/indexed.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/indexed.mjs
   function IndexDeferred(type, indexer, options = {}) {
     return Deferred("Index", [type, indexer], options);
   }
@@ -23360,21 +23360,21 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IndexAction(type, indexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_cyclic.mjs
   function FromCyclic(defs, ref) {
     const target = CyclicTarget(defs, ref);
     const result = FromType8(target);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_dependent.mjs
   function FromDependent(if_, then_, else_) {
     const evaluated = EvaluateDependent(if_, then_, else_);
     const result = FromType8(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_intersect.mjs
   function CollapseIntersectProperties(left, right) {
     const leftKeys = guard_exports.Keys(left).filter((key) => !guard_exports.HasPropertyKey(right, key));
     const rightKeys = guard_exports.Keys(right).filter((key) => !guard_exports.HasPropertyKey(left, key));
@@ -23392,19 +23392,19 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     }, {});
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_object.mjs
   function FromObject3(properties) {
     return properties;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_tuple.mjs
   function FromTuple(types) {
     const object = TupleToObject(Tuple(types));
     const result = FromType8(object);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_union.mjs
   function CollapseUnionProperties(left, right) {
     const sharedKeys = guard_exports.Keys(left).filter((key) => key in right);
     const result = sharedKeys.reduce((result2, key) => {
@@ -23419,26 +23419,26 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return guard_exports.ShiftLeft(types, (left, right) => ReduceVariants(right, FromType8(left)), () => Unreachable());
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/from_type.mjs
   function FromType8(type) {
     return IsCyclic(type) ? FromCyclic(type.$defs, type.$ref) : IsDependent(type) ? FromDependent(type.if, type.then, type.else) : IsIntersect(type) ? FromIntersect(type.allOf) : IsUnion(type) ? FromUnion3(type.anyOf) : IsTuple(type) ? FromTuple(type.items) : IsObject2(type) ? FromObject3(type.properties) : {};
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/object/collapse.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/object/collapse.mjs
   function CollapseToObject(type) {
     const properties = FromType8(type);
     const result = _Object_(properties);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/helpers/keys.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/helpers/keys.mjs
   var integerKeyPattern = new RegExp("^(?:0|[1-9][0-9]*)$");
   function ConvertToIntegerKey(value2) {
     const normal = `${value2}`;
     return integerKeyPattern.test(normal) ? parseInt(normal) : value2;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/from_array.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/from_array.mjs
   function NormalizeLiteral(value2) {
     return Literal(ConvertToIntegerKey(value2));
   }
@@ -23458,66 +23458,66 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_cyclic.mjs
   function FromCyclic2(defs, ref) {
     const target = CyclicTarget(defs, ref);
     const result = FromType9(target);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_dependent.mjs
   function FromDependent2(if_, then_, else_) {
     const evaluated = EvaluateDependent(if_, then_, else_);
     const result = FromType9(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_enum.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_enum.mjs
   function FromEnum(values) {
     const evaluated = EvaluateEnum(values);
     const result = FromType9(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_intersect.mjs
   function FromIntersect2(types) {
     const evaluated = EvaluateIntersect(types);
     const result = FromType9(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_literal.mjs
   function FromLiteral4(value2) {
     const result = [`${value2}`];
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_template_literal.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_template_literal.mjs
   function FromTemplateLiteral2(pattern) {
     const evaluated = EvaluateTemplateLiteral(pattern);
     const result = FromType9(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_union.mjs
   function FromUnion4(types) {
     return types.reduce((result, left) => {
       return [...result, ...FromType9(left)];
     }, []);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/from_type.mjs
   function FromType9(type) {
     return IsCyclic(type) ? FromCyclic2(type.$defs, type.$ref) : IsDependent(type) ? FromDependent2(type.if, type.then, type.else) : IsEnum(type) ? FromEnum(type.enum) : IsIntersect(type) ? FromIntersect2(type.allOf) : IsLiteral(type) ? FromLiteral4(type.const) : IsTemplateLiteral(type) ? FromTemplateLiteral2(type.pattern) : IsUnion(type) ? FromUnion4(type.anyOf) : [];
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/to_indexable_keys.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/to_indexable_keys.mjs
   function ToIndexableKeys(type) {
     const result = FromType9(type);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/this/expand_this.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/this/expand_this.mjs
   function FromTypes5(properties, types) {
     return types.map((type) => FromType10(properties, type));
   }
@@ -23529,7 +23529,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/from_object.mjs
   function IndexProperty(properties, key) {
     const selectedType = key in properties ? properties[key] : Never();
     const result = ExpandThis(properties, selectedType);
@@ -23563,7 +23563,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/array_indexer.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/array_indexer.mjs
   function ConvertLiteral(value2) {
     return Literal(ConvertToIntegerKey(value2));
   }
@@ -23574,7 +23574,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IsIntersect(type) ? Intersect(ArrayIndexerTypes(type.allOf)) : IsUnion(type) ? Union(ArrayIndexerTypes(type.anyOf)) : IsLiteral(type) ? ConvertLiteral(type.const) : type;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/from_tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/from_tuple.mjs
   function IndexElementsWithIndexer(types, indexer) {
     return types.reduceRight((result, right, index) => {
       const check2 = Extends({}, Literal(index), indexer);
@@ -23596,12 +23596,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     );
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/from_type.mjs
   function FromType11(type, indexer) {
     return IsArray2(type) ? FromArray2(type.items, indexer) : IsObject2(type) ? FromObject4(type.properties, indexer) : IsTuple(type) ? FromTuple2(type.items, indexer) : Never();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexed/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexed/instantiate.mjs
   function NormalizeType(type) {
     const result = IsCyclic(type) || IsDependent(type) || IsIntersect(type) || IsUnion(type) ? CollapseToObject(type) : type;
     return result;
@@ -23616,7 +23616,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return IndexAction(instantiatedType, instantiatedIndexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/instance_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/instance_type.mjs
   function InstanceTypeDeferred(type, options = {}) {
     return Deferred("InstanceType", [type], options);
   }
@@ -23624,7 +23624,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return InstanceTypeAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/instance_type/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/instance_type/instantiate.mjs
   function InstanceTypeOperation(type) {
     return IsConstructor2(type) ? type["instanceType"] : Never();
   }
@@ -23637,7 +23637,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return InstanceTypeAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/keyof.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/keyof.mjs
   function KeyOfDeferred(type, options = {}) {
     return Deferred("KeyOf", [type], options);
   }
@@ -23645,17 +23645,17 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return KeyOfAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_any.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_any.mjs
   function FromAny() {
     return Union([Number2(), String2(), Symbol2()]);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_array.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_array.mjs
   function FromArray3(_type) {
     return Number2();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_object.mjs
   function FromPropertyKeys(keys) {
     const result = keys.reduce((result2, left) => {
       return IsLiteralValue(left) ? [...result2, Literal(ConvertToIntegerKey(left))] : Unreachable();
@@ -23669,23 +23669,23 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_record.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_record.mjs
   function FromRecord2(type) {
     return RecordKey(type);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_tuple.mjs
   function FromTuple3(types) {
     const result = types.map((_, index) => Literal(index));
     return EvaluateUnionFast(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/from_type.mjs
   function FromType12(type) {
     return IsAny(type) ? FromAny() : IsArray2(type) ? FromArray3(type.items) : IsObject2(type) ? FromObject5(type.properties) : IsRecord(type) ? FromRecord2(type) : IsTuple(type) ? FromTuple3(type.items) : Never();
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/keyof/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/keyof/instantiate.mjs
   function NormalizeType2(type) {
     const result = IsCyclic(type) || IsDependent(type) || IsIntersect(type) || IsUnion(type) ? CollapseToObject(type) : type;
     return result;
@@ -23698,7 +23698,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return KeyOfAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/mapped.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/mapped.mjs
   function MappedDeferred(identifier, type, as, property, options = {}) {
     return Deferred("Mapped", [identifier, type, as, property], options);
   }
@@ -23706,7 +23706,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return MappedAction({}, State([], []), identifier, type, as, property, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/mapped/mapped_variants.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/mapped/mapped_variants.mjs
   function FromTemplateLiteral3(pattern) {
     const evaluated = EvaluateTemplateLiteral(pattern);
     const result = FromType13(evaluated);
@@ -23735,7 +23735,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/mapped/mapped_operation.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/mapped/mapped_operation.mjs
   function CanonicalAs(instantiatedAs) {
     const result = IsTemplateLiteral(instantiatedAs) ? EvaluateTemplateLiteral(instantiatedAs.pattern) : instantiatedAs;
     return result;
@@ -23765,7 +23765,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/mapped/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/mapped/instantiate.mjs
   function MappedAction(context, state, identifier, type, as, property, options) {
     const result = CanInstantiate([type]) ? memory_exports.Update(MappedOperation(context, state, identifier, type, as, property), {}, options) : MappedDeferred(identifier, type, as, property, options);
     return result;
@@ -23775,7 +23775,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return MappedAction(context, state, identifier, instantiatedType, as, property, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/module/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/module/instantiate.mjs
   function InstantiateCyclics(context, declarations, cyclicKeys) {
     const declarationContext = memory_exports.Assign(context, declarations);
     const declarationKeys = guard_exports.Keys(declarations).filter((key) => cyclicKeys.includes(key));
@@ -23802,7 +23802,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return instantiatedModule;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/non_nullable.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/non_nullable.mjs
   function NonNullableDeferred(type, options = {}) {
     return Deferred("NonNullable", [type], options);
   }
@@ -23810,7 +23810,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return NonNullableAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/non_nullable/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/non_nullable/instantiate.mjs
   function NonNullableOperation(type) {
     const excluded = Union([Null(), Undefined()]);
     return ExcludeAction(type, excluded, {});
@@ -23824,7 +23824,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return NonNullableAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/omit.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/omit.mjs
   function OmitDeferred(type, indexer, options = {}) {
     return Deferred("Omit", [type, indexer], options);
   }
@@ -23833,14 +23833,14 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return OmitAction(type, indexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/indexable/to_indexable.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/indexable/to_indexable.mjs
   function ToIndexable(type) {
     const collapsed = CollapseToObject(type);
     const result = IsObject2(collapsed) ? collapsed.properties : Unreachable();
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/omit/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/omit/from_type.mjs
   function FromKeys(properties, keys) {
     const result = guard_exports.Keys(properties).reduce((result2, key) => {
       return keys.includes(key) ? result2 : { ...result2, [key]: properties[key] };
@@ -23855,7 +23855,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/omit/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/omit/instantiate.mjs
   function OmitAction(type, indexer, options) {
     const result = CanInstantiate([type, indexer]) ? memory_exports.Update(FromType14(type, indexer), {}, options) : OmitDeferred(type, indexer, options);
     return result;
@@ -23866,7 +23866,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return OmitAction(instantiatedType, instantiatedIndexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/parameters.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/parameters.mjs
   function ParametersDeferred(type, options = {}) {
     return Deferred("Parameters", [type], options);
   }
@@ -23874,7 +23874,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ParametersAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/parameters/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/parameters/instantiate.mjs
   function ParametersOperation(type) {
     const parameters = IsFunction2(type) ? type["parameters"] : [];
     const instantiatedParameters = InstantiateElements({}, State([], []), parameters);
@@ -23890,7 +23890,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ParametersAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/partial.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/partial.mjs
   function PartialDeferred(type, options = {}) {
     return Deferred("Partial", [type], options);
   }
@@ -23898,7 +23898,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return PartialAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_cyclic.mjs
   function FromCyclic3(defs, ref) {
     const target = CyclicTarget(defs, ref);
     const partial = FromType15(target);
@@ -23906,27 +23906,27 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_dependent.mjs
   function FromDependent3(if_, then_, else_) {
     const evaluated = EvaluateDependent(if_, then_, else_);
     const result = FromType15(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_intersect.mjs
   function FromIntersect3(types) {
     const evaluated = EvaluateIntersect(types);
     const result = FromType15(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_union.mjs
   function FromUnion6(types) {
     const result = types.map((type) => FromType15(type));
     return Union(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_object.mjs
   function FromObject6(properties) {
     const mapped = guard_exports.Keys(properties).reduce((result2, left) => {
       return { ...result2, [left]: AddOptional(properties[left]) };
@@ -23935,12 +23935,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/from_type.mjs
   function FromType15(type) {
     return IsCyclic(type) ? FromCyclic3(type.$defs, type.$ref) : IsDependent(type) ? FromDependent3(type.if, type.then, type.else) : IsIntersect(type) ? FromIntersect3(type.allOf) : IsUnion(type) ? FromUnion6(type.anyOf) : IsObject2(type) ? FromObject6(type.properties) : _Object_({});
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/partial/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/partial/instantiate.mjs
   function PartialAction(type, options) {
     const result = CanInstantiate([type]) ? memory_exports.Update(FromType15(type), {}, options) : PartialDeferred(type, options);
     return result;
@@ -23950,7 +23950,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return PartialAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/pick.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/pick.mjs
   function PickDeferred(type, indexer, options = {}) {
     return Deferred("Pick", [type, indexer], options);
   }
@@ -23959,7 +23959,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return PickAction(type, indexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/pick/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/pick/from_type.mjs
   function FromKeys2(properties, keys) {
     const result = guard_exports.Keys(properties).reduce((result2, key) => {
       return keys.includes(key) ? memory_exports.Assign(result2, { [key]: properties[key] }) : result2;
@@ -23974,7 +23974,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/pick/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/pick/instantiate.mjs
   function PickAction(type, indexer, options) {
     const result = CanInstantiate([type, indexer]) ? memory_exports.Update(FromType16(type, indexer), {}, options) : PickDeferred(type, indexer, options);
     return result;
@@ -23985,7 +23985,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return PickAction(instantiatedType, instantiatedIndexer, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/readonly_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/readonly_object.mjs
   function ReadonlyObjectDeferred(type, options = {}) {
     return Deferred("ReadonlyObject", [type], options);
   }
@@ -23994,13 +23994,13 @@ ${SUMMARIZATION_PROMPT}${focus}`;
   }
   var ReadonlyType = ReadonlyObject;
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_array.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_array.mjs
   function FromArray4(type) {
     const result = AddImmutable(_Array_(type));
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_cyclic.mjs
   function FromCyclic4(defs, ref) {
     const target = CyclicTarget(defs, ref);
     const partial = FromType17(target);
@@ -24008,21 +24008,21 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_dependent.mjs
   function FromDependent4(if_, then_, else_) {
     const evaluated = EvaluateDependent(if_, then_, else_);
     const result = FromType17(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_intersect.mjs
   function FromIntersect4(types) {
     const evaluated = EvaluateIntersect(types);
     const result = FromType17(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_object.mjs
   function FromObject7(properties) {
     const mapped = guard_exports.Keys(properties).reduce((result2, left) => {
       return { ...result2, [left]: AddReadonly(properties[left]) };
@@ -24031,24 +24031,24 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_tuple.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_tuple.mjs
   function FromTuple4(types) {
     const result = AddImmutable(Tuple(types));
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_union.mjs
   function FromUnion7(types) {
     const result = types.map((type) => FromType17(type));
     return Union(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/from_type.mjs
   function FromType17(type) {
     return IsArray2(type) ? FromArray4(type.items) : IsCyclic(type) ? FromCyclic4(type.$defs, type.$ref) : IsDependent(type) ? FromDependent4(type.if, type.then, type.else) : IsIntersect(type) ? FromIntersect4(type.allOf) : IsObject2(type) ? FromObject7(type.properties) : IsTuple(type) ? FromTuple4(type.items) : IsUnion(type) ? FromUnion7(type.anyOf) : type;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/readonly_object/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/readonly_object/instantiate.mjs
   function ReadonlyObjectAction(type, options) {
     const result = CanInstantiate([type]) ? memory_exports.Update(FromType17(type), {}, options) : ReadonlyObjectDeferred(type);
     return result;
@@ -24058,12 +24058,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ReadonlyObjectAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/ref/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/ref/instantiate.mjs
   function RefInstantiate(context, state, type, ref) {
     return state.visited.includes(ref) ? type : ref in context ? InstantiateType(context, State(state["callstack"], [...state["visited"], ref]), context[ref]) : type;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_cyclic.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_cyclic.mjs
   function FromCyclic5(defs, ref) {
     const target = CyclicTarget(defs, ref);
     const partial = FromType18(target);
@@ -24071,27 +24071,27 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_dependent.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_dependent.mjs
   function FromDependent5(if_, then_, else_) {
     const evaluated = EvaluateDependent(if_, then_, else_);
     const result = FromType18(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_intersect.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_intersect.mjs
   function FromIntersect5(types) {
     const evaluated = EvaluateIntersect(types);
     const result = FromType18(evaluated);
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_union.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_union.mjs
   function FromUnion8(types) {
     const result = types.map((type) => FromType18(type));
     return Union(result);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_object.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_object.mjs
   function FromObject8(properties) {
     const mapped = guard_exports.Keys(properties).reduce((result2, left) => {
       return { ...result2, [left]: RemoveOptional(properties[left]) };
@@ -24100,12 +24100,12 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/from_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/from_type.mjs
   function FromType18(type) {
     return IsCyclic(type) ? FromCyclic5(type.$defs, type.$ref) : IsDependent(type) ? FromDependent5(type.if, type.then, type.else) : IsIntersect(type) ? FromIntersect5(type.allOf) : IsUnion(type) ? FromUnion8(type.anyOf) : IsObject2(type) ? FromObject8(type.properties) : _Object_({});
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/required.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/required.mjs
   function RequiredDeferred(type, options = {}) {
     return Deferred("Required", [type], options);
   }
@@ -24113,7 +24113,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RequiredAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/required/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/required/instantiate.mjs
   function RequiredAction(type, options) {
     const result = CanInstantiate([type]) ? memory_exports.Update(FromType18(type), {}, options) : RequiredDeferred(type, options);
     return result;
@@ -24123,7 +24123,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return RequiredAction(instaniatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/return_type.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/return_type.mjs
   function ReturnTypeDeferred(type, options = {}) {
     return Deferred("ReturnType", [type], options);
   }
@@ -24131,7 +24131,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ReturnTypeAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/return_type/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/return_type/instantiate.mjs
   function ReturnTypeOperation(type) {
     return IsFunction2(type) ? type["returnType"] : Never();
   }
@@ -24144,7 +24144,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ReturnTypeAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/with.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/with.mjs
   function WithDeferred(type, options) {
     return Deferred("With", [type, options], {});
   }
@@ -24152,7 +24152,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return WithAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/with/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/with/instantiate.mjs
   function WithAction(type, options) {
     const result = CanInstantiate([type]) ? memory_exports.Update(type, {}, options) : WithDeferred(type, options);
     return result;
@@ -24162,7 +24162,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return WithAction(instaniatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/rest/spread.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/rest/spread.mjs
   function SpreadElement(type) {
     const result = IsRest(type) ? IsTuple(type.items) ? RestSpread(type.items.items) : IsInfer(type.items) ? [type] : IsRef(type.items) ? [type] : [Never()] : [type];
     return result;
@@ -24174,7 +24174,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return result;
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/instantiate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/instantiate.mjs
   function State(callstack, visited) {
     return { callstack, visited };
   }
@@ -24222,7 +24222,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return InstantiateType(context, State([], []), type);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/engine/immutable/instantiate_add.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/engine/immutable/instantiate_add.mjs
   function AddImmutableOperation(type) {
     return memory_exports.Update(type, { "~immutable": true }, {});
   }
@@ -24235,7 +24235,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddImmutableAction(instantiatedType, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/_add_immutable.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/_add_immutable.mjs
   function AddImmutableDeferred(type, options = {}) {
     return Deferred("AddImmutable", [type], options);
   }
@@ -24243,7 +24243,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return AddImmutableAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/evaluate.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/evaluate.mjs
   function EvaluateDeferred(type, options = {}) {
     return Deferred("Evaluate", [type], options);
   }
@@ -24251,7 +24251,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return EvaluateAction(type, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/action/module.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/action/module.mjs
   function ModuleDeferred(declarations, options = {}) {
     return Deferred("Module", [declarations], options);
   }
@@ -24259,7 +24259,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return ModuleInstantiate({}, State([], []), declarations, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/type/script/script.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/type/script/script.mjs
   function Script2(...args) {
     const [context, input, options] = arguments_exports.Match(args, {
       2: (script, options2) => guard_exports.IsString(script) ? [{}, script, options2] : [script, options2, {}],
@@ -24271,7 +24271,7 @@ ${SUMMARIZATION_PROMPT}${focus}`;
     return memory_exports.Update(parsed, {}, options);
   }
 
-  // ../../../../repo/abrega/pi-upstream/node_modules/typebox/build/typebox.mjs
+  // .build/pi-upstream-e5b8f276/node_modules/typebox/build/typebox.mjs
   var typebox_exports = {};
   __export(typebox_exports, {
     Any: () => Any,

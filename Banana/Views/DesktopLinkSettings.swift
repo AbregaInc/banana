@@ -1,4 +1,5 @@
 #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+import BananaMCP
 import SwiftUI
 #if os(macOS)
 import AppKit
@@ -11,6 +12,7 @@ import Vision
 
 struct DesktopLinkSettings: View {
     @ObservedObject private var link = DesktopAssistantLink.shared
+    @State private var managingConnections = false
     @State private var error: String?
     #if os(iOS)
     @State private var code = ""
@@ -241,7 +243,20 @@ struct DesktopLinkSettings: View {
                 }
             }
             #endif
+            Section("Assistant") {
+                Button("Connections", systemImage: "puzzlepiece.extension") {
+                    AssistantStore.shared.prepareConnections()
+                    managingConnections = true
+                }
+            }
             if let error { Text(error).foregroundStyle(.secondary) }
+        }
+        .sheet(isPresented: $managingConnections) {
+            #if os(macOS)
+            MCPToolsView(mail: AssistantView.supportsMCPMail, read: { try await AssistantView.readMCP($0, $1) }, chat: "", manage: true)
+            #else
+            MCPToolsView(chat: "", manage: true)
+            #endif
         }
         .settingsFormStyle()
         .navigationTitle("Desktop Link")

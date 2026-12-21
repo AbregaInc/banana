@@ -1,3 +1,4 @@
+import { withConnection } from './connections.ts';
 import type {
   Api,
   AssistantMessage,
@@ -173,7 +174,7 @@ export function bananaFoundationProvider({
   generate?: NativeGenerateFn;
   contextWindow?: number;
 } = {}) {
-  return appleFoundationProvider({ ...options, generate: (request, signal) => routeGeneration(request, generate, signal) });
+  return appleFoundationProvider({ ...options, generate: (request, signal) => withConnection(request, generate, (step, abort) => routeGeneration(step, generate, abort), signal) });
 }
 
 export function nativeModelProvider({

@@ -223,6 +223,8 @@ settings:
       SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG $(BANANA_MODULES)"
 
 packages:
+  BananaMCP:
+    path: Packages/BananaMCP
   Sparkle:
     url: https://github.com/sparkle-project/Sparkle
     exactVersion: 2.10.1
@@ -377,6 +379,7 @@ targets:
           EXCLUDED_SOURCE_FILE_NAMES: "$(inherited) $(BANANA_STABLE_EXCLUSIONS)"
           INFOPLIST_FILE: Config/Generated/Banana-AppStore-Info.plist
     dependencies:
+      - package: BananaMCP
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
       - sdk: Security.framework
@@ -1349,6 +1352,7 @@ targetTemplates:
           BANANA_BETA_DISPLAY_NAME: Banana Pi
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG BANANA_BETA PI_DEVELOPMENT"
     dependencies:
+      - package: BananaMCP
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
       - sdk: Security.framework
@@ -1463,6 +1467,7 @@ targetTemplates:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) DEBUG MAC_APP BANANA_BETA PI_DEVELOPMENT"
           ENABLE_USER_SCRIPT_SANDBOXING: NO
     dependencies:
+      - package: BananaMCP
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
       - sdk: Security.framework
@@ -1572,6 +1577,7 @@ targetTemplates:
         Debug:
           CODE_SIGN_ENTITLEMENTS: BananaMac/BananaMacDebug.entitlements
     dependencies:
+      - package: BananaMCP
       - sdk: JavaScriptCore.framework
       - sdk: FoundationModels.framework
       - sdk: Security.framework

@@ -1,9 +1,13 @@
 #if BANANA_AI
+import BananaMCP
 import Combine
 import SwiftUI
 
 struct AssistantView: View {
     @ObservedObject private var assistant = AssistantStore.shared
+    @State private var showingMCP = false
+    @State private var managingMCP = false
+    @Environment(\.dynamicTypeSize) private var readingSize
     @State private var draft = ""
     @FocusState private var composerFocused: Bool
     @State private var showingConversations = false
@@ -74,6 +78,20 @@ struct AssistantView: View {
                     #endif
                 }
             }
+        }
+        .onAppear { assistant.prepareConnections() }
+        .sheet(isPresented: $showingMCP) {
+            #if os(macOS)
+            MCPToolsView(mail: Self.supportsMCPMail, read: { try await Self.readMCP($0, $1) }, chat: assistant.selected ?? "", manage: managingMCP)
+            #else
+            #if !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
+            MCPToolsView(chat: assistant.selected ?? "", manage: managingMCP) {
+                AnyView(DesktopLinkSettings().onDisappear { Task { await MCPConnections.shared.refreshSharedTools() } })
+            }
+            #else
+            MCPToolsView(chat: assistant.selected ?? "", manage: managingMCP)
+            #endif
+            #endif
         }
         .problemReportPage(.assistant)
         .onAppear { ProblemReportCenter.shared.provide(.assistant) { ProblemReportPageContext.assistant() } }
@@ -377,6 +395,33 @@ struct AssistantView: View {
     }
     #endif
 
+    #if os(macOS)
+    static var supportsMCPMail: Bool {
+        #if BANANA_PUBLIC
+        return false
+        #else
+        return ModuleStore.shared.includes(.email)
+        #endif
+    }
+
+    @MainActor static func readMCP(_ operation: BananaRead, _ data: Data) async throws -> String {
+        guard var args = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw AssistantFailure(message: "Invalid tool arguments.")
+        }
+        switch operation {
+        case .openings: return try await AssistantCapabilities.freeTime(args)
+        case .events: return try await AssistantCapabilities.listCalendarEvents(args)
+        case .mail:
+            #if BANANA_PUBLIC
+            throw AssistantFailure(message: "Mail is unavailable.")
+            #else
+            args["includeRemote"] = false
+            return try await AssistantWorkspace.readMailThread(args)
+            #endif
+        }
+    }
+    #endif
+
     private var conversationOptions: some View {
         #if os(macOS)
         let controlSize: CGFloat? = panelControlSize
@@ -384,6 +429,10 @@ struct AssistantView: View {
         let controlSize: CGFloat? = panelClose != nil ? panelControlSize : nil
         #endif
         return PageMenu {
+            Button("Manage connections…", systemImage: "puzzlepiece.extension") {
+                managingMCP = true
+                showingMCP = true
+            }
             Button("Summarize context", systemImage: "text.append") { Task { await assistant.compact() } }
                 .disabled(conversationActionsDisabled || !assistant.available || assistant.messages.isEmpty)
         } label: {
@@ -474,6 +523,16 @@ struct AssistantView: View {
                 .accessibilityIdentifier("assistant.messages")
                 .scrollDismissesKeyboard(.interactively)
                 .background(conversationBackground)
+                .onChange(of: assistant.busy) { _, active in
+                    if !active && assistant.messages.last?.connectionCall != nil && !hasObject {
+                        proxy.scrollTo("assistant.bottom", anchor: .bottom)
+                    }
+                }
+                .onChange(of: readingSize) { _, _ in
+                    if assistant.messages.last?.connectionCall != nil && !hasObject {
+                        proxy.scrollTo("assistant.bottom", anchor: .bottom)
+                    }
+                }
                 .onChange(of: assistant.messages.last?.id) { _, id in
                     if id != nil && !hasObject { proxy.scrollTo("assistant.bottom", anchor: .bottom) }
                 }
@@ -519,6 +578,15 @@ struct AssistantView: View {
         #else
         DS.Palette.page
         #endif
+    }
+
+    @ViewBuilder private var connectionButton: some View {
+        if let chat = assistant.selected {
+            MCPSourceButton(chat: chat) {
+                managingMCP = false
+                showingMCP = true
+            }.disabled(assistant.busy || assistant.sending)
+        }
     }
 
     private var composer: some View {
@@ -580,11 +648,17 @@ struct AssistantView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
-            #if BANANA_FEATURE_VOICE
-            SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: composerScope, send: send, choose: offlineChooser)
-            #else
-            AgentInputField(text: composerText, focused: $composerFocused, send: send, choose: offlineChooser)
-            #endif
+            if let chat = assistant.selected { MCPWatchStatus(chat: chat) }
+            let selectedSource = MCPConnections.shared.hasSelection(assistant.selected)
+            if selectedSource { connectionButton }
+            HStack(alignment: .bottom, spacing: 4) {
+                if !selectedSource { connectionButton }
+                #if BANANA_FEATURE_VOICE
+                SpokenAssistantInput(text: composerText, focused: $composerFocused, scope: composerScope, send: send, choose: offlineChooser)
+                #else
+                AgentInputField(text: composerText, focused: $composerFocused, send: send, choose: offlineChooser)
+                #endif
+            }
         }
         .padding(.horizontal, DS.Space.l)
         .padding(.vertical, DS.Space.s)
@@ -811,7 +885,12 @@ struct AssistantView: View {
     }
 
     @ViewBuilder private func messageView(_ message: AssistantMessage) -> some View {
-        if let agenda = message.agenda {
+        if let id = message.connectionCall, let chat = assistant.selected {
+            MCPCallRow(id: id, chat: chat, summary: message.text, stop: { Task { await assistant.stop() } }, manage: {
+                managingMCP = false
+                showingMCP = true
+            })
+        } else if let agenda = message.agenda {
             AssistantAgendaReply(agenda: agenda).equatable()
         } else if let card = message.card {
             AssistantCardView(card: card, pickSlot: pickSlot)
