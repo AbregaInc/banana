@@ -48,14 +48,60 @@ function prefers(a, b, own) {
 function mergeWorkouts(records, payload, ownBundleID) {
   const summaries = records.map((r) => ({ ...r.fields, id: r.id })), hidden = new Set(payload?.hiddenWorkoutIDs ?? []);
   const health = (payload?.workouts ?? []).filter((w) => !hidden.has(w.id)).map((w) => ({ ...w, start: swiftMillis(w.start), end: swiftMillis(w.end) }));
-  const buckets = [];
+  const buckets = [], bins = /* @__PURE__ */ new Map(), bucketBins = [];
   const start = (e) => e.health?.start ?? e.summary?.start;
-  const near = (t) => buckets.map((e, i2) => ({ i: i2, d: Math.abs(start(e) - t) })).filter((e) => e.d < 9e4).sort((a, b) => a.d - b.d)[0]?.i;
-  for (const s of summaries) if (near(s.start) == null) buckets.push({ summary: s, health: null });
+  const binOf = (t) => Number.isFinite(t) ? Math.floor(t / 9e4) : void 0;
+  const indexBucket = (i2) => {
+    const nextKey = binOf(start(buckets[i2])), prevKey = bucketBins[i2];
+    if (prevKey === nextKey) return;
+    if (prevKey !== void 0) {
+      const prev = bins.get(prevKey), at = prev.indexOf(i2);
+      if (at !== -1) {
+        const last = prev.pop();
+        if (at < prev.length) prev[at] = last;
+        if (!prev.length) bins.delete(prevKey);
+      }
+    }
+    bucketBins[i2] = nextKey;
+    if (nextKey !== void 0) {
+      let next = bins.get(nextKey);
+      if (!next) {
+        next = [];
+        bins.set(nextKey, next);
+      }
+      next.push(i2);
+    }
+  };
+  const near = (t) => {
+    const key = binOf(t);
+    if (key === void 0) return void 0;
+    let bestIndex, bestDistance = 9e4;
+    for (let k = key - 1; k <= key + 1; k++) {
+      const group = bins.get(k);
+      if (!group) continue;
+      for (let j = 0; j < group.length; j++) {
+        const i2 = group[j], d = Math.abs(start(buckets[i2]) - t);
+        if (d < 9e4 && (d < bestDistance || d === bestDistance && i2 < bestIndex)) {
+          bestDistance = d;
+          bestIndex = i2;
+        }
+      }
+    }
+    return bestIndex;
+  };
+  for (const s of summaries) if (near(s.start) == null) {
+    const i2 = buckets.push({ summary: s, health: null }) - 1;
+    indexBucket(i2);
+  }
   for (const w of health) {
     const i2 = near(w.start);
-    if (i2 == null) buckets.push({ health: w, summary: null });
-    else if (!buckets[i2].health || prefers(w, buckets[i2].health, ownBundleID)) buckets[i2].health = w;
+    if (i2 == null) {
+      const next = buckets.push({ health: w, summary: null }) - 1;
+      indexBucket(next);
+    } else if (!buckets[i2].health || prefers(w, buckets[i2].health, ownBundleID)) {
+      buckets[i2].health = w;
+      indexBucket(i2);
+    }
   }
   return buckets.map(({ health: h, summary: s }) => ({ id: s?.id ?? h.id, type: "workout.entry", summary: s, health: h, fields: {
     ...s,
