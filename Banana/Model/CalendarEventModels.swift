@@ -14,7 +14,7 @@ enum CalendarEventCreationError: LocalizedError {
         case .accessDenied:
             return "Banana needs Calendar access to create events. Enable it in Settings and try again."
         case .noDefaultCalendar:
-            return "Choose a default writable calendar in Apple Calendar, then try again."
+            return "No writable Google calendar found. Check your Google account in Settings, then try again."
         case .calendarUnavailable:
             return "That calendar is no longer available or writable. Choose another calendar and try again."
         case .emptyTitle:
@@ -61,6 +61,36 @@ struct CalendarEventLocation: Codable, Hashable, Sendable {
     var latitude: Double
     var longitude: Double
     var placeID: String?
+}
+
+struct EventAlertPresentation {
+    static let newFirstChoices = [-1, 0, 5, 10, 15, 30, 60]
+    static let secondChoices = newFirstChoices + [1_440]
+    static let editFirstChoices = [-2] + secondChoices
+
+    static func title(for minutes: Int, empty: String = "None") -> String {
+        switch minutes {
+        case -2: return "Calendar default"
+        case -1: return empty
+        case 0: return "At start"
+        case 60: return "1 hour before"
+        case 1_440: return "1 day before"
+        default: return "\(minutes) minutes before"
+        }
+    }
+
+    let first: Int
+    let second: Int
+
+    var emptyFirstChoice: String { second < 0 ? "Calendar default" : "None" }
+    var hasMatchingTimes: Bool { first >= 0 && first == second }
+    var showsSecondInEditor: Bool { first >= 0 || (first == -1 && second >= 0) }
+
+    var notice: String? {
+        if hasMatchingTimes { return "Matching times count as one alert." }
+        if first == -1 && second >= 0 { return "Only the second alert is set." }
+        return nil
+    }
 }
 
 struct CalendarEventInput: Codable {

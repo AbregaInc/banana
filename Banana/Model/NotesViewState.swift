@@ -47,8 +47,8 @@ struct NotesEmptyState: Equatable {
     let showsWriteButton: Bool
     let showsShowArchivedButton: Bool
 
-    static func resolve(search: String, hasArchived: Bool, showingArchived: Bool) -> NotesEmptyState {
-        if !search.isEmpty {
+    static func resolve(search: String, hasArchived: Bool, showingArchived: Bool, isFiltered: Bool = false) -> NotesEmptyState {
+        if isFiltered || !search.isEmpty {
             return NotesEmptyState(
                 title: "No matching notes",
                 description: "Try a podcast name, episode title, or words from the note.",
@@ -58,9 +58,9 @@ struct NotesEmptyState: Equatable {
         }
         if hasArchived && !showingArchived {
             return NotesEmptyState(
-                title: "No active notes",
-                description: "All your notes are archived.",
-                showsWriteButton: true,
+                title: "All notes are archived",
+                description: nil,
+                showsWriteButton: false,
                 showsShowArchivedButton: true
             )
         }

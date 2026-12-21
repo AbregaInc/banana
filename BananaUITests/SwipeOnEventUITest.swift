@@ -21,6 +21,34 @@ final class SwipeOnEventUITest: XCTestCase {
         app.navigationBars["Wind down"].waitForExistence(timeout: timeout)
     }
 
+    func testWindDownEditorCancellationAfterScrolling() throws {
+        let app = launch("Day")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        try revealCalendarButton("Wind down", in: app).tap()
+        XCTAssertTrue(editorOpened(app, within: 5))
+        let edit = app.buttons["Edit Wind down…"].firstMatch
+        if !edit.isHittable { app.swipeUp() }
+        XCTAssertTrue(edit.waitForExistence(timeout: 5))
+        edit.tap()
+        let cancel = app.buttons["sheet.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        let delete = app.buttons["Delete"].firstMatch
+        for _ in 0..<5 where !delete.isHittable { app.swipeUp() }
+        XCTAssertTrue(delete.isHittable)
+        for index in 1...2 {
+            Thread.sleep(forTimeInterval: 1)
+            XCTAssertTrue(cancel.isEnabled && cancel.isHittable)
+            XCTAssertTrue(app.buttons["Save"].firstMatch.isHittable)
+            let capture = XCTAttachment(screenshot: app.screenshot())
+            capture.name = "wind-down-toolbar-\(index)"
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    }
+
     func testSwipingFromABlockTurnsThePageWithoutOpeningIt() throws {
         let app = launch("Day")
         var windDown = try revealCalendarButton("Wind down", in: app)

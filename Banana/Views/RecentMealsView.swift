@@ -33,7 +33,7 @@ struct RecentMealsView: View {
                     DatePicker("When", selection: $logDate, in: ...Date(), displayedComponents: [.date, .hourAndMinute])
                         .disabled(saving)
                 } footer: {
-                    Text("Tap a meal to log the same portions. No photo needed.")
+                    if !meals.isEmpty { Text("Tap a meal to log the same portions.") }
                 }
                 if let saveError {
                     Section {

@@ -4,6 +4,23 @@ import XCTest
 final class ToastCenterTests: XCTestCase {
     private var deletes: [String] = []
 
+    func testLocalUndoIsOnlyVisibleInTheOfferingEditor() async throws {
+        let center = ToastCenter()
+        let host = UUID()
+        var count = 0
+        await center.offerUndo("Added", hostID: host) { count += 1; return nil }
+        let local = try XCTUnwrap(center.toast)
+        XCTAssertTrue(local.isVisible(in: host))
+        XCTAssertFalse(local.isVisible(in: UUID()))
+        XCTAssertFalse(local.isVisible(in: nil))
+        await center.performUndo()
+        XCTAssertEqual(count, 1)
+        center.notify("Added")
+        let global = try XCTUnwrap(center.toast)
+        XCTAssertTrue(global.isVisible(in: nil))
+        XCTAssertTrue(global.isVisible(in: host))
+    }
+
     func testEveryToastIsSpokenWhenItAppears() async {
         var spoken: [String] = []
         let center = ToastCenter { spoken.append($0) }

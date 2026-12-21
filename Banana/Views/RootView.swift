@@ -595,6 +595,7 @@ struct RootView: View {
             },
             set: {
                 switch $0 {
+                case .section(.settings) where !showsSidebarSections: openShellPage(.settings)
                 case .section(let section): shell.state.tab = section
                 case .body: shell.state.tab = bodyShowing
                 }
@@ -630,6 +631,7 @@ struct RootView: View {
                     .transition(.move(edge: .leading))
             }
             browseTabs
+                .environment(\.bodySidebarVisible, !bottomBarShell && railShown && currentShellPage == .body && sidebarBodyPages.count > 1)
                 .modifier(VerticalBarShellReader())
         }
         .modifier(PageChromeHost(sidebar: showsSidebarSections, inspector: !bottomBarShell))
@@ -752,15 +754,13 @@ struct RootView: View {
                 .tabPlacement(.sidebarOnly)
             }
             #endif
-            if showsSidebarSections {
-                Tab(AppSection.settings.title, systemImage: AppSection.settings.symbol, value: ShellTab.section(.settings)) {
-                    SettingsView()
-                        .measuresLayoutClass()
-                        .toastHost()
-                        .shellPage(bottomBar: bottomBarShell).erasedTab()
-                }
-                .tabPlacement(.sidebarOnly)
+            Tab(AppSection.settings.title, systemImage: AppSection.settings.symbol, value: ShellTab.section(.settings)) {
+                SettingsView()
+                    .measuresLayoutClass()
+                    .toastHost()
+                    .shellPage(bottomBar: bottomBarShell).erasedTab()
             }
+            .tabPlacement(showsSidebarSections ? .sidebarOnly : .automatic)
         }
         .tabViewStyle(.sidebarAdaptable)
         .tabBarMinimizeBehavior(.onScrollDown)

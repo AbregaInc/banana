@@ -85,11 +85,7 @@ enum ShellPage: String, CaseIterable, Identifiable, Sendable {
     }
 
     static func sideBarSwitcherShown(bottomBar: Bool, verticalBar: Bool, pages: [ShellPage]) -> Bool {
-        bottomBar && verticalBar && switches(pages)
-    }
-
-    static func settingsInPageMenus(verticalBar: Bool) -> Bool {
-        verticalBar
+        bottomBar && verticalBar && (switches(pages) || pages.contains(.settings))
     }
 
     var opensOver: Bool { self == .review || self == .settings }

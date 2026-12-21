@@ -247,12 +247,14 @@ struct PodcastDetailView: View {
                             Text(speedLabel(rate)).tag(rate)
                         }
                     }
+                    .tint(.secondary)
 
                     Picker("Skip opening", selection: autoSkipBinding(podcast)) {
                         ForEach(Self.autoSkipPresets, id: \.self) { seconds in
                             Text(autoSkipLabel(seconds)).tag(seconds)
                         }
                     }
+                    .tint(.secondary)
                     .accessibilityIdentifier("podcast.settings.autoSkip")
                     Text("Automatically skips publisher pre-roll when starting a new episode. Resuming keeps your saved position. Where Banana has worked out this show's real ad breaks, it uses those instead of this fixed amount.")
                         .font(.caption)
@@ -269,6 +271,7 @@ struct PodcastDetailView: View {
                             Text(rule.label).tag(rule)
                         }
                     }
+                    .tint(.secondary)
                     Toggle(isOn: syncBinding(podcast)) {
                         Label("Sync to Apple Watch", systemImage: "applewatch")
                     }
@@ -279,6 +282,7 @@ struct PodcastDetailView: View {
                                 Text(quality.label).tag(WatchAudioQuality?.some(quality))
                             }
                         }
+                        .tint(.secondary)
                     }
                 } header: {
                     Text("Downloads")
@@ -409,6 +413,7 @@ struct PodcastDetailView: View {
                 Text("Always").tag(Bool?.some(true))
                 Text("Never").tag(Bool?.some(false))
             }
+            .tint(.secondary)
             .accessibilityIdentifier("podcast.settings.adSkip")
             Text(Self.adSkipDetail(podcast.skipsAdsAutomatically,
                                    globalDefault: settings.automaticAdSkip))
@@ -815,6 +820,7 @@ struct EpisodeRow: View {
             if let text {
                 Text(text)
                     .font(.caption.weight(.medium).monospacedDigit())
+                    .foregroundStyle(.primary)
             }
         }
         .foregroundStyle(tint)

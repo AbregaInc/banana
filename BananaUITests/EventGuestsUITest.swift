@@ -34,7 +34,12 @@ final class EventGuestsUITest: XCTestCase {
         reveal(field, in: app)
         XCTAssertTrue(field.exists, "an event with no guests still has somewhere to add one")
         field.tap()
-        field.typeText("alex@example.com\n")
+        field.typeText("alex@example.com")
+        let pending = element(app, "event.guestPending")
+        XCTAssertTrue(pending.waitForExistence(timeout: 4))
+        XCTAssertEqual(element(app, "eventEditor.save").label, "Save")
+        field.typeText("\n")
+        XCTAssertTrue(pending.waitForNonExistence(timeout: 4))
 
         XCTAssertTrue(element(app, "eventEditor.guest.added").waitForExistence(timeout: 4))
         XCTAssertTrue(app.staticTexts["alex@example.com"].exists)

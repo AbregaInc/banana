@@ -27,6 +27,29 @@ final class PlaybackTargetStabilityUITest: XCTestCase {
         XCTAssertTrue(app.navigationBars["Podcast settings"].waitForExistence(timeout: 5))
     }
 
+    func testPlayerSpeedMenuReadsFromSlowestToFastest() {
+        let app = launch(["--now-playing"])
+        let speed = app.buttons["player.speed"]
+        XCTAssertTrue(speed.waitForExistence(timeout: 10))
+        let initial = speed.label
+        speed.tap()
+        let labels = ["0.8×", "1×", "1.25×", "1.5×", "1.75×", "2×", "2.5×", "3×"]
+        let choices = labels.map { app.buttons[$0].firstMatch }
+        XCTAssertTrue(choices[0].waitForExistence(timeout: 5))
+        for (a, b) in zip(choices, choices.dropFirst()) {
+            XCTAssertLessThan(a.frame.midY, b.frame.midY)
+        }
+        let picture = XCTAttachment(screenshot: app.screenshot())
+        picture.name = "player-speed-order"
+        picture.lifetime = .keepAlways
+        add(picture)
+        guard let index = labels.firstIndex(where: { initial == "Speed \($0)" }) else {
+            return XCTFail("Unexpected selected speed: \(initial)")
+        }
+        choices[index].tap()
+        XCTAssertEqual(speed.label, initial)
+    }
+
     func testUndoKeepsThePlayerScrubberInPlace() {
         let app = launch(["--now-playing", "--skip-notice-preview"])
         let scrubber = app.sliders["player.scrubber"]

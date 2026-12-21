@@ -23,7 +23,7 @@ final class AddButtonRowUITest: XCTestCase {
         }
         XCTAssertTrue(app.navigationBars["New meal"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.descendants(matching: .any).matching(identifier: "page.add.list").firstMatch.exists)
-        XCTAssertTrue(app.textFields["foodText.name"].waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.foodNameFields.firstMatch.waitForExistence(timeout: 5), app.debugDescription)
     }
 
     func testDescribeOpensThePhraseEditor() throws {

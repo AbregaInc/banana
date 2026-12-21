@@ -15,10 +15,12 @@ struct CalendarColorsView: View {
                     ForEach(group.calendars) { row($0) }
                 }
             }
-            Section {
-                EmptyView()
-            } footer: {
-                Text("Every calendar gets its own color: Google\u{2019}s, unless another calendar already looks like it \u{2014} Google picks colors per account, so two accounts often share one. Choose any here; Google Calendar keeps its own.")
+            if smart.availableCalendars.isEmpty {
+                Text("No calendars available").foregroundStyle(.secondary)
+            } else {
+                Section { EmptyView() } footer: {
+                    Text("Automatic separates similar colors. Changes apply only in Banana.")
+                }
             }
         }
         .settingsFormStyle()
@@ -30,33 +32,28 @@ struct CalendarColorsView: View {
 
     private func row(_ calendar: CalendarSourceInfo) -> some View {
         let shown = smart.shownColor(calendar.id, google: calendar.colorHex)
-        let chosen = smart.settings.calendarColorChoices[calendar.id]
-        return Menu {
-            Picker("Color", selection: Binding<String?>(
-                get: { smart.settings.calendarColorChoices[calendar.id] },
-                set: { smart.settings.calendarColorChoices[calendar.id] = $0 })) {
-                Label("Automatic", systemImage: "wand.and.stars").tag(String?.none)
-                Divider()
-                ForEach(CalendarColorAssignment.palette, id: \.self) { hex in
-                    Label {
-                        Text(Self.name(hex))
-                    } icon: {
-                        Image(systemName: "circle.fill").foregroundStyle(calendarTint(hex))
-                    }
-                    .tag(String?.some(hex))
+        return Picker(selection: Binding<String?>(
+            get: { smart.settings.calendarColorChoices[calendar.id] },
+            set: { smart.settings.calendarColorChoices[calendar.id] = $0 })) {
+            Text("Automatic").tag(String?.none)
+            ForEach(CalendarColorAssignment.palette, id: \.self) { hex in
+                HStack {
+                    Circle().fill(calendarTint(hex)).frame(width: 14, height: 14).accessibilityHidden(true)
+                    Text(Self.name(hex))
                 }
+                .tag(String?.some(hex))
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
         } label: {
             HStack(spacing: DS.Space.m) {
-                Circle().fill(calendarTint(shown)).frame(width: 14, height: 14)
-                Text(calendar.title).foregroundStyle(.primary).lineLimit(1)
-                Spacer()
-                Text(chosen == nil ? "Automatic" : Self.name(chosen!))
-                    .foregroundStyle(.secondary)
+                if smart.settings.calendarColorChoices[calendar.id] == nil {
+                    Circle().fill(calendarTint(shown)).frame(width: 14, height: 14).accessibilityHidden(true)
+                }
+                Text(calendar.title).foregroundStyle(.primary).fixedSize(horizontal: false, vertical: true)
             }
         }
+        #if os(iOS)
+        .pickerStyle(.navigationLink)
+        #endif
         .accessibilityIdentifier("calendarColor.\(calendar.id)")
     }
 

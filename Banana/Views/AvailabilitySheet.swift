@@ -65,11 +65,13 @@ struct AvailabilitySheet: View {
                     Picker("Meeting length", selection: $durationMinutes) {
                         ForEach([15, 30, 45, 60, 90], id: \.self) { Text(Self.lengthLabel($0)).tag($0) }
                     }
+                    .tint(.secondary)
                     Picker("Days", selection: $dayCount) {
                         Text("Next 3 days").tag(3)
                         Text("Next 5 days").tag(5)
                         Text("Next 10 days").tag(10)
                     }
+                    .tint(.secondary)
                     Toggle("Include weekends", isOn: $includeWeekends)
                 }
                 Section("Hours") {
@@ -78,17 +80,20 @@ struct AvailabilitySheet: View {
                             Text(Self.clockLabel($0)).tag($0)
                         }
                     }
+                    .tint(.secondary)
                     Picker("Until", selection: $dayEndMinutes) {
                         ForEach(Array(stride(from: 13 * 60, through: 22 * 60, by: 30)), id: \.self) {
                             Text(Self.clockLabel($0)).tag($0)
                         }
                     }
+                    .tint(.secondary)
                     Picker("Gap around meetings", selection: $bufferMinutes) {
                         Text("None").tag(0)
                         Text("5 min").tag(5)
                         Text("10 min").tag(10)
                         Text("15 min").tag(15)
                     }
+                    .tint(.secondary)
                 }
                 Section("Preview") {
                     Text(text)

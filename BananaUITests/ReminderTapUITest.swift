@@ -66,6 +66,30 @@ final class ReminderTapUITest: XCTestCase {
         return app
     }
 
+    func testDayListOpensTheReminderWithoutTickingIt() throws {
+        let app = try launchGrid(mode: "week")
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let day = app.buttons["calendar.day.items." + formatter.string(from: Date())]
+        XCTAssertTrue(day.waitForExistence(timeout: 10))
+        day.tap()
+        let title = app.buttons["calendar.day.item.preview:task:launch-notes"]
+        let tick = app.buttons["calendar.day.tick.preview:task:launch-notes"]
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(tick.exists)
+        XCTAssertFalse(title.frame.intersects(tick.frame))
+        title.tap()
+        XCTAssertTrue(app.navigationBars["Edit reminder"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["task.tick"].label.contains("Mark as done"))
+        XCTAssertFalse(app.staticTexts["conflict.item.preview:task:launch-notes"].exists)
+        app.buttons["sheet.cancel"].tap()
+        XCTAssertTrue(day.waitForExistence(timeout: 5))
+        day.tap()
+        XCTAssertTrue(tick.waitForExistence(timeout: 5))
+        XCTAssertEqual(tick.label, "Mark Review launch notes done")
+    }
+
     func testOnTheDayGridTheBlockOpensAndItsCircleTicks() throws {
         let app = try launchGrid(mode: "day")
         let tick = app.buttons["Mark Review launch notes done"]

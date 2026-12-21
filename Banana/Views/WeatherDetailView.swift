@@ -113,7 +113,7 @@ struct WeatherDetailView: View {
                                 .foregroundStyle(isSelected ? DS.Palette.accent : Color.primary)
                             if h.precip > 0.05 {
                                 Text("\(Int((h.precip * 100).rounded()))%")
-                                    .font(DS.Typeface.small()).foregroundStyle(DS.Palette.info)
+                                    .font(DS.Typeface.small()).foregroundStyle(.secondary)
                             } else {
                                 Text(" ").font(DS.Typeface.small())
                             }
@@ -196,7 +196,7 @@ struct WeatherDetailView: View {
 
             if let wettest = d.hours.max(by: { $0.precip < $1.precip }), wettest.precip >= 0.2 {
                 Text("\(Int((wettest.precip * 100).rounded()))%")
-                    .font(.caption).foregroundStyle(DS.Palette.info).frame(width: 36, alignment: .leading)
+                    .font(.caption).foregroundStyle(.secondary).frame(width: 36, alignment: .leading)
             } else {
                 Spacer().frame(width: 36)
             }

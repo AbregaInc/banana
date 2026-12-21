@@ -4,6 +4,51 @@ import XCTest
 final class PendingCalendarWriteStoreTests: XCTestCase {
     private let now = Date(timeIntervalSinceReferenceDate: 800_000_000)
 
+    func testMissingCalendarRecoveryIdentifiesTheWriteProvider() {
+        let message = CalendarEventCreationError.noDefaultCalendar.localizedDescription
+        XCTAssertTrue(message.contains("Google"))
+        XCTAssertFalse(message.contains("Apple Calendar"))
+    }
+
+    func testEventAlertMenusKeepTheirOwnOptionsAndLabels() {
+        XCTAssertEqual(EventAlertPresentation.newFirstChoices, [-1, 0, 5, 10, 15, 30, 60])
+        XCTAssertEqual(EventAlertPresentation.secondChoices, [-1, 0, 5, 10, 15, 30, 60, 1_440])
+        XCTAssertEqual(EventAlertPresentation.editFirstChoices, [-2, -1, 0, 5, 10, 15, 30, 60, 1_440])
+        XCTAssertEqual(EventAlertPresentation.editFirstChoices.map { EventAlertPresentation.title(for: $0) },
+                       ["Calendar default", "None", "At start", "5 minutes before", "10 minutes before",
+                        "15 minutes before", "30 minutes before", "1 hour before", "1 day before"])
+        for second in EventAlertPresentation.secondChoices {
+            let alerts = EventAlertPresentation(first: -1, second: second)
+            XCTAssertEqual(EventAlertPresentation.title(for: -1, empty: alerts.emptyFirstChoice),
+                           second < 0 ? "Calendar default" : "None")
+        }
+    }
+
+    func testEventAlertLabelsReflectOverrides() {
+        XCTAssertEqual(EventAlertPresentation(first: -1, second: -1).emptyFirstChoice, "Calendar default")
+        XCTAssertEqual(EventAlertPresentation(first: -1, second: 15).emptyFirstChoice, "None")
+        XCTAssertFalse(EventAlertPresentation(first: -1, second: -1).hasMatchingTimes)
+        XCTAssertFalse(EventAlertPresentation(first: 15, second: 30).hasMatchingTimes)
+        XCTAssertTrue(EventAlertPresentation(first: 0, second: 0).hasMatchingTimes)
+        XCTAssertTrue(EventAlertPresentation(first: 15, second: 15).hasMatchingTimes)
+    }
+
+    func testEventEditorKeepsActiveSecondAlertVisible() {
+        let matching = EventAlertPresentation(first: 15, second: 15)
+        XCTAssertEqual(matching.notice, "Matching times count as one alert.")
+        XCTAssertTrue(matching.showsSecondInEditor)
+        let distinct = EventAlertPresentation(first: 15, second: 30)
+        XCTAssertNil(distinct.notice)
+        XCTAssertTrue(distinct.showsSecondInEditor)
+        let secondOnly = EventAlertPresentation(first: -1, second: 30)
+        XCTAssertTrue(secondOnly.showsSecondInEditor)
+        XCTAssertEqual(secondOnly.notice, "Only the second alert is set.")
+        let calendarDefault = EventAlertPresentation(first: -2, second: 30)
+        XCTAssertFalse(calendarDefault.showsSecondInEditor)
+        XCTAssertNil(calendarDefault.notice)
+        XCTAssertFalse(EventAlertPresentation(first: -1, second: -1).showsSecondInEditor)
+    }
+
     private var input: CalendarEventInput {
         CalendarEventInput(title: "Durable draft", start: now, end: now.addingTimeInterval(1800),
             isAllDay: false, location: "Test room", notes: "Keep this draft", url: nil,

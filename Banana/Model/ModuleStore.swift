@@ -151,7 +151,7 @@ extension AppModule {
     var tint: Color {
         switch self {
         case .workouts: DS.Palette.Brand.green
-        case .food: DS.Palette.Brand.purple
+        case .food: DS.Palette.Feature.food
         case .notes: DS.Palette.Brand.orange
         case .podcasts: DS.Palette.Brand.blue
         case .email: DS.Palette.Brand.blue

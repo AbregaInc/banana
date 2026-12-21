@@ -153,6 +153,10 @@ final class MailTriageUITest: MailUITestCase {
         show(place: "Starred")
         XCTAssertTrue(row("receipt").waitForExistence(timeout: 3), "starred from the header")
         snap("01-in-starred")
+        openConversation("receipt")
+        more.tap()
+        XCTAssertTrue(menuItem("Unstar").waitForExistence(timeout: 5))
+        snap("02-unstar-from-header")
     }
 
     func testMarkUnreadByTheSwipeAndFromInside() {

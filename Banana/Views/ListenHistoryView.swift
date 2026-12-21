@@ -90,7 +90,7 @@ private struct ListenRow: View {
                         Text("· \(duration(event.duration))")
                     }
                 }
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption).foregroundStyle(.primary)
                 if let place = event.place {
                     Label(place, systemImage: "mappin.and.ellipse")
                         .font(.caption2).foregroundStyle(.secondary).lineLimit(1)

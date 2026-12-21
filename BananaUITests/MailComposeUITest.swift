@@ -25,12 +25,15 @@ final class MailComposeUITest: MailUITestCase {
         typeIntoBody("Thanks.")
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
-        let archiveToggle = element(MailID.archiveOnSend)
-        XCTAssertTrue(archiveToggle.exists)
-        XCTAssertEqual(archiveToggle.value as? String, "1")
+        XCTAssertFalse(element(MailID.archiveOnSend).exists)
         let action = button(MailID.send)
+        XCTAssertEqual(action.label, "Send and archive")
         XCTAssertTrue(action.isHittable)
         XCTAssertLessThanOrEqual(action.frame.maxY, keyboard.frame.minY + 1)
+        let options = element(MailID.send + ".options")
+        XCTAssertTrue(options.isHittable)
+        XCTAssertFalse(options.frame.intersects(action.frame))
+        XCTAssertLessThanOrEqual(options.frame.maxY, keyboard.frame.minY + 1)
         snap("reply-keyboard-send-and-done")
         action.tap()
         XCTAssertTrue(waitGone(body, timeout: 5))
@@ -106,8 +109,11 @@ final class MailComposeUITest: MailUITestCase {
         snap("06-undone-send")
         XCTAssertTrue(bodyText.contains("Thanks, tonight. More tomorrow."), "with its text: \(bodyText)")
         hideKeyboard()
-        let archiveToggle = element(MailID.archiveOnSend)
-        if archiveToggle.exists && (archiveToggle.value as? String) == "1" { archiveToggle.tap() }
+        if button(MailID.send).label == "Send and archive" {
+            element(MailID.send + ".options").tap()
+            app.buttons.matching(NSPredicate(format: "label == 'Send'")).firstMatch.tap()
+        }
+        XCTAssertEqual(button(MailID.send).label, "Send")
         let again = button(MailID.send)
         if !again.isHittable { app.swipeUp() }
         again.tap()
@@ -409,8 +415,11 @@ final class MailComposeUITest: MailUITestCase {
         beginReply(to: "q3")
         typeIntoBody("Later, then.")
         hideKeyboard()
-        let later = button(MailID.composerSendLater)
-        if !later.isHittable { app.swipeUp() }
+        let options = element(MailID.send + ".options")
+        if !options.isHittable { app.swipeUp() }
+        options.tap()
+        let later = element(MailID.composerSendLater)
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
         later.tap()
         XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5), "the picker\n\(app.debugDescription)")
         snap("00-picker")
@@ -860,10 +869,9 @@ final class MobileMessagesInteractionTests: XCTestCase {
         let body = app.textViews[MailID.composerBody]
         tap(body)
         body.typeText("Fixture reply")
-        let archiveToggle = app.switches[MailID.archiveOnSend].firstMatch
-        XCTAssertTrue(archiveToggle.exists)
-        XCTAssertEqual(archiveToggle.value as? String, "1")
+        XCTAssertFalse(app.switches[MailID.archiveOnSend].firstMatch.exists)
         let done = app.buttons[MailID.send]
+        XCTAssertEqual(done.label, "Send and archive")
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
         let keyboardIsVisible = NSPredicate { _, _ in

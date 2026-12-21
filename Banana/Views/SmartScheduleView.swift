@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SmartScheduleView: View {
+    var fromRoutineEditor = false
     @EnvironmentObject var store: SmartScheduleStore
     @State private var showingHomePicker = false
     @State private var showingWorkPicker = false
@@ -10,7 +11,13 @@ struct SmartScheduleView: View {
             Section {
                 Toggle("Plan my wake and bedtime", isOn: $store.settings.enabled)
             } footer: {
-                Text("Wakes you before your first meeting.")
+                if fromRoutineEditor {
+                    Text("Changes save immediately in Settings. Canceling the routine edit won’t undo them.")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("schedule.routineScope")
+                } else {
+                    Text("Wakes you before your first meeting.")
+                }
             }
 
             if store.settings.enabled {
@@ -75,16 +82,7 @@ struct SmartScheduleView: View {
                         Label(mode.label, systemImage: mode.systemImage).tag(mode)
                     }
                 }
-                Button {
-                    showingHomePicker = true
-                } label: {
-                    HStack {
-                        Label("Home", systemImage: "house.fill")
-                        Spacer()
-                        Text(store.settings.homeLabel ?? "Set…").foregroundStyle(.secondary)
-                    }
-                }
-                .tint(.primary)
+                homeButton
                 Toggle("Leave-by alerts", isOn: $store.settings.leaveByAlerts)
             }
         } header: {
@@ -94,10 +92,25 @@ struct SmartScheduleView: View {
         }
     }
 
+    private var homeButton: some View {
+        Button {
+            showingHomePicker = true
+        } label: {
+            HStack {
+                Label("Home", systemImage: "house.fill")
+                Spacer()
+                Text(store.settings.homeLabel ?? "Set…").foregroundStyle(.secondary)
+            }
+        }
+        .tint(.primary)
+        .accessibilityIdentifier("schedule.home")
+    }
+
     private var commuteSection: some View {
         Section {
             Toggle("Commute nudges", isOn: $store.settings.commuteAlerts)
             if store.settings.commuteAlerts {
+                if !store.settings.accountForTravel { homeButton }
                 Stepper(value: $store.settings.commuteBufferMinutes, in: 0...30, step: 5) {
                     HStack {
                         Text("Heads-up")
@@ -123,8 +136,6 @@ struct SmartScheduleView: View {
             }
         } header: {
             Text("Commute")
-        } footer: {
-            Text("Needs your home set above.")
         }
     }
 
@@ -132,7 +143,7 @@ struct SmartScheduleView: View {
         let now = Date()
         let nextWake = plan.days.compactMap(\.wake).first { $0 > now }
         return Section("This week") {
-            Text(plan.explanation)
+            Text(plan.displayExplanation)
                 .font(.subheadline)
             ForEach(plan.days) { day in
                 let isPast = (day.wake.map { $0 <= now }) ?? false

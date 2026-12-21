@@ -142,7 +142,7 @@ private struct MailPaneHeader: View {
                     .disabled(!hasConversation)
                 button("archivebox", "Archive (E)", MailID.done) { session.act(.done) }
                     .disabled(!state.canArchive)
-                button("star", "Star (S)", MailID.star) { session.act(.toggleStar) }
+                button(state.star.icon, "\(state.star.title) (S)", MailID.star) { session.act(.toggleStar) }
                     .disabled(!state.canToggleStar)
             }
             button("envelope.badge", "Mark unread (U)", MailID.unread) { session.act(.toggleRead) }
@@ -227,7 +227,7 @@ struct MailPaneMoreMenu: View {
                 Button { session.act(.done) } label: { Label("Archive", systemImage: "archivebox") }
                     .disabled(!state.canArchive)
                     .accessibilityIdentifier(MailID.done)
-                Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                Button { session.act(.toggleStar) } label: { Label(state.star.title, systemImage: state.star.icon) }
                     .disabled(!state.canToggleStar)
                     .accessibilityIdentifier(MailID.star)
                 Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }

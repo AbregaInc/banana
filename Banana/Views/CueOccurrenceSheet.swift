@@ -10,15 +10,20 @@ struct CueOccurrenceSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
+        let schedule = routine.triggerKind == .time && occurrence.hasScheduledTime
+            ? CueTimeText.schedule(at: occurrence.start, slotID: occurrence.slotID, slots: routine.effectiveSlots,
+                                   weekdayLabel: Routine.weekdayLabel)
+            : nil
         NavigationStack {
             List {
                 Section {
                     HStack(spacing: DS.Space.m) {
                         IconTile(systemImage: routine.icon, tint: routine.color.color, size: DS.Row.glyphTile)
                         VStack(alignment: .leading, spacing: DS.Space.hair) {
-                            Text(occurrence.hasScheduledTime
-                                 ? occurrence.start.formatted(date: .omitted, time: .shortened)
-                                 : "When it starts")
+                            if let heading = schedule?.heading {
+                                Text(heading).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            Text(CueTimeText.occurrenceTime(occurrence.hasScheduledTime ? occurrence.start : nil))
                                 .font(.title2.weight(.semibold).monospacedDigit())
                                 .accessibilityIdentifier("cueSheet.time")
                             Text(CueTimeText.day(occurrence.start))
@@ -34,9 +39,10 @@ struct CueOccurrenceSheet: View {
                         Label("Skipped", systemImage: "xmark.circle").foregroundStyle(.secondary)
                     }
                 } footer: {
-                    Text(CueTimeText.reason(triggerIsWakePlan: routine.triggerKind == .earliestMeeting,
+                    Text(schedule?.detail ?? CueTimeText.reason(triggerIsWakePlan: routine.triggerKind == .earliestMeeting,
                                             ruleDescription: routine.triggerDescription,
                                             date: occurrence.start, plan: plan))
+                        .accessibilityIdentifier("cueSheet.reason")
                 }
                 #if BANANA_MODULE_PODCASTS
                 Section {
@@ -65,6 +71,7 @@ struct CueOccurrenceSheet: View {
                             Button("Move…", systemImage: "clock.arrow.circlepath") { finish(.move) }
                         }
                     }
+                    .labelStyle(CueActionLabelStyle())
                 }
                 Section {
                     Button("Edit \(routine.name)…", systemImage: "pencil") { finish(.edit) }
@@ -72,6 +79,7 @@ struct CueOccurrenceSheet: View {
                 } footer: {
                     Text(RoutineWording.sheetFooter(sourceLabel: routine.sourceLabel))
                 }
+                .labelStyle(CueActionLabelStyle())
             }
             .navigationTitle(routine.name)
             #if os(iOS)
@@ -87,5 +95,16 @@ struct CueOccurrenceSheet: View {
     private func finish(_ action: Action) {
         onAction(action)
         dismiss()
+    }
+}
+
+private struct CueActionLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Label {
+            configuration.title.foregroundStyle(.primary)
+        } icon: {
+            configuration.icon.foregroundStyle(.tint)
+        }
+        .labelStyle(.titleAndIcon)
     }
 }

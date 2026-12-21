@@ -30,7 +30,7 @@ struct WakeSourceView: View {
             }
 
             Section {
-                selectableRow(title: "None", subtitle: "Nothing", systemImage: "bell.slash",
+                selectableRow(title: "None", subtitle: nil, systemImage: "bell.slash",
                               selected: wake.source(for: slot) == nil) {
                     wake.clear(slot)
                 }
@@ -40,7 +40,7 @@ struct WakeSourceView: View {
 
             Section("Podcasts") {
                 if library.podcasts.isEmpty {
-                    Text("No podcasts yet — add one below or in the Podcasts tab.")
+                    Text("No podcasts in Library.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
                 ForEach(library.podcasts) { podcast in
@@ -128,7 +128,7 @@ struct WakeSourceView: View {
         )
     }
 
-    private func selectableRow(title: String, subtitle: String, systemImage: String,
+    private func selectableRow(title: String, subtitle: String?, systemImage: String,
                                selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
@@ -140,11 +140,13 @@ struct WakeSourceView: View {
         .buttonStyle(.plain)
     }
 
-    private func rowContent(title: String, subtitle: String, selected: Bool) -> some View {
+    private func rowContent(title: String, subtitle: String?, selected: Bool) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).foregroundStyle(.primary).lineLimit(1)
-                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(title).foregroundStyle(.primary)
+                if let subtitle {
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if selected {

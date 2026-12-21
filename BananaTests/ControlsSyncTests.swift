@@ -400,11 +400,47 @@ final class PendingSeriesRemovalTests: XCTestCase {
 final class CueTimeTextTests: XCTestCase {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "America/New_York")!; return c }
 
+    func testClockCueSeparatesTheOccurrenceFromItsOwnRegularSlot() throws {
+        let slots: [CueTimeText.Slot] = [("main", [], 21, 0), ("morning", [2, 3, 4, 5, 6], 8, 15)]
+        func schedule(_ slot: String, _ day: Int, _ hour: Int, _ minute: Int) throws -> (heading: String?, detail: String) {
+            let start = try XCTUnwrap(calendar.date(from: DateComponents(year: 2026, month: 10, day: day, hour: hour, minute: minute)))
+            return try XCTUnwrap(CueTimeText.schedule(at: start, slotID: slot, slots: slots,
+                                                       weekdayLabel: { _ in "weekdays" }, calendar: calendar))
+        }
+        let regular = try schedule("main", 2, 21, 0)
+        XCTAssertNil(regular.heading)
+        XCTAssertEqual(regular.detail, "Every day")
+        XCTAssertEqual(try schedule("morning", 2, 8, 15).detail, "Weekdays")
+        let moved = try schedule("morning", 2, 8, 45)
+        XCTAssertEqual(moved.heading, "This occurrence")
+        let clock = Date(timeIntervalSinceReferenceDate: 29700)
+        let time = clock.formatted(Date.FormatStyle(date: .omitted, time: .shortened, timeZone: .gmt))
+        XCTAssertEqual(moved.detail, "Regular schedule\nWeekdays at \(time)")
+        XCTAssertEqual(try schedule("morning", 3, 8, 15).detail, "Regular schedule\nWeekdays")
+        XCTAssertEqual(try schedule("extra:one", 2, 19, 30).heading, "Additional occurrence")
+    }
+
     func testTheDayIsSaidPlainly() {
         let now = calendar.date(from: DateComponents(year: 2026, month: 10, day: 1, hour: 22))!
         let tomorrow = calendar.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 7, minute: 10))!
+        XCTAssertEqual(CueTimeText.occurrenceTime(nil), "No fixed time")
+        XCTAssertEqual(CueTimeText.occurrenceTime(now), now.formatted(date: .omitted, time: .shortened))
         XCTAssertEqual(CueTimeText.day(now, now: now, calendar: calendar), "Today")
         XCTAssertTrue(CueTimeText.day(tomorrow, now: now, calendar: calendar).hasPrefix("Tomorrow, "))
+    }
+
+    func testWakeSummaryFollowsThePlannedDays() {
+        let wake = calendar.date(from: DateComponents(year: 2026, month: 10, day: 2, hour: 7, minute: 30))!
+        let bed = wake.addingTimeInterval(-8 * 3600)
+        var plan = WakePlan(days: [.init(date: wake, weekday: 6, firstMeeting: nil, wake: wake, bedtime: bed)],
+                            explanation: "Meeting schedule")
+        XCTAssertTrue(plan.displayExplanation.contains(wake.formatted(date: .omitted, time: .shortened)))
+        XCTAssertTrue(plan.displayExplanation.contains(bed.formatted(date: .omitted, time: .shortened)))
+        plan.days[0].wake = nil
+        plan.days[0].bedtime = nil
+        XCTAssertEqual(plan.displayExplanation, "No meetings planned. No wake alarm.")
+        plan.days[0].firstMeeting = wake
+        XCTAssertEqual(plan.displayExplanation, plan.explanation)
     }
 
     func testAWakeCueSaysWhatSetIt() {

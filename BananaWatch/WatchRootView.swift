@@ -227,7 +227,7 @@ struct WatchWorkoutView: View {
                         }
                         .id("history")
                     } header: {
-                        Text("Start")
+                        Text("Hold to start")
                     } footer: {
                         if !episodes.episodes.isEmpty {
                             Text("Downloaded episodes start automatically, except for swims.")
@@ -307,9 +307,11 @@ private struct WatchWorkoutStartRow: View {
             label: { holding in
                 VStack(alignment: .leading, spacing: 1) {
                     Label(type.name, systemImage: type.icon)
-                    Text(holding ? "Keep holding…" : subtitle)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                    if holding || type.swimmingLocation == .pool {
+                        Text(holding ? "Keep holding…" : "\(Self.poolLabel(episodes.poolLengthMeters)) pool")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
             }
@@ -320,11 +322,6 @@ private struct WatchWorkoutStartRow: View {
         .listRowBackground(Color.clear)
         .accessibilityLabel("Start \(type.name) workout")
         .accessibilityHint("Hold for one and a half seconds to start")
-    }
-
-    private var subtitle: String {
-        guard type.swimmingLocation == .pool else { return "Hold to start" }
-        return "Hold to start · \(Self.poolLabel(episodes.poolLengthMeters)) pool"
     }
 
     static func poolLabel(_ meters: Double) -> String {
@@ -368,8 +365,12 @@ private struct WatchMoreWorkoutsView: View {
     let types: [WatchWorkoutType]
 
     var body: some View {
-        List(types) { type in
-            WatchWorkoutStartRow(type: type)
+        List {
+            Section("Hold to start") {
+                ForEach(types) { type in
+                    WatchWorkoutStartRow(type: type)
+                }
+            }
         }
         .navigationTitle("More")
     }
@@ -645,13 +646,13 @@ private struct WorkoutMetricsPage: View {
                 if showsPace {
                     tile(paceLabel(live.pace), useMiles ? "¼ MI" : "400 M", .green)
                 }
-                tile(distanceLabel(live.distance), isPoolSwimming ? "LAPS" : "DIST", .cyan)
+                tile(distanceLabel(live.distance), isPoolSwimming ? "LAPS" : "DIST", .cyan, valueColor: .primary)
             }
             }
             HStack(spacing: 3) {
-                tile("\(Int(live.energy))", "KCAL", .yellow)
+                tile("\(Int(live.energy))", "KCAL", .yellow, valueColor: .primary)
                 if live.supportsDistanceSplits {
-                    tile(splitTileTime, splitTileLabel, .purple)
+                    tile(splitTileTime, splitTileLabel, .purple, valueColor: .primary)
                 }
             }
         }
@@ -692,11 +693,11 @@ private struct WorkoutMetricsPage: View {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    private func tile(_ value: String, _ unit: String, _ color: Color) -> some View {
+    private func tile(_ value: String, _ unit: String, _ color: Color, valueColor: Color? = nil) -> some View {
         VStack(spacing: 0) {
             Text(value)
                 .font(.system(size: 40, weight: .bold, design: .rounded).monospacedDigit())
-                .foregroundStyle(color)
+                .foregroundStyle(valueColor ?? color)
                 .contentTransition(.numericText())
                 .minimumScaleFactor(0.35).lineLimit(1)
             Text(unit)
@@ -948,23 +949,6 @@ struct WatchPodcastsView: View {
     var body: some View {
         NavigationStack {
             List {
-                #if DEBUG
-                Section("DEBUG") {
-                    Text("build \(Self.buildStamp)")
-                        .font(.caption2.weight(.semibold)).foregroundStyle(.green)
-                    Text("pool(\(episodes.workoutPodcasts.count)): \(episodes.workoutPodcasts.joined(separator: " · "))")
-                        .font(.caption2).foregroundStyle(.orange)
-                    WatchDebugClockText(
-                        currentID: audio.currentID,
-                        duration: audio.duration,
-                        clock: audio.clock)
-                    ForEach(episodes.episodes.prefix(4)) { e in
-                        Text("[\(e.podcast.prefix(12))] p=\(Int(episodes.positions[e.id] ?? -1)) d=\(Int(episodes.durations[e.id] ?? -1))")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-                #endif
-
                 if remote.isActive {
                     Section("On iPhone") {
                         Text(remote.title).font(.footnote).lineLimit(2)
@@ -1051,6 +1035,23 @@ struct WatchPodcastsView: View {
                         }
                     }
                 }
+
+                #if DEBUG
+                Section("DEBUG") {
+                    Text("build \(Self.buildStamp)")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                    Text("pool(\(episodes.workoutPodcasts.count)): \(episodes.workoutPodcasts.joined(separator: " · "))")
+                        .font(.caption2).foregroundStyle(.orange)
+                    WatchDebugClockText(
+                        currentID: audio.currentID,
+                        duration: audio.duration,
+                        clock: audio.clock)
+                    ForEach(episodes.episodes.prefix(4)) { e in
+                        Text("[\(e.podcast.prefix(12))] p=\(Int(episodes.positions[e.id] ?? -1)) d=\(Int(episodes.durations[e.id] ?? -1))")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+                #endif
             }
             .navigationTitle("Podcasts")
         }

@@ -3,7 +3,7 @@ import SwiftUI
 struct CalendarDiagnosticsView: View {
     private struct Snapshot {
         var eventCount = 0
-        var isComplete = true
+        var isComplete: Bool?
         var problems: [String] = []
         var reconciliationReport = ""
     }
@@ -45,10 +45,21 @@ struct CalendarDiagnosticsView: View {
             }
 
             Section("Last read, next 7 days") {
-                LabeledContent("Timeline events") { Text("\(snapshot.eventCount)") }
-                LabeledContent("Every calendar read") {
-                    Text(snapshot.isComplete ? "Yes" : "No — busy blocks are added but never removed")
-                        .foregroundStyle(snapshot.isComplete ? .green : .orange)
+                if google.accounts.isEmpty {
+                    Text("Not connected").foregroundStyle(.secondary)
+                } else if let complete = snapshot.isComplete {
+                    LabeledContent("Timeline events") { Text("\(snapshot.eventCount)") }
+                    LabeledContent("Every calendar read") {
+                        if !complete {
+                            Text("No — busy blocks are added but never removed").foregroundStyle(.orange)
+                        } else if google.allCalendarInfos.allSatisfy({ smart.settings.excludedCalendarIDs.contains($0.id) }) {
+                            Text("No calendars included").foregroundStyle(.secondary)
+                        } else {
+                            Text("Yes").foregroundStyle(.green)
+                        }
+                    }
+                } else {
+                    ProgressView("Reading calendars…")
                 }
                 ForEach(snapshot.problems, id: \.self) { problem in
                     Text(problem)

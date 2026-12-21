@@ -114,7 +114,6 @@ final class MailReplyFlowUITest: XCTestCase {
         launch()
         openReplyToTheNewestMessage()
         let send = any(MailID.send)
-        let archive = any(MailID.archiveOnSend)
         XCTAssertTrue(send.waitForExistence(timeout: 5), app.debugDescription)
         keep("reply-compact-blank")
         XCTAssertFalse(send.isEnabled, "Send waits until something is written")
@@ -122,7 +121,7 @@ final class MailReplyFlowUITest: XCTestCase {
         print("disabled send ink \(waiting.darkest) on \(waiting.lightest): \(waiting.contrast)")
         XCTAssertGreaterThanOrEqual(waiting.contrast, 4.5, "a Send that waits still reads")
         XCTAssertEqual(send.label, "Send and archive", "VoiceOver names what Send will do, and reads it as dimmed")
-        XCTAssertEqual(archive.value as? String, "1", "the archive-on-send preference is kept as it was")
+        XCTAssertFalse(any(MailID.archiveOnSend).exists)
         let expand = any(MailID.composerExpand)
         if expand.exists && expand.isHittable {
             expand.tap()
@@ -136,14 +135,9 @@ final class MailReplyFlowUITest: XCTestCase {
         XCTAssertTrue(send.isEnabled, "Send is ready once there are words")
         XCTAssertEqual(send.label, "Send and archive", "Send names the archive it will do")
         keep("reply-typed-archiving")
-        if archive.exists && archive.isHittable {
-            archive.switches.firstMatch.exists ? archive.switches.firstMatch.tap() : archive.tap()
-            XCTAssertEqual(archive.value as? String, "0")
-            XCTAssertEqual(send.label, "Send", "with Archive off, Send only sends")
-            keep("reply-typed-not-archiving")
-            archive.switches.firstMatch.exists ? archive.switches.firstMatch.tap() : archive.tap()
-            XCTAssertEqual(archive.value as? String, "1", "the preference is back as it was")
-        }
+        chooseReplyAction("Send")
+        keep("reply-typed-not-archiving")
+        chooseReplyAction("Send and archive")
     }
 
     func testTheReplyFieldSaysWhoItAnswersAndKeepsADraft() throws {
@@ -297,36 +291,54 @@ final class MailReplyFlowUITest: XCTestCase {
         try checkTheArchiveSymbolSitsOnSendsWord(largeText: true)
     }
 
-    private func flip(_ archive: XCUIElement) {
-        archive.switches.firstMatch.exists ? archive.switches.firstMatch.tap() : archive.tap()
+    private func chooseReplyAction(_ label: String) {
+        let send = any(MailID.send)
+        let options = any(MailID.send + ".options")
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        XCTAssertTrue(options.isHittable)
+        options.tap()
+        let choice = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", label, MailID.send)).firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5))
+        choice.tap()
+        XCTAssertTrue(waitUntil { send.label == label })
+        XCTAssertTrue(any(MailID.composerBody).exists)
     }
 
-    func testTheArchiveSwitchIsALastingPreferenceNotAChoiceForOneMessage() throws {
+    func testReplyActionPreferenceSurvivesRelaunch() throws {
         launch(remembering: true)
         openReplyToTheNewestMessage()
-        let archive = any(MailID.archiveOnSend)
-        XCTAssertTrue(archive.waitForExistence(timeout: 5), app.debugDescription)
-        let kept = try XCTUnwrap(archive.value as? String)
-        let flipped = kept == "1" ? "0" : "1"
-        flip(archive)
-        XCTAssertEqual(archive.value as? String, flipped)
+        let body = any(MailID.composerBody)
+        body.tap()
+        body.typeText("Thanks.")
+        let send = any(MailID.send)
+        let original = send.label
+        XCTAssertTrue(["Send", "Send and archive"].contains(original))
+        let changed = original == "Send" ? "Send and archive" : "Send"
+        chooseReplyAction(changed)
         app.terminate()
         launch(remembering: true)
         openReplyToTheNewestMessage()
-        let again = any(MailID.archiveOnSend)
-        XCTAssertTrue(again.waitForExistence(timeout: 5), app.debugDescription)
-        keep("archive-switch-after-relaunch")
-        XCTAssertEqual(again.value as? String, flipped, "the switch is remembered for the next reply and launch")
-        flip(again)
-        XCTAssertEqual(again.value as? String, kept, "the preference is back as it was")
+        let again = any(MailID.send)
+        XCTAssertTrue(again.waitForExistence(timeout: 5))
+        keep("reply-action-after-relaunch")
+        XCTAssertEqual(again.label, changed)
+        if !again.isEnabled {
+            let restored = any(MailID.composerBody)
+            restored.tap()
+            restored.typeText("Thanks.")
+        }
+        chooseReplyAction(original)
     }
 
-    func testSendsMenuOnlySchedulesAndASchedulePutsTheArchiveSwitchAway() throws {
+    func testSchedulingSuppressesArchivingUntilScheduleIsCleared() throws {
         launch()
         openReplyToTheNewestMessage()
         let body = any(MailID.composerBody)
         body.tap()
         body.typeText("Later")
+        let options = any(MailID.send + ".options")
+        XCTAssertTrue(options.isHittable)
+        options.tap()
         let later = any(MailID.composerSendLater)
         XCTAssertTrue(later.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(later.label, "Send later")
@@ -343,10 +355,11 @@ final class MailReplyFlowUITest: XCTestCase {
         let send = any(MailID.send)
         XCTAssertTrue(send.waitForExistence(timeout: 5))
         XCTAssertEqual(send.label, "Schedule")
-        XCTAssertFalse(any(MailID.archiveOnSend).exists, "a scheduled reply is not archived, so the switch steps away")
+        XCTAssertFalse(options.exists)
+        XCTAssertTrue(later.exists)
         keep("send-scheduled")
         any(MailID.composerScheduleClear).tap()
-        XCTAssertTrue(any(MailID.archiveOnSend).waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(options.waitForExistence(timeout: 5), app.debugDescription)
         XCTAssertEqual(send.label, "Send and archive")
     }
 }

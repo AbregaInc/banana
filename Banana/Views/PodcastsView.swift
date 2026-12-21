@@ -62,7 +62,19 @@ struct PodcastsView: View {
         Binding(get: { shell.state.library.last }, set: { shell.state.library = $0.map { [$0] } ?? [] })
     }
 
-    private var wideLayout: some View {
+    @ViewBuilder private var wideLayout: some View {
+        if shows.isEmpty {
+            #if os(macOS)
+            podcastList(wide: true)
+            #else
+            NavigationStack { podcastList(wide: true) }
+            #endif
+        } else {
+            libraryColumns
+        }
+    }
+
+    private var libraryColumns: some View {
         WorkspaceColumns {
             podcastList(wide: true)
                 .navigationSplitViewColumnWidth(min: 260, ideal: 320, max: 400)
@@ -74,8 +86,7 @@ struct PodcastsView: View {
                         PodcastDetailView(podcastID: id)
                             .id(id)
                     } else {
-                        ContentUnavailableView("Select a podcast", systemImage: "headphones",
-                            description: Text("Choose a show to browse its episodes."))
+                        ContentUnavailableView("Select a podcast", systemImage: "headphones")
                     }
                 }
                 .shellDetailToolbar()
@@ -88,7 +99,7 @@ struct PodcastsView: View {
                 if shows.isEmpty {
                     emptyState
                 } else if layoutClass == .regular {
-                    showGrid
+                    showGrid(wide: wide)
                 } else {
                     List(selection: wide ? selectionBinding : nil) {
                         ForEach(shows) { podcast in
@@ -146,13 +157,33 @@ struct PodcastsView: View {
 }
 
 extension PodcastsView {
-    var showGrid: some View {
+    func showGrid(wide: Bool) -> some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 150, maximum: 200), spacing: DS.Space.xl, alignment: .top)],
                       alignment: .leading, spacing: DS.Space.xl) {
                 ForEach(shows) { podcast in
-                    NavigationLink(value: podcast.id) {
-                        PodcastCard(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                    Group {
+                        if wide {
+                            Button {
+                                selectionBinding.wrappedValue = podcast.id
+                            } label: {
+                                PodcastCard(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                            }
+                            .overlay {
+                                if shell.state.library.last == podcast.id {
+                                    RoundedRectangle(cornerRadius: DS.Radius.chip)
+                                        .stroke(DS.Palette.accent, lineWidth: 2)
+                                        .padding(-DS.Space.xs)
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                            .accessibilityAddTraits(shell.state.library.last == podcast.id ? .isSelected : [])
+                        } else {
+                            NavigationLink(value: podcast.id) {
+                                PodcastCard(podcast: podcast, isWake: wake.isWakePodcast(podcast.id))
+                            }
+                        }
                     }
                     .buttonStyle(.plain)
                     .contextMenu {
@@ -196,13 +227,13 @@ struct PodcastCard: View {
                         Text("\(unplayed)")
                             .font(.footnote.weight(.semibold)).monospacedDigit()
                             .padding(.horizontal, DS.Space.s).padding(.vertical, DS.Space.hair)
-                            .background(DS.Palette.accent, in: Capsule())
-                            .foregroundStyle(.white)
+                            .background(Color.primary, in: Capsule())
+                            .foregroundStyle(.background)
                             .padding(DS.Space.s)
                     }
                 }
             HStack(spacing: DS.Space.xs) {
-                Text(podcast.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                Text(podcast.title).font(.subheadline.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
                 if isWake { Image(systemName: "alarm.fill").font(.caption).foregroundStyle(DS.Palette.accent) }
             }
             if let author = podcast.author {
@@ -239,14 +270,14 @@ struct PodcastRow: View {
         guard downloaded > 0 else { return base }
         return base + Text(" \u{00B7} ")
             + Text(Image(systemName: "arrow.down.circle.fill")).foregroundStyle(DS.Palette.success)
-            + Text(" \(downloaded)").foregroundStyle(DS.Palette.success)
+            + Text(" \(downloaded)").foregroundStyle(.primary)
     }
 
     var body: some View {
         HStack(spacing: DS.Space.m) {
             Artwork(url: podcast.artworkURL, size: 56, fallbackSeed: podcast.title)
             VStack(alignment: .leading, spacing: 2) {
-                Text(podcast.title).font(.headline).lineLimit(1)
+                Text(podcast.title).font(.headline).fixedSize(horizontal: false, vertical: true)
                 if let author = podcast.author {
                     Text(author).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -263,8 +294,8 @@ struct PodcastRow: View {
                 Text("\(unplayed)")
                     .font(.footnote.weight(.semibold)).monospacedDigit()
                     .padding(.horizontal, DS.Space.s).padding(.vertical, DS.Space.hair)
-                    .background(DS.Palette.accent.opacity(DS.Tint.soft), in: Capsule())
-                    .foregroundStyle(DS.Palette.accent)
+                    .background(.quaternary, in: Capsule())
+                    .foregroundStyle(.primary)
             }
         }
         .padding(.vertical, 4)

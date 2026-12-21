@@ -5,9 +5,10 @@ struct TimingFields: View {
     @Binding var time: Date
     var others: [TimingAnchor.Moment] = []
     var showsOwnTime = true
+    var dateOnly = false
 
     private enum Mode: String, CaseIterable, Identifiable {
-        case time = "At a time", around = "Around something"
+        case time = "At a time", around = "Relative"
         var id: String { rawValue }
     }
 
@@ -25,14 +26,15 @@ struct TimingFields: View {
 
     var body: some View {
         Picker("When", selection: mode) {
-            ForEach(Mode.allCases) { Text($0.rawValue).tag($0) }
+            ForEach(Mode.allCases) { Text(dateOnly && $0 == .time ? "Date only" : $0.rawValue).tag($0) }
         }
         .pickerStyle(.segmented)
         .accessibilityIdentifier("timing.mode")
         if let current = anchor {
-            Picker("Around", selection: Binding(get: { current.moment }, set: { anchor?.moment = $0 })) {
+            Picker("Based on", selection: Binding(get: { current.moment }, set: { anchor?.moment = $0 })) {
                 ForEach(moments, id: \.self) { Text(Self.name($0)).tag($0) }
             }
+            .tint(.secondary)
             .accessibilityIdentifier("timing.moment")
             Picker("Before or after", selection: Binding(get: { current.relation }, set: { anchor?.relation = $0 })) {
                 Text("After").tag(TimingAnchor.Relation.after)
@@ -46,11 +48,12 @@ struct TimingFields: View {
                                       : AnchoredTiming.duration(minutes)).tag(minutes)
                 }
             }
+            .tint(.secondary)
             .accessibilityIdentifier("timing.minutes")
-            Toggle("If it doesn\u{2019}t happen, still remind me",
+            Toggle(dateOnly ? "Fall back to the due date" : "Use the usual time if it doesn’t happen",
                    isOn: Binding(get: { current.fallback == .usualTime }, set: { anchor?.fallback = $0 ? .usualTime : .skip }))
             if current.fallback == .usualTime, showsOwnTime {
-                TimeField("At", selection: $time)
+                TimeField("Usual time", selection: $time)
             }
         } else if showsOwnTime {
             TimeField("Time", selection: $time)

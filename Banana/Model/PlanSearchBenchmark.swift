@@ -64,7 +64,8 @@ enum PlanSearchBenchmark {
         }
         for i in 0..<5 { rows[i].title = "Review" }
         rows[0].title = "Zircon review"
-        rows[1].meeting?.searchDetails = (rows[1].meeting?.searchDetails ?? "") + "\nhandover"
+        let details = rows[1].meeting?.searchDetails ?? ""
+        rows[1].meeting?.searchDetails = details + "\nhandover"
         rows[2].meeting?.address = "Atrium"
         rows[3].meeting?.searchDetails = "Noor Haddad\nnoor@plan.example"
         rows[4].meeting?.searchDetails = "Opal"

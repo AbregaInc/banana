@@ -1,6 +1,10 @@
 #if BANANA_MODULE_FOOD
 #if os(iOS) || os(macOS)
 import SwiftUI
+#if os(iOS)
+import Combine
+import UIKit
+#endif
 
 struct FoodTextCaptureView: View {
     @EnvironmentObject private var wellness: WellnessStore
@@ -21,6 +25,7 @@ struct FoodTextCaptureView: View {
     @State private var confirmed: Bool
     @State private var hasParsed: Bool
     @State private var openRows: Set<UUID> = []
+    @State private var nutrientRows: Set<UUID> = []
     @State private var parsedPhrase = ""
     @State private var parsedItems: [ResolvedFoodItem] = []
     @State private var usualNow: [UsualFoods.Food] = []
@@ -35,7 +40,7 @@ struct FoodTextCaptureView: View {
 
     @State private var scanRequest: ItemRequest?
     @State private var scanReplaced: [UUID: ScanReplacement] = [:]
-    @State private var scanToast: String?
+    @State private var scanToastHost = UUID()
     @State private var scannedRow: UUID?
     @ObservedObject private var myFoods = MyFoodsStore.shared
     @State private var searchRequest: ItemRequest?
@@ -190,6 +195,7 @@ struct FoodTextCaptureView: View {
                 .disabled(nextField() == nil)
             Spacer()
             Button("Done") { focus = nil }
+                .accessibilityIdentifier("foodText.keyboard.done")
         }
     }
     #endif
@@ -223,6 +229,14 @@ struct FoodTextCaptureView: View {
                 NavigationStack {
                     ScrollViewReader { proxy in
                         Form { editorFields }
+                            #if os(iOS)
+                            .onChange(of: focus) { _, target in
+                                if case let .name(id) = target { proxy.scrollTo(id, anchor: .top) }
+                            }
+                            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                                if case let .name(id) = focus { proxy.scrollTo(id, anchor: .top) }
+                            }
+                            #endif
                             .onChange(of: scannedRow) { _, id in
                                 guard let id else { return }
                                 withAnimation { proxy.scrollTo(id, anchor: .top) }
@@ -263,7 +277,7 @@ struct FoodTextCaptureView: View {
             guard parseOnOpen, !hasParsed else { return }
             await parse()
         }
-        .toastHost()
+        .toastHost(hostID: scanToastHost)
         .alert("Couldn’t save meal", isPresented: Binding(get: { copySaveError != nil }, set: { if !$0 { copySaveError = nil } })) {
             Button("OK") { copySaveError = nil }
         } message: { Text(copySaveError ?? "") }
@@ -448,35 +462,36 @@ struct FoodTextCaptureView: View {
 
     private func itemRow(_ row: Binding<EditableFoodRow>) -> some View {
         let id = row.wrappedValue.id
-        let isOpen = openRows.contains(id)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button {
-                    withAnimation(.snappy(duration: 0.2)) {
-                        if isOpen { openRows.remove(id) } else { openRows.insert(id) }
+        return Group {
+            if openRows.contains(id) {
+                editor(row)
+            } else {
+                HStack {
+                    Button {
+                        withAnimation(.snappy(duration: 0.2)) { _ = openRows.insert(id) }
+                    } label: {
+                        collapsedLine(row.wrappedValue)
                     }
-                } label: {
-                    collapsedLine(row.wrappedValue, isOpen: isOpen)
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint(isOpen ? "Collapses this item" : "Opens this item for editing")
-                if embedded {
-                    Button(role: .destructive) {
-                        openRows.remove(id)
-                        rows.removeAll { $0.id == id }
-                    } label: { Image(systemName: "trash") }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Remove \(row.wrappedValue.name)")
-                    .accessibilityIdentifier("foodText.remove.\(id)")
+                    .accessibilityHint("Opens this item for editing")
+                    if embedded {
+                        Button(role: .destructive) {
+                            rows.removeAll { $0.id == id }
+                        } label: {
+                            Image(systemName: "trash")
+                                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Remove \(row.wrappedValue.name)")
+                        .accessibilityIdentifier("foodText.remove.\(id)")
+                    }
                 }
             }
-
-            if isOpen { editor(row).padding(.top, DS.Space.m) }
         }
         .padding(.vertical, DS.Space.hair)
     }
 
-    private func collapsedLine(_ row: EditableFoodRow, isOpen: Bool) -> some View {
+    private func collapsedLine(_ row: EditableFoodRow) -> some View {
         HStack(spacing: DS.Space.m) {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 Text(row.name.isEmpty ? "New item" : row.name)
@@ -486,13 +501,9 @@ struct FoodTextCaptureView: View {
                 } else if PortionScaling.isImplausible(row.macros) {
                     Text("Check the portion \u{2014} over 2,000 kcal").font(.caption).foregroundStyle(DS.Palette.warning)
                 } else if let reason = row.guessReason {
-                    if isOpen {
-                        Text(reason).font(.caption.weight(.semibold)).foregroundStyle(DS.Palette.warning)
-                    } else {
-                        Text("\(Text(reason).foregroundStyle(DS.Palette.warning).fontWeight(.semibold)) \u{00B7} \(row.macroLine)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                } else if !isOpen {
+                    Text("\(Text(reason).foregroundStyle(DS.Palette.warning).fontWeight(.semibold)) \u{00B7} \(row.macroLine)")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
                     Text(row.macroLine).font(.caption).foregroundStyle(.secondary)
                 }
             }
@@ -505,59 +516,117 @@ struct FoodTextCaptureView: View {
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.semibold))
                 .foregroundStyle(.tertiary)
-                .rotationEffect(.degrees(isOpen ? 90 : 0))
         }
+        .frame(minHeight: DS.Row.minHeight)
         .contentShape(.rect)
     }
 
     @ViewBuilder
     private func editor(_ row: Binding<EditableFoodRow>) -> some View {
         let id = row.wrappedValue.id
-        let amountFirst = row.wrappedValue.needsAmount
-            || (row.wrappedValue.source == .database && !row.wrappedValue.isConfident)
-        VStack(alignment: .leading, spacing: 10) {
-            if amountFirst {
-                amountBlock(row)
-                nameField(row)
-            } else {
-                nameField(row)
-                amountBlock(row)
+        VStack(alignment: .leading, spacing: DS.Space.s) {
+            HStack(spacing: DS.Space.xs) {
+                Button {
+                    withAnimation(.snappy(duration: 0.2)) { _ = openRows.remove(id) }
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Collapse item")
+                .accessibilityValue(row.wrappedValue.name)
+                .accessibilityIdentifier("foodText.collapse")
+                HStack(spacing: DS.Space.xs) {
+                    TextField("New item", text: row.name, axis: .vertical)
+                        .font(.body.weight(.semibold))
+                        .textFieldStyle(.plain)
+                        .lineLimit(nil)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .submitLabel(.done)
+                        .focused($focus, equals: .name(id))
+                        .onSubmit { focus = nil }
+                        #if os(iOS)
+                        .textInputAutocapitalization(.never)
+                        #else
+                        .labelsHidden()
+                        #endif
+                        .accessibilityLabel("Food name")
+                        .accessibilityIdentifier("foodText.name")
+                    if focus != .name(id) {
+                        Image(systemName: "pencil").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                .frame(minHeight: DS.Row.minHeight)
+                .contentShape(Rectangle())
+                .onTapGesture { focus = .name(id) }
+                itemMenu(id, name: row.wrappedValue.name)
             }
+            if let reason = row.wrappedValue.guessReason, !row.wrappedValue.needsAmount {
+                Text(reason).font(.caption.weight(.semibold)).foregroundStyle(DS.Palette.warning)
+            }
+            Divider()
+            nutritionField("Calories", value: vouching(row, \.calories), suffix: "kcal", field: .calories(id))
+            amountBlock(row)
             if PortionScaling.isImplausible(row.wrappedValue.macros) {
                 Label("Over 2,000 kcal for one item \u{2014} check the portion.", systemImage: "exclamationmark.triangle.fill")
                     .font(.footnote)
                     .foregroundStyle(DS.Palette.warning)
             }
             Divider()
-            nutritionField("Calories", value: vouching(row, \.calories), suffix: "kcal", field: .calories(id))
-            nutritionField("Protein", value: vouching(row, \.proteinGrams), suffix: "g", field: .protein(id))
-            nutritionField("Carbs", value: vouching(row, \.carbohydrateGrams), suffix: "g", field: .carbs(id))
-            nutritionField("Fat", value: vouching(row, \.fatGrams), suffix: "g", field: .fat(id))
-            if embedded {
-                rowActions(id, name: row.wrappedValue.name)
-                    .buttonStyle(.inline)
-                    .padding(.top, DS.Space.hair)
-            } else {
-                HStack {
-                    Spacer()
-                    itemMenu(id, name: row.wrappedValue.name)
-                }
-            }
+            nutrientFields(row)
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(row.wrappedValue.name)
         .accessibilityIdentifier("foodText.editor")
     }
 
-    private func nameField(_ row: Binding<EditableFoodRow>) -> some View {
-        LabeledContent("Name") {
-            TextField("Food", text: row.name)
-                .multilineTextAlignment(.trailing)
-                .focused($focus, equals: .name(row.wrappedValue.id))
-                #if os(iOS)
-                .textInputAutocapitalization(.never)
-                #endif
-                .accessibilityIdentifier("foodText.name")
+    private func nutrientFields(_ row: Binding<EditableFoodRow>) -> some View {
+        let id = row.wrappedValue.id
+        let expanded = nutrientRows.contains(id)
+        let macros = row.wrappedValue.macros
+        return VStack(alignment: .leading, spacing: DS.Space.s) {
+            Button {
+                withAnimation(.snappy(duration: 0.2)) {
+                    if expanded { nutrientRows.remove(id) } else { nutrientRows.insert(id) }
+                }
+            } label: {
+                HStack {
+                    if expanded {
+                        Text("Nutrients").font(.subheadline.weight(.medium))
+                    } else {
+                        WrappingLayout(spacing: DS.Space.l, lineSpacing: DS.Space.s, fitsWidth: true) {
+                            nutrient("Protein", grams: macros.proteinGrams)
+                            nutrient("Carbs", grams: macros.carbohydrateGrams)
+                            nutrient("Fat", grams: macros.fatGrams)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: expanded ? "chevron.up" : "chevron.down")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: DS.Row.minHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(expanded ? "Hides nutrient fields" : "Edit nutrients")
+            .accessibilityIdentifier("foodText.nutrients")
+            if expanded {
+                nutritionField("Protein", value: vouching(row, \.proteinGrams), suffix: "g", field: .protein(id))
+                nutritionField("Carbs", value: vouching(row, \.carbohydrateGrams), suffix: "g", field: .carbs(id))
+                nutritionField("Fat", value: vouching(row, \.fatGrams), suffix: "g", field: .fat(id))
+            }
+        }
+    }
+
+    private func nutrient(_ title: String, grams: Double) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.hair) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text("\(grams.formatted(.number.precision(.fractionLength(0...1)))) g")
+                .font(.subheadline.monospacedDigit())
         }
     }
 
@@ -569,8 +638,8 @@ struct FoodTextCaptureView: View {
                     .font(.caption)
                     .foregroundStyle(DS.Palette.warning)
                     .accessibilityIdentifier("foodText.needsAmount")
-            } else {
-                Text(row.wrappedValue.serving)
+            } else if let detail = FoodSearch.portionDetail(row.wrappedValue.amount, saved: row.wrappedValue.serving) {
+                Text(detail)
                     .font(.caption)
                     .foregroundStyle(row.wrappedValue.isConfident ? Color.secondary : DS.Palette.warning)
                     .accessibilityIdentifier("foodText.servingText")
@@ -588,38 +657,6 @@ struct FoodTextCaptureView: View {
     private static func firstToOpen(_ rows: [EditableFoodRow]) -> Set<UUID> {
         guard let row = rows.first(where: \.needsAmount) ?? rows.first(where: { !$0.isConfident }) else { return [] }
         return [row.id]
-    }
-
-    private func rowActions(_ id: UUID, name: String) -> some View {
-        HStack(spacing: DS.Space.l) {
-            Button {
-                focus = nil
-                scanRequest = ItemRequest(target: id)
-            } label: {
-                Label("Scan", systemImage: "barcode.viewfinder")
-            }
-            .accessibilityLabel("Scan its package")
-            .accessibilityIdentifier("foodText.scanItem")
-            .accessibilityValue(name)
-            Button {
-                focus = nil
-                searchRequest = ItemRequest(target: id)
-            } label: {
-                Label("Search", systemImage: "magnifyingglass")
-            }
-            .accessibilityLabel("Search for it")
-            .accessibilityIdentifier("foodText.searchItem")
-            Spacer(minLength: DS.Space.s)
-            Button(role: .destructive) {
-                openRows.remove(id)
-                rows.removeAll { $0.id == id }
-            } label: {
-                Text("Delete item")
-            }
-            .accessibilityIdentifier("foodText.deleteItem")
-        }
-        .labelStyle(.titleAndIcon)
-        .lineLimit(1)
     }
 
     private func itemMenu(_ id: UUID, name: String) -> some View {
@@ -670,7 +707,7 @@ struct FoodTextCaptureView: View {
                                           set: { row.wrappedValue.setAmount($0); row.wrappedValue.vouch() }),
                           units: row.wrappedValue.units,
                           serving: row.wrappedValue.baseServing,
-                          focus: $focus, field: .amount(row.wrappedValue.id), title: "Amount")
+                          focus: $focus, field: .amount(row.wrappedValue.id), title: "Portion")
     }
 
     private func applySearch(_ item: MealItem, replacing target: UUID?) {
@@ -710,9 +747,8 @@ struct FoodTextCaptureView: View {
         openRows.insert(row.id)
         if row.needsAmount { focus = .amount(row.id) }
         scannedRow = row.id
-        scanToast = message
         Task {
-            await ToastCenter.shared.offerUndo(message) { @MainActor in
+            await ToastCenter.shared.offerUndo(message, hostID: scanToastHost) { @MainActor in
                 rows = before
                 openRows = beforeOpen
                 scanReplaced = beforeReplaced
@@ -722,8 +758,8 @@ struct FoodTextCaptureView: View {
     }
 
     private func closeScanToast() {
-        guard let scanToast, ToastCenter.shared.toast?.message == scanToast else { return }
-        ToastCenter.shared.dismiss()
+        guard let toast = ToastCenter.shared.toast, toast.hostID == scanToastHost else { return }
+        ToastCenter.shared.dismiss(ifMatching: toast.id)
     }
 
     private func nutritionField(_ title: String, value: Binding<Double>, suffix: String, field: Field) -> some View {
@@ -738,7 +774,8 @@ struct FoodTextCaptureView: View {
                 #endif
                 .multilineTextAlignment(.trailing).frame(width: 90)
                 .focused($focus, equals: field)
-            Text(suffix).foregroundStyle(.secondary).frame(width: 32, alignment: .leading)
+                .accessibilityLabel(title)
+            Text(suffix).foregroundStyle(.secondary).frame(minWidth: 32, alignment: .leading)
         }
     }
 
@@ -746,9 +783,12 @@ struct FoodTextCaptureView: View {
         var order: [Field] = isEditingExisting ? [.mealName] : [.phrase, .mealName]
         for row in rows where openRows.contains(row.id) {
             order.append(.name(row.id))
+            order.append(.calories(row.id))
             if !row.isWeighed { order.append(.serving(row.id)) }
             order.append(.amount(row.id))
-            order += [.calories(row.id), .protein(row.id), .carbs(row.id), .fat(row.id)]
+            if nutrientRows.contains(row.id) {
+                order += [.protein(row.id), .carbs(row.id), .fat(row.id)]
+            }
         }
         return order
     }

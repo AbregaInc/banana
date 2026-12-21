@@ -25,6 +25,7 @@ final class CueTimeUITest: XCTestCase {
 
         let sheetTime = app.staticTexts["cueSheet.time"]
         XCTAssertTrue(sheetTime.waitForExistence(timeout: 3), "the tap opens the moment, with its time")
+        XCTAssertEqual(app.staticTexts["cueSheet.reason"].firstMatch.label, "Every day")
         XCTAssertTrue(sheetTime.label.contains(":"), sheetTime.label)
         XCTAssertTrue(app.buttons["Skip this one"].exists || app.buttons["Restore"].exists)
         app.buttons["sheet.close"].tap()

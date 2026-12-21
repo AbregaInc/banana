@@ -364,6 +364,15 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(day.waitForExistence(timeout: 5), app.debugDescription)
         day.tap()
         XCTAssertTrue(any(app, "calendar.day.items.list").waitForExistence(timeout: 5), "the day's list")
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("zzznomatchingdayitem")
+        let empty = any(app, "calendar.day.noMatches")
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        shot("day-no-matches")
+        search.buttons.firstMatch.tap()
+        XCTAssertTrue(empty.waitForNonExistence(timeout: 5))
     }
 
     func testALonePageHasNoShortcutButKeepsSettingsOneTapAway() throws {
@@ -539,6 +548,39 @@ final class BottomBarShellUITest: XCTestCase {
         XCTAssertTrue(app.navigationBars.firstMatch.buttons["Cancel"].waitForExistence(timeout: 5)
                       || app.buttons["Cancel"].firstMatch.waitForExistence(timeout: 2),
                       "the reminder sheet didn't open")
+    }
+
+    func testLargeTextMiniPlayerPreservesSelectionAndTransport() throws {
+        let app = try launch(["--tab", "plan", "--sample-episode", "--sample-playing",
+                              "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityL"])
+        let chip = app.buttons["shell.player.chip"]
+        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        let selection = chip.label
+        chip.tap()
+        let open = app.buttons["shell.player.open"]
+        let play = app.buttons["shell.player.play"]
+        let fold = app.buttons["shell.player.hide"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        XCTAssertFalse(open.label.isEmpty)
+        XCTAssertEqual(selection, "Player, " + open.label)
+        XCTAssertEqual(play.label, "Pause")
+        XCTAssertFalse(open.frame.intersects(play.frame))
+        XCTAssertFalse(open.frame.intersects(fold.frame))
+        XCTAssertFalse(play.frame.intersects(fold.frame))
+        if app.frame.height > app.frame.width {
+            XCTAssertGreaterThanOrEqual(fold.frame.minY, play.frame.maxY)
+        }
+        shot("player-accessibility-size")
+        play.tap()
+        XCTAssertTrue(waitUntil { play.label == "Play" })
+        fold.tap()
+        XCTAssertTrue(chip.waitForExistence(timeout: 5))
+        XCTAssertEqual(chip.label, selection)
+        XCTAssertEqual(app.buttons["shell.player.chip.play"].label, "Play")
+        chip.tap()
+        XCTAssertTrue(open.waitForExistence(timeout: 5))
+        open.tap()
+        XCTAssertTrue(app.sliders["player.scrubber"].waitForExistence(timeout: 5))
     }
 
     func testThePlayerStartsFoldedInTheFieldOpensFoldsAndASwipeStopsIt() throws {

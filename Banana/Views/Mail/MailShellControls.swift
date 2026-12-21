@@ -235,7 +235,7 @@ struct MailActionsMenu: View {
             Button { session.act(archive.action) } label: { Label(archive.title, systemImage: archive.icon) }
                 .disabled(!state.canArchive)
             if !state.targetIsWhatsApp {
-                Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+                Button { session.act(.toggleStar) } label: { Label(state.star.title, systemImage: state.star.icon) }
                     .disabled(!state.canToggleStar)
             }
             Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }

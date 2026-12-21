@@ -163,6 +163,23 @@ struct WakePlan: Codable, Equatable {
     var days: [Day]
     var explanation: String
 
+    var displayExplanation: String {
+        guard let first = days.first, days.allSatisfy({ $0.firstMeeting == nil }) else { return explanation }
+        guard let wake = first.wake else {
+            return days.allSatisfy { $0.wake == nil } ? "No meetings planned. No wake alarm." : "No meetings planned."
+        }
+        let wakeTime = wake.formatted(date: .omitted, time: .shortened)
+        guard days.allSatisfy({ $0.wake?.formatted(date: .omitted, time: .shortened) == wakeTime }) else {
+            return "No meetings planned."
+        }
+        let summary = "No meetings planned. Wake at \(wakeTime)."
+        guard let bedTime = first.bedtime?.formatted(date: .omitted, time: .shortened),
+              days.allSatisfy({ $0.bedtime?.formatted(date: .omitted, time: .shortened) == bedTime }) else {
+            return summary
+        }
+        return summary + " Bed by \(bedTime)."
+    }
+
     var alarmEntries: [(minutes: Int, weekdays: [Int])] {
         var minuteForWeekday: [Int: Int] = [:]
         for day in days {

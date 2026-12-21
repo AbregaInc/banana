@@ -103,6 +103,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
     private var shownWindow: MailOrderKey?
     private var shownViewKey: String?
     private var displayDay: Date?
+    private var showingDrafts = false
     private var pendingViewport: MailViewport?
     private var viewportDeliveryScheduled = false
 
@@ -257,6 +258,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
         let day = Calendar.current.startOfDay(for: now)
         let dayChanged = displayDay != nil && displayDay != day
         displayDay = day
+        let inDrafts = session.scope.isDrafts
+        let mailboxChanged = showingDrafts != inDrafts
+        showingDrafts = inDrafts
         lazy var dates = MailDateText.Rows(now: now)
         snapshotGeneration &+= 1
         let generation = snapshotGeneration
@@ -270,9 +274,9 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
             if existing != row {
                 if existing != nil { changed.append(row.id) }
                 rows[row.id] = row
-                displays[row.id] = MailRowDisplay(row, dates: dates)
-            } else if dayChanged {
-                let updated = MailRowDisplay(row, dates: dates)
+                displays[row.id] = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
+            } else if dayChanged || mailboxChanged {
+                let updated = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
                 if displays[row.id] != updated {
                     displays[row.id] = updated
                     changed.append(row.id)
@@ -489,7 +493,7 @@ final class MailListCoordinator: NSObject, UICollectionViewDelegate {
                 finished(true)
             }
             star.image = UIImage(systemName: row.isStarred ? "star.slash" : "star")
-            star.backgroundColor = UIColor(DS.Palette.accent)
+            star.backgroundColor = UIColor(DS.Mail.star)
             actions.append(star)
         }
         let configuration = UISwipeActionsConfiguration(actions: actions)

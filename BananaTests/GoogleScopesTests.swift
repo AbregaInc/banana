@@ -1,6 +1,15 @@
 import XCTest
 
 final class GoogleScopesTests: XCTestCase {
+    func testServiceNamesDescribeOnlyTheStandardRequest() {
+        #if BANANA_PUBLIC
+        XCTAssertEqual(GoogleScopes.serviceNames, ["Calendar"])
+        #else
+        XCTAssertEqual(GoogleScopes.serviceNames, ["Calendar", "Email", "Contacts"])
+        #endif
+        XCTAssertEqual(GoogleScopes.serviceNames.count, GoogleScopes.permissions.count)
+    }
+
     func testCalendarAndEmailConsentAsksForExactlyTheVerifiedSet() {
         XCTAssertEqual(GoogleScopes.all, [
             "https://www.googleapis.com/auth/calendar.calendarlist.readonly",

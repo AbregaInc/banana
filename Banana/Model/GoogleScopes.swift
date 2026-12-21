@@ -55,6 +55,10 @@ extension GoogleScopes {
 
     static var permissions: [Permission] { Permission.allCases.filter { !$0.scopes.isEmpty } }
 
+    static var serviceNames: [String] {
+        permissions.map { $0 == .gmail ? "Email" : $0.title }
+    }
+
     enum SignInRequest {
         case standard
         case calendarAndEmail

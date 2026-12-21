@@ -825,7 +825,7 @@ final class VoiceNoteStore: ObservableObject {
                             noteID: note.id, previousID: note.reminderID,
                             title: self.reminderTitle(note), notes: self.reminderBody(note),
                             stillCurrent: { self.note(note.id) == note }) else {
-                            self.reminderWriteError = "Your notes are saved. Apple Reminders write-back is pending."
+                            self.reminderWriteError = "Notes saved. Reminders sync pending."
                             continue
                         }
                         if let saved = try self.repository?.acknowledgeReminder(for: note, identifier: id) {
@@ -839,7 +839,7 @@ final class VoiceNoteStore: ObservableObject {
                 }
                 if try self.repository?.pendingReminders(limit: 1).isEmpty == true { self.reminderWriteError = nil }
             } catch {
-                self.reminderWriteError = "Your note is saved. Reminders write-back is pending and will retry. \(error.localizedDescription)"
+                self.reminderWriteError = "Note saved. Reminders sync pending. \(error.localizedDescription)"
             }
         }
     }

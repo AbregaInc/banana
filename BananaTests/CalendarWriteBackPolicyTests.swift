@@ -1,6 +1,33 @@
 import XCTest
 
 final class CalendarWriteBackPolicyTests: XCTestCase {
+    func testTaskCalendarChoiceKeepsTheAccountAndAvoidsRepeatingItsName() {
+        XCTAssertEqual(TaskCalendarChoice.label(title: "Home", sourceTitle: "Google · Home"), "Google · Home")
+        XCTAssertEqual(TaskCalendarChoice.label(title: "Home", sourceTitle: "Google · Work"), "Home\nGoogle · Work")
+        XCTAssertEqual(TaskCalendarChoice.label(title: "Home", sourceTitle: ""), "Home")
+        XCTAssertEqual(TaskCalendarChoice.label(title: "Work", sourceTitle: "Work"), "Work")
+    }
+
+    func testSameNamedTaskCalendarsKeepTheirIdentitiesAcrossReordering() {
+        let choices = [("first", "Project", "Studio East"), ("second", "Project", "Studio East"),
+                       ("west", "Project", "Studio West"), ("review", "Project review", "Studio East")]
+        let labels = TaskCalendarChoice.labels(choices, identity: { $0 })
+        XCTAssertEqual(labels, TaskCalendarChoice.labels(Array(choices.reversed()), identity: { $0 }))
+        XCTAssertEqual(Set(labels.values).count, choices.count)
+        XCTAssertEqual(labels["first"], "Project\nStudio East\nCalendar ID: first")
+        XCTAssertEqual(labels["second"], "Project\nStudio East\nCalendar ID: second")
+        XCTAssertEqual(labels["west"], "Project\nStudio West")
+        XCTAssertEqual(labels["review"], "Project review\nStudio East")
+    }
+
+    func testCalendarLabelCanWrapAtSeparatorsWithoutLosingIdentity() {
+        let name = "Planning and operations\nnoor@research.example"
+        let displayed = TaskCalendarChoice.wrappingLabel(name)
+        XCTAssertEqual(displayed, "Planning and operations\nnoor@\u{200B}research.\u{200B}example")
+        XCTAssertEqual(displayed.replacingOccurrences(of: "\u{200B}", with: ""), name)
+        XCTAssertEqual(TaskCalendarChoice.wrappingLabel("School\nStudio East"), "School\nStudio East")
+    }
+
     func testVariantsUseDistinctMarkersAndMigrateLegacyClaimsSafely() {
         XCTAssertEqual(CalendarWriteBackVariant.production.markerScheme, "banana")
         XCTAssertEqual(CalendarWriteBackVariant.beta.markerScheme, "banana-beta")

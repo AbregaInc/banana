@@ -122,7 +122,7 @@ enum DS {
             static let wake = Color.indigo
             static let podcasts = Color.purple
             static let workouts = Color.green
-            static let food = Color.orange
+            static let food = Color.purple
             static let system = Color.gray
             static let mail = Color.brown
         }
@@ -242,6 +242,7 @@ enum DS {
     }
 
     enum Mail {
+        static let star = Color.orange
         static let gutter: CGFloat = 20
         static let cursorSpine: CGFloat = Event.spineWidth
         #if os(macOS)

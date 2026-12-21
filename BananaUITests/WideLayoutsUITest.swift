@@ -55,6 +55,10 @@ final class WideLayoutsUITest: XCTestCase {
         XCTAssertGreaterThan(cards.count, 2)
         XCTAssertEqual(cards.element(boundBy: 0).frame.minY, cards.element(boundBy: 1).frame.minY, accuracy: 2)
         XCTAssertLessThan(cards.element(boundBy: 0).frame.maxX, cards.element(boundBy: 1).frame.minX)
+        card.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["library.episodes.scope"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(card.isSelected)
+        keep(app, "selected-show")
     }
 
     func testRoutinesIsAColumnInTheMiddle() {

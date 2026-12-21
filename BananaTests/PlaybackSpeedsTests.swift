@@ -1,6 +1,10 @@
 import XCTest
 
 final class PlaybackSpeedsTests: XCTestCase {
+    func testPlayerSpeedMenuSourceOrder() {
+        XCTAssertEqual(PlaybackSpeeds.options, [0.8, 1, 1.25, 1.5, 1.75, 2, 2.5, 3])
+    }
+
     func testTheWatchOffersTheSpeedsItCanPlay() {
         XCTAssertEqual(PlaybackSpeeds.watchOptions, [0.8, 1.0, 1.25, 1.5, 1.75, 2.0])
         XCTAssertEqual(PlaybackSpeeds.onWatch(3.0), 2.0, "a show set to 3× on the phone plays at 2× on the Watch")

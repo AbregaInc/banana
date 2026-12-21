@@ -62,6 +62,7 @@ final class CalendarColorAssignmentTests: XCTestCase {
     func testThePaletteIsEighteenHuesNoTwoAlike() {
         let palette = CalendarColorAssignment.palette
         XCTAssertEqual(palette.count, 18)
+        XCTAssertEqual(palette.compactMap(CalendarColorAssignment.name), CalendarColorAssignment.paletteNames)
         XCTAssertEqual(Set(palette).count, 18)
         for i in palette.indices { for j in palette.indices where j > i {
             XCTAssertFalse(CalendarColorAssignment.clash(palette[i], palette[j]), "\(palette[i]) \(palette[j])")

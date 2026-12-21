@@ -7,7 +7,10 @@ final class ScanOneItemUITest: XCTestCase {
         app.withoutSpaceSync()
         app.launch()
 
-        XCTAssertTrue(app.staticTexts["Gnocchi"].waitForExistence(timeout: 10), app.debugDescription)
+        func itemName(_ value: String) -> XCUIElement {
+            app.foodNameFields.matching(NSPredicate(format: "value == %@", value)).firstMatch
+        }
+        XCTAssertTrue(itemName("Gnocchi").waitForExistence(timeout: 10), app.debugDescription)
         func reveal(_ element: XCUIElement) {
             var swipes = 0
             while !(element.exists && element.isHittable), swipes < 6 { app.swipeUp(); swipes += 1 }
@@ -32,8 +35,8 @@ final class ScanOneItemUITest: XCTestCase {
         XCTAssertTrue(mine.waitForExistence(timeout: 5))
         mine.tap()
 
-        XCTAssertTrue(app.staticTexts["Trader Joe's Pumpkin Gnocchi"].waitForExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Side salad"].exists, "the item it was scanned for is the one replaced")
+        XCTAssertTrue(itemName("Trader Joe's Pumpkin Gnocchi").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["Side salad"].exists || itemName("Side salad").exists, "the item it was scanned for is the one replaced")
         XCTAssertFalse(app.buttons["scan.choose"].exists, "and it didn't ask which")
     }
 

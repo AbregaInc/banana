@@ -13,6 +13,9 @@ struct NotesView: View {
     @ObservedObject private var presentation = NotesPresentation.shared
     private var search: String { presentation.filter.text }
     private var filter: LiveFilter { presentation.filter }
+    private var matchTerms: [String] {
+        filter.terms.compactMap { $0.field == "text" ? $0.value : nil }
+    }
     private var filterBar: some View {
         PageFilterSearch(scope: "notes", filter: $presentation.filter,
                          insets: EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)) {
@@ -245,7 +248,7 @@ struct NotesView: View {
     @ViewBuilder private func noteLink(_ note: VoiceNote) -> some View {
         if layoutClass == .regular {
             Button { shell.state.notes = [note.id] } label: {
-                VoiceNoteRow(note: note).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
+                VoiceNoteRow(note: note, terms: matchTerms).frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .listRowBackground(shell.state.notes.last == note.id
@@ -253,7 +256,7 @@ struct NotesView: View {
                                 : Color(.secondarySystemGroupedBackground))
         } else {
             NavigationLink(value: note.id) {
-                VoiceNoteRow(note: note)
+                VoiceNoteRow(note: note, terms: matchTerms)
             }
         }
     }
@@ -412,7 +415,7 @@ struct NotesView: View {
                     } else {
                         List(selection: Binding(get: { selection }, set: { selection = $0 })) {
                             ForEach(filteredNotes) { note in
-                                VoiceNoteRow(note: note)
+                                VoiceNoteRow(note: note, terms: matchTerms)
                                     .tag(note.id)
                                     .contextMenu {
                                         Button {
@@ -439,7 +442,7 @@ struct NotesView: View {
                             if !archivedNotes.isEmpty {
                                 Section("Archived") {
                                     ForEach(archivedNotes) { note in
-                                        VoiceNoteRow(note: note)
+                                        VoiceNoteRow(note: note, terms: matchTerms)
                                             .tag(note.id)
                                             .contextMenu {
                                                 Button {
@@ -554,31 +557,23 @@ struct NotesView: View {
     private var emptyState: some View {
         let state = NotesEmptyState.resolve(
             search: search,
-            hasArchived: hasArchived,
-            showingArchived: includesArchived
+            hasArchived: hasArchived && store.archivedCount == store.noteCount,
+            showingArchived: includesArchived,
+            isFiltered: !filter.isEmpty
         )
         return ContentUnavailableView {
-            Label(state.title, systemImage: "quote.bubble")
+            Label(state.title, systemImage: state.showsShowArchivedButton ? "archivebox" : "quote.bubble")
         } description: {
-            if let description = state.description {
-                Text(description)
-            }
+            if let description = state.description { Text(description) }
         } actions: {
-            if state.showsWriteButton || state.showsShowArchivedButton {
-                HStack(spacing: DS.Space.m) {
-                    if state.showsShowArchivedButton {
-                        Button("Show archived") {
-                            smart.settings.showArchivedNotes = true
-                        }
-                        .buttonStyle(.secondary)
-                        .accessibilityIdentifier("notes.empty.showArchived")
-                    }
-                    if state.showsWriteButton {
-                        Button("Write a note", action: writeNote)
-                            .buttonStyle(.primary)
-                            .accessibilityIdentifier("notes.empty.write")
-                    }
-                }
+            if state.showsShowArchivedButton {
+                archivedToggleButton
+                    .buttonStyle(.secondary)
+                    .accessibilityIdentifier("notes.empty.showArchived")
+            } else if state.showsWriteButton {
+                Button("Write a note", action: writeNote)
+                    .buttonStyle(.primary)
+                    .accessibilityIdentifier("notes.empty.write")
             }
         }
         .frame(maxWidth: .infinity, minHeight: 260)
@@ -602,18 +597,37 @@ private final class NotesPresentation: ObservableObject {
 
 private struct VoiceNoteRow: View {
     let note: VoiceNote
+    let terms: [String]
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var contextLayout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.xs))
+            : AnyLayout(HStackLayout(spacing: DS.Space.xs))
+    }
+
+    private func marked(_ text: String) -> Text {
+        guard !terms.isEmpty else { return Text(text) }
+        var label = AttributedString(text)
+        for match in VoiceNote.visibleMatches(in: text, terms: terms) {
+            guard let range = Range(match, in: label) else { continue }
+            label[range].backgroundColor = Color.yellow.opacity(0.35)
+            label[range].inlinePresentationIntent = .stronglyEmphasized
+        }
+        return Text(label)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(note.kind == .meeting ? note.displayHeader : note.displayTitle)
+            marked(note.kind == .meeting ? note.displayHeader : note.displayTitle)
                 .font(.body.weight(.medium))
                 .foregroundStyle(note.status == .transcribed ? .primary : .secondary)
                 .lineLimit(3)
             if note.kind == .meeting {
-                HStack(spacing: DS.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
                     Image(systemName: "calendar")
-                    Text(note.context?.eventTitle ?? "Meeting note")
-                        .lineLimit(1)
+                    marked(note.context?.eventTitle ?? "Meeting note")
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                     if note.summary != nil {
                         Image(systemName: "sparkles")
                             .foregroundStyle(DS.Palette.accent)
@@ -621,29 +635,34 @@ private struct VoiceNoteRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
             } else if let context = note.context {
-                HStack(spacing: DS.Space.xs) {
-                    Image(systemName: "headphones")
-                    Text(context.episodeTitle ?? context.podcastTitle ?? "Podcast")
-                        .lineLimit(1)
+                contextLayout {
+                    HStack(alignment: .firstTextBaseline, spacing: DS.Space.xs) {
+                        Image(systemName: "headphones")
+                        marked(context.episodeTitle ?? context.podcastTitle ?? "Podcast")
+                            .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+                    }
                     if let timestamp = context.timestamp {
-                        Text("· \(VoiceNote.Context.clock(timestamp))")
-                            .fixedSize()
+                        let clock = VoiceNote.Context.clock(timestamp)
+                        Text(typeSize.isAccessibilitySize ? clock : "· " + clock).fixedSize()
                     }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                .lineLimit(1)
             }
-            HStack(spacing: 6) {
-                Text(note.createdAt.formatted(date: .abbreviated, time: .shortened))
+            let date = note.createdAt.formatted(date: .abbreviated, time: .shortened)
+            ViewThatFits(in: .horizontal) {
                 if let source = note.source {
-                    Text("·")
-                    Text(source.title)
+                    Text(date + " · " + source.title).fixedSize()
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        Text(date)
+                        Text(source.title)
+                    }
+                } else {
+                    Text(date)
                 }
             }
-            .font(.caption2)
+            .font(.caption)
             .foregroundStyle(.secondary)
         }
         .padding(.vertical, 5)
@@ -699,8 +718,17 @@ private struct VoiceNoteDetailView: View {
                         #if BANANA_AI && BANANA_FEATURE_VOICE
                         summarySection(note)
                         #endif
-                        personalNotesSection(note)
-                        transcript(note)
+                        if note.displaysAsWrittenNote, let text = note.transcript, !text.isEmpty {
+                            Text(text)
+                                .font(.body)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("notes.writtenBody")
+                            personalNotesSection(note)
+                        } else {
+                            personalNotesSection(note)
+                            transcript(note)
+                        }
                         if let context = note.context,
                            context.episodeID != nil || context.podcastTitle != nil || context.transcriptExcerpt != nil {
                             contextCard(context)
@@ -800,7 +828,7 @@ private struct VoiceNoteDetailView: View {
     private func noteActions(_ note: VoiceNote) -> some View {
         PageMenu {
             Button { ShellNavigation.shared.state.noteComposer = note.id.uuidString } label: {
-                Label(note.isWritten ? "Edit note" : "Edit text", systemImage: "pencil")
+                Label(note.displaysAsWrittenNote ? "Edit note" : "Edit text", systemImage: "pencil")
             }
             .accessibilityIdentifier("notes.edit")
             ShareLink(item: shareText(note)) {
@@ -1047,14 +1075,14 @@ private struct VoiceNoteDetailView: View {
     }
 
     private func sourceLabel(_ note: VoiceNote) -> String {
-        if note.isWritten { return note.source.map { "Written on \($0.title)" } ?? "Written" }
+        if note.displaysAsWrittenNote { return note.source.map { "Written on \($0.title)" } ?? "Written" }
         return note.source?.title ?? "Captured note"
     }
 
     @ViewBuilder private func transcript(_ note: VoiceNote) -> some View {
         let turns = note.speakerTurns()
         VStack(alignment: .leading, spacing: 10) {
-            Text(note.isWritten ? "Note" : "Transcript")
+            Text(note.displaysAsWrittenNote ? "Note" : "Transcript")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             if !turns.isEmpty {
@@ -1301,7 +1329,7 @@ private struct VoiceNoteDetailView: View {
     }
 
     private func sourceIcon(_ note: VoiceNote) -> String {
-        if note.isWritten { return "square.and.pencil" }
+        if note.displaysAsWrittenNote { return "square.and.pencil" }
         return switch note.source {
         case .watch: "applewatch"
         case .iPhone: "iphone"

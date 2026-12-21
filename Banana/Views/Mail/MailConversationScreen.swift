@@ -548,7 +548,7 @@ private struct MailConversationHeader: View {
         }
         MailMessageMenuItems(session: session)
         Section {
-            Button { session.act(.toggleStar) } label: { Label("Star", systemImage: "star") }
+            Button { session.act(.toggleStar) } label: { Label(state.star.title, systemImage: state.star.icon) }
                 .disabled(!state.canToggleStar)
                 .accessibilityIdentifier(MailID.star)
             Button { session.act(.toggleRead) } label: { Label("Mark unread", systemImage: "envelope.badge") }

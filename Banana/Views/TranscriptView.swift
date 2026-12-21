@@ -288,17 +288,16 @@ private struct TranscriptPhraseRow: View, Equatable {
             if let speakerName {
                 Text(speakerName)
                     .font(.footnote.weight(.semibold))
-                    .foregroundStyle(DS.Palette.accent)
+                    .foregroundStyle(.secondary)
                     .padding(.top, DS.Space.s)
                     .padding(.bottom, -DS.Space.s)
-                    .opacity(isActive ? 1 : 0.6)
                     .accessibilityIdentifier("transcript.speaker")
             }
             phraseText
                 .font(embedded ? .body : .title3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .opacity(isActive ? 1 : 0.6)
+                .foregroundStyle(isActive ? Color.primary : Color.secondary)
                 .background { activeProbe }
                 .onTapGesture(perform: onTap)
         }

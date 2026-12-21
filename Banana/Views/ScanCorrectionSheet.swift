@@ -135,7 +135,7 @@ struct ScanCorrectionSheet: View {
                 Text(note).font(.callout)
                 photoButtons(camera: "Photograph the Nutrition Facts", library: "Choose a photo of the label", for: .label)
             } footer: {
-                Text("Read on this device. Flat on, close enough to fill the frame.")
+                Text("Photos are read on this device.")
             }
         case .review:
             if let label = Binding($reading) { review(label) }

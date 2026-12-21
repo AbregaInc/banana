@@ -1,5 +1,57 @@
 import SwiftUI
 
+struct EventSchedulingPicker<Value: Hashable>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.isEnabled) private var isEnabled
+    let title: LocalizedStringKey
+    @Binding var selection: Value
+    let choices: [Value]
+    let label: (Value) -> Text
+
+    private var picker: some View {
+        Picker(title, selection: $selection) {
+            ForEach(choices, id: \.self) { choice in
+                label(choice).tag(choice)
+            }
+        }
+    }
+
+    var body: some View {
+        #if os(iOS)
+        if !isEnabled || dynamicTypeSize.isAccessibilitySize || !choices.contains(selection) {
+            picker
+        } else {
+            Menu {
+                picker.pickerStyle(.inline).labelsHidden()
+            } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Text(title)
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: DS.Space.s)
+                    label(selection)
+                        .foregroundStyle(DS.Palette.quietText)
+                        .multilineTextAlignment(.trailing)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(DS.Palette.quietText)
+                        .accessibilityHidden(true)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(minHeight: DS.Row.minHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .listRowInsets(.vertical, DS.Space.xs)
+            .accessibilityLabel(Text(title))
+            .accessibilityValue(label(selection))
+        }
+        #else
+        picker
+        #endif
+    }
+}
+
 struct RepeatPicker: View {
     @Binding var recurrence: EventRecurrence
     let start: Date
@@ -12,10 +64,8 @@ struct RepeatPicker: View {
     private var value: EventRepeat? { recurrence.repeatValue }
 
     var body: some View {
-        Picker("Repeat", selection: presetBinding) {
-            ForEach(EventRepeatPreset.allCases) { preset in
-                Text(title(for: preset)).tag(preset)
-            }
+        EventSchedulingPicker(title: "Repeat", selection: presetBinding, choices: EventRepeatPreset.allCases) {
+            Text(title(for: $0))
         }
         .accessibilityIdentifier("\(identifier).recurrence")
 
@@ -40,8 +90,8 @@ struct RepeatPicker: View {
 
         if let value {
             endRows(value)
-            if customOpen || value.end != .never || value.interval != 1 {
-                Text(value.summary(start: start, calendar: calendar))
+            if customOpen || value.interval != 1 {
+                Text(value.cadence(start: start, calendar: calendar))
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("\(identifier).repeatSummary")

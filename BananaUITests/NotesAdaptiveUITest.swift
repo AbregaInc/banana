@@ -91,6 +91,15 @@ final class NotesAdaptiveUITest: XCTestCase {
         app.buttons["Save"].tap()
         XCTAssertTrue(waitUntil { !editor.exists })
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "Shared editor regression note")).firstMatch.waitForExistence(timeout: 5))
+        let written = app.staticTexts["notes.writtenBody"].firstMatch
+        if !written.exists {
+            app.staticTexts["Shared editor regression note"].firstMatch.tap()
+        }
+        XCTAssertTrue(written.waitForExistence(timeout: 5))
+        XCTAssertEqual(written.label, "Shared editor regression note")
+        XCTAssertFalse(app.buttons["Speaker 1"].exists)
+        XCTAssertFalse(app.buttons["0:00"].exists)
+        shot("written-note-detail")
     }
 
     func testArchivedSearchSelectionSurvivesRotation() throws {

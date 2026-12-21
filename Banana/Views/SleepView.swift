@@ -215,7 +215,7 @@ struct WakeRow: View {
         } label: {
             HStack(spacing: DS.Space.m) {
                 Image(systemName: wake.kind.symbol)
-                    .foregroundStyle(wake.kind.gotUp ? DS.Palette.accent : .secondary)
+                    .foregroundStyle(.secondary)
                     .frame(width: 20)
                 VStack(alignment: .leading, spacing: DS.Space.hair) {
                     HStack(spacing: DS.Space.xs) {

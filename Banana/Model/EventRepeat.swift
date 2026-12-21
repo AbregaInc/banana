@@ -274,7 +274,7 @@ extension EventRepeat {
         return text
     }
 
-    private func cadence(start: Date, calendar: Calendar, locale: Locale) -> String {
+    func cadence(start: Date, calendar: Calendar, locale: Locale = .current) -> String {
         let every = interval == 1 ? "Every \(frequency.unit)" : "Every \(interval) \(frequency.unit)s"
         switch frequency {
         case .daily:

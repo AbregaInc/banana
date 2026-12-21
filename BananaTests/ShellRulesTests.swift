@@ -37,20 +37,14 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertEqual(SideBarControls.place(of: .main), .topRow)
     }
 
-    func testEveryPageMenuOffersSettingsWhereTheShellHasNoSettingsOfItsOwn() {
-        for mask in 0..<64 {
-            let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
-                                               food: mask & 4 != 0, notes: mask & 8 != 0,
-                                               library: mask & 16 != 0, review: mask & 32 != 0))
-            XCTAssertTrue(pages.contains(.settings), "the bottom bar's switcher lists Settings")
-            XCTAssertTrue(pages.last == .settings && ShellPage.settings.opensOver,
-                          "the side bar switches only between pages, so Settings needs another way in")
-        }
-        XCTAssertTrue(ShellPage.settingsInPageMenus(verticalBar: true))
-        XCTAssertFalse(ShellPage.settingsInPageMenus(verticalBar: false))
+    func testSettingsIsInMainNavigationEvenWithOnlyPlanEnabled() {
+        let pages = ShellPage.listed(.init())
+        XCTAssertEqual(pages, [.plan, .settings])
+        XCTAssertTrue(ShellPage.sideBarSwitcherShown(bottomBar: true, verticalBar: true, pages: pages))
+        XCTAssertTrue(ShellPage.settings.opensOver)
     }
 
-    func testThePageSwitcherHidesWhenOnlyOnePageCanBeSwitchedTo() {
+    func testShortcutsRequireMultiplePagesAndVerticalNavigationKeepsSettings() {
         for mask in 0..<64 {
             let pages = ShellPage.listed(.init(mail: mask & 1 != 0, workouts: mask & 2 != 0,
                                                food: mask & 4 != 0, notes: mask & 8 != 0,
@@ -61,7 +55,7 @@ final class ShellRulesTests: XCTestCase {
             for bottomBar in [false, true] {
                 for verticalBar in [false, true] {
                     XCTAssertEqual(ShellPage.sideBarSwitcherShown(bottomBar: bottomBar, verticalBar: verticalBar, pages: pages),
-                                   bottomBar && verticalBar && switchable.count > 1)
+                                   bottomBar && verticalBar && pages.contains(.settings))
                 }
             }
         }

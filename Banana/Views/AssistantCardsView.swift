@@ -323,7 +323,7 @@ struct AssistantCardView: View, Equatable {
                         HStack(spacing: DS.Space.s) {
                             Text(dateTimeLabel(date: item.date, weekday: item.weekday, time: item.time))
                                 .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.primary)
                             if let calendar = item.calendar {
                                 Text(calendar)
                                     .font(.caption)

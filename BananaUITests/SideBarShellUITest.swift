@@ -91,7 +91,10 @@ final class SideBarShellUITest: XCTestCase {
         top = keyboard.frame.minY
         XCTAssertGreaterThan(top, 0, app.debugDescription)
         for control in controls where control.exists {
-            XCTAssertGreaterThan(control.frame.height, 0, control.identifier)
+            XCTAssertGreaterThanOrEqual(control.frame.height, 43.5, control.identifier)
+            if control.identifier != MailID.send {
+                XCTAssertEqual(control.frame.midY, controls[0].frame.midY, accuracy: 1, control.identifier)
+            }
             XCTAssertLessThanOrEqual(control.frame.maxY, top,
                                      "\(control.identifier) must sit fully above the keyboard: \(control.frame) against keyboard top \(top)")
             XCTAssertGreaterThanOrEqual(control.frame.minY, 0, control.identifier)
@@ -312,17 +315,12 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(waitUntil { newer.isEnabled }, "stepping on leaves a message to step back to")
     }
 
-    func testTheSideBarSwitcherHidesWhenOnlyOnePageIsOn() throws {
-        let lone = try launch(["--tab", "plan"], modules: "none")
-        let more = lone.buttons["mobile.week.more"]
-        XCTAssertTrue(more.waitForExistence(timeout: 15), lone.debugDescription)
+    func testSettingsStaysInMainNavigationWithOnlyPlanEnabled() throws {
+        let app = try launch(["--tab", "plan"], modules: "none")
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(app, "Settings") != nil }, app.debugDescription)
         keep("lone-page")
-        XCTAssertNil(switcherButton(lone, "Plan"), "a lone page needs no switcher\n" + lone.debugDescription)
-        more.tap()
-        XCTAssertTrue(lone.buttons["page.more.settings"].waitForExistence(timeout: 5), "Settings stays reachable from Plan's options")
-        lone.terminate()
-        let many = try launch(["--tab", "plan"])
-        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(many, "Plan") != nil }, "several pages keep the switcher\n" + many.debugDescription)
+        try XCTUnwrap(switcherButton(app, "Settings")).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
     }
 
     func testNotesSearchFromTheFieldAndKeepTheirWordsAcrossPages() throws {
@@ -345,24 +343,41 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(waitUntil(timeout: 5) { field.value as? String == "standup" }, "Notes keeps its words\n" + app.debugDescription)
     }
 
-    func testSettingsOpenFromMailAsFromPlan() throws {
+    func testMailOptionsLeaveSettingsInMainNavigation() throws {
         let app = try launch(["--tab", "mail", "--mail-fresh", "--mail-open", "q3"])
         let options = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@",
                                                                            ["mail.pane.more", "mail.reader.more", "mail.more",
                                                                             "BottomOverflowBarButtonItem"])).firstMatch
         XCTAssertTrue(options.waitForExistence(timeout: 15), app.debugDescription)
         options.tap()
-        let settings = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "page.more.settings", "Settings")).firstMatch
-        for _ in 0..<4 where !(settings.exists && settings.isHittable) {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.85))
-                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.25)))
-        }
-        XCTAssertTrue(settings.waitForExistence(timeout: 5) && settings.isHittable,
-                      "Settings must be reachable from the open email's options\n" + app.debugDescription)
         keep("mail-options")
-        settings.tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5), "Settings opens from Mail\n" + app.debugDescription)
-        keep("settings-from-mail")
+        XCTAssertFalse(app.buttons["page.more.settings"].exists)
+    }
+
+    func testSettingsOpensFromMainNavigationOnPlan() throws {
+        let app = try launch(["--tab", "plan"])
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(app, "Settings") != nil }, app.debugDescription)
+        try XCTUnwrap(switcherButton(app, "Settings")).tap()
+        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 5))
+        keep("settings-from-navigation")
+    }
+
+    func testSettingsSearchGroupsMatchesByDestination() throws {
+        let app = try launch(["--tab", "plan"])
+        XCTAssertTrue(waitUntil(timeout: 15) { self.switcherButton(app, "Settings") != nil })
+        try XCTUnwrap(switcherButton(app, "Settings")).tap()
+        let field = app.searchFields["Search settings"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        field.tap()
+        field.typeText("Walk")
+        let results = app.buttons.matching(identifier: "settings.result.travel")
+        XCTAssertTrue(results.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(results.count, 1)
+        XCTAssertTrue(results.firstMatch.label.contains("Usually by"))
+        XCTAssertTrue(results.firstMatch.label.contains("Walk short trips"))
+        keep("settings-walk")
+        results.firstMatch.tap()
+        XCTAssertTrue(app.switches["Walk short trips"].firstMatch.waitForExistence(timeout: 5))
     }
 
     private func optionsMenus(_ app: XCUIApplication) -> [XCUIElement] {
@@ -444,7 +459,7 @@ final class SideBarShellUITest: XCTestCase {
         XCTAssertTrue(more.waitForExistence(timeout: 15), app.debugDescription)
         keep("plan")
         more.tap()
-        XCTAssertTrue(app.buttons["page.more.settings"].waitForExistence(timeout: 5), "Settings must be reachable from Plan's options")
+        XCTAssertFalse(app.buttons["page.more.settings"].exists)
         keep("plan-options-open")
     }
 }

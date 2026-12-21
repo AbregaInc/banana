@@ -29,6 +29,7 @@ struct GoogleCalendarEventView: View {
     var preloaded: GoogleCalendarEvent? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @EnvironmentObject private var smart: SmartScheduleStore
     @StateObject private var google = GoogleCalendarService.shared
     @State private var source: GoogleCalendarEvent?
@@ -290,24 +291,29 @@ struct GoogleCalendarEventView: View {
 
             GettingThereView(meeting: meeting, style: .form)
 
-            Section("Scheduling") {
-                Picker("Show as", selection: $availability) {
-                    Text("Busy").tag(CalendarEventAvailability.busy)
-                    Text("Free").tag(CalendarEventAvailability.free)
+            Section {
+                EventSchedulingPicker(title: "Show as", selection: $availability, choices: [.busy, .free]) {
+                    Text($0.title)
                 }
-                Picker("Alert", selection: $firstAlert) {
-                    alertChoices(includesDefault: true)
+                .accessibilityIdentifier("eventEditor.availability")
+                if dynamicTypeSize.isAccessibilitySize {
+                    alertPickers.pickerStyle(.inline)
+                } else {
+                    alertPickers
                 }
-                if firstAlert >= 0 {
-                    Picker("Second alert", selection: $secondAlert) {
-                        alertChoices(includesDefault: false)
-                    }
+            } header: {
+                Text("Scheduling")
+            } footer: {
+                if source?.canEditPersonal == true {
+                    Text("Changes apply on Save. Defaults for new events stay the same.")
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("eventEditor.alertScope")
                 }
             }
             .disabled(source?.canEditPersonal != true)
 
             Section("Notes") {
-                NotesField(title: "Notes", text: $notes)
+                NotesField(title: "Notes", text: $notes, hasSectionTitle: true)
                     .disabled(!canEdit)
             }
 
@@ -455,6 +461,12 @@ struct GoogleCalendarEventView: View {
                         }
                     }
                     .accessibilityIdentifier("eventEditor.guestField")
+                if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Text("Guest not added yet. Choose a suggestion or submit an email address.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("event.guestPending")
+                }
                 ForEach(guestSuggestions) { person in
                     Button {
                         addGuest(person)
@@ -526,17 +538,25 @@ struct GoogleCalendarEventView: View {
         return GoogleGuestChange(adding: addedGuests.map(\.email), removing: removedGuests.sorted())
     }
 
-    @ViewBuilder
-    private func alertChoices(includesDefault: Bool) -> some View {
-        if includesDefault { Text("Calendar default").tag(-2) }
-        Text("None").tag(-1)
-        Text("At start").tag(0)
-        Text("5 minutes before").tag(5)
-        Text("10 minutes before").tag(10)
-        Text("15 minutes before").tag(15)
-        Text("30 minutes before").tag(30)
-        Text("1 hour before").tag(60)
-        Text("1 day before").tag(1_440)
+    @ViewBuilder private var alertPickers: some View {
+        let alerts = EventAlertPresentation(first: firstAlert, second: secondAlert)
+        EventSchedulingPicker(title: "Alert", selection: $firstAlert, choices: EventAlertPresentation.editFirstChoices) {
+            Text(EventAlertPresentation.title(for: $0))
+        }
+        .accessibilityIdentifier("eventEditor.alert")
+        if alerts.showsSecondInEditor {
+            EventSchedulingPicker(title: "Second alert", selection: $secondAlert, choices: EventAlertPresentation.secondChoices) {
+                Text(EventAlertPresentation.title(for: $0))
+            }
+            .accessibilityIdentifier("eventEditor.secondAlert")
+        }
+        if let notice = alerts.notice {
+            Text(notice)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(alerts.hasMatchingTimes ? "eventEditor.matchingAlerts" : "eventEditor.secondAlertOnly")
+        }
     }
 
     private func load() async {

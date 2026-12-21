@@ -158,6 +158,16 @@ enum FoodSearch {
         return item
     }
 
+    static func portionDetail(_ amount: Amount, saved: String) -> String? {
+        guard !saved.isEmpty else { return nil }
+        guard let weight = grams(amount), let rounded = Int(exactly: weight.rounded()) else { return saved }
+        let gramsText = "\(rounded) g"
+        if amount.unit == .grams {
+            return weight == weight.rounded() && saved == gramsText ? nil : saved
+        }
+        return saved == serving(amount) ? gramsText : saved
+    }
+
     static func serving(_ amount: Amount, base: String = "") -> String {
         let count = number(amount.count)
         switch amount.unit {

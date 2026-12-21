@@ -634,6 +634,9 @@ struct ShellResultsOverlay: View {
 
 #if BANANA_MODULE_PODCASTS
 struct ShellPlayerCapsule: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    private var compactHeight: Bool { verticalSizeClass == .compact }
     let expand: () -> Void
     @EnvironmentObject private var player: PlayerController
     @EnvironmentObject private var library: PodcastLibrary
@@ -642,47 +645,61 @@ struct ShellPlayerCapsule: View {
         let _ = RenderStats.note("ShellPlayerCapsule")
         if let episode = player.currentEpisode {
             let podcast = player.currentPodcastID.flatMap { library.podcast($0) }
+            let large = dynamicTypeSize.isAccessibilitySize
+            let stacked = large && !compactHeight
+            let controls = stacked ? AnyLayout(VStackLayout(spacing: DS.Space.xs)) : AnyLayout(HStackLayout(spacing: DS.Space.m))
+            let source = podcast?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            let showsSource = !source.isEmpty && source != episode.title
             HStack(spacing: DS.Space.m) {
                 Button(action: expand) {
                     HStack(spacing: DS.Space.m) {
-                        Artwork(url: podcast?.artworkURL, size: 40, fallbackSeed: podcast?.title)
-                            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(podcast?.title ?? episode.title).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Text(episode.title).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        if !large {
+                            Artwork(url: podcast?.artworkURL, size: 40, fallbackSeed: podcast?.title)
+                                .clipShape(RoundedRectangle(cornerRadius: DS.Radius.chip, style: .continuous))
                         }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(showsSource ? source : episode.title)
+                                .font(.subheadline.weight(.semibold))
+                            if showsSource {
+                                Text(episode.title).font(.caption).foregroundStyle(.primary)
+                            }
+                        }
+                        .lineLimit(compactHeight ? 1 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                     }
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(podcast?.title ?? ""), \(episode.title)")
+                .accessibilityLabel(showsSource ? "\(source), \(episode.title)" : episode.title)
                 .accessibilityHint("Opens the player")
                 .accessibilityIdentifier("shell.player.open")
-                Button { player.togglePlayPause() } label: {
-                    Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.title3)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                controls {
+                    Button { player.togglePlayPause() } label: {
+                        Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
+                            .font(.title3)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
+                    .accessibilityIdentifier("shell.player.play")
+                    Button {
+                        withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerExpanded = false }
+                    } label: {
+                        Image(systemName: "chevron.down")
+                            .font(.body.weight(.semibold))
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Fold player")
+                    .accessibilityIdentifier("shell.player.hide")
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(player.isPlaying ? "Pause" : "Play")
-                .accessibilityIdentifier("shell.player.play")
-                Button {
-                    withAnimation(.snappy(duration: 0.25)) { ShellChrome.shared.playerExpanded = false }
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Fold player")
-                .accessibilityIdentifier("shell.player.hide")
             }
             .tint(.primary)
-            .padding(.leading, DS.Space.s)
+            .padding(.leading, large ? DS.Space.m : DS.Space.s)
             .padding(.trailing, DS.Space.xs)
             .padding(.vertical, DS.Space.s)
             .overlay(alignment: .bottom) {
@@ -831,7 +848,6 @@ extension View {
             toolbarOverflowMenu {
                 items()
                 Divider()
-                ShellSettingsMenuItem()
                 ReportProblemMenuItem()
             }
         } else {

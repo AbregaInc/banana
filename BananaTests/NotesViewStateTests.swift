@@ -55,12 +55,17 @@ final class NotesViewStateTests: XCTestCase {
         )
     }
 
-    func testEmptyStateShowsArchivedAndWriteActionsWhenAllNotesArchived() {
+    func testEmptyStateOffersTheRelevantActionForTheVisibleNotes() {
         let archivedOnly = NotesEmptyState.resolve(search: "", hasArchived: true, showingArchived: false)
-        XCTAssertEqual(archivedOnly.title, "No active notes")
-        XCTAssertEqual(archivedOnly.description, "All your notes are archived.")
+        XCTAssertEqual(archivedOnly.title, "All notes are archived")
+        XCTAssertNil(archivedOnly.description)
         XCTAssertTrue(archivedOnly.showsShowArchivedButton)
-        XCTAssertTrue(archivedOnly.showsWriteButton)
+        XCTAssertFalse(archivedOnly.showsWriteButton)
+
+        let filtered = NotesEmptyState.resolve(search: "", hasArchived: true, showingArchived: false, isFiltered: true)
+        XCTAssertEqual(filtered.title, "No matching notes")
+        XCTAssertFalse(filtered.showsShowArchivedButton)
+        XCTAssertFalse(filtered.showsWriteButton)
 
         let noNotes = NotesEmptyState.resolve(search: "", hasArchived: false, showingArchived: false)
         XCTAssertEqual(noNotes.title, "No notes yet")

@@ -2,6 +2,14 @@ import GRDB
 import XCTest
 
 final class NoteRepositoryTests: XCTestCase {
+    func testVisibleMatchesPreserveWordsAccentsAndRepeatedPhrases() {
+        let text = "🥐 Café visit, then CAFÉ visit"
+        let matches = VoiceNote.visibleMatches(in: text, terms: ["", "café visit", "hidden"])
+        XCTAssertEqual(matches.map { String(text[$0]) }, ["Café visit", "CAFÉ visit"])
+        XCTAssertTrue(VoiceNote.visibleMatches(in: text, terms: []).isEmpty)
+        XCTAssertTrue(VoiceNote.visibleMatches(in: text, terms: ["cafe"]).isEmpty)
+    }
+
     private func make(_ values: [VoiceNote] = []) throws -> (NoteRepository, URL) {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("NoteRepositoryTests-\(UUID())")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -262,6 +270,14 @@ final class NoteRepositoryTests: XCTestCase {
         XCTAssertEqual(try store.page(search: "", archived: false, kind: .meeting).rows, [meeting])
         XCTAssertEqual(try store.page(search: "Quartz", archived: false, kind: .meeting).rows, [meeting])
         XCTAssertEqual(try store.page(search: "Planning", archived: false).rows, [meeting])
+
+        var withoutAudio = meeting
+        withoutAudio.audioFilename = ""
+        XCTAssertFalse(withoutAudio.displaysAsWrittenNote)
+        XCTAssertEqual(withoutAudio.speakerTurns(), meeting.speakerTurns())
+        let written = VoiceNote(audioFilename: "", transcript: "Follow up", context: meeting.context)
+        XCTAssertTrue(written.displaysAsWrittenNote)
+        XCTAssertEqual(written.context, meeting.context)
 
         let turns = meeting.speakerTurns()
         XCTAssertEqual(turns.count, 2)

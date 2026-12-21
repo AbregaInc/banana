@@ -169,7 +169,7 @@ struct CalendarSharedSheetsModifier: ViewModifier {
             }
             .sheet(item: $editingTask) { occurrence in
                 if let id = occurrence.reminderID {
-                    NewTaskSheet(reminderID: id, title: occurrence.title,
+                    NewTaskSheet(reminderID: id, editingOccurrenceID: occurrence.id, title: occurrence.title,
                                  tick: (occurrence.completed, { TaskTick.toggle(occurrence) }),
                                  missed: NewTaskSheet.Missed(occurrence))
                 }

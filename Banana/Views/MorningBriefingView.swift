@@ -34,7 +34,13 @@ struct MorningBriefingView: View {
                         if let workout = yesterdaysWorkout { yesterdaysWorkoutLink(workout) }
                     }
                     #endif
-                    if let meeting = nextMeetingToday { meetingCard(meeting) }
+                    if let meeting = nextMeetingToday {
+                        meetingCard(meeting)
+                    } else {
+                        Text("No upcoming timed events shown for today.")
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("briefing.noUpcomingEvents")
+                    }
                     #if BANANA_MODULE_PODCASTS
                     if modules.includes(.podcasts), player.currentEpisode != nil {
                         nowPlayingCard
