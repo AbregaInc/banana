@@ -11,8 +11,26 @@ struct FailedDictation: Codable, Identifiable, Equatable, Sendable {
     let hints: [String]
 }
 
+struct DictationRecoveryRetryGuard: Equatable, Sendable {
+    private(set) var retryingIDs: Set<UUID> = []
+
+    func isRetrying(_ id: UUID) -> Bool {
+        retryingIDs.contains(id)
+    }
+
+    mutating func begin(_ id: UUID) -> Bool {
+        retryingIDs.insert(id).inserted
+    }
+
+    mutating func finish(_ id: UUID) {
+        retryingIDs.remove(id)
+    }
+}
+
 @MainActor
 final class DictationRecoveryStore: ObservableObject {
+    typealias Transcriber = @Sendable (_ url: URL, _ hints: [String]) async throws -> String
+
     static let shared = DictationRecoveryStore()
     static let maxRetainedCount = 10
     static let minimumDurationSeconds: TimeInterval = 0.3
@@ -20,8 +38,15 @@ final class DictationRecoveryStore: ObservableObject {
     @Published private(set) var failedDictations: [FailedDictation] = []
 
     let directory: URL
+    private let transcriber: Transcriber
 
-    init(directory: URL? = nil) {
+    init(
+        directory: URL? = nil,
+        transcriber: @escaping Transcriber = { url, hints in
+            try await DictationModel.shared.transcribe(url, hints: hints)
+        }
+    ) {
+        self.transcriber = transcriber
         if let directory {
             self.directory = directory
         } else {
@@ -97,17 +122,16 @@ final class DictationRecoveryStore: ObservableObject {
         try? FileManager.default.removeItem(at: sessionDirectory(for: id))
     }
 
-    func retry(_ id: UUID) async throws -> String {
+    func transcribe(_ id: UUID) async throws -> String {
         guard let item = record(for: id) else { throw VoiceFailure.empty }
         let url = audioURL(for: item)
         guard FileManager.default.fileExists(atPath: url.path) else {
             discard(id)
             throw VoiceFailure.empty
         }
-        let text = try await DictationModel.shared.transcribe(url, hints: item.hints)
+        let text = try await transcriber(url, item.hints)
         let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { throw VoiceFailure.empty }
-        discard(id)
         return cleaned
     }
 

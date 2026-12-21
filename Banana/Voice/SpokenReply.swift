@@ -151,7 +151,14 @@ struct SpokenChunker: Sendable {
 }
 
 @MainActor
-final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate {
+protocol VoiceSpeechPlayer: AnyObject {
+    func enqueue(_ raw: String)
+    func finishStream() async throws
+    func stop()
+}
+
+@MainActor
+final class StreamingSpeaker: NSObject, AVSpeechSynthesizerDelegate, VoiceSpeechPlayer {
     private let synthesizer = AVSpeechSynthesizer()
     private var queuedCount = 0
     private var streamEnded = false

@@ -139,6 +139,7 @@ struct DictationSettings: View {
     @State private var status: DictationModel.Status?
     @State private var failure: String?
     @State private var confirming = false
+    @State private var retryGuard = DictationRecoveryRetryGuard()
     @State private var newTerm = ""
     @State private var newShortcutPhrase = ""
     @State private var newShortcutExpansion = ""
@@ -236,16 +237,22 @@ struct DictationSettings: View {
                                         .foregroundStyle(.secondary)
                                 }
                                 Spacer()
+                                if retryGuard.isRetrying(item.id) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
                                 Button("Retry") {
                                     retryRecovered(item.id)
                                 }
                                 .buttonStyle(.borderless)
+                                .disabled(retryGuard.isRetrying(item.id))
                                 Button("Discard \(item.startedAt.formatted(date: .omitted, time: .shortened))", systemImage: "xmark.circle.fill") {
                                     recovery.discard(item.id)
                                 }
                                 .labelStyle(.iconOnly)
                                 .foregroundStyle(.secondary)
                                 .buttonStyle(.borderless)
+                                .disabled(retryGuard.isRetrying(item.id))
                             }
                         }
                     }
@@ -365,15 +372,21 @@ struct DictationSettings: View {
     }
 
     private func retryRecovered(_ id: UUID) {
+        guard retryGuard.begin(id) else { return }
+        failure = nil
         Task {
+            defer { retryGuard.finish(id) }
             do {
-                let text = try await recovery.retry(id)
+                let text = try await recovery.transcribe(id)
                 #if os(macOS)
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(text, forType: .string)
+                guard NSPasteboard.general.setString(text, forType: .string) else {
+                    throw VoiceFailure.recording
+                }
                 #else
                 UIPasteboard.general.string = text
                 #endif
+                recovery.discard(id)
                 ToastCenter.shared.notify("Copied recovered dictation")
             } catch {
                 failure = error.localizedDescription
