@@ -1336,7 +1336,7 @@ enum LaunchTiming {
         guard let file else { return }
         let line = "\(name) \(Int(value.rounded()))\n"
         if let handle = FileHandle(forWritingAtPath: file) {
-            handle.seekToEndOfFile(); handle.write(Data(line.utf8)); try? handle.close()
+            _ = try? handle.seekToEnd(); try? handle.write(contentsOf: Data(line.utf8)); try? handle.close()
         } else {
             try? line.write(toFile: file, atomically: true, encoding: .utf8)
         }

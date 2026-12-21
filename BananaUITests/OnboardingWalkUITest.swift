@@ -166,7 +166,7 @@ final class OnboardingWalkUITest: XCTestCase {
         let file = folder.appendingPathComponent("\(device)-\(walk)-walk.txt")
         let data = Data((text + "\n").utf8)
         if let handle = try? FileHandle(forWritingTo: file) {
-            handle.seekToEndOfFile(); handle.write(data); try? handle.close()
+            _ = try? handle.seekToEnd(); try? handle.write(contentsOf: data); try? handle.close()
         } else {
             try? data.write(to: file)
         }

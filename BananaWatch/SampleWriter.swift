@@ -54,7 +54,7 @@ final class SampleWriter {
 
     private func flushLocked() {
         guard !buffer.isEmpty else { return }
-        handle.write(buffer)
+        try? handle.write(contentsOf: buffer)
         buffer.removeAll(keepingCapacity: true)
     }
 
