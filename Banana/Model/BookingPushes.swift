@@ -11,7 +11,7 @@ enum BookingPushes {
         PlaybackDiagnostics.shared.log("🔔 booking", "opened (\(target?.eventID == nil ? "no event" : "an event")\(target?.cancelled == true ? ", cancelled" : ""))")
         #if os(macOS)
         MacNavigator.shared.section = .plan
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         #else
         ShellNavigation.shared.state.tab = .plan
         #endif
