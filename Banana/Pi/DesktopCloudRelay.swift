@@ -19,20 +19,52 @@ enum DesktopCloudRelay {
         return id
     }
 
+    private static func packFrame(id: String, payload: Data, chunk: Bool = false) throws -> Data {
+        let headerLength = chunk ? 33 : 32
+        guard valid(id), payload.count <= maximumFrame - headerLength else {
+            throw DesktopPeerLink.Failure.invalidMessage
+        }
+        var frame = Data()
+        frame.reserveCapacity(headerLength + payload.count)
+        if chunk {
+            frame.append(DesktopPeerCrypto.chunkPrefixByte)
+        }
+        frame.append(contentsOf: id.utf8)
+        frame.append(payload)
+        return frame
+    }
+
+    private static func unpackFrame(_ frame: Data, id: String, challenge: String? = nil) throws -> Data {
+        guard try identifier(of: frame) == id, challenge.map(valid) ?? true else {
+            throw DesktopPeerLink.Failure.invalidMessage
+        }
+        return Data(frame.dropFirst(32))
+    }
+
+    private static func unpackChunkFrame(_ frame: Data, id: String, challenge: String? = nil) throws -> Data {
+        guard (61...maximumFrame).contains(frame.count),
+              frame.first == DesktopPeerCrypto.chunkPrefixByte,
+              let frameID = String(data: frame.dropFirst(1).prefix(32), encoding: .ascii),
+              valid(frameID),
+              frameID == id,
+              challenge.map(valid) ?? true else {
+            throw DesktopPeerLink.Failure.invalidMessage
+        }
+        return Data(frame.dropFirst(33))
+    }
+
     static func seal<Value: Encodable>(_ value: Value, id: String, challenge: String,
                                        pairing: DesktopPeerLink.Pairing, response: Bool) throws -> Data {
         guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
         let encoded = try JSONEncoder().encode(value)
         let sealed = try ChaChaPoly.seal(encoded, using: key(pairing), authenticating: context(id, challenge, response))
-        let frame = Data(id.utf8) + sealed.combined
-        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
-        return frame
+        return try packFrame(id: id, payload: sealed.combined)
     }
 
     static func open<Value: Decodable>(_ type: Value.Type, frame: Data, id: String, challenge: String,
                                         pairing: DesktopPeerLink.Pairing, response: Bool) throws -> Value {
-        guard try identifier(of: frame) == id, valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
-        let sealed = try ChaChaPoly.SealedBox(combined: frame.dropFirst(32))
+        let payload = try unpackFrame(frame, id: id, challenge: challenge)
+        let sealed = try ChaChaPoly.SealedBox(combined: payload)
         return try JSONDecoder().decode(type, from: ChaChaPoly.open(sealed, using: key(pairing),
                                        authenticating: context(id, challenge, response)))
     }
@@ -55,22 +87,13 @@ enum DesktopCloudRelay {
         guard valid(id), valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
         let encoded = try JSONEncoder().encode(value)
         let sealed = try ChaChaPoly.seal(encoded, using: key(pairing), authenticating: chunkContext(id, challenge))
-        var frame = Data([0x2b])
-        frame.append(contentsOf: id.utf8)
-        frame.append(sealed.combined)
-        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
-        return frame
+        return try packFrame(id: id, payload: sealed.combined, chunk: true)
     }
 
     static func openChunk(frame: Data, id: String, challenge: String,
                           pairing: DesktopPeerLink.Pairing) throws -> DesktopPeerLink.Response {
-        guard (61...maximumFrame).contains(frame.count),
-              frame.first == 0x2b,
-              let frameID = String(data: frame.subdata(in: 1..<33), encoding: .ascii),
-              frameID == id, valid(challenge) else {
-            throw DesktopPeerLink.Failure.invalidMessage
-        }
-        let sealed = try ChaChaPoly.SealedBox(combined: frame.dropFirst(33))
+        let payload = try unpackChunkFrame(frame, id: id, challenge: challenge)
+        let sealed = try ChaChaPoly.SealedBox(combined: payload)
         return try JSONDecoder().decode(
             DesktopPeerLink.Response.self,
             from: ChaChaPoly.open(sealed, using: key(pairing), authenticating: chunkContext(id, challenge))
@@ -112,14 +135,23 @@ enum DesktopCloudRelay {
         }
     }
 
-    static func exchange(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
-                         timeout: Duration) async throws -> DesktopPeerLink.Response {
-        try await exchangeStream(request, over: url, pairing: pairing, timeout: timeout) { _ in }
+    private struct ExchangeCodec<State>: Sendable {
+        let sealRequest: @Sendable (_ id: String, _ challenge: String) throws -> (frame: Data, state: State)
+        let openChunk: @Sendable (_ frame: Data, _ id: String, _ challenge: String, _ state: inout State) throws -> DesktopPeerLink.Response
+        let openResponse: @Sendable (_ frame: Data, _ id: String, _ challenge: String, _ state: State) throws -> DesktopPeerLink.Response
     }
 
-    static func exchangeStream(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
-                               timeout: Duration,
-                               onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void) async throws -> DesktopPeerLink.Response {
+    private struct StreamStateV2: Sendable {
+        let session: DesktopPeerCrypto.Session
+        var expectedSequence: UInt32 = 0
+    }
+
+    private static func runExchangeStream<State>(
+        over url: URLRequest,
+        timeout: Duration,
+        codec: ExchangeCodec<State>,
+        onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void
+    ) async throws -> DesktopPeerLink.Response {
         let socket = Socket(url)
         defer { socket.close() }
         let clock = ActivityClock()
@@ -131,19 +163,20 @@ enum DesktopCloudRelay {
                     }
                     clock.touch()
                     let id = nonce()
-                    try await socket.task.send(.data(try seal(request, id: id, challenge: challenge, pairing: pairing, response: false)))
+                    let (requestFrame, initialState) = try codec.sealRequest(id, challenge)
+                    var state = initialState
+                    try await socket.task.send(.data(requestFrame))
                     while true {
                         guard case .data(let frame) = try await socket.task.receive() else {
                             throw DesktopPeerLink.Failure.invalidMessage
                         }
                         clock.touch()
-                        if frame.first == 0x2b {
-                            let chunk = try openChunk(frame: frame, id: id, challenge: challenge, pairing: pairing)
+                        if frame.first == DesktopPeerCrypto.chunkPrefixByte {
+                            let chunk = try codec.openChunk(frame, id, challenge, &state)
                             await onChunk(chunk)
                             continue
                         }
-                        return try open(DesktopPeerLink.Response.self, frame: frame, id: id, challenge: challenge,
-                                        pairing: pairing, response: true)
+                        return try codec.openResponse(frame, id, challenge, state)
                     }
                 }
                 group.addTask {
@@ -164,6 +197,28 @@ enum DesktopCloudRelay {
         } onCancel: {
             socket.close()
         }
+    }
+
+    static func exchange(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
+                         timeout: Duration) async throws -> DesktopPeerLink.Response {
+        try await exchangeStream(request, over: url, pairing: pairing, timeout: timeout) { _ in }
+    }
+
+    static func exchangeStream(_ request: DesktopPeerLink.Request, over url: URLRequest, pairing: DesktopPeerLink.Pairing,
+                               timeout: Duration,
+                               onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void) async throws -> DesktopPeerLink.Response {
+        let codec = ExchangeCodec<Void>(
+            sealRequest: { id, challenge in
+                (try seal(request, id: id, challenge: challenge, pairing: pairing, response: false), ())
+            },
+            openChunk: { frame, id, challenge, _ in
+                try openChunk(frame: frame, id: id, challenge: challenge, pairing: pairing)
+            },
+            openResponse: { frame, id, challenge, _ in
+                try open(DesktopPeerLink.Response.self, frame: frame, id: id, challenge: challenge, pairing: pairing, response: true)
+            }
+        )
+        return try await runExchangeStream(over: url, timeout: timeout, codec: codec, onChunk: onChunk)
     }
 
     static func sealRequestV2(
@@ -181,9 +236,7 @@ enum DesktopCloudRelay {
             clientPrivateKey: clientPrivateKey,
             hostPublicKey: hostPublicKey
         )
-        let frame = Data(id.utf8) + payload
-        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
-        return (frame, session)
+        return (try packFrame(id: id, payload: payload), session)
     }
 
     static func openRequestV2(
@@ -193,10 +246,10 @@ enum DesktopCloudRelay {
         hostPrivateKey: Curve25519.KeyAgreement.PrivateKey,
         authorize: (Data) -> DesktopPeerCrypto.PeerAuthorization
     ) throws -> DesktopPeerCrypto.OpenedRequest<DesktopPeerLink.Request> {
-        guard try identifier(of: frame) == id, valid(challenge) else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try unpackFrame(frame, id: id, challenge: challenge)
         return try DesktopPeerCrypto.openRequest(
             DesktopPeerLink.Request.self,
-            payload: Data(frame.dropFirst(32)),
+            payload: payload,
             requestID: id,
             challenge: challenge,
             hostPrivateKey: hostPrivateKey,
@@ -211,9 +264,7 @@ enum DesktopCloudRelay {
     ) throws -> Data {
         guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
         let payload = try DesktopPeerCrypto.sealResponse(response, session: session)
-        let frame = Data(id.utf8) + payload
-        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
-        return frame
+        return try packFrame(id: id, payload: payload)
     }
 
     static func openResponseV2(
@@ -221,10 +272,10 @@ enum DesktopCloudRelay {
         id: String,
         session: DesktopPeerCrypto.Session
     ) throws -> DesktopPeerLink.Response {
-        guard try identifier(of: frame) == id else { throw DesktopPeerLink.Failure.invalidMessage }
+        let payload = try unpackFrame(frame, id: id)
         return try DesktopPeerCrypto.openResponse(
             DesktopPeerLink.Response.self,
-            payload: Data(frame.dropFirst(32)),
+            payload: payload,
             session: session
         )
     }
@@ -237,11 +288,7 @@ enum DesktopCloudRelay {
     ) throws -> Data {
         guard valid(id) else { throw DesktopPeerLink.Failure.invalidMessage }
         let payload = try DesktopPeerCrypto.sealChunk(chunk, sequence: sequence, session: session)
-        var frame = Data([DesktopPeerCrypto.chunkPrefixByte])
-        frame.append(contentsOf: id.utf8)
-        frame.append(payload)
-        guard frame.count <= maximumFrame else { throw DesktopPeerLink.Failure.invalidMessage }
-        return frame
+        return try packFrame(id: id, payload: payload, chunk: true)
     }
 
     static func openChunkV2(
@@ -250,15 +297,10 @@ enum DesktopCloudRelay {
         expectedSequence: UInt32,
         session: DesktopPeerCrypto.Session
     ) throws -> DesktopPeerLink.Response {
-        guard (61...maximumFrame).contains(frame.count),
-              frame.first == DesktopPeerCrypto.chunkPrefixByte,
-              let frameID = String(data: frame.subdata(in: 1..<33), encoding: .ascii),
-              frameID == id else {
-            throw DesktopPeerLink.Failure.invalidMessage
-        }
+        let payload = try unpackChunkFrame(frame, id: id)
         return try DesktopPeerCrypto.openChunk(
             DesktopPeerLink.Response.self,
-            payload: Data(frame.dropFirst(33)),
+            payload: payload,
             expectedSequence: expectedSequence,
             session: session
         )
@@ -272,63 +314,32 @@ enum DesktopCloudRelay {
         timeout: Duration,
         onChunk: @escaping @Sendable (DesktopPeerLink.Response) async -> Void
     ) async throws -> DesktopPeerLink.Response {
-        let socket = Socket(url)
-        defer { socket.close() }
-        let clock = ActivityClock()
-        return try await withTaskCancellationHandler {
-            try await withThrowingTaskGroup(of: DesktopPeerLink.Response.self) { group in
-                group.addTask {
-                    guard case .string(let challenge) = try await socket.task.receive(), valid(challenge) else {
-                        throw DesktopPeerLink.Failure.invalidMessage
-                    }
-                    clock.touch()
-                    let id = nonce()
-                    let (requestFrame, session) = try sealRequestV2(
-                        request,
-                        id: id,
-                        challenge: challenge,
-                        clientPrivateKey: clientPrivateKey,
-                        hostPublicKey: hostPublicKey
-                    )
-                    try await socket.task.send(.data(requestFrame))
-                    var expectedSequence: UInt32 = 0
-                    while true {
-                        guard case .data(let frame) = try await socket.task.receive() else {
-                            throw DesktopPeerLink.Failure.invalidMessage
-                        }
-                        clock.touch()
-                        if frame.first == DesktopPeerCrypto.chunkPrefixByte {
-                            let chunk = try openChunkV2(
-                                frame: frame,
-                                id: id,
-                                expectedSequence: expectedSequence,
-                                session: session
-                            )
-                            expectedSequence &+= 1
-                            await onChunk(chunk)
-                            continue
-                        }
-                        return try openResponseV2(frame: frame, id: id, session: session)
-                    }
-                }
-                group.addTask {
-                    while true {
-                        let deadline = clock.deadline(after: timeout)
-                        let now = ContinuousClock.now
-                        if now >= deadline { break }
-                        let step = min(now.duration(to: deadline), .seconds(5))
-                        try await Task.sleep(for: max(step, .milliseconds(50)))
-                    }
-                    socket.close()
-                    throw DesktopPeerLink.Failure.timeout
-                }
-                defer { group.cancelAll(); socket.close() }
-                guard let result = try await group.next() else { throw DesktopPeerLink.Failure.unavailable }
-                return result
+        let codec = ExchangeCodec<StreamStateV2>(
+            sealRequest: { id, challenge in
+                let (frame, session) = try sealRequestV2(
+                    request,
+                    id: id,
+                    challenge: challenge,
+                    clientPrivateKey: clientPrivateKey,
+                    hostPublicKey: hostPublicKey
+                )
+                return (frame, StreamStateV2(session: session))
+            },
+            openChunk: { frame, id, _, state in
+                let chunk = try openChunkV2(
+                    frame: frame,
+                    id: id,
+                    expectedSequence: state.expectedSequence,
+                    session: state.session
+                )
+                state.expectedSequence &+= 1
+                return chunk
+            },
+            openResponse: { frame, id, _, state in
+                try openResponseV2(frame: frame, id: id, session: state.session)
             }
-        } onCancel: {
-            socket.close()
-        }
+        )
+        return try await runExchangeStream(over: url, timeout: timeout, codec: codec, onChunk: onChunk)
     }
 }
 #endif
