@@ -32,10 +32,21 @@ struct MailComposerBox: View {
 
     private var style: MailComposerBoxStyle { navigation.dock?.mode == .full ? .full : .docked }
 
+    private var actions: MailComposerActions {
+        MailComposerActions(session: session, model: model, assistant: assistant,
+                            focused: $focused, linking: $linking, confirmingDiscard: $confirmingDiscard)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: rowSpacing) {
             handle
-            VStack(alignment: .leading, spacing: rowSpacing) { fields }
+            VStack(alignment: .leading, spacing: rowSpacing) {
+                MailComposerFields(session: session, model: model, assistant: assistant,
+                                   focused: $focused, linking: $linking,
+                                   compactRecipients: true, showsSubject: model.host == nil,
+                                   showsSignatureAndQuote: style == .full)
+                if model.allowsScheduling { MailSendLaterPanel(model: model) }
+            }
                 .frame(minHeight: style == .full ? 0 : nil, maxHeight: style == .full ? .infinity : nil, alignment: .top)
                 .clipShape(MailComposerFieldsBounds(clips: style == .full))
             MailDivider(axis: .horizontal)
@@ -56,33 +67,10 @@ struct MailComposerBox: View {
         .shadow(color: .black.opacity(0.08), radius: 12, y: -2)
         .offset(y: max(0, pull))
         .environment(\.mailComposerBox, style)
-        .mailAttachmentIntake(model.files)
         .background { keys }
-        .onKeyPress(.escape) {
-            escape()
-            return .handled
-        }
-        .onChange(of: model.focusRequest, initial: true) { _, request in
-            if let request { focused = request.field }
-        }
-        .task(id: model.focusRequest) { await chaseCaret() }
         .onChange(of: hasComposerFocus, initial: true) { _, active in
             model.hasFocus = active
         }
-        .onChange(of: focused) { previous, field in
-            model.focusLeft(previous, movingTo: field)
-            if let field { model.focusLanded(on: field) }
-        }
-        .onChange(of: model.failed) { _, failed in
-            if failed {
-                focused = nil
-                assistant.closeAsking()
-                instructing = false
-            }
-        }
-        .modifier(MailComposerDiscardConfirmation(isPresented: $confirmingDiscard) {
-            session.closeComposer()
-        })
         .onDisappear {
             focused = nil
             instructing = false
@@ -92,38 +80,10 @@ struct MailComposerBox: View {
             #endif
         }
         .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: style)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(MailID.composer)
+        .mailComposerLifecycle(actions: actions, instructing: $instructing)
     }
 
     private var rowSpacing: CGFloat { style == .docked ? DS.Space.xs : DS.Space.s }
-
-    @ViewBuilder private var fields: some View {
-        if session.isSample {
-            MailSampleChip(text: "Sample \u{2014} nothing is really sent")
-                .accessibilityIdentifier(MailID.composerSampleNote)
-        }
-        if model.isForeign, !model.isResolving, let url = model.gmailDraftsURL {
-            Link("Continue in Gmail", destination: url)
-        }
-        if model.failed {
-            MailComposerLoadFailureBanner(retry: { model.retryLoad() })
-        }
-        if !session.isSample { MailDraftSaveStatus(title: model.syncStatusTitle) }
-        MailRecipientsView(model: model, focused: $focused, compact: true).disabled(model.isEditingDisabled)
-        if model.host == nil {
-            MailSubjectRow(model: model, focused: $focused).disabled(model.isEditingDisabled)
-        }
-        MailDivider(axis: .horizontal)
-        MailComposerBodyArea(session: session, model: model, focused: $focused,
-                             linking: $linking, toolsBelow: false).disabled(model.isEditingDisabled)
-        if style == .full {
-            MailSignatureBlock(model: model).disabled(model.isEditingDisabled)
-            if let quote = model.quote { MailQuotedBlock(part: quote) }
-        }
-        MailComposerAIOutcomeSection(session: session, model: model, assistant: assistant)
-        if model.allowsScheduling { MailSendLaterPanel(model: model) }
-    }
 
     static var surface: Color {
         #if os(iOS)
@@ -155,7 +115,7 @@ struct MailComposerBox: View {
                 .accessibilityAction(named: style == .full ? "Make smaller" : "Full height") {
                     session.dock(style == .full ? .collapse : .expand)
                 }
-                .accessibilityAction(named: "Put away") { requestClose() }
+                .accessibilityAction(named: "Put away") { actions.requestClose() }
             Button { session.dock(style == .full ? .collapse : .expand) } label: {
                 Image(systemName: style == .full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
                     .font(.footnote.weight(.semibold))
@@ -224,44 +184,12 @@ struct MailComposerBox: View {
 
     private var keys: some View {
         Group {
-            Button("", action: escape).keyboardShortcut(.cancelAction)
+            Button("", action: { actions.escape() }).keyboardShortcut(.cancelAction)
             Button("") { session.discardComposer() }.composerShortcut(",", [.command, .shift])
         }
         .opacity(0)
         .frame(width: 0, height: 0)
         .accessibilityHidden(true)
-    }
-
-    private func escape() {
-        if assistant.asking {
-            assistant.closeAsking()
-            focused = .body
-        } else if linking {
-            linking = false
-            focused = .body
-        } else if model.timePicker != nil {
-            model.toggleTimePicker()
-            focused = .body
-        } else {
-            requestClose()
-        }
-    }
-
-    private func requestClose() {
-        if model.needsDiscardConfirmation {
-            confirmingDiscard = true
-        } else {
-            session.closeComposer()
-        }
-    }
-
-    private func chaseCaret() async {
-        guard let request = model.focusRequest else { return }
-        await MailCaretChase.run(
-            isWanted: { !Task.isCancelled && model.isAsking(for: request) },
-            isThere: { focused == request.field },
-            ask: { focused = request.field },
-            landed: { model.focusLanded(on: request.field) })
     }
 }
 
