@@ -106,7 +106,7 @@ final class FlippedDocument: NSView { override var isFlipped: Bool { true } }
             styleMask: [.titled,.closable,.resizable,.miniaturizable], backing: .buffered, defer: false, screen: screen)
         window.title = "Calendar Metal Review — isolated fixture"
         window.contentViewController = controller; window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         LiveLog.shared.add("display", ["maximumFramesPerSecond": screen.maximumFramesPerSecond, "name": screen.localizedName])
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

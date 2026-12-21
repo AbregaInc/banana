@@ -345,6 +345,22 @@ class StoreSwitchTests(unittest.TestCase):
             about = (root/'site/about.html').read_text()
             self.assertIn(self.URL, about); self.assertNotIn('Apple Watch', about)
 
+    def test_about_introduces_ben_anner_in_html_and_markdown(self):
+        with TemporaryDirectory() as temp:
+            content = Path(temp) / 'posts'
+            content.mkdir()
+            site = Path(temp) / 'site'
+            build(site, content, TODAY, store=self.URL)
+            about = (site / 'about.html').read_text()
+            section = about.split('<section aria-labelledby="ben-anner">', 1)[1].split('</section>', 1)[0]
+            self.assertIn('<h2 id="ben-anner">Meet Ben Anner</h2>', section)
+            self.assertIn('Ben Anner is Banana’s mascot.', section)
+            self.assertIn('src="/assets/img/mark-192.webp', section)
+            self.assertNotIn('Ben Nanner', about)
+            markdown = (site / 'about.md').read_text()
+            self.assertIn('## Meet Ben Anner', markdown)
+            self.assertLess(markdown.index(self.URL), markdown.index('## Meet Ben Anner'))
+
     def test_only_an_app_store_app_address_is_accepted(self):
         import store_links
         for bad in ['https://example.com/app/id1234567890', 'https://apps.apple.com/', 'apps.apple.com/app/id1234567890']:

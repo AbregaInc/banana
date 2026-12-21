@@ -436,6 +436,53 @@ final class ShellRulesTests: XCTestCase {
         XCTAssertTrue(PlanAttentionLine.shown(9, limit: nil) == (9, 0))
     }
 
+    func testAttentionRoutineHandoffDefersAndTakesOnce() {
+        var handoff = PlanAttentionRoutineHandoff<String>()
+        XCTAssertNil(handoff.pending)
+        XCTAssertNil(handoff.take())
+        handoff.deferOpen("routine-1")
+        XCTAssertEqual(handoff.pending, "routine-1")
+        handoff.deferOpen("routine-2")
+        XCTAssertEqual(handoff.take(), "routine-2")
+        XCTAssertNil(handoff.pending)
+        XCTAssertNil(handoff.take())
+    }
+
+    func testAttentionChipsDelegateRoutineSheetsToWeekViewWithoutLoopSheetContention() throws {
+        let attentionSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/PlanAttentionView.swift"), encoding: .utf8)
+        let weekSource = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
+
+        XCTAssertFalse(attentionSource.contains("CueOccurrenceSheet"),
+                       "PlanAttentionView must delegate routine sheets to WeekView's CalendarSharedSheetsModifier")
+
+        let chipViewStart = try XCTUnwrap(attentionSource.range(of: "private func chipView("))
+        let completeStart = try XCTUnwrap(attentionSource.range(of: "private func complete(", range: chipViewStart.upperBound..<attentionSource.endIndex))
+        let chipViewBody = attentionSource[chipViewStart.lowerBound..<completeStart.lowerBound]
+        XCTAssertFalse(chipViewBody.contains(".sheet("), "chipView must not attach .sheet modifiers inside ForEach")
+
+        let chipsStart = try XCTUnwrap(attentionSource.range(of: "struct PlanAttentionChips: View"))
+        let chipsEnd = try XCTUnwrap(attentionSource.range(of: "private struct AttentionChip: View", range: chipsStart.upperBound..<attentionSource.endIndex))
+        let chipsSource = attentionSource[chipsStart.lowerBound..<chipsEnd.lowerBound]
+        XCTAssertFalse(chipsSource.contains("Group {"), "PlanAttentionChips must not host sheets on a Group")
+        XCTAssertTrue(chipsSource.contains(".sheet(isPresented: $showingAll, onDismiss: openPendingRoutine)"),
+                      "PlanAttentionList dismissal must hand off pending routines in onDismiss")
+
+        let listStart = try XCTUnwrap(attentionSource.range(of: "struct PlanAttentionList: View"))
+        let listSource = attentionSource[listStart.lowerBound..<attentionSource.endIndex]
+        XCTAssertTrue(listSource.contains("var onOpenRoutine: (Occurrence) -> Void"))
+        XCTAssertTrue(listSource.contains("CueCompletion.toggle(item.occurrence)"))
+        XCTAssertTrue(listSource.contains("onOpenRoutine(item.occurrence)"))
+        XCTAssertTrue(listSource.contains("frame(minWidth: 44, minHeight: 44)"))
+
+        let callSites = weekSource.components(separatedBy: "PlanAttentionChips(").dropFirst()
+        XCTAssertEqual(callSites.count, 3, "WeekView hosts desktop, wrapped mobile, and horizontal mobile attention chips")
+        for site in callSites {
+            let line = site.prefix { $0 != "\n" }
+            XCTAssertTrue(line.contains("onOpenRoutine: { inspectingCue = $0 }"),
+                          "Every PlanAttentionChips call site must route routines to inspectingCue: \(line)")
+        }
+    }
+
     func testThePlanGridDoesNotObserveTheAttentionStores() throws {
         let source = try String(contentsOf: SourceTree.root.appendingPathComponent("Banana/Views/WeekView.swift"), encoding: .utf8)
         for store in ["MealInboxStore", "WellnessStore", "AnchoredTimingHub"] {

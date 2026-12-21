@@ -14,7 +14,7 @@ struct GridChecks {
         var checks = 0
         func check(_ condition: Bool, _ message: String) {
             checks += 1
-            if !condition { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !condition { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         var counts: [[String: Any]] = []
         for (index, spec) in [(800.0,0.0,0),(800,800,0),(1000,800,0),(1000,800,5),(1000,800,5),(800,0,0)].enumerated() {

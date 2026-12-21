@@ -43,7 +43,7 @@ enum GoogleRoundTripProbe {
                 await probe.roundTrip()
             }
             let report = probe.text
-            FileHandle.standardOutput.write(Data((report + "\n").utf8))
+            try? FileHandle.standardOutput.write(contentsOf: Data((report + "\n").utf8))
             exit(0)
         }
     }

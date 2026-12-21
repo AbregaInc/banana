@@ -1,5 +1,8 @@
 #if BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
 import Foundation
+#if canImport(SwiftUI)
+import SwiftUI
+#endif
 
 struct TranscriptWord: Codable, Hashable, Sendable {
     var text: String
@@ -72,12 +75,31 @@ struct Phrase: Identifiable, Sendable, Equatable {
     let id: Int
     let range: Range<Int>
     let start: TimeInterval
+    let text: String
     var speaker: Int? = nil
     var startsTurn = false
 
     func contains(_ wordIndex: Int?) -> Bool {
         guard let wordIndex else { return false }
         return range.contains(wordIndex)
+    }
+
+    static func activePhraseID(for wordIndex: Int?, in phrases: [Phrase]) -> Phrase.ID? {
+        guard let wordIndex else { return nil }
+        var low = 0
+        var high = phrases.count - 1
+        while low <= high {
+            let mid = (low + high) / 2
+            let phrase = phrases[mid]
+            if wordIndex < phrase.range.lowerBound {
+                high = mid - 1
+            } else if wordIndex >= phrase.range.upperBound {
+                low = mid + 1
+            } else {
+                return phrase.id
+            }
+        }
+        return nil
     }
 
     static func segment(_ words: [TranscriptWord]) -> [Phrase] {
@@ -95,7 +117,9 @@ struct Phrase: Identifiable, Sendable, Equatable {
             let handsOver = nextSpeaker != nil && current != nil && nextSpeaker != current
             if endsSentence || longRun || handsOver || i == words.count - 1 {
                 let speaker = current ?? lastSpeaker
-                phrases.append(Phrase(id: id, range: start..<(i + 1), start: words[start].start,
+                let range = start..<(i + 1)
+                let text = words[range].map(\.text).joined(separator: " ")
+                phrases.append(Phrase(id: id, range: range, start: words[start].start, text: text,
                                       speaker: speaker, startsTurn: speaker != nil && speaker != lastSpeaker))
                 if let speaker { lastSpeaker = speaker }
                 current = nil
@@ -106,6 +130,58 @@ struct Phrase: Identifiable, Sendable, Equatable {
         return phrases
     }
 }
+
+struct TranscriptCursor: Equatable, Sendable {
+    var wordIndex: Int? = nil
+    var phraseID: Phrase.ID? = nil
+
+    @discardableResult
+    mutating func update(for time: TimeInterval, transcript: Transcript?, phrases: [Phrase]) -> Bool {
+        let nextWordIndex = transcript?.index(at: time)
+        let nextPhraseID = Phrase.activePhraseID(for: nextWordIndex, in: phrases)
+        guard nextWordIndex != wordIndex || nextPhraseID != phraseID else { return false }
+        wordIndex = nextWordIndex
+        phraseID = nextPhraseID
+        return true
+    }
+}
+
+#if canImport(SwiftUI)
+extension Phrase {
+    func attributedText(
+        in words: [TranscriptWord],
+        activeWord: Int?,
+        accent: Color,
+        activeFont: Font = .title3.weight(.bold)
+    ) -> AttributedString {
+        guard let activeWord,
+              range.contains(activeWord),
+              range.lowerBound >= 0,
+              range.upperBound <= words.count
+        else {
+            return AttributedString(text)
+        }
+
+        var out = AttributedString()
+        if activeWord > range.lowerBound {
+            let prefix = words[range.lowerBound..<activeWord].map(\.text).joined(separator: " ") + " "
+            out += AttributedString(prefix)
+        }
+
+        var highlighted = AttributedString(words[activeWord].text)
+        highlighted.foregroundColor = accent
+        highlighted.font = activeFont
+        out += highlighted
+
+        if activeWord + 1 < range.upperBound {
+            let suffix = " " + words[(activeWord + 1)..<range.upperBound].map(\.text).joined(separator: " ")
+            out += AttributedString(suffix)
+        }
+
+        return out
+    }
+}
+#endif
 
 struct SpeakerTurn: Hashable {
     var speaker: Int

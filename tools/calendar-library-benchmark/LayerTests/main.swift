@@ -24,7 +24,7 @@ struct LayerChecks {
                 try? JSONSerialization.data(withJSONObject: ["status": "failed", "checks": checks,
                     "failure": message, "cases": rows], options: [.prettyPrinted, .sortedKeys])
                     .write(to: out.appendingPathComponent("checks.json"))
-                FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1)
+                try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1)
             }
         }
         for (index, spec) in [(800.0,0.0,0),(800,800,0),(1000,800,0),(1000,800,5),(1000,800,5),(800,0,0)].enumerated() {

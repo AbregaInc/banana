@@ -130,4 +130,99 @@ final class EventDetailLoadAndDeclineTests: XCTestCase {
         XCTAssertEqual(captured?.1, "Design review")
         XCTAssertEqual(captured?.2, "noor@plan.example")
     }
+
+    func testRSVPOptimisticSelectionHighlightsYesMaybeAndNo() {
+        var state = EventRSVPSelectionState()
+        XCTAssertFalse(state.hasSelection)
+        XCTAssertTrue(state.isSelected(.accepted, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.declined, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.tentative, fallback: .accepted))
+
+        state.begin(.tentative)
+        XCTAssertTrue(state.hasSelection)
+        XCTAssertEqual(state.reply, .tentative)
+        XCTAssertFalse(state.declined)
+        XCTAssertTrue(state.isSelected(.tentative, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.accepted, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.declined, fallback: .accepted))
+
+        state.begin(.declined)
+        XCTAssertTrue(state.hasSelection)
+        XCTAssertNil(state.reply)
+        XCTAssertTrue(state.declined)
+        XCTAssertTrue(state.isSelected(.declined, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.accepted, fallback: .accepted))
+        XCTAssertFalse(state.isSelected(.tentative, fallback: .accepted))
+
+        state.begin(.accepted)
+        XCTAssertTrue(state.hasSelection)
+        XCTAssertEqual(state.reply, .accepted)
+        XCTAssertFalse(state.declined)
+        XCTAssertTrue(state.isSelected(.accepted, fallback: .needsAction))
+        XCTAssertFalse(state.isSelected(.declined, fallback: .needsAction))
+    }
+
+    func testRSVPRollbackRestoresPreviousStateAfterFailedReply() {
+        var state = EventRSVPSelectionState()
+        let acceptedSnapshot = state.begin(.accepted)
+        XCTAssertTrue(state.isSelected(.accepted, fallback: .needsAction))
+
+        state.rollback(to: acceptedSnapshot)
+        XCTAssertFalse(state.hasSelection)
+        XCTAssertNil(state.reply)
+        XCTAssertFalse(state.declined)
+        XCTAssertFalse(state.isSelected(.accepted, fallback: .needsAction))
+
+        state.begin(.accepted)
+        let declineSnapshot = state.begin(.declined)
+        XCTAssertTrue(state.declined)
+        XCTAssertTrue(state.isSelected(.declined, fallback: .tentative))
+        XCTAssertFalse(state.isSelected(.accepted, fallback: .tentative))
+
+        state.rollback(to: declineSnapshot)
+        XCTAssertFalse(state.declined)
+        XCTAssertEqual(state.reply, .accepted)
+        XCTAssertTrue(state.isSelected(.accepted, fallback: .tentative))
+        XCTAssertFalse(state.isSelected(.declined, fallback: .tentative))
+    }
+
+    func testRSVPResetClearsSelectionAndIgnoresStaleRollback() {
+        var state = EventRSVPSelectionState()
+        let firstSnapshot = state.begin(.tentative)
+        let secondSnapshot = state.begin(.accepted)
+
+        state.rollback(to: firstSnapshot)
+        XCTAssertEqual(state.reply, .accepted)
+        XCTAssertFalse(state.declined)
+
+        state.reset()
+        XCTAssertEqual(state, EventRSVPSelectionState())
+        XCTAssertFalse(state.hasSelection)
+        XCTAssertNil(state.reply)
+        XCTAssertFalse(state.declined)
+
+        state.rollback(to: secondSnapshot)
+        XCTAssertEqual(state, EventRSVPSelectionState())
+        XCTAssertFalse(state.isSelected(.accepted, fallback: .needsAction))
+        XCTAssertFalse(state.isSelected(.declined, fallback: .needsAction))
+    }
+
+    func testRSVPFinishesOnlyTheActiveSubmissionAndPreservesConfirmedChoice() {
+        var state = EventRSVPSelectionState()
+        let first = state.begin(.accepted)
+        XCTAssertTrue(state.isPending)
+        state.reset()
+        XCTAssertFalse(state.isPending)
+        let current = state.begin(.tentative)
+        state.confirm(first)
+        XCTAssertTrue(state.isPending)
+        state.confirm(current)
+        XCTAssertFalse(state.isPending)
+        state.rollback(to: current)
+        XCTAssertTrue(state.isSelected(.tentative, fallback: nil))
+        let next = state.begin(.declined)
+        state.rollback(to: next)
+        XCTAssertFalse(state.isPending)
+        XCTAssertTrue(state.isSelected(.tentative, fallback: nil))
+    }
 }
