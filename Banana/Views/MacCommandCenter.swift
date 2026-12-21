@@ -2,18 +2,75 @@
 import AppKit
 import SwiftUI
 
-enum MacCalendarAction: Equatable {
-    case today, nextPeriod, previousPeriod
-    case goTo(Date)
-    case dayView, weekView, span(Int)
-    case newEvent, newTask, refresh, shareAvailability
-    case nextEvent, previousEvent, closeInspector
-    case respond(GoogleCalendarRSVP)
-    case joinNextMeeting
-}
-
 extension Notification.Name {
     static let macCalendarAction = Notification.Name("macCalendarAction")
+}
+
+extension MacKeyModifiers {
+    init(flags: NSEvent.ModifierFlags) {
+        var result: MacKeyModifiers = []
+        if flags.contains(.command) { result.insert(.command) }
+        if flags.contains(.shift) { result.insert(.shift) }
+        if flags.contains(.option) { result.insert(.option) }
+        if flags.contains(.control) { result.insert(.control) }
+        self = result
+    }
+
+    var eventModifiers: EventModifiers {
+        var result: EventModifiers = []
+        if contains(.command) { result.insert(.command) }
+        if contains(.shift) { result.insert(.shift) }
+        if contains(.option) { result.insert(.option) }
+        if contains(.control) { result.insert(.control) }
+        return result
+    }
+}
+
+extension MacKeyInput {
+    var keyEquivalent: KeyEquivalent {
+        switch self {
+        case .character(let character): KeyEquivalent(character)
+        case .leftArrow: .leftArrow
+        case .rightArrow: .rightArrow
+        case .escape: .escape
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder
+    func macShortcut(_ shortcut: MacShortcut?) -> some View {
+        if let shortcut {
+            keyboardShortcut(shortcut.key.keyEquivalent, modifiers: shortcut.modifiers.eventModifiers)
+        } else {
+            self
+        }
+    }
+}
+
+@MainActor
+extension MacCommandContext {
+    static func live(
+        nav: MacNavigator,
+        modules: ModuleStore,
+        booking: BookingCenter
+    ) -> MacCommandContext {
+        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
+        let whatsAppEligible = modules.whatsAppEligible
+        #else
+        let whatsAppEligible = false
+        #endif
+        return MacCommandContext(
+            section: nav.section,
+            modules: modules.effectiveChoice,
+            showsAssistant: nav.showsAssistant,
+            hasOpenInspector: nav.showsDetails && nav.inspectedMeeting != nil,
+            canShareBookingLink: booking.canShare,
+            aiAvailable: ShellAssistant.isAvailable,
+            mailAvailable: MacCommandContext.defaultMailAvailable,
+            whatsAppEligible: whatsAppEligible
+        )
+    }
 }
 
 @MainActor
@@ -58,6 +115,61 @@ final class MacCommandCenter: ObservableObject {
         }
     }
 
+    func perform(
+        _ action: MacCommandAction,
+        openSettings: () -> Void = {},
+        toggleSidebar: () -> Void = {}
+    ) {
+        let nav = MacNavigator.shared
+        switch action {
+        case .calendar(let calendarAction):
+            perform(calendarAction)
+        case .openSection(let section):
+            nav.section = section
+        case .openSettings:
+            openSettings()
+        case .focusSearch:
+            ShellSearch.shared.focusRequests.send(true)
+        case .toggleChat:
+            #if BANANA_AI
+            nav.togglePanel(.chat)
+            #endif
+        case .toggleSidebar:
+            toggleSidebar()
+        case .copyBookingLink:
+            BookingCenter.shared.copyLink()
+        case .showMorningBriefing:
+            nav.showMorningBriefing = true
+        case .showCommandMenu:
+            #if BANANA_UNRELEASED
+            if MailSession.existing?.composer?.format.requestLink() == true { return }
+            #endif
+            showsCommandMenu.toggle()
+        case .showShortcuts:
+            showsShortcuts = true
+        case .reportProblem:
+            ProblemReportCenter.shared.open()
+        case .newItem:
+            #if BANANA_UNRELEASED
+            if nav.section == .mail {
+                if MessagesInboxController.shared.accountScope == .whatsApp {
+                    MessagesInboxController.shared.accountScope = .all
+                }
+                MailSession.existing?.compose()
+                return
+            }
+            #endif
+            nav.section = .plan
+            NotificationCenter.default.post(name: .macNewEventRequested, object: nil)
+        case .mailBack:
+            #if BANANA_UNRELEASED
+            MailSession.existing?.goBack()
+            #endif
+        case .undoToast:
+            ToastCenter.shared.undo()
+        }
+    }
+
     private func stepInspectedEvent(forward: Bool) {
         let nav = MacNavigator.shared
         let meetings = OccurrenceStore.shared.occurrences
@@ -97,7 +209,7 @@ final class MacCommandCenter: ObservableObject {
 final class MacKeyMonitor {
     static let shared = MacKeyMonitor()
     private var monitor: Any?
-    private var pendingPrefix: (key: String, at: Date)?
+    private var router = MacKeyRouter()
 
     func install() {
         guard monitor == nil else { return }
@@ -108,172 +220,130 @@ final class MacKeyMonitor {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
-        let modifiers = event.modifierFlags.intersection([.command, .control, .option])
-        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z",
-           ToastCenter.shared.toast?.canUndo == true,
-           !(event.window?.firstResponder is NSText) {
+        let nav = MacNavigator.shared
+        let center = MacCommandCenter.shared
+        let modifiers = MacKeyModifiers(flags: event.modifierFlags)
+        let key = event.charactersIgnoringModifiers
+        let inTextField = event.window?.firstResponder is NSText
+        let canUndoToast = ToastCenter.shared.toast?.canUndo == true
+
+        if modifiers == .command, key?.lowercased() == "z", canUndoToast, !inTextField {
+            _ = router.route(
+                section: nav.section,
+                key: key,
+                modifiers: modifiers,
+                inTextField: inTextField,
+                canUndoToast: canUndoToast
+            )
             ToastCenter.shared.undo()
             return true
         }
+
         #if BANANA_UNRELEASED
-        if event.type == .keyDown, MacNavigator.shared.section == .mail,
-           MailComposerChord.isOffered(commandMenuShown: MacCommandCenter.shared.showsCommandMenu,
+        if event.type == .keyDown, nav.section == .mail,
+           MailComposerChord.isOffered(commandMenuShown: center.showsCommandMenu,
                                        inFilePanel: event.window is NSSavePanel),
            MailKeyDispatch.handleComposerChord(event) {
             return true
         }
-        #endif
-        guard modifiers.isEmpty else { return false }
-        #if BANANA_UNRELEASED
-        if MacNavigator.shared.section == .mail, MailKeyDispatch.composerWaitsForTheCaret {
+        if modifiers.subtracting(.shift).isEmpty, nav.section == .mail,
+           MailKeyDispatch.composerWaitsForTheCaret {
             return MailKeyDispatch.handle(event)
         }
         #endif
-        guard let window = event.window, window.attachedSheet == nil,
-              window.sheetParent == nil, !(window is NSPanel) else { return false }
-        if window.firstResponder is NSText { return false }
-        let center = MacCommandCenter.shared
-        guard !center.showsCommandMenu else { return false }
-        #if BANANA_UNRELEASED
-        if MacNavigator.shared.section == .mail { return MailKeyDispatch.handle(event) }
-        #endif
-        if event.keyCode == 53 {
-            if MacNavigator.shared.showsDetails, MacNavigator.shared.inspectedMeeting != nil {
-                center.perform(.closeInspector)
-                return true
-            }
+
+        let isBlockedByWindowOrModal: Bool
+        if let window = event.window {
+            isBlockedByWindowOrModal = window.attachedSheet != nil
+                || window.sheetParent != nil
+                || window is NSPanel
+                || center.showsCommandMenu
+        } else {
+            isBlockedByWindowOrModal = true
+        }
+
+        let decision = router.route(
+            section: nav.section,
+            key: key,
+            isEscape: event.keyCode == 53,
+            modifiers: modifiers,
+            inTextField: inTextField,
+            isBlockedByWindowOrModal: isBlockedByWindowOrModal,
+            canUndoToast: canUndoToast,
+            hasOpenInspector: nav.showsDetails && nav.inspectedMeeting != nil
+        )
+
+        switch decision {
+        case .passThrough:
             return false
+        case .undoToast:
+            ToastCenter.shared.undo()
+            return true
+        case .delegateToMail:
+            #if BANANA_UNRELEASED
+            return MailKeyDispatch.handle(event)
+            #else
+            return false
+            #endif
+        case .openShortcuts:
+            center.showsShortcuts = true
+            return true
+        case .calendar(let action):
+            center.perform(action)
+            return true
+        case .armedPrefix:
+            return true
         }
-        guard let key = event.charactersIgnoringModifiers?.lowercased(), key.count == 1 else { return false }
-
-        if let prefix = pendingPrefix, Date().timeIntervalSince(prefix.at) < 1.5, prefix.key == "e" {
-            pendingPrefix = nil
-            switch key {
-            case "y": center.perform(.respond(.accepted)); return true
-            case "n": center.perform(.respond(.declined)); return true
-            case "m": center.perform(.respond(.tentative)); return true
-            default: break
-            }
-        }
-        pendingPrefix = nil
-
-        switch key {
-        case "t": center.perform(.today)
-        case "j": center.perform(.nextPeriod)
-        case "k": center.perform(.previousPeriod)
-        case "d": center.perform(.dayView)
-        case "w": center.perform(.weekView)
-        case "1", "2", "3", "4", "5", "6", "7": center.perform(.span(Int(key) ?? 7))
-        case "n": center.perform(.nextEvent)
-        case "b": center.perform(.previousEvent)
-        case "c": center.perform(.newEvent)
-        case "s": center.perform(.shareAvailability)
-        case "?", "/": center.showsShortcuts = true
-        case "e":
-            guard MacNavigator.shared.showsDetails, MacNavigator.shared.inspectedMeeting != nil else { return false }
-            pendingPrefix = ("e", Date())
-        default: return false
-        }
-        return true
-    }
-}
-
-struct MacCommand: Identifiable {
-    let id: String
-    let title: String
-    let symbol: String
-    let shortcut: String?
-    let run: @MainActor () -> Void
-
-    var section: String {
-        switch id {
-        case "new-event", "new-task", "share", "booking-link": return "Create"
-        case "join", "accept", "decline", "maybe", "next-event", "previous-event": return "Events"
-        case "today", "next", "previous", "goto": return "Go to"
-        case "day", "week": return "View"
-        default:
-            if id.hasPrefix("span-") { return "View" }
-            if id.hasPrefix("section-") { return "Open" }
-            return "Banana"
-        }
-    }
-
-    static let sectionOrder = ["Go to", "Create", "Events", "View", "Open", "Banana"]
-
-    @MainActor static var all: [MacCommand] {
-        let center = MacCommandCenter.shared
-        let nav = MacNavigator.shared
-        var commands: [MacCommand] = [
-            .init(id: "new-event", title: "New event", symbol: "plus", shortcut: "C") { center.perform(.newEvent) },
-            .init(id: "share", title: "Share availability…", symbol: "calendar.badge.checkmark", shortcut: "S") { center.perform(.shareAvailability) },
-            .init(id: "join", title: "Join next meeting", symbol: "video.fill", shortcut: "⌃⌘J") { center.perform(.joinNextMeeting) },
-            .init(id: "today", title: "Go to today", symbol: "calendar", shortcut: "T") { center.perform(.today) },
-            .init(id: "next", title: "Next week", symbol: "chevron.right", shortcut: "J") { center.perform(.nextPeriod) },
-            .init(id: "previous", title: "Previous week", symbol: "chevron.left", shortcut: "K") { center.perform(.previousPeriod) },
-            .init(id: "day", title: "Day view", symbol: "rectangle", shortcut: "D") { center.perform(.dayView) },
-            .init(id: "week", title: "Week view", symbol: "rectangle.split.3x1", shortcut: "W") { center.perform(.weekView) },
-            .init(id: "next-event", title: "Next event", symbol: "arrow.down", shortcut: "N") { center.perform(.nextEvent) },
-            .init(id: "previous-event", title: "Previous event", symbol: "arrow.up", shortcut: "B") { center.perform(.previousEvent) },
-            .init(id: "new-task", title: "New reminder", symbol: "checklist", shortcut: "⇧⌘N") { center.perform(.newTask) },
-            .init(id: "refresh", title: "Refresh calendar", symbol: "arrow.clockwise", shortcut: "⌘R") { center.perform(.refresh) },
-            .init(id: "briefing", title: "Morning briefing", symbol: "sun.max", shortcut: "⇧⌘M") { nav.showMorningBriefing = true },
-            .init(id: "shortcuts", title: "Keyboard shortcuts", symbol: "keyboard", shortcut: "?") { center.showsShortcuts = true },
-        ]
-        if BookingCenter.shared.canShare {
-            commands.insert(.init(id: "booking-link", title: "Copy booking link", symbol: "link", shortcut: "⇧⌘L") {
-                BookingCenter.shared.copyLink()
-            }, at: min(2, commands.count))
-        }
-        for days in 2...7 {
-            commands.append(.init(id: "span-\(days)", title: "Show \(days) days", symbol: "calendar.day.timeline.left",
-                                  shortcut: "\(days)") { center.perform(.span(days)) })
-        }
-        if nav.showsDetails, nav.inspectedMeeting != nil {
-            commands.insert(contentsOf: [
-                .init(id: "accept", title: "Reply Yes to this invitation", symbol: "checkmark.circle", shortcut: "E Y") { center.perform(.respond(.accepted)) },
-                .init(id: "decline", title: "Reply No to this invitation", symbol: "xmark.circle", shortcut: "E N") { center.perform(.respond(.declined)) },
-                .init(id: "maybe", title: "Reply Maybe to this invitation", symbol: "questionmark.circle", shortcut: "E M") { center.perform(.respond(.tentative)) },
-            ], at: 3)
-        }
-        for section in AppSection.macSidebar(with: ModuleStore.shared.effectiveChoice) {
-            commands.append(.init(id: "section-\(section.rawValue)", title: "Open \(section.title)",
-                                  symbol: section.symbol, shortcut: nil) { nav.section = section })
-        }
-        return commands
     }
 }
 
 struct MacCommandMenu: View {
+    var openSettings: () -> Void = {}
+    var toggleSidebar: () -> Void = {}
+
     @ObservedObject private var center = MacCommandCenter.shared
+    @ObservedObject private var nav = MacNavigator.shared
+    @ObservedObject private var modules = ModuleStore.shared
+    @ObservedObject private var booking = BookingCenter.shared
     @State private var query = ""
     @State private var selection = 0
     @FocusState private var focused: Bool
 
-    private var matches: [MacCommand] {
-        var result: [MacCommand] = []
+    private var context: MacCommandContext {
+        MacCommandContext.live(nav: nav, modules: modules, booking: booking)
+    }
+
+    private var matches: [MacCommandDescriptor] {
+        var result: [MacCommandDescriptor] = []
         if let date = CommandMenuDateParser.date(in: query) {
-            result.append(.init(id: "goto", title: "Go to \(date.formatted(date: .complete, time: .omitted))",
-                                symbol: "arrow.right.circle", shortcut: nil) {
-                MacCommandCenter.shared.perform(.goTo(date))
-            })
+            result.append(
+                MacCommandDescriptor(
+                    id: "goto",
+                    title: "Go to \(date.formatted(date: .complete, time: .omitted))",
+                    symbol: "arrow.right.circle",
+                    menuGroup: .goTo,
+                    surfaces: [.commandMenu],
+                    action: .calendar(.goTo(date))
+                )
+            )
         }
         let words = query.lowercased().split(separator: " ")
-        result += MacCommand.all.filter { command in
+        result += MacCommandRegistry.commandMenuEntries(for: context).filter { command in
             words.allSatisfy { command.title.lowercased().contains($0) }
         }
         return result
     }
 
-    private func grouped(_ items: [MacCommand]) -> [(title: String?, rows: [(index: Int, command: MacCommand)])] {
+    private func grouped(_ items: [MacCommandDescriptor]) -> [(title: String?, rows: [(index: Int, command: MacCommandDescriptor)])] {
         let indexed = Array(items.enumerated()).map { (index: $0.offset, command: $0.element) }
         guard query.isEmpty else { return [(nil, indexed)] }
-        return MacCommand.sectionOrder.compactMap { title in
-            let rows = indexed.filter { $0.command.section == title }
-            return rows.isEmpty ? nil : (title, rows)
+        return MacCommandMenuGroup.allCases.compactMap { group in
+            let rows = indexed.filter { $0.command.menuGroup == group }
+            return rows.isEmpty ? nil : (group.rawValue, rows)
         }
     }
 
-    private func ordered(_ items: [MacCommand]) -> [MacCommand] {
+    private func ordered(_ items: [MacCommandDescriptor]) -> [MacCommandDescriptor] {
         grouped(items).flatMap { $0.rows.map(\.command) }
     }
 
@@ -352,7 +422,7 @@ struct MacCommandMenu: View {
         .onChange(of: query) { selection = 0 }
     }
 
-    private func commandRow(_ command: MacCommand, selected: Bool) -> some View {
+    private func commandRow(_ command: MacCommandDescriptor, selected: Bool) -> some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: command.symbol)
                 .font(.system(size: 13, weight: .medium))
@@ -362,7 +432,7 @@ struct MacCommandMenu: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)
             Spacer(minLength: DS.Space.s)
-            if let shortcut = command.shortcut {
+            if let shortcut = command.commandMenuShortcut {
                 KeyCombo(combo: shortcut)
             }
         }
@@ -380,25 +450,22 @@ struct MacCommandMenu: View {
         }
     }
 
-    private func run(_ items: [MacCommand]) {
+    private func run(_ items: [MacCommandDescriptor]) {
         guard items.indices.contains(selection) else { return }
         center.showsCommandMenu = false
-        items[selection].run()
+        center.perform(items[selection].action, openSettings: openSettings, toggleSidebar: toggleSidebar)
     }
 }
 
 struct MacShortcutsSheet: View {
     @ObservedObject private var center = MacCommandCenter.shared
+    @ObservedObject private var nav = MacNavigator.shared
+    @ObservedObject private var modules = ModuleStore.shared
+    @ObservedObject private var booking = BookingCenter.shared
 
-    private let groups: [(String, [(String, String)])] = [
-        ("Anywhere", [("⌘K", "Command menu"), ("?", "This list"), ("⌃⌘J", "Join the next meeting (from any app)"),
-                      ("⌘N", "New event"), ("⇧⌘N", "New reminder"), ("⌘R", "Refresh calendar"),
-                      ("⇧⌘L", "Copy booking link")]),
-        ("Calendar", [("T", "Today"), ("J / K", "Next / previous week"), ("D / W", "Day / week view"),
-                      ("2 – 7", "Number of days shown"), ("C", "New event"), ("S", "Share availability")]),
-        ("Events", [("N / B", "Next / previous event"), ("E then Y / N / M", "Reply Yes / No / Maybe"),
-                    ("Esc", "Close the event panel")]),
-    ]
+    private var groups: [MacShortcutsGroupSection] {
+        MacCommandRegistry.shortcutsGroups(for: MacCommandContext.live(nav: nav, modules: modules, booking: booking))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -409,29 +476,34 @@ struct MacShortcutsSheet: View {
             .padding(.horizontal, DS.Space.xl)
             .frame(height: 52)
             Divider()
-            VStack(alignment: .leading, spacing: DS.Space.l) {
-                ForEach(groups, id: \.0) { group in
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(group.0.uppercased())
-                            .font(DS.Typeface.eyebrow)
-                            .tracking(DS.Typeface.eyebrowTracking)
-                            .foregroundStyle(DS.Palette.quietText)
-                            .padding(.bottom, DS.Space.xs)
-                        ForEach(group.1, id: \.0) { row in
-                            HStack {
-                                Text(row.1).font(.system(size: 13))
-                                Spacer(minLength: DS.Space.m)
-                                KeyCombo(combo: row.0)
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.l) {
+                    ForEach(groups) { group in
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(group.group.rawValue.uppercased())
+                                .font(DS.Typeface.eyebrow)
+                                .tracking(DS.Typeface.eyebrowTracking)
+                                .foregroundStyle(DS.Palette.quietText)
+                                .padding(.bottom, DS.Space.xs)
+                            ForEach(group.entries) { entry in
+                                HStack {
+                                    Text(entry.title).font(.system(size: 13))
+                                    Spacer(minLength: DS.Space.m)
+                                    if let shortcut = entry.shortcutsDisplay {
+                                        KeyCombo(combo: shortcut)
+                                    }
+                                }
+                                .frame(height: 30)
+                                if entry.id != group.entries.last?.id { Divider().opacity(0.6) }
                             }
-                            .frame(height: 30)
-                            if row.0 != group.1.last?.0 { Divider().opacity(0.6) }
                         }
                     }
                 }
+                .padding(DS.Space.xl)
             }
-            .padding(DS.Space.xl)
         }
         .frame(width: 440)
+        .frame(minHeight: 360, idealHeight: 540, maxHeight: 680)
         .toolbar { SheetClose { center.showsShortcuts = false } }
     }
 }
