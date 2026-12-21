@@ -275,11 +275,22 @@ final class DeviceDesignUITest: XCTestCase {
         XCTAssertFalse(unit.frame.intersects(amount.frame))
         if largeText {
             field.tap()
+            let keyboard = app.keyboards.firstMatch
+            let done = app.buttons["foodText.keyboard.done"].firstMatch
+            if !pad { XCTAssertTrue(app.softwareKeyboardSettled()) }
+            XCTAssertTrue(done.waitForExistence(timeout: 5))
+            XCTAssertTrue(waitUntil {
+                field.isHittable && field.frame.minY >= editor.frame.maxY && field.frame.maxY <= done.frame.minY
+            })
             keep(app, prefix + "-keyboard")
             XCTAssertTrue(field.isHittable)
-            if app.keyboards.firstMatch.exists {
-                XCTAssertLessThanOrEqual(field.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            if keyboard.exists {
+                XCTAssertLessThanOrEqual(field.frame.maxY, keyboard.frame.minY)
             }
+            XCTAssertEqual(field.value as? String, "Roast chicken with lemon and cracked pepper")
+            done.tap()
+            XCTAssertTrue(done.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(field.value as? String, "Roast chicken with lemon and cracked pepper")
         } else {
             let last = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Blueberries'")).firstMatch
             reveal(last, in: app, attempts: 7)

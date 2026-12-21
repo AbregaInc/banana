@@ -1,6 +1,10 @@
 #if BANANA_MODULE_FOOD
 #if os(iOS) || os(macOS)
 import SwiftUI
+#if os(iOS)
+import Combine
+import UIKit
+#endif
 
 struct FoodTextCaptureView: View {
     @EnvironmentObject private var wellness: WellnessStore
@@ -191,6 +195,7 @@ struct FoodTextCaptureView: View {
                 .disabled(nextField() == nil)
             Spacer()
             Button("Done") { focus = nil }
+                .accessibilityIdentifier("foodText.keyboard.done")
         }
     }
     #endif
@@ -224,6 +229,14 @@ struct FoodTextCaptureView: View {
                 NavigationStack {
                     ScrollViewReader { proxy in
                         Form { editorFields }
+                            #if os(iOS)
+                            .onChange(of: focus) { _, target in
+                                if case let .name(id) = target { proxy.scrollTo(id, anchor: .top) }
+                            }
+                            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardDidShowNotification)) { _ in
+                                if case let .name(id) = focus { proxy.scrollTo(id, anchor: .top) }
+                            }
+                            #endif
                             .onChange(of: scannedRow) { _, id in
                                 guard let id else { return }
                                 withAnimation { proxy.scrollTo(id, anchor: .top) }
