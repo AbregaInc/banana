@@ -611,6 +611,7 @@ targets:
       - path: Banana/Model/CalendarWriteBackPolicy.swift
       - path: Banana/Model/TravelBlockPolicy.swift
       - path: Banana/Model/TravelPlaces.swift
+      - path: Banana/Model/TravelRouteCache.swift
       - path: Banana/Views/FiveMinuteTimeWheel.swift
       - path: BananaTests/FiveMinuteGridTests.swift
       - path: Shared/FitnessModels.swift
