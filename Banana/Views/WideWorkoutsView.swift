@@ -7,7 +7,7 @@ import CoreLocation
 struct WideWorkoutsView: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var health: HealthKitStore
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
     @State private var period = RhythmPeriod.current
     @State private var showAll = false
     @State private var filter = LiveFilter(scope: "workouts")
@@ -346,7 +346,7 @@ struct WideWorkoutsView: View {
 
 private struct WorkoutRow: View {
     let workout: FitnessSessionSummary
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     private var kind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 
@@ -436,7 +436,7 @@ private struct WorkoutRow: View {
 
 private struct HealthWorkoutRow: View {
     let workout: HealthWorkout
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     private var kind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 

@@ -8,7 +8,7 @@ import MapKit
 struct FitnessView: View {
     @EnvironmentObject var fitness: FitnessStore
     @EnvironmentObject var health: HealthKitStore
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
 
     private let period: RhythmPeriod
     @State private var showAllWorkouts = false
@@ -220,7 +220,7 @@ struct FitnessView: View {
 }
 
 private struct WorkoutRow: View {
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
     let entry: WorkoutEntry
 
     var body: some View {

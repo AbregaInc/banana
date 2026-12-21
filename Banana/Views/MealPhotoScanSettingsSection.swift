@@ -8,7 +8,7 @@ struct MealPhotoScanSettingsSection: View {
     #if os(macOS)
     @EnvironmentObject private var onboarding: OnboardingStore
     #endif
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @ObservedObject private var scanner = MealPhotoScanner.shared
     @ObservedObject private var reports = MealPhotoScanReports.shared
     #if os(iOS)

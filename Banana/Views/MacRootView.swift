@@ -146,7 +146,7 @@ struct MacRootView: View {
     @ObservedObject private var modules = ModuleStore.shared
 
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     #endif
     @Environment(\.openSettings) private var openSettings
 
@@ -418,7 +418,7 @@ struct MacRootView: View {
 
 private struct MacPayoffPresenter: View {
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var music: MusicController
     #endif
     #if BANANA_MODULE_WORKOUTS
@@ -426,7 +426,7 @@ private struct MacPayoffPresenter: View {
     @EnvironmentObject private var health: HealthKitStore
     #endif
     @EnvironmentObject private var smart: SmartScheduleStore
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     #if BANANA_MODULE_WORKOUTS
     @ObservedObject private var review = WorkoutReviewCoordinator.shared
     #endif

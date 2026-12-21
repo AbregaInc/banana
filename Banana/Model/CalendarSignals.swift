@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Observation
 
 @MainActor
 final class CalendarSignals: ObservableObject {
@@ -22,11 +23,24 @@ final class CalendarSignals: ObservableObject {
     #endif
 
     #if BANANA_MODULE_PODCASTS
+    private weak var watchedPlayer: PlayerController?
+
     func watch(player: PlayerController) {
-        player.$isPlaying.combineLatest(player.$activeRoutineID)
-            .map { playing, routine in playing ? routine : nil }
-            .assignChanges(to: \.playingRoutineID, on: self)
-            .store(in: &cancellables)
+        guard watchedPlayer !== player else { return }
+        watchedPlayer = player
+        observe(player: player)
+    }
+
+    private func observe(player: PlayerController) {
+        withObservationTracking {
+            let next = player.isPlaying ? player.activeRoutineID : nil
+            if playingRoutineID != next { playingRoutineID = next }
+        } onChange: { [weak self, weak player] in
+            Task { @MainActor [weak self, weak player] in
+                guard let self, let player, self.watchedPlayer === player else { return }
+                self.observe(player: player)
+            }
+        }
     }
     #endif
 

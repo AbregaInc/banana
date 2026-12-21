@@ -119,6 +119,35 @@ class SourceRulesTests(unittest.TestCase):
         findings = rules.url_path_findings('Banana/Model/A.swift', code)
         self.assertEqual([f.split(':')[1] for f in findings], ['4', '7', '7'])
 
+    def test_observable_object_rule_blocks_new_conformances_and_keeps_allowlist_current(self):
+        legacy = 'final class NewStore: ObservableObject {\n    @Published var count = 0\n}\n'
+        self.assertEqual(
+            rules.observable_object_findings('Banana/Model/NewStore.swift', legacy),
+            ['Banana/Model/NewStore.swift:1: new ObservableObject conformance (use @Observable)'],
+        )
+        self.assertEqual(
+            rules.observable_object_findings('Banana/Model/AppSettings.swift', legacy),
+            ['Banana/Model/AppSettings.swift:1: new ObservableObject conformance (use @Observable)'],
+        )
+        self.assertEqual(
+            rules.observable_object_findings('Banana/Model/PlayerController.swift', legacy),
+            ['Banana/Model/PlayerController.swift:1: new ObservableObject conformance (use @Observable)'],
+        )
+        self.assertEqual(
+            rules.observable_object_findings('Banana/Model/PlaybackClock.swift', legacy),
+            ['Banana/Model/PlaybackClock.swift:1: new ObservableObject conformance (use @Observable)'],
+        )
+        modern = '@Observable\nfinal class NewStore {\n    var count = 0\n}\n'
+        self.assertEqual(rules.observable_object_findings('Banana/Model/NewStore.swift', modern), [])
+        quoted = 'let note = "final class X: ObservableObject {}"\n'
+        self.assertEqual(rules.observable_object_findings('Banana/Model/NewStore.swift', quoted), [])
+        self.assertEqual(rules.observable_object_findings('docs/Example.swift', legacy), [])
+        for rel in sorted(rules.OBSERVABLE_OBJECT_ALLOWLIST):
+            path = ROOT / rel
+            self.assertTrue(path.is_file(), f'missing allowlisted file {rel}')
+            code = rules.swift_code_only(path.read_text(errors='replace'))
+            self.assertIsNotNone(rules.OBSERVABLE_OBJECT_DECL.search(code), f'stale allowlist entry {rel}')
+
     def test_agent_doc_links_must_resolve(self):
         exists = {'docs/agents/OPERATIONS.md', 'tools/config.sh'}.__contains__
         good = 'See [ops](docs/agents/OPERATIONS.md) and `tools/config.sh`.'

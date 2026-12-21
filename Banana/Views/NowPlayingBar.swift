@@ -2,7 +2,7 @@
 import SwiftUI
 
 struct NowPlayingBar: View {
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var library: PodcastLibrary
     #if os(iOS)
     @ObservedObject private var notes = VoiceNoteStore.shared
@@ -104,7 +104,7 @@ struct NowPlayingBar: View {
 }
 
 private struct ClockTimeLabel: View {
-    @EnvironmentObject var clock: PlaybackClock
+    @Environment(PlaybackClock.self) var clock
 
     var body: some View {
         Text("\(hhmm(clock.time)) / \(hhmm(clock.duration))")
@@ -149,8 +149,8 @@ struct MusicWakeBar: View {
 }
 
 private struct SleepCountdownLabel: View {
-    @EnvironmentObject var clock: PlaybackClock
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlaybackClock.self) var clock
+    @Environment(PlayerController.self) var player
 
     var body: some View {
         if let remaining = player.sleepTimerRemaining {

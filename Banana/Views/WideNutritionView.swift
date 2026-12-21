@@ -4,7 +4,7 @@ import SwiftUI
 struct WideNutritionView: View {
     var bodyPage: BodyPage? = nil
     @EnvironmentObject private var wellness: WellnessStore
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @ObservedObject private var toasts = ToastCenter.shared
 
     @ObservedObject private var shell = ShellNavigation.shared
@@ -178,7 +178,7 @@ struct WideNutritionView: View {
         }
         .sheet(item: $adding) { adding in
             MealDumpView(day: adding.day, initialImages: adding.images)
-                .environmentObject(settings)
+                .environment(settings)
         }
         .sheet(item: $reviewing) { request in
             MealDayReviewView(day: request.day).environmentObject(wellness)

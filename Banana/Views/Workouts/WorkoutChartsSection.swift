@@ -6,7 +6,7 @@ struct WorkoutChartsSection: View {
     let workout: FitnessSessionSummary
     @Binding var cursorT: TimeInterval?
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 

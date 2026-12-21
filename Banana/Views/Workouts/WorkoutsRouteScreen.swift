@@ -127,7 +127,7 @@ struct HealthOnlyWorkoutDetail: View {
 
 struct HealthOnlyWorkoutCard: View {
     let workout: HealthWorkout
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {

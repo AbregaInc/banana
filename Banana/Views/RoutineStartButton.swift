@@ -6,7 +6,7 @@ struct RoutineStartButton: View {
     var compact = false
     var onStart: (() -> Void)? = nil
     @EnvironmentObject private var library: PodcastLibrary
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var music: MusicController
 
     var body: some View {

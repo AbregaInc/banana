@@ -16,7 +16,7 @@ struct WorkoutDetailScreen: View {
         self.summary = summary
     }
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var healthStore: HealthKitStore
     @Environment(\.dismiss) private var dismiss

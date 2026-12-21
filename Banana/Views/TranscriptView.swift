@@ -4,7 +4,7 @@ import SwiftUI
 struct TranscriptView: View {
     let episode: Episode
     var embedded = false
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var downloads: DownloadManager
     @ObservedObject private var coordinator = TranscriptCoordinator.shared
@@ -249,7 +249,7 @@ struct TranscriptView: View {
 }
 
 private struct TranscriptClockObserver: View {
-    @EnvironmentObject var clock: PlaybackClock
+    @Environment(PlaybackClock.self) var clock
     let isPlaying: Bool
     let onTimeChange: (Double) -> Void
 

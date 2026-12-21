@@ -43,7 +43,7 @@ struct BananaApp: App {
     #if BANANA_MODULE_WORKOUTS || BANANA_MODULE_PODCASTS || BANANA_MODULE_NOTES
     private let connectivity = PhoneConnectivity.shared
     #endif
-    @StateObject private var settings = AppSettings()
+    @State private var settings = AppSettings()
     #if BANANA_MODULE_PODCASTS
     @StateObject private var history = ListenHistoryStore()
     #endif
@@ -842,8 +842,8 @@ struct BananaApp: App {
             .environmentObject(store)
             #if BANANA_MODULE_PODCASTS
             .environmentObject(library)
-            .environmentObject(player)
-            .environmentObject(player.clock)
+            .environment(player)
+            .environment(player.clock)
             #endif
             .environmentObject(wake)
             #if BANANA_MODULE_PODCASTS
@@ -858,7 +858,7 @@ struct BananaApp: App {
             .environmentObject(skipPlans)
             #endif
             .environmentObject(smart)
-            .environmentObject(settings)
+            .environment(settings)
             #if BANANA_MODULE_PODCASTS
             .environmentObject(history)
             #endif

@@ -3,7 +3,7 @@
 import SwiftUI
 
 struct TranscriptDemoView: View {
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var library: PodcastLibrary
     @EnvironmentObject var downloads: DownloadManager
 

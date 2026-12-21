@@ -6,7 +6,7 @@ struct WorkoutComparisonCard: View {
 
     @EnvironmentObject private var fitness: FitnessStore
     @EnvironmentObject private var health: HealthKitStore
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
     private var subject: WorkoutReviewSubject { WorkoutReviewSubject(summary: workout, health: nil) }

@@ -8,7 +8,7 @@ struct EventDetailView: View {
     private var usesWorkspaceLayout: Bool { close != nil }
     @ScaledMetric(relativeTo: .subheadline) private var inspectorIconWidth: CGFloat = 18
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var smart: SmartScheduleStore
     @Environment(\.openURL) private var openURL
     @Environment(\.dismiss) private var dismiss

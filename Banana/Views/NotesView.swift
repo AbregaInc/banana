@@ -676,7 +676,7 @@ private struct VoiceNoteDetailView: View {
     let noteID: UUID
 
     @ObservedObject private var store = VoiceNoteStore.shared
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var library: PodcastLibrary
     @Environment(\.dismiss) private var dismiss
     @State private var audioPlayer: AVAudioPlayer?

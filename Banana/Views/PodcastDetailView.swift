@@ -14,10 +14,10 @@ struct PodcastDetailView: View {
     @State private var showConfiguration = false
     let podcastID: UUID
     @EnvironmentObject var library: PodcastLibrary
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var skipPlans: SkipPlanService
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
     @ObservedObject private var voices = NarratorVoiceStore.shared
 
     @StateObject private var browser = PodcastEpisodeBrowser()

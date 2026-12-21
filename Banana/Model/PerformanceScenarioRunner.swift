@@ -36,7 +36,7 @@ enum PerformanceScenarioRunnerError: LocalizedError {
 
 struct PerformanceScenarioView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @State private var phaseMessage: String?
 
     private var defaultMessage: String {

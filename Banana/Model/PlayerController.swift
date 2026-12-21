@@ -1,20 +1,21 @@
 #if BANANA_MODULE_PODCASTS
 import AVFoundation
 import MediaPlayer
+import Observation
 import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
 
-@MainActor
-final class PlayerController: ObservableObject {
-    @Published private(set) var currentPodcastID: UUID?
-    @Published private(set) var currentEpisode: Episode?
-    @Published private(set) var isPlaying = false
-    @Published private(set) var speed: Double = 1.0
-    @Published private(set) var activeRoutineID: UUID?
+@MainActor @Observable
+final class PlayerController {
+    private(set) var currentPodcastID: UUID?
+    private(set) var currentEpisode: Episode?
+    private(set) var isPlaying = false
+    private(set) var speed: Double = 1.0
+    private(set) var activeRoutineID: UUID?
 
-    let clock = PlaybackClock()
+    @ObservationIgnored let clock = PlaybackClock()
 
     var currentTime: Double {
         get { clock.time }
@@ -33,49 +34,49 @@ final class PlayerController: ObservableObject {
 
     static let speedOptions: [Double] = PlaybackSpeeds.options
 
-    private let player = AVPlayer()
-    private weak var library: PodcastLibrary?
-    weak var downloads: DownloadManager?
-    weak var history: ListenHistoryStore?
-    weak var settings: AppSettings?
+    @ObservationIgnored private let player = AVPlayer()
+    @ObservationIgnored private weak var library: PodcastLibrary?
+    @ObservationIgnored weak var downloads: DownloadManager?
+    @ObservationIgnored weak var history: ListenHistoryStore?
+    @ObservationIgnored weak var settings: AppSettings?
 
-    var onStateChange: (() -> Void)?
+    @ObservationIgnored var onStateChange: (() -> Void)?
 
-    var onProgressCommit: ((_ episodeID: String, _ position: Double, _ duration: Double, _ completed: Bool) -> Void)?
+    @ObservationIgnored var onProgressCommit: ((_ episodeID: String, _ position: Double, _ duration: Double, _ completed: Bool) -> Void)?
 
-    var onTakeOver: (() -> Void)?
+    @ObservationIgnored var onTakeOver: (() -> Void)?
 
     private func reportProgress(completed: Bool) {
         guard let ep = currentEpisode else { return }
         onProgressCommit?(ep.id, preciseTime(), duration, completed)
     }
-    private var timeObserver: Any?
-    private var endObserver: NSObjectProtocol?
-    private var failObserver: NSObjectProtocol?
-    private var stallObserver: NSObjectProtocol?
-    private var timeControlObserver: NSKeyValueObservation?
-    private var stallRetry: Timer?
-    private var recoveryConfirm: Timer?
-    private var stallAttempts = 0
-    private var stallBegan: Date?
-    private var isRebuilding = false
-    private var lastControlStatus: AVPlayer.TimeControlStatus = .paused
-    private var lastHeartbeatAt = Date()
-    private var callbacksSinceHeartbeat = 0
-    private var interfaceActive = true
-    private var isSeeking = false
-    private var seekTarget: Double = 0
-    private var artwork: MPMediaItemArtwork?
-    private var artworkURL: URL?
+    @ObservationIgnored private var timeObserver: Any?
+    @ObservationIgnored private var endObserver: NSObjectProtocol?
+    @ObservationIgnored private var failObserver: NSObjectProtocol?
+    @ObservationIgnored private var stallObserver: NSObjectProtocol?
+    @ObservationIgnored private var timeControlObserver: NSKeyValueObservation?
+    @ObservationIgnored private var stallRetry: Timer?
+    @ObservationIgnored private var recoveryConfirm: Timer?
+    @ObservationIgnored private var stallAttempts = 0
+    @ObservationIgnored private var stallBegan: Date?
+    @ObservationIgnored private var isRebuilding = false
+    @ObservationIgnored private var lastControlStatus: AVPlayer.TimeControlStatus = .paused
+    @ObservationIgnored private var lastHeartbeatAt = Date()
+    @ObservationIgnored private var callbacksSinceHeartbeat = 0
+    @ObservationIgnored private var interfaceActive = true
+    @ObservationIgnored private var isSeeking = false
+    @ObservationIgnored private var seekTarget: Double = 0
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var artworkURL: URL?
 
-    weak var skipPlans: SkipPlanService?
+    @ObservationIgnored weak var skipPlans: SkipPlanService?
 
-    private var skip = SkipPlaybackEngine()
+    @ObservationIgnored private var skip = SkipPlaybackEngine()
 
-    @Published private(set) var skipNotice: SkipNotice?
-    private var skipNoticeDismissal: Task<Void, Never>?
+    private(set) var skipNotice: SkipNotice?
+    @ObservationIgnored private var skipNoticeDismissal: Task<Void, Never>?
 
-    private var skipBoundaryObserver: Any?
+    @ObservationIgnored private var skipBoundaryObserver: Any?
 
     struct SkipNotice: Identifiable, Equatable {
         let id: UUID
@@ -107,14 +108,14 @@ final class PlayerController: ObservableObject {
         LaunchClock.mark("player.init")
     }
 
-    private var sessionConfigured = false
+    @ObservationIgnored private var sessionConfigured = false
     private func configureAudioSessionIfNeeded() {
         guard !sessionConfigured else { return }
         sessionConfigured = true
         configureAudioSession()
     }
 
-    private var remoteCommandsConfigured = false
+    @ObservationIgnored private var remoteCommandsConfigured = false
     private func setupRemoteCommandsIfNeeded() {
         guard !remoteCommandsConfigured else { return }
         remoteCommandsConfigured = true
@@ -375,9 +376,9 @@ final class PlayerController: ObservableObject {
         updateNowPlaying()
     }
 
-    @Published private(set) var sleepTimerEnd: Date?
-    private var sleepTimer: Timer?
-    private var fadeTimer: Timer?
+    private(set) var sleepTimerEnd: Date?
+    @ObservationIgnored private var sleepTimer: Timer?
+    @ObservationIgnored private var fadeTimer: Timer?
 
     var sleepTimerRemaining: TimeInterval? {
         sleepTimerEnd.map { max(0, $0.timeIntervalSinceNow) }
@@ -543,7 +544,7 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private var pausedByRouteLoss: Date?
+    @ObservationIgnored private var pausedByRouteLoss: Date?
 
     private func handleRouteChange(_ note: Notification) {
         guard let info = note.userInfo,
@@ -605,7 +606,7 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private var resumeAfterInterruption = false
+    @ObservationIgnored private var resumeAfterInterruption = false
 
     private func handleInterruption(_ note: Notification) {
         guard let info = note.userInfo,
@@ -660,9 +661,9 @@ final class PlayerController: ObservableObject {
     @discardableResult
     private func activateSession(_ why: String) -> Bool { true }
 
-    private var resumeAfterInterruption = false
+    @ObservationIgnored private var resumeAfterInterruption = false
 
-    private var pausedByRouteLoss: Date?
+    @ObservationIgnored private var pausedByRouteLoss: Date?
 
 #endif
 
@@ -908,7 +909,7 @@ final class PlayerController: ObservableObject {
 
     func goToNextEpisode() { moveEpisode(by: +1) }
 
-    private var orderedMemo: (key: String, episodes: [String])?
+    @ObservationIgnored private var orderedMemo: (key: String, episodes: [String])?
 
     private func orderedEpisodes(for podcast: Podcast) -> [String] {
         let key = "\(podcast.id)|\(podcast.direction.rawValue)|\(podcast.episodeRevision)"
@@ -1051,7 +1052,7 @@ final class PlayerController: ObservableObject {
         }
     }
 
-    private var pendingSkipRecheck = false
+    @ObservationIgnored private var pendingSkipRecheck = false
     private static let skipLeadIn: Double = 0.4
     private static let skipBackupDelay: Double = 0.6
 

@@ -2,7 +2,7 @@
 import SwiftUI
 
 struct SkipNoticeBar: View {
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
 
     var body: some View {
         if let notice = player.skipNotice {

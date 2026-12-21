@@ -4,7 +4,7 @@ import SwiftUI
 struct WorkoutHeroHeader: View {
     let workout: FitnessSessionSummary
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     #endif

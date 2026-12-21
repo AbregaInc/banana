@@ -4,7 +4,7 @@ import SwiftUI
 struct WorkoutSplitsSection: View {
     let workout: FitnessSessionSummary
 
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
 
     private var activityKind: WorkoutActivityKind { WorkoutActivityKind(activity: workout.activity) }
 

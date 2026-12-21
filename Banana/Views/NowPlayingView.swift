@@ -3,7 +3,7 @@ import SwiftUI
 import AVKit
 
 struct NowPlayingView: View {
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     #if os(iOS)
     @ObservedObject private var notes = VoiceNoteStore.shared
     #endif
@@ -306,8 +306,8 @@ private struct AirPlayButton: NSViewRepresentable {
 #endif
 
 private struct PlaybackScrubber: View {
-    @EnvironmentObject var clock: PlaybackClock
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlaybackClock.self) var clock
+    @Environment(PlayerController.self) var player
 
     @State private var scrubbing = false
     @State private var scrubValue = 0.0
@@ -352,8 +352,8 @@ private struct PlaybackScrubber: View {
 }
 
 private struct SleepTimerMenu: View {
-    @EnvironmentObject var clock: PlaybackClock
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlaybackClock.self) var clock
+    @Environment(PlayerController.self) var player
 
     var body: some View {
         Menu {

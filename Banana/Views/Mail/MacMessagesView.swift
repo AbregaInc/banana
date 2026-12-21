@@ -30,11 +30,12 @@ struct MessagesAddAccountMenu: View {
 struct WhatsAppSettingsSection: View {
     @ObservedObject private var account = MacWhatsAppAccount.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @Environment(\.openWindow) private var openWindow
     @State private var confirmDisconnect = false
 
     var body: some View {
+        @Bindable var settings = settings
         if featureAccess.whatsAppAvailable {
             Section("WhatsApp") {
                 if account.accountID == nil {

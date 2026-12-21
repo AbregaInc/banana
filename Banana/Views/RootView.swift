@@ -8,7 +8,7 @@ struct RootView: View {
     private var store: AlarmStore? { alarmsRef.store }
     @State private var alarmRinging = false
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var music: MusicController
     #endif
     private var smart: SmartScheduleStore { .shared }
@@ -1010,7 +1010,7 @@ struct TrimPreviewHost: View {
 struct FirstPodcastDetailHost: View {
     @EnvironmentObject var library: PodcastLibrary
     #if DEBUG
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     #endif
 
     var body: some View {
@@ -1031,7 +1031,7 @@ struct FirstPodcastDetailHost: View {
 #if DEBUG
 private struct NowPlayingPreviewHost: View {
     @EnvironmentObject private var library: PodcastLibrary
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
 
     var body: some View {
         NowPlayingView()

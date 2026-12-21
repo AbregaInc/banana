@@ -79,7 +79,7 @@ enum MacDebugSnapshotViews {
 #if BANANA_MODULE_PODCASTS
 private struct MacPlayerPreviewHost: View {
     @EnvironmentObject private var library: PodcastLibrary
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
 
     var body: some View {
         NowPlayingView()

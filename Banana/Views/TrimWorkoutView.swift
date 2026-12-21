@@ -5,7 +5,7 @@ import CoreLocation
 
 struct TrimWorkoutView: View {
     @EnvironmentObject var fitness: FitnessStore
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
     @Environment(\.dismiss) private var dismiss
 
     let summary: FitnessSessionSummary

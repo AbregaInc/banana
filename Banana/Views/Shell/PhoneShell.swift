@@ -193,7 +193,7 @@ struct ShellBottomBar: View {
     @ObservedObject private var field = ShellSearch.shared.fieldMode
     @ObservedObject private var badges = ActionBadges.shared
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var music: MusicController
     #endif
     @Environment(\.horizontalSizeClass) private var widthClass
@@ -638,7 +638,7 @@ struct ShellPlayerCapsule: View {
     @Environment(\.verticalSizeClass) private var verticalSizeClass
     private var compactHeight: Bool { verticalSizeClass == .compact }
     let expand: () -> Void
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var library: PodcastLibrary
 
     var body: some View {
@@ -717,7 +717,7 @@ struct ShellPlayerCapsule: View {
 
 #if BANANA_MODULE_PODCASTS
 private struct ShellPlaybackLine: View {
-    @EnvironmentObject private var clock: PlaybackClock
+    @Environment(PlaybackClock.self) private var clock
 
     var body: some View {
         let _ = RenderStats.note("ShellPlaybackLine")
@@ -737,7 +737,7 @@ private struct ShellPlaybackLine: View {
 
 #if BANANA_MODULE_PODCASTS
 struct ShellPlayerChip: View {
-    @EnvironmentObject private var player: PlayerController
+    @Environment(PlayerController.self) private var player
     @EnvironmentObject private var library: PodcastLibrary
     @State private var drag: CGFloat = 0
 

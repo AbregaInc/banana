@@ -1,6 +1,7 @@
 import Foundation
 import Darwin
 import Combine
+import Observation
 #if os(iOS)
 import UIKit
 #endif
@@ -56,7 +57,11 @@ enum PerfWatchdog {
         #endif
         #endif
         #if BANANA_MODULE_PODCASTS
-        s.append(WakeCoordinator.shared.player.objectWillChange.sink { _ in RenderStats.note("player↻") })
+        let player = WakeCoordinator.shared.player
+        observeChanges(label: "player↻") {
+            _ = (player.currentPodcastID, player.currentEpisode, player.isPlaying,
+                 player.speed, player.activeRoutineID, player.skipNotice, player.sleepTimerEnd)
+        }
         #endif
         s.append(ActionBadges.shared.objectWillChange.sink { _ in RenderStats.note("badges↻") })
         #if BANANA_MODULE_FOOD
@@ -95,10 +100,29 @@ enum PerfWatchdog {
         sinks.append(alarms.objectWillChange.sink { _ in RenderStats.note("alarms↻") })
         sinks.append(smart.objectWillChange.sink { _ in RenderStats.note("smart↻") })
         sinks.append(onboarding.objectWillChange.sink { _ in RenderStats.note("onboarding↻") })
-        sinks.append(settings.objectWillChange.sink { _ in RenderStats.note("settings↻") })
+        observeChanges(label: "settings↻") {
+            _ = (settings.distanceUnit, settings.poolLength, settings.watchAudioQuality,
+                 settings.recordListenLocation, settings.automaticAdSkip, settings.eventAlertLeads,
+                 settings.mapsProvider, settings.sleepTimerMinutes, settings.autoSleepTimer,
+                 settings.autoSleepAfterHour, settings.macMorningBriefing, settings.mealPhotoScanEnabled,
+                 settings.mealPhotoScanSince, settings.mealPhotoAskEnabled,
+                 settings.mailNotificationsEnabled, settings.whatsAppCloudSyncEnabled)
+        }
         #if os(iOS)
         sinks.append(ShellNavigation.shared.objectWillChange.sink { _ in RenderStats.note("shell↻") })
         #endif
+    }
+
+    @MainActor
+    private static func observeChanges(label: String, _ read: @escaping @MainActor () -> Void) {
+        withObservationTracking {
+            read()
+        } onChange: {
+            Task { @MainActor in
+                RenderStats.note(label)
+                observeChanges(label: label, read)
+            }
+        }
     }
 
     @MainActor

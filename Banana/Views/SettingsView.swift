@@ -30,7 +30,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.bottomBarShell) private var bottomBarShell
-    @EnvironmentObject var settings: AppSettings
+    @Environment(AppSettings.self) var settings
 
     private static func eventReminderFooter(leads: [Int]) -> String? {
         leads.isEmpty ? nil : "Your calendar app may alert you too."
@@ -619,6 +619,7 @@ struct SettingsView: View {
 
     #if !BANANA_PUBLIC
     @ViewBuilder private var mailSection: some View {
+        @Bindable var settings = settings
         MailAccountsSettingsSection()
         Section {
             Toggle("New mail notifications", isOn: $settings.mailNotificationsEnabled)
@@ -813,6 +814,7 @@ struct SettingsView: View {
 
     #if BANANA_MODULE_PODCASTS
     @ViewBuilder private var podcastsSection: some View {
+        @Bindable var settings = settings
             Section {
                 Toggle(isOn: $settings.recordListenLocation) {
                     Text("Record where I listen")
@@ -874,6 +876,7 @@ struct SettingsView: View {
     #endif
     #if BANANA_MODULE_PODCASTS
     @ViewBuilder private var autoSleepSection: some View {
+        @Bindable var settings = settings
             Section {
                 Picker("Fade-out after", selection: $settings.sleepTimerMinutes) {
                     ForEach(AppSettings.sleepDurationOptions, id: \.self) { Text("\($0) min").tag($0) }
@@ -893,6 +896,7 @@ struct SettingsView: View {
     #endif
     #if BANANA_MODULE_WORKOUTS
     @ViewBuilder private var fitnessUnitsSection: some View {
+        @Bindable var settings = settings
             Section {
                 Picker("Distance", selection: $settings.distanceUnit) {
                     ForEach(DistanceUnit.allCases) { unit in
@@ -910,6 +914,7 @@ struct SettingsView: View {
     }
     #endif
     @ViewBuilder private var meetingsSection: some View {
+        @Bindable var settings = settings
             Section {
                 Picker("Directions app", selection: $settings.mapsProvider) {
                     Text("Ask the first time").tag(MapsProvider?.none)
@@ -1155,6 +1160,7 @@ struct SettingsView: View {
         #endif
     }
     @ViewBuilder private var plannerSection: some View {
+        @Bindable var settings = settings
             Section {
                 Picker("Week starts on", selection: $smart.settings.weekStartWeekday) {
                     Text("Monday").tag(2)
@@ -1228,6 +1234,7 @@ struct SettingsView: View {
     #endif
     #if BANANA_MODULE_PODCASTS
     @ViewBuilder private var watchSection: some View {
+        @Bindable var settings = settings
             if !DeviceRole.current.isHub {
                 Section {
                     Picker("Audio quality", selection: $settings.watchAudioQuality) {

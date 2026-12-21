@@ -6,7 +6,7 @@ struct MorningBriefingView: View {
     #endif
     @EnvironmentObject var smart: SmartScheduleStore
     #if BANANA_MODULE_PODCASTS
-    @EnvironmentObject var player: PlayerController
+    @Environment(PlayerController.self) var player
     @EnvironmentObject var music: MusicController
     #endif
     #if BANANA_MODULE_WORKOUTS

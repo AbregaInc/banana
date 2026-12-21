@@ -1294,9 +1294,10 @@ private actor MobileWhatsAppTransport {
 struct MobileWhatsAppSettings: View {
     @ObservedObject private var account = MobileWhatsApp.shared
     @ObservedObject private var featureAccess = FeatureAccessStore.shared
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @State private var confirmUnlink = false
     var body: some View {
+        @Bindable var settings = settings
         if featureAccess.whatsAppAvailable {
             Section("WhatsApp") {
                 if account.hasSavedSession {

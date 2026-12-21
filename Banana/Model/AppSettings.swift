@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 enum PoolLength: String, Codable, CaseIterable, Identifiable {
     case yards25, meters25, meters33, meters50
@@ -24,32 +25,33 @@ enum PoolLength: String, Codable, CaseIterable, Identifiable {
     }
 }
 
-@MainActor
-final class AppSettings: ObservableObject {
-    @Published var distanceUnit: DistanceUnit {
+@MainActor @Observable
+final class AppSettings {
+    var distanceUnit: DistanceUnit {
         didSet {
+            guard distanceUnit != oldValue else { return }
             #if BANANA_MODULE_WORKOUTS
             MetricKind.imperial = distanceUnit == .miles
             #endif
             save()
         }
     }
-    @Published var poolLength: PoolLength { didSet { save() } }
-    @Published var watchAudioQuality: WatchAudioQuality { didSet { save() } }
-    @Published var recordListenLocation: Bool { didSet { save() } }
-    @Published var automaticAdSkip: Bool { didSet { save() } }
-    @Published var eventAlertLeads: [Int] { didSet { save() } }
-    @Published var mapsProvider: MapsProvider? { didSet { save() } }
+    var poolLength: PoolLength { didSet { guard poolLength != oldValue else { return }; save() } }
+    var watchAudioQuality: WatchAudioQuality { didSet { guard watchAudioQuality != oldValue else { return }; save() } }
+    var recordListenLocation: Bool { didSet { guard recordListenLocation != oldValue else { return }; save() } }
+    var automaticAdSkip: Bool { didSet { guard automaticAdSkip != oldValue else { return }; save() } }
+    var eventAlertLeads: [Int] { didSet { guard eventAlertLeads != oldValue else { return }; save() } }
+    var mapsProvider: MapsProvider? { didSet { guard mapsProvider != oldValue else { return }; save() } }
 
-    @Published var sleepTimerMinutes: Int { didSet { save() } }
-    @Published var autoSleepTimer: Bool { didSet { save() } }
-    @Published var autoSleepAfterHour: Int { didSet { save() } }
-    @Published var macMorningBriefing: Bool { didSet { save() } }
-    @Published var mealPhotoScanEnabled: Bool { didSet { save(); Self.mealPhotoScanChanged() } }
-    @Published var mealPhotoScanSince: Date? { didSet { save(); Self.mealPhotoScanChanged() } }
-    @Published var mealPhotoAskEnabled: Bool { didSet { save(); Self.mealPhotoScanChanged() } }
-    @Published var mailNotificationsEnabled: Bool { didSet { save(); Self.mailNotificationsChanged() } }
-    @Published var whatsAppCloudSyncEnabled: Bool { didSet { save(); Self.whatsAppCloudSyncChanged() } }
+    var sleepTimerMinutes: Int { didSet { guard sleepTimerMinutes != oldValue else { return }; save() } }
+    var autoSleepTimer: Bool { didSet { guard autoSleepTimer != oldValue else { return }; save() } }
+    var autoSleepAfterHour: Int { didSet { guard autoSleepAfterHour != oldValue else { return }; save() } }
+    var macMorningBriefing: Bool { didSet { guard macMorningBriefing != oldValue else { return }; save() } }
+    var mealPhotoScanEnabled: Bool { didSet { guard mealPhotoScanEnabled != oldValue else { return }; save(); Self.mealPhotoScanChanged() } }
+    var mealPhotoScanSince: Date? { didSet { guard mealPhotoScanSince != oldValue else { return }; save(); Self.mealPhotoScanChanged() } }
+    var mealPhotoAskEnabled: Bool { didSet { guard mealPhotoAskEnabled != oldValue else { return }; save(); Self.mealPhotoScanChanged() } }
+    var mailNotificationsEnabled: Bool { didSet { guard mailNotificationsEnabled != oldValue else { return }; save(); Self.mailNotificationsChanged() } }
+    var whatsAppCloudSyncEnabled: Bool { didSet { guard whatsAppCloudSyncEnabled != oldValue else { return }; save(); Self.whatsAppCloudSyncChanged() } }
 
     static let mealPhotoScanDidChange = Notification.Name("AppSettings.mealPhotoScanDidChange")
     static let mailNotificationsDidChange = Notification.Name("AppSettings.mailNotificationsDidChange")
@@ -57,15 +59,15 @@ final class AppSettings: ObservableObject {
 
     private(set) static weak var live: AppSettings?
 
-    var onChange: (() -> Void)?
+    @ObservationIgnored var onChange: (() -> Void)?
 
     static let sleepDurationOptions = [15, 30, 45, 60, 90]
 
     private static let storageKey = "appSettings"
-    private let key = AppSettings.storageKey
+    @ObservationIgnored private let key = AppSettings.storageKey
 
-    private let cloud = LegacyKVS.shared
-    private var applyingRemote = false
+    @ObservationIgnored private let cloud = LegacyKVS.shared
+    @ObservationIgnored private var applyingRemote = false
 
     struct Snapshot: Codable, Equatable {
         var distanceUnit: DistanceUnit?

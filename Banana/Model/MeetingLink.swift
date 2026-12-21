@@ -16,7 +16,7 @@ extension MapsProvider {
 
 struct DirectionsButton: View {
     let meeting: MeetingInfo
-    @EnvironmentObject private var settings: AppSettings
+    @Environment(AppSettings.self) private var settings
     @Environment(\.openURL) private var openURL
     @State private var asking = false
 
