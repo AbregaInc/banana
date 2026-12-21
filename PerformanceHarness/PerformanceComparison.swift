@@ -432,7 +432,7 @@ private func runPodcastPersistenceComparison() {
     let fullData = try! encoder.encode(podcasts)
     let settingsData = try! encoder.encode(candidateRecords)
     let directory = FileManager.default.temporaryDirectory
-        .appending(path: "banana-performance-\(UUID().uuidString)", isDirectory: true)
+        .appending(path: "banana-performance-\(UUID().uuidString)", directoryHint: .isDirectory)
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let fullURL = directory.appending(path: "podcasts.json")
@@ -505,7 +505,7 @@ private func runColdWakeComparison() {
     let catalogueData = try! encoder.encode(podcasts)
     let preparedData = try! encoder.encode(expected)
     let directory = FileManager.default.temporaryDirectory
-        .appending(path: "banana-wake-\(UUID().uuidString)", isDirectory: true)
+        .appending(path: "banana-wake-\(UUID().uuidString)", directoryHint: .isDirectory)
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
     let catalogueURL = directory.appending(path: "podcasts.json")

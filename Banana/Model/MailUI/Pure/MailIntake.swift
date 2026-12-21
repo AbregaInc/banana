@@ -57,7 +57,7 @@ enum MailIntake {
     }
 
     nonisolated static func isKept(_ url: URL) -> Bool {
-        url.standardizedFileURL.path(percentEncoded: false).hasPrefix(folder.standardizedFileURL.path(percentEncoded: false) + "/")
+        url.standardizedFileURL.decodedPathWithoutTrailingSlashes.hasPrefix(folder.standardizedFileURL.decodedPathWithoutTrailingSlashes + "/")
     }
 
     nonisolated static func discard(_ kept: URL) async {

@@ -52,7 +52,7 @@ struct PerformanceBundleValidatorTests {
         events: [String]
     ) throws -> URL {
         let root = FileManager.default.temporaryDirectory
-            .appending(path: "perf-bundle-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "perf-bundle-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let manifest = """
         {

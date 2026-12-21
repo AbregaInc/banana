@@ -553,6 +553,7 @@ targets:
       - path: Banana/Voice
       - path: Banana/Model/TranscriptionSlot.swift
       - path: Shared/DateComparisonCompatibility.swift
+      - path: Shared/URLPath.swift
       - path: Banana/Model/MorningBriefingSchedule.swift
       - path: Banana/Model/ShellRules.swift
       - path: Banana/Model/AppIconSelection.swift
@@ -602,6 +603,8 @@ targets:
         buildPhase: resources
       - path: Banana/Model/NoteRepository.swift
       - path: Banana/Model/NoteQueryCache.swift
+      - path: Banana/Model/NotesViewState.swift
+      - path: Banana/Model/PlanSearchIndex.swift
       - path: Banana/Model/TimeRangeIndex.swift
       - path: Banana/Model/ListenEvent.swift
       - path: Banana/Model/BarcodeProductLookup.swift

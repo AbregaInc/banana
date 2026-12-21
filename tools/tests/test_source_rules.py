@@ -105,6 +105,20 @@ class SourceRulesTests(unittest.TestCase):
         )
         self.assertEqual(len(rules.url_path_findings('Banana/Model/A.swift', mixed)), 1)
 
+    def test_url_path_detection_uses_types_instead_of_receiver_names(self):
+        code = (
+            'func save(_ record: Receipt, _ item: Attachment?) {\n'
+            '    let destination = URL(filePath: record.path)\n'
+            '    let other = item?.path\n'
+            '    print(destination.path)\n'
+            '}\n'
+            'func show(_ saved: URL, _ attachment: URL?) {\n'
+            '    print(saved.path, attachment?.path)\n'
+            '}\n'
+        )
+        findings = rules.url_path_findings('Banana/Model/A.swift', code)
+        self.assertEqual([f.split(':')[1] for f in findings], ['4', '7', '7'])
+
     def test_agent_doc_links_must_resolve(self):
         exists = {'docs/agents/OPERATIONS.md', 'tools/config.sh'}.__contains__
         good = 'See [ops](docs/agents/OPERATIONS.md) and `tools/config.sh`.'

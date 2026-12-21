@@ -271,6 +271,9 @@ final class ScaleStress: ObservableObject {
             try! PlanAttentionBenchmark.run(events: OccurrenceStore.shared.occurrences,
                                             to: Self.reportDirectory.appending(path: "plan-attention.json"))
         }
+        if ProcessInfo.processInfo.arguments.contains("--stress-plan-search") {
+            try! PlanSearchBenchmark.run(to: Self.reportDirectory.appending(path: "plan-search.json"))
+        }
         #endif
         #if !BANANA_PUBLIC
         guard let mail = MailSession.shared?.source as? MailFixtureSource else {

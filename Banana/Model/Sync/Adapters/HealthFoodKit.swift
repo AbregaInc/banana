@@ -89,7 +89,7 @@ enum HealthFood {
         static let shared = BlobHashes(file: AppSupport.directory.appending(path: "sync-blob-hashes.json"))
 
         func reference(of url: URL, ext: String?) -> BlobReference? {
-            let path = url.standardizedFileURL.path(percentEncoded: false)
+            let path = url.standardizedFileURL.decodedPathWithoutTrailingSlashes
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
                   let size = (attributes[.size] as? NSNumber)?.int64Value else { return nil }
             let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -110,7 +110,7 @@ enum HealthFood {
         }
 
         func cachedReference(of url: URL, ext: String?) -> BlobReference? {
-            let path = url.standardizedFileURL.path(percentEncoded: false)
+            let path = url.standardizedFileURL.decodedPathWithoutTrailingSlashes
             guard let attributes = try? FileManager.default.attributesOfItem(atPath: path),
                   let size = (attributes[.size] as? NSNumber)?.int64Value else { return nil }
             let modified = (attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
@@ -130,7 +130,7 @@ enum HealthFood {
         }
 
         private static func key(_ path: String) -> String {
-            let base = AppSupport.directory.standardizedFileURL.path(percentEncoded: false)
+            let base = AppSupport.directory.standardizedFileURL.decodedPathWithoutTrailingSlashes
             return path.hasPrefix(base + "/") ? String(path.dropFirst(base.count + 1)) : path
         }
 

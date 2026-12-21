@@ -351,18 +351,21 @@ MODERN_URL_TARGETS = (
 )
 LEGACY_URL_PATH_COMPONENT = re.compile(r'\.append(?:ing)?PathComponent\s*\(')
 LEGACY_FILE_URL_WITH_PATH = re.compile(r'\bURL(?:\.init)?\s*\(\s*fileURLWithPath\s*:')
-LEGACY_URL_PATH_READ = re.compile(r'([A-Za-z0-9_\]\)\?]+)\.path\b(?!\s*\()')
-URL_COMPONENTS_BINDING = re.compile(r'\b(?:let|var)\s+([A-Za-z_]\w*)\s*=\s*URLComponents\b')
-PATH_TUPLE_BINDING = re.compile(r'\b(?:let|var)\s+([A-Za-z_]\w*)\s*:\s*\([^)]*\bpath\s*:')
-NW_PATH_MONITOR_MEMBER = re.compile(r'^\.(?:pathUpdateHandler|start|cancel|currentPath)\b')
-NON_URL_PATH_RECEIVERS = ('saved', 'attachment?')
+LEGACY_URL_PATH_READ = re.compile(r'\b([A-Za-z_]\w*)[?!]?\.path\b(?!\s*\()')
+URL_TYPE_BINDING = re.compile(r'\b([A-Za-z_]\w*)\s*:\s*(?:Foundation\.)?URL\b')
+URL_VALUE_BINDING = re.compile(
+    r'\b(?:let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:(?:Foundation\.)?URL(?:\.init)?\s*\('
+    r'|[\w.?!]+\.appending(?:PathComponent)?\s*\()'
+)
+URL_SCOPE = re.compile(r'\bfunc\s+\w+|(?:^|\n)\s*init\s*\(')
 
 
 def url_path_findings(rel, text):
     if not rel.endswith('.swift') or not rel.startswith(MODERN_URL_TARGETS):
         return []
+    if not any(rule.search(text) for rule in (LEGACY_URL_PATH_COMPONENT, LEGACY_FILE_URL_WITH_PATH, LEGACY_URL_PATH_READ)):
+        return []
     code = swift_code_only(text)
-    tuple_vars = set(PATH_TUPLE_BINDING.findall(code))
     found = []
     for m in LEGACY_URL_PATH_COMPONENT.finditer(code):
         line = code.count('\n', 0, m.start()) + 1
@@ -371,24 +374,9 @@ def url_path_findings(rel, text):
         line = code.count('\n', 0, m.start()) + 1
         found.append(f'{rel}:{line}: deprecated URL(fileURLWithPath:) (use URL(filePath:directoryHint:))')
     for m in LEGACY_URL_PATH_READ.finditer(code):
-        recv = m.group(1)
-        after = code[m.end():]
-        after_stripped = after.lstrip()
-        if re.match(r'^=(?!=)|^\+=', after_stripped):
-            continue
-        if NW_PATH_MONITOR_MEMBER.match(after):
-            continue
-        recv_name = recv.rstrip('?')
-        if recv_name in tuple_vars:
-            continue
-        scope_start = max((d.start() for d in re.finditer(r'\bfunc\s+\w+', code[:m.start()])), default=0)
-        if recv_name in set(URL_COMPONENTS_BINDING.findall(code[scope_start:m.start()])):
-            continue
-        line_start = code.rfind('\n', 0, m.start()) + 1
-        line_prefix = code[line_start:m.start()]
-        if '?' not in recv and re.search(r'\blet\s+[A-Za-z_]\w*\s*=\s*$', line_prefix) and re.match(r'\s*(?:else\b|,|\{)', after):
-            continue
-        if recv in NON_URL_PATH_RECEIVERS and ('decoded.attachment?.path' in code[line_start:m.end() + 1] or recv == 'saved'):
+        scope_start = max((d.start() for d in URL_SCOPE.finditer(code, 0, m.start())), default=0)
+        scope = code[scope_start:m.start()]
+        if m.group(1) not in URL_TYPE_BINDING.findall(scope) + URL_VALUE_BINDING.findall(scope):
             continue
         line = code.count('\n', 0, m.start()) + 1
         found.append(f'{rel}:{line}: deprecated URL.path (use path(percentEncoded: false))')

@@ -148,7 +148,8 @@ struct WhatsAppHistoryRepair {
             guard (kind == "desktopPhoto" && type == 1) || (kind == "desktopSticker" && type == 15), !path.isEmpty else { return nil }
             let file = desktop.appending(path: "Message").appending(path: path).standardizedFileURL.resolvingSymlinksInPath()
             let media = desktop.appending(path: "Message/Media").resolvingSymlinksInPath()
-            guard file.path(percentEncoded: false).hasPrefix(media.path(percentEncoded: false) + "/"), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+            guard file.pathComponents.count > media.pathComponents.count,
+                  file.pathComponents.starts(with: media.pathComponents), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
             return ["MediaType": type == 1 ? "image" : "sticker", "MediaCaption": caption, "BananaMediaFile": file.path(percentEncoded: false)]
         }
         #else

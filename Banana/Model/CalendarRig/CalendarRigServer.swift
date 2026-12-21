@@ -128,8 +128,8 @@ final class CalendarRigServer: @unchecked Sendable {
             note("token", "")
             return (200, ["access_token": "rig", "expires_in": 3600, "scope": GoogleScopes.calendarList])
         }
-        guard host == "www.googleapis.com", url.path(percentEncoded: false).hasPrefix("/calendar/v3/") else { return nil }
-        if url.path(percentEncoded: false).hasSuffix("/calendarList") {
+        guard host == "www.googleapis.com", url.decodedPathWithoutTrailingSlashes.hasPrefix("/calendar/v3/") else { return nil }
+        if url.decodedPathWithoutTrailingSlashes.hasSuffix("/calendarList") {
             note("list", "")
             return (200, ["items": [
                 ["id": Self.personal, "summary": "Personal", "backgroundColor": "#7986cb", "accessRole": "owner", "primary": true],
@@ -141,9 +141,9 @@ final class CalendarRigServer: @unchecked Sendable {
         let query = Dictionary((URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         let method = request.httpMethod ?? "GET"
-        let isCollection = url.path(percentEncoded: false).hasSuffix("/events")
+        let isCollection = url.decodedPathWithoutTrailingSlashes.hasSuffix("/events")
         let id = isCollection ? "" : url.lastPathComponent
-        if url.path(percentEncoded: false).hasSuffix("/watch") { return (404, [:]) }
+        if url.decodedPathWithoutTrailingSlashes.hasSuffix("/watch") { return (404, [:]) }
         let payload = body.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         let kind = method != "GET" ? "write" : !isCollection ? "event" : query["privateExtendedProperty"] != nil ? "owned" : "events"
         note(kind, calendar)

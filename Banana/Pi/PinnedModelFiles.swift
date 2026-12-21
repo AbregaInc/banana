@@ -46,7 +46,7 @@ enum PinnedModelFiles {
 
     static func folder(for manifest: some PinnedModelManifest, base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
         let name = manifest.repo.split(separator: "/").last.map(String.init) ?? "model"
-        return base.appending(path: "Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", isDirectory: true)
+        return base.appending(path: "Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", directoryHint: .isDirectory)
     }
 
     static func isChecked(_ manifest: some PinnedModelManifest, in folder: URL) -> Bool {

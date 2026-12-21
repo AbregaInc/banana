@@ -102,7 +102,7 @@ enum MailFiles {
 
     static func temporaryURL(beside destination: URL) -> URL {
         destination.deletingLastPathComponent()
-            .appending(path: "\(temporaryPrefix)\(UUID().uuidString)\(temporarySuffix)", isDirectory: false)
+            .appending(path: "\(temporaryPrefix)\(UUID().uuidString)\(temporarySuffix)", directoryHint: .notDirectory)
     }
 
     static func createTemporary(beside destination: URL,

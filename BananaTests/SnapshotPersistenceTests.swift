@@ -1,9 +1,23 @@
 import XCTest
 
 final class SnapshotPersistenceTests: XCTestCase {
+    func testDecodedPathsPreserveRootAndNormalizeDirectoryAndRouteBoundaries() throws {
+        let folder = URL(filePath: "/tmp/review folder/", directoryHint: .isDirectory)
+        XCTAssertEqual(folder.decodedPathWithoutTrailingSlashes, "/tmp/review folder")
+        let child = folder.appending(path: "a/b.json")
+        XCTAssertTrue(child.decodedPathWithoutTrailingSlashes.hasPrefix(folder.decodedPathWithoutTrailingSlashes + "/"))
+        let sibling = URL(filePath: "/tmp/review folder 2/a.json")
+        XCTAssertFalse(sibling.decodedPathWithoutTrailingSlashes.hasPrefix(folder.decodedPathWithoutTrailingSlashes + "/"))
+        for (route, expected) in [("", ""), ("/", "/"), ("//", "/"), ("/a//", "/a"),
+                                  ("/a%20b/move/?q=1", "/a b/move"), ("/a%2F", "/a")] {
+            let url = try XCTUnwrap(URL(string: "https://plan.example" + route))
+            XCTAssertEqual(url.decodedPathWithoutTrailingSlashes, expected)
+        }
+    }
+
     private func makeTempDirectory(_ label: String) throws -> URL {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(label)-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "\(label)-\(UUID().uuidString)", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }

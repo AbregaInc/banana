@@ -21,6 +21,8 @@ final class OccurrenceStore: ObservableObject {
         didSet {
             rangeIndex = nil
             cachedPlanAttentionIndex = nil
+            cachedPlanSearchIndex = nil
+            planSearchIndexTask = nil
             occurrencesRevision &+= 1
             let bands = TravelBands(occurrences,
                                     isOutbound: { $0.behavior == .block && $0.title.hasPrefix("Travel to ") },
@@ -38,6 +40,43 @@ final class OccurrenceStore: ObservableObject {
         let index = PlanAttentionIndex(occurrences)
         cachedPlanAttentionIndex = index
         return index
+    }
+    private var cachedPlanSearchIndex: PlanSearchIndex?
+    private var planSearchIndexTask: Task<PlanSearchIndex, Never>?
+    var planSearchIndex: PlanSearchIndex {
+        if let cachedPlanSearchIndex { return cachedPlanSearchIndex }
+        let index = PlanSearchIndex(occurrences)
+        cachedPlanSearchIndex = index
+        planSearchIndexTask = nil
+        return index
+    }
+
+    func currentPlanSearchSnapshot() -> PlanSearchSnapshot {
+        PlanSearchSnapshot(occurrences: occurrences, index: planSearchIndex)
+    }
+
+    func planSearchSnapshot() async -> PlanSearchSnapshot {
+        let source = occurrences
+        if let cachedPlanSearchIndex {
+            return PlanSearchSnapshot(occurrences: source, index: cachedPlanSearchIndex)
+        }
+        let revision = occurrencesRevision
+        let task: Task<PlanSearchIndex, Never>
+        if let existing = planSearchIndexTask {
+            task = existing
+        } else {
+            let created = Task.detached(priority: .userInitiated) {
+                PlanSearchIndex(source)
+            }
+            planSearchIndexTask = created
+            task = created
+        }
+        let index = await task.value
+        if occurrencesRevision == revision {
+            cachedPlanSearchIndex = index
+            planSearchIndexTask = nil
+        }
+        return PlanSearchSnapshot(occurrences: source, index: index)
     }
 
     private var alertCandidateCache = AlertCandidateCache()
@@ -2178,6 +2217,31 @@ final class OccurrenceStore: ObservableObject {
         ActionBadges.shared.recount(now: time)
         precondition(ActionBadges.shared.counts.plan == 0)
         precondition(PlanAttentionSnapshot.make(now: time).routines.isEmpty)
+    }
+
+    func verifyStressPlanSearchReplacement(
+        _ initial: [Occurrence],
+        added: [Occurrence],
+        edited: [Occurrence],
+        removed: [Occurrence],
+        at time: Date
+    ) {
+        precondition(previewPinned && ScaleStress.days != nil)
+        let fixture = occurrences
+        defer { occurrences = fixture }
+        occurrences = initial
+        precondition(ShellSearch.matchingPlanOccurrences("zircon", limit: 5, now: time).isEmpty)
+        precondition(cachedPlanSearchIndex != nil)
+        occurrences = added
+        precondition(cachedPlanSearchIndex == nil)
+        precondition(ShellSearch.matchingPlanOccurrences("zircon", limit: 5, now: time).map(\.id) == [added.last!.id])
+        occurrences = edited
+        precondition(cachedPlanSearchIndex == nil)
+        precondition(ShellSearch.matchingPlanOccurrences("zircon", limit: 5, now: time).isEmpty)
+        precondition(ShellSearch.matchingPlanOccurrences("opal", limit: 5, now: time).map(\.id) == [edited.last!.id])
+        occurrences = removed
+        precondition(cachedPlanSearchIndex == nil)
+        precondition(ShellSearch.matchingPlanOccurrences("opal", limit: 5, now: time).isEmpty)
     }
     #endif
 

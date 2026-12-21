@@ -45,7 +45,7 @@ struct MailRemovalRecovery: Sendable {
         let root = stores.directories.attachments.resolvingSymlinksInPath().standardizedFileURL
         let candidate = (path.hasPrefix("/") ? URL(filePath: path) : root.appending(path: path))
             .resolvingSymlinksInPath().standardizedFileURL
-        guard candidate.path(percentEncoded: false).hasPrefix(root.path(percentEncoded: false) + "/") else { throw Failure.unsafeAttachmentPath }
+        guard candidate.decodedPathWithoutTrailingSlashes.hasPrefix(root.decodedPathWithoutTrailingSlashes + "/") else { throw Failure.unsafeAttachmentPath }
         do {
             let values = try candidate.resourceValues(forKeys: [.isRegularFileKey])
             guard values.isRegularFile == true else { throw Failure.unsafeAttachmentPath }

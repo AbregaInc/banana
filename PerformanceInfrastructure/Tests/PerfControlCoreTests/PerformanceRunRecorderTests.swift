@@ -7,7 +7,7 @@ struct PerformanceRunRecorderTests {
     @Test
     func recorderProducesAValidBundleAtThePublicArtifactBoundary() throws {
         let directory = FileManager.default.temporaryDirectory
-            .appending(path: "perf-recorder-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "perf-recorder-\(UUID().uuidString)", directoryHint: .isDirectory)
         let conditions = PerformanceConditions(
             thermalState: "nominal",
             lowPowerMode: false,

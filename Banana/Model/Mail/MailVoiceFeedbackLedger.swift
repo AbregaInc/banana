@@ -414,7 +414,7 @@ struct MailVoiceFeedbackStore: Sendable {
         let normalized = Self.normalizeAccount(account)
         let hex = Data(normalized.utf8).map { String(format: "%02x", $0) }.joined()
         let stem = hex.isEmpty ? "default" : hex
-        return baseDirectory.appending(path: "\(stem).jsonl", isDirectory: false)
+        return baseDirectory.appending(path: "\(stem).jsonl", directoryHint: .notDirectory)
     }
 
     func storedAccounts() -> [String] {

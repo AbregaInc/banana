@@ -136,7 +136,7 @@ struct MailOriginalBody<Fallback: View>: View {
                         if abs(height - value) >= 1 { height = value }
                     }, resource: { url in
                         guard url.scheme == "banana-mail-image", url.host == "message",
-                              let raw = url.path(percentEncoded: false).dropFirst().removingPercentEncoding,
+                              let raw = url.decodedPathWithoutTrailingSlashes.dropFirst().removingPercentEncoding,
                               let escaped = raw.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
                               let cid = URL(string: "cid:" + escaped) else { return nil }
                         return await source.resource(cid, for: id, presentation: .onScreen)
