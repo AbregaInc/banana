@@ -191,6 +191,17 @@ class DraftTests(unittest.TestCase):
                     self.assertEqual(self.module.wait_until_processed("app1", "242", ["IOS"], 3, sleep=sleep, clock=lambda: now[0]), expected)
                 self.assertEqual(sleep.call_count, waits)
 
+    def test_ios_submission_and_attachment_require_an_app_store_upload(self):
+        apple = Mock()
+        apple.require_ios_upload.side_effect = ValueError("TestFlight receipt")
+        for args in ([], ["--attach"]):
+            with patch("sys.argv", ["asc-submit.py", "123", "--platform", "IOS", "--apply", *args]), \
+                 patch.object(self.module, "owner_approval"), patch.object(self.module, "asc_module", return_value=apple), \
+                 patch.object(self.module, "send") as send, self.assertRaisesRegex(SystemExit, "TestFlight receipt"):
+                self.module.main()
+            send.assert_not_called()
+        apple.require_ios_upload.assert_called_with("123", "appstore", None)
+
     def test_one_apply_prepares_waits_selects_and_submits_in_that_order(self):
         directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
         notes = Path(directory.name) / "whats-new.txt"

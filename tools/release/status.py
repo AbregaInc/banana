@@ -57,7 +57,9 @@ def next_build_number(tag_names: list[str], apple_builds: list[int]) -> tuple[in
     """One past the highest build number seen anywhere (Mac release tags and App Store Connect), and where that was."""
     from_tags = [int(m.group(1)) for name in tag_names if (m := re.search(r"-(\d+)$", name))]
     highest = max([*from_tags, *apple_builds, 0])
-    where = "a Mac tag" if from_tags and max(from_tags) >= max(apple_builds, default=0) else "App Store Connect"
+    where = "App Store Connect"
+    if from_tags and max(from_tags) == highest:
+        where = "an App Store tag" if any(t.startswith("appstore-v") and t.endswith(f"-{highest}") for t in tag_names) else "a Mac tag"
     return highest + 1, where if highest else "nothing yet"
 
 
@@ -139,25 +141,20 @@ def apple() -> list[int]:
     except (ImportError, OSError, SystemExit) as error:
         print(f"  Apple build numbers unavailable: {error}")
         return seen
-    for label, bundle in asc.CHANNELS:
-        try:
-            app = asc.app_for_bundle(bundle)
-            if not app:
-                print("  Beta TestFlight has no .beta app record yet")
-                continue
-            builds = asc.app_builds(app)
-            seen.extend(asc.build_numbers(builds))
-            asc.show_builds(label, builds, 4)
-            if bundle == asc.BUNDLE_ID:
-                store_versions(asc, app)
-        except (ImportError, SystemExit, KeyError, ValueError, OSError, TypeError) as error:
-            print(f"  {label} unavailable: {error}. The build inventory may be incomplete.")
+    try:
+        app = asc.app_for_bundle()
+        builds = asc.app_builds(app)
+        seen.extend(asc.build_numbers(builds))
+        asc.show_builds("Primary", builds, 4)
+        store_versions(asc, app)
+    except (ImportError, SystemExit, KeyError, ValueError, OSError, TypeError) as error:
+        print(f"  Primary unavailable: {error}. The build inventory may be incomplete.")
     return seen
 
 
 def tags() -> None:
-    print("\nMAC DIRECT FEEDS (latest tag of each kind)")
-    for pattern in ("mac-beta-v*", "mac-v*"):
+    print("\nRELEASE TAGS (latest of each kind)")
+    for pattern in ("mac-beta-v*", "mac-v*", "appstore-v*"):
         latest = git("tag", "--list", pattern, "--sort=-creatordate").splitlines()
         print(f"  {pattern:12} {latest[0] if latest else '-'}")
 
@@ -177,7 +174,7 @@ def main(argv: list[str]) -> int:
     site()
     built = [] if args.no_apple else apple()
     tags()
-    number, where = next_build_number(git("tag", "--list", "mac-v*", "mac-beta-v*").splitlines(), built)
+    number, where = next_build_number(git("tag", "--list", "mac-v*", "mac-beta-v*", "appstore-v*").splitlines(), built)
     print(f"\nNEXT BUILD NUMBER  {number}   (one past the highest seen: {where}; use it for every channel)")
     approvals()
     return 0

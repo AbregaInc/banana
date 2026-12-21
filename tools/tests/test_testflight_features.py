@@ -22,19 +22,21 @@ CLOUD = "iCloud." + BETA
 
 
 class TestFlightFeatureTests(unittest.TestCase):
-    def test_only_the_two_beta_targets_can_archive_testflight_features(self):
+    def test_only_ios_beta_with_the_primary_identity_can_archive_testflight_features(self):
         settings = dict(CONFIGURATION="TestFlight", BANANA_RELEASE_CHANNEL="testflight", BANANA_BUNDLE_ID=PRIMARY,
-                        PRODUCT_BUNDLE_IDENTIFIER=BETA, BANANA_SERVICE_HOST_BETA=HOST, BANANA_LOCAL_EMAIL="YES",
+                        PRODUCT_BUNDLE_IDENTIFIER=PRIMARY, BANANA_SERVICE_HOST_BETA=HOST, BANANA_LOCAL_EMAIL="YES",
                         BANANA_LOCAL_AI="YES", BANANA_MODULES=FEATURES, SWIFT_ACTIVE_COMPILATION_CONDITIONS="BANANA_BETA")
-        for target in ("BananaBeta", "BananaMacBeta"):
-            valid = dict(settings, TARGET_NAME=target)
-            self.assertTrue(modules.testflight_target(target, valid))
-            for key, wrong in dict(CONFIGURATION="Release", TARGET_NAME="Banana", BANANA_RELEASE_CHANNEL="appstore",
-                                   PRODUCT_BUNDLE_IDENTIFIER=PRIMARY, BANANA_SERVICE_HOST_BETA="api.bananatheapp.com",
-                                   BANANA_MODULES="BANANA_MODULE_EMAIL", BANANA_LOCAL_AI="NO",
-                                   BANANA_LOCAL_EMAIL="NO", SWIFT_ACTIVE_COMPILATION_CONDITIONS="BANANA_BETA MAIL_FIXTURES").items():
-                with self.subTest(target=target, key=key):
-                    self.assertFalse(modules.testflight_target(target, {**valid, key: wrong}))
+        for target in ("Banana", "BananaMacBeta", "BananaMacBetaDirect", "BananaLocalBeta"):
+            self.assertFalse(modules.testflight_target(target, dict(settings, TARGET_NAME=target)))
+        target = "BananaBeta"
+        valid = dict(settings, TARGET_NAME=target)
+        self.assertTrue(modules.testflight_target(target, valid))
+        for key, wrong in dict(CONFIGURATION="Release", TARGET_NAME="Banana", BANANA_RELEASE_CHANNEL="appstore",
+                               PRODUCT_BUNDLE_IDENTIFIER=BETA, BANANA_SERVICE_HOST_BETA="api.bananatheapp.com",
+                               BANANA_MODULES="BANANA_MODULE_EMAIL", BANANA_LOCAL_AI="NO",
+                               BANANA_LOCAL_EMAIL="NO", SWIFT_ACTIVE_COMPILATION_CONDITIONS="BANANA_BETA MAIL_FIXTURES").items():
+            with self.subTest(target=target, key=key):
+                self.assertFalse(modules.testflight_target(target, {**valid, key: wrong}))
 
     def test_stable_uses_the_app_store_privacy_manifest_and_beta_keeps_its_own(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -78,12 +80,12 @@ class TestFlightFeatureTests(unittest.TestCase):
                     with self.subTest(field=field), mock.patch.dict(info, {field: wrong}):
                         self.assertEqual(modules.check(path), 1)
 
-    def test_testflight_requires_full_beta_identity_and_no_direct_updater(self):
-        info = dict(CFBundleIdentifier=BETA, BananaPrimaryBundleIdentifier=PRIMARY,
+    def test_testflight_requires_primary_identity_beta_services_and_no_direct_updater(self):
+        info = dict(CFBundleIdentifier=PRIMARY, BananaPrimaryBundleIdentifier=PRIMARY,
                     BananaServiceHost=HOST, BananaCloudContainer=CLOUD)
         have = modules.carried(FEATURES)
         self.assertEqual(modules.testflight_problems(info, have), [])
-        for field, wrong in dict(CFBundleIdentifier=PRIMARY, BananaPrimaryBundleIdentifier="",
+        for field, wrong in dict(CFBundleIdentifier=BETA, BananaPrimaryBundleIdentifier="",
                                  BananaServiceHost="api.bananatheapp.com", BananaCloudContainer="iCloud." + PRIMARY,
                                  SUFeedURL="https://plan.example/feed.xml", SUPublicEDKey="key").items():
             with self.subTest(field=field):
@@ -92,41 +94,40 @@ class TestFlightFeatureTests(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assertTrue(modules.testflight_problems(info, have - {feature}))
 
-    def test_mac_archive_requires_signed_beta_cloud_sandbox_and_whatsapp_payload(self):
-        info = dict(CFBundleIdentifier=BETA, BananaPrimaryBundleIdentifier=PRIMARY, BananaServiceHost=HOST,
+    def test_ios_archive_requires_beta_storage_features_license_and_watch(self):
+        info = dict(CFBundleIdentifier=PRIMARY, BananaPrimaryBundleIdentifier=PRIMARY, BananaServiceHost=HOST,
                     BananaCloudContainer=CLOUD, BananaReleaseChannel="testflight", CFBundleExecutable="Banana",
                     BananaModules=FEATURES)
         with tempfile.TemporaryDirectory() as tmp:
             archive = Path(tmp) / "Banana.xcarchive"
-            contents = archive / "Products/Applications/Banana.app/Contents"
-            resources = contents / "Resources"
-            resources.mkdir(parents=True)
-            (contents / "Info.plist").write_bytes(plistlib.dumps(info))
-            (resources / "banana-local-features.txt").write_text("AI\nEMAIL\nWHATSAPP\nVOICE\n")
-            (resources / "wacli-LICENSE").write_text("license")
-            helper = contents / "Helpers/wacli"
-            helper.parent.mkdir()
-            helper.touch(mode=0o755)
+            app = archive / "Products/Applications/Banana.app"
+            app.mkdir(parents=True)
+            (app / "Info.plist").write_bytes(plistlib.dumps(info))
+            (app / "banana-local-features.txt").write_text("AI\nEMAIL\nWHATSAPP\nVOICE\n")
+            (app / "wacli-LICENSE").write_text("license")
             entitlements = {"com.apple.developer.icloud-container-identifiers": [CLOUD],
-                            "com.apple.security.app-sandbox": True}
+                            "application-identifier": "prefix." + PRIMARY,
+                            "keychain-access-groups": ["prefix." + BETA]}
             with mock.patch.object(modules, "entitlements", return_value=entitlements), \
                  mock.patch.object(modules.subprocess, "run", return_value=mock.Mock(stdout="")), \
                  contextlib.redirect_stdout(io.StringIO()):
-                self.assertEqual(modules.check(archive), 0)
-                for key in entitlements:
-                    with self.subTest(key=key), mock.patch.dict(entitlements, {key: []}):
-                        self.assertEqual(modules.check(archive), 1)
-                for path in (helper, resources / "wacli-LICENSE", resources / "banana-local-features.txt"):
-                    with self.subTest(filename=path.name):
+                self.assertEqual(modules.check(archive), 1)
+                with mock.patch.object(modules, "watch_problems", return_value=[]):
+                    self.assertEqual(modules.check(archive), 0)
+                    for key in entitlements:
+                        with self.subTest(key=key), mock.patch.dict(entitlements, {key: ""}):
+                            self.assertEqual(modules.check(archive), 1)
+                    for name in ("wacli-LICENSE", "banana-local-features.txt"):
+                        path = app / name
                         missing = path.rename(path.with_suffix(".missing"))
                         self.assertEqual(modules.check(archive), 1)
                         missing.rename(path)
 
-    def test_watch_and_widget_match_beta_phone_identity_and_versions(self):
-        info = dict(CFBundleIdentifier=BETA, CFBundleVersion="123", CFBundleShortVersionString="1.2.3")
+    def test_watch_and_widget_match_primary_identity_and_versions_with_beta_storage(self):
+        info = dict(CFBundleIdentifier=PRIMARY, CFBundleVersion="123", CFBundleShortVersionString="1.2.3")
         shared = dict(info, BananaWatchCalendarGroup=BETA + ".watch.calendar")
-        watch_info = dict(shared, CFBundleIdentifier=BETA + ".watchkitapp", WKCompanionAppBundleIdentifier=BETA)
-        widget_info = dict(shared, CFBundleIdentifier=BETA + ".watchkitapp.watchface")
+        watch_info = dict(shared, CFBundleIdentifier=PRIMARY + ".watchkitapp", WKCompanionAppBundleIdentifier=PRIMARY)
+        widget_info = dict(shared, CFBundleIdentifier=PRIMARY + ".watchkitapp.watchface")
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp) / "Beta.app"
             watch = app / "Watch/BananaWatch.app"
@@ -139,7 +140,7 @@ class TestFlightFeatureTests(unittest.TestCase):
             for bundle, expected in ((watch, watch_info), (widget, widget_info)):
                 for key in expected:
                     with self.subTest(bundle=bundle.name, key=key):
-                        (bundle / "Info.plist").write_bytes(plistlib.dumps({**expected, key: PRIMARY}))
+                        (bundle / "Info.plist").write_bytes(plistlib.dumps({**expected, key: "wrong"}))
                         self.assertTrue(modules.watch_problems(app, info))
                         (bundle / "Info.plist").write_bytes(plistlib.dumps(expected))
             (watch.parent / "Second.app").mkdir()

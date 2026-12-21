@@ -26,9 +26,8 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 6. **Production is deployed from `main`.** `--hotfix` is the one named exception, for broken production.
 7. **Apps are released by tagging `main`.** `ship-beta.sh` and `ship-stable.sh` fetch, switch the worktree to
    `origin/main` detached (a clean tree only; local `main` may be checked out in another worktree) and re-run
-   from there, so any pool worktree can release and none releases its own branch. The Mac tag
-   (`mac-beta-v…`, `mac-v…`) names the released commit; the site feed is committed on top and pushed to `main`
-   before the site is published.
+   from there. App Store uploads use `appstore-v…` tags. Direct Mac releases use `mac-beta-v…` or
+   `mac-v…` and commit the matching feed separately after tagging the binary source.
 
 ## 2. Where each thing ships from
 
@@ -37,8 +36,9 @@ python3 tools/release/status.py        # what is live where, what is approved, w
 | **Beta service** (`beta-api`) | any commit that contains the live revision | all capabilities | `tools/release/deploy-service.sh beta` | contains-live, lock, log: **enforced** |
 | **Production service** (`api`) | a commit **on `main`** | all capabilities; features gated per account on the server | `tools/release/deploy-service.sh prod --yes-prod` | on-main, contains-live, owner's approval, lock, log: **enforced** |
 | **Website** (`bananatheapp.com`) | **clean `main`** | static assets (`LandingPage/store.json`) | `LandingPage/publish.sh` | HEAD = `origin/main`, on `main` or detached (never a feature branch), clean tree, `check_site.py`, log: **enforced** |
-| **Beta** | `origin/main` | Full feature set with Watch, Mail and WhatsApp on the Beta service | `tools/release/ship-beta.sh` for Mac Beta, add `--testflight` for TestFlight or `--public-beta` with notes for external testing | Approve each upload, Mac notarization and publication, external testing and device installs separately |
-| **Stable** | `origin/main` | Plan, calendar and Assistant on production, with no optional modules or Watch app | `tools/release/ship-stable.sh` for iOS and Mac App Store uploads plus direct Mac (`--hold-mac-app-store` while the Mac launch evidence is missing), then `tools/asc-submit.py N --version V --whats-new F --wait 60 --apply` for review | Approve uploads, Mac notarization and publication, and App Review separately |
+| **Production** | `origin/main` | Plan, calendar and Assistant | `tools/release/ship-stable.sh` for iOS and Mac App Store uploads. Submit separately with `tools/asc-submit.py`. | Per-platform upload approval and separate App Review approval |
+| **Beta** | `origin/main` | Full feature set with Watch, Mail and WhatsApp on the Beta service | `tools/release/ship-beta.sh` publishes Mac Beta directly. Include `--testflight` for iPhone, iPad and Watch or `--public-beta` with review notes for external testing. | Separate approvals for Mac notarization and publication, iOS upload, and public Beta review and distribution |
+| **Dev** | Working checkout | Development app and service | Manually run `tools/ios-install.sh dev <device-udid>` or `tools/mac-install.sh dev` on the intended machine | Only on request. No distribution or automatic device installs |
 | **Owner device** | any commit | Primary identity on production with Workouts, Food, Notes, Podcasts, trip learning, Mail (`BANANA_OWNER_MAIL=NO` leaves it out) and the Watch app; no WhatsApp | `tools/ios-install.sh owner [device-id]`, or `--build-only` | typed yes, owner-variant check, never archived or uploaded: **enforced** |
 | **App Store listing** | `tools/app-store/metadata` | flavour of the listing | `update-draft.py`, `upload-assets.py` (`--apply`) | owner's approval: **enforced** |
 
@@ -51,19 +51,33 @@ people and agents keep, and nothing stops a script that is run anyway.
 
 | Setting | Stable and App Store | Beta and TestFlight |
 |---|---|---|
-| App identity | Primary | Primary with the `.beta` suffix |
+| App identity | Primary | Primary on iOS and iPadOS, `.beta` on Mac |
 | Service and cloud configuration | Production | Beta |
 | Module selection | `BANANA_APP_STORE_MODULES` (empty) | All user modules plus trip learning and WhatsApp |
 | `BANANA_LOCAL_EMAIL` | NO | YES |
 | `BANANA_LOCAL_AI` | YES | YES |
-| Apple configuration | `AppStore` | `TestFlight` |
-| Mac direct update feed | `mac` | `mac-beta` |
+| Apple configuration | `AppStore` | `TestFlight` for iOS, `Release` for direct Mac |
+| Mac direct update feed | Existing `mac` feed only with explicit `--direct-mac` | `mac-beta` |
 
-The Apple build settings distinguish the two distribution methods. Stable and App Store share the same
-feature list and privacy manifest. The direct Mac app also carries the Sparkle updater and its entitlements.
-TestFlight uses the separate Beta app record in App Store Connect. Its iOS archive includes the matching
-Beta Watch companion and widget. Its Mac app and helper executables use the sandbox. A TestFlight
-build cannot be attached to a Stable App Store draft. Use an App Store build for review.
+### Shared App Store Connect record
+
+Use the existing Banana app and its **Banana Public Beta** external group. The iOS TestFlight build
+includes the Watch app and widget under the primary phone identifier. The Beta app support directory,
+keychain group, cloud container, Watch calendar group and service remain specific to Beta. A
+[TestFlight install replaces the App Store version on that device](https://testflight.apple.com/).
+System permissions and preferences may persist. Verify sign-in, push delivery and switching between
+versions on a test device before claiming those flows work. Mac Beta uses Developer ID, notarization
+and Sparkle. Dev remains a manual install with its own identity.
+
+Apple can show both kinds of iOS build under one app. Keep the upload receipt in
+`private/releases/beta-N/ios-upload.json` or `private/releases/stable-N/ios-upload.json`. External
+testing requires the matching TestFlight receipt, version and approved source. Attaching or submitting
+a production iOS build requires the App Store receipt. A missing or mismatched receipt stops writes.
+Recover original release evidence if needed. Never manufacture a receipt from the build number.
+
+Plan both Beta destinations together before publishing. A completed Mac release advances `main` and
+reserves its build number. On interruption resume the same plan and commit. If the release was already
+completed, check the next number and approvals before starting another.
 
 Stable app metadata is generated. `tools/modules/modules.py generate` writes its Info.plist,
 entitlements and privacy manifest from the full ones, leaving out what each left-out module owns (its
@@ -87,8 +101,8 @@ python3 tools/release/approval.py status
 python3 tools/release/approval.py approve upload appstore:ios:205 --quote "<the owner's words>"
 ```
 
-For `upload`, use `appstore:ios:N` and `appstore:mac:N` for the primary app or `beta:ios:N` and
-`beta:mac:N` for TestFlight. Use `stable:direct:N` or `beta:direct:N` for Mac notarization and publication.
+For `upload`, use `appstore:ios:N` and `appstore:mac:N` for production or `beta:ios:N` for TestFlight
+with Watch. Use `stable:direct:N` or `beta:direct:N` for Mac notarization and publication.
 Each upload checks the source revision. Other actions include `submit N` for review, `listing text` or
 `listing screens`, `beta N` for the public TestFlight group, and `deploy prod` for production.
 
@@ -126,8 +140,8 @@ Production (`api`) converged from the curated `00eff112` baseline onto `main` at
    the highest seen anywhere, Mac tags *and* App Store Connect (`status.py` prints it), so one number names one
    commit in every channel.
 3. **Prepare, never upload yet:** `BANANA_TESTFLIGHT_VERSION=V tools/testflight.sh ios N prepare appstore`
-   (and `mac`). Use `prepare beta` for TestFlight. Each command checks its archive before exporting.
-   The two Apple apps use distinct build numbers. Never reuse a number for different channels.
+   (and `mac`). Use `ios N prepare beta` for TestFlight. Each command checks its archive before exporting.
+   Each channel has its own build number. Use the same number for the Mac and iOS builds in one release.
 4. **Mac App Store only:** the launch gate needs passing evidence of the exact archive (`tools/release/README.md`,
    "Mac App Store launch gate"): visible tests in a dedicated test account on an idle desktop.
 5. **The owner approves** (section 4), per upload, per platform. Then `upload`, then (a separate word) the submission.

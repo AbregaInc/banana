@@ -100,17 +100,17 @@ project_setting() {  # MARKETING_VERSION | CURRENT_PROJECT_VERSION from project.
 }
 
 last_release_tag() {
-  git tag --merged HEAD --list 'mac-v*' 'mac-beta-v*' |
+  git tag --merged HEAD --list 'mac-v*' 'mac-beta-v*' 'appstore-v*' |
     awk -F- '{ print $NF "\t" $0 }' | sort -n | tail -1 | cut -f2
 }
 
 next_build() {
-  { git tag --list 'mac-v*' 'mac-beta-v*' | awk -F- '{ print $NF }'; project_setting CURRENT_PROJECT_VERSION; } |
+  { git tag --list 'mac-v*' 'mac-beta-v*' 'appstore-v*' | awk -F- '{ print $NF }'; project_setting CURRENT_PROJECT_VERSION; } |
     sort -n | tail -1 | awk '{ print $1 + 1 }'
 }
 
 last_release_version() {
-  last_release_tag | sed -E 's/^mac(-beta)?-v([0-9.]+)-[0-9]+$/\2/'
+  last_release_tag | sed -E 's/^(mac-beta|mac|appstore)-v([0-9.]+)-[0-9]+$/\2/'
 }
 
 IOS_BETA_APP=".build/ios-beta/Build/Products/Release-iphoneos/Banana Beta.app"
@@ -209,7 +209,7 @@ apple_uploads() {  # apple_uploads FLAVOUR BUILD [PLATFORMS]
   fi
   for platform in "${pending[@]}"; do
     run python3 tools/release/approval.py require upload "$flavour:$platform:$build" --bind-revision ||
-      die "both $label uploads need approval before sending either build"
+      die "each $label upload needs approval before sending a build"
   done
   step_done
   for platform in "${pending[@]}"; do

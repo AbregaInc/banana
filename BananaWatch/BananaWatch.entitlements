@@ -8,7 +8,7 @@
 	<array/>
 	<key>keychain-access-groups</key>
 	<array>
-		<string>$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar</string>
+		<string>$(AppIdentifierPrefix)$(BANANA_WATCH_CALENDAR_GROUP)</string>
 	</array>
 </dict>
 </plist>

@@ -285,11 +285,11 @@ def macho_files(root: Path):
 def testflight_target(target: str, settings: dict) -> bool:
     primary = settings.get("BANANA_BUNDLE_ID")
     flags = settings.get("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "").split()
-    return bool(primary and target in ("BananaBeta", "BananaMacBeta")
+    return bool(primary and target == "BananaBeta"
                 and settings.get("TARGET_NAME") == target
                 and settings.get("CONFIGURATION") == "TestFlight"
                 and settings.get("BANANA_RELEASE_CHANNEL") == "testflight"
-                and settings.get("PRODUCT_BUNDLE_IDENTIFIER") == primary + ".beta"
+                and settings.get("PRODUCT_BUNDLE_IDENTIFIER") == primary
                 and settings.get("BANANA_SERVICE_HOST_BETA") == BETA_SERVICE_HOST
                 and settings.get("BANANA_LOCAL_AI") == "YES"
                 and settings.get("BANANA_LOCAL_EMAIL") == "YES"
@@ -299,8 +299,8 @@ def testflight_target(target: str, settings: dict) -> bool:
 
 def testflight_problems(info: dict, have: set[str]) -> list[str]:
     primary = info.get("BananaPrimaryBundleIdentifier")
-    if not primary or info.get("CFBundleIdentifier") != f"{primary}.beta":
-        return ["TestFlight requires the dedicated Beta app identity"]
+    if not primary or info.get("CFBundleIdentifier") != primary:
+        return ["TestFlight requires the primary iOS app identity"]
     problems = []
     if info.get("BananaServiceHost") != BETA_SERVICE_HOST:
         problems.append("TestFlight requires the Beta service")
@@ -359,7 +359,7 @@ def watch_problems(app: Path, info: dict) -> list[str]:
     versions = {key: info.get(key) for key in ("CFBundleVersion", "CFBundleShortVersionString")}
     if not companion or not all(versions.values()):
         return ["Missing companion app identity or version"]
-    shared = dict(versions, BananaWatchCalendarGroup=companion + ".watch.calendar")
+    shared = dict(versions, BananaWatchCalendarGroup=companion + ".beta.watch.calendar")
     watch_id = companion + ".watchkitapp"
     problems = []
     for component, path, expected in (
@@ -446,13 +446,12 @@ def check(target: Path) -> int:
         if not (resources / "wacli-LICENSE").is_file():
             problems.append("TestFlight missing WhatsApp license")
         if resources != app:
-            if signed.get("com.apple.security.app-sandbox") is not True:
-                problems.append("TestFlight requires a sandboxed Mac app")
-            helper = app / "Contents/Helpers/wacli"
-            if helper.is_symlink() or not helper.is_file() or not helper.stat().st_mode & 0o100:
-                problems.append("TestFlight missing executable WhatsApp helper")
+            problems.append("Mac Beta ships by direct download")
         else:
             problems.extend(watch_problems(app, info))
+        prefix = signed.get("application-identifier", "").removesuffix(info.get("CFBundleIdentifier", ""))
+        if not prefix.endswith(".") or signed.get("keychain-access-groups") != [prefix + info.get("CFBundleIdentifier", "") + ".beta"]:
+            problems.append("TestFlight requires the Beta keychain group alone")
         if signed.get("com.apple.developer.icloud-container-identifiers") != [info.get("BananaCloudContainer")]:
             problems.append("TestFlight requires the Beta cloud entitlement alone")
     for key in signed:
@@ -498,7 +497,7 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[1] == "testflight-target":
         if testflight_target(argv[2], os.environ):
             return 0
-        print("TestFlight requires the dedicated Beta target, identity, features and service", file=sys.stderr)
+        print("TestFlight requires the iOS Beta target with the primary identity, Beta features and Beta service", file=sys.stderr)
         return 1
     if len(argv) >= 2 and argv[1] == "generate":
         generate()

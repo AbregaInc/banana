@@ -10,9 +10,9 @@ They replace the per-build scripts that were copied with `sed` from the previous
 | Command | What it does |
 |---|---|
 | `tools/preflight.sh --channel stable --build N --version V` | Check the App Store archives, Mac launch evidence, direct Mac build and tests. Use `--channel appstore` to check only the Apple distribution. |
-| `tools/preflight.sh --channel beta --build N --version V` | Check the direct Mac Beta build and tests. Add `--ios` for the device build, `--testflight` for both Beta TestFlight archives. It holds the build lock once and runs the tools tests, the iOS and Mac archives and both unit builds side by side; the Debug and optimized unit tests, which include wall-clock budgets, then run one after the other with nothing else compiling. A full pass is recorded for its source, and `ship-beta.sh` accepts that record in place of running the checks again. Each passed test step is recorded too, so a rerun of the same source repeats only what failed; a Mac archive of the same commit, version and build is checked and shipped again without compiling. |
-| `tools/release/ship-beta.sh N --version V --notes-file F [--testflight]` | Publish direct Mac Beta. Add `--testflight` to upload the two Beta archives or `--public-beta --what-to-test F --review-notes F` to also submit for external testing. It checks the approvals before building anything, notarizes and uploads the installer to an unpublished draft while the unit tests run, and tags and publishes only after they pass. Run it again with the same arguments after any failure or interruption: it resumes, skipping what already reached Apple, GitHub and the site. |
-| `tools/release/ship-stable.sh N --version V --notes-file F [--hold-mac-app-store]` | Upload both App Store builds and publish the direct Stable Mac download. `--hold-mac-app-store` sends only iOS to the App Store when the Mac launch evidence cannot be made yet; the direct Mac download still ships. It checks the approvals before building anything, and a rerun with the same arguments resumes, sending Apple only the builds it does not have. |
+| `tools/preflight.sh --channel beta --build N --version V` | Check direct Mac Beta and run both unit suites. Add `--testflight` for iOS with Watch. The separate `--ios` flag checks the device build. |
+| `tools/release/ship-beta.sh N --version V --notes-file F` | Publish direct Mac Beta. Add `--testflight` for iPhone, iPad and Watch. Use `--public-beta --what-to-test F --review-notes F` for upload and external review. |
+| `tools/release/ship-stable.sh N --version V --notes-file F` | Upload both production apps for the App Store. Use `--hold-mac-app-store` for iOS alone. An update to the legacy direct Mac feed requires `--direct-mac` and explicit release approval. |
 | `tools/asc-submit.py N --version V --whats-new F --wait 60 --apply` | Submit build N for App Review: it makes or reuses each platform's manual draft of V, sets its What's New from F, waits for Apple to process the build, selects it and submits. Add `--platform IOS` when the Mac App Store is held. |
 | `python3 tools/release/status.py` | What is live where (both services against `main`, App Store, TestFlight, Mac feeds), the recent deploys, what is approved, the next build number. Read-only. |
 | `python3 tools/release/approval.py approve\|require\|status …` | The owner's recorded word for an upload, a submission, the listing, the public group or a production deploy. Every Apple-bound script and `deploy-service.sh prod` checks it first. |
@@ -32,9 +32,12 @@ Only the Beta script accepts `--install-mac`. Uploading to Apple and distributin
 are separate approvals. Check [approval scopes](../../docs/release/RELEASE-PROCESS.md#4-the-owners-word)
 before each release.
 
-The Beta app needs its own App Store Connect record, Beta Watch and widget identifiers and, for
-external testing, a public testing group on that record. The status command includes both app
-identities when choosing a build number. Existing uploads on the primary app stay in its history.
+Use the **primary** App Store Connect record for iOS TestFlight and App Store submissions. Keep the
+existing **Banana Public Beta** group and link. Retain the signed archives and the per-channel
+`ios-upload.json` receipt together. The [release process](../../docs/release/RELEASE-PROCESS.md#shared-app-store-connect-record)
+explains installation, storage and submission checks. Mac Beta goes out through the direct feed.
+Install Dev manually with `tools/ios-install.sh dev <device-udid>` or `tools/mac-install.sh dev` only
+after confirming the target and that an install was requested.
 
 ## Mac App Store launch gate
 
@@ -136,19 +139,19 @@ with `altool --wait`, so successful delivery alone is not reported as successful
 
 ## Typical Beta rollout
 
+Read status first. Prepare the notes and choose the version and next unused build. Preview the full
+command with `--dry-run`. For an external release obtain and record the three approvals for the exact
+commit and build before running the same command without `--dry-run`.
+
 ```sh
-git switch main && git pull
-python3 tools/release/status.py                          # what is live, and the next build number
-tools/preflight.sh --build 116 --version 1.0.4        # after a merge: ship-beta reuses the recorded pass
-$EDITOR private/releases/notes-116.md                  # what changed, for GitHub and the feed
-tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --dry-run
-tools/release/ship-beta.sh 116 --notes-file private/releases/notes-116.md --install-mac
+python3 tools/release/status.py
+tools/release/ship-beta.sh "$BUILD" --version "$VERSION" --notes-file "$NOTES" \
+  --public-beta --what-to-test "$WHAT_TO_TEST" --review-notes "$REVIEW_NOTES" --dry-run
 ```
 
-A first run takes about 25 minutes: the builds side by side, then the unit tests with notarization and
-the upload beside them, then about a minute to tag and publish. Give an agent's background command a
-60-minute limit, start no other build while it runs (they queue on the build lock and slow it down),
-and don't run the unit suites beforehand: the release runs them. After a failure, rerun the same command.
+The direct installer can be notarized while unit tests run. Distribution waits for preflight to pass.
+Allow for Apple processing time. After an interruption, retain the plan and receipts and retry on
+the same source. Confirm the public download, signed feed and Apple review state independently.
 
 The feed shows one line: `--feed-notes TEXT`, or the notes file's first line of text.
 

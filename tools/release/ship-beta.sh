@@ -65,7 +65,7 @@ fi
 
 if [ "$preflight" = 1 ] && [ "$DRY_RUN" != 1 ]; then
   approvals=("beta:direct:$build")
-  if [ "$testflight" = 1 ]; then approvals+=("beta:ios:$build" "beta:mac:$build"); fi
+  if [ "$testflight" = 1 ] && ! uploaded ios beta "$build"; then approvals+=("beta:ios:$build"); fi
   for scope in "${approvals[@]}"; do
     python3 tools/release/approval.py require upload "$scope" --bind-revision || die "approval missing: nothing was built"
   done
@@ -94,13 +94,13 @@ if [ "$testflight" = 1 ]; then
   if [ "$public" = 1 ]; then
     run python3 tools/release/approval.py require beta "$build" --bind-revision || die "public beta approval required"
   fi
-  apple_uploads beta "$build"
+  apple_uploads beta "$build" ios
 fi
 
 if [ "$public" = 1 ]; then
   step "public beta group and What to Test"
   if [ "$DRY_RUN" = 1 ]; then
-    say "  would wait until App Store Connect has processed $build on both platforms"
+    say "  would wait until App Store Connect has processed iOS build $build"
   else
     deadline=$(( $(date +%s) + ${BANANA_ASC_WAIT:-3600} ))
     until attempt=$(python3 tools/asc-public-beta.py "$build" --what-to-test "$what" --review-notes "$review" 2>&1); do

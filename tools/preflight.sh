@@ -8,7 +8,7 @@ usage() {
   cat <<'USAGE'
 Usage: tools/preflight.sh [--channel beta|stable|appstore] [--testflight] [--ios] [--reuse]
        [--build N] [--version V] [--skip step,step] [--package CMD] [--allow-dirty] [--dry-run] [test classes...]
-Beta checks the direct Mac app. Add --ios for the iOS device app, --testflight for both Beta archives.
+Beta checks the direct Mac app. Add --ios for the iOS device app, --testflight for the iOS TestFlight archive with Watch.
 A full Beta pass is recorded for its source; --reuse accepts that record and runs nothing.
 Each passed test step is recorded for its source too, so a rerun of the same source repeats only what failed.
 --package runs CMD beside the unit tests once the builds pass; its result does not decide the preflight.
@@ -139,7 +139,6 @@ apple_lane() {
   if [ "$channel" = beta ]; then
     if [ "$testflight" = 1 ]; then
       check ios-testflight run tools/testflight.sh ios "$build" check beta
-      check mac-testflight run tools/testflight.sh mac "$build" check beta
     fi
     check mac-beta check_mac_direct beta "$build" "$version"
   else
@@ -207,7 +206,7 @@ package_lane() {
 
 say "  building side by side: tools tests, $channel builds, Debug and optimized unit builds; the Debug unit tests start once their build is done, the optimized ones then run alone"
 lane a tools_lane
-if [ "$channel" = beta ] && { [ "$ios" = 1 ] || [ "$testflight" = 1 ]; }; then lane e ios_beta_lane; fi
+if [ "$channel" = beta ] && [ "$ios" = 1 ]; then lane e ios_beta_lane; fi
 lane b apple_lane
 lane c unit_build_lane
 lane d optimized_build_lane

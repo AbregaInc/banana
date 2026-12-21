@@ -95,14 +95,17 @@ Continue with Google, choose which calendars make you busy, and review which cal
 
 ## Channels and build flags
 
-Both channels ship from `main`. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
+Production and Beta ship from `main`. See [build settings](Config/Base.xcconfig) and the [release process](docs/release/RELEASE-PROCESS.md).
 
-| Channel | Distribution | Features | Service |
+| Channel | iPhone and iPad | Mac | Service |
 | --- | --- | --- | --- |
-| Stable | App Store for iOS, iPadOS and Mac, plus the direct Mac download | Plan, calendar and Assistant | Production |
-| Beta | TestFlight for iOS, iPadOS and Mac, device builds and the direct Mac Beta download | Stable features plus Watch, Workouts, Food, Notes, Podcasts, trip learning, Mail and WhatsApp | Beta |
+| Production | App Store | Mac App Store | Production |
+| Beta | TestFlight with the Watch app and widget | [Direct download](https://bananatheapp.com/download/mac-beta) with Sparkle updates | Beta |
+| Dev | Manual device install | Manual local install | Development |
 
-Stable uses the primary app identity. TestFlight uses the separate Beta identity and cloud container. Account permissions still govern access to services. Only direct Mac downloads use Sparkle.
+TestFlight uses Banana’s existing App Store Connect record and external group. On iPhone and iPad the
+[TestFlight build replaces the App Store install](https://testflight.apple.com/). Beta uses separate service and cloud data.
+Mac Beta and Dev have distinct app identities. The release scripts leave local devices alone by default.
 
 ### Email launch website and App Store media
 

@@ -36,8 +36,7 @@ def _release(name):
 
 
 BUNDLE_ID = _config("BANANA_BUNDLE_ID")
-BETA_BUNDLE_ID = BUNDLE_ID + ".beta"
-CHANNELS = (("Primary", BUNDLE_ID), ("Beta TestFlight", BETA_BUNDLE_ID))
+RELEASES = Path(__file__).resolve().parents[1] / "private" / "releases"
 
 
 def token():
@@ -74,8 +73,6 @@ def fetch(path, **params):
 def app_for_bundle(bundle_id=BUNDLE_ID):
     matches = fetch("/v1/apps", **{"filter[bundleId]": bundle_id, "fields[apps]": "name,bundleId"})["data"]
     if not matches:
-        if bundle_id == BETA_BUNDLE_ID:
-            return None
         raise ValueError("No primary app record in App Store Connect")
     if len(matches) != 1 or matches[0]["attributes"]["bundleId"] != bundle_id:
         raise ValueError("Expected one exact bundle ID match in App Store Connect")
@@ -122,12 +119,27 @@ def build_numbers(builds):
 
 
 def uploaded_build_numbers():
-    numbers = []
-    for _, bundle in CHANNELS:
-        app = app_for_bundle(bundle)
-        if app:
-            numbers.extend(build_numbers(app_builds(app)))
-    return numbers
+    return build_numbers(app_builds(app_for_bundle()))
+
+
+def require_ios_upload(number, channel, version=None, revision=None):
+    if not re.fullmatch(r"[1-9][0-9]*", number) or channel not in ("appstore", "testflight"):
+        raise ValueError("Expected an iOS App Store or TestFlight build number")
+    release, environment = ("beta", "beta") if channel == "testflight" else ("stable", "production")
+    path = RELEASES / f"{release}-{number}" / "ios-upload.json"
+    if not path.is_file():
+        raise ValueError(f"Missing iOS {channel} upload receipt for build {number}")
+    receipt = json.loads(path.read_text())
+    expected = dict(action="upload", platform="ios", channel=channel, build=number, bundle=BUNDLE_ID, environment=environment)
+    if version is not None:
+        expected["version"] = version
+    if revision is not None:
+        expected["revision"] = revision
+    if (not isinstance(receipt, dict) or any(receipt.get(k) != v for k, v in expected.items())
+            or not re.fullmatch(r"[0-9a-f]{40}", str(receipt.get("revision", "")))
+            or not re.fullmatch(r"[0-9]+(?:[.][0-9]+){1,2}", str(receipt.get("version", "")))):
+        raise ValueError(f"Wrong iOS {channel} upload receipt for build {number}")
+    return receipt
 
 
 def show_builds(label, builds, count):
@@ -137,29 +149,25 @@ def show_builds(label, builds, count):
 
 
 def main():
-    failed = False
-    for label, bundle in CHANNELS:
-        try:
-            app = app_for_bundle(bundle)
-            if not app:
-                print("  Beta TestFlight has no .beta app record yet")
-                continue
-            show_builds(label, app_builds(app), 12)
-            uploads = fetch(f"/v1/apps/{app}/buildUploads", limit="6")
-            print(f"  {label} latest uploads:")
-            for upload in uploads["data"]:
-                attrs = upload["attributes"]
-                state = attrs.get("state") or {}
-                date = attrs.get("uploadedDate") or attrs.get("createdDate") or ""
-                print(f"  {attrs.get('platform', '?'):8} {attrs.get('cfBundleShortVersionString', '?')} "
-                      f"({attrs.get('cfBundleVersion', '?')})  {date[:16]}  {state.get('state')}")
-                for kind in ("errors", "warnings"):
-                    for issue in state.get(kind, []):
-                        print(f"      {kind[:-1]} {issue.get('code')}: {(issue.get('description') or '')[:230]}")
-        except (ValueError, KeyError, OSError) as error:
-            print(f"  {label} unavailable: {error}", file=sys.stderr)
-            failed = True
-    return int(failed)
+    try:
+        app = app_for_bundle()
+        label = "Primary"
+        show_builds(label, app_builds(app), 12)
+        uploads = fetch(f"/v1/apps/{app}/buildUploads", limit="6")
+        print(f"  {label} latest uploads:")
+        for upload in uploads["data"]:
+            attrs = upload["attributes"]
+            state = attrs.get("state") or {}
+            date = attrs.get("uploadedDate") or attrs.get("createdDate") or ""
+            print(f"  {attrs.get('platform', '?'):8} {attrs.get('cfBundleShortVersionString', '?')} "
+                  f"({attrs.get('cfBundleVersion', '?')})  {date[:16]}  {state.get('state')}")
+            for kind in ("errors", "warnings"):
+                for issue in state.get(kind, []):
+                    print(f"      {kind[:-1]} {issue.get('code')}: {(issue.get('description') or '')[:230]}")
+    except (ValueError, KeyError, OSError) as error:
+        print(f"  Primary unavailable: {error}", file=sys.stderr)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

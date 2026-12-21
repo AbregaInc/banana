@@ -44,6 +44,7 @@ class NextBuildTests(unittest.TestCase):
         self.assertEqual(status.next_build_number(["mac-v1.0.5-187"], [191, 190])[0], 192)
 
     def test_it_says_where_the_highest_came_from(self):
+        self.assertEqual(status.next_build_number(["appstore-v1.0.8-206", "mac-beta-v1.0.8-204"], [191]), (207, "an App Store tag"))
         self.assertEqual(status.next_build_number(["mac-beta-v1.0.8-204"], [191])[1], "a Mac tag")
         self.assertEqual(status.next_build_number(["mac-v1.0.5-187"], [191])[1], "App Store Connect")
 

@@ -5,7 +5,7 @@
 	<key>BananaTeamID</key>
 	<string>$(DEVELOPMENT_TEAM)</string>
 	<key>BananaWatchCalendarGroup</key>
-	<string>$(BANANA_WATCH_COMPANION_ID).watch.calendar</string>
+	<string>$(BANANA_WATCH_CALENDAR_GROUP)</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

@@ -23,8 +23,8 @@ if [ "${#primary_apps[@]}" -eq 1 ]; then
   primary=$(/usr/libexec/PlistBuddy -c 'Print :BananaPrimaryBundleIdentifier' "$info" 2>/dev/null || true)
   if [ -n "$primary" ]; then
     feed=$(/usr/libexec/PlistBuddy -c 'Print :SUFeedURL' "$info" 2>/dev/null || true)
-    if [ "$bundle" = "$primary.beta" ] &&
-       { [ "$channel:$feed" = 'beta:https://bananatheapp.com/updates/mac-beta/appcast.xml' ] || [ "$channel:$feed" = testflight: ]; }; then
+    if { [ "$bundle" = "$primary.beta" ] && [ "$channel:$feed" = 'beta:https://bananatheapp.com/updates/mac-beta/appcast.xml' ]; } ||
+       { [ "$bundle" = "$primary" ] && [ "$channel:$feed" = testflight: ] && [ -f "${primary_apps[0]}/Info.plist" ]; }; then
       ai_allowed=1
       email_allowed=1
       whatsapp_allowed=1

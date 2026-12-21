@@ -9,6 +9,7 @@ and release tooling. Preserve local caches, offline work and device-specific per
 This document records the overall plan and its acceptance criteria. Checkboxes describe
 unfinished work, not functionality already shipped. Distribution/configuration findings below
 are a dated audit snapshot and must be refreshed before a release.
+The [current release process](../release/RELEASE-PROCESS.md) supersedes the rollout instructions below.
 
 ## Decisions
 
@@ -24,9 +25,9 @@ are a dated audit snapshot and must be refreshed before a release.
   Calendar and Email together if both are selected; request Gmail later if Email is enabled later.
   Additional or revoked permissions can still require consent.
 - Tester eligibility, enabled modules and provider permissions are separate decisions.
-- Stable and TestFlight use the same app identity, Banana account and production service.
-  TestFlight replaces Stable on a device. Groups select builds; account grants select features.
-  Dev is a separate, isolated local install. Existing local Beta remains a developer tool.
+- Production is distributed through the App Store. iOS TestFlight uses the same app record,
+  replaces the App Store install and connects to the Beta service. Mac Beta is a direct download.
+  Dev is a separate manual installation. Existing local Beta remains a developer tool.
 - Calendar consolidation ships incrementally. Email does not hold up Calendar fixes or Stable releases.
 
 ## Verified starting point
