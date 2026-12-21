@@ -833,7 +833,7 @@ struct MacWeekView: View {
                                 }
                             }
                             if day.isToday, attention.count > 0 {
-                                PlanAttentionChips(desktop: true)
+                                PlanAttentionChips(desktop: true, onOpenRoutine: { inspectingCue = $0 })
                                     .frame(maxWidth: .infinity, minHeight: reminderRowHeight - 3, alignment: .leading)
                             }
                             if folded || (remindersExpanded && line.count > maxVisibleReminderRows) {
@@ -4110,7 +4110,7 @@ struct WeekView: View {
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(moments) { untimedCueChip($0) }
                 ForEach(shown) { reminderChip($0) }
-                if attends { PlanAttentionChips(limit: Self.attentionLineLimit) }
+                if attends { PlanAttentionChips(limit: Self.attentionLineLimit, onOpenRoutine: { inspectingCue = $0 }) }
                 if reminders.count > Self.reminderLineLimit {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { showsEveryReminder.toggle() }
@@ -4151,7 +4151,7 @@ struct WeekView: View {
                     ForEach(events) { allDayEventChip($0) }
                     ForEach(moments) { untimedCueChip($0) }
                     ForEach(reminders) { reminderChip($0) }
-                    if attends { PlanAttentionChips() }
+                    if attends { PlanAttentionChips(onOpenRoutine: { inspectingCue = $0 }) }
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.xs + 2)
