@@ -237,7 +237,7 @@ export function code(view) {
     `<form id="rq" class="stack" novalidate>${emailField}<button type="submit" class="btn" id="send">Send code</button>${browserBtn}</form>` +
     `<div id="cstep" hidden><div class="code"><input id="cd" name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" maxlength="6" aria-label="6-digit code" aria-describedby="cerr">` +
     `<div class="bx" aria-hidden="true">${"<span></span>".repeat(6)}</div></div>` +
-    `<p><button type="button" class="lk" id="resend">Send a new code</button></p></div>` +
+    `<p><button type="button" class="lk" id="resend">Send a new code</button>${knownEmail ? "" : ' <button type="button" class="lk" id="change-email">Change email</button>'}</p></div>` +
     `<p class="err" id="cerr" role="alert"></p><div id="ts"></div></main>${footer(null)}`;
   return shell({ title: heading, body, started: Date.now(), extra: { "cache-control": "no-store" },
     data: { p: "code", email: knownEmail, known: Boolean(known && knownEmail), c: csrf, ts: turnstileSiteKey || null,

@@ -8,6 +8,7 @@ import { jsonData } from "../src/booking/pages/index.js";
 import { ICON, LOGO } from "../src/booking/pages/brand.gen.js";
 import { kit } from "../src/booking/pages/kit.js";
 import { SCRIPTS, HEAD, KIT, SOURCE } from "../src/booking/pages/scripts.gen.js";
+import { codePart } from "../src/booking/pages/client.js";
 import { sources } from "../src/booking/pages/sources.js";
 import { hashOf } from "../tools/build-book-scripts.mjs";
 import { CSS } from "../src/booking/pages/style.js";
@@ -437,3 +438,36 @@ test("pages.code starts in request state without claiming a code was sent, and p
   assert.match(codeSrc, /t\.id === "fgb"/);
 });
 
+test("code requests ignore repeated submission and allow correcting the address or requesting another code", async () => {
+  const controls = new Map(), handlers = [], sent = [];
+  const $ = (key) => {
+    if (!controls.has(key)) controls.set(key, {
+      id: key.slice(1), value: "", disabled: false, textContent: "", hidden: key === "#cstep",
+      addEventListener(event, handler) { this[event] = handler; },
+      focus() { this.focused = true; }, removeAttribute() {},
+    });
+    return controls.get(key);
+  };
+  const doc = { querySelectorAll: () => [] };
+  const sandbox = { $, doc, H: handlers, D: {}, U: { code: "/b/code" }, window: {}, say() {},
+    api: async (_, payload) => { sent.push(payload.email); return { s: 204 }; }, ok: (r) => r.s === 204 };
+  vm.runInNewContext("(" + codePart.toString() + ")()", sandbox);
+  const submit = () => $("#rq").submit({ preventDefault() {} });
+  const settled = () => new Promise((resolve) => setImmediate(resolve));
+  $("#ce").value = "noor@plan.example";
+  submit();
+  submit();
+  await settled();
+  assert.deepEqual(sent, ["noor@plan.example"]);
+  assert.equal($("#cstep").hidden, false);
+  handlers[0]($("#resend"));
+  await settled();
+  assert.equal($("#resend").disabled, false);
+  handlers[0]($("#change-email"));
+  assert.equal($("#ce").focused, true);
+  assert.equal($("#rq").hidden, false);
+  $("#ce").value = "guest@plan.example";
+  submit();
+  await settled();
+  assert.deepEqual(sent, ["noor@plan.example", "noor@plan.example", "guest@plan.example"]);
+});

@@ -1673,5 +1673,3 @@ test("GET /b/forget with email disabled: remembered guest gets browser-only forg
   assert.equal(await s.count("guests", "email = 'sam@example.com'"), 1);
   assert.equal(await s.count("bookings", "guest_email = 'sam@example.com'"), 1);
 });
-
-

@@ -474,6 +474,7 @@ export function confirmedPart() {
 
 export function codePart() {
   const i = $("#cd"), bx = doc.querySelectorAll(".bx span"), rq = $("#rq"), ce = $("#ce"), err = $("#cerr"), send = $("#send");
+  const title = $("#ct").textContent, intro = $("#csub").textContent;
   let em = D.email || "";
   const validEmail = (s) => s.length <= 254 && /^[^\s@<>()[\]\\,;:"]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/.test(s);
   const fail = (msg, badEmail) => {
@@ -526,14 +527,17 @@ export function codePart() {
     : r.s === 400 && r.j && r.j.field === "turnstile" ? "That check didn't pass. Try again." : oops(r));
   if (rq) rq.addEventListener("submit", (e) => {
     e.preventDefault();
+    if (send.disabled) return;
     const target = (ce ? ce.value : em).trim().toLowerCase();
     if (!validEmail(target)) return fail("Enter a valid email.", true);
     if (ce) ce.removeAttribute("aria-invalid");
     err.textContent = "";
     send.disabled = true;
+    if (ce) ce.disabled = true;
     postCode(target, false).then((r) => {
+      send.disabled = false;
+      if (ce) ce.disabled = false;
       if (!ok(r)) {
-        send.disabled = false;
         return fail(codeErr(r), r.s === 400 && r.j && r.j.field === "email");
       }
       em = target;
@@ -559,12 +563,30 @@ export function codePart() {
       });
       return 1;
     }
+    if (t.id === "change-email" && ce) {
+      if (i.disabled || $("#resend").disabled) return 1;
+      i.value = "";
+      put();
+      $("#cstep").hidden = true;
+      rq.hidden = false;
+      doc.title = $("#ct").textContent = title;
+      $("#csub").textContent = intro;
+      err.textContent = "";
+      ce.focus();
+      return 1;
+    }
     if (t.id !== "resend") return;
+    if (i.disabled || t.disabled) return 1;
     t.disabled = true;
     err.textContent = "";
     postCode(em, false).then((r) => {
-      if (ok(r)) { t.textContent = "Sent"; return say("Sent"); }
       t.disabled = false;
+      if (ok(r)) {
+        i.value = "";
+        put();
+        i.focus();
+        return say("Code sent to " + em);
+      }
       fail(codeErr(r));
     });
     return 1;
