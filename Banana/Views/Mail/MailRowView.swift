@@ -199,6 +199,7 @@ private struct MailRowFace: View {
 private enum MailRowSnippet {
     static func text(_ display: MailRowDisplay) -> Text {
         if let draft = display.draft {
+            if !display.showsDraftPrefix { return Text(draft) }
             let word = Text("Draft").foregroundStyle(DS.Palette.danger)
             return draft.isEmpty ? word : Text("\(word) \u{00B7} \(draft)")
         }
@@ -233,7 +234,7 @@ private struct MailGlyphs: View {
         HStack(spacing: 0) {
             slot("paperclip", on: display.hasAttachment)
             slot("calendar", on: display.isInvitation)
-            slot("star.fill", on: display.isStarred, tint: DS.Palette.accent)
+            slot("star.fill", on: display.isStarred, tint: DS.Mail.star)
         }
     }
 

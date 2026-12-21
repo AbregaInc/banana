@@ -97,30 +97,43 @@ struct NutritionSummary: View {
 
 struct MealRowLabel: View {
     let meal: MealEntry
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.m) {
-            Text(meal.date, format: .dateTime.hour().minute())
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-                .frame(width: 58, alignment: .leading)
+            if !typeSize.isAccessibilitySize { time }
             if let photo = meal.photoIDs.first {
                 MealPhotoThumb(id: photo, size: DS.Row.thumbnail)
                     .opensMealPhotos(meal.photoIDs)
                     .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 16 }
             }
             VStack(alignment: .leading, spacing: DS.Space.hair) {
-                Text(NutritionText.mealTitle(meal)).font(.body).lineLimit(2)
+                if typeSize.isAccessibilitySize { time }
+                Text(NutritionText.mealTitle(meal)).font(.body).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                if typeSize.isAccessibilitySize { energy }
                 Text(NutritionText.macroLine(meal.totals))
                     .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.primary)
             }
             Spacer(minLength: DS.Space.s)
-            Text(NutritionText.kcal(meal.totals))
-                .font(.subheadline.weight(.semibold).monospacedDigit())
+            if !typeSize.isAccessibilitySize { energy }
             RowChevron()
         }
         .contentShape(Rectangle())
+    }
+
+    private var time: some View {
+        Text(meal.date, format: .dateTime.hour().minute())
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.primary)
+            .fixedSize(horizontal: true, vertical: true)
+            .frame(minWidth: 58, alignment: .leading)
+    }
+
+    private var energy: some View {
+        Text(NutritionText.kcal(meal.totals))
+            .font(.subheadline.weight(.semibold).monospacedDigit())
+            .fixedSize(horizontal: true, vertical: true)
     }
 }
 

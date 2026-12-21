@@ -148,7 +148,7 @@ struct WideWorkoutsView: View {
                                              insets: EdgeInsets(top: DS.Space.s, leading: navInset, bottom: 0, trailing: navInset)) {
                                 shell.state.workouts = []
                             }
-                            if rows != nil && (showAll || data.workoutCount == 0) {
+                            if rows != nil && showAll && data.workoutCount > 0 {
                                 summaryStrip(data)
                                     .padding(.vertical, DS.Space.m)
                                     .frame(maxWidth: WorkoutMetrics.listContentMaxWidth)
@@ -257,6 +257,7 @@ struct WideWorkoutsView: View {
             }
         }
         .frame(maxWidth: WorkoutMetrics.navColumnMaxWidth)
+        .accessibilityIdentifier("workouts.summaryStrip")
     }
 
     private static func activeText(_ seconds: TimeInterval) -> String {

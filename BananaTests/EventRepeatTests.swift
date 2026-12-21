@@ -19,6 +19,13 @@ final class EventRepeatTests: XCTestCase {
         value.rule(isAllDay: allDay, calendar: calendar)
     }
 
+    func testCadenceLeavesTheEndToTheSeparateEditorField() {
+        var repeatRule = EventRepeat(frequency: .daily, end: .onDate(date(2026, 10, 25)))
+        XCTAssertEqual(repeatRule.cadence(start: tuesday, calendar: calendar, locale: british), "Every day")
+        repeatRule.end = .afterCount(10)
+        XCTAssertEqual(repeatRule.cadence(start: tuesday, calendar: calendar, locale: british), "Every day")
+    }
+
     func testDailyAndYearlyAreJustTheirFrequency() {
         XCTAssertEqual(rule(EventRepeat(frequency: .daily)), "RRULE:FREQ=DAILY")
         XCTAssertEqual(rule(EventRepeat(frequency: .yearly)), "RRULE:FREQ=YEARLY")

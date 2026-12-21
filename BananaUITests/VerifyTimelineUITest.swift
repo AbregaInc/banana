@@ -1078,6 +1078,8 @@ final class VerifyTimelineUITest: XCTestCase {
             scrollUntilHittable(notes, in: app),
             "Notes should be reachable by dismissing the keyboard and scrolling, not permanently hidden below the fold"
         )
+        XCTAssertEqual(notes.label, "Notes")
+        XCTAssertNotEqual(notes.placeholderValue, "Notes")
         XCTAssertTrue(app.buttons["Save"].exists)
         keepScreenshot(of: app, named: "Plan - New reminder")
     }

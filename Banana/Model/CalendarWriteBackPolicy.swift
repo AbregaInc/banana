@@ -1,5 +1,37 @@
 import Foundation
 
+enum TaskCalendarChoice {
+    static func labels(_ calendars: [(id: String, title: String, sourceTitle: String)],
+                       identity: (String) -> String) -> [String: String] {
+        var names: [String: String] = [:]
+        var counts: [String: Int] = [:]
+        for calendar in calendars {
+            let name = label(title: calendar.title, sourceTitle: calendar.sourceTitle)
+            names[calendar.id] = name
+            counts[name, default: 0] += 1
+        }
+        for (id, name) in names where counts[name, default: 0] > 1 || name.isEmpty {
+            let identifier = "Calendar ID: \(identity(id))"
+            names[id] = name.isEmpty ? identifier : "\(name)\n\(identifier)"
+        }
+        return names
+    }
+
+    static func label(title: String, sourceTitle: String) -> String {
+        if title.isEmpty { return sourceTitle }
+        if sourceTitle.isEmpty || sourceTitle == title { return title }
+        if sourceTitle.hasSuffix(" · " + title) { return sourceTitle }
+        return "\(title)\n\(sourceTitle)"
+    }
+
+    static func wrappingLabel(_ label: String) -> String {
+        label.reduce(into: "") { text, character in
+            text.append(character)
+            if "@./_-".contains(character) { text.append("\u{200B}") }
+        }
+    }
+}
+
 enum CalendarWriteBackVariant {
     case production
     case beta

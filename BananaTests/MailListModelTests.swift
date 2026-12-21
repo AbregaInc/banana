@@ -1141,6 +1141,9 @@ final class MailListModelTests: XCTestCase {
         let scope = MailScope(place: .mailbox(.inbox))
         let some = [TriageHarness.row("A", rank: 0, starred: true), TriageHarness.row("B", rank: 1)]
         let all = [TriageHarness.row("A", rank: 0, starred: true), TriageHarness.row("B", rank: 1, starred: true)]
+        XCTAssertEqual(MailStarCommand(some).title, "Star")
+        XCTAssertEqual(MailStarCommand(all).title, "Unstar")
+        XCTAssertEqual(MailStarCommand([]).title, "Star")
         XCTAssertEqual(MailAction.toggleStar.change(for: some, in: scope), .star(true))
         XCTAssertEqual(MailAction.toggleStar.change(for: all, in: scope), .star(false))
     }

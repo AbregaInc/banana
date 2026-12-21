@@ -76,7 +76,7 @@ enum CalendarNativeEventAdapter {
         }
         var subtitle: CalendarNativeEventRaster.Text?
         if let caption = paint.returnCaption, !desktop || twoLine {
-            subtitle = text(caption, size: metaSize, bold: true, color: color(DS.Palette.travel), rounded: !desktop)
+            subtitle = text(caption, size: metaSize, bold: true, color: color(Color.primary), rounded: !desktop)
         } else if twoLine {
             subtitle = text(paint.timeRange, size: metaSize, digits: true, color: ink)
         }
@@ -101,6 +101,6 @@ enum CalendarNativeEventAdapter {
             textVisible: desktop || paintHeight >= 9, centerSingleLine: desktop && !twoLine,
             strikeThrough: paint.completed || paint.skipped, redacted: redacted,
             subtitleIcon: paint.returnCaption != nil && (!desktop || twoLine)
-                ? symbol("house", tint: color(DS.Palette.travel)) : nil)
+                ? symbol("house", tint: color(Color.primary)) : nil)
     }
 }

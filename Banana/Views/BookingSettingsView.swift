@@ -306,10 +306,15 @@ struct BookingTypeEditor: View {
         Section {
             DisclosureGroup(isExpanded: $showsHours) {
                 ForEach(BookingText.weekdayOrder(), id: \.self) { day in
-                    BookingDayHours(day: day, spans: $draft.hours[day], fallback: fallbackSpans(for: day))
+                    BookingDayHours(day: day, spans: $draft.hours[day], fallback: fallbackSpans(for: day),
+                                    meetingMinutes: draft.minutes)
                 }
             } label: {
-                LabeledContent("Hours", value: BookingText.hoursSummary(draft.hours))
+                if showsHours {
+                    Text("Hours")
+                } else {
+                    LabeledContent("Hours", value: BookingText.hoursSummary(draft.hours))
+                }
             }
             .accessibilityIdentifier("booking.editor.hours")
         }
@@ -323,25 +328,30 @@ struct BookingTypeEditor: View {
 
     private var moreSection: some View {
         Section {
-            DisclosureGroup("More", isExpanded: $showsMore) {
+            DisclosureGroup("Booking limits & time zone", isExpanded: $showsMore) {
                 Picker("Notice", selection: $draft.notice) {
                     ForEach(BookingText.notices, id: \.self) { Text(BookingText.notice($0)).tag($0) }
                     if !BookingText.notices.contains(draft.notice) { Text(BookingText.notice(draft.notice)).tag(draft.notice) }
                 }
-                Picker("Up to", selection: $draft.horizonDays) {
+                .tint(.secondary)
+                Picker("Book ahead", selection: $draft.horizonDays) {
                     ForEach(BookingText.horizons, id: \.self) { Text(BookingText.horizon($0)).tag($0) }
                     if !BookingText.horizons.contains(draft.horizonDays) { Text(BookingText.horizon(draft.horizonDays)).tag(draft.horizonDays) }
                 }
+                .tint(.secondary)
                 Picker("Gap before", selection: $draft.bufferBefore) {
                     ForEach(BookingText.buffers, id: \.self) { Text(BookingText.buffer($0)).tag($0) }
                 }
+                .tint(.secondary)
                 Picker("Gap after", selection: $draft.bufferAfter) {
                     ForEach(BookingText.buffers, id: \.self) { Text(BookingText.buffer($0)).tag($0) }
                 }
-                Picker("Per day", selection: $draft.perDay) {
+                .tint(.secondary)
+                Picker("Bookings per day", selection: $draft.perDay) {
                     Text("Any").tag(Int?.none)
                     ForEach(1...8, id: \.self) { Text("\($0)").tag(Int?.some($0)) }
                 }
+                .tint(.secondary)
                 Toggle("Hours follow where I am", isOn: $draft.followsTravel)
                     .accessibilityIdentifier("booking.editor.followsTravel")
                 NavigationLink {
@@ -349,6 +359,7 @@ struct BookingTypeEditor: View {
                 } label: {
                     LabeledContent(zoneLabel, value: BookingText.city(draft.timeZone))
                 }
+                .accessibilityIdentifier("booking.editor.zone")
             }
             .accessibilityIdentifier("booking.editor.more")
         }
@@ -361,6 +372,7 @@ private struct BookingDayHours: View {
     let day: Int
     @Binding var spans: [BookingSpan]
     let fallback: [BookingSpan]
+    let meetingMinutes: Int
     @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
@@ -394,6 +406,12 @@ private struct BookingDayHours: View {
                 }
             }
             .padding(.leading, DS.Space.l)
+        }
+        if let notice = BookingSpan.hoursNotice(spans, meetingMinutes: meetingMinutes) {
+            Label(notice, systemImage: "exclamationmark.triangle")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("booking.hours.notice.\(day)")
         }
     }
 
@@ -468,8 +486,17 @@ private struct BookingPlacesSection: View {
 
     private func toggle(_ title: String, _ kind: BookingPlace.Kind, made: BookingPlace) -> some View {
         let on = type.place(kind) != nil
-        return Toggle(title, isOn: Binding(get: { on }, set: { type.set(kind, to: $0 ? made : nil) }))
-            .disabled(on && type.locations.count == 1)
+        let required = on && type.locations.count == 1
+        return Toggle(isOn: Binding(get: { on }, set: { type.set(kind, to: $0 ? made : nil) })) {
+            if required {
+                Label(title, systemImage: "checkmark.circle.fill")
+                    .labelStyle(.titleAndIcon)
+            } else {
+                Text(title)
+            }
+        }
+            .disabled(required)
+            .accessibilityHint(required ? "Select another place before turning this one off." : "")
             .accessibilityIdentifier("booking.editor.place.\(kind.placeID)")
     }
 
@@ -518,13 +545,22 @@ private struct BookingZonePicker: View {
                 HStack {
                     Text(BookingText.city(zone)).foregroundStyle(.primary)
                     Spacer()
-                    if zone == selection { Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent) }
+                    if zone == selection {
+                        Image(systemName: "checkmark").foregroundStyle(DS.Palette.accent).accessibilityHidden(true)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(zone == selection ? .isSelected : [])
         }
-        .searchable(text: $search)
+        .overlay {
+            if shown.isEmpty {
+                ContentUnavailableView.search(text: search)
+                    .accessibilityIdentifier("booking.zone.noMatches")
+            }
+        }
+        .searchable(text: $search, prompt: "Search by city or region")
         .navigationTitle(title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)

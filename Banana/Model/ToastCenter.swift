@@ -16,6 +16,11 @@ final class ToastCenter: ObservableObject {
         let message: String
         let canUndo: Bool
         var actionTitle = "Undo"
+        var hostID: UUID? = nil
+
+        func isVisible(in host: UUID?) -> Bool {
+            hostID == nil || hostID == host
+        }
     }
 
     final class Current: ObservableObject {
@@ -89,9 +94,9 @@ final class ToastCenter: ObservableObject {
 
     var hasPendingCommit: Bool { pendingCommit != nil }
 
-    func offerUndo(_ message: String, undo: (() async -> String?)?) async {
+    func offerUndo(_ message: String, hostID: UUID? = nil, undo: (() async -> String?)?) async {
         let previous = takePending()
-        show(message, undo: undo)
+        show(message, undo: undo, hostID: hostID)
         await previous?()
     }
 
@@ -165,9 +170,9 @@ final class ToastCenter: ObservableObject {
     }
 
     private func show(_ message: String, undo: (() async -> String?)?, actionTitle: String = "Undo",
-                      window: Duration? = nil) {
+                      window: Duration? = nil, hostID: UUID? = nil) {
         undoAction = undo
-        toast = Toast(message: message, canUndo: undo != nil, actionTitle: actionTitle)
+        toast = Toast(message: message, canUndo: undo != nil, actionTitle: actionTitle, hostID: hostID)
         expiry?.cancel()
         expiry = Task { [weak self] in
             try? await Task.sleep(for: window ?? Self.window)
@@ -192,13 +197,14 @@ extension EnvironmentValues {
 }
 
 extension View {
-    func toastHost(edge: VerticalEdge = .bottom) -> some View {
-        overlay { ToastView(edge: edge) }
+    func toastHost(edge: VerticalEdge = .bottom, hostID: UUID? = nil) -> some View {
+        overlay { ToastView(edge: edge, hostID: hostID) }
     }
 }
 
 struct ToastView: View {
     var edge: VerticalEdge = .bottom
+    var hostID: UUID? = nil
     @ObservedObject private var current = ToastCenter.shared.current
     private var center: ToastCenter { .shared }
     @Environment(\.toastBottomInset) private var pageInset
@@ -208,7 +214,7 @@ struct ToastView: View {
 
     var body: some View {
         ZStack {
-            if !obscured, let toast = current.toast {
+            if !obscured, let toast = current.toast, toast.isVisible(in: hostID) {
                 HStack(spacing: DS.Space.m) {
                     Text(toast.message)
                         .font(.callout)

@@ -104,8 +104,8 @@ final class ScreenAtlasUITest: XCTestCase {
 
         do {
             let app = shell(tab: "plan")
-            more(app).tap()
-            if tap(app, "page.more.settings", label: "Settings", step: "Settings") {
+            if app.buttons["shell.switcher"].exists { app.buttons["shell.switcher"].tap() }
+            if tap(app, "shell.page.settings", label: "Settings", step: "Settings") {
                 keep("settings/settings")
                 for page in ["Accounts & calendars", "Modules", "Calendar", "Travel", "Wake & bedtime", "Podcasts",
                              "Workouts", "Apple Watch", "iCloud", "Permissions", "About"] {

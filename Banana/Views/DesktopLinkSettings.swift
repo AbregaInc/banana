@@ -175,8 +175,12 @@ struct DesktopLinkSettings: View {
                             }
                         }
                     } else {
-                        Label(connectionMessage(checkResult), systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                        Label {
+                            Text(connectionMessage(checkResult)).foregroundStyle(.primary)
+                        } icon: {
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(DS.Palette.success)
+                        }
                     }
                 }
             }

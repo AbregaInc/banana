@@ -31,7 +31,7 @@ final class ScanCorrectUITest: XCTestCase {
     }
 
     private func scanTheGnocchi(_ app: XCUIApplication) {
-        XCTAssertTrue(app.staticTexts["Gnocchi"].waitForExistence(timeout: 10))
+        XCTAssertTrue(self.editor(of: "Gnocchi", in: app).waitForExistence(timeout: 10))
         reveal(app.buttons["foodText.scan"], in: app).tap()
         let mine = app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "scan.myFood", "Trader Joe's Pumpkin Gnocchi")).firstMatch
         XCTAssertTrue(mine.waitForExistence(timeout: 5), "your foods are a tap away when correcting a meal")
@@ -42,16 +42,16 @@ final class ScanCorrectUITest: XCTestCase {
         let app = launch()
         scanTheGnocchi(app)
 
-        let replaced = app.staticTexts["Trader Joe's Pumpkin Gnocchi"]
+        let replaced = self.editor(of: "Trader Joe's Pumpkin Gnocchi", in: app)
         XCTAssertTrue(replaced.waitForExistence(timeout: 5), "the editor scrolls to the row it changed")
-        XCTAssertFalse(app.staticTexts["Gnocchi"].exists)
+        XCTAssertFalse(self.editor(of: "Gnocchi", in: app).exists)
         XCTAssertFalse(app.buttons["scan.choose"].exists, "a clear item isn't asked about")
 
         let undo = app.buttons.matching(identifier: "toast.undo").allElementsBoundByIndex.first { $0.isHittable }
             ?? app.buttons["toast.undo"].firstMatch
         XCTAssertTrue(undo.waitForExistence(timeout: 3))
         undo.tap()
-        XCTAssertTrue(reveal(app.staticTexts["Gnocchi"], in: app, up: true).waitForExistence(timeout: 3))
+        XCTAssertTrue(reveal(self.editor(of: "Gnocchi", in: app), in: app, up: true).waitForExistence(timeout: 3))
         XCTAssertFalse(replaced.exists)
         app.terminate()
         app.launch()
@@ -59,12 +59,13 @@ final class ScanCorrectUITest: XCTestCase {
         XCTAssertTrue(replaced.waitForExistence(timeout: 5))
 
         let editor = self.editor(of: "Trader Joe's Pumpkin Gnocchi", in: app)
-        let amount = editor.staticTexts["foodText.servingText"]
-        XCTAssertTrue(amount.waitForExistence(timeout: 3))
-        XCTAssertEqual(amount.label, "180 g")
-        editor.buttons["foodAmount.stepper-Increment"].tap()
-        XCTAssertEqual(amount.label, "190 g")
         let count = editor.textFields["foodAmount.count"]
+        XCTAssertTrue(count.waitForExistence(timeout: 3))
+        XCTAssertEqual(count.value as? String, "180")
+        XCTAssertTrue(editor.buttons["foodAmount.unit"].exists)
+        XCTAssertFalse(editor.staticTexts["foodText.servingText"].exists)
+        editor.buttons["foodAmount.stepper-Increment"].tap()
+        XCTAssertEqual(count.value as? String, "190")
         count.tap()
         count.typeText("140")
         if app.keyboards.firstMatch.exists {
@@ -72,7 +73,7 @@ final class ScanCorrectUITest: XCTestCase {
             XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
             done.tap()
         }
-        XCTAssertEqual(amount.label, "140 g", "what you typed, in place of what was there")
+        XCTAssertEqual(count.value as? String, "140", "what you typed, in place of what was there")
 
     }
 
@@ -94,7 +95,8 @@ final class ScanCorrectUITest: XCTestCase {
             XCTAssertTrue(done.waitForExistence(timeout: 5), app.debugDescription)
             done.tap()
         }
-        XCTAssertEqual(editor.staticTexts["foodText.servingText"].label, "5 g")
+        XCTAssertEqual(count.value as? String, "5")
+        XCTAssertFalse(editor.staticTexts["foodText.servingText"].exists)
         XCTAssertFalse(editor.staticTexts["foodText.needsAmount"].exists)
         XCTAssertTrue(save.isEnabled)
         app.navigationBars["Edit meal"].buttons["Cancel"].tap()
@@ -102,14 +104,14 @@ final class ScanCorrectUITest: XCTestCase {
 
     func testCaptureTheFlow() {
         let app = launch()
-        XCTAssertTrue(app.staticTexts["Gnocchi"].waitForExistence(timeout: 10))
+        XCTAssertTrue(self.editor(of: "Gnocchi", in: app).waitForExistence(timeout: 10))
         keep(app, "1-estimate")
         reveal(app.buttons["foodText.scan"], in: app).tap()
         XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "scan.myFood", "Trader Joe's Pumpkin Gnocchi")).firstMatch.waitForExistence(timeout: 5))
         keep(app, "2-scan-sheet")
         app.buttons.matching(NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "scan.myFood", "Trader Joe's Pumpkin Gnocchi")).firstMatch.tap()
         let editor = self.editor(of: "Trader Joe's Pumpkin Gnocchi", in: app)
-        XCTAssertTrue(editor.staticTexts["foodText.servingText"].waitForExistence(timeout: 5))
+        XCTAssertTrue(editor.textFields["foodAmount.count"].waitForExistence(timeout: 5))
         keep(app, "3-replaced-with-undo")
         editor.buttons["foodAmount.stepper-Increment"].tap()
         keep(app, "4-a-step-more")
@@ -126,6 +128,7 @@ final class ScanCorrectUITest: XCTestCase {
         row.swipeLeft()
         app.buttons["Delete"].firstMatch.tap()
         XCTAssertTrue(app.buttons["toast.undo"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertEqual(app.buttons.matching(identifier: "toast.undo").count, 1)
         usleep(500_000)
         let undo = app.buttons.matching(identifier: "toast.undo").allElementsBoundByIndex.first { $0.isHittable }
             ?? app.buttons["toast.undo"].firstMatch

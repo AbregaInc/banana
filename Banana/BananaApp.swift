@@ -307,7 +307,20 @@ struct BananaApp: App {
                 configuredPlatformRoot
                 #endif
             } else {
+                #if DEBUG && os(iOS)
+                if ProcessInfo.processInfo.arguments.contains("--device-design-review") && isVisualAuditLaunch {
+                    configuredPlatformRoot
+                        .preferredColorScheme(ProcessInfo.processInfo.arguments.contains("--design-dark") ? .dark : .light)
+                        .task {
+                            await wellness.whenLoaded()
+                            injectVisualAuditSamples()
+                        }
+                } else {
+                    configuredPlatformRoot.task { await wireUpPiApp() }
+                }
+                #else
                 configuredPlatformRoot.task { await wireUpPiApp() }
+                #endif
             }
             #elseif PERFORMANCE_TESTING && os(iOS)
             if PerformanceScenarioRunner.isRequested {
@@ -416,7 +429,7 @@ struct BananaApp: App {
     @MainActor
     private func applyStoreCaptureExtras(_ arguments: [String]) {
         guard SmartScheduleStore.isStoreCapture else { return }
-        #if BANANA_AI && os(iOS)
+        #if BANANA_AI && os(iOS) && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         if arguments.contains("--assistant-canned")
             || arguments.contains("--settings-desktop-link")
             || arguments.contains(where: { $0.hasPrefix("--desktop-link-preview=") }) {

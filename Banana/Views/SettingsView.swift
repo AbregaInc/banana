@@ -38,6 +38,7 @@ private struct MigrationProgressLine: View {
 }
 
 struct SettingsView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     private static let tripLearningEntries: [SettingsSearchEntry] = {
         #if BANANA_FEATURE_TRIP_LEARNING
         [.init(title: "Learn from my trips", page: .travel, keywords: ["learn", "visits", "motion", "real times", "pace"])]
@@ -258,7 +259,7 @@ struct SettingsView: View {
                     .font(.system(size: 26))
                     .foregroundStyle(.secondary)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(accountTitle).lineLimit(1)
+                    Text(accountTitle).lineLimit(googleCalendar.accounts.isEmpty ? nil : 1)
                     HStack(spacing: DS.Space.xs) {
                         StatusDot(status: accountStatus.status)
                         Text(accountStatus.word).font(.caption).foregroundStyle(.secondary)
@@ -661,33 +662,48 @@ struct SettingsView: View {
         let hits = Self.searchIndex.filter {
             $0.matches(settingsSearch) && isShown($0.page) && (!$0.requiresWhatsApp || featureAccess.whatsAppAvailable)
         }
-        return Section(hits.isEmpty ? "No matches" : "Results") {
-            if hits.isEmpty {
+        let grouped = Dictionary(grouping: hits, by: \.page)
+        let pages = hits.reduce(into: [SettingsPage]()) { pages, hit in
+            if !pages.contains(hit.page) { pages.append(hit.page) }
+        }
+        return Section {
+            if pages.isEmpty {
                 Text("No settings match \u{201C}\(settingsSearch)\u{201D}.")
                     .foregroundStyle(.secondary)
             }
-            ForEach(hits) { hit in
-                if usesTwoPanes {
-                    Button {
-                        selectedPage = hit.page
-                        settingsSearch = ""
-                    } label: { searchHitLabel(hit) }
-                    .buttonStyle(.plain)
-                } else {
-                    NavigationLink { page(hit.page) } label: { searchHitLabel(hit) }
+            ForEach(pages, id: \.self) { destination in
+                let matches = grouped[destination, default: []].map(\.title).filter { $0 != destination.title }
+                Group {
+                    if usesTwoPanes {
+                        Button {
+                            selectedPage = destination
+                            settingsSearch = ""
+                        } label: { searchHitLabel(destination, matches: matches) }
+                        .buttonStyle(.plain)
+                    } else {
+                        NavigationLink { page(destination) } label: { searchHitLabel(destination, matches: matches) }
+                    }
                 }
+                .accessibilityIdentifier("settings.result." + destination.rawValue)
             }
         }
     }
 
-    private func searchHitLabel(_ hit: SettingsSearchEntry) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(hit.title)
-            Text("Settings \u{203A} \(hit.page.title)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+    private func searchHitLabel(_ destination: SettingsPage, matches: [String]) -> some View {
+        VStack(alignment: .leading, spacing: DS.Space.xs) {
+            Text(destination.title)
+            if !matches.isEmpty {
+                Text(matches.joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(DS.Palette.quietText)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .multilineTextAlignment(.leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
     }
 
     private var accountSection: some View {
@@ -701,7 +717,7 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: DS.Space.hair) {
                         Text(accountTitle)
                             .font(.headline)
-                            .lineLimit(1)
+                            .lineLimit(googleCalendar.accounts.isEmpty ? nil : 1)
                         HStack(spacing: DS.Space.xs + 2) {
                             StatusDot(status: accountStatus.status)
                             Text(accountStatus.word)
@@ -717,7 +733,7 @@ struct SettingsView: View {
     }
 
     private var accountTitle: String {
-        guard let first = googleCalendar.accounts.first else { return GoogleScopes.connectTitle }
+        guard let first = googleCalendar.accounts.first else { return SettingsPage.accounts.title }
         let others = googleCalendar.accounts.count - 1
         return others > 0 ? "\(first.email) + \(others) more" : first.email
     }
@@ -1594,6 +1610,10 @@ struct SettingsView: View {
     }
 
     @ViewBuilder private var writeBackControls: some View {
+        let calendars = calendarWriteBack.writableCalendars
+        let labels = TaskCalendarChoice.labels(calendars.map { ($0.id, $0.title, $0.sourceTitle) }) {
+            GoogleCalendarIDs.rawCalendarID(from: $0) ?? $0
+        }
         Picker("Task details calendar", selection: Binding(
             get: { calendarWriteBack.liveCalendarID },
             set: { id in
@@ -1603,11 +1623,21 @@ struct SettingsView: View {
                 }
             }
         )) {
-            Text("Hide task titles everywhere").tag(String?.none)
-            ForEach(calendarWriteBack.writableCalendars) { calendar in
-                Text(calendar.displayName).tag(String?.some(calendar.id))
+            Text("Hide task titles everywhere")
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .tag(String?.none)
+            ForEach(calendars) { calendar in
+                let label = labels[calendar.id] ?? calendar.displayName
+                Text(verbatim: TaskCalendarChoice.wrappingLabel(label))
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(verbatim: label))
+                    .tag(String?.some(calendar.id))
             }
         }
+        .pickerStyle(.inline)
+        .accessibilityIdentifier("settings.taskDetailsCalendar")
 
         Toggle(isOn: Binding(
             get: { calendarWriteBack.enabled },
@@ -1633,7 +1663,7 @@ struct SettingsView: View {
         }
 
         if !calendarWriteBack.enabled {
-            Button(calendarWriteBack.cleanupRunning ? "Removing Banana’s busy copies…" : "Remove remaining Banana busy copies") {
+            Button(calendarWriteBack.cleanupRunning ? "Removing Banana’s busy copies…" : "Remove remaining Banana busy copies", role: .destructive) {
                 Task { await calendarWriteBack.retryCleanup() }
             }
             .disabled(calendarWriteBack.cleanupRunning)
@@ -1707,13 +1737,14 @@ struct SettingsView: View {
     @ViewBuilder private var permissionsSection: some View {
         Section {
             permissionRow(
-                title: "Google Calendar", icon: "calendar",
+                title: "Google", icon: .google,
                 granted: smart.calendarAuthorized,
-                detail: "Meetings, free time and travel on your timeline"
+                detail: GoogleScopes.serviceNames.formatted(.list(type: .and)),
+                accountAction: "Sign in with Google"
             ) { await smart.requestCalendarAccess() }
 
             permissionRow(
-                title: "Reminders", icon: "checklist",
+                title: "Reminders", icon: .symbol("checklist", .blue),
                 granted: occurrences.remindersAuthorized,
                 detail: "Your tasks on the timeline",
                 settings: .reminders
@@ -1722,7 +1753,7 @@ struct SettingsView: View {
             #if BANANA_MODULE_WORKOUTS
             if DeviceRole.current.isHub {
             permissionRow(
-                title: "Health", icon: "heart.fill",
+                title: "Health", icon: .symbol("heart.fill", .pink),
                 granted: health.setupState == .done,
                 detail: "Workouts, sleep and recovery",
                 asked: health.setupState == .asked
@@ -1731,7 +1762,7 @@ struct SettingsView: View {
             #endif
 
             permissionRow(
-                title: "Location", icon: "location.fill",
+                title: "Location", icon: .symbol("location.fill", .blue),
                 granted: onboarding.locationGranted,
                 detail: "Local weather and travel times",
                 blocked: onboarding.locationDenied,
@@ -1739,7 +1770,7 @@ struct SettingsView: View {
             ) { onboarding.requestLocation() }
 
             permissionRow(
-                title: "Notifications", icon: "bell.badge.fill",
+                title: "Notifications", icon: .symbol("bell.badge.fill", .red),
                 granted: onboarding.notificationsGranted,
                 detail: "Leave-by nudges and routine cues",
                 blocked: onboarding.notificationsDenied,
@@ -1748,7 +1779,7 @@ struct SettingsView: View {
 
             #if BANANA_MODULE_PODCASTS
             permissionRow(
-                title: "Apple Music", icon: "music.note",
+                title: "Apple Music", icon: .symbol("music.note", .pink),
                 granted: music.isAuthorized,
                 detail: "Start a routine with your own music",
                 settings: .music
@@ -1758,16 +1789,14 @@ struct SettingsView: View {
             #if os(iOS)
             if DeviceRole.current.isHub {
             permissionRow(
-                title: "Alarms", icon: "alarm.waves.left.and.right.fill",
+                title: "Alarms", icon: .symbol("alarm.waves.left.and.right.fill", .orange),
                 granted: alarms.isAuthorized,
                 detail: "Wake cues that ring through Silent Mode"
             ) { await alarms.requestAuthorization() }
             }
             #endif
         } header: {
-            Text(DeviceRole.current.isHub ? "Permissions" : "This \(DeviceRole.current.name)")
-        } footer: {
-            Text("iOS asks only the first time.")
+            if !DeviceRole.current.isHub { Text("This \(DeviceRole.current.name)") }
         }
         .task { await onboarding.refresh() }
         if !DeviceRole.current.isHub { phoneStatusSection }
@@ -1789,32 +1818,57 @@ struct SettingsView: View {
         }
     }
 
+    private enum PermissionIcon {
+        case google
+        case symbol(String, Color)
+    }
+
     @ViewBuilder
     private func permissionRow(
         title: String,
-        icon: String,
+        icon: PermissionIcon,
         granted: Bool,
         detail: String,
+        accountAction: String? = nil,
         blocked: Bool = false,
         settings: SystemSettingsLink = .app,
         asked: Bool = false,
         connect: @escaping () async -> Void
     ) -> some View {
-        HStack(spacing: DS.Space.m) {
-            IconTile(systemImage: icon, tint: granted ? DS.Palette.Feature.system : DS.Palette.accent,
-                     glyph: granted ? nil : DS.Palette.onAccent)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(title)
-                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        let stacked = dynamicTypeSize.isAccessibilitySize || (accountAction != nil && !granted)
+        let layout = stacked
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: DS.Space.s))
+            : AnyLayout(HStackLayout(spacing: DS.Space.m))
+        layout {
+            HStack(spacing: DS.Space.m) {
+                switch icon {
+                case .google:
+                    Image("GoogleG").renderingMode(.original).resizable().scaledToFit()
+                        .frame(width: 20, height: 20)
+                        .frame(width: DS.Row.iconTile, height: DS.Row.iconTile)
+                        .background(.white, in: .rect(cornerRadius: DS.Radius.chip))
+                        .accessibilityHidden(true)
+                case let .symbol(name, tint):
+                    IconTile(systemImage: name, tint: tint)
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: DS.Space.s)
             if granted {
                 HStack(spacing: DS.Space.xs + 2) {
                     StatusDot(status: .ok)
-                    Text("Allowed").foregroundStyle(.secondary)
+                    Text(accountAction == nil ? "Allowed" : "Connected").foregroundStyle(.secondary)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(title) allowed")
+                .accessibilityLabel(accountAction == nil ? "\(title) allowed" : "\(title) connected")
+            } else if let accountAction {
+                Button(accountAction) { Task { await connect() } }
+                    .buttonStyle(.secondary)
             } else if asked {
                 Button("Open Health") {
                     if let url = URL(string: "x-apple-health://") { openURL(url) }
@@ -1931,7 +1985,6 @@ struct SettingsView: View {
         #if BANANA_MODULE_PODCASTS
         case "Apple Music": music.isAuthorized
         #endif
-        case "Google Calendar": smart.calendarAuthorized
         default: true
         }
     }

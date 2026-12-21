@@ -428,6 +428,8 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
     @ScaledMetric(relativeTo: .largeTitle) private var titleScale: CGFloat = 1
     @Environment(\.horizontalSizeClass) private var widthClass
 
+    @Environment(\.verticalSizeClass) private var heightClass
+
     private var roomy: Bool {
         #if os(macOS)
         true
@@ -500,7 +502,7 @@ struct FirstRunPage<Content: View, Actions: View, Corner: View>: View {
     private var sections: some View {
         VStack(alignment: .leading, spacing: DS.Space.l) {
             header
-            if Corner.self != EmptyView.self {
+            if Corner.self != EmptyView.self, heightClass != .compact {
                 VStack(spacing: 0) { corner }.padding(.top, -cornerOverlap)
             }
             VStack(alignment: .leading, spacing: DS.Space.l) { content }
@@ -710,6 +712,7 @@ private struct ModuleChooser: View {
                  colour: DS.Palette.Brand.yellow, glyph: DS.Palette.Brand.ink, on: true, fixed: true)
                 .accessibilityElement(children: .combine)
                 .accessibilityValue("Always on")
+                .accessibilityIdentifier("onboarding.plan")
             ForEach(rows.filter { availableModules.selectable.contains($0.module) }, id: \.module) { row in
                 let on = choice.includes(row.module)
                 Button {
@@ -739,16 +742,36 @@ private struct ModuleChooser: View {
                       on: Bool, fixed: Bool = false) -> some View {
         HStack(spacing: DS.Space.l) {
             IconTile(systemImage: symbol, tint: colour, size: DS.Row.glyphTile, glyph: glyph)
-            Text(title)
+            let name = Text(title)
                 .font(.title3)
                 .foregroundStyle(FirstRun.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                .font(.title)
-                .foregroundStyle(FirstRun.ink)
-                .opacity(fixed ? 0.85 : 1)
-                .accessibilityHidden(true)
+            if fixed {
+                let state = Text("Always on")
+                    .font(.subheadline)
+                    .foregroundStyle(FirstRun.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: DS.Space.s) {
+                        name.fixedSize()
+                        Spacer(minLength: 0)
+                        state.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: DS.Space.xs) {
+                        name
+                        state
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                name
+                Spacer(minLength: 0)
+                Image(systemName: on ? "checkmark.circle.fill" : "circle")
+                    .font(.title)
+                    .foregroundStyle(FirstRun.ink)
+                    .accessibilityHidden(true)
+            }
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())

@@ -35,6 +35,7 @@ struct RoutineEditorView: View {
                         }
                         Text("Manual (a button)").tag(RoutineTriggerKind.manual)
                     }
+                    .tint(.secondary)
                     if draft.triggerKind == .time {
                         TimeField("Time", selection: timeBinding)
                         weekdayPicker
@@ -50,21 +51,25 @@ struct RoutineEditorView: View {
                         }
                         Button {
                             draft.extraSlots.append(CueSlot(weekdays: [], hour: draft.hour, minute: draft.minute))
-                        } label: { Label("Add another time", systemImage: "plus.circle") }
+                        } label: {
+                            Label { Text("Add another time").foregroundStyle(.primary) } icon: { Image(systemName: "plus.circle") }
+                        }
                     }
                     if draft.triggerKind == .calendarMatch {
-                        TextField("Title keywords (comma-separated)", text: keywordsBinding)
+                        TextField("Title keywords (comma-separated)", text: keywordsBinding, prompt: Text("Title keywords"))
                             .autocorrectionDisabled()
                         Picker("Fire", selection: $draft.leadMinutes) {
                             Text("At event start").tag(0)
                             ForEach([5, 10, 15, 30], id: \.self) { Text("\($0) min before").tag($0) }
                         }
+                        .tint(.secondary)
                     }
                     if draft.triggerKind == .wakeUp {
                         Picker("Starts", selection: $draft.leadMinutes) {
                             Text("When you wake up").tag(0)
                             ForEach(WakeFollowing.minuteChoices, id: \.self) { Text("\($0) min after").tag($0) }
                         }
+                        .tint(.secondary)
                         weekdayPicker
                     }
                     if draft.cueType == .wake {
@@ -72,10 +77,11 @@ struct RoutineEditorView: View {
                     }
                     if draft.triggerKind == .earliestMeeting && showsScheduleLink {
                         NavigationLink {
-                            SmartScheduleView()
+                            SmartScheduleView(fromRoutineEditor: true)
                         } label: {
-                            LabeledContent("Wake & bedtime", value: smart.settings.enabled ? "On" : "Off")
+                            LabeledContent("Wake & bedtime settings", value: smart.settings.enabled ? "On" : "Off")
                         }
+                        .accessibilityIdentifier("routine.scheduleSettings")
                     }
                     if draft.triggerKind == .workoutStart {
                         Picker("Usually takes", selection: $draft.durationMinutes) {
@@ -85,6 +91,7 @@ struct RoutineEditorView: View {
                                      : "\(m) min").tag(m)
                             }
                         }
+                        .tint(.secondary)
                     }
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
@@ -136,6 +143,7 @@ struct RoutineEditorView: View {
                         Picker("Fade out after", selection: sleepMinutesBinding) {
                             ForEach(AppSettings.sleepDurationOptions, id: \.self) { Text("\($0) min").tag($0) }
                         }
+                        .tint(.secondary)
                     }
                 }
 
@@ -143,6 +151,7 @@ struct RoutineEditorView: View {
                     Picker("Part of day", selection: $draft.group) {
                         ForEach(RoutineGroup.allCases, id: \.self) { Text($0.label).tag($0) }
                     }
+                    .tint(.secondary)
                     colorPicker
                     iconPicker
                 }
@@ -295,7 +304,10 @@ private struct CueSourcesEditor: View {
                     ForEach(ids, id: \.self) { id in
                         let rank = (ids.firstIndex(of: id) ?? 0) + 1
                         HStack(spacing: 10) {
-                            Text("\(rank)").font(.footnote.weight(.bold)).foregroundStyle(DS.Palette.accent).frame(width: 16)
+                            Text("\(rank)").font(.footnote.weight(.bold)).monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .frame(minWidth: 16, alignment: .trailing)
+                                .fixedSize()
                             Text(library.podcast(id)?.title ?? "Unknown show")
                         }
                     }

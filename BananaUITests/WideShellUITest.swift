@@ -92,7 +92,26 @@ final class WideShellUITest: XCTestCase {
         let workouts = app.buttons["shell.body.workouts"]
         XCTAssertTrue(workouts.waitForExistence(timeout: 5))
         XCTAssertEqual([plan, mail, body, notes].map(\.frame), frames)
+        XCTAssertFalse(app.buttons["body.title"].exists)
+        let food = app.buttons["shell.body.food"]
+        workouts.tap()
+        XCTAssertTrue(waitUntil { body.isSelected && workouts.isSelected && !food.isSelected })
         capture("iPad-wide-body")
+        food.tap()
+        XCTAssertTrue(waitUntil { body.isSelected && food.isSelected && !workouts.isSelected })
+        XCTAssertTrue(app.textFields["nutrition.phrase"].waitForExistence(timeout: 5))
+        let recent = app.buttons["nutrition.recentMeals"].firstMatch
+        let foods = app.buttons["nutrition.myFoods"].firstMatch
+        XCTAssertTrue(recent.exists && foods.exists)
+        XCTAssertFalse(recent.frame.intersects(foods.frame))
+        capture("iPad-wide-food")
+        app.buttons["shell.railToggle"].tap()
+        let selector = app.buttons["body.title"].firstMatch
+        XCTAssertTrue(selector.waitForExistence(timeout: 5))
+        selector.tap()
+        app.buttons["Workouts"].firstMatch.tap()
+        XCTAssertEqual(selector.label, "Workouts")
+        app.buttons["shell.railToggle"].tap()
     }
 
     func testWorkspaceChatRendersAnEventDraftInOneColumn() throws {

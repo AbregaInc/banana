@@ -244,10 +244,19 @@ enum ClockTime {
 struct NotesField: View {
     let title: String
     @Binding var text: String
+    var hasSectionTitle = false
 
     var body: some View {
-        TextField(title, text: $text, axis: .vertical)
-            .lineLimit(2...8)
+        Group {
+            if hasSectionTitle {
+                TextField(title, text: $text, prompt: Text(""), axis: .vertical)
+                    .labelsHidden()
+                    .accessibilityLabel(Text(title))
+            } else {
+                TextField(title, text: $text, axis: .vertical)
+            }
+        }
+        .lineLimit(2...8)
     }
 }
 

@@ -96,14 +96,14 @@ struct WorkoutThumbnail: View {
         if route.count > 1, !route.isOnePlace {
             let shape = RoundedRectangle(cornerRadius: DS.Radius.control, style: .continuous)
             RouteShape(route: route)
-                .stroke(WorkoutPalette.accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                .stroke(Color.secondary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                 .padding(size * 0.14)
                 .frame(width: size, height: size)
-                .background(WorkoutPalette.accent.opacity(DS.Tint.soft), in: shape)
+                .background(Color.secondary.opacity(DS.Tint.soft), in: shape)
                 .accessibilityHidden(true)
         } else {
             IconTile(systemImage: WorkoutActivityKind(activity: activity).systemImage,
-                     tint: WorkoutPalette.accent, style: .soft, size: size)
+                     tint: Color.secondary, style: .soft, size: size)
         }
     }
 }

@@ -7,6 +7,27 @@ final class OnboardingWalkUITest: XCTestCase {
     private var walk = ""
     private var step = 0
 
+    func testLandscapeModuleChoicesStayAboveContinue() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .phone)
+        XCUIDevice.shared.orientation = .landscapeLeft
+        defer { XCUIDevice.shared.orientation = .portrait }
+        let app = XCUIApplication()
+        app.launchArguments = ["--disable-icloud", "-onboardingCompleted", "NO", "--onboarding-step", "modules"]
+        app.withoutSpaceSync()
+        app.launch()
+        let food = app.buttons["onboarding.module.food"]
+        XCTAssertTrue(food.waitForExistence(timeout: 10))
+        let plan = app.descendants(matching: .any)["onboarding.plan"].firstMatch
+        XCTAssertTrue(plan.exists)
+        XCTAssertEqual(plan.value as? String, "Always on")
+        XCTAssertFalse(app.buttons["onboarding.plan"].exists)
+        let next = app.buttons["onboarding.continue"]
+        XCTAssertTrue(next.isHittable)
+        XCTAssertTrue(food.isHittable)
+        XCTAssertLessThanOrEqual(food.frame.maxY, next.frame.minY)
+        keep(app, "landscape-modules")
+    }
+
     func testFirstLaunchGoesStraightToWelcome() {
         let app = XCUIApplication()
         app.launchArguments = ["--disable-icloud", "-onboardingCompleted", "NO", "-onboardingStep", "welcome"]
@@ -604,7 +625,13 @@ final class OnboardingWalkUITest: XCTestCase {
         XCTAssertTrue(app.staticTexts["Copy busy time to Google Calendar?"].exists)
         XCTAssertFalse(text(containing: "write availability", in: app).exists, "the app's own jargon is back")
         assertFullSize(yes, "Enable busy copies")
-        XCTAssertTrue(app.buttons["calendars.skipCopying"].exists)
+        let decline = app.buttons["calendars.skipCopying"]
+        let addAccount = app.buttons["calendars.addAccount"]
+        assertFullSize(decline, "Don’t copy busy time")
+        assertFullSize(addAccount, "Add another Google account")
+        XCTAssertTrue(decline.isEnabled)
+        XCTAssertFalse(yes.frame.intersects(decline.frame))
+        XCTAssertFalse(decline.frame.intersects(addAccount.frame))
         yes.tap()
         XCTAssertTrue(choose.waitForNonExistence(timeout: 6), "answered, and the plan still asks")
 

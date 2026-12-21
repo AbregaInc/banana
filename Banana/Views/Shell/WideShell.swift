@@ -172,11 +172,17 @@ struct ShellSidebar: View {
             HStack(spacing: DS.Space.s) {
                 Image(systemName: symbol)
                     .font(.subheadline)
+                    #if os(iOS)
+                    .foregroundStyle(selected ? DS.Palette.accent : DS.Palette.quietText)
+                    #else
                     .foregroundStyle(DS.Palette.accent)
+                    #endif
                     .frame(width: 18)
                 Text(title)
                     .font(.subheadline.weight(selected ? .semibold : .regular))
-                    .lineLimit(1)
+                    .lineLimit(contextual ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
                     .truncationMode(.middle)
                 Spacer(minLength: 0)
                 ShellBadgeMark(count: count)

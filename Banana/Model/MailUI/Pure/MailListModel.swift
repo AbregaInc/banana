@@ -1301,6 +1301,11 @@ final class MailListModel {
         resolveTarget(for: action, explicit: explicit)?.target
     }
 
+    func starCommand() -> (command: MailStarCommand, target: MailTarget?) {
+        let resolved = resolveTarget(for: .toggleStar, explicit: nil)
+        return (MailStarCommand(resolved?.rows ?? []), resolved?.target)
+    }
+
     private func resolveTarget(for action: MailAction, explicit: MailConversationID?) -> Resolved? {
         if let id = explicit {
             let row = indexOf(id).map { [rows[$0]] } ?? []

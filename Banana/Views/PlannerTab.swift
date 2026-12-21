@@ -132,6 +132,7 @@ struct PlanStepButton: View {
         let name = delta < 0 ? labels.previous : labels.next
         Button { step(delta) } label: {
             Image(systemName: delta < 0 ? "chevron.left" : "chevron.right")
+                .foregroundStyle(.secondary)
                 .frame(width: framed ? 44 : nil, height: framed ? 44 : nil)
                 #if os(macOS)
                 .frame(minWidth: 28, minHeight: 28)

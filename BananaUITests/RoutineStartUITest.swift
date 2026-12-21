@@ -17,6 +17,31 @@ final class RoutineStartUITest: XCTestCase {
         add(attachment)
     }
 
+    func testWakeSettingsExplainImmediateChangesOnlyInsideTheEditor() {
+        let app = launch(["--routines"])
+        let wake = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Wake,")).firstMatch
+        XCTAssertTrue(wake.waitForExistence(timeout: 8))
+        wake.tap()
+        let link = app.descendants(matching: .any)["routine.scheduleSettings"].firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 5))
+        link.tap()
+        let notice = app.staticTexts["schedule.routineScope"]
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertTrue(notice.label.contains("immediately"))
+        XCTAssertTrue(notice.label.contains("Canceling"))
+        keep(app, "wake-settings-from-editor")
+        app.navigationBars["Wake & bedtime"].buttons.firstMatch.tap()
+        let cancel = app.buttons["sheet.cancel"].firstMatch
+        XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        app.staticTexts["Wake & bedtime"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Wakes you before your first meeting."].waitForExistence(timeout: 5))
+        XCTAssertFalse(notice.exists)
+        keep(app, "wake-settings-direct")
+        XCTAssertFalse(app.staticTexts["Needs your home set above."].exists)
+    }
+
     func testTheRoutinesScreenSaysWhatEachKindDoes() {
         let app = launch(["--routines"])
         XCTAssertTrue(app.staticTexts["Wake & bedtime"].waitForExistence(timeout: 8))

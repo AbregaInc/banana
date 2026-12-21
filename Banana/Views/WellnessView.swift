@@ -89,7 +89,7 @@ struct WellnessView: View {
                 if addOpensList {
                     BodySwitch()
                 } else {
-                    PageSwitch(label: "Nutrition section", selection: Binding(get: { section }, set: { section = $0 }),
+                    PageSwitch(label: "Food section", selection: Binding(get: { section }, set: { section = $0 }),
                                choices: Section.allCases) { item in
                         let count = item == .nutrition ? badges.counts.food : badges.counts.taken
                         return count > 0 ? "\(item.rawValue) · \(count)" : item.rawValue
@@ -335,6 +335,12 @@ private struct NutritionView: View {
         }
         .task {
             guard ProcessInfo.processInfo.arguments.contains("--meal-editor-preview") else { return }
+            #if PI_DEVELOPMENT
+            if ProcessInfo.processInfo.arguments.contains("--dense-meal") {
+                editingMeal = Self.sharedLunch
+                return
+            }
+            #endif
             var sample: MealEntry? { today.first { $0.id == WellnessStore.previewMealID } }
             for _ in 0..<30 where sample == nil { try? await Task.sleep(for: .milliseconds(100)) }
             editingMeal = sample ?? today.first
@@ -343,6 +349,34 @@ private struct NutritionView: View {
     }
 
     private func mealTitle(_ meal: MealEntry) -> String { NutritionText.mealTitle(meal) }
+
+    #if DEBUG && PI_DEVELOPMENT
+    private static var sharedLunch: MealEntry {
+        let ingredients: [(String, Double, Double, Double, Double, Double)] = [
+            ("Roast chicken with lemon and cracked pepper", 120, 198, 37, 0, 4),
+            ("Brown rice", 140, 156, 4, 32, 1),
+            ("Sweet potato", 80, 72, 1, 16, 0),
+            ("Roasted chickpeas", 45, 74, 4, 12, 1),
+            ("Baby spinach", 30, 7, 1, 1, 0),
+            ("Cucumber", 60, 9, 0, 2, 0),
+            ("Cherry tomatoes", 80, 14, 1, 3, 0),
+            ("Avocado", 50, 80, 1, 4, 7),
+            ("Red onion", 15, 6, 0, 1, 0),
+            ("Feta", 25, 66, 4, 1, 5),
+            ("Toasted pumpkin seeds", 10, 56, 3, 1, 5),
+            ("Mint", 5, 2, 0, 0, 0),
+            ("Lemon juice", 15, 3, 0, 1, 0),
+            ("Extra virgin olive oil", 10, 88, 0, 0, 10),
+            ("Greek yogurt", 75, 45, 8, 3, 0),
+            ("Blueberries", 60, 34, 0, 9, 0)
+        ]
+        let items = ingredients.map { row in
+            MealItem(name: row.0, serving: "\(Int(row.1)) g", macros: .init(calories: row.2,
+                proteinGrams: row.3, carbohydrateGrams: row.4, fatGrams: row.5), grams: row.1)
+        }
+        return MealEntry(date: Date(), items: items, source: .manual, name: "Lunch bowl")
+    }
+    #endif
 
     private var daySummary: some View {
         NutritionSummary(label: isToday ? "So far today" : "Total", macros: today.isEmpty ? nil : total, size: .tile)

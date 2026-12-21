@@ -103,7 +103,7 @@ struct ReviewView: View {
                 Text(summary(subject))
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
@@ -112,7 +112,7 @@ struct ReviewView: View {
         switch subject {
         case .fitness: DS.Palette.accent
         case .sleep: DS.Palette.Feature.wake
-        case .food: DS.Palette.Brand.green
+        case .food: DS.Palette.Feature.food
         case .listening: DS.Palette.Brand.purple
         }
     }
@@ -139,7 +139,7 @@ struct ReviewView: View {
             let days = ReviewMath.perDay(wellness.meals.map { ($0.date, $0.totals.calories) }, from: start, to: end)
             guard let average = ReviewMath.averageOfLoggedDays(days.map(\.value)) else { return "Nothing logged" }
             let logged = days.filter { $0.value > 0 }.count
-            return "\(Int(average.rounded()).formatted()) kcal a day \u{00B7} \(logged) \(logged == 1 ? "day" : "days") logged"
+            return "\(Int(average.rounded()).formatted()) kcal per logged day \u{00B7} \(logged) \(logged == 1 ? "day" : "days") logged"
         #endif
         #if BANANA_MODULE_PODCASTS
         case .listening:
@@ -241,7 +241,7 @@ private struct ReviewFoodPage: View {
         List {
             if average == nil {
                 ContentUnavailableView("Nothing logged", systemImage: "fork.knife",
-                                       description: Text("Meals you log in Nutrition show up here."))
+                                       description: Text("Meals you log in Food show up here."))
             } else {
                 Section {
                     Chart(bars, id: \.day) { day in
@@ -253,7 +253,7 @@ private struct ReviewFoodPage: View {
                     .padding(.vertical, DS.Space.s)
                     .accessibilityIdentifier("review.food.chart")
                     if let average {
-                        LabeledContent("Average", value: "\(Int(average.rounded()).formatted()) kcal a day")
+                        LabeledContent("Average per logged day", value: "\(Int(average.rounded()).formatted()) kcal")
                     }
                     LabeledContent("Days logged", value: "\(days.filter { $0.value > 0 }.count) of \(days.count)")
                 }
@@ -261,8 +261,15 @@ private struct ReviewFoodPage: View {
                     Section("Days") {
                         ForEach(days.reversed(), id: \.day) { day in
                             Button { open(day.day) } label: {
-                                LabeledContent(day.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()),
-                                               value: day.value > 0 ? "\(Int(day.value.rounded()).formatted()) kcal" : "Not logged")
+                                LabeledContent {
+                                    if day.value > 0 {
+                                        Text("\(Int(day.value.rounded()).formatted()) kcal").foregroundStyle(.primary)
+                                    } else {
+                                        Text("Not logged").foregroundStyle(.secondary)
+                                    }
+                                } label: {
+                                    Text(day.day.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
+                                }
                             }
                             .tint(.primary)
                         }

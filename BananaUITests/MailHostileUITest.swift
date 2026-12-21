@@ -199,7 +199,12 @@ final class MailHostileUITest: MailUITestCase {
         XCTAssertTrue(bodyText.contains("Turning"), bodyText)
         XCTAssertFalse(element(MailID.details).exists, "the details start closed")
         hideKeyboard()
-        button(MailID.composerSendLater).tap()
+        let options = element(MailID.send + ".options")
+        if !options.isHittable { app.swipeUp() }
+        options.tap()
+        let later = element(MailID.composerSendLater)
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
+        later.tap()
         XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5))
         let field = app.textFields[MailID.timePickerField].firstMatch
         field.tap()

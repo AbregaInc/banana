@@ -42,6 +42,20 @@ final class WideWorkoutsUITest: XCTestCase {
         XCTAssertEqual([previous.frame, next.frame, all.frame], frames)
     }
 
+    func testEmptyResultsReplaceTotalsAndClearingRestoresThem() throws {
+        let app = try launch()
+        let summary = app.descendants(matching: .any).matching(identifier: "workouts.summaryStrip").firstMatch
+        XCTAssertTrue(summary.waitForExistence(timeout: 15))
+        let own = app.textFields["filters.workouts.query"]
+        let query = own.exists ? own : app.textFields["shell.field"]
+        query.tap()
+        query.typeText("workouts under 0 minutes")
+        XCTAssertTrue(app.staticTexts["No matching workouts"].waitForExistence(timeout: 5))
+        XCTAssertTrue(waitUntil { !summary.exists })
+        app.buttons["Remove Minutes: Under 0"].tap()
+        XCTAssertTrue(summary.waitForExistence(timeout: 5))
+    }
+
     func testThePlaceIsKept() throws {
         let app = try launch()
         let row = yogaRow(app)

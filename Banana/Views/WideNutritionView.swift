@@ -238,6 +238,18 @@ struct WideNutritionView: View {
     private var trimmedPhrase: String { phrase.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var logField: some View {
+        VStack(alignment: .leading, spacing: DS.Space.m) {
+            logInput
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.s) { foodActions }
+                VStack(alignment: .leading, spacing: DS.Space.s) { foodActions }
+            }
+        }
+        .padding(DS.Space.m)
+        .dsCard()
+    }
+
+    private var logInput: some View {
         HStack(spacing: DS.Space.m) {
             Image(systemName: "text.bubble")
                 .foregroundStyle(DS.Palette.accent)
@@ -248,18 +260,19 @@ struct WideNutritionView: View {
             Button("Log", action: log)
                 .buttonStyle(.secondary)
                 .disabled(trimmedPhrase.isEmpty)
-            Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }
-                .buttonStyle(.secondary)
-                .accessibilityIdentifier("nutrition.recentMeals")
-            Button { showingMyFoods = true } label: {
-                Label("My foods", systemImage: "basket")
-            }
-            .buttonStyle(.secondary)
-            .help("Packages you\u{2019}ve scanned")
-            .accessibilityIdentifier("nutrition.myFoods")
         }
-        .padding(DS.Space.m)
-        .dsCard()
+    }
+
+    @ViewBuilder private var foodActions: some View {
+        Button { showingRecentMeals = true } label: { Label("Recent meals", systemImage: "clock.arrow.circlepath") }
+            .buttonStyle(.secondary)
+            .accessibilityIdentifier("nutrition.recentMeals")
+        Button { showingMyFoods = true } label: {
+            Label("My foods", systemImage: "basket")
+        }
+        .buttonStyle(.secondary)
+        .help("Packages you\u{2019}ve scanned")
+        .accessibilityIdentifier("nutrition.myFoods")
     }
 
     private func log() {

@@ -1,6 +1,19 @@
 import UserNotifications
 import XCTest
 
+final class BookingHoursNoticeTests: XCTestCase {
+    func testShortAndOverlappingHoursAreDistinguishedFromAdjacentHours() {
+        let first = BookingSpan(start: 540, end: 1020)
+        let second = BookingSpan(start: 960, end: 1140)
+        XCTAssertEqual(BookingSpan.hoursNotice([second, first], meetingMinutes: 30), "These hours overlap.")
+        let brief = BookingSpan(start: 540, end: 545)
+        XCTAssertNotNil(BookingSpan.hoursNotice([brief], meetingMinutes: 30))
+        XCTAssertNil(BookingSpan.hoursNotice([brief], meetingMinutes: 5))
+        XCTAssertNil(BookingSpan.hoursNotice([first, BookingSpan(start: 1020, end: 1050)], meetingMinutes: 30))
+        XCTAssertNil(BookingSpan.hoursNotice([], meetingMinutes: 30))
+    }
+}
+
 final class BookingHandleTests: XCTestCase {
     func testAHandleIsThreeToThirtyLowerCaseLettersDigitsOrSingleDashesAndNotReserved() {
         XCTAssertNil(BookingHandle.problem("noor"))

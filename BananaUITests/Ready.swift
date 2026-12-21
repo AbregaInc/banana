@@ -1,5 +1,13 @@
 import XCTest
 
+extension XCUIElement {
+    var foodNameFields: XCUIElementQuery {
+        let editable = [XCUIElement.ElementType.textField.rawValue, XCUIElement.ElementType.textView.rawValue]
+        return descendants(matching: .any).matching(identifier: "foodText.name")
+            .matching(NSPredicate(format: "elementType IN %@", editable as NSArray))
+    }
+}
+
 extension XCTestCase {
     @discardableResult
     func waitUntil(timeout: TimeInterval = 5, _ ready: @escaping () -> Bool) -> Bool {

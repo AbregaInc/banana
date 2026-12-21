@@ -56,7 +56,21 @@ final class MealEditorUITest: XCTestCase {
         XCTAssertTrue(app.buttons["foodText.itemMenu"].firstMatch.waitForExistence(timeout: 3))
         XCTAssertEqual(openRowCount(app), 2, "tapping a row must open its editor")
 
-        yogurt.tap()
+        let editor = app.descendants(matching: .any).matching(identifier: "foodText.editor")
+            .matching(NSPredicate(format: "label == %@", "Greek yogurt")).firstMatch
+        XCTAssertEqual(editor.foodNameFields.count, 1)
+        XCTAssertEqual(editor.foodNameFields.firstMatch.value as? String, "Greek yogurt")
+        XCTAssertFalse(editor.staticTexts["Greek yogurt"].exists)
+        let nutrients = editor.buttons["foodText.nutrients"]
+        XCTAssertTrue(scrolledTo(nutrients, in: app))
+        XCTAssertFalse(editor.textFields["Protein"].exists)
+        nutrients.tap()
+        XCTAssertTrue(editor.textFields["Protein"].waitForExistence(timeout: 3))
+        XCTAssertTrue(editor.textFields["Carbs"].exists)
+        XCTAssertTrue(editor.textFields["Fat"].exists)
+        nutrients.tap()
+        XCTAssertTrue(editor.textFields["Protein"].waitForNonExistence(timeout: 3))
+        editor.buttons["foodText.collapse"].tap()
         let closed = NSPredicate(format: "count == 1")
         expectation(for: closed, evaluatedWith: app.staticTexts.matching(
             NSPredicate(format: "label == %@", "Calories")))
@@ -65,7 +79,7 @@ final class MealEditorUITest: XCTestCase {
 
     func testTheUnconfirmedRowIsAlreadyOpen() {
         let app = launch(["--wellness", "--meal-editor-preview"])
-        XCTAssertTrue(app.staticTexts["Chicken grain bowl"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.foodNameFields.matching(NSPredicate(format: "value == %@", "Chicken grain bowl")).firstMatch.waitForExistence(timeout: 8))
         XCTAssertTrue(app.staticTexts["Calories"].exists,
                       "the estimated row opens itself; the confident one does not")
     }
@@ -79,7 +93,7 @@ final class MealEditorUITest: XCTestCase {
         add.tap()
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 3), "Add item opens the search")
         app.buttons["foodSearch.manual"].tap()
-        XCTAssertTrue(app.staticTexts["New item"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.foodNameFields.matching(NSPredicate(format: "placeholderValue == %@", "New item")).firstMatch.waitForExistence(timeout: 3))
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 3),
                       "a new row should be ready to type into")
     }
@@ -87,7 +101,7 @@ final class MealEditorUITest: XCTestCase {
     func testTheKeyboardBarCanDismissADecimalPad() {
         let app = launch(["--wellness", "--meal-editor-preview"])
         XCTAssertTrue(app.staticTexts["Calories"].waitForExistence(timeout: 8))
-        app.textFields.matching(NSPredicate(format: "identifier != %@", "mealInbox.note")).element(boundBy: 1).tap()
+        app.textFields["Calories"].firstMatch.tap()
         XCTAssertTrue(app.keyboards.element.waitForExistence(timeout: 3))
         let done = app.buttons["Done"]
         XCTAssertTrue(done.waitForExistence(timeout: 3), "a decimal pad needs a way out")

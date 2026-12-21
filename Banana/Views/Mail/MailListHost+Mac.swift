@@ -56,6 +56,7 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
     private var shownWindow: MailOrderKey?
     private var shownViewKey: String?
     private var displayDay: Date?
+    private var showingDrafts = false
     private lazy var statusCell: NSView = {
         let session = self.session
         let view = NSHostingView(rootView: MailListStatusRow(feed: session.feed, navigation: session.navigation) { session.retryPaging() })
@@ -142,6 +143,9 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
         let day = Calendar.current.startOfDay(for: now)
         let dayChanged = displayDay != nil && displayDay != day
         displayDay = day
+        let inDrafts = session.scope.isDrafts
+        let mailboxChanged = showingDrafts != inDrafts
+        showingDrafts = inDrafts
         lazy var dates = MailDateText.Rows(now: now)
         var seen = Set<MailConversationID>()
         var newOrder: [MailConversationID] = []
@@ -152,9 +156,9 @@ final class MailListCoordinator: NSObject, NSTableViewDataSource, NSTableViewDel
             if existing != row {
                 if existing != nil { changed.insert(row.id) }
                 rows[row.id] = row
-                displays[row.id] = MailRowDisplay(row, dates: dates)
-            } else if dayChanged {
-                let updated = MailRowDisplay(row, dates: dates)
+                displays[row.id] = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
+            } else if dayChanged || mailboxChanged {
+                let updated = MailRowDisplay(row, dates: dates, inDrafts: inDrafts)
                 if displays[row.id] != updated {
                     displays[row.id] = updated
                     changed.insert(row.id)

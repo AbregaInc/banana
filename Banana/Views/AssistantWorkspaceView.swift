@@ -855,7 +855,7 @@ struct SavedMealSummary: View {
                 if let edit {
                     Button("Edit", action: edit).accessibilityIdentifier("assistant.workspace.editMeal")
                 }
-                Button("Show in Nutrition", action: show)
+                Button("Show in Food", action: show)
                     .accessibilityIdentifier("assistant.workspace.showMeal")
             }
         }

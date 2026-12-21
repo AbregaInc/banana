@@ -163,12 +163,16 @@ struct WriteBackCalendarSetupSheet: View {
             }
             .buttonStyle(.primaryCapsule)
             .accessibilityIdentifier("calendars.continue")
-            Button("Don’t copy busy time") {
+            Button {
                 CalendarWriteBack.shared.setEnabled(false)
                 CalendarWriteBack.shared.answerQuestion()
                 onDone()
+            } label: {
+                Text("Don’t copy busy time")
+                    .frame(minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.quiet)
+            .buttonStyle(.borderless)
             .accessibilityIdentifier("calendars.skipCopying")
             Button {
                 Task {
@@ -177,9 +181,12 @@ struct WriteBackCalendarSetupSheet: View {
                 }
             } label: {
                 Label("Add another Google account", systemImage: "person.badge.plus")
+                    .frame(minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.quiet)
+            .buttonStyle(.borderless)
             .disabled(google.isWorking)
+            .accessibilityIdentifier("calendars.addAccount")
         }
         #if os(macOS)
         .frame(width: 480, height: 640)

@@ -836,7 +836,7 @@ struct ShellSearchResults: View {
             VStack(alignment: .leading, spacing: DS.Space.hair) {
                 Text(hit.title).font(.body.weight(.semibold)).lineLimit(1)
                 if !hit.detail.isEmpty {
-                    Text(hit.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                    Text(hit.detail).font(.subheadline).foregroundStyle(.secondary).lineLimit(group == .plan ? 2 : 1)
                 }
             }
             Spacer(minLength: 0)
@@ -883,7 +883,7 @@ struct ShellSearchResults: View {
         #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
         case .whatsApp: DS.Palette.success
         #endif
-        case .plan: DS.Palette.success
+        case .plan: .secondary
         case .mail: DS.Palette.info
         case .notes: DS.Palette.warning
         }

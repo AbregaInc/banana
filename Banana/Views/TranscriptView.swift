@@ -77,17 +77,16 @@ struct TranscriptView: View {
                             if phrase.startsTurn, let name = phrase.speaker.flatMap({ speakerLabels[$0] }) {
                                 Text(name)
                                     .font(.footnote.weight(.semibold))
-                                    .foregroundStyle(DS.Palette.accent)
+                                    .foregroundStyle(.secondary)
                                     .padding(.top, DS.Space.s)
                                     .padding(.bottom, -DS.Space.s)
-                                    .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
                                     .accessibilityIdentifier("transcript.speaker")
                             }
                             Text(attributed(phrase, activeWord: activeWordIndex))
                                 .font(embedded ? .body : .title3)
                                 .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
+                                .foregroundStyle(phrase.contains(activeWordIndex) ? Color.primary : Color.secondary)
                                 .id(phrase.id)
                                 .background(activeProbe(phrase, viewportHeight: outer.size.height))
                                 .onTapGesture { player.seek(to: max(0, phrase.start - 0.15)) }

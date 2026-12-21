@@ -593,6 +593,17 @@ struct AssistantView: View {
         .background(conversationBackground)
     }
 
+    static func isModelConfigurationError(_ text: String) -> Bool {
+        switch text {
+        case "Invalid Apple maxTokens", "Invalid Apple temperature", "Unsupported Apple tool choice",
+             "Apple provider does not expose reasoning controls", "Apple provider does not expose thinking budgets",
+             "Apple provider does not support deferred inference":
+            true
+        default:
+            false
+        }
+    }
+
     static func settled(_ activity: String) -> String {
         activity.components(separatedBy: " · ").map { step in
             [
@@ -842,8 +853,14 @@ struct AssistantView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(DS.Palette.danger)
                         .accessibilityIdentifier("assistant.message.error")
-                    Text(message.text)
-                        .textSelection(.enabled)
+                    if Self.isModelConfigurationError(message.text) {
+                        Text("The on-device model can’t use these request settings.")
+                        DisclosureGroup("Technical details") {
+                            Text(message.text).textSelection(.enabled)
+                        }
+                    } else {
+                        Text(message.text).textSelection(.enabled)
+                    }
                 } else {
                     AssistantReplyText(message.text)
                         .accessibilityIdentifier("assistant.message.\(message.role)")

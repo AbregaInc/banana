@@ -176,7 +176,7 @@ private struct TravelBand: View {
             }
             Spacer(minLength: 0)
         }
-        .foregroundStyle(tint)
+        .foregroundStyle(.primary)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: height >= 22 ? .leading : .center)
         .background(tint.opacity(DS.Tint.subtle), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
@@ -551,7 +551,7 @@ struct MacWeekView: View {
             }
             .sheet(item: $editingTask) { occurrence in
                 if let id = occurrence.reminderID {
-                    NewTaskSheet(reminderID: id, title: occurrence.title,
+                    NewTaskSheet(reminderID: id, editingOccurrenceID: occurrence.id, title: occurrence.title,
                                  tick: (occurrence.completed, { TaskTick.toggle(occurrence) }),
                                  missed: NewTaskSheet.Missed(occurrence))
                 }
@@ -3420,35 +3420,64 @@ private struct MobileDayListSheet: View {
     var body: some View {
         let items = showsOverflow ? presentation.items.overflow : presentation.items.all
         let date = presentation.id
+        let matches = items.filter { item in
+            if query.isEmpty || (item.title as NSString).localizedCaseInsensitiveContains(query) { return true }
+            guard let meeting = item.meeting, !meeting.isAvailabilityOnly else { return false }
+            return [meeting.address, meeting.searchDetails].contains { field in
+                field.map { ($0 as NSString).localizedCaseInsensitiveContains(query) } ?? false
+            }
+        }
         NavigationStack {
             List {
-                ForEach(items.filter { item in
-                    if query.isEmpty || (item.title as NSString).localizedCaseInsensitiveContains(query) { return true }
-                    guard let meeting = item.meeting, !meeting.isAvailabilityOnly else { return false }
-                    return [meeting.address, meeting.searchDetails].contains { field in
-                        field.map { ($0 as NSString).localizedCaseInsensitiveContains(query) } ?? false
-                    }
-                }) { occurrence in
-                    Button {
-                        onSelect(occurrence)
-                    } label: {
-                        HStack(spacing: 12) {
-                            Circle().fill(tint(occurrence)).frame(width: 8, height: 8)
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(occurrence.title).foregroundStyle(.primary).lineLimit(2)
-                                Text(occurrence.start.formatted(.dateTime.hour().minute()))
-                                    .font(.caption).foregroundStyle(.secondary)
+                ForEach(matches) { occurrence in
+                    let canTick = occurrence.behavior == .task && occurrence.reminderID != nil && occurrence.syncState != .failed
+                    HStack(spacing: 0) {
+                        if canTick {
+                            Button {
+                                TaskTick.toggle(occurrence)
+                                onClose()
+                            } label: {
+                                Image(systemName: occurrence.completed ? "checkmark.circle.fill" : "circle")
+                                    .foregroundStyle(DS.Palette.task)
+                                    .frame(width: DS.Row.minHeight, height: DS.Row.minHeight)
+                                    .contentShape(Rectangle())
                             }
-                            Spacer(minLength: 0)
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(occurrence.completed ? "Mark \(occurrence.title) not done" : "Mark \(occurrence.title) done")
+                            .accessibilityIdentifier("calendar.day.tick.\(occurrence.id)")
                         }
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+                        Button {
+                            onSelect(occurrence)
+                        } label: {
+                            HStack(spacing: 12) {
+                                if !canTick {
+                                    Circle().fill(tint(occurrence)).frame(width: 8, height: 8)
+                                }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(occurrence.title).foregroundStyle(.primary).lineLimit(2)
+                                    if occurrence.hasScheduledTime {
+                                        Text(occurrence.start.formatted(.dateTime.hour().minute()))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint(canTick ? "Edit reminder" : "")
+                        .accessibilityIdentifier("calendar.day.item.\(occurrence.id)")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("calendar.day.item.\(occurrence.id)")
                 }
             }
             .accessibilityIdentifier(showsOverflow ? "calendar.day.overflow.list" : "calendar.day.items.list")
+            .overlay {
+                if matches.isEmpty, !query.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .accessibilityIdentifier("calendar.day.noMatches")
+                }
+            }
             .searchable(text: $query, prompt: "Find an item")
             .navigationTitle(date.formatted(.dateTime.weekday().month().day()))
             .navigationBarTitleDisplayMode(.inline)
@@ -3941,7 +3970,7 @@ struct WeekView: View {
             }
             .sheet(item: $editingTask) { occ in
                 if let id = occ.reminderID {
-                    NewTaskSheet(reminderID: id, title: occ.title,
+                    NewTaskSheet(reminderID: id, editingOccurrenceID: occ.id, title: occ.title,
                                  tick: (occ.completed, { TaskTick.toggle(occ) }),
                                  missed: NewTaskSheet.Missed(occ))
                 }
@@ -4586,7 +4615,7 @@ struct WeekView: View {
         case .cue:
             inspectingCue = occurrence
         case .task:
-            if occurrence.reminderID != nil { occurrences.toggleTask(occurrence) }
+            if occurrence.reminderID != nil { editingTask = occurrence }
         case .alarm, .block:
             break
         }

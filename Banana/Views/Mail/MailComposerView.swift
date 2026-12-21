@@ -195,6 +195,7 @@ struct MailQuotedBlock: View {
     }
 }
 
+#if os(macOS)
 struct MailArchiveOnSendToggle: View {
     @ObservedObject var navigation: MailNavigation
 
@@ -206,22 +207,13 @@ struct MailArchiveOnSendToggle: View {
     }
 
     var body: some View {
-        #if os(macOS)
         Toggle("Archive", isOn: isOn)
             .toggleStyle(.checkbox)
             .accessibilityIdentifier(MailID.archiveOnSend)
             .help("Archive the conversation when sending")
-        #else
-        Toggle("Archive", isOn: isOn)
-            .toggleStyle(.switch)
-            .tint(DS.Palette.accent)
-            .font(.subheadline.weight(.medium))
-            .fixedSize()
-            .accessibilityIdentifier(MailID.archiveOnSend)
-            .help("Archive the conversation when sending")
-        #endif
     }
 }
+#endif
 
 struct MailComposerFooter: View {
     let session: MailSession
@@ -243,11 +235,7 @@ struct MailComposerFooter: View {
             if showsTools { MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign) }
             Spacer(minLength: DS.Space.s)
             #if os(iOS)
-            if model.allowsScheduling { MailSendLaterButton(model: model) }
-            if model.canSendAndDone, model.schedule == nil {
-                MailArchiveOnSendToggle(navigation: session.navigation)
-            }
-            sendButton.buttonStyle(.borderedProminent)
+            MailSendSplitButton(session: session, model: model)
             #else
             if model.canSendAndDone, model.schedule == nil {
                 MailArchiveOnSendToggle(navigation: session.navigation)
@@ -255,16 +243,6 @@ struct MailComposerFooter: View {
             if model.allowsScheduling { MailSendLaterButton(model: model) }
             sendButton.buttonStyle(.borderedProminent)
             #endif
-        }
-        .background {
-            if model.canSendAndDone, model.schedule == nil {
-                Button("") { session.sendComposer(thenDone: true) }
-                    .composerShortcut(.return, [.command, .shift])
-                    .disabled(!model.isReady)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
-            }
         }
     }
 

@@ -1,6 +1,20 @@
 import XCTest
 
 final class FoodSearchTests: XCTestCase {
+    func testPortionDetailsKeepConversionsAndServingContext() {
+        let grams = FoodSearch.Amount(count: 180, unit: .grams)
+        XCTAssertNil(FoodSearch.portionDetail(grams, saved: "180 g"))
+        XCTAssertEqual(FoodSearch.portionDetail(grams, saved: "1 plate · 180 g"), "1 plate · 180 g")
+        XCTAssertEqual(FoodSearch.portionDetail(grams, saved: "179 g"), "179 g")
+        let package = FoodSearch.Amount(count: 0.25, unit: .portion(.init(label: "1 package", grams: 440)))
+        XCTAssertEqual(FoodSearch.portionDetail(package, saved: FoodSearch.serving(package)), "110 g")
+        let stepped = FoodSearch.stepped(package, by: 1)
+        XCTAssertEqual(FoodSearch.portionDetail(stepped, saved: FoodSearch.serving(stepped)), "220 g")
+        let ounces = FoodSearch.Amount(count: 1, unit: .ounces)
+        XCTAssertEqual(FoodSearch.portionDetail(ounces, saved: FoodSearch.serving(ounces)), "28 g")
+        XCTAssertEqual(FoodSearch.portionDetail(.init(count: 2, unit: .servings), saved: "2 bowls"), "2 bowls")
+    }
+
     private let carrots = FoodMatch(
         reference: FoodReference(id: "fndds:2709660", name: "Carrots, raw",
                                  per100g: NutritionMacros(calories: 41, proteinGrams: 0.9, carbohydrateGrams: 9.6, fatGrams: 0.2)),

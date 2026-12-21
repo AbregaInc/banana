@@ -28,6 +28,7 @@ struct NewTaskSheet: View {
     @State private var loading = false
     @FocusState private var titleFocused: Bool
     private let reminderID: String?
+    private var editingOccurrenceID: AppItemID?
     @State private var couldNotOpen = false
     private var isPreviewSample: Bool {
         #if DEBUG
@@ -54,9 +55,10 @@ struct NewTaskSheet: View {
     private var onAssistantSave: (() -> Void)? = nil
     @Environment(\.workspaceChrome) private var workspaceChrome
 
-    init(reminderID: String? = nil, initialDue: Date? = nil, title: String? = nil,
+    init(reminderID: String? = nil, editingOccurrenceID: AppItemID? = nil, initialDue: Date? = nil, title: String? = nil,
          tick: (done: Bool, toggle: () -> Void)? = nil, missed: Missed? = nil) {
         self.reminderID = reminderID
+        self.editingOccurrenceID = editingOccurrenceID
         self.tick = tick
         self.missed = missed
         if let title { _title = State(initialValue: title) }
@@ -109,7 +111,7 @@ struct NewTaskSheet: View {
             in: occurrences,
             from: due,
             to: due.addingTimeInterval(TimeInterval(durationMinutes * 60))
-        )
+        ).filter { $0.id != editingOccurrenceID }
     }
 
     var body: some View {
@@ -244,6 +246,7 @@ struct NewTaskSheet: View {
                         Text("\(minutes) min").tag(minutes)
                     }
                 }
+                .tint(.secondary)
                 .accessibilityIdentifier("task.duration")
             }
             Picker("Priority", selection: $priority) {
@@ -252,21 +255,21 @@ struct NewTaskSheet: View {
                 Text("Medium").tag(5)
                 Text("Low").tag(9)
             }
+            .tint(.secondary)
             .accessibilityIdentifier("task.priority")
             Picker("Repeat", selection: $recurrence) {
                 ForEach(CalendarItemRecurrence.allCases) { choice in
                     Text(choice.title).tag(choice)
                 }
             }
+            .tint(.secondary)
             .accessibilityIdentifier("task.recurrence")
         } header: {
             Text("When")
         }
         if recurrence != .never {
             Section {
-                TimingFields(anchor: $anchor, time: $time, others: anchorChoices, showsOwnTime: false)
-            } header: {
-                Text("Due around")
+                TimingFields(anchor: $anchor, time: $time, others: anchorChoices, showsOwnTime: false, dateOnly: !hasTime)
             }
         }
 
@@ -275,7 +278,7 @@ struct NewTaskSheet: View {
         }
 
         Section("Notes") {
-            NotesField(title: "Notes", text: $notes)
+            NotesField(title: "Notes", text: $notes, hasSectionTitle: true)
                 .accessibilityIdentifier("task.notes")
         }
     }

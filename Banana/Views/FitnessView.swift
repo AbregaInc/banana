@@ -74,8 +74,11 @@ struct FitnessView: View {
             Button {
                 Task { await health.connect() }
             } label: {
-                Label(emptyAfterTry ? "Try again" : "Connect Apple Health",
-                      systemImage: "heart.text.square.fill")
+                Label {
+                    Text(emptyAfterTry ? "Try again" : "Connect Apple Health").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "heart.text.square.fill")
+                }
             }
             .disabled(!health.isAvailable || health.isImporting)
 
@@ -85,7 +88,7 @@ struct FitnessView: View {
                         UIApplication.shared.open(url)
                     }
                 } label: {
-                    Label("Open iOS Settings", systemImage: "gear")
+                    Label { Text("Open iOS Settings").foregroundStyle(.primary) } icon: { Image(systemName: "gear") }
                 }
             }
         } footer: {
@@ -100,8 +103,8 @@ struct FitnessView: View {
             Button {
                 Task { await health.connect() }
             } label: {
-                Label { Text("Update Apple Health access") } icon: {
-                    IconTile(systemImage: "arrow.clockwise.heart", tint: WorkoutPalette.healthSource, style: .soft)
+                Label { Text("Update Apple Health access").foregroundStyle(.primary) } icon: {
+                    IconTile(systemImage: "arrow.clockwise.heart", tint: DS.Palette.accent, style: .soft)
                 }
             }
             .disabled(!health.isAvailable || health.isImporting)
@@ -111,8 +114,8 @@ struct FitnessView: View {
                     UIApplication.shared.open(url)
                 }
             } label: {
-                Label { Text("Manage Apple Health access") } icon: {
-                    IconTile(systemImage: "heart.text.square", tint: WorkoutPalette.healthSource, style: .soft)
+                Label { Text("Manage Apple Health access").foregroundStyle(.primary) } icon: {
+                    IconTile(systemImage: "heart.text.square", tint: DS.Palette.accent, style: .soft)
                 }
             }
         }
@@ -229,7 +232,7 @@ private struct WorkoutRow: View {
         return HStack(alignment: .top, spacing: DS.Space.m) {
             WorkoutThumbnail(activity: activity, route: s?.route ?? [])
             VStack(alignment: .leading, spacing: DS.Space.xs) {
-                Text(activity).font(.headline).lineLimit(1)
+                Text(activity).font(.headline).fixedSize(horizontal: false, vertical: true)
                 Text(entry.start, format: .dateTime.weekday().month().day().hour().minute())
                     .font(.caption).foregroundStyle(.secondary)
                 FlowLayout(spacing: 10) {
@@ -314,7 +317,7 @@ private struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) -> CGSize {
-        let maxWidth = proposal.width ?? .greatestFiniteMagnitude
+        let maxWidth = proposal.width?.rounded(.down) ?? .greatestFiniteMagnitude
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, widest: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
@@ -325,7 +328,7 @@ private struct FlowLayout: Layout {
             widest = max(widest, x - spacing)
             rowHeight = max(rowHeight, size.height)
         }
-        return CGSize(width: min(maxWidth, widest), height: y + rowHeight)
+        return CGSize(width: min(maxWidth, widest.rounded(.up)), height: (y + rowHeight).rounded(.up))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {

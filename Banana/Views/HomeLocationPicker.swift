@@ -269,7 +269,8 @@ struct HomeLocationPicker: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(result.title).foregroundStyle(.primary)
                                     if !result.subtitle.isEmpty {
-                                        Text(result.subtitle).font(.caption).foregroundStyle(.secondary)
+                                        Text(result.subtitle).font(.subheadline).foregroundStyle(.primary)
+                                            .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)

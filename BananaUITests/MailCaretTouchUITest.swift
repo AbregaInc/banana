@@ -91,8 +91,11 @@ final class MailCaretTouchUITest: MailUITestCase {
         beginReply(to: "q3")
         XCTAssertTrue(waitForCaret(in: MailID.composerBody))
         hideKeyboard()
-        let later = button(MailID.composerSendLater)
-        if !later.isHittable { app.swipeUp() }
+        let options = element(MailID.send + ".options")
+        if !options.isHittable { app.swipeUp() }
+        options.tap()
+        let later = element(MailID.composerSendLater)
+        XCTAssertTrue(later.waitForExistence(timeout: 5))
         later.tap()
         XCTAssertTrue(element(MailID.timePicker).waitForExistence(timeout: 5), "the picker\n\(app.debugDescription)")
         if isPad {

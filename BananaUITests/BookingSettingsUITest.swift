@@ -86,12 +86,32 @@ final class BookingSettingsUITest: XCTestCase {
         app.swipeUp()
         XCTAssertTrue(element(app, "booking.editor.place.zoom").waitForExistence(timeout: 5))
         keep("editor-places")
+        let phone = element(app, "booking.editor.place.phone")
+        let zoom = element(app, "booking.editor.place.zoom")
+        phone.tap()
+        XCTAssertFalse(zoom.isEnabled)
+        XCTAssertEqual(zoom.value as? String, "1")
+        XCTAssertTrue(app.textFields["Zoom link"].exists)
+        keep("editor-required-zoom")
+        phone.tap()
+        XCTAssertTrue(zoom.isEnabled)
 
         let more = element(app, "booking.editor.more")
         for _ in 0..<3 where !more.isHittable { app.swipeUp() }
+        XCTAssertTrue(more.label.contains("Booking limits & time zone"))
         more.tap()
         app.swipeUp()
         keep("editor-more")
+        let zone = element(app, "booking.editor.zone")
+        XCTAssertTrue(zone.waitForExistence(timeout: 5))
+        zone.tap()
+        let search = app.searchFields["Search by city or region"].firstMatch
+        if !search.waitForExistence(timeout: 2) { app.swipeDown() }
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        search.tap()
+        search.typeText("zzznomatch")
+        XCTAssertTrue(element(app, "booking.zone.noMatches").waitForExistence(timeout: 5))
+        keep("zone-no-matches")
     }
 
     func testThePlansShareItemOpensTheShareSheet() throws {

@@ -30,7 +30,7 @@ final class NutritionEntryUITest: XCTestCase {
         let byHand = app.buttons["wellness.manualMeal"]
         XCTAssertTrue(byHand.waitForExistence(timeout: 4), app.debugDescription)
         byHand.tap()
-        let name = app.textFields["foodText.name"]
+        let name = app.foodNameFields.firstMatch
         XCTAssertTrue(name.waitForExistence(timeout: 5), "one blank row, open\n\(app.debugDescription)")
         XCTAssertTrue(app.descendants(matching: .any)["foodText.editor"].exists)
     }

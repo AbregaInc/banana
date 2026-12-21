@@ -670,8 +670,7 @@ private struct MailEmptyState: View {
             } else if feed.shown.remote == .failed {
                 VStack { Text("Mail couldn’t download."); Button("Retry", action: retry) }
             } else {
-                ContentUnavailableView("No downloaded mail", systemImage: "tray",
-                    description: Text("Connect Google and allow Mail above. Downloaded messages will appear here."))
+                ContentUnavailableView("No downloaded messages in \(MailPlacesModel.title(of: scope))", systemImage: "tray")
             }
         } else {
             emptyCheckmark(

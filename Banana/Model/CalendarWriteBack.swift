@@ -169,6 +169,18 @@ final class CalendarWriteBack: ObservableObject {
     }
 
     func refreshCalendars() {
+        #if DEBUG && PI_DEVELOPMENT && os(iOS)
+        if ProcessInfo.processInfo.arguments.contains("--device-design-review"),
+           ProcessInfo.processInfo.arguments.contains("--sample-task-calendars") {
+            calendarAuthorized = true
+            writableCalendars = [
+                WritableCalendar(id: "studio", title: "Planning and operations", sourceTitle: "noor@studio.example"),
+                WritableCalendar(id: "research", title: "Planning and operations", sourceTitle: "noor@research.example"),
+                WritableCalendar(id: "regional", title: "Planning and operations for regional projects", sourceTitle: "noor@studio.example")
+            ]
+            return
+        }
+        #endif
         let google = GoogleCalendarService.shared
         calendarAuthorized = google.isConnected
         guard calendarAuthorized else {

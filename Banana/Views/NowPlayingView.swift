@@ -171,7 +171,7 @@ struct NowPlayingView: View {
             if let name = podcastName {
                 Text(name)
                     .font(.subheadline.weight(.medium))
-                    .foregroundStyle(tint ?? .secondary)
+                    .foregroundStyle(.primary)
                     .lineLimit(1)
             }
         }
@@ -258,6 +258,8 @@ struct NowPlayingView: View {
                 .frame(width: 52, height: 44)
                 .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)
+        .accessibilityIdentifier("player.speed")
         .accessibilityLabel("Speed \(speedLabel(player.speed))")
     }
 
@@ -332,7 +334,7 @@ private struct PlaybackScrubber: View {
                 Text("-" + hhmm(max(0, duration - displayTime)))
             }
             .font(.caption.monospacedDigit())
-            .foregroundStyle(.secondary)
+            .foregroundStyle(.primary)
         }
     }
 

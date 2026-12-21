@@ -242,7 +242,7 @@ struct FoodAmountView: View {
                 FoodAmountControl(amount: $amount, units: units, serving: result.item.serving,
                                   focus: $countFocused, field: true, title: "Amount")
             } footer: {
-                Text(item.serving)
+                if let detail = FoodSearch.portionDetail(amount, saved: item.serving) { Text(detail) }
             }
             Section {
                 NutritionSummary(macros: item.macros, size: .tile)
@@ -273,64 +273,76 @@ struct FoodAmountControl<Focus: Hashable>: View {
     let field: Focus
     var title: String?
 
+    @ScaledMetric(relativeTo: .body) private var fieldWidth: CGFloat = 72
+
     var body: some View {
-        VStack(alignment: .leading, spacing: DS.Space.s) {
-            HStack(spacing: DS.Space.s) {
-                if let title { Text(title).lineLimit(1).fixedSize() }
-                TextField("Amount", value: $amount.count, format: .number.precision(.fractionLength(0...2)))
-                    .multilineTextAlignment(.leading)
-                    .font(.body.monospacedDigit())
-                    .textFieldStyle(.roundedBorder)
-                    .frame(width: 72)
-                    #if os(iOS)
-                    .keyboardType(.decimalPad)
-                    #else
-                    .labelsHidden()
-                    #endif
-                    .focused(focus, equals: field)
-                    #if os(iOS)
-                    .onChange(of: focus.wrappedValue == field) { _, focused in
-                        guard focused else { return }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
-                            guard focus.wrappedValue == field else { return }
-                            UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
-                        }
+        WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs, fitsWidth: true) {
+            if let title { Text(title).frame(minHeight: DS.Row.minHeight) }
+            TextField("Amount", value: $amount.count, format: .number.precision(.fractionLength(0...2)))
+                .multilineTextAlignment(.leading)
+                .font(.body.monospacedDigit())
+                .textFieldStyle(.roundedBorder)
+                .frame(width: min(fieldWidth, 168))
+                .frame(minHeight: DS.Row.minHeight)
+                #if os(iOS)
+                .keyboardType(.decimalPad)
+                #else
+                .labelsHidden()
+                #endif
+                .focused(focus, equals: field)
+                #if os(iOS)
+                .onChange(of: focus.wrappedValue == field) { _, focused in
+                    guard focused else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        guard focus.wrappedValue == field else { return }
+                        UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
                     }
-                    #endif
-                    .accessibilityLabel("Amount")
-                    .accessibilityIdentifier("foodAmount.count")
-                Text(amount.unit == .servings ? (amount.count == 1 ? "serving" : "servings") : FoodSearch.unitChip(amount.unit))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                Spacer(minLength: DS.Space.s)
-                Stepper("Amount", onIncrement: { amount = FoodSearch.stepped(amount, by: 1) },
-                        onDecrement: { amount = FoodSearch.stepped(amount, by: -1) })
-                    .labelsHidden()
-                    .accessibilityIdentifier("foodAmount.stepper")
+                }
+                #endif
+                .accessibilityLabel("Amount")
+                .accessibilityIdentifier("foodAmount.count")
+            unitControl
+            Stepper("Amount", onIncrement: { amount = FoodSearch.stepped(amount, by: 1) },
+                    onDecrement: { amount = FoodSearch.stepped(amount, by: -1) })
+                .labelsHidden()
+                .accessibilityIdentifier("foodAmount.stepper")
+                .frame(minHeight: DS.Row.minHeight)
+        }
+    }
+
+    @ViewBuilder private var unitControl: some View {
+        let name = amount.unit == .servings ? (amount.count == 1 ? "serving" : "servings") : FoodSearch.unitChip(amount.unit)
+        if units.count > 1 {
+            Menu {
+                Picker("Unit", selection: Binding(
+                    get: { amount.unit },
+                    set: { unit in
+                        if unit != amount.unit { amount = FoodSearch.converted(amount, to: unit) }
+                    }
+                )) {
+                    ForEach(units, id: \.self) { unit in
+                        Text(FoodSearch.unitName(unit, serving: serving)).tag(unit)
+                    }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } label: {
+                HStack(spacing: DS.Space.xs) {
+                    Text(name)
+                    Image(systemName: "chevron.up.chevron.down").font(.footnote.weight(.semibold))
+                }
+                .foregroundStyle(DS.Palette.quietText)
+                .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                .contentShape(Rectangle())
             }
-            if units.count > 1 { chips }
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Unit")
+            .accessibilityValue(FoodSearch.unitName(amount.unit, serving: serving))
+            .accessibilityIdentifier("foodAmount.unit")
+        } else {
+            Text(name).foregroundStyle(.secondary).frame(minHeight: DS.Row.minHeight)
         }
-    }
-
-    private var chips: some View {
-        let weights = units.filter { $0 == .grams || $0 == .ounces }
-        let own = units.filter { $0 != .grams && $0 != .ounces }
-        return WrappingLayout(spacing: DS.Space.xs, lineSpacing: DS.Space.xs, fitsWidth: true) {
-            ForEach(weights + own, id: \.self) { chip($0) }
-        }
-    }
-
-    @ViewBuilder private func chip(_ unit: FoodSearch.Amount.Unit) -> some View {
-        let selected = unit == amount.unit
-        let button = Button { amount = FoodSearch.converted(amount, to: unit) } label: {
-            Text(FoodSearch.unitChip(unit)).lineLimit(1)
-        }
-        .controlSize(.small)
-        .buttonBorderShape(.capsule)
-        .accessibilityLabel(FoodSearch.unitName(unit, serving: serving))
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityIdentifier("foodAmount.unit")
-        if selected { button.buttonStyle(.borderedProminent) } else { button.buttonStyle(.bordered) }
     }
 }
 #endif

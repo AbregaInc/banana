@@ -75,7 +75,7 @@ struct CalendarEventArtwork: View {
                     Label(returnCaption,
                           systemImage: "house")
                         .font(DS.Typeface.eventMeta.weight(.semibold))
-                        .foregroundStyle(DS.Palette.travel)
+                        .foregroundStyle(Color.primary)
                         .labelStyle(.titleAndIcon)
                         .lineLimit(1)
                 } else {
@@ -140,7 +140,7 @@ struct CalendarEventArtwork: View {
             if let returnCaption = paint.returnCaption {
                 Label(returnCaption, systemImage: "house")
                 .font(DS.Typeface.small(.semibold, design: .rounded))
-                .foregroundStyle(DS.Palette.travel)
+                .foregroundStyle(Color.primary)
                 .labelStyle(.titleAndIcon)
                 .lineLimit(1)
             } else if height >= 40 {

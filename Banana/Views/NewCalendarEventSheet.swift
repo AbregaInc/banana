@@ -7,6 +7,7 @@ struct NewCalendarEventSheet: View {
     @EnvironmentObject private var occurrences: OccurrenceStore
     @Environment(\.dismiss) private var dismiss
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var title = ""
     @State private var eventStart: Date
     @State private var eventEnd: Date
@@ -477,6 +478,12 @@ struct NewCalendarEventSheet: View {
                     }
                 }
                 .accessibilityIdentifier("event.guestField")
+            if !guestQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text("Guest not added yet. Choose a suggestion or submit an email address.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("event.guestPending")
+            }
             ForEach(guestSuggestions) { person in
                 Button {
                     addGuest(person, for: guestQuery)
@@ -627,14 +634,11 @@ struct NewCalendarEventSheet: View {
             } else {
                 momentField("Starts", selection: $eventStart)
                 momentField("Ends", selection: $eventEnd)
-                HStack(spacing: DS.Space.s) {
-                    Text("Quick duration")
-                    Spacer()
-                    ForEach([30, 45, 60, 120], id: \.self) { minutes in
-                        Button(durationLabel(minutes)) {
-                            eventEnd = eventStart.addingTimeInterval(TimeInterval(minutes * 60))
-                        }
-                        .buttonStyle(.inline)
+                VStack(alignment: .leading, spacing: DS.Space.xs) {
+                    Text("Quick duration").fixedSize(horizontal: false, vertical: true)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: DS.Space.s) { durationButtons }
+                        VStack(alignment: .leading, spacing: DS.Space.s) { durationButtons }
                     }
                 }
             }
@@ -698,39 +702,27 @@ struct NewCalendarEventSheet: View {
 
         guestsSection
 
-        Section("Scheduling") {
-            Picker("Show as", selection: $availability) {
-                ForEach(CalendarEventAvailability.allCases) { choice in
-                    Text(choice.title).tag(choice)
-                }
+        Section {
+            EventSchedulingPicker(title: "Show as", selection: $availability, choices: CalendarEventAvailability.allCases) {
+                Text($0.title)
             }
             .accessibilityIdentifier("event.availability")
-            Picker("Alert", selection: $alertMinutesBefore) {
-                Text("None").tag(-1)
-                Text("At start").tag(0)
-                Text("5 minutes before").tag(5)
-                Text("10 minutes before").tag(10)
-                Text("15 minutes before").tag(15)
-                Text("30 minutes before").tag(30)
-                Text("1 hour before").tag(60)
+            if dynamicTypeSize.isAccessibilitySize {
+                alertPickers.pickerStyle(.inline)
+            } else {
+                alertPickers
             }
-            .accessibilityIdentifier("event.alert")
-            Picker("Second alert", selection: $secondaryAlertMinutesBefore) {
-                Text("None").tag(-1)
-                Text("At start").tag(0)
-                Text("5 minutes before").tag(5)
-                Text("10 minutes before").tag(10)
-                Text("15 minutes before").tag(15)
-                Text("30 minutes before").tag(30)
-                Text("1 hour before").tag(60)
-                Text("1 day before").tag(1_440)
-            }
-            .accessibilityIdentifier("event.secondAlert")
             RepeatPicker(recurrence: $recurrence, start: normalizedStart, isAllDay: isAllDay)
+        } header: {
+            Text("Scheduling")
+        } footer: {
+            Text("“Show as” and alert choices become defaults for new events, even if you cancel.")
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("event.rememberedChoices")
         }
 
         Section("Notes") {
-            NotesField(title: "Notes", text: $notes)
+            NotesField(title: "Notes", text: $notes, hasSectionTitle: true)
                 .accessibilityIdentifier("event.notes")
         }
 
@@ -757,6 +749,40 @@ struct NewCalendarEventSheet: View {
         #else
         MomentField(title, selection: selection)
         #endif
+    }
+
+    @ViewBuilder private var alertPickers: some View {
+        let alerts = EventAlertPresentation(first: alertMinutesBefore, second: secondaryAlertMinutesBefore)
+        EventSchedulingPicker(title: "Alert", selection: $alertMinutesBefore, choices: EventAlertPresentation.newFirstChoices) {
+            Text(EventAlertPresentation.title(for: $0, empty: alerts.emptyFirstChoice))
+        }
+        .accessibilityIdentifier("event.alert")
+        EventSchedulingPicker(title: "Second alert", selection: $secondaryAlertMinutesBefore,
+                              choices: EventAlertPresentation.secondChoices) {
+            Text(EventAlertPresentation.title(for: $0))
+        }
+        .accessibilityIdentifier("event.secondAlert")
+        if let notice = alerts.notice {
+            Text(notice)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier(alerts.hasMatchingTimes ? "event.matchingAlerts" : "event.secondAlertOnly")
+        }
+    }
+
+    private var durationButtons: some View {
+        ForEach([30, 45, 60, 120], id: \.self) { minutes in
+            Button {
+                eventEnd = eventStart.addingTimeInterval(TimeInterval(minutes * 60))
+            } label: {
+                Text(durationLabel(minutes))
+                    .frame(minWidth: DS.Row.minHeight, minHeight: DS.Row.minHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.inline)
+            .accessibilityIdentifier("event.duration.\(minutes)")
+        }
     }
 
     private func durationLabel(_ minutes: Int) -> String {
@@ -952,6 +978,7 @@ struct AuthoringConflictSection: View {
             ForEach(Array(conflicts.prefix(3))) { conflict in
                 HStack {
                     Text(conflict.title).lineLimit(1)
+                        .accessibilityIdentifier("conflict.item.\(conflict.id)")
                     Spacer(minLength: 8)
                     Text(conflict.start, format: .dateTime.hour().minute())
                         .foregroundStyle(.secondary)

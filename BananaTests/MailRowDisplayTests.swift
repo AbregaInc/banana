@@ -74,6 +74,25 @@ final class MailRowDisplayTests: XCTestCase {
         XCTAssertTrue(display(drafted).isSending)
     }
 
+    func testTheCompleteRepeatedSubjectIsTheOnlyOrdinaryPreviewRemoved() {
+        XCTAssertEqual(display(row(subject: "Agenda", snippet: " Agenda ")).snippet, "")
+        XCTAssertEqual(display(row(subject: "Agenda", snippet: "Agenda today")).snippet, "Agenda today")
+        XCTAssertEqual(display(row(subject: "Agenda", snippet: "AGENDA")).snippet, "AGENDA")
+        XCTAssertEqual(display(row(subject: "", snippet: "(no subject)")).snippet, "(no subject)")
+    }
+
+    func testDraftsKeepsTheFirstLineAndOtherMailboxesIdentifyTheDraft() {
+        var message = row(subject: "Agenda", snippet: "Agenda")
+        let dates = MailDateText.Rows(now: now, calendar: utc, locale: us)
+        for line in ["Agenda", "", "Meet at noon"] {
+            message.reason = .draft(firstLine: line)
+            let draft = MailRowDisplay(message, dates: dates, inDrafts: true)
+            XCTAssertEqual(draft.draft, line)
+            XCTAssertFalse(draft.showsDraftPrefix)
+            XCTAssertTrue(MailRowDisplay(message, dates: dates, inDrafts: false).showsDraftPrefix)
+        }
+    }
+
     func testMissingSenderIsExplicitRatherThanAnEmptyHeading() {
         XCTAssertEqual(display(row()).who, "Unknown sender")
         XCTAssertEqual(display(row(people: [person(nil, "")])).who, "Unknown sender")

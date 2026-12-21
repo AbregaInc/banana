@@ -201,6 +201,8 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
 
     var isWritten: Bool { audioFilename.isEmpty }
 
+    var displaysAsWrittenNote: Bool { isWritten && timedWords?.isEmpty != false }
+
     private static let searchStopwords: Set<String> = [
         "and", "or", "the", "with", "for", "about", "from", "in", "on", "of", "to", "my", "me", "notes", "note"
     ]
@@ -211,6 +213,20 @@ struct VoiceNote: Codable, Identifiable, Hashable, Sendable {
             .components(separatedBy: .whitespacesAndNewlines)
             .map { $0.trimmingCharacters(in: .punctuationCharacters).lowercased() }
             .filter { $0.count >= 2 && !searchStopwords.contains($0) && seen.insert($0).inserted }
+    }
+
+    static func visibleMatches(in text: String, terms: [String]) -> [Range<String.Index>] {
+        var matches: [Range<String.Index>] = []
+        for term in terms where !term.isEmpty {
+            var start = text.startIndex
+            while start < text.endIndex,
+                  let range = text.range(of: term, options: .caseInsensitive, range: start..<text.endIndex, locale: .current),
+                  !range.isEmpty {
+                matches.append(range)
+                start = range.upperBound
+            }
+        }
+        return matches
     }
 
     func matchesAllSearchTokens(_ tokens: [String]) -> Bool {

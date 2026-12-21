@@ -14,6 +14,7 @@ struct MailRowDisplay: Equatable, Sendable {
     var hasAttachment: Bool
     var isInvitation: Bool
     var draft: String?
+    var showsDraftPrefix: Bool
     var isSending: Bool
     var scheduled: String?
     var isLate: Bool
@@ -23,7 +24,7 @@ struct MailRowDisplay: Equatable, Sendable {
         self.init(row, dates: MailDateText.Rows(now: now, calendar: calendar, locale: locale))
     }
 
-    init(_ row: MailRow, dates: MailDateText.Rows) {
+    init(_ row: MailRow, dates: MailDateText.Rows, inDrafts: Bool = false) {
         var who = Self.who(for: row)
         if who.isEmpty {
             if case .draft? = row.reason { who = "No recipient" } else { who = "Unknown sender" }
@@ -35,6 +36,7 @@ struct MailRowDisplay: Equatable, Sendable {
         subject = cleaned
         subjectIsPlaceholder = !row.id.isWhatsApp && cleaned == "(no subject)"
         snippet = row.snippet.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        if !subjectIsPlaceholder, !cleaned.isEmpty, snippet == cleaned { snippet = "" }
         date = dates.string(for: row.date)
         isUnread = row.isUnread
         isStarred = row.isStarred
@@ -45,6 +47,7 @@ struct MailRowDisplay: Equatable, Sendable {
         case .draft(let firstLine)?: draft = firstLine
         default: draft = nil
         }
+        showsDraftPrefix = draft != nil && (!inDrafts || row.id.isWhatsApp)
         if case .held? = row.reason { isSending = true } else { isSending = false }
         if case .scheduled(let at, _, let late)? = row.reason {
             scheduled = late ? MailScheduleCopy.late(at, now: dates.now, calendar: dates.calendar, locale: dates.locale)

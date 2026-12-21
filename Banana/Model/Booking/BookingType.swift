@@ -148,6 +148,17 @@ struct BookingSpan: Codable, Hashable, Sendable {
         try c.encode(end)
     }
 
+    static func hoursNotice(_ spans: [BookingSpan], meetingMinutes: Int) -> String? {
+        let ordered = spans.sorted { $0.start < $1.start }
+        if zip(ordered, ordered.dropFirst()).contains(where: { $0.0.end > $0.1.start }) {
+            return "These hours overlap."
+        }
+        if spans.contains(where: { $0.end - $0.start < meetingMinutes }) {
+            return "A time range is shorter than the meeting."
+        }
+        return nil
+    }
+
     var isValid: Bool { start >= 0 && end <= 1440 && start < end }
 }
 

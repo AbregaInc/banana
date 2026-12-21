@@ -84,7 +84,7 @@ struct LiveFilterSearch: View {
     private var field: some View {
         HStack {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Describe what you want to see…", text: $ownSentence)
+            TextField(scope == "mail" ? "Search mail" : "Filter results", text: $ownSentence)
                 .textFieldStyle(.plain)
                 .accessibilityIdentifier(scope == "mail" ? "mail.search.query" : "filters.\(scope).query")
             if !sentence.isEmpty || !filter.isEmpty {

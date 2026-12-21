@@ -1,6 +1,17 @@
 #if !BANANA_PUBLIC
 import Foundation
 
+struct MailStarCommand: Equatable {
+    let addsStar: Bool
+
+    init(_ rows: [MailRow]) {
+        addsStar = rows.isEmpty || rows.contains { !$0.isStarred }
+    }
+
+    var title: String { addsStar ? "Star" : "Unstar" }
+    var icon: String { addsStar ? "star" : "star.fill" }
+}
+
 struct MailArchiveCommand: Equatable {
     let archived: Bool
 
@@ -213,8 +224,7 @@ enum MailAction: Equatable, Sendable {
             let allRead = !rows.isEmpty && rows.allSatisfy { !$0.isUnread }
             return .read(!allRead)
         case .toggleStar:
-            let anyUnstarred = rows.isEmpty || rows.contains { !$0.isStarred }
-            return .star(anyUnstarred)
+            return .star(MailStarCommand(rows).addsStar)
         case .label(let account, let add, let remove):
             return .label(account: account, add: add.map(\.id), remove: remove.map(\.id))
         case .addToPlan, .unsubscribe, .answerInvitation:

@@ -538,26 +538,10 @@ struct PageMenu<Items: View, MenuLabel: View>: View {
         Menu {
             items
             Divider()
-            ShellSettingsMenuItem()
             ReportProblemMenuItem()
         } label: {
             label
         }
-    }
-}
-
-struct ShellSettingsMenuItem: View {
-    @Environment(\.verticalBarShell) private var verticalBarShell
-
-    var body: some View {
-        #if os(iOS)
-        if ShellPage.settingsInPageMenus(verticalBar: verticalBarShell) {
-            Button { PageChrome.shared.showSettings = true } label: {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .accessibilityIdentifier("page.more.settings")
-        }
-        #endif
     }
 }
 
@@ -710,7 +694,12 @@ private struct ShellPageTitle: ViewModifier {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var bodySidebarVisible = false
+}
+
 struct BodyTitleMenu: View {
+    @Environment(\.bodySidebarVisible) private var bodySidebarVisible
     var wide = false
     @ObservedObject private var shell = ShellNavigation.shared
     @ObservedObject private var badges = ActionBadges.shared
@@ -721,7 +710,7 @@ struct BodyTitleMenu: View {
                                nutritionSection: shell.state.nutritionSection, wide: wide)
         let choices = BodyPage.choices(wide: wide, with: modules.effectiveChoice)
         let waiting = badges.counts.food + badges.counts.taken
-        if choices.count > 1 {
+        if choices.count > 1, !bodySidebarVisible {
             PageTitleMenu(title: current.title(wide: wide), badge: waiting, identifier: "body.title") {
                 Picker("Body section", selection: Binding(
                     get: { current },

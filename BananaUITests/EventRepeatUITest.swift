@@ -48,6 +48,25 @@ final class EventRepeatUITest: XCTestCase {
         waitForExpectations(timeout: 4)
     }
 
+    func testDurationButtonsAtAccessibilitySize() {
+        let app = launch(["--new-calendar-event", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"])
+        XCTAssertTrue(app.navigationBars["New event"].waitForExistence(timeout: 8))
+        let buttons = [30, 45, 60, 120].map { app.buttons["event.duration.\($0)"].firstMatch }
+        reveal(buttons[0], in: app)
+        let heading = app.staticTexts["Quick duration"].firstMatch
+        XCTAssertTrue(heading.exists)
+        for button in buttons {
+            XCTAssertTrue(button.exists)
+            XCTAssertGreaterThanOrEqual(button.frame.minY, heading.frame.maxY)
+            XCTAssertGreaterThanOrEqual(button.frame.height, 43.5)
+            XCTAssertGreaterThanOrEqual(button.frame.width, 43.5)
+        }
+        for (first, second) in zip(buttons, buttons.dropFirst()) {
+            XCTAssertFalse(first.frame.intersects(second.frame))
+        }
+        keep(app, "duration-accessibility")
+    }
+
     func testANewEventCanRepeatOnMondayWednesdayAndFriday() {
         let app = launch(["--new-calendar-event"])
         XCTAssertTrue(app.navigationBars["New event"].waitForExistence(timeout: 8))
@@ -73,6 +92,31 @@ final class EventRepeatUITest: XCTestCase {
         keep(app, "New event - weekly on Mon Wed Fri")
         XCTAssertTrue(element(app, "event.repeatDay.WE").isSelected)
         XCTAssertFalse(element(app, "event.repeatDay.TU").isSelected)
+    }
+
+    func testEditorSchedulingMenusExposeSelectionAndKeepBothAlerts() {
+        let app = launch(["--event-editor"])
+        XCTAssertTrue(app.navigationBars["Edit event"].waitForExistence(timeout: 8))
+        func select(_ value: String, in id: String, title: String) {
+            let field = app.buttons["eventEditor." + id].firstMatch
+            reveal(field, in: app)
+            XCTAssertTrue(TouchTarget.reaches(field.frame.height), "\(field.frame)")
+            field.tap()
+            let choice = app.buttons[value].firstMatch
+            XCTAssertTrue(choice.waitForExistence(timeout: 4))
+            choice.tap()
+            waitForLabel(field, containing: [title, value])
+        }
+        select("Free", in: "availability", title: "Show as")
+        select("15 minutes before", in: "alert", title: "Alert")
+        select("15 minutes before", in: "secondAlert", title: "Second alert")
+        let warning = element(app, "eventEditor.matchingAlerts")
+        reveal(warning, in: app)
+        XCTAssertTrue(warning.exists)
+        select("1 day before", in: "secondAlert", title: "Second alert")
+        XCTAssertTrue(waitUntil { !warning.exists })
+        waitForLabel(app.buttons["eventEditor.alert"].firstMatch, containing: ["Alert", "15 minutes before"])
+        keep(app, "Editor - distinct alerts")
     }
 
     func testAnEventsRepeatShowsAndChangesInTheEditor() {

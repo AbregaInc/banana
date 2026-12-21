@@ -86,6 +86,7 @@ final class MailCommandState: ObservableObject {
         var hasComposer: Bool
         var canArchive: Bool
         var canPaneArchive: Bool
+        var star: MailStarCommand
         var canToggleStar: Bool
         var canToggleRead: Bool
         var canSnooze: Bool
@@ -123,6 +124,7 @@ final class MailCommandState: ObservableObject {
             hasComposer: false,
             canArchive: false,
             canPaneArchive: false,
+            star: MailStarCommand([]),
             canToggleStar: false,
             canToggleRead: false,
             canSnooze: false,
@@ -217,6 +219,7 @@ final class MailCommandState: ObservableObject {
         let spamAction: MailAction = currentScope.place == .mailbox(.spam) ? .notSpam : .spam
         let trashAction: MailAction = currentScope.place == .mailbox(.trash) ? .restore : .trash
         let snoozeProbe = MailAction.snooze(until: .distantFuture, ifNoReply: false)
+        let star = model.starCommand()
         let next = Snapshot(
             scope: currentScope,
             targetIsWhatsApp: target?.isWhatsApp == true,
@@ -230,7 +233,8 @@ final class MailCommandState: ObservableObject {
             canPaneArchive: currentPaneWhatsAppID.flatMap { id in
                 paneArchive.map { session.canPerform($0.action, on: id) }
             } ?? false,
-            canToggleStar: session.canPerform(.toggleStar),
+            star: star.command,
+            canToggleStar: session.canPerform(.toggleStar, target: star.target),
             canToggleRead: session.canPerform(.toggleRead),
             canSnooze: session.canPerform(snoozeProbe),
             canSpam: session.canPerform(spamAction),
@@ -809,8 +813,12 @@ final class MailSession {
     }
 
     func canPerform(_ action: MailAction, on id: MailConversationID? = nil) -> Bool {
+        canPerform(action, target: model.actionTarget(for: action, explicit: id))
+    }
+
+    fileprivate func canPerform(_ action: MailAction, target: @autoclosure () -> MailTarget?) -> Bool {
         guard allowsChanges, supportsAction(action) else { return false }
-        guard let target = model.actionTarget(for: action, explicit: id) else { return true }
+        guard let target = target() else { return true }
         if target.containsWhatsApp, !action.supportsWhatsApp { return false }
         return allowsTarget(target)
     }

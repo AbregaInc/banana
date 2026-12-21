@@ -278,7 +278,8 @@ final class WorkoutRecorder: NSObject, ObservableObject {
             isAuthorized = true
             locationManager.requestWhenInUseAuthorization()
         } catch {
-            lastError = "Health permission failed: \(error.localizedDescription)"
+            Logger().error("Health access request failed: \(error.localizedDescription, privacy: .private)")
+            lastError = "Couldn’t request Health access."
         }
     }
 

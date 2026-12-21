@@ -1,6 +1,26 @@
 import XCTest
 
 final class AnchoredTimingUITest: XCTestCase {
+    func testRecurringReminderWithoutTimeOffersDateOnly() {
+        let app = XCUIApplication()
+        app.launchArguments = ["--new-task", "--disable-icloud", "--no-space-sync", "--ui-audit", "-onboardingCompleted", "YES"]
+        app.withoutSpaceSync()
+        app.launch()
+        let schedule = app.switches["Schedule a time"].firstMatch
+        XCTAssertTrue(schedule.waitForExistence(timeout: 20))
+        if schedule.value as? String == "1" {
+            schedule.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        }
+        let recurrence = app.descendants(matching: .any)["task.recurrence"].firstMatch
+        if !recurrence.isHittable { app.swipeUp() }
+        recurrence.tap()
+        app.buttons["Every day"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Date only"].waitForExistence(timeout: 4))
+        XCTAssertFalse(app.buttons["At a time"].exists)
+        XCTAssertTrue(app.buttons["Relative"].exists)
+        XCTAssertFalse(app.staticTexts["Due around"].exists)
+    }
+
     func testTheEditorSaysWhenInWords() {
         let app = XCUIApplication()
         app.launchArguments = ["--wellness", "--wellness-taken", "--supplement-anchored-preview",

@@ -250,7 +250,14 @@ struct MailComposerBox: View {
         .foregroundStyle(.secondary)
     }
 
-    @ViewBuilder private var writingTools: some View {
+    private var writingTools: some View {
+        HStack(spacing: 0) { toolButtons }
+            #if os(iOS)
+            .background(.quaternary, in: Capsule())
+            #endif
+    }
+
+    @ViewBuilder private var toolButtons: some View {
         MailComposerTools(files: model.files, chords: model.chords, format: model.format, isReadOnly: model.isForeign).disabled(model.isForeign)
         if MailDraftAssistant.isAvailable {
             Button {
@@ -522,85 +529,120 @@ private struct MailComposerFieldsBounds: Shape {
 struct MailSendSplitButton: View {
     let session: MailSession
     @ObservedObject var model: MailComposerModel
-    var sendIdentifier = MailID.send
-    var laterIdentifier = MailID.composerSendLater
-    var includeSendAndDone = true
-    var beforeLater: (() -> Void)?
+    @ObservedObject private var navigation: MailNavigation
+    let sendIdentifier: String
+    let laterIdentifier: String
+    let beforeLater: (() -> Void)?
 
-    private var showsArchiveToggle: Bool {
-        includeSendAndDone && model.canSendAndDone && model.schedule == nil
+    init(session: MailSession, model: MailComposerModel, sendIdentifier: String = MailID.send,
+         laterIdentifier: String = MailID.composerSendLater, beforeLater: (() -> Void)? = nil) {
+        self.session = session
+        _model = ObservedObject(wrappedValue: model)
+        _navigation = ObservedObject(wrappedValue: session.navigation)
+        self.sendIdentifier = sendIdentifier
+        self.laterIdentifier = laterIdentifier
+        self.beforeLater = beforeLater
+    }
+
+    private var canChooseArchive: Bool {
+        guard model.schedule == nil, let host = model.host else { return false }
+        return session.canPerform(.sendAndDone, on: host)
+    }
+
+    private var archives: Bool { canChooseArchive && navigation.archiveOnSend }
+
+    private var sendTitle: String {
+        if model.schedule != nil { return MailScheduleCopy.schedule }
+        return archives ? "Send and archive" : "Send"
+    }
+
+    private func schedule() {
+        beforeLater?()
+        model.toggleTimePicker()
     }
 
     var body: some View {
-        if showsArchiveToggle {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: DS.Space.s) {
-                    MailArchiveOnSendToggle(navigation: session.navigation)
-                    primarySendCapsule
-                }
-                .fixedSize()
-                VStack(alignment: .trailing, spacing: DS.Space.xs) {
-                    primarySendCapsule
-                    MailArchiveOnSendToggle(navigation: session.navigation)
-                }
-                .fixedSize()
-            }
-            .background {
-                Button("") { session.sendComposer(thenDone: true) }
-                    .composerShortcut(.return, [.command, .shift])
-                    .disabled(!model.isReady)
-                    .opacity(0)
-                    .frame(width: 0, height: 0)
-                    .accessibilityHidden(true)
-            }
-        } else {
-            primarySendCapsule
-        }
-    }
-
-    private var primarySendCapsule: some View {
         HStack(spacing: 0) {
             Button { session.sendComposer() } label: {
-                Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
-                    .font(.body.weight(.semibold))
-                    .padding(.leading, DS.Space.l)
-                    .padding(.trailing, model.allowsScheduling ? DS.Space.m : DS.Space.l)
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
+                HStack(spacing: DS.Space.xs) {
+                    Text(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
+                        .font(.body.weight(.semibold))
+                    if archives {
+                        Image(systemName: "archivebox")
+                            .font(.body.weight(.medium))
+                            .accessibilityHidden(true)
+                    }
+                }
+                .padding(.leading, DS.Space.l)
+                .padding(.trailing, canChooseArchive || model.allowsScheduling ? DS.Space.m : DS.Space.l)
+                .frame(minHeight: DS.Mail.header)
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .composerShortcut(.return, .command)
-            .accessibilityLabel(model.schedule == nil ? "Send" : MailScheduleCopy.schedule)
+            .accessibilityLabel(Text(sendTitle))
             .accessibilityIdentifier(sendIdentifier)
-            .help(model.schedule == nil ? "Send (\u{2318}Return)" : "Schedule (\u{2318}Return)")
-            laterButton
+            .help("\(sendTitle) (⌘Return)")
+            if canChooseArchive || model.allowsScheduling {
+                Rectangle().fill(.white.opacity(0.6)).frame(width: 1, height: 22)
+                if canChooseArchive {
+                    Menu {
+                        Picker("Default reply action", selection: Binding(
+                            get: { navigation.archiveOnSend },
+                            set: { navigation.setArchiveOnSend($0) }
+                        )) {
+                            Text("Send").tag(false)
+                            Text("Send and archive").tag(true)
+                        }
+                        .pickerStyle(.inline)
+                        if model.allowsScheduling {
+                            Divider()
+                            Button(action: schedule) { Label(MailScheduleCopy.sendLater, systemImage: "clock") }
+                                .accessibilityIdentifier(laterIdentifier)
+                        }
+                    } label: { chevron }
+                    .menuOrder(.fixed)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Send options")
+                    .accessibilityValue(Text(sendTitle))
+                    .accessibilityIdentifier(sendIdentifier + ".options")
+                } else {
+                    Button(action: schedule) { chevron }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(MailScheduleCopy.sendLater)
+                        .accessibilityIdentifier(laterIdentifier)
+                }
+            }
         }
         .foregroundStyle(.white)
         .background(DS.Palette.accent, in: Capsule())
+        .background {
+            if canChooseArchive {
+                Button("") { session.sendComposer(thenDone: true) }
+                    .composerShortcut(.return, [.command, .shift])
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+            if model.allowsScheduling {
+                Button("", action: schedule)
+                    .composerShortcut("l", [.command, .shift])
+                    .frame(width: 0, height: 0)
+                    .opacity(0)
+                    .accessibilityHidden(true)
+            }
+        }
         .fixedSize()
         .disabled(!model.isReady)
         .opacity(model.isReady ? 1 : 0.5)
     }
 
-    @ViewBuilder private var laterButton: some View {
-        if model.allowsScheduling {
-            Rectangle().fill(.white.opacity(0.6)).frame(width: 1, height: 22)
-            Button {
-                beforeLater?()
-                model.toggleTimePicker()
-            } label: {
-                Image(systemName: "chevron.down")
-                    .font(.footnote.weight(.bold))
-                    .padding(.horizontal, DS.Space.m)
-                    .frame(minHeight: 40)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .composerShortcut("l", [.command, .shift])
-            .accessibilityLabel(MailScheduleCopy.sendLater)
-            .accessibilityIdentifier(laterIdentifier)
-            .help("\(MailScheduleCopy.sendLater) (\u{21E7}\u{2318}L)")
-        }
+    private var chevron: some View {
+        Image(systemName: "chevron.down")
+            .font(.footnote.weight(.bold))
+            .frame(minWidth: DS.Row.minHeight, minHeight: DS.Mail.header)
+            .contentShape(Rectangle())
     }
 }
 
@@ -625,7 +667,6 @@ struct MailComposerFoldedField: View {
             .accessibilityIdentifier(MailID.composerFolded)
             MailSendSplitButton(session: session, model: model, sendIdentifier: MailID.composerFoldedSend,
                                 laterIdentifier: MailID.composerFoldedSendLater,
-                                includeSendAndDone: false,
                                 beforeLater: { session.dock(.resume) })
         }
         .padding(.leading, DS.Space.l)
