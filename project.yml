@@ -767,6 +767,7 @@ targets:
       - path: Banana/Model/PlanMode.swift
       - path: Banana/Model/PageChromeRules.swift
       - path: Banana/Model/AppModules.swift
+      - path: Banana/Model/SettingsSearchCatalog.swift
       - path: Banana/Model/Demo/DemoWorkspace.swift
       - path: Banana/Model/Demo/DemoFixtures.swift
       - path: Banana/Model/PlanPrompt.swift

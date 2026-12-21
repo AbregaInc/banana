@@ -2797,7 +2797,7 @@ final class GoogleCalendarService: ObservableObject {
             reconnectReasons[account.id] = reason
             accountsNeedingReconnect.insert(account.id)
             tokenCache[account.id] = nil
-            lastError = "Google signed \(account.email) out\(reason.map { " (\($0))" } ?? ""). Reconnect it in Settings."
+            lastError = GoogleTokenMinter.reconnectGuidance(for: reason)
             throw GoogleCalendarError.notConnected
         }
     }
