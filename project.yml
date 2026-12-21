@@ -789,6 +789,8 @@ targets:
       - path: Shared/CalendarSnapshotKeychain.swift
       - path: Shared/BananaDesign.swift
       - path: Banana/Model/CommandMenuDateParser.swift
+      - path: Banana/Model/MacKeyRouter.swift
+      - path: Banana/Model/MacCommandRegistry.swift
       - path: Banana/Model/GoogleTokenMinter.swift
       - path: Banana/Model/FlightParser.swift
       - path: Banana/Model/AirportTable.swift

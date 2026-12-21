@@ -383,24 +383,38 @@ struct KeyCap: View {
 struct KeyCombo: View {
     let combo: String
 
+    struct Token: Equatable {
+        let text: String
+        let isSeparator: Bool
+    }
+
     var body: some View {
         HStack(spacing: 3) {
-            ForEach(Array(Self.keys(combo).enumerated()), id: \.offset) { _, key in
-                if key == "then" || key == "/" || key == "–" {
-                    Text(key).font(.caption).foregroundStyle(DS.Palette.quietText)
+            ForEach(Array(Self.tokens(combo).enumerated()), id: \.offset) { _, token in
+                if token.isSeparator {
+                    Text(token.text).font(.caption).foregroundStyle(DS.Palette.quietText)
                 } else {
-                    KeyCap(key: key)
+                    KeyCap(key: token.text)
                 }
             }
         }
     }
 
-    static func keys(_ combo: String) -> [String] {
-        combo.split(separator: " ").flatMap { part -> [String] in
+    static func tokens(_ combo: String) -> [Token] {
+        combo.split(separator: " ").flatMap { part -> [Token] in
             let word = String(part)
-            if word.count > 1, word.allSatisfy({ $0.isLetter }) { return [word] }
-            return word.map { String($0) }
+            if word == "then" || word == "/" || word == "–" {
+                return [Token(text: word, isSeparator: true)]
+            }
+            if word.count > 1, word.allSatisfy({ $0.isLetter }) {
+                return [Token(text: word, isSeparator: false)]
+            }
+            return word.map { Token(text: String($0), isSeparator: false) }
         }
+    }
+
+    static func keys(_ combo: String) -> [String] {
+        tokens(combo).map(\.text)
     }
 }
 

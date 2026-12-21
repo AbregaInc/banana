@@ -398,7 +398,10 @@ struct MacRootView: View {
                     Color.black.opacity(0.15)
                         .ignoresSafeArea()
                         .onTapGesture { commands.showsCommandMenu = false }
-                    MacCommandMenu()
+                    MacCommandMenu(
+                        openSettings: { openSettings() },
+                        toggleSidebar: { setRailShown(!railShown) }
+                    )
                         .padding(.top, 90)
                 }
             }
@@ -536,16 +539,12 @@ struct MacCommands: Commands {
     @ObservedObject private var booking = BookingCenter.shared
     @ObservedObject private var modules = ModuleStore.shared
 
-    private var newItemTitle: String {
-        if nav.section != .mail { return "New Event" }
-        #if BANANA_FEATURE_WHATSAPP && BANANA_UNRELEASED
-        return modules.whatsAppEligible ? "New Email" : "New Message"
-        #else
-        return "New Message"
-        #endif
+    private var context: MacCommandContext {
+        MacCommandContext.live(nav: nav, modules: modules, booking: booking)
     }
 
     var body: some Commands {
+        let current = context
         SidebarCommands()
         #if BANANA_DIRECT
         CommandGroup(after: .appInfo) {
@@ -553,97 +552,124 @@ struct MacCommands: Commands {
         }
         #endif
         CommandGroup(replacing: .newItem) {
-            Button(newItemTitle) {
-                #if BANANA_UNRELEASED
-                if nav.section == .mail {
-                    if MessagesInboxController.shared.accountScope == .whatsApp {
-                        MessagesInboxController.shared.accountScope = .all
-                    }
-                    MailSession.existing?.compose()
-                    return
+            if let item = MacCommandRegistry.command(id: "new-item", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
                 }
-                #endif
-                nav.section = .plan
-                NotificationCenter.default.post(name: .macNewEventRequested, object: nil)
+                .macShortcut(item.menuShortcut)
             }
-            .keyboardShortcut("n", modifiers: .command)
-            Button("New Task") {
-                nav.section = .plan
-                NotificationCenter.default.post(name: .macNewTaskRequested, object: nil)
-            }
-            .keyboardShortcut("n", modifiers: [.command, .shift])
-            Divider()
-            ForEach(Array(AppSection.macShortcuts.filter { $0.isShown(with: modules.effectiveChoice) }.prefix(9).enumerated()), id: \.element) { index, section in
-                Button(section.title) { nav.section = section }
-                    .keyboardShortcut(KeyEquivalent(Character(String(index + 1))), modifiers: .command)
+            if let item = MacCommandRegistry.command(id: "new-task", in: current) {
+                Button(item.menuBarTitle) {
+                    nav.section = .plan
+                    NotificationCenter.default.post(name: .macNewTaskRequested, object: nil)
+                }
+                .macShortcut(item.menuShortcut)
             }
             Divider()
-            Button("Refresh Calendar") {
-                nav.section = .plan
-                DiagnosticJournal.shared.record(
-                    operation: "calendar.manualRefresh",
-                    name: "manual refresh",
-                    attributes: ["source": "cmd-r"])
-                NotificationCenter.default.post(name: .macForceRefreshRequested, object: nil)
+            ForEach(MacCommandRegistry.sectionCommands(for: current)) { item in
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
             }
-            .keyboardShortcut("r", modifiers: .command)
-            Button("Morning Briefing") {
-                nav.showMorningBriefing = true
-            }
-            .keyboardShortcut("m", modifiers: [.command, .shift])
             Divider()
-            Button("Command Menu…") {
-                #if BANANA_UNRELEASED
-                if MailSession.existing?.composer?.format.requestLink() == true { return }
-                #endif
-                MacCommandCenter.shared.showsCommandMenu.toggle()
+            if let item = MacCommandRegistry.command(id: "refresh", in: current) {
+                Button(item.menuBarTitle) {
+                    nav.section = .plan
+                    DiagnosticJournal.shared.record(
+                        operation: "calendar.manualRefresh",
+                        name: "manual refresh",
+                        attributes: ["source": "cmd-r"])
+                    NotificationCenter.default.post(name: .macForceRefreshRequested, object: nil)
+                }
+                .macShortcut(item.menuShortcut)
             }
-            .keyboardShortcut("k", modifiers: .command)
-            Button("Keyboard Shortcuts") {
-                MacCommandCenter.shared.showsShortcuts = true
+            if let item = MacCommandRegistry.command(id: "briefing", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
             }
-            .keyboardShortcut("/", modifiers: .command)
-            Button("Join Next Meeting") {
-                MacCommandCenter.shared.perform(.joinNextMeeting)
+            Divider()
+            if let item = MacCommandRegistry.command(id: "command-menu", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
+            }
+            if let item = MacCommandRegistry.command(id: "shortcuts", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
+            }
+            if let item = MacCommandRegistry.command(id: "join", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
             }
         }
         CommandGroup(after: .help) {
-            Button("Report a Problem\u{2026}") { ProblemReportCenter.shared.open() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
+            if let item = MacCommandRegistry.command(id: "report-problem", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
+            }
         }
         CommandGroup(before: .toolbar) {
-            ForEach(MacMenuCommands.views, id: \.title) { item in
-                Button(item.title) { MacCommandCenter.shared.perform(item.action) }
-                    .keyboardShortcut(item.key, modifiers: [.command, .option])
+            ForEach(MacCommandRegistry.viewMenuCommands) { item in
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
             }
             Divider()
         }
         CommandMenu("Go") {
             #if BANANA_UNRELEASED
-            MailBackCommand(inMail: nav.section == .mail)
-            Divider()
+            if let back = MacCommandRegistry.command(id: "mail-back", in: current) {
+                MailBackCommand(inMail: nav.section == .mail, title: back.menuBarTitle, shortcut: back.menuShortcut)
+                Divider()
+            }
             #endif
-            ForEach(MacMenuCommands.go, id: \.title) { item in
-                Button(item.title) { MacCommandCenter.shared.perform(item.action) }
-                    .keyboardShortcut(item.key, modifiers: item.modifiers)
+            ForEach(MacCommandRegistry.goMenuCommands) { item in
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
             }
         }
         CommandGroup(before: .textEditing) {
-            Button(ShellAssistant.isAvailable ? "Search or Ask" : "Search") { ShellSearch.shared.focusRequests.send(true) }
-                .keyboardShortcut("f", modifiers: .command)
-            #if BANANA_AI
-            Button(nav.showsAssistant ? "Hide Chat" : "Show Chat") {
-                nav.togglePanel(.chat)
+            if let item = MacCommandRegistry.command(id: "search", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
             }
-            .keyboardShortcut("j", modifiers: .command)
+            #if BANANA_AI
+            if let item = MacCommandRegistry.command(id: "toggle-chat", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
+            }
             #endif
             Divider()
         }
         CommandMenu("Calendar") {
-            Button("Copy Booking Link") { booking.copyLink() }
-                .keyboardShortcut("l", modifiers: [.command, .shift])
-                .disabled(!booking.canShare)
-            Button("Share Availability\u{2026}") { MacCommandCenter.shared.perform(.shareAvailability) }
+            if let item = MacCommandRegistry.command(id: "booking-link", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+                .macShortcut(item.menuShortcut)
+                .disabled(!item.isEnabledInMenuBar)
+            }
+            if let item = MacCommandRegistry.command(id: "share", in: current) {
+                Button(item.menuBarTitle) {
+                    MacCommandCenter.shared.perform(item.action)
+                }
+            }
         }
     }
 }
@@ -651,13 +677,15 @@ struct MacCommands: Commands {
 #if BANANA_UNRELEASED
 private struct MailBackCommand: View {
     let inMail: Bool
+    let title: String
+    let shortcut: MacShortcut?
     @ObservedObject private var application = MailApplication.shared
 
     var body: some View {
         if let session = application.session {
-            Item(session: session, navigation: session.navigation, inMail: inMail)
+            Item(session: session, navigation: session.navigation, inMail: inMail, title: title, shortcut: shortcut)
         } else {
-            Button("Back") {}.keyboardShortcut("[", modifiers: .command).disabled(true)
+            Button(title) {}.macShortcut(shortcut).disabled(true)
         }
     }
 
@@ -665,37 +693,17 @@ private struct MailBackCommand: View {
         let session: MailSession
         @ObservedObject var navigation: MailNavigation
         let inMail: Bool
+        let title: String
+        let shortcut: MacShortcut?
 
         var body: some View {
-            Button("Back") { session.goBack() }
-                .keyboardShortcut("[", modifiers: .command)
+            Button(title) { session.goBack() }
+                .macShortcut(shortcut)
                 .disabled(!inMail || !session.canGoBack)
         }
     }
 }
 #endif
-
-enum MacMenuCommands {
-    struct Item {
-        let title: String
-        let key: KeyEquivalent
-        var modifiers: EventModifiers = [.command, .option]
-        let action: MacCalendarAction
-    }
-
-    static let views: [Item] = [
-        Item(title: "Day", key: "1", action: .dayView),
-        Item(title: "3 Days", key: "3", action: .span(3)),
-        Item(title: "5 Days", key: "5", action: .span(5)),
-        Item(title: "Week", key: "7", action: .weekView),
-    ]
-
-    static let go: [Item] = [
-        Item(title: "Previous", key: .leftArrow, action: .previousPeriod),
-        Item(title: "Next", key: .rightArrow, action: .nextPeriod),
-        Item(title: "Today", key: "t", modifiers: .command, action: .today),
-    ]
-}
 
 extension Notification.Name {
     static let macForceRefreshRequested = Notification.Name("macForceRefreshRequested")
