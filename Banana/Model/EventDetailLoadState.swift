@@ -65,3 +65,63 @@ enum InvitationReplyDecline {
         guard enqueue(id, meeting.title, accountEmail) != nil else { throw InvitationReplyFailure.couldNotSave }
     }
 }
+
+struct EventRSVPSelectionState: Equatable, Sendable {
+    struct Snapshot: Equatable, Sendable {
+        let reply: MeetingResponse?
+        let declined: Bool
+        let generation: Int
+    }
+
+    private(set) var reply: MeetingResponse?
+    private(set) var declined = false
+    private var generation = 0
+
+    var hasSelection: Bool { reply != nil || declined }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.reply == rhs.reply && lhs.declined == rhs.declined
+    }
+
+    func isSelected(_ rsvp: GoogleCalendarRSVP, fallback: MeetingResponse?) -> Bool {
+        switch rsvp {
+        case .declined:
+            return declined
+        case .accepted:
+            return !declined && (reply ?? fallback) == .accepted
+        case .tentative:
+            return !declined && (reply ?? fallback) == .tentative
+        }
+    }
+
+    @discardableResult
+    mutating func begin(_ rsvp: GoogleCalendarRSVP) -> Snapshot {
+        let previousReply = reply
+        let previousDeclined = declined
+        generation += 1
+        switch rsvp {
+        case .accepted:
+            declined = false
+            reply = .accepted
+        case .tentative:
+            declined = false
+            reply = .tentative
+        case .declined:
+            declined = true
+            reply = nil
+        }
+        return Snapshot(reply: previousReply, declined: previousDeclined, generation: generation)
+    }
+
+    mutating func rollback(to snapshot: Snapshot) {
+        guard generation == snapshot.generation else { return }
+        reply = snapshot.reply
+        declined = snapshot.declined
+    }
+
+    mutating func reset() {
+        generation += 1
+        reply = nil
+        declined = false
+    }
+}

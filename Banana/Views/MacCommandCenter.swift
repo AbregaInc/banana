@@ -72,7 +72,8 @@ final class MacCommandCenter: ObservableObject {
         nav.inspect(pick, explicitly: true)
     }
 
-    func reply(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async {
+    @discardableResult
+    func reply(to meeting: MeetingInfo, with response: GoogleCalendarRSVP) async -> Bool {
         do {
             if response == .declined {
                 try await InvitationReply.decline(meeting)
@@ -85,10 +86,12 @@ final class MacCommandCenter: ObservableObject {
                 lastError = nil
                 ToastCenter.shared.notify(response.confirmation(title: meeting.title))
             }
+            return true
         } catch {
             lastError = error.localizedDescription
             ToastCenter.shared.notify("Couldn\u{2019}t reply: \(error.localizedDescription)")
             NSSound.beep()
+            return false
         }
     }
 }

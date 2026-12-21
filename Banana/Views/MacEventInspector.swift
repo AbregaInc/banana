@@ -7,8 +7,17 @@ struct MacEventInspectorView: View {
     @Environment(\.weekSmartStore) private var smartRef
     @ObservedObject private var nav = MacNavigator.shared
 
-    @State private var details: GoogleCalendarEvent?
+    private struct LoadKey: Equatable {
+        let meetingID: String
+        let attempt: Int
+    }
+
+    @State private var loader = EventDetailLoadTracker<GoogleCalendarEvent>()
+    @State private var loadAttempt = 0
     @State private var notesText: AttributedString?
+    private var details: GoogleCalendarEvent? { loader.details }
+    private var loadState: DetailsLoadState { loader.loadState }
+    private var canEdit: Bool { DetailsLoadState.canEdit(detailsCanEditPersonal: details?.canEditPersonal) }
     @State private var editingGoogle = false
     #if BANANA_MODULE_NOTES && BANANA_FEATURE_VOICE
     @ObservedObject private var noteStore = VoiceNoteStore.shared
@@ -17,7 +26,7 @@ struct MacEventInspectorView: View {
     @State private var askingMeetingNote: VoiceNote?
     #endif
 
-    @State private var reply: MeetingResponse?
+    @State private var rsvpSelection = EventRSVPSelectionState()
 
     var body: some View {
         ScrollView {
@@ -77,12 +86,14 @@ struct MacEventInspectorView: View {
                     .buttonStyle(.primaryPage)
                 }
 
-                if meeting.myResponse != nil || reply != nil {
+                if meeting.myResponse != nil || rsvpSelection.hasSelection {
                     rsvpRow
                 }
 
                 GettingThereView(meeting: meeting)
                     .font(.system(size: 13))
+
+                detailsStatus
 
                 if let attendees = details?.attendees, !attendees.isEmpty {
                     section("Guests · \(attendees.count)") {
@@ -171,9 +182,10 @@ struct MacEventInspectorView: View {
                 }
                 #endif
                 HStack(spacing: DS.Space.m) {
-                    if details?.canEditPersonal != false {
+                    if canEdit {
                         Button("Edit event") { editingGoogle = true }
                             .buttonStyle(.secondary)
+                            .accessibilityIdentifier("mac.eventInspector.edit")
                     }
                     if let link = details?.htmlLink {
                         Link(destination: link) {
@@ -188,7 +200,8 @@ struct MacEventInspectorView: View {
             .frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
         }
         .background(Color(nsColor: .windowBackgroundColor))
-        .task(id: meeting.id) { reply = nil; await reload() }
+        .onChange(of: meeting.id) { rsvpSelection.reset() }
+        .task(id: LoadKey(meetingID: meeting.id, attempt: loadAttempt)) { await reload() }
         .sheet(isPresented: $editingGoogle) {
             GoogleCalendarEventView(meeting: meeting) {
                 Task {
@@ -206,30 +219,66 @@ struct MacEventInspectorView: View {
         #endif
     }
 
+    @ViewBuilder private var detailsStatus: some View {
+        switch loadState {
+        case .loaded:
+            EmptyView()
+        case .loading:
+            HStack(spacing: DS.Space.s) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Loading details\u{2026}")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.system(size: 13))
+            .accessibilityIdentifier("mac.eventInspector.loading")
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: DS.Space.s) {
+                Label {
+                    Text(message)
+                        .foregroundStyle(DS.Palette.danger)
+                } icon: {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(DS.Palette.danger)
+                }
+                .font(.system(size: 13))
+                Button("Retry") { loadAttempt += 1 }
+                    .buttonStyle(.inline)
+                    .accessibilityIdentifier("mac.eventInspector.retry")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("mac.eventInspector.loadError")
+        }
+    }
+
     private var rsvpRow: some View {
-        let current = reply ?? meeting.myResponse
-        return HStack(spacing: DS.Space.m) {
+        HStack(spacing: DS.Space.m) {
             Text("Going?").font(.system(size: 13, weight: .medium))
             Spacer(minLength: DS.Space.s)
             HStack(spacing: DS.Space.xs) {
-                rsvpButton("Yes", .accepted, response: .accepted, current: current)
-                rsvpButton("No", .declined, response: nil, current: current)
-                rsvpButton("Maybe", .tentative, response: .tentative, current: current)
+                rsvpButton("Yes", .accepted)
+                rsvpButton("No", .declined)
+                rsvpButton("Maybe", .tentative)
             }
         }
     }
 
-    private func rsvpButton(_ title: String, _ rsvp: GoogleCalendarRSVP, response: MeetingResponse?,
-                            current: MeetingResponse?) -> some View {
-        let selected = response != nil && response == current
+    private func rsvpButton(_ title: String, _ rsvp: GoogleCalendarRSVP) -> some View {
+        let selected = rsvpSelection.isSelected(rsvp, fallback: meeting.myResponse)
         return Button {
-            if let response { reply = response }
-            MacCommandCenter.shared.perform(.respond(rsvp))
+            let snapshot = rsvpSelection.begin(rsvp)
+            Task {
+                let succeeded = await MacCommandCenter.shared.reply(to: meeting, with: rsvp)
+                if !succeeded {
+                    rsvpSelection.rollback(to: snapshot)
+                }
+            }
         } label: {
             Text(title).fontWeight(selected ? .semibold : .regular)
         }
         .buttonStyle(.secondarySmall)
         .tint(selected ? DS.Palette.accent : .secondary)
+        .disabled(rsvp == .declined && rsvpSelection.declined)
         .help("Reply \(title) (E then \(title.prefix(1)))")
     }
 
@@ -244,11 +293,25 @@ struct MacEventInspectorView: View {
     }
 
     private func reload() async {
-        details = nil
+        loader.beginLoad()
         notesText = nil
-        guard let loaded = try? await GoogleCalendarService.shared.event(for: meeting) else { return }
-        details = loaded
-        notesText = ShowNotes.attributed(loaded.notes)
+        #if DEBUG
+        if SmartScheduleStore.isStoreCapture {
+            loader.markLoadedWithoutDetails()
+            return
+        }
+        #endif
+        do {
+            let loaded = try await GoogleCalendarService.shared.event(for: meeting)
+            guard !Task.isCancelled else { return }
+            loader.finishLoad(loaded)
+            notesText = ShowNotes.attributed(loaded.notes)
+        } catch {
+            loader.failLoad(error, isCancelled: Task.isCancelled)
+            if case .failed = loader.loadState {
+                notesText = nil
+            }
+        }
     }
 
     @ViewBuilder private func statusIcon(_ status: String?) -> some View {
