@@ -171,11 +171,6 @@ final class WellnessStore: ObservableObject {
 
     var latestWorkoutPlan: WorkoutPlan? { workoutPlans.first }
 
-    func nutritionTotals(on date: Date, calendar: Calendar = .current) -> NutritionMacros {
-        meals.filter { calendar.isDate($0.date, inSameDayAs: date) }
-            .reduce(.init()) { $0 + $1.totals }
-    }
-
     func addMeal(_ meal: MealEntry) {
         var sanitized = meal
         sanitized.name = String(sanitized.name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
@@ -364,16 +359,6 @@ final class WellnessStore: ObservableObject {
         for log in fresh { saved(WellnessCloudRecord.dose(log, calendar: calendar)) }
     }
 
-    func backfillDoseDays(calendar: Calendar = .current) {
-        guard supplementLogs.contains(where: { $0.day == nil }) else { return }
-        supplementLogs = supplementLogs.map { log in
-            var log = log
-            if log.day == nil { log.day = WellnessCloudRecord.dayKey(log.date, calendar: calendar) }
-            return log
-        }
-        save()
-    }
-
     func applySpaceChanges(_ changes: WellnessCloudChanges) {
         guard !changes.isEmpty else { return }
         let update = WellnessCloudMerge(changes, meals: meals, supplements: supplements, logs: supplementLogs)
@@ -454,10 +439,6 @@ final class WellnessStore: ObservableObject {
         workoutCompletions = Array(workoutCompletions.prefix(100))
         save()
         ControlChangeReporter.changed(.workoutCompletion, completion.id.uuidString)
-    }
-
-    func lookupLearned(_ name: String) -> FoodCorrection? {
-        FoodCorrectionBook.lookup(name, in: foodCorrections)
     }
 
     func learnedLookup() -> @Sendable (String) -> FoodCorrection? {

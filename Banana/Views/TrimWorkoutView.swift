@@ -180,7 +180,7 @@ struct TrimWorkoutView: View {
         Circle()
             .fill(.white)
             .frame(width: 28, height: 28)
-            .overlay(Circle().stroke(DS.Palette.accent, lineWidth: 3))
+            .overlay { Circle().stroke(DS.Palette.accent, lineWidth: 3) }
             .shadow(radius: 2, y: 1)
             .position(x: min(max(14, x), width - 14), y: 22)
             .gesture(

@@ -37,6 +37,7 @@ final class PlanAttention: ObservableObject {
 struct PlanAttentionChips: View {
     var limit: Int?
     var desktop = false
+    var onOpenRoutine: (Occurrence) -> Void
 
     @ObservedObject private var attention = PlanAttention.shared
     @ObservedObject private var timeline = OccurrenceStore.shared
@@ -48,7 +49,7 @@ struct PlanAttentionChips: View {
     @ObservedObject private var modules = ModuleStore.shared
     @ObservedObject private var timing = AnchoredTimingHub.shared
     @State private var showingAll = false
-    @State private var opening: Occurrence?
+    @State private var routineHandoff = PlanAttentionRoutineHandoff<Occurrence>()
     #if BANANA_MODULE_FOOD
     @State private var reviewing: MealDayRequest?
     #endif
@@ -57,7 +58,16 @@ struct PlanAttentionChips: View {
         let items = PlanAttentionSnapshot.make()
         let chips = items.chips
         let shown = PlanAttentionLine.shown(chips.count, limit: limit)
-        ForEach(chips.prefix(shown.chips)) { chip in
+        let visible = chips.prefix(shown.chips)
+        if let first = visible.first {
+            chipView(first)
+                #if BANANA_MODULE_FOOD
+                .sheet(item: $reviewing) { request in
+                    MealDayReviewView(day: request.day).environmentObject(wellness)
+                }
+                #endif
+        }
+        ForEach(visible.dropFirst()) { chip in
             chipView(chip)
         }
         if shown.more > 0 {
@@ -68,7 +78,19 @@ struct PlanAttentionChips: View {
             }
             .buttonStyle(.inline)
             .accessibilityIdentifier("plan.attention.more")
-            .sheet(isPresented: $showingAll) { PlanAttentionList().toastHost() }
+            .sheet(isPresented: $showingAll, onDismiss: openPendingRoutine) {
+                PlanAttentionList(onOpenRoutine: { occurrence in
+                    routineHandoff.deferOpen(occurrence)
+                    showingAll = false
+                })
+                .toastHost()
+            }
+        }
+    }
+
+    private func openPendingRoutine() {
+        if let occurrence = routineHandoff.take() {
+            onOpenRoutine(occurrence)
         }
     }
 
@@ -83,14 +105,6 @@ struct PlanAttentionChips: View {
                 }
                 #endif
             }
-            .sheet(item: $opening) { occurrence in
-                if let routine = routines.routines.first(where: { $0.id == occurrence.routineID }) {
-                    CueOccurrenceSheet(occurrence: occurrence, routine: routine, plan: nil) { _ in opening = nil }
-                }
-            }
-            #if BANANA_MODULE_FOOD
-            .sheet(item: $reviewing) { request in MealDayReviewView(day: request.day).environmentObject(wellness) }
-            #endif
     }
 
     private func complete(_ chip: PlanAttentionSnapshot.Chip) -> (() -> Void)? {
@@ -106,7 +120,7 @@ struct PlanAttentionChips: View {
 
     private func open(_ chip: PlanAttentionSnapshot.Chip) -> (() -> Void)? {
         switch chip.kind {
-        case .routine(let item): return { opening = item.occurrence }
+        case .routine(let item): return { onOpenRoutine(item.occurrence) }
         #if BANANA_MODULE_FOOD
         case .meal(let meal): return { reviewing = MealDayRequest(day: meal.eatenAt) }
         case .dose: return nil
@@ -169,7 +183,7 @@ private struct AttentionChip: View {
         } else {
             #if os(iOS)
             Capsule().fill(Color(.systemBackground))
-                .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+                .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
             #endif
         }
     }
@@ -266,6 +280,7 @@ struct PlanAttentionSnapshot {
 }
 
 struct PlanAttentionList: View {
+    var onOpenRoutine: (Occurrence) -> Void
     @ObservedObject private var timeline = OccurrenceStore.shared
     @ObservedObject private var routines = RoutineStore.shared
     #if BANANA_MODULE_FOOD
@@ -290,9 +305,16 @@ struct PlanAttentionList: View {
                     if !items.routines.isEmpty {
                         Section("Routines due") {
                             ForEach(items.routines) { item in
-                                attentionRow(item.occurrence.title, detail: ActionItems.dueText(since: item.occurrence.start), icon: item.routine.icon) {
-                                    CueCompletion.toggle(item.occurrence)
-                                }
+                                attentionRow(
+                                    item.occurrence.title,
+                                    detail: ActionItems.dueText(since: item.occurrence.start),
+                                    icon: item.routine.icon,
+                                    complete: { CueCompletion.toggle(item.occurrence) },
+                                    open: {
+                                        onOpenRoutine(item.occurrence)
+                                        dismiss()
+                                    }
+                                )
                                 .accessibilityIdentifier("plan.attention.routine.\(item.routine.id.uuidString)")
                             }
                         }
@@ -317,9 +339,14 @@ struct PlanAttentionList: View {
                     if !items.doses.isEmpty {
                         Section("Taken · due") {
                             ForEach(items.doses) { dose in
-                                attentionRow(dose.supplement.name, detail: ActionItems.dueText(since: dose.due), icon: "pills") {
-                                    wellness.logSupplement(dose.id, status: .taken, at: NutritionDays.doseDate(for: dose.supplement, on: Date()))
-                                }
+                                attentionRow(
+                                    dose.supplement.name,
+                                    detail: ActionItems.dueText(since: dose.due),
+                                    icon: "pills",
+                                    complete: {
+                                        wellness.logSupplement(dose.id, status: .taken, at: NutritionDays.doseDate(for: dose.supplement, on: Date()))
+                                    }
+                                )
                                 .contextMenu {
                                     Button("Mark skipped", systemImage: "xmark.circle") {
                                         wellness.logSupplement(dose.id, status: .skipped, at: NutritionDays.doseDate(for: dose.supplement, on: Date()))
@@ -342,15 +369,39 @@ struct PlanAttentionList: View {
         #endif
     }
 
-    private func attentionRow(_ title: String, detail: String, icon: String, complete: @escaping () -> Void) -> some View {
+    private func attentionRow(_ title: String, detail: String, icon: String,
+                              complete: @escaping () -> Void, open: (() -> Void)? = nil) -> some View {
         HStack(spacing: 12) {
-            Button(action: complete) { Image(systemName: "circle").font(.title2) }
+            Button(action: complete) {
+                Image(systemName: "circle")
+                    .font(.title2)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mark \(title) completed")
+            if let open {
+                Button(action: open) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label(title, systemImage: icon).font(.body)
+                            Text(detail).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
                 .buttonStyle(.plain)
-                .frame(minWidth: 44, minHeight: 44)
-                .accessibilityLabel("Mark \(title) completed")
-            VStack(alignment: .leading, spacing: 3) {
-                Label(title, systemImage: icon).font(.body)
-                Text(detail).font(.caption).foregroundStyle(.secondary)
+                .foregroundStyle(.primary)
+                .accessibilityLabel("Open \(title)")
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(title, systemImage: icon).font(.body)
+                    Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
     }

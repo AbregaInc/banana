@@ -125,7 +125,7 @@ struct MeetingAttendee: Codable, Hashable, Sendable {
     var isCurrentUser: Bool = false
 }
 
-enum MeetingResponse: String, Codable, Hashable {
+enum MeetingResponse: String, Codable, Hashable, Sendable {
     case accepted, tentative, needsAction
 
     init?(googleStatus: String?) {

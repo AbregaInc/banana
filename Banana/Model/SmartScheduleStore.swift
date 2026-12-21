@@ -483,7 +483,6 @@ final class SmartScheduleStore: ObservableObject {
     private var remoteWakePlan: WakePlan?
     private var remoteExcludedCalendars: Set<CalendarIdentity>?
     private var remoteWriteBackExcludedCalendars: Set<CalendarIdentity>?
-    private var changeObserver: NSObjectProtocol?
     private var settingsApplyTask: Task<Void, Never>?
 
     struct CalendarIdentity: Codable, Hashable {

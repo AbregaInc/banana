@@ -8,7 +8,7 @@ struct MailRecipientsView: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
     var compact = false
-    var showsFromRow: Bool? = nil
+    @Environment(\.mailComposerBox) private var box
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -22,7 +22,7 @@ struct MailRecipientsView: View {
                     }
                 }
             }
-            if model.showsFrom, showsFromRow ?? !compact {
+            if model.showsFrom, box != .docked {
                 MailFromRow(model: model)
             }
         }

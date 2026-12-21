@@ -89,7 +89,7 @@ struct TranscriptView: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .opacity(phrase.contains(activeWordIndex) ? 1 : 0.6)
                                 .id(phrase.id)
-                                .background(activeProbe(phrase, viewportHeight: outer.size.height))
+                                .background { activeProbe(phrase, viewportHeight: outer.size.height) }
                                 .onTapGesture { player.seek(to: max(0, phrase.start - 0.15)) }
                         }
                     }

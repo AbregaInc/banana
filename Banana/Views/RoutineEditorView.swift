@@ -215,7 +215,7 @@ struct RoutineEditorView: View {
         HStack(spacing: 10) {
             ForEach(RoutineColor.allCases, id: \.self) { c in
                 Circle().fill(c.color).frame(width: 26, height: 26)
-                    .overlay(Circle().stroke(Color.primary, lineWidth: draft.color == c ? 2.5 : 0).padding(-3))
+                    .overlay { Circle().stroke(Color.primary, lineWidth: draft.color == c ? 2.5 : 0).padding(-3) }
                     .onTapGesture { draft.color = c }
             }
         }
