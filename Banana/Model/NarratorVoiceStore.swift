@@ -88,10 +88,6 @@ final class NarratorVoiceStore: ObservableObject {
         saveSoon()
     }
 
-    func narratorsNeedingAVerdict(from roster: Set<String>) -> Set<String> {
-        roster.filter { narratorGenders[Self.key($0)] == nil }
-    }
-
     private static func legacyReadings(at url: URL) -> [String: Reading]? {
         let candidates = [url] + ((try? FileManager.default.contentsOfDirectory(
             at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)) ?? [])

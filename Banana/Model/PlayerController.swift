@@ -907,7 +907,6 @@ final class PlayerController: ObservableObject {
     }
 
     func goToNextEpisode() { moveEpisode(by: +1) }
-    func goToPreviousEpisode() { moveEpisode(by: -1) }
 
     private var orderedMemo: (key: String, episodes: [String])?
 

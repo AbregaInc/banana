@@ -24,6 +24,4 @@ enum TimeSlot {
         let date = Calendar.current.date(from: comps) ?? Date()
         return formatter.string(from: date)
     }
-
-    static func isHourStart(_ minutesOfDay: Int) -> Bool { minute(minutesOfDay) == 0 }
 }

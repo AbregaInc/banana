@@ -59,41 +59,6 @@ enum NarratorVoiceDetector {
         return mean > 0 ? deviation / mean : 0
     }
 
-    static func spectralFlatness(_ samples: [Float]) -> Float {
-        let count = 4096
-        guard samples.count >= count else { return 0 }
-        let start = (samples.count - count) / 2
-        var windowed = [Float](repeating: 0, count: count)
-        var window = [Float](repeating: 0, count: count)
-        vDSP_hann_window(&window, vDSP_Length(count), Int32(vDSP_HANN_NORM))
-        vDSP_vmul(Array(samples[start..<(start + count)]), 1, window, 1, &windowed, 1, vDSP_Length(count))
-        let log2n = vDSP_Length(log2(Float(count)))
-        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return 0 }
-        defer { vDSP_destroy_fftsetup(setup) }
-        var real = windowed, imaginary = [Float](repeating: 0, count: count)
-        var magnitudes = [Float](repeating: 0, count: count / 2)
-        real.withUnsafeMutableBufferPointer { realPtr in
-            imaginary.withUnsafeMutableBufferPointer { imagPtr in
-                var split = DSPSplitComplex(realp: realPtr.baseAddress!, imagp: imagPtr.baseAddress!)
-                vDSP_fft_zip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
-                vDSP_zvmags(&split, 1, &magnitudes, 1, vDSP_Length(count / 2))
-            }
-        }
-        var count32 = Int32(magnitudes.count)
-        var rooted = [Float](repeating: 0, count: magnitudes.count)
-        vvsqrtf(&rooted, &magnitudes, &count32)
-        var floored = rooted.map { $0 + 1e-12 }
-        var arithmetic: Float = 0
-        vDSP_meanv(floored, 1, &arithmetic, vDSP_Length(floored.count))
-        guard arithmetic > 0 else { return 0 }
-        var logs = [Float](repeating: 0, count: floored.count)
-        var n = Int32(floored.count)
-        vvlogf(&logs, &floored, &n)
-        var meanLog: Float = 0
-        vDSP_meanv(logs, 1, &meanLog, vDSP_Length(logs.count))
-        return exp(meanLog) / arithmetic
-    }
-
     static func pcm(from url: URL, at offset: TimeInterval) async -> [Float]? {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
         let source = file.processingFormat

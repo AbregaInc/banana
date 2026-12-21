@@ -274,7 +274,6 @@ struct MacWeekView: View {
     }()
 
     @State private var visibleSmartRevision = 0
-    @State private var showSettings = false
     @State private var editing: Routine?
     @State private var movingOccurrence: Occurrence?
     @State private var inspectingCue: Occurrence?
@@ -307,13 +306,6 @@ struct MacWeekView: View {
     @State private var draftSelection: MacGridSelection?
     @State private var weekOffset = 0
     @State private var loading = CalendarPageLoading()
-    private static let nativeViewport: Bool = {
-        #if DEBUG
-        !ProcessInfo.processInfo.arguments.contains("--calendar-reference-mac")
-        #else
-        true
-        #endif
-    }()
     @State private var nativeInitialOffset: CGFloat?
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
@@ -642,14 +634,6 @@ struct MacWeekView: View {
         }
         #endif
         visibleSmartRevision &+= 1
-    }
-
-    private var headerLabel: String {
-        if dayMode { return weekOffset == 0 ? "TODAY" : "DAY OF" }
-        if weekSpan.isAlignedWeek {
-            return weekOffset == 0 ? "THIS WEEK" : "WEEK OF"
-        }
-        return weekOffset == 0 ? "NEXT \(weekSpan.rawValue) DAYS" : "\(weekSpan.rawValue) DAYS FROM"
     }
 
     private var plannerPaging: some View {
@@ -3653,7 +3637,6 @@ struct WeekView: View {
         false
         #endif
     }()
-    struct Geo: Equatable { var content: CGFloat; var container: CGFloat }
 
     var body: some View {
 
@@ -4885,14 +4868,6 @@ struct WeekView: View {
     ) {
         let top = min(startY, currentY)
         let bottom = max(startY, currentY)
-        func snappedDate(_ y: CGFloat, rounding: FloatingPointRoundingRule) -> Date {
-            let maximumMinutes = CGFloat(23 * 60 + 55 - startHour * 60)
-            let minutesAtPoint = y / hourHeight * 60
-            let raw = min(maximumMinutes, max(0, minutesAtPoint))
-            let minutes = Int((raw / 5).rounded(rounding)) * 5 + startHour * 60
-            return Calendar.current.date(byAdding: .minute, value: minutes,
-                                         to: Calendar.current.startOfDay(for: day)) ?? day
-        }
         let start = BookingGrid.snappedStart(
             on: day,
             atY: top + CGFloat(startHour * 60) / 60 * hourHeight,
