@@ -59,6 +59,23 @@ import Testing
     })
 }
 
+@Test func flushRetriesAnActiveSnapshotAfterStorageRecovers() throws {
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let journal = DiagnosticJournal(directory: directory)
+    let blocked = directory.appendingPathComponent("active-spans.json")
+    try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+    let span = journal.startSpan("recovery")
+    journal.checkpoint(span, "latest")
+    journal.flush()
+    try FileManager.default.removeItem(at: blocked)
+    journal.flush()
+    let next = DiagnosticJournal(directory: directory)
+    let recovered = next.startProcessSession()
+    #expect(recovered.map(\.lastCheckpoint) == ["latest"])
+    next.flush()
+}
+
 @Test func completedSpanDoesNotBecomeAnIncident() {
     let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent(UUID().uuidString, isDirectory: true)

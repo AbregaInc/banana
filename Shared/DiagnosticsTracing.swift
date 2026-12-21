@@ -183,11 +183,12 @@ public final class DiagnosticJournal: @unchecked Sendable {
     private let uptime: @Sendable () -> TimeInterval
     private let lock = NSLock()
     private let ioQueue = DispatchQueue(
-        label: "com.boris.banana.diagnostics.journal.io",
+        label: "banana.diagnostics.journal.io",
         qos: .utility)
     private let encoder: JSONEncoder
     private var active: [String: ActiveSpanRecord] = [:]
     private var activeDirty = false
+    private var activeWritePending = false
     private var signpostIDs: [String: OSSignpostID] = [:]
     private var processStarted = false
     private var journalHandle: FileHandle?
@@ -583,8 +584,9 @@ public final class DiagnosticJournal: @unchecked Sendable {
     }
 
     private func markActiveDirtyLocked() -> Bool {
-        guard !activeDirty else { return false }
         activeDirty = true
+        guard !activeWritePending else { return false }
+        activeWritePending = true
         return true
     }
 
@@ -641,7 +643,10 @@ public final class DiagnosticJournal: @unchecked Sendable {
         guard let handle = try? FileHandle(forWritingTo: journalURL) else {
             return nil
         }
-        let endOffset = (try? handle.seekToEnd()) ?? 0
+        guard let endOffset = try? handle.seekToEnd() else {
+            try? handle.close()
+            return nil
+        }
         currentBytes = Int(endOffset)
         journalHandle = handle
         return handle
@@ -655,30 +660,18 @@ public final class DiagnosticJournal: @unchecked Sendable {
     }
 
     private func appendDataOnIOQueue(_ data: Data) {
-        if let handle = ensureJournalHandleOnIOQueue() {
+        for _ in 0..<2 {
+            guard let handle = ensureJournalHandleOnIOQueue() else { return }
             do {
                 try handle.write(contentsOf: data)
                 currentBytes += data.count
-            } catch {
-                closeJournalHandleOnIOQueue()
-                guard let reopened = ensureJournalHandleOnIOQueue() else { return }
-                do {
-                    try reopened.write(contentsOf: data)
-                    currentBytes += data.count
-                } catch {
-                    return
-                }
-            }
-        } else {
-            do {
-                try data.write(to: journalURL)
-                currentBytes = data.count
-            } catch {
+                if currentBytes > maxBytes { rotateJournalOnIOQueue() }
                 return
+            } catch {
+                let restored = (try? handle.truncate(atOffset: UInt64(currentBytes))) != nil
+                closeJournalHandleOnIOQueue()
+                if !restored { return }
             }
-        }
-        if currentBytes > maxBytes {
-            rotateJournalOnIOQueue()
         }
     }
 
@@ -703,6 +696,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
 
     private func flushActiveRecordsOnIOQueue() {
         lock.lock()
+        activeWritePending = false
         guard activeDirty else {
             lock.unlock()
             return
@@ -711,9 +705,14 @@ public final class DiagnosticJournal: @unchecked Sendable {
         let snapshot = active
         lock.unlock()
 
-        guard let data = try? encoder.encode(snapshot) else { return }
-        if (try? data.write(to: activeURL, options: .atomic)) != nil {
+        do {
+            let data = try encoder.encode(snapshot)
+            try data.write(to: activeURL, options: .atomic)
             activeWriteCount += 1
+        } catch {
+            lock.lock()
+            activeDirty = true
+            lock.unlock()
         }
     }
 
