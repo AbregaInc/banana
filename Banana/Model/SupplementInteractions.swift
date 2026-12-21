@@ -95,7 +95,6 @@ enum SupplementInteractions {
         var because: String
         var involvesMedication: Bool { a.isMedication || b.isMedication }
 
-        func involves(_ substance: Substance) -> Bool { a == substance || b == substance }
         func other(than substance: Substance) -> Substance { a == substance ? b : a }
     }
 
