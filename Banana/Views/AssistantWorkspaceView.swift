@@ -12,13 +12,14 @@ extension EnvironmentValues {
 
 #if BANANA_AI
 struct WorkspaceObjectHeader: View {
-    enum Status {
-        case draft, saving, saved, saveFailed, submitted, blocked(String), results
+    enum Status: Equatable {
+        case draft, saving, saved, undoing, saveFailed, submitted, blocked(String), results
         var label: String? {
             switch self {
             case .draft: "Draft"
             case .saving: "Saving"
             case .saved: "Saved"
+            case .undoing: "Undoing"
             case .saveFailed: "Save failed"
             case .submitted: "Submitted"
             case .blocked(let reason): reason
@@ -28,7 +29,7 @@ struct WorkspaceObjectHeader: View {
         var symbol: String {
             switch self {
             case .draft: "pencil"
-            case .saving, .submitted: "clock"
+            case .saving, .undoing, .submitted: "clock"
             case .saved: "checkmark.circle.fill"
             case .saveFailed: "exclamationmark.circle"
             case .blocked: "exclamationmark.circle"
@@ -97,6 +98,7 @@ struct AssistantWorkspaceView: View {
     let action: AssistantAction
     var request: String? = nil
     @ObservedObject private var assistant = AssistantStore.shared
+    @ObservedObject private var workspaceDrafts = AssistantStore.shared.workspaceDrafts
     #if BANANA_MODULE_FOOD
     @ObservedObject private var wellness = WellnessStore.shared
     #endif
@@ -107,29 +109,52 @@ struct AssistantWorkspaceView: View {
     #if !BANANA_PUBLIC
     @ObservedObject private var mailAccess = FeatureAccessStore.shared
     #endif
-    @State private var noteText = ""
-    @State private var eventSubmitted = false
-    @State private var taskSaved = false
     @State private var expandedResult: String?
     #if BANANA_MODULE_FOOD
     @State private var editingSaved: MealEntry?
     #endif
-    @State private var actionPhase: ActionPhase = .draft
-    @State private var actionError: String?
-    @State private var scopeChoice = "occurrence"
-    @State private var rsvpChoice = "accepted"
-    @State private var mailToText = ""
-    @State private var mailCcText = ""
-    @State private var mailBccText = ""
-    @State private var mailSubjectText = ""
-    @State private var mailBodyText = ""
-    #if !BANANA_PUBLIC
-    @State private var mailTriageReceipt: MailReceipt?
-    #endif
+    @State private var confirmingDiscard = false
+    @State private var savingMailDraftInComposer: Bool?
     @Environment(\.workspaceChrome) private var chrome
 
-    private enum ActionPhase: Equatable {
-        case draft, saving, saved, failed
+    private var entry: AssistantWorkspaceDraftState.Entry {
+        workspaceDrafts.entry(for: action)
+    }
+
+    private func draftBinding<Value: Equatable>(
+        _ keyPath: WritableKeyPath<AssistantWorkspaceDraftState.Entry, Value>
+    ) -> Binding<Value> {
+        Binding(
+            get: { workspaceDrafts.entry(for: action)[keyPath: keyPath] },
+            set: { newValue in
+                workspaceDrafts.update(for: action) { draft in
+                    guard draft.canEdit else { return }
+                    draft[keyPath: keyPath] = newValue
+                }
+            }
+        )
+    }
+
+    private var hasUnsavedEdits: Bool {
+        status != .saved && status != .submitted && entry.isDirty
+    }
+
+    private func requestDismiss() {
+        if hasUnsavedEdits {
+            confirmingDiscard = true
+        } else {
+            Task { await assistant.dismissWorkspace(actionID: action.id) }
+        }
+    }
+
+    @ViewBuilder private func actionButtonLabel(_ title: String, inProgress: Bool) -> some View {
+        HStack(spacing: 6) {
+            if inProgress {
+                ProgressView()
+                    .controlSize(.small)
+            }
+            Text(title)
+        }
     }
 
     #if BANANA_MODULE_FOOD
@@ -150,15 +175,13 @@ struct AssistantWorkspaceView: View {
         case .failed: .saveFailed
         case nil:
             if let id = UUID(uuidString: action.id), calendarWrites.hasAssistantReceipt(id) { .saved }
-            else { eventSubmitted ? .submitted : .draft }
+            else { entry.eventSubmitted ? .submitted : .draft }
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            WorkspaceObjectHeader(title: title, status: status, request: request) {
-                Task { await assistant.dismissWorkspace(actionID: action.id) }
-            }
+            WorkspaceObjectHeader(title: title, status: status, request: request, dismiss: requestDismiss)
             switch action.kind {
             #if !BANANA_MODULE_FOOD
             case .meal: EmptyView()
@@ -188,7 +211,9 @@ struct AssistantWorkspaceView: View {
                     }
                     Button("Show in Plan") { open("plan") }
                 } else {
-                    NewCalendarEventSheet(assistantDraft: action, words: action.sourceRequest, embedded: true) { eventSubmitted = true }
+                    NewCalendarEventSheet(assistantDraft: action, words: action.sourceRequest, embedded: true) {
+                        workspaceDrafts.update(for: action) { $0.eventSubmitted = true }
+                    }
                         .environmentObject(OccurrenceStore.shared)
                         .disabled(assistant.busy)
                 }
@@ -208,25 +233,26 @@ struct AssistantWorkspaceView: View {
                     Text(savedNote.transcript ?? "").textSelection(.enabled)
                     Button("Show in Notes") { open("notes", itemID: "note:\(savedNote.id)") }
                 } else {
-                    draftEditor("Note text", text: $noteText)
+                    draftEditor("Note text", text: draftBinding(\.noteText))
                         .accessibilityIdentifier("assistant.workspace.noteText")
-                        .onAppear { noteText = action.notes ?? "" }
                     Button("Save note") {
                         do {
                             guard let id = UUID(uuidString: action.id) else { return }
-                            try noteStore.addAssistantNote(id: id, text: noteText)
+                            try noteStore.addAssistantNote(id: id, text: entry.noteText)
                         } catch { assistant.error = error.localizedDescription }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(assistant.busy || noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(assistant.busy || entry.noteText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("assistant.note.save")
                 }
             #endif
             case .task:
-                if taskSaved {
+                if entry.taskSaved {
                     Button("Show in Plan") { open("plan") }
                 } else {
-                    NewTaskSheet(assistantDraft: action, embedded: true) { taskSaved = true }
+                    NewTaskSheet(assistantDraft: action, embedded: true) {
+                        workspaceDrafts.update(for: action) { $0.taskSaved = true }
+                    }
                         .environmentObject(OccurrenceStore.shared)
                         .environmentObject(SmartScheduleStore.shared)
                         .disabled(assistant.busy)
@@ -239,14 +265,21 @@ struct AssistantWorkspaceView: View {
                     .accessibilityIdentifier("assistant.workspace.openPage")
             }
         }
-        .onAppear { seedActionState() }
         .toolbar {
             if chrome == .sheetToolbar && status.isDraft {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Discard", role: .destructive) { Task { await assistant.dismissWorkspace(actionID: action.id) } }
+                    Button("Discard", role: .destructive, action: requestDismiss)
                         .accessibilityIdentifier("assistant.workspace.dismiss")
                 }
             }
+        }
+        .confirmationDialog("Discard unsaved edits?", isPresented: $confirmingDiscard, titleVisibility: .visible) {
+            Button("Discard edits", role: .destructive) {
+                Task { await assistant.dismissWorkspace(actionID: action.id) }
+            }
+            Button("Keep open", role: .cancel) {}
+        } message: {
+            Text("Closing this draft will discard your changes.")
         }
         #if BANANA_MODULE_FOOD
         .sheet(item: $editingSaved) { meal in
@@ -316,23 +349,25 @@ struct AssistantWorkspaceView: View {
         #else
         case .note: return .draft
         #endif
-        case .task: return taskSaved ? .saved : .draft
+        case .task: return entry.taskSaved ? .saved : .draft
         case .event: return eventStatus
         case .eventUpdate, .eventCancel, .eventRsvp:
-            return headerStatus(from: actionPhase, blockedMessage: nil)
+            return headerStatus(from: entry.phase, blockedMessage: nil)
         case .mailDraft, .mailTriage:
-            if actionPhase == .saved { return .saved }
-            return headerStatus(from: actionPhase, blockedMessage: canAccessMailDraft ? nil : "Email access changed")
+            if entry.phase == .saved { return .saved }
+            if entry.phase == .undoing { return .undoing }
+            return headerStatus(from: entry.phase, blockedMessage: canAccessMailDraft ? nil : "Email access changed")
         case .search, .navigation: return .results
         }
     }
 
-    private func headerStatus(from phase: ActionPhase, blockedMessage: String?) -> WorkspaceObjectHeader.Status {
+    private func headerStatus(from phase: AssistantWorkspaceDraftState.Phase, blockedMessage: String?) -> WorkspaceObjectHeader.Status {
         if let blockedMessage { return .blocked(blockedMessage) }
         switch phase {
         case .draft: return .draft
         case .saving: return .saving
         case .saved: return .saved
+        case .undoing: return .undoing
         case .failed: return .saveFailed
         }
     }
@@ -367,26 +402,29 @@ struct AssistantWorkspaceView: View {
             if let removed = action.removedGuests, !removed.isEmpty {
                 Text("Remove: \(removed.joined(separator: ", "))").font(.subheadline).foregroundStyle(.secondary)
             }
-            if action.isRecurring == true && action.recurrenceRule == nil && actionPhase != .saved {
+            let phase = entry.phase
+            if action.isRecurring == true && action.recurrenceRule == nil && phase != .saved {
                 scopePicker(allowFollowing: (action.guestCount ?? 0) == 0 && (action.addedGuests?.isEmpty ?? true) && (action.removedGuests?.isEmpty ?? true))
             }
-            if let actionError {
+            if let actionError = entry.actionError {
                 Text(actionError).font(.footnote).foregroundStyle(.orange)
             }
-            if actionPhase == .saved {
+            if phase == .saved {
                 Button("Show in Plan") { openEventInPlan() }
                     .accessibilityIdentifier("assistant.workspace.eventUpdate.showPlan")
             } else {
                 HStack(spacing: 12) {
-                    Button(actionPhase == .failed ? "Retry" : "Save Changes") {
+                    Button {
                         Task { await commitEventUpdate() }
+                    } label: {
+                        actionButtonLabel(phase == .failed ? "Retry" : "Save Changes", inProgress: phase == .saving)
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(assistant.busy || actionPhase == .saving)
+                    .disabled(assistant.busy || phase == .saving)
                     .accessibilityIdentifier("assistant.workspace.eventUpdate.confirm")
                     Button("Open in Editor") { openEventInPlan() }
                         .buttonStyle(.bordered)
-                        .disabled(assistant.busy || actionPhase == .saving)
+                        .disabled(assistant.busy || phase == .saving)
                         .accessibilityIdentifier("assistant.workspace.eventUpdate.openEditor")
                 }
             }
@@ -408,21 +446,24 @@ struct AssistantWorkspaceView: View {
             if let guestCount = action.guestCount, guestCount > 0 {
                 Text("Notifies \(guestCount) guest\(guestCount == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
             }
-            if action.isRecurring == true && actionPhase != .saved {
+            let phase = entry.phase
+            if action.isRecurring == true && phase != .saved {
                 scopePicker(allowFollowing: true)
             }
-            if let actionError {
+            if let actionError = entry.actionError {
                 Text(actionError).font(.footnote).foregroundStyle(.orange)
             }
-            if actionPhase == .saved {
+            if phase == .saved {
                 Button("Show in Plan") { open(AppSection.plan.rawValue) }
                     .accessibilityIdentifier("assistant.workspace.eventCancel.showPlan")
             } else {
-                Button(actionPhase == .failed ? "Retry" : "Cancel Event", role: .destructive) {
+                Button(role: .destructive) {
                     Task { await commitEventCancel() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : "Cancel Event", inProgress: phase == .saving)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(assistant.busy || actionPhase == .saving)
+                .disabled(assistant.busy || phase == .saving)
                 .accessibilityIdentifier("assistant.workspace.eventCancel.confirm")
             }
         }
@@ -440,30 +481,33 @@ struct AssistantWorkspaceView: View {
             if let original = action.originalRsvp, !original.isEmpty {
                 Text("Current: \(rsvpDisplayName(original))").font(.footnote).foregroundStyle(.secondary)
             }
-            if actionPhase != .saved {
-                Picker("RSVP", selection: $rsvpChoice) {
+            let phase = entry.phase
+            if phase != .saved {
+                Picker("RSVP", selection: draftBinding(\.rsvpChoice)) {
                     Text("Going").tag("accepted")
                     Text("Maybe").tag("tentative")
                     Text("Decline").tag("declined")
                 }
                 .pickerStyle(.segmented)
-                .disabled(assistant.busy || actionPhase == .saving)
+                .disabled(assistant.busy || phase == .saving)
                 .accessibilityIdentifier("assistant.workspace.eventRsvp.picker")
             }
-            if let actionError {
+            if let actionError = entry.actionError {
                 Text(actionError).font(.footnote).foregroundStyle(.orange)
             }
-            if actionPhase == .saved {
-                let confirmed = GoogleCalendarRSVP(rawValue: rsvpChoice)?.confirmation(title: action.title) ?? "RSVP sent"
+            if phase == .saved {
+                let confirmed = GoogleCalendarRSVP(rawValue: entry.rsvpChoice)?.confirmation(title: action.title) ?? "RSVP sent"
                 Text(confirmed).font(.subheadline)
                 Button("Show in Plan") { openEventInPlan() }
                     .accessibilityIdentifier("assistant.workspace.eventRsvp.showPlan")
             } else {
-                Button(actionPhase == .failed ? "Retry" : "Send RSVP") {
+                Button {
                     Task { await commitEventRSVP() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : "Send RSVP", inProgress: phase == .saving)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(assistant.busy || actionPhase == .saving)
+                .disabled(assistant.busy || phase == .saving)
                 .accessibilityIdentifier("assistant.workspace.eventRsvp.confirm")
             }
         }
@@ -507,23 +551,25 @@ struct AssistantWorkspaceView: View {
 
     @ViewBuilder private var mailDraftContent: some View {
         #if !BANANA_PUBLIC
-        if actionPhase == .saved {
+        let current = entry
+        let phase = current.phase
+        if phase == .saved {
             Button("Open Email") { open(AppSection.mail.rawValue) }
                 .accessibilityIdentifier("assistant.workspace.mailDraft.openMail")
         } else {
             VStack(alignment: .leading, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) {
-                    recipientField("To", text: $mailToText)
-                    if !(action.mailCc ?? []).isEmpty || !mailCcText.isEmpty {
+                    recipientField("To", text: draftBinding(\.mailToText))
+                    if !(action.mailCc ?? []).isEmpty || !current.mailCcText.isEmpty {
                         Divider().padding(.leading, DS.Space.m)
-                        recipientField("Cc", text: $mailCcText)
+                        recipientField("Cc", text: draftBinding(\.mailCcText))
                     }
-                    if !(action.mailBcc ?? []).isEmpty || !mailBccText.isEmpty {
+                    if !(action.mailBcc ?? []).isEmpty || !current.mailBccText.isEmpty {
                         Divider().padding(.leading, DS.Space.m)
-                        recipientField("Bcc", text: $mailBccText)
+                        recipientField("Bcc", text: draftBinding(\.mailBccText))
                     }
                     Divider().padding(.leading, DS.Space.m)
-                    mailDraftField("Subject", text: $mailSubjectText)
+                    mailDraftField("Subject", text: draftBinding(\.mailSubjectText))
                         .accessibilityIdentifier("assistant.workspace.mailDraft.subject")
                 }
                 .background(.background, in: .rect(cornerRadius: DS.Radius.control))
@@ -532,22 +578,31 @@ struct AssistantWorkspaceView: View {
                         .strokeBorder(DS.Palette.separator)
                         .allowsHitTesting(false)
                 }
-                draftEditor("Message body", text: $mailBodyText)
+                draftEditor("Message body", text: draftBinding(\.mailBodyText))
                     .accessibilityIdentifier("assistant.workspace.mailDraft.body")
-                if let actionError {
+                if let actionError = current.actionError {
                     Text(actionError).font(.footnote).foregroundStyle(.orange)
                 }
                 HStack(spacing: 12) {
-                    Button("Open in Mail") { Task { await commitMailDraft(openInComposer: true) } }
+                    Button {
+                        Task { await commitMailDraft(openInComposer: true) }
+                    } label: {
+                        actionButtonLabel("Open in Mail", inProgress: phase == .saving && savingMailDraftInComposer != false)
+                    }
                         .buttonStyle(.borderedProminent)
-                        .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                        .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
                         .accessibilityIdentifier("assistant.workspace.mailDraft.openComposer")
-                    Button("Save Draft") { Task { await commitMailDraft(openInComposer: false) } }
+                    Button {
+                        Task { await commitMailDraft(openInComposer: false) }
+                    } label: {
+                        actionButtonLabel("Save Draft", inProgress: phase == .saving && savingMailDraftInComposer != true)
+                    }
                         .buttonStyle(.bordered)
-                        .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                        .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
                         .accessibilityIdentifier("assistant.workspace.mailDraft.save")
                 }
             }
+            .disabled(!current.canEdit)
         }
         #else
         Text("Email isn’t available in this build.").foregroundStyle(.secondary)
@@ -556,6 +611,8 @@ struct AssistantWorkspaceView: View {
 
     @ViewBuilder private var mailTriageContent: some View {
         #if !BANANA_PUBLIC
+        let current = entry
+        let phase = current.phase
         let targets = action.mailTargets ?? []
         VStack(alignment: .leading, spacing: 8) {
             if let label = action.mailTriageLabel, !label.isEmpty {
@@ -573,32 +630,34 @@ struct AssistantWorkspaceView: View {
                     Text("\(target.sender) · \(target.date)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
-            if let actionError {
+            if let actionError = current.actionError {
                 Text(actionError).font(.footnote).foregroundStyle(.orange)
             }
-            if actionPhase == .saved {
+            if phase == .saved || phase == .undoing {
                 HStack(spacing: 12) {
-                    if let receipt = mailTriageReceipt {
-                        Button("Undo") {
-                            Task {
-                                await AssistantWorkspace.undoMailTriage(receipt)
-                                mailTriageReceipt = nil
-                                actionPhase = .draft
-                            }
+                    if current.mailTriageReceipt != nil {
+                        Button {
+                            Task { await undoMailTriage() }
+                        } label: {
+                            actionButtonLabel("Undo", inProgress: phase == .undoing)
                         }
                         .buttonStyle(.bordered)
+                        .disabled(assistant.busy || phase == .undoing)
                         .accessibilityIdentifier("assistant.workspace.mailTriage.undo")
                     }
                     Button("Open Email") { open(AppSection.mail.rawValue) }
+                        .disabled(phase == .undoing)
                         .accessibilityIdentifier("assistant.workspace.mailTriage.openMail")
                 }
             } else {
                 let isDestructive = action.mailTriageAction == "trash" || action.mailTriageAction == "unsubscribe"
-                Button(actionPhase == .failed ? "Retry" : "Confirm", role: isDestructive ? .destructive : nil) {
+                Button(role: isDestructive ? .destructive : nil) {
                     Task { await commitMailTriage() }
+                } label: {
+                    actionButtonLabel(phase == .failed ? "Retry" : "Confirm", inProgress: phase == .saving)
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(assistant.busy || actionPhase == .saving || !canAccessMailDraft)
+                .disabled(assistant.busy || phase == .saving || !canAccessMailDraft)
                 .accessibilityIdentifier("assistant.workspace.mailTriage.confirm")
             }
         }
@@ -619,7 +678,7 @@ struct AssistantWorkspaceView: View {
     }
 
     @ViewBuilder private func scopePicker(allowFollowing: Bool) -> some View {
-        Picker("Apply to", selection: $scopeChoice) {
+        Picker("Apply to", selection: draftBinding(\.scopeChoice)) {
             Text("This event").tag("occurrence")
             if allowFollowing {
                 Text("This & following").tag("this_and_following")
@@ -627,28 +686,12 @@ struct AssistantWorkspaceView: View {
             Text("All events").tag("series")
         }
         .pickerStyle(.segmented)
-        .disabled(assistant.busy || actionPhase == .saving)
+        .disabled(assistant.busy || entry.phase == .saving)
         .accessibilityIdentifier("assistant.workspace.eventScope")
     }
 
-    private func seedActionState() {
-        if let scope = action.editScope, ["occurrence", "this_and_following", "series"].contains(scope) {
-            scopeChoice = scope
-        }
-        if let rsvp = action.rsvpResponse, ["accepted", "tentative", "declined"].contains(rsvp) {
-            rsvpChoice = rsvp
-        }
-        if action.kind == .mailDraft {
-            mailToText = (action.mailTo ?? []).joined(separator: ", ")
-            mailCcText = (action.mailCc ?? []).joined(separator: ", ")
-            mailBccText = (action.mailBcc ?? []).joined(separator: ", ")
-            mailSubjectText = action.mailSubject ?? action.title
-            mailBodyText = action.mailBody ?? ""
-        }
-    }
-
     private var selectedCalendarScope: GoogleCalendarEventScope {
-        switch scopeChoice {
+        switch entry.scopeChoice {
         case "series": return .series
         case "this_and_following": return .thisAndFollowing
         default: return .occurrence
@@ -656,39 +699,63 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitEventUpdate() async {
-        actionPhase = .saving
-        actionError = nil
+        guard entry.canEdit else { return }
+        let scope = selectedCalendarScope
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
         do {
-            try await AssistantWorkspace.executeEventUpdate(action, scope: selectedCalendarScope)
-            actionPhase = .saved
+            try await AssistantWorkspace.executeEventUpdate(action, scope: scope)
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.phase = .saved
+            }
         } catch {
-            actionError = error.localizedDescription
-            actionPhase = .failed
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
         }
     }
 
     private func commitEventCancel() async {
-        actionPhase = .saving
-        actionError = nil
+        guard entry.canEdit else { return }
+        let scope = selectedCalendarScope
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
         do {
-            try await AssistantWorkspace.executeEventCancel(action, scope: selectedCalendarScope)
-            actionPhase = .saved
+            try await AssistantWorkspace.executeEventCancel(action, scope: scope)
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.phase = .saved
+            }
         } catch {
-            actionError = error.localizedDescription
-            actionPhase = .failed
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
         }
     }
 
     private func commitEventRSVP() async {
-        actionPhase = .saving
-        actionError = nil
+        guard entry.canEdit else { return }
+        let choice = entry.rsvpChoice
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
         do {
-            let response = GoogleCalendarRSVP(rawValue: rsvpChoice) ?? .accepted
+            let response = GoogleCalendarRSVP(rawValue: choice) ?? .accepted
             try await AssistantWorkspace.executeEventRSVP(action, response: response)
-            actionPhase = .saved
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.phase = .saved
+            }
         } catch {
-            actionError = error.localizedDescription
-            actionPhase = .failed
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
         }
     }
 
@@ -700,29 +767,53 @@ struct AssistantWorkspaceView: View {
     }
 
     private func commitMailDraft(openInComposer: Bool) async {
-        actionPhase = .saving
-        actionError = nil
+        let current = entry
+        guard current.canEdit else { return }
+        savingMailDraftInComposer = openInComposer
+        defer { savingMailDraftInComposer = nil }
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
         do {
-            let reviewed = MailReviewedDraft(to: parseEmailField(mailToText), cc: parseEmailField(mailCcText),
-                bcc: parseEmailField(mailBccText), subject: mailSubjectText.trimmingCharacters(in: .whitespacesAndNewlines),
-                body: mailBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
+            let reviewed = MailReviewedDraft(to: parseEmailField(current.mailToText), cc: parseEmailField(current.mailCcText),
+                bcc: parseEmailField(current.mailBccText), subject: current.mailSubjectText.trimmingCharacters(in: .whitespacesAndNewlines),
+                body: current.mailBodyText.trimmingCharacters(in: .whitespacesAndNewlines))
             _ = try await AssistantWorkspace.saveMailDraft(action, reviewed: reviewed, openInComposer: openInComposer)
-            actionPhase = .saved
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.phase = .saved
+            }
         } catch {
-            actionError = error.localizedDescription
-            actionPhase = .failed
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
         }
     }
 
     private func commitMailTriage() async {
-        actionPhase = .saving
-        actionError = nil
+        guard entry.canEdit else { return }
+        workspaceDrafts.update(for: action) { draft in
+            draft.phase = .saving
+            draft.actionError = nil
+        }
         do {
-            mailTriageReceipt = try await AssistantWorkspace.executeMailTriage(action)
-            actionPhase = .saved
+            let receipt = try await AssistantWorkspace.executeMailTriage(action)
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.mailTriageReceipt = receipt
+                draft.phase = .saved
+            }
         } catch {
-            actionError = error.localizedDescription
-            actionPhase = .failed
+            workspaceDrafts.updateIfPresent(for: action.id) { draft in
+                draft.actionError = error.localizedDescription
+                draft.phase = .failed
+            }
+        }
+    }
+
+    private func undoMailTriage() async {
+        await workspaceDrafts.undoMailTriage(for: action) { receipt in
+            await AssistantWorkspace.undoMailTriage(receipt)
         }
     }
     #endif
