@@ -500,6 +500,106 @@ final class DesktopLinkAndSyncTests: XCTestCase {
         )
     }
 
+    func testCloudRelayV1AndV2FrameBoundaryErrors() throws {
+        func assertInvalidMessage<T>(_ expression: () throws -> T) {
+            XCTAssertThrowsError(try expression()) { error in
+                guard case .invalidMessage = error as? DesktopPeerLink.Failure else {
+                    XCTFail("Expected DesktopPeerLink.Failure.invalidMessage, got \(error)")
+                    return
+                }
+            }
+        }
+
+        let pairing = DesktopPeerLink.Pairing()
+        let macKey = Curve25519.KeyAgreement.PrivateKey()
+        let phoneKey = Curve25519.KeyAgreement.PrivateKey()
+        let id = DesktopCloudRelay.nonce()
+        let otherID = DesktopCloudRelay.nonce()
+        let challenge = DesktopCloudRelay.nonce()
+        let invalidID = "bad"
+        let uppercaseID = String(repeating: "A", count: 32)
+        let invalidChallenge = "not-a-valid-challenge"
+
+        let request = DesktopPeerLink.Request("desktop.hello.v1", payload: "hello")
+        let chunk = DesktopPeerLink.Response(payload: "chunk", error: nil, kind: "delta")
+        let response = DesktopPeerLink.Response(payload: "ready", error: nil)
+
+        let v1RequestFrame = try DesktopCloudRelay.seal(request, id: id, challenge: challenge, pairing: pairing, response: false)
+        let v1ChunkFrame = try DesktopCloudRelay.sealChunk(chunk, id: id, challenge: challenge, pairing: pairing)
+
+        let (v2RequestFrame, clientSession) = try DesktopCloudRelay.sealRequestV2(
+            request,
+            id: id,
+            challenge: challenge,
+            clientPrivateKey: phoneKey,
+            hostPublicKey: macKey.publicKey
+        )
+        let openedV2 = try DesktopCloudRelay.openRequestV2(
+            frame: v2RequestFrame,
+            id: id,
+            challenge: challenge,
+            hostPrivateKey: macKey
+        ) { _ in .allowed }
+        let v2ChunkFrame = try DesktopCloudRelay.sealChunkV2(chunk, id: id, sequence: 0, session: openedV2.session)
+        let v2ResponseFrame = try DesktopCloudRelay.sealResponseV2(response, id: id, session: openedV2.session)
+
+        for badID in [invalidID, uppercaseID] {
+            assertInvalidMessage { try DesktopCloudRelay.seal(request, id: badID, challenge: challenge, pairing: pairing, response: false) }
+            assertInvalidMessage { try DesktopCloudRelay.sealChunk(chunk, id: badID, challenge: challenge, pairing: pairing) }
+            assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: badID, challenge: challenge, pairing: pairing, response: false) }
+            assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: badID, challenge: challenge, pairing: pairing) }
+            assertInvalidMessage { try DesktopCloudRelay.sealRequestV2(request, id: badID, challenge: challenge, clientPrivateKey: phoneKey, hostPublicKey: macKey.publicKey) }
+            assertInvalidMessage { try DesktopCloudRelay.sealResponseV2(response, id: badID, session: openedV2.session) }
+            assertInvalidMessage { try DesktopCloudRelay.sealChunkV2(chunk, id: badID, sequence: 0, session: openedV2.session) }
+            assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: badID, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
+            assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: v2ResponseFrame, id: badID, session: clientSession) }
+            assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: v2ChunkFrame, id: badID, expectedSequence: 0, session: clientSession) }
+        }
+
+        assertInvalidMessage { try DesktopCloudRelay.seal(request, id: id, challenge: invalidChallenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.sealChunk(chunk, id: id, challenge: invalidChallenge, pairing: pairing) }
+        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: id, challenge: invalidChallenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: id, challenge: invalidChallenge, pairing: pairing) }
+        assertInvalidMessage { try DesktopCloudRelay.sealRequestV2(request, id: id, challenge: invalidChallenge, clientPrivateKey: phoneKey, hostPublicKey: macKey.publicKey) }
+        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: id, challenge: invalidChallenge, hostPrivateKey: macKey) { _ in .allowed } }
+
+        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: v1RequestFrame, id: otherID, challenge: challenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: v1ChunkFrame, id: otherID, challenge: challenge, pairing: pairing) }
+        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: v2RequestFrame, id: otherID, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
+        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: v2ResponseFrame, id: otherID, session: clientSession) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: v2ChunkFrame, id: otherID, expectedSequence: 0, session: clientSession) }
+
+        var wrongPrefixV1 = v1ChunkFrame
+        wrongPrefixV1[0] = 0x2c
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: wrongPrefixV1, id: id, challenge: challenge, pairing: pairing) }
+
+        var wrongPrefixV2 = v2ChunkFrame
+        wrongPrefixV2[0] = 0x2c
+        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: wrongPrefixV2, id: id, expectedSequence: 0, session: clientSession) }
+
+        let undersizedFrame = Data(id.utf8) + Data(repeating: 0, count: 27)
+        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: undersizedFrame, id: id, challenge: challenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: undersizedFrame, id: id, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
+        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: undersizedFrame, id: id, session: clientSession) }
+
+        let undersizedChunk = Data([DesktopPeerCrypto.chunkPrefixByte]) + Data(id.utf8) + Data(repeating: 0, count: 27)
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: undersizedChunk, id: id, challenge: challenge, pairing: pairing) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: undersizedChunk, id: id, expectedSequence: 0, session: clientSession) }
+
+        let oversizedFrame = Data(id.utf8) + Data(repeating: 0, count: DesktopCloudRelay.maximumFrame - 31)
+        assertInvalidMessage { try DesktopCloudRelay.open(DesktopPeerLink.Request.self, frame: oversizedFrame, id: id, challenge: challenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.openRequestV2(frame: oversizedFrame, id: id, challenge: challenge, hostPrivateKey: macKey) { _ in .allowed } }
+        assertInvalidMessage { try DesktopCloudRelay.openResponseV2(frame: oversizedFrame, id: id, session: clientSession) }
+
+        let oversizedChunk = Data([DesktopPeerCrypto.chunkPrefixByte]) + Data(id.utf8) + Data(repeating: 0, count: DesktopCloudRelay.maximumFrame - 32)
+        assertInvalidMessage { try DesktopCloudRelay.openChunk(frame: oversizedChunk, id: id, challenge: challenge, pairing: pairing) }
+        assertInvalidMessage { try DesktopCloudRelay.openChunkV2(frame: oversizedChunk, id: id, expectedSequence: 0, session: clientSession) }
+
+        let hugePayload = String(repeating: "a", count: DesktopCloudRelay.maximumFrame)
+        assertInvalidMessage { try DesktopCloudRelay.seal(DesktopPeerLink.Request("desktop.big.v1", payload: hugePayload), id: id, challenge: challenge, pairing: pairing, response: false) }
+        assertInvalidMessage { try DesktopCloudRelay.sealChunk(DesktopPeerLink.Response(payload: hugePayload, error: nil, kind: "delta"), id: id, challenge: challenge, pairing: pairing) }
+    }
+
     func testHostOrderTriesTheMacThatLastAnsweredThenTheChosenOneThenTheRest() {
         let hosts = ["study", "kitchen", "office"]
 
