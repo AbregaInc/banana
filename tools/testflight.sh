@@ -16,6 +16,10 @@ case "$flavour" in
   *) usage >&2; exit 2 ;;
 esac
 [[ $# -le 4 ]] || { usage >&2; exit 2; }
+if [[ "$platform" == mac && "$flavour" == beta ]]; then
+  echo 'Mac Beta ships by direct download. Use tools/release/ship-beta.sh.' >&2
+  exit 2
+fi
 if [[ "$mode" == upload ]]; then
   python3 "$(dirname "$0")/release/approval.py" require upload "$flavour:$platform:$build" --bind-revision || exit 3
 fi
@@ -39,7 +43,6 @@ if [[ "$flavour" == appstore ]]; then
   channel=appstore configuration=AppStore environment=production email=NO suffix=AppStore
 else
   channel=testflight configuration=TestFlight environment=beta email=YES suffix=Beta
-  bundle+=.beta
   beta_host=$(banana_setting BANANA_SERVICE_HOST_BETA)
   [[ -n "$beta_host" && "$beta_host" != "$host" ]] || { echo 'TestFlight requires a separate Beta service.' >&2; exit 1; }
   host=$beta_host
@@ -113,12 +116,20 @@ identity_ok "$archive"
 tools/check-release.sh "$archive"
 if [[ "$mode" == check ]]; then printf '%s check passed: %s %s\n' "$configuration" "$platform" "$build"; exit 0; fi
 receipt() {
-  python3 - "$1" "$root/build-$build.json" "$platform" "$build" "$revision" "$channel" "$environment" "$mode" <<'PY'
+  python3 - "$1" "$root/build-$build.json" "$platform" "$build" "$revision" "$channel" "$environment" "$mode" "$version" "$bundle" <<'PY'
 import json, pathlib, sys
 path = pathlib.Path(sys.argv[2])
-candidate = dict(zip(("platform", "build", "revision", "channel", "environment", "action"), sys.argv[3:]))
+candidate = dict(zip(("platform", "build", "revision", "channel", "environment", "action", "version", "bundle"), sys.argv[3:]))
 if sys.argv[1] == "write":
-    path.write_text(json.dumps(candidate, indent=2) + "\n")
+    data = json.dumps(candidate, indent=2) + "\n"
+    if candidate["platform"] == "ios" and candidate["action"] == "upload":
+        release = "beta" if candidate["channel"] == "testflight" else "stable"
+        durable = pathlib.Path("private/releases") / f"{release}-{candidate['build']}" / "ios-upload.json"
+        durable.parent.mkdir(parents=True, exist_ok=True)
+        if not durable.exists() or durable.read_text() != data:
+            with durable.open("x") as output:
+                output.write(data)
+    path.write_text(data)
 elif not path.is_file() or json.loads(path.read_text()) != candidate:
     sys.exit("Retained export has no matching build receipt")
 PY

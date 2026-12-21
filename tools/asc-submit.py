@@ -233,6 +233,11 @@ def main():
             verify_mac_launch(a.build)
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             raise SystemExit(f"Mac submission blocked by launch gate: {error}")
+    if a.apply and "IOS" in (a.platform or PLATFORMS):
+        try:
+            asc_module().require_ios_upload(a.build, "appstore", a.version)
+        except (ValueError, OSError) as error:
+            raise SystemExit(str(error))
     apps = asc_module().get("/v1/apps", **{"filter[bundleId]": asc_module().BUNDLE_ID, "fields[apps]": "name"})
     if "error" in apps or not apps["data"]: raise SystemExit(f"apps: {apps}")
     app = apps["data"][0]["id"]

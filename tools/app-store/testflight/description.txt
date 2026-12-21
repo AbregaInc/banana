@@ -1,5 +1,5 @@
-Banana Beta brings calendars, reminders, routines, weather and travel time into one daily plan on iPhone, iPad and Mac.
+Banana Beta brings calendars, reminders, routines, weather and travel time into one daily plan on iPhone and iPad. Mac Beta is available by direct download.
 
 Try the new menus and search field, record workouts on Apple Watch, or turn on Food, Notes and Podcasts in Settings. Mail and WhatsApp require access on your Beta account.
 
-TestFlight uses the Banana Beta service and keeps its data separate from the App Store app. Connecting a Google calendar requires a Google account. Health sync requires separate consent.
+Installing the beta replaces the App Store version on this device. The beta uses the Banana Beta service and its own cloud data. Connecting a Google calendar requires a Google account. Health sync requires separate consent.

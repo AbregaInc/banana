@@ -13,10 +13,12 @@ None of that was necessary. The Mac already had the answer and it wasn't used.
 
 ## Choose the channel explicitly
 
-Use isolated Dev for development. Stable and TestFlight deliberately share the primary app
-identity: TestFlight replaces Stable and retains its data. Tester groups choose builds; account
-eligibility controls experimental features. The table below describes the separate local Beta
-install, which remains available for fixtures and development.
+Use Dev for manual development installs. The [release process](release/RELEASE-PROCESS.md)
+defines the public channels. Production uses the App Store. TestFlight uses the primary iPhone
+and iPad identity with Watch, so it replaces the App Store installation on that device. It uses
+the Beta service, cloud container and credential group. Mac Beta is a direct download.
+
+The following table describes the separate local Beta installation used for fixtures.
 
 | | Production | Beta (test here) |
 |---|---|---|
@@ -29,7 +31,7 @@ same Google calendar can still affect the same provider data. The write safeguar
 required.
 
 ```sh
-tools/ios-install.sh beta      # default; safe
+tools/ios-install.sh beta
 tools/mac-install.sh beta
 
 tools/ios-install.sh prod      # prompts for confirmation
@@ -37,11 +39,9 @@ tools/ios-install.sh owner     # production identity with the optional modules; 
 tools/mac-install.sh prod
 ```
 
-**Distribution.** Stable uses the primary app identity. Upcoming builds use that same identity
-through TestFlight on iPhone, iPad and Mac. TestFlight compiles account-gated Email and excludes
-local AI; Stable excludes both. Neither a separate Beta app record nor a Beta TestFlight upload
-is required. Local Beta and Cloud Dev are installed with the local scripts; neither is a public
-release channel. See [build presets](design/FEATURE-ACCESS.md#build-presets).
+**Manual development installs** use `tools/ios-install.sh dev <device-udid>` and
+`tools/mac-install.sh dev`. These require an explicitly selected target and permission to install.
+See [build presets](design/FEATURE-ACCESS.md#build-presets).
 
 **Beta fences Health writes (while allowing all Apple Reminders lists)** (`AppVariant` in
 `Banana/Model/AppSupport.swift`, held by `AppVariantTests`). Both apps are on the same devices
@@ -94,9 +94,9 @@ Development builds **cannot** be installed from the Watch app on iPhone — that
 App Store and TestFlight builds. It fails with no useful error, which reads as the Watch being
 broken rather than the build being ineligible.
 
-**So: ship a TestFlight build when the Watch matters.** Bump `CURRENT_PROJECT_VERSION`, upload
-both platforms, install on the phone, then Watch app → Available Apps → Banana. Anything else
-leaves you comparing two different programs and blaming the feature.
+**For a distributed Watch build**, use the iOS TestFlight archive and verify the phone and
+Watch versions match. The companion travels with the iOS build. Use the Watch app’s Available
+Apps section to install it after installing the phone build.
 
 ### Telling what is actually on each
 

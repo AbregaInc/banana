@@ -49,7 +49,7 @@ export BANANA_LOCAL_EMAIL=YES
 if tools/local-feature-resources.sh > "$scratch/archive.log" 2>&1; then echo 'Local feature archive accepted'; exit 1; fi
 export BANANA_BUNDLE_ID=org.example.banana
 if BANANA_MODULES=BANANA_FEATURE_WHATSAPP BANANA_RELEASE_CHANNEL=testflight PRODUCT_BUNDLE_IDENTIFIER=org.example.banana TARGET_NAME=BananaBeta \
-  tools/local-feature-resources.sh > "$scratch/whatsapp-testflight.log" 2>&1; then echo 'TestFlight WhatsApp accepted for primary identity'; exit 1; fi
+  tools/local-feature-resources.sh > "$scratch/whatsapp-testflight.log" 2>&1; then echo 'Incomplete TestFlight feature flags accepted'; exit 1; fi
 BANANA_MODULES="BANANA_FEATURE_WHATSAPP BANANA_FEATURE_VOICE" BANANA_RELEASE_CHANNEL=beta PRODUCT_BUNDLE_IDENTIFIER=org.example.banana.beta TARGET_NAME=BananaMacBetaDirect \
   tools/local-feature-resources.sh
 export BANANA_LOCAL_EMAIL=YES BANANA_LOCAL_AI=YES
@@ -115,14 +115,19 @@ import pathlib, plistlib, sys
 path = pathlib.Path(sys.argv[1])
 info = plistlib.loads(path.read_bytes())
 del info["SUFeedURL"]
-info.update(BananaReleaseChannel="testflight", BananaServiceHost="beta-api.bananatheapp.com",
+info.update(BananaReleaseChannel="testflight", CFBundleIdentifier="org.example.banana", BananaServiceHost="beta-api.bananatheapp.com",
             BananaCloudContainer="iCloud.org.example.banana.beta",
             BananaModules="BANANA_MODULE_WORKOUTS BANANA_MODULE_FOOD BANANA_MODULE_NOTES BANANA_MODULE_PODCASTS BANANA_FEATURE_TRIP_LEARNING BANANA_MODULE_EMAIL BANANA_FEATURE_WHATSAPP BANANA_FEATURE_VOICE")
 path.write_bytes(plistlib.dumps(info))
 PYTEST
-tools/check-release.sh "$scratch/Integrated.app" > "$scratch/testflight-beta.log" 2>&1 || { cat "$scratch/testflight-beta.log"; exit 1; }
-/usr/libexec/PlistBuddy -c 'Set :BananaServiceHost api.bananatheapp.com' "$scratch/Integrated.app/Contents/Info.plist"
-if tools/check-release.sh "$scratch/Integrated.app" > "$scratch/testflight-prod.log" 2>&1; then echo 'Production service accepted on TestFlight'; exit 1; fi
+if tools/check-release.sh "$scratch/Integrated.app" > "$scratch/testflight-mac.log" 2>&1; then echo 'Mac TestFlight archive accepted'; exit 1; fi
+ios="$scratch/TestFlight.app"
+mkdir -p "$ios"
+cp "$scratch/Integrated.app/Contents/Info.plist" "$scratch/Integrated.app/Contents/MacOS/probe" "$ios/"
+cp -R "$scratch/Integrated.app/Contents/Resources/." "$ios/"
+tools/check-release.sh "$ios" > "$scratch/testflight-beta.log" 2>&1 || { cat "$scratch/testflight-beta.log"; exit 1; }
+/usr/libexec/PlistBuddy -c 'Set :BananaServiceHost api.bananatheapp.com' "$ios/Info.plist"
+if tools/check-release.sh "$ios" > "$scratch/testflight-prod.log" 2>&1; then echo 'Production service accepted on TestFlight'; exit 1; fi
 prod="$scratch/Production.app"
 mkdir -p "$prod/Contents/MacOS" "$prod/Contents/Resources/PiRuntime"
 printf '#include <stdio.h>\nint main(void) { puts("banana-local-ai-built-in"); return 0; }\n' > "$scratch/probe.c"
@@ -137,7 +142,7 @@ PYTEST
 marker="$prod/Contents/Resources/banana-local-features.txt"
 printf 'AI\n' > "$marker"
 /usr/libexec/PlistBuddy -c "Set :BananaReleaseChannel testflight" "$prod/Contents/Info.plist"
-if tools/check-release.sh "$prod" > "$scratch/production-testflight.log" 2>&1; then echo 'TestFlight accepted for primary identity'; exit 1; fi
+if tools/check-release.sh "$prod" > "$scratch/production-testflight.log" 2>&1; then echo 'TestFlight accepted without Beta features'; exit 1; fi
 for channel in stable appstore; do
   /usr/libexec/PlistBuddy -c "Set :BananaReleaseChannel $channel" "$prod/Contents/Info.plist"
   tools/check-release.sh "$prod" > "$scratch/production-ai.log" 2>&1 || { cat "$scratch/production-ai.log"; exit 1; }

@@ -1,8 +1,9 @@
 # TestFlight materials
 
-Use `description.txt` and `review-notes.txt` for the separate Banana Beta app. Verify instructions against
-the candidate and provide current What to Test notes for the build. The primary app uses the App Store
-release process. A TestFlight upload and sharing with external testers require separate approvals.
+Use the primary Banana app and its existing **Banana Public Beta** group for iPhone, iPad and Watch.
+Use `description.txt` and `review-notes.txt` as a starting point. Confirm the instructions against
+the archived build and prepare current What to Test notes. TestFlight upload and external testing
+need separate approvals. Mac Beta ships [directly](https://bananatheapp.com/download/mac-beta).
 
 ## Historical rollout for build 82
 

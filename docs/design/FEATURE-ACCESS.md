@@ -67,8 +67,9 @@ Grants are not deployed as seeds, inferred from email addresses, or enabled for 
 
 | Scheme | Configuration | Purpose |
 |---|---|---|
-| Banana / BananaMac | Release | Stable; no Email or local AI |
-| Banana / BananaMac | TestFlight | Primary identity and production service; gated Email, no local AI or Mail fixtures |
+| BananaAppStore / BananaMacAppStore | AppStore | Production service and primary identity with the approved feature set |
+| BananaBeta | TestFlight | Primary identity, Beta service and data, account-gated Email, Watch companion and widget |
+| BananaMacBetaDirect | Release | Direct Mac download with the Beta service, separate identity and Sparkle updates |
 | BananaDev / BananaMacDev | DevelopmentCloud | Separate `.dev` identity, explicit Dev OAuth/service settings, no legacy iCloud |
 | Existing local Beta/Pi presets | Existing local configuration | Fixtures and local experiments; not distribution archives |
 
@@ -80,11 +81,12 @@ Google writes still use Beta's test-account safeguards. Signed Mac Dev is instal
 primary app. Signed Dev `11692682` is installed on both phones, iPad and Mac, with coexistence
 verified. Staging Calendar consent is stored; Gmail consent and live-provider acceptance remain open.
 
-Stable and TestFlight share the existing app record, account and data. A TestFlight install
-replaces Stable; groups choose builds, not feature eligibility. The Beta service is staging.
+Stable and iOS TestFlight share the existing App Store Connect record. TestFlight replaces
+Stable on a device. The Beta service uses separate data. Group membership controls build
+access, while account grants control feature availability.
 Production policy/schema support is deployed; explicit grants and provider validation remain.
 
 Archive checks inspect the primary app identity: Email requires the `testflight` channel and
 a bundle identifier equal to `BananaPrimaryBundleIdentifier`. A nested app cannot authorize
-a Stable archive. Build `Release` for public submission; do not promote experimental archives. AI resources
-and native markers remain forbidden. These checks do not constitute Apple/Google approval.
+a Stable archive. Use `AppStore` for public submission. The release tools check the
+channel and upload receipt before changing a draft. These checks do not constitute Apple/Google approval.

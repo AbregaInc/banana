@@ -423,6 +423,7 @@ targets:
           SWIFT_INCLUDE_PATHS: "$(inherited) $(SRCROOT)/tools/whatsapp/mobile"
           OTHER_LDFLAGS: "$(inherited) -lBananaWhatsApp -framework Security -framework CoreFoundation -lresolv"
         TestFlight:
+          PRODUCT_BUNDLE_IDENTIFIER: $(BANANA_BUNDLE_ID)
           BANANA_RELEASE_CHANNEL: testflight
           BANANA_LOCAL_EMAIL: YES
           BANANA_MODULES: "$(inherited) BANANA_FEATURE_WHATSAPP $(BANANA_FEATURE_VOICE_$(BANANA_VOICE))"
@@ -1027,7 +1028,7 @@ targets:
       path: BananaWatch/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
-        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
+        BananaWatchCalendarGroup: $(BANANA_WATCH_CALENDAR_GROUP)
         CFBundleDisplayName: Banana
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
@@ -1050,7 +1051,7 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
-        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_CALENDAR_GROUP)]
     settings:
       base:
         BANANA_MODULES: $(BANANA_ALL_MODULES)
@@ -1076,7 +1077,7 @@ targets:
       path: BananaWatchWidget/Info.plist
       properties:
         BananaTeamID: $(DEVELOPMENT_TEAM)
-        BananaWatchCalendarGroup: $(BANANA_WATCH_COMPANION_ID).watch.calendar
+        BananaWatchCalendarGroup: $(BANANA_WATCH_CALENDAR_GROUP)
         CFBundleDisplayName: Banana
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -1091,7 +1092,7 @@ targets:
     entitlements:
       path: BananaWatchWidget/BananaWatchWidget.entitlements
       properties:
-        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_COMPANION_ID).watch.calendar]
+        keychain-access-groups: [$(AppIdentifierPrefix)$(BANANA_WATCH_CALENDAR_GROUP)]
 
   BananaWidgetExtension:
     type: app-extension

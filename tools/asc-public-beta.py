@@ -6,8 +6,8 @@ the reviewer read, and submit it for Beta App Review. Dry run unless --apply.
     python3 tools/asc-public-beta.py 54 --what-to-test notes.txt --review-notes review.txt --apply
 
 Optional: --description file (the beta app description on the TestFlight page) and
---privacy-url URL. iOS and macOS are separate builds with the same number; both are handled, or
-one with --platform IOS / MAC_OS.
+--privacy-url URL. The existing primary app receives iOS builds with Watch. Mac Beta
+uses direct downloads.
 
 Adding a build to an outside group is what releases it to strangers once Apple approves it, so
 this is a decision, not a step of an upload: the upload scripts never call it. Uses the Banana
@@ -23,34 +23,26 @@ _spec = importlib.util.spec_from_file_location("asc_builds", Path(__file__).with
 asc = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(asc)
 GROUP = "Banana Public Beta"
-PLATFORMS = ("IOS", "MAC_OS")
+PLATFORMS = ("IOS",)
 
 
-def beta_release(number, platform):
-    app = asc.app_for_bundle(asc.BETA_BUNDLE_ID)
-    if not app:
-        raise ValueError("Beta TestFlight needs a separate .beta app record in App Store Connect")
+def beta_release(number, revision):
+    app = asc.app_for_bundle()
     groups = asc.fetch(f"/v1/apps/{app}/betaGroups", **{"fields[betaGroups]": "name,isInternalGroup", "limit": "200"})
     matches = [group for group in groups["data"] if group["attributes"]["name"] == GROUP]
     if len(matches) != 1 or matches[0]["attributes"].get("isInternalGroup") is not False:
-        raise ValueError(f"Expected one external {GROUP} group on the Beta app")
+        raise ValueError(f"Expected one external {GROUP} group on the primary app")
     available = asc.app_builds(app, number)
-    selected = []
-    for requested in (platform,) if platform else PLATFORMS:
-        builds = [build for build in available if build["platform"] == requested]
-        if not builds:
-            raise ValueError(f"Missing Beta {requested} build {number}: wait until Apple finishes processing it")
-        if len(builds) != 1:
-            raise ValueError(f"Expected one Beta {requested} build {number}, found {len(builds)}")
-        build = builds[0]
-        if build["state"] == "PROCESSING":
-            raise ValueError(f"{requested} {number}: wait until Apple finishes processing it")
-        if build["state"] != "VALID" or build["expired"] is not False or not build["version"]:
-            raise ValueError(f"Beta {requested} build {number} must have a version, be VALID and unexpired")
-        selected.append(build)
-    if len({build["version"] for build in selected}) != 1:
-        raise ValueError(f"Beta build {number} has different versions on iOS and macOS")
-    return app, matches[0]["id"], selected
+    builds = [build for build in available if build["platform"] == "IOS"]
+    if not builds or (len(builds) == 1 and builds[0]["state"] == "PROCESSING"):
+        raise ValueError(f"iOS {number}: wait until Apple finishes processing it")
+    if len(builds) != 1:
+        raise ValueError(f"Expected one iOS build {number}, found {len(builds)}")
+    build = builds[0]
+    if build["state"] != "VALID" or build["expired"] is not False or not build["version"]:
+        raise ValueError(f"iOS build {number} must have a version, be VALID and unexpired")
+    asc.require_ios_upload(number, "testflight", build["version"], revision)
+    return app, matches[0]["id"], builds
 
 
 def send(method, path, body):
@@ -101,7 +93,7 @@ def main():
         return result
 
     try:
-        app, group, builds = beta_release(a.build, a.platform)
+        app, group, builds = beta_release(a.build, approval.revision())
     except (KeyError, OSError, ValueError) as error:
         sys.exit(str(error))
     print(f"Beta TestFlight group: {GROUP}")

@@ -32,7 +32,7 @@ def make_plan(version, current_build, tags, commit, channel="stable", uploaded=(
         raise ValueError('Expected a full source commit')
     builds = [int(current_build)]
     for tag in tags:
-        match = re.fullmatch(r'mac(?:-beta)?-v[0-9.]+-(\d+)', tag)
+        match = re.fullmatch(r'(?:appstore|mac(?:-beta)?)-v[0-9.]+-(\d+)', tag)
         if match:
             builds.append(int(match[1]))
     builds += [int(b) for b in uploaded]
@@ -42,6 +42,8 @@ def make_plan(version, current_build, tags, commit, channel="stable", uploaded=(
             raise ValueError(f'Build {at_least} is taken; the next free build is {build}')
         build = int(at_least)
     build = str(build)
+    if channel == 'appstore':
+        return {'shortVersion': version, 'version': build, 'sourceCommit': commit, 'tag': f'appstore-v{version}-{build}'}
     if channel not in ('stable', 'beta'): raise ValueError('Unknown release channel')
     tag = f"mac{'-beta' if channel == 'beta' else ''}-v{version}-{build}"
     return {'shortVersion': version, 'version': build, 'sourceCommit': commit,
@@ -71,7 +73,7 @@ def asc_uploaded_builds():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--version')
-    parser.add_argument('--channel', choices=['stable', 'beta'], default='stable')
+    parser.add_argument('--channel', choices=['stable', 'beta', 'appstore'], default='stable')
     parser.add_argument('--out', type=Path)
     parser.add_argument('--check', type=Path)
     parser.add_argument('--build', help='use this build if it is free (skipping lower free numbers)')
@@ -86,7 +88,7 @@ def main():
         parser.error('--version and --out are required to prepare a release')
     pages = json.loads(run('gh', 'api', '--paginate', '--slurp', f'repos/{REPO}/releases?per_page=100'))
     tags = [release['tag_name'] for page in pages for release in page]
-    tags += run('git', 'tag', '--list', 'mac*v*').splitlines()
+    tags += run('git', 'tag', '--list', 'mac*v*', 'appstore-v*').splitlines()
     current = re.search(r'CURRENT_PROJECT_VERSION:\s*"(\d+)"', (ROOT / 'project.yml').read_text())
     plan = make_plan(args.version, current.group(1), tags, commit, args.channel,
                      uploaded=asc_uploaded_builds(), at_least=args.build)
