@@ -407,3 +407,33 @@ test("the booking script refreshes D.c from responses and restores the card on n
   assert.match(undoSrc, /follow\(o, 0\)/);
   assert.match(undoSrc, /r\.s === 409 \? "Too late to undo" : oops\(r\)/);
 });
+
+test("pages.code starts in request state without claiming a code was sent, and pages.forget supports browser scope", () => {
+  const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const withEmail = pages.code({ email: "sam@example.com", known: true, csrf: "c", returnTo: "/b/forget", forgetBrowser: true }).html;
+  assert.doesNotMatch(visible(withEmail), /Code sent to/);
+  assert.match(withEmail, /<h1 id="ct">Forget me<\/h1>/);
+  assert.match(withEmail, /Verify sam@example\.com to erase your Banana record\./);
+  assert.match(withEmail, /<button type="submit" class="btn" id="send">Send code<\/button>/);
+  assert.match(withEmail, /<button type="button" class="btn ghost" id="fgb">Forget this browser<\/button>/);
+  assert.doesNotMatch(withEmail, /id="ce"/);
+  assert.match(withEmail, /<div id="cstep" hidden>/);
+
+  const blankEmail = pages.code({ email: "", csrf: "c", returnTo: "/noor/intro" }).html;
+  assert.doesNotMatch(visible(blankEmail), /Code sent to/);
+  assert.match(blankEmail, /<h1 id="ct">Verify your email<\/h1>/);
+  assert.match(blankEmail, /<input id="ce" name="email" type="email"/);
+  assert.match(blankEmail, /<button type="submit" class="btn" id="send">Send code<\/button>/);
+  assert.doesNotMatch(blankEmail, /id="fgb"/);
+
+  const browserForget = pages.forget({ guest: sam, upcomingCount: 0, csrf: "c", scope: "browser" }).html;
+  assert.match(browserForget, /Clears your saved details on this browser\./);
+  assert.match(browserForget, /id="fg">Forget me<\/button>/);
+
+  const codeSrc = sources().code;
+  assert.match(codeSrc, /"Code sent to " \+ em/);
+  assert.match(codeSrc, /"Enter a valid email\."/);
+  assert.match(codeSrc, /"That check didn't pass\. Try again\."/);
+  assert.match(codeSrc, /t\.id === "fgb"/);
+});
+
