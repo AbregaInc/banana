@@ -454,6 +454,7 @@ struct RootView: View {
                 player.commitProgress()
                 #endif
                 SpaceSyncLaunch.flush(reason: "background")
+                DiagnosticJournal.shared.flush()
                 CalendarWriteBackRefresh.schedule()
             @unknown default:
                 break
