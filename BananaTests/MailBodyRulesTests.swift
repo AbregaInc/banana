@@ -61,17 +61,36 @@ final class MailBodyRulesTests: XCTestCase {
         }
     }
 
+    private func attachmentPathArguments(_ source: String) -> [Substring] {
+        let body = code(source)
+        let join = #/\.(?:appendingPathComponent\s*\(|appending\s*\(\s*(?:path|component)\s*:)\s*/#
+        return body.matches(of: join).map { match in
+            body[match.range.upperBound...].prefix { !$0.isNewline }
+        }
+    }
+
+    func testAttachmentPathInspectionFindsEveryJoinAcrossURLAPIs() {
+        let source = """
+        base.appendingPathComponent(name)
+        base.appending(path: name).appending(component: other)
+        base.appending(
+            path: MailFileName.safe(name))
+        """
+        let arguments = attachmentPathArguments(source)
+        XCTAssertEqual(arguments, ["name)", "name).appending(component: other)", "other)", "MailFileName.safe(name))"])
+    }
+
     func testTheAttachmentCodeBuildsNoPathFromAStringASenderWrote() throws {
         let root = try repositoryRoot()
         for file in ["Banana/Model/MailUI/Pure/Testing/MailSampleFiles.swift", "Banana/Model/MailUI/Pure/MailIntake.swift"] {
             let text = try String(contentsOf: root.appendingPathComponent(file), encoding: .utf8)
             XCTAssertTrue(text.contains("MailFileName.safe("), file)
-            let joins = code(text).split(separator: "\n").filter { $0.contains("appendingPathComponent(") }
+            let joins = attachmentPathArguments(text)
             XCTAssertFalse(joins.isEmpty, file)
             let allowed = ["UUID().uuidString", "launchID", "\"BananaMail", "\"draft-\"", "\"message-\"",
-                           "MailFileName.safe(", "(name)"]
-            for line in joins {
-                XCTAssertTrue(allowed.contains { line.contains($0) }, "\(file): \(line)")
+                           "MailFileName.safe(", "name)"]
+            for argument in joins {
+                XCTAssertTrue(allowed.contains { argument.hasPrefix($0) }, "\(file): \(argument)")
             }
         }
     }
