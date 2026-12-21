@@ -1597,3 +1597,79 @@ test("bookingQuarter stale host and guest grant queries use bounded index seeks 
   }
 });
 
+test("GET /b/forget and GET /b/code are request-first, send zero emails on GET, and offer browser-only forget", async () => {
+  const s = await hostReady();
+  const [first] = await s.slots();
+  await s.book(first.start);
+  await s.settle();
+
+  const visible = (html) => html.replace(/<script[\s\S]*?<\/script>/g, "");
+  const forgetRemembered = await s.page("GET", "/b/forget");
+  assert.equal(forgetRemembered.status, 200);
+  assert.equal(s.mails("code").length, 0, "GET /b/forget never sends an email");
+  assert.doesNotMatch(visible(forgetRemembered.text), /Code sent to/);
+  assert.match(forgetRemembered.text, /sam@example\.com/);
+  assert.match(forgetRemembered.text, /id="send"[^>]*>Send code</);
+  assert.match(forgetRemembered.text, /id="fgb"[^>]*>Forget this browser</);
+  assert.doesNotMatch(forgetRemembered.text, /id="ce"/);
+  const rememberedData = pageData(forgetRemembered.text);
+  assert.equal(rememberedData.email, "sam@example.com");
+  assert.equal(rememberedData.known, true);
+  assert.equal(rememberedData.u.ret, "/b/forget");
+
+  const anonCode = await s.page("GET", "/b/code", { cookies: new Map() });
+  assert.equal(anonCode.status, 200);
+  assert.equal(s.mails("code").length, 0);
+  assert.doesNotMatch(visible(anonCode.text), /Code sent to/);
+  assert.match(anonCode.text, /id="ce"/);
+  assert.match(anonCode.text, /id="send"[^>]*>Send code</);
+  assert.doesNotMatch(anonCode.text, /id="fgb"/);
+
+  const anonForget = await s.page("GET", "/b/forget", { cookies: new Map() });
+  assert.equal(anonForget.status, 200);
+  assert.equal(s.mails("code").length, 0);
+  assert.doesNotMatch(visible(anonForget.text), /Code sent to/);
+  assert.match(anonForget.text, /id="ce"/);
+  assert.doesNotMatch(anonForget.text, /id="fgb"/);
+
+  assert.equal((await s.page("POST", "/b/code", { body: { email: "sam@example.com" } })).status, 204);
+  assert.equal(s.mails("code").length, 1);
+  const code = /^(\d{6}) is your Banana code$/.exec(s.mails("code")[0].subject)[1];
+  assert.equal((await s.page("POST", "/b/code/verify", { body: { email: "sam@example.com", code } })).status, 204);
+  const forgetVerified = await s.page("GET", "/b/forget");
+  assert.equal(forgetVerified.status, 200);
+  assert.match(forgetVerified.text, /Your upcoming time stays on the host/);
+  assert.match(forgetVerified.text, /id="fg"[^>]*>Forget me</);
+
+  const jar2 = new Map();
+  const [, second] = await s.slots();
+  await s.book(second.start, { email: "pat@example.com", name: "Pat Kim", cookies: jar2 });
+  await s.settle();
+  assert.equal((await s.page("POST", "/b/forget", { cookies: jar2 })).status, 204);
+  assert.equal(jar2.has("__Host-bk"), false);
+  assert.equal(await s.count("guests", "email = 'pat@example.com'"), 1, "unverified forget preserves guest record");
+  assert.equal(await s.count("bookings", "guest_email = 'pat@example.com'"), 1, "unverified forget preserves booking record");
+});
+
+test("GET /b/forget with email disabled: remembered guest gets browser-only forget, anonymous visitor gets 404", async () => {
+  const s = await hostReady();
+  const [first] = await s.slots();
+  await s.book(first.start);
+  await s.settle();
+  s.email.enabled = false;
+
+  const anon = await s.page("GET", "/b/forget", { cookies: new Map() });
+  assert.equal(anon.status, 404);
+
+  const remembered = await s.page("GET", "/b/forget");
+  assert.equal(remembered.status, 200);
+  assert.match(remembered.text, /Clears your saved details on this browser\./);
+  assert.match(remembered.text, /id="fg"[^>]*>Forget me</);
+  assert.doesNotMatch(remembered.text, /Code sent to/);
+
+  assert.equal((await s.page("POST", "/b/forget")).status, 204);
+  assert.equal(s.jar.has("__Host-bk"), false);
+  assert.equal(await s.count("sessions", "kind = 'guest'"), 0);
+  assert.equal(await s.count("guests", "email = 'sam@example.com'"), 1);
+  assert.equal(await s.count("bookings", "guest_email = 'sam@example.com'"), 1);
+});

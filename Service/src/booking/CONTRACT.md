@@ -62,8 +62,8 @@ emailed you" (the code routes answer 404).
 | `cancelled(view)` | `{host, type, booking}` | after a cancel |
 | `notTaking(view)` | `{host}` | type off, host link refused |
 | `notFound()` | | any bad handle, slug or manage link |
-| `code(view)` | `{email, csrf, returnTo, turnstileSiteKey}`: the 6-digit code entry | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified |
-| `forget(view)` | `{guest, upcomingCount, csrf}` | `GET /b/forget` (verified guests) |
+| `code(view)` | `{email, known?, csrf, returnTo, turnstileSiteKey, forgetBrowser?}`: request-first 6-digit code verification, with optional browser-only forget | `GET /b/code?email=&return=`, and `GET /b/forget` for a guest not yet verified when email is enabled |
+| `forget(view)` | `{guest, upcomingCount, csrf, scope?}` (`scope`: `"account"` \| `"browser"`) | `GET /b/forget` (verified guests, and remembered guests when email is disabled) |
 
 The script in the page posts JSON to the routes below and renders their answers without reloading.
 On a phone the sheet slides up. A recognised guest's tap books at once. The answers:
