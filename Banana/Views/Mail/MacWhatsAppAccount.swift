@@ -817,7 +817,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
     func send(_ text: String, to jid: String, account: String) async {
         let key = account + ":" + jid
         let reply = WhatsAppReply(account: account, jid: jid)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin() else { return }
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), reply.begin(.send) else { return }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -866,8 +866,8 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func perform(_ action: WhatsAppAction, in chat: String, account: String) async -> Bool {
         let key = account + ":" + chat
-        let pending = WhatsAppReply(account: account,jid: chat)
-        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin() else { return false }
+        let pending = WhatsAppReply(account: account, jid: chat)
+        guard isAccessAllowed, connection == .online, accountID == account, !sendingThreads.contains(key), pending.begin(action.confirmationKind) else { return false }
         sendingThreads.insert(key)
         defer { sendingThreads.remove(key) }
         do {
@@ -879,7 +879,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
                 if accountID == account { refreshID += 1 }
                 return false
             }
-            UserDefaults.standard.removeObject(forKey: pending.pendingKey)
+            pending.clearPending()
             refreshID += 1
             return true
         } catch {

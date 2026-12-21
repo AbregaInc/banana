@@ -152,7 +152,25 @@ struct WhatsAppLinkView: View {
     }
 }
 
+private struct WhatsAppUnconfirmedBar: View {
+    let actionKind: WhatsAppReply.ActionKind
+    let onUnlock: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(actionKind.unconfirmedBannerMessage)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(actionKind.unlockButtonTitle, action: onUnlock)
+        }
+    }
+}
+
 struct WhatsAppNewPoll: View {
+    let unconfirmed: Bool
+    let unconfirmedActionKind: WhatsAppReply.ActionKind
+    let onUnlock: () -> Void
     let submit: (String, [String], Bool) async -> Bool
     @Environment(\.dismiss) private var dismiss
     @State private var question = ""
@@ -173,7 +191,13 @@ struct WhatsAppNewPoll: View {
             }.frame(maxHeight: min(300,CGFloat(options.count) * 34))
             if options.count < 12 { Button("Add option") { options.append("") } }
             Toggle("Allow multiple answers",isOn: $multiple)
-            if failed { Text("Poll unconfirmed. Check the conversation before retrying.").font(.caption) }
+            if (failed || unconfirmed) && !sending {
+                WhatsAppUnconfirmedBar(actionKind: failed ? .poll : unconfirmedActionKind) {
+                    failed = false
+                    onUnlock()
+                }
+                .accessibilityIdentifier("whatsapp.mac.pollUnconfirmedBanner")
+            }
             HStack {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
@@ -184,7 +208,7 @@ struct WhatsAppNewPoll: View {
                         sending = false
                     }
                 }.keyboardShortcut(.defaultAction)
-                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || choices.count < 2 || Set(choices).count != choices.count || failed)
+                    .disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || choices.count < 2 || Set(choices).count != choices.count || failed || unconfirmed)
             }
         }.disabled(sending).padding().frame(width: 350)
     }
@@ -202,7 +226,9 @@ struct WhatsAppConversationView: View {
     @State private var reactions: [String: [String: String]] = [:]
     @State private var cursor: String?
     @State private var earlierPage: String?
-    private struct PageRequest: Hashable { let refresh: Int; let cursor: String?; let limit: Int? }
+    private struct PageRequest: Hashable { let refresh: Int; let cursor: String?; let limit: Int?; var retry: Int = 0 }
+    @State private var threadLoad = WhatsAppThreadLoadState()
+    @State private var historyRetryTrigger = 0
     @State private var newerRecords: [WhatsAppText] = []
     @State private var pageRecords: [WhatsAppText] = []
     private static let bottomAnchor = "__latest_anchor__"
@@ -308,6 +334,10 @@ struct WhatsAppConversationView: View {
     @StateObject private var draftHolder: MacWhatsAppDraftHolder
     private var draftController: MacWhatsAppDraftController { draftHolder.controller }
     @AppStorage private var unconfirmed: Bool
+    @AppStorage private var unconfirmedActionRaw: String
+    private var unconfirmedActionKind: WhatsAppReply.ActionKind {
+        WhatsAppReply.actionKind(from: unconfirmedActionRaw)
+    }
 
     let replyRequests: AnyPublisher<Void, Never>
 
@@ -322,6 +352,7 @@ struct WhatsAppConversationView: View {
         let reply = WhatsAppReply(account: accountID, jid: chat.id)
         _draftHolder = StateObject(wrappedValue: MacWhatsAppDraftHolder(draftKey: reply.draftKey))
         _unconfirmed = AppStorage(wrappedValue: false, reply.pendingKey)
+        _unconfirmedActionRaw = AppStorage(wrappedValue: "", reply.pendingActionKey)
     }
 
     var body: some View {
@@ -431,6 +462,38 @@ struct WhatsAppConversationView: View {
                         }
                     }
                 }
+                .overlay {
+                    if chatRows.isEmpty {
+                        if threadLoad.isInitialLoading {
+                            ProgressView("Loading conversation\u{2026}")
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .accessibilityIdentifier("whatsapp.mac.loading")
+                        } else if let errorMessage = threadLoad.initialFailureMessage {
+                            VStack(spacing: 12) {
+                                Text(errorMessage)
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.center)
+                                HStack(spacing: 10) {
+                                    Button("Retry") { retryHistoryLoad() }
+                                        .buttonStyle(.borderedProminent)
+                                        .accessibilityIdentifier("whatsapp.mac.historyError.retry")
+                                    Button("Dismiss") { threadLoad.dismissError(hasExistingMessages: !messages.isEmpty) }
+                                        .accessibilityIdentifier("whatsapp.mac.historyError.dismiss")
+                                }
+                            }
+                            .padding()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("whatsapp.mac.historyError")
+                        } else if threadLoad.isEmpty {
+                            Text("No messages yet")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .accessibilityIdentifier("whatsapp.mac.empty")
+                        }
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if earlierPage != nil || ((!pinnedToLatest || holdsUnread) && !atLatest && !chatRows.isEmpty) {
                         Button {
@@ -471,18 +534,23 @@ struct WhatsAppConversationView: View {
                 .defaultScrollAnchor(.top, for: .alignment)
                 .defaultScrollAnchor(holdsUnreadAbove ? .top : .bottom, for: .sizeChanges)
             }
+            if let historyError = threadLoad.refreshError {
+                HStack(spacing: 10) {
+                    Text(historyError)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                    Spacer(minLength: 8)
+                    Button("Retry") { retryHistoryLoad() }
+                        .accessibilityIdentifier("whatsapp.mac.historyError.retry")
+                    Button("Dismiss") { threadLoad.dismissError(hasExistingMessages: !messages.isEmpty) }
+                        .accessibilityIdentifier("whatsapp.mac.historyError.dismiss")
+                }
+                .accessibilityIdentifier("whatsapp.mac.historyError")
+            }
             if let notice { Text(notice).font(.callout) }
             if unconfirmed && !sending {
-                HStack(spacing: 10) {
-                    Text("Send unconfirmed. Check the conversation before sending again.")
-                        .font(.callout)
-                    Spacer(minLength: 8)
-                    Button("I’ve checked the conversation") {
-                        unconfirmed = false
-                        jumpToLatest()
-                        Task { await load(page: nil) }
-                    }
-                }
+                WhatsAppUnconfirmedBar(actionKind: unconfirmedActionKind, onUnlock: unlockUnconfirmedAction)
+                    .accessibilityIdentifier("whatsapp.mac.unconfirmedBanner")
             }
             MacWhatsAppComposer(
                 controller: draftController,
@@ -528,8 +596,9 @@ struct WhatsAppConversationView: View {
         .sheet(item: $sheet) { selection in
             VStack(alignment: .leading, spacing: 0) {
                 if unconfirmed && !sending && selection != .poll && selection != .voice {
-                    Text("Action unconfirmed. Check the conversation before retrying.")
-                        .font(.caption).foregroundStyle(.secondary).padding([.top,.horizontal])
+                    WhatsAppUnconfirmedBar(actionKind: unconfirmedActionKind, onUnlock: unlockUnconfirmedAction)
+                        .padding([.top, .horizontal])
+                        .accessibilityIdentifier("whatsapp.mac.sheetUnconfirmedBanner")
                 }
                 sheetContent(selection)
             }
@@ -561,13 +630,17 @@ struct WhatsAppConversationView: View {
             onReading?()
             if account.recordRead(chat: chat.id, through: boundary, account: accountID) != nil { onMarkRead?() }
         }
-        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit)) { await load(page: earlierPage) }
+        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit, retry: historyRetryTrigger)) { await load(page: earlierPage) }
     }
 
     @ViewBuilder private func sheetContent(_ selection: ComposeSheet) -> some View {
         switch selection {
         case .poll:
-            WhatsAppNewPoll { question, options, multiple in
+            WhatsAppNewPoll(
+                unconfirmed: unconfirmed,
+                unconfirmedActionKind: unconfirmedActionKind,
+                onUnlock: unlockUnconfirmedAction
+            ) { question, options, multiple in
                 let ok = await perform(.createPoll(chat: chat.id,question: question,options: options,multiple: multiple))
                 if ok { sheet = nil }
                 return ok
@@ -920,7 +993,30 @@ struct WhatsAppConversationView: View {
         earlierPage = next
     }
 
+    private func retryHistoryLoad() {
+        let hadEarlierFailure = earlierPage != nil && threadLoad.refreshError != nil
+        threadLoad.retry(hasExistingMessages: !messages.isEmpty)
+        if hadEarlierFailure {
+            jumpToLatest()
+        }
+        historyRetryTrigger += 1
+    }
+
+    private func unlockUnconfirmedAction() {
+        let reply = WhatsAppReply(account: accountID, jid: chat.id)
+        reply.clearPending()
+        unconfirmed = false
+        unconfirmedActionRaw = ""
+        if sheet == nil {
+            jumpToLatest()
+        }
+        let targetPage = sheet == nil ? nil : earlierPage
+        Task { await load(page: targetPage) }
+    }
+
     private func load(page: String? = nil) async {
+        let kind: WhatsAppThreadLoadState.LoadKind = page != nil ? .earlierPage : (threadLoad.hasLoadedHistory ? .refresh : .initial)
+        threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
             let data = try await account.read(page.map { .earlier(chat.id, $0) } ?? .history(chat.id, limit: historyLimit), account: accountID)
             let records = try WhatsAppInbox.records(data)
@@ -939,12 +1035,17 @@ struct WhatsAppConversationView: View {
             if messages != history.messages { messages = history.messages }
             let grouped = WhatsAppInbox.chatItems(history.messages, names: account.names)
             if items != grouped { items = grouped }
+            threadLoad.finishLoad(hasMessages: !history.messages.isEmpty)
             if page == nil { placeUnreadBand(hasEarlier: history.cursor != nil) }
             if page == nil {
                 account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
                 account.reconcileReactions(history.reactions, in: chat.id, account: accountID)
             }
-        } catch { if !Task.isCancelled && page == earlierPage { notice = page == nil ? "Couldn’t load this conversation." : "History changed. Reopen the latest messages to continue." } }
+        } catch {
+            if !Task.isCancelled && page == earlierPage {
+                threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
+            }
+        }
     }
 
     private func bubble(_ message: WhatsAppText, tile: Bool = false, showsSender: Bool = true, showsTime: Bool = true, album: AnyView? = nil) -> MacMessageBubble {
