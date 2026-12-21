@@ -110,6 +110,94 @@ private func chat(_ jid: String, kind: String = "dm", lastMinute: Double) -> Wha
     #expect(quiet[group]?.text == "Noor Haddad: Photos are up")
 }
 
+private actor ReadRecorder {
+    private(set) var jids: [String] = []
+
+    func record(_ jid: String) {
+        jids.append(jid)
+    }
+}
+
+private actor ConcurrencyTracker {
+    private let releaseThreshold: Int
+    private(set) var active = 0
+    private(set) var peak = 0
+    private(set) var started = 0
+    private var gateOpen = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(releaseThreshold: Int) {
+        self.releaseThreshold = releaseThreshold
+    }
+
+    func enter() async {
+        active += 1
+        if active > peak { peak = active }
+        started += 1
+        if started >= releaseThreshold {
+            gateOpen = true
+            let pending = waiters
+            waiters.removeAll()
+            for continuation in pending { continuation.resume() }
+        } else if !gateOpen {
+            await withCheckedContinuation { continuation in
+                waiters.append(continuation)
+            }
+        }
+    }
+
+    func exit() {
+        active -= 1
+    }
+}
+
+private actor CancellationGate {
+    private let target: Int
+    private(set) var started = 0
+    private var released = false
+    private var readyWaiter: CheckedContinuation<Void, Never>?
+    private var holdWaiters: [CheckedContinuation<Void, Never>] = []
+
+    init(target: Int) {
+        self.target = target
+    }
+
+    func enterAndHold() async {
+        started += 1
+        if started == target {
+            readyWaiter?.resume()
+            readyWaiter = nil
+        }
+        if !released {
+            await withCheckedContinuation { continuation in
+                holdWaiters.append(continuation)
+            }
+        }
+    }
+
+    func waitUntilStarted() async {
+        if started >= target { return }
+        await withCheckedContinuation { continuation in
+            readyWaiter = continuation
+        }
+    }
+
+    func releaseAll() {
+        released = true
+        let pending = holdWaiters
+        holdWaiters.removeAll()
+        for continuation in pending { continuation.resume() }
+    }
+}
+
+private actor BatchCollector {
+    private(set) var batches: [[WhatsAppPreviewBook.ChatHistory]] = []
+
+    func append(_ batch: [WhatsAppPreviewBook.ChatHistory]) {
+        batches.append(batch)
+    }
+}
+
 @Test func previewBookReadsChatsBeyondTheRecentPageOnlyWhenTheyChange() async throws {
     let names = try linkedNames()
     let other = "15550002222@s.whatsapp.net"
@@ -125,15 +213,17 @@ private func chat(_ jid: String, kind: String = "dm", lastMinute: Double) -> Wha
         other: try records([row("note", in: other, from: other, at: 2, text: "Thanks!")]),
         quiet: try records([row("created", in: quiet, from: quiet, at: 1, fields: ["PayloadKind": "stub:GROUP_CREATE"])]),
     ]
-    var reads: [String] = []
+    let reads = ReadRecorder()
     var book = WhatsAppPreviewBook()
     book.absorb(recent: recent, complete: false, chats: chats, names: names)
     #expect(book.unresolved(chats, names: names).map(\.jid) == [group, other, quiet])
     book.absorb(await book.histories(chats, names: names) { chat in
-        reads.append(chat.jid)
+        await reads.record(chat.jid)
         return history[chat.jid] ?? []
     }, names: names)
-    #expect(reads == [group, other, quiet])
+    let firstReads = await reads.jids
+    #expect(firstReads.count == 3)
+    #expect(Set(firstReads) == Set([group, other, quiet]))
     let shown = book.previews(chats, names: names)
     #expect(shown[direct]?.text == "Here")
     #expect(shown[group] == WhatsAppChatPreview(text: "Noor Haddad: Dinner at eight", date: start.addingTimeInterval(20 * 60)))
@@ -143,19 +233,19 @@ private func chat(_ jid: String, kind: String = "dm", lastMinute: Double) -> Wha
     for _ in 0..<6 {
         book.absorb(recent: recent, complete: false, chats: chats, names: names)
         book.absorb(await book.histories(chats, names: names) { chat in
-            reads.append(chat.jid)
+            await reads.record(chat.jid)
             return []
         }, names: names)
     }
-    #expect(reads.count == 3)
+    #expect(await reads.jids.count == 3)
 
     chats[1] = chat(group, kind: "group", lastMinute: 31)
     struct Offline: Error {}
     book.absorb(await book.histories(chats, names: names) { chat in
-        reads.append(chat.jid)
+        await reads.record(chat.jid)
         throw Offline()
     }, names: names)
-    #expect(reads.suffix(1) == [group])
+    #expect((await reads.jids).suffix(1) == [group])
     #expect(book.previews(chats, names: names)[group]?.text == "Noor Haddad: Dinner at eight")
     #expect(book.unresolved(chats, names: names).map(\.jid) == [group])
 
@@ -164,6 +254,79 @@ private func chat(_ jid: String, kind: String = "dm", lastMinute: Double) -> Wha
     settled.absorb(recent: everything, complete: true, chats: chats, names: names)
     #expect(settled.unresolved(chats, names: names).isEmpty)
     #expect(settled.previews(chats, names: names).keys.sorted() == [direct])
+}
+
+@Test func previewBookHydratesHistoriesConcurrentlyWithinBoundAndMatchesSerialOutput() async throws {
+    let names = try linkedNames()
+    let total = 12
+    let limit = 4
+    var chats: [WhatsAppChat] = []
+    var history: [String: [WhatsAppText]] = [:]
+    for index in 0..<total {
+        let jid = String(format: "1555001%04d@s.whatsapp.net", index)
+        let minute = Double(total - index)
+        chats.append(chat(jid, lastMinute: minute))
+        history[jid] = try records([row("msg-\(index)", in: jid, from: jid, at: minute, text: "Preview \(index)")])
+    }
+    let fixture = history
+
+    var serialBook = WhatsAppPreviewBook()
+    serialBook.absorb(await serialBook.histories(chats, names: names, concurrency: 1) { chat in
+        fixture[chat.jid] ?? []
+    }, names: names)
+
+    let tracker = ConcurrencyTracker(releaseThreshold: limit)
+    var concurrentBook = WhatsAppPreviewBook()
+    concurrentBook.absorb(await concurrentBook.histories(chats, names: names, concurrency: limit) { chat in
+        await tracker.enter()
+        await Task.yield()
+        await tracker.exit()
+        return fixture[chat.jid] ?? []
+    }, names: names)
+
+    #expect(await tracker.peak == limit)
+    #expect(await tracker.started == total)
+    #expect(concurrentBook == serialBook)
+    #expect(concurrentBook.previews(chats, names: names) == serialBook.previews(chats, names: names))
+
+    let collector = BatchCollector()
+    var batchedBook = WhatsAppPreviewBook()
+    await batchedBook.histories(chats, names: names, concurrency: limit, batchSize: 3) { chat in
+        fixture[chat.jid] ?? []
+    } onBatch: { batch in
+        await collector.append(batch)
+    }
+    let batches = await collector.batches
+    #expect(batches.count == 4)
+    for batch in batches {
+        batchedBook.absorb(batch, names: names)
+    }
+    #expect(batchedBook == serialBook)
+    #expect(batchedBook.previews(chats, names: names) == serialBook.previews(chats, names: names))
+}
+
+@Test func previewBookStopsSchedulingHistoryReadsWhenCancelled() async throws {
+    let names = try linkedNames()
+    let total = 20
+    let limit = 4
+    let chats = (0..<total).map { index in
+        chat(String(format: "1555002%04d@s.whatsapp.net", index), lastMinute: Double(total - index))
+    }
+    let gate = CancellationGate(target: limit)
+    let book = WhatsAppPreviewBook()
+    let task = Task {
+        await book.histories(chats, names: names, concurrency: limit) { _ in
+            await gate.enterAndHold()
+            try Task.checkCancellation()
+            return []
+        }
+    }
+    await gate.waitUntilStarted()
+    task.cancel()
+    await gate.releaseAll()
+    let results = await task.value
+    #expect(await gate.started == limit)
+    #expect(results.isEmpty)
 }
 
 @Test func aSentMessagePreviewsAtOnceAndGivesWayToTheStoredEchoOrAFailure() throws {

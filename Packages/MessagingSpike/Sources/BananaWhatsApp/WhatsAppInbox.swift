@@ -362,6 +362,8 @@ public struct WhatsAppChatPreview: Codable, Equatable, Sendable {
 
 public struct WhatsAppPreviewBook: Equatable, Sendable {
     public static let historyReadsPerRefresh = 50
+    public static let historyReadConcurrency = 4
+    public static let historyBatchSize = 4
 
     private struct Entry: Equatable, Sendable {
         let stamp: Date
@@ -423,16 +425,100 @@ public struct WhatsAppPreviewBook: Equatable, Sendable {
     public struct ChatHistory: Sendable {
         public let chat: WhatsAppChat
         public let records: [WhatsAppText]
+
+        public init(chat: WhatsAppChat, records: [WhatsAppText]) {
+            self.chat = chat
+            self.records = records
+        }
     }
 
-    public func histories(_ chats: [WhatsAppChat], names: WhatsAppNames, limit: Int = historyReadsPerRefresh,
-                          read: (WhatsAppChat) async throws -> [WhatsAppText]) async -> [ChatHistory] {
-        var found: [ChatHistory] = []
-        for chat in unresolved(chats, names: names).prefix(max(0, limit)) {
-            guard !Task.isCancelled else { break }
-            if let records = try? await read(chat) { found.append(ChatHistory(chat: chat, records: records)) }
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText]
+    ) async -> [ChatHistory] {
+        let pending = Array(unresolved(chats, names: names).prefix(max(0, limit)))
+        guard !pending.isEmpty else { return [] }
+        let workers = max(1, min(concurrency, pending.count))
+        return await withTaskGroup(of: ChatHistory?.self, returning: [ChatHistory].self) { group in
+            var nextIndex = 0
+            while nextIndex < workers && !Task.isCancelled {
+                let chat = pending[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    guard let records = try? await read(chat) else { return nil }
+                    return ChatHistory(chat: chat, records: records)
+                }
+            }
+            var found: [ChatHistory] = []
+            while let result = await group.next() {
+                if let result { found.append(result) }
+                if !Task.isCancelled, nextIndex < pending.count {
+                    let chat = pending[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        guard !Task.isCancelled else { return nil }
+                        guard let records = try? await read(chat) else { return nil }
+                        return ChatHistory(chat: chat, records: records)
+                    }
+                }
+            }
+            return found
         }
-        return found
+    }
+
+    public func histories(
+        _ chats: [WhatsAppChat],
+        names: WhatsAppNames,
+        limit: Int = historyReadsPerRefresh,
+        concurrency: Int = historyReadConcurrency,
+        batchSize: Int = historyBatchSize,
+        read: @escaping @Sendable (WhatsAppChat) async throws -> [WhatsAppText],
+        onBatch: @Sendable ([ChatHistory]) async -> Void
+    ) async {
+        let pending = Array(unresolved(chats, names: names).prefix(max(0, limit)))
+        guard !pending.isEmpty else { return }
+        let workers = max(1, min(concurrency, pending.count))
+        let flushSize = max(1, batchSize)
+        await withTaskGroup(of: ChatHistory?.self) { group in
+            var nextIndex = 0
+            while nextIndex < workers && !Task.isCancelled {
+                let chat = pending[nextIndex]
+                nextIndex += 1
+                group.addTask {
+                    guard !Task.isCancelled else { return nil }
+                    guard let records = try? await read(chat) else { return nil }
+                    return ChatHistory(chat: chat, records: records)
+                }
+            }
+            var batch: [ChatHistory] = []
+            batch.reserveCapacity(flushSize)
+            while let result = await group.next() {
+                if !Task.isCancelled, nextIndex < pending.count {
+                    let chat = pending[nextIndex]
+                    nextIndex += 1
+                    group.addTask {
+                        guard !Task.isCancelled else { return nil }
+                        guard let records = try? await read(chat) else { return nil }
+                        return ChatHistory(chat: chat, records: records)
+                    }
+                }
+                if let result {
+                    batch.append(result)
+                    if batch.count >= flushSize, !Task.isCancelled {
+                        let ready = batch
+                        batch.removeAll(keepingCapacity: true)
+                        await onBatch(ready)
+                    }
+                }
+            }
+            if !batch.isEmpty, !Task.isCancelled {
+                await onBatch(batch)
+            }
+        }
     }
 }
 

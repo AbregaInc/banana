@@ -254,6 +254,9 @@ private actor MobileWhatsAppTransport {
     var names: WhatsAppNames { activeInbox.names }
 
     private func publish(_ next: Inbox) {
+        if next.viaRelay || next.owner == nil || (inbox.owner != nil && inbox.owner != next.owner) {
+            cancelPreviewHydration()
+        }
         if next.viaRelay || next.owner == nil { contactRefresh = nil }
         guard inbox != next else { return }
         inbox = next
@@ -262,6 +265,14 @@ private actor MobileWhatsAppTransport {
 
     private var listLimit = 50
     private var contactRefresh: WhatsAppInbox.ContactRefresh?
+    private var previewHydrationTask: Task<Void, Never>?
+    private var previewHydrationGeneration = 0
+
+    private func cancelPreviewHydration() {
+        previewHydrationGeneration += 1
+        previewHydrationTask?.cancel()
+        previewHydrationTask = nil
+    }
     private static let legacyOwnerKey = "whatsapp.mobile.legacyDraftOwner"
     private static let outboxKey = "whatsapp.mobile.outbox.v1"
     @Published private(set) var outbox: WhatsAppOutbox = {
@@ -514,6 +525,7 @@ private actor MobileWhatsAppTransport {
             if !hasSavedSession { startHubSync() }
             chatsSubject.send()
         } else {
+            cancelPreviewHydration()
             outboxQueue.cancelAll()
             endLinkTime()
             directLinking = false
@@ -736,6 +748,39 @@ private actor MobileWhatsAppTransport {
         guard !Task.isCancelled, !isUsingMacHub, owner == ownerAccount, requested >= listLimit else { return }
         contactRefresh = contacts
         publish(page)
+        hydratePreviews(for: page)
+    }
+
+    private func hydratePreviews(for page: Inbox) {
+        cancelPreviewHydration()
+        guard let owner = page.owner, !page.viaRelay else { return }
+        let listed = page.chats + (page.unreadChats ?? [])
+        let directory = page.names
+        let snapshot = page.book
+        guard !snapshot.unresolved(listed, names: directory).isEmpty else { return }
+        let generation = previewHydrationGeneration
+        let transport = transport
+        previewHydrationTask = Task.detached(priority: .utility) { [weak self] in
+            await snapshot.histories(listed, names: directory) { chat in
+                try WhatsAppInbox.records(await transport.run(.init(op: "history", chat: chat.jid, limit: Self.previewHistoryLimit)))
+            } onBatch: { @MainActor [weak self] batch in
+                self?.applyHydratedPreviews(batch, owner: owner, generation: generation)
+            }
+            await MainActor.run { [weak self] in
+                guard let self, self.previewHydrationGeneration == generation else { return }
+                self.previewHydrationTask = nil
+            }
+        }
+    }
+
+    private func applyHydratedPreviews(_ batch: [WhatsAppPreviewBook.ChatHistory], owner: String, generation: Int) {
+        guard isAccessAllowed, !isUsingMacHub, previewHydrationGeneration == generation,
+              ownerAccount == owner, inbox.owner == owner, !inbox.viaRelay, !batch.isEmpty else { return }
+        var next = inbox
+        next.book.absorb(batch, names: next.names)
+        let listed = next.chats + (next.unreadChats ?? [])
+        next.previews = next.book.previews(listed, names: next.names)
+        publish(next)
     }
 
     private nonisolated func directInbox(owner: String, statusData: Data, unread: Bool, requested: Int,
@@ -774,9 +819,6 @@ private actor MobileWhatsAppTransport {
         let listed = all.chats + (filtered?.chats ?? [])
         var book = current.owner == owner && !current.viaRelay ? current.book : WhatsAppPreviewBook()
         book.absorb(recent: records, complete: records.count < pollLimit, chats: listed, names: directory)
-        book.absorb(await book.histories(listed, names: directory) { chat in
-            try WhatsAppInbox.records(await transport.run(.init(op: "history", chat: chat.jid, limit: Self.previewHistoryLimit)))
-        }, names: directory)
         let page = Inbox(owner: owner, chats: all.chats, previews: book.previews(listed, names: directory), book: book, names: directory,
                          unreadChats: filtered?.chats, moreChats: all.hasMore, moreUnreadChats: filtered?.hasMore ?? false)
         return (page, contacts)
@@ -1225,6 +1267,7 @@ private actor MobileWhatsAppTransport {
     }
 
     func unlink() async throws {
+        cancelPreviewHydration()
         let folder = Self.whatsAppFolder
         _ = try await transport.run(.init(op: "unlink", directory: folder.path))
         outboxQueue.cancelAll()
