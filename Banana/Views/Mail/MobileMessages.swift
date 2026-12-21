@@ -1441,6 +1441,7 @@ struct MobileWhatsAppReader: View {
     }
 
     @State private var checkRevision = 0
+    @State private var threadLoad = WhatsAppThreadLoadState()
     @State private var errors = WhatsAppMobileComposerErrors()
     @State private var retryComposerAction: RetryComposerAction?
     @State private var quotes: [String: WhatsAppInbox.Quote] = [:]
@@ -1490,6 +1491,9 @@ struct MobileWhatsAppReader: View {
 
     private var conversation: some View {
         let shownReactions = account.shownReactions(reactions, in: chat.id)
+        let pendingList = WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id), in: messages, names: account.names)
+        let queued = account.queuedActions(for: chat.id)
+        let hasDisplayedContent = !items.isEmpty || !pendingList.isEmpty || !queued.isEmpty
         return VStack {
             if anchor != nil { Button("Jump to latest") { anchor = nil } }
             ScrollViewReader { proxy in
@@ -1596,7 +1600,6 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(item.id)
                     }
-                    let pendingList = WhatsAppOutbox.unechoed(account.pendingMessages(in: chat.id), in: messages, names: account.names)
                     ForEach(pendingList) { pending in
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
@@ -1622,7 +1625,6 @@ struct MobileWhatsAppReader: View {
                         }
                         .id(pending.id)
                     }
-                    let queued = account.queuedActions(for: chat.id)
                     ForEach(queued, id: \.id) { pending in
                         HStack(alignment: .top, spacing: 0) {
                             Spacer(minLength: 32)
@@ -1666,6 +1668,38 @@ struct MobileWhatsAppReader: View {
                 .coordinateSpace(.named(Self.content))
                 .padding(.horizontal)
             }
+            .overlay {
+                if !hasDisplayedContent {
+                    if threadLoad.isInitialLoading {
+                        ProgressView("Loading conversation\u{2026}")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("whatsapp.reader.loading")
+                    } else if let initialError = threadLoad.initialFailureMessage {
+                        VStack(spacing: DS.Space.m) {
+                            Text(initialError)
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                            HStack(spacing: DS.Space.m) {
+                                Button("Retry") { retryHistory() }
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("whatsapp.reader.historyError.retry")
+                                Button("Dismiss") { dismissHistoryError() }
+                                    .accessibilityIdentifier("whatsapp.reader.historyError.dismiss")
+                            }
+                        }
+                        .padding(.horizontal, DS.Space.l)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityIdentifier("whatsapp.reader.historyError")
+                    } else if threadLoad.isEmpty {
+                        Text("No messages yet")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .accessibilityIdentifier("whatsapp.reader.empty")
+                    }
+                }
+            }
             .defaultScrollAnchor(keepsLatestInView ? .bottom : nil, for: .sizeChanges)
             .onScrollGeometryChange(for: Bool.self) { $0.visibleRect.maxY >= $0.contentSize.height - 1 } action: { _, value in atBottom = value }
             .onScrollGeometryChange(for: Extent.self) { Extent(content: $0.contentSize.height, shown: $0.containerSize.height) } action: { _, extent in
@@ -1690,11 +1724,21 @@ struct MobileWhatsAppReader: View {
             }
             .onChange(of: anchor) { _, target in hold.show(anchor: target) }
             }
-            if let historyError = errors.history {
-                Text(historyError)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("whatsapp.reader.historyError")
+            if let historyError = errors.history, threadLoad.initialFailureMessage == nil {
+                HStack(spacing: DS.Space.s) {
+                    Text(historyError)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    Button("Retry") { retryHistory() }
+                        .font(.caption.weight(.medium))
+                        .accessibilityIdentifier("whatsapp.reader.historyError.retry")
+                    Button("Dismiss") { dismissHistoryError() }
+                        .font(.caption)
+                        .accessibilityIdentifier("whatsapp.reader.historyError.dismiss")
+                }
+                .padding(.horizontal, DS.Space.l)
+                .accessibilityIdentifier("whatsapp.reader.historyError")
             }
             if let composerError = errors.composer {
                 HStack(spacing: DS.Space.s) {
@@ -1869,8 +1913,21 @@ struct MobileWhatsAppReader: View {
                               sendRevision: account.sendCompletionRevision, checkRevision: checkRevision, marksRead: marksRead)
     }
 
+    private func retryHistory() {
+        errors.clearHistory()
+        threadLoad.retry(hasExistingMessages: !messages.isEmpty)
+        checkRevision += 1
+    }
+
+    private func dismissHistoryError() {
+        errors.clearHistory()
+        threadLoad.dismissError(hasExistingMessages: !messages.isEmpty)
+    }
+
     private func refreshHistoryPage(_ reader: inout WhatsAppInbox.HistoryReader) async {
         guard owner == account.ownerAccount else { return }
+        let kind: WhatsAppThreadLoadState.LoadKind = threadLoad.hasLoadedHistory ? .refresh : .initial
+        threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
             let page = try await account.history(&reader)
             guard !Task.isCancelled, owner == account.ownerAccount, inFront, phase == .active else { return }
@@ -1890,6 +1947,7 @@ struct MobileWhatsAppReader: View {
                 if quotes != page.quotes { quotes = page.quotes }
                 if reactions != page.reactions { reactions = page.reactions }
             }
+            threadLoad.finishLoad(hasMessages: !messages.isEmpty)
             guard marksRead, anchor == nil, atBottom, !defersReadForBand,
                   let id = messages.last(where: \.isInboundReadBoundary)?.id, readBoundary.begin(id) else { return }
             onReading?()
@@ -1900,7 +1958,10 @@ struct MobileWhatsAppReader: View {
             } catch { readBoundary.finish(id, accepted: false) }
         } catch {
             guard !Task.isCancelled, owner == account.ownerAccount else { return }
-            errors.setHistory(error.localizedDescription)
+            threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
+            if let message = threadLoad.activeErrorMessage {
+                errors.setHistory(message)
+            }
         }
     }
     private func placeUnreadBand(hasEarlier: Bool) {

@@ -1029,19 +1029,67 @@ public enum WhatsAppRead {
 }
 
 public struct WhatsAppReply {
+    public enum ActionKind: String, CaseIterable, Codable, Equatable, Sendable {
+        case send
+        case edit
+        case forward
+        case timer
+        case poll
+        case addOption
+        case delete
+        case cardAction
+
+        public var unconfirmedBannerMessage: String {
+            switch self {
+            case .send:
+                return "Send unconfirmed. Check the conversation before sending again."
+            case .edit:
+                return "Edit unconfirmed. Check the conversation before saving again."
+            case .forward:
+                return "Forward unconfirmed. Check the conversation before forwarding again."
+            case .timer:
+                return "Disappearing messages update unconfirmed. Check the conversation before trying again."
+            case .poll:
+                return "Poll unconfirmed. Check the conversation before sending again."
+            case .addOption:
+                return "Poll option unconfirmed. Check the conversation before adding again."
+            case .delete:
+                return "Delete unconfirmed. Check the conversation before trying again."
+            case .cardAction:
+                return "Action unconfirmed. Check the conversation before trying again."
+            }
+        }
+
+        public var unlockButtonTitle: String {
+            "Check conversation & unlock"
+        }
+    }
+
     public let draftKey: String
     public let pendingKey: String
+    public let pendingActionKey: String
     private let defaults: UserDefaults
 
     public init(account: String, jid: String, defaults: UserDefaults = .standard) {
         draftKey = "whatsAppDraft:" + account + ":" + jid
         pendingKey = "whatsAppPending:" + account + ":" + jid
+        pendingActionKey = "whatsAppPendingAction:" + account + ":" + jid
         self.defaults = defaults
     }
 
-    @MainActor public func begin() -> Bool {
+    public var pendingActionKind: ActionKind? {
+        guard defaults.bool(forKey: pendingKey) else { return nil }
+        return Self.actionKind(from: defaults.string(forKey: pendingActionKey))
+    }
+
+    public static func actionKind(from rawValue: String?) -> ActionKind {
+        rawValue.flatMap(ActionKind.init(rawValue:)) ?? .send
+    }
+
+    @MainActor public func begin(_ kind: ActionKind = .send) -> Bool {
         guard !defaults.bool(forKey: pendingKey) else { return false }
         defaults.set(true, forKey: pendingKey)
+        defaults.set(kind.rawValue, forKey: pendingActionKey)
         return true
     }
 
@@ -1049,7 +1097,18 @@ public struct WhatsAppReply {
         let matches = defaults.string(forKey: draftKey) == text
         if matches { defaults.removeObject(forKey: draftKey) }
         defaults.removeObject(forKey: pendingKey)
+        defaults.removeObject(forKey: pendingActionKey)
         return matches
+    }
+
+    @MainActor public func clearCheckedAction(_ kind: ActionKind) {
+        guard pendingActionKind == kind else { return }
+        clearPending()
+    }
+
+    @MainActor public func clearPending() {
+        defaults.removeObject(forKey: pendingKey)
+        defaults.removeObject(forKey: pendingActionKey)
     }
 }
 
