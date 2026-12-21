@@ -373,10 +373,10 @@ struct KeyCap: View {
             .frame(minWidth: 18, minHeight: 18)
             .padding(.horizontal, key.count > 1 ? DS.Space.xs : 0)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: DS.Radius.chip - 2, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5)
-            )
+            }
     }
 }
 
@@ -488,7 +488,7 @@ struct DSCard: ViewModifier {
         #if os(macOS)
         content
             .background(Color.primary.opacity(DS.Tint.wash), in: shape)
-            .overlay(shape.strokeBorder(DS.Palette.separator))
+            .overlay { shape.strokeBorder(DS.Palette.separator) }
         #else
         content.background(Color(.secondarySystemGroupedBackground), in: shape)
         #endif

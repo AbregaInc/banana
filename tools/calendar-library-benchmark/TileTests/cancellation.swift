@@ -40,7 +40,7 @@ struct TileCancellationChecks {
         var checks = 0
         func check(_ value: Bool, _ message: String) {
             checks += 1
-            if !value { FileHandle.standardError.write(Data((message + "\n").utf8)); exit(1) }
+            if !value { try? FileHandle.standardError.write(contentsOf: Data((message + "\n").utf8)); exit(1) }
         }
         func render(_ cancelled: (@Sendable () -> Bool)? = nil) -> RasterPage? {
             RasterPage.render(days: days, width: 1200, height: 1920, gutter: 48, scale: 3,

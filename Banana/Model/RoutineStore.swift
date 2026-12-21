@@ -81,11 +81,6 @@ final class RoutineStore: ObservableObject {
         ControlChangeReporter.changed(.routine, removed.item.id.uuidString)
     }
 
-    func newRoutine() -> Routine {
-        Routine(name: "New cue", icon: "circle.fill", color: .blue, triggerKind: .time,
-                hour: 12, minute: 0, autonomy: .nudge, sourceLabel: "Not set", group: .day)
-    }
-
     var manualRoutines: [Routine] { routines.filter { $0.enabled && $0.triggerKind == .manual } }
 
     func grouped(in choice: ModuleChoice) -> [(group: RoutineGroup, items: [Routine])] {

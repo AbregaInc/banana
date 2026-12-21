@@ -110,11 +110,6 @@ struct GoogleCalendarAttendee: Identifiable, Codable, Equatable, Sendable {
     var id: String { email }
 }
 
-struct GoogleCalendarMeetingFetch {
-    let meetings: [MeetingInfo]
-    let succeeded: Bool
-}
-
 struct GoogleWindowFetch {
     let window: CalendarEventWindow
     let isComplete: Bool
@@ -136,8 +131,6 @@ final class GoogleCalendarService: ObservableObject {
     private static let requiredScopes = [eventsScope, calendarListScope]
     private static let accountHintKey = "googleCalendar.accountHint.v1"
     private static let log = Logger(subsystem: "com.boris.banana", category: "google")
-    private static let calendarIDPrefix = "google-calendar:"
-    private static let eventIDPrefix = "google-event:"
 
     @Published private(set) var accounts: [GoogleAccountCredential] = []
 
@@ -608,15 +601,6 @@ final class GoogleCalendarService: ObservableObject {
 
     func meetings(from start: Date, to end: Date, excluding excludedIDs: Set<String>) async -> [MeetingInfo] {
         await windowFetch(from: start, to: end, excluding: excludedIDs).window.meetings
-    }
-
-    func meetingFetch(
-        from start: Date,
-        to end: Date,
-        excluding excludedIDs: Set<String>
-    ) async -> GoogleCalendarMeetingFetch {
-        let fetch = await windowFetch(from: start, to: end, excluding: excludedIDs)
-        return GoogleCalendarMeetingFetch(meetings: fetch.window.meetings, succeeded: fetch.isComplete)
     }
 
     func windowFetch(from start: Date, to end: Date,

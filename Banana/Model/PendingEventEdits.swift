@@ -5,7 +5,6 @@ final class PendingEventEditStore {
     private(set) var edits: [String: PendingEventEdit] = [:]
 
     func begin(_ edit: PendingEventEdit) { edits[edit.eventID] = edit }
-    func markWritten(_ eventID: String) { edits[eventID]?.isWritten = true }
     func end(_ eventID: String) { edits[eventID] = nil }
 
     var signature: String {

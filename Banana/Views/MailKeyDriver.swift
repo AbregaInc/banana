@@ -248,9 +248,9 @@ final class MailKeyDriver {
         }
         let summary = (entry["state"] as? [String: Any]).map { Self.oneLine($0) } ?? ""
         let line = "\(name) \(label)\n      \(summary)\n"
-        FileHandle.standardError.write(Data(line.utf8))
+        try? FileHandle.standardError.write(contentsOf: Data(line.utf8))
         if let marks = entry["expectations"] as? [String] {
-            for mark in marks { FileHandle.standardError.write(Data("      \(mark)\n".utf8)) }
+            for mark in marks { try? FileHandle.standardError.write(contentsOf: Data("      \(mark)\n".utf8)) }
         }
     }
 
@@ -258,7 +258,7 @@ final class MailKeyDriver {
         var text = "steps: \(number)\nfailures: \(failures.count)\n"
         for failure in failures { text += "  - \(failure)\n" }
         try? text.write(to: out.appending(path: "SUMMARY.txt"), atomically: true, encoding: .utf8)
-        FileHandle.standardError.write(Data(("\n" + text).utf8))
+        try? FileHandle.standardError.write(contentsOf: Data(("\n" + text).utf8))
     }
 
     func snapshot(to url: URL) {

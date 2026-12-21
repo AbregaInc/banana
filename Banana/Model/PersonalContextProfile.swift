@@ -381,12 +381,6 @@ struct PersonalContextProfile: Codable, Equatable, Sendable {
         return String(decoding: payloadData, as: UTF8.self)
     }
 
-    func inspectableSummary() -> String {
-        let startStr = Self.formatClock(hour: workingHours.typicalStartHour, minute: workingHours.typicalStartMinute)
-        let endStr = Self.formatClock(hour: workingHours.typicalEndHour, minute: workingHours.typicalEndMinute)
-        return "\(account): \(startStr)-\(endStr) \(workingHours.timeZoneIdentifier), \(frequentContacts.count) contact(s), \(recurringWorkflows.count) workflow(s), \(preferences.count) preference(s)"
-    }
-
     private static func buildWorkingHours(
         events: [PersonalContextEventInput],
         schedule: PersonalContextScheduleInput,

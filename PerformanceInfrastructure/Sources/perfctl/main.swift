@@ -387,8 +387,8 @@ private func copyRunBundle(
 private func printSummary(runDirectory: URL) throws {
     let summary = try PerformanceBundleValidator.validate(directory: runDirectory)
     let result = CommandResult(runDirectory: runDirectory.path(percentEncoded: false), summary: summary)
-    FileHandle.standardOutput.write(try encoder().encode(result))
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: encoder().encode(result))
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func runSimulator(arguments: [String]) throws {
@@ -607,8 +607,8 @@ private func prepareDevice(arguments: [String]) throws {
     let data = try JSONSerialization.data(
         withJSONObject: response,
         options: [.prettyPrinted, .sortedKeys])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func launchDevice(arguments: [String]) throws {
@@ -656,8 +656,8 @@ private func launchDevice(arguments: [String]) throws {
     let data = try JSONSerialization.data(
         withJSONObject: response,
         options: [.prettyPrinted, .sortedKeys])
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func collectDevice(arguments: [String]) throws {
@@ -725,8 +725,8 @@ private func importTrace(arguments: [String]) throws {
         withJSONObject: metadata,
         options: [.prettyPrinted, .sortedKeys])
     try data.write(to: traces.appending(path: "trace.json"), options: .atomic)
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: data)
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 private func firstFile(withExtension pathExtension: String, under directory: URL) -> URL? {
@@ -809,7 +809,7 @@ private func analyzeTrace(arguments: [String]) throws {
             "--output", output.path(percentEncoded: false),
         ],
         log: analysisDirectory.appending(path: "analyze.log"))
-    FileHandle.standardOutput.write(try Data(contentsOf: output))
+    try FileHandle.standardOutput.write(contentsOf: Data(contentsOf: output))
 }
 
 private func listDevices(arguments: [String]) throws {
@@ -828,8 +828,8 @@ private func listDevices(arguments: [String]) throws {
     try run(
         "/usr/bin/xcrun",
         ["devicectl", "list", "devices", "--json-output", output.path(percentEncoded: false)])
-    FileHandle.standardOutput.write(try Data(contentsOf: output))
-    FileHandle.standardOutput.write(Data([0x0A]))
+    try FileHandle.standardOutput.write(contentsOf: Data(contentsOf: output))
+    try FileHandle.standardOutput.write(contentsOf: Data([0x0A]))
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())

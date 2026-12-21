@@ -88,32 +88,28 @@ struct WorkoutDetailScreen: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: WorkoutMetrics.sectionSpacing) {
-                    WorkoutHeroHeader(workout: workout)
-                        .id("hero")
-
-                    if WorkoutRouteMap.hasContent(for: workout, fullRate: fullRatePayload) {
-                        WorkoutRouteMap(workout: workout, fullRate: fullRatePayload, cursorT: $cursorT)
-                            .id("route")
-                    }
-
-                    WorkoutChartsSection(workout: workout, cursorT: $cursorT)
-                        .id("charts")
-                    WorkoutSplitsSection(workout: workout)
-                        .id("splits")
-                    WorkoutComparisonCard(workout: workout)
-                        .id("comparison")
-                    WorkoutMotionSection(workout: workout)
-                        .id("motion")
+                    WorkoutDetailSections(
+                        workout: workout,
+                        fullRatePayload: fullRatePayload,
+                        cursorT: $cursorT
+                    )
                 }
                 .padding(DS.Space.l)
             }
             .background(Color(.systemGroupedBackground))
             .task(id: RouteLoadKey(id: workout.id, sampleCount: workout.sampleCount)) {
-                await loadFullRatePayload(workout)
+                fullRatePayload = nil
+                fullRatePayload = await WorkoutRatePayloadLoader.load(for: workout.id, fitness: fitness)
             }
             #if DEBUG
             .task(id: RouteLoadKey(id: workout.id, sampleCount: workout.sampleCount)) {
-                await scrollToDebugSection(workout, proxy)
+                await WorkoutDetailDebugScroller.scrollIfRequested(
+                    workoutID: workout.id,
+                    fitness: fitness,
+                    proxy: proxy
+                ) {
+                    fullRatePayload != nil
+                }
             }
             #endif
         }
@@ -138,32 +134,6 @@ struct WorkoutDetailScreen: View {
         var id: UUID
         var sampleCount: Int
     }
-
-    private func loadFullRatePayload(_ workout: FitnessSessionSummary) async {
-        fullRatePayload = nil
-        guard await fitness.ensureSamples(workout.id) else { return }
-        let raw = await fitness.samples(for: workout.id, kinds: [.location, .altitude, .speed, .heartRate])
-        guard !raw.isEmpty else { return }
-        fullRatePayload = await Task.detached(priority: .userInitiated) {
-            FullRateRoutePayload.build(from: raw)
-        }.value
-    }
-
-    #if DEBUG
-    @MainActor
-    private func scrollToDebugSection(_ workout: FitnessSessionSummary, _ proxy: ScrollViewProxy) async {
-        guard let requested = WorkoutDetailSection.requested() else { return }
-        var attempts = 0
-        while fullRatePayload == nil, fitness.hasLocalSamples(workout.id), attempts < 40 {
-            try? await Task.sleep(for: .milliseconds(100))
-            attempts += 1
-        }
-        for delayMilliseconds in [500, 700, 1_200] {
-            try? await Task.sleep(for: .milliseconds(delayMilliseconds))
-            proxy.scrollTo(requested.rawValue, anchor: .top)
-        }
-    }
-    #endif
 }
 #endif
 #endif

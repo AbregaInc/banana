@@ -506,7 +506,7 @@ struct BananaApp: App {
             window.center()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             window.layoutIfNeeded()
             hosting.layoutSubtreeIfNeeded()
             window.displayIfNeeded()

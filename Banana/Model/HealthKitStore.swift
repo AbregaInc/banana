@@ -405,12 +405,6 @@ final class HealthKitStore: ObservableObject {
         persist(urgent: true)
     }
 
-    func unhide(_ id: UUID) {
-        guard hiddenWorkoutIDs.remove(id) != nil else { return }
-        refreshVisibleWorkouts()
-        persist()
-    }
-
     @discardableResult
     func remove(workoutID: UUID) async -> HealthWorkoutRemoval {
         guard let workout = allWorkouts.first(where: { $0.id == workoutID }) else { return .notFound }

@@ -160,9 +160,6 @@ final class MailIntentStore: MailWriterLog, @unchecked Sendable {
     func failSenderPolicy(_ record: MailSenderPolicyRecord, permanent: Bool, retryAt: Date) async throws {
         _ = try await updateSenderPolicy(record) { $0.pending = !permanent; $0.failed = permanent; $0.retryAt = retryAt }
     }
-    func forgetSenderPolicies(account: String) async throws {
-        try await queue.write { db in try db.execute(sql: "DELETE FROM sender_policy_intent WHERE account=?", arguments: [account]) }
-    }
     private func updateSenderPolicy(_ expected: MailSenderPolicyRecord,
                                     change: @escaping @Sendable (inout MailSenderPolicyRecord) -> Void) async throws -> Bool {
         try await queue.write { db in

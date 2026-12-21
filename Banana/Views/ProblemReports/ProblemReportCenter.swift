@@ -188,7 +188,7 @@ final class ProblemReportCenter: ObservableObject {
             parent.beginSheet(window)
         } else {
             window.styleMask = [.titled, .closable]
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             window.center()
             window.makeKeyAndOrderFront(nil)
         }
