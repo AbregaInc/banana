@@ -127,14 +127,17 @@ final class SpaceSyncTests: XCTestCase {
     }
 
     private func engine(_ device: String, hub: Bool, store: TestStore, mirror: RecordMirror? = nil,
-                        skew: TimeInterval = 0) async throws -> SpaceSync {
+                        skew: TimeInterval = 0, transport: (any SyncTransport)? = nil,
+                        downloadsAtOnce: Int? = nil) async throws -> SpaceSync {
         var config = SpaceSync.Configuration(device: device, isHub: hub, catalog: catalog)
         if skew != 0 { config.now = { Date().addingTimeInterval(skew) } }
+        if let downloadsAtOnce { config.downloadsAtOnce = downloadsAtOnce }
         config.debounce = .seconds(3_600)
         config.blobRetryBase = 0.05
         let logs = self.logs!
         config.log = { logs.add("\(device): \($0)") }
-        let engine = try SpaceSync(mirror: mirror ?? RecordMirror(), transport: MemoryTransport(server: server, device: device),
+        let engine = try SpaceSync(mirror: mirror ?? RecordMirror(),
+                                   transport: transport ?? MemoryTransport(server: server, device: device),
                                    config: config)
         await engine.registerAdapter(store)
         store.engine = engine
@@ -1146,6 +1149,240 @@ final class SpaceSyncTests: XCTestCase {
         let pending = await (phone.status().pendingRecords, mac.status().pendingRecords)
         XCTAssertEqual(pending.0, 0, "seed \(seed)")
         XCTAssertEqual(pending.1, 0, "seed \(seed)")
+    }
+
+    private func seedEagerBlobs(count: Int) async throws -> [(id: String, sha: String, data: Data)] {
+        let listen = "podcast.listen"
+        let phoneStore = TestStore(types: [listen])
+        let phone = try await engine("phone", hub: true, store: phoneStore)
+        await phone.seed(types: [listen])
+        var seeded: [(id: String, sha: String, data: Data)] = []
+        for index in 0..<count {
+            let id = "l\(index)"
+            let data = Data("route-\(index)".utf8)
+            let route = phoneStore.attach(listen, id, field: "route", data: data)
+            phoneStore.set(listen, id, ["route": route.value])
+            seeded.append((id, route.sha256, data))
+        }
+        await phone.syncNow(reason: "test")
+        return seeded
+    }
+
+    func testConfigurationDefaultsDownloadsAtOnceToFourAndClampsValuesBelowOne() async throws {
+        let defaults = SpaceSync.Configuration(device: "mac", isHub: false, catalog: catalog)
+        XCTAssertEqual(defaults.downloadsAtOnce, 4)
+
+        let blobs = try await seedEagerBlobs(count: 4)
+        let tracker = BlobDownloadTracker()
+        let transport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac"),
+                                             delay: .milliseconds(30), tracker: tracker)
+        let macStore = TestStore(types: ["podcast.listen"])
+        let mac = try await engine("mac", hub: false, store: macStore, transport: transport, downloadsAtOnce: 0)
+        await mac.setHubPresence(.seeded(["podcast.listen"]))
+        await mac.seed(types: ["podcast.listen"])
+        await mac.blobsSettled()
+
+        XCTAssertEqual(tracker.peakInFlight, 1)
+        for blob in blobs {
+            XCTAssertEqual(macStore.storedBlobs["podcast.listen/\(blob.id)/route"], blob.data)
+        }
+    }
+
+    func testEagerBlobDownloadsRunConcurrentlyUpToConfiguredLimit() async throws {
+        let blobs = try await seedEagerBlobs(count: 12)
+        let tracker = BlobDownloadTracker()
+        let transport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac"),
+                                             delay: .milliseconds(40), tracker: tracker)
+        let macStore = TestStore(types: ["podcast.listen"])
+        let mac = try await engine("mac", hub: false, store: macStore, transport: transport)
+        await mac.setHubPresence(.seeded(["podcast.listen"]))
+        await mac.seed(types: ["podcast.listen"])
+        await mac.blobsSettled()
+
+        XCTAssertGreaterThan(tracker.peakInFlight, 1, "eager blob downloads should overlap concurrently")
+        XCTAssertLessThanOrEqual(tracker.peakInFlight, 4, "in-flight downloads must stay within downloadsAtOnce")
+        let wanted = await mac.status().blobsWanted
+        XCTAssertEqual(wanted, 0)
+        for blob in blobs {
+            XCTAssertEqual(macStore.storedBlobs["podcast.listen/\(blob.id)/route"], blob.data)
+        }
+        XCTAssertEqual(tracker.createdFiles.count, blobs.count)
+        for file in tracker.createdFiles {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+
+    func testConcurrentEagerBlobDownloadsAreFasterThanSerialBaseline() async throws {
+        let blobs = try await seedEagerBlobs(count: 20)
+        let clock = ContinuousClock()
+
+        let serialTracker = BlobDownloadTracker()
+        let serialTransport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac-serial"),
+                                                   delay: .milliseconds(50), tracker: serialTracker)
+        let serialStore = TestStore(types: ["podcast.listen"])
+        let macSerial = try await engine("mac-serial", hub: false, store: serialStore,
+                                         transport: serialTransport, downloadsAtOnce: 1)
+        await macSerial.setHubPresence(.seeded(["podcast.listen"]))
+        let serialDuration = await clock.measure {
+            await macSerial.seed(types: ["podcast.listen"])
+            await macSerial.blobsSettled()
+        }
+
+        let concurrentTracker = BlobDownloadTracker()
+        let concurrentTransport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac-concurrent"),
+                                                       delay: .milliseconds(50), tracker: concurrentTracker)
+        let concurrentStore = TestStore(types: ["podcast.listen"])
+        let macConcurrent = try await engine("mac-concurrent", hub: false, store: concurrentStore,
+                                             transport: concurrentTransport, downloadsAtOnce: 4)
+        await macConcurrent.setHubPresence(.seeded(["podcast.listen"]))
+        let concurrentDuration = await clock.measure {
+            await macConcurrent.seed(types: ["podcast.listen"])
+            await macConcurrent.blobsSettled()
+        }
+
+        XCTAssertEqual(serialTracker.peakInFlight, 1)
+        XCTAssertGreaterThan(concurrentTracker.peakInFlight, 1)
+        XCTAssertLessThanOrEqual(concurrentTracker.peakInFlight, 4)
+        for blob in blobs {
+            XCTAssertEqual(serialStore.storedBlobs["podcast.listen/\(blob.id)/route"], blob.data)
+            XCTAssertEqual(concurrentStore.storedBlobs["podcast.listen/\(blob.id)/route"], blob.data)
+        }
+        let serialSeconds = Double(serialDuration.components.seconds) + Double(serialDuration.components.attoseconds) / 1e18
+        let concurrentSeconds = Double(concurrentDuration.components.seconds) + Double(concurrentDuration.components.attoseconds) / 1e18
+        XCTAssertGreaterThanOrEqual(serialSeconds / concurrentSeconds, 2.5)
+    }
+
+    func testFailingEagerBlobBacksOffWithoutBlockingSiblingDownloads() async throws {
+        let blobs = try await seedEagerBlobs(count: 8)
+        let failing = blobs[2]
+        server.failingGets = [failing.sha]
+
+        let tracker = BlobDownloadTracker()
+        let transport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac"),
+                                             delay: .milliseconds(30), tracker: tracker)
+        let macStore = TestStore(types: ["podcast.listen"])
+        let mac = try await engine("mac", hub: false, store: macStore, transport: transport, downloadsAtOnce: 4)
+        await mac.setHubPresence(.seeded(["podcast.listen"]))
+        await mac.seed(types: ["podcast.listen"])
+        await mac.blobsSettled()
+
+        XCTAssertNil(macStore.storedBlobs["podcast.listen/\(failing.id)/route"])
+        for blob in blobs where blob.id != failing.id {
+            XCTAssertEqual(macStore.storedBlobs["podcast.listen/\(blob.id)/route"], blob.data)
+        }
+        let wanted = await mac.status().blobsWanted
+        XCTAssertEqual(wanted, 1)
+        let nextDue = try mac.mirror.read { try $0.nextBlobDue() }
+        XCTAssertNotNil(nextDue)
+
+        server.failingGets = []
+        try await Task.sleep(for: .milliseconds(150))
+        await mac.blobsSettled()
+        XCTAssertEqual(macStore.storedBlobs["podcast.listen/\(failing.id)/route"], failing.data)
+        let remaining = await mac.status().blobsWanted
+        XCTAssertEqual(remaining, 0)
+    }
+
+    func testStopDuringActiveBlobDrainHaltsRemainingDownloadsAndCleansUpTempFiles() async throws {
+        _ = try await seedEagerBlobs(count: 12)
+        let tracker = BlobDownloadTracker()
+        let transport = DelayedBlobTransport(base: MemoryTransport(server: server, device: "mac"),
+                                             delay: .milliseconds(200), tracker: tracker)
+        let macStore = TestStore(types: ["podcast.listen"])
+        let mac = try await engine("mac", hub: false, store: macStore, transport: transport, downloadsAtOnce: 4)
+        await mac.setHubPresence(.seeded(["podcast.listen"]))
+        await mac.seed(types: ["podcast.listen"])
+        await tracker.waitForStarted(2)
+        await mac.stop()
+        await mac.blobsSettled()
+
+        XCTAssertEqual(tracker.inFlight, 0)
+        XCTAssertLessThan(tracker.started, 12)
+        for file in tracker.createdFiles {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        }
+    }
+}
+
+private final class BlobDownloadTracker: @unchecked Sendable {
+    private let lock = NSLock()
+    private var currentInFlight = 0
+    private var maxInFlight = 0
+    private var startedCount = 0
+    private var files: [URL] = []
+    private var waiters: [(target: Int, continuation: CheckedContinuation<Void, Never>)] = []
+
+    var inFlight: Int { lock.withLock { currentInFlight } }
+    var peakInFlight: Int { lock.withLock { maxInFlight } }
+    var started: Int { lock.withLock { startedCount } }
+    var createdFiles: [URL] { lock.withLock { files } }
+
+    func recordStart() {
+        let ready: [CheckedContinuation<Void, Never>] = lock.withLock {
+            startedCount += 1
+            currentInFlight += 1
+            if currentInFlight > maxInFlight { maxInFlight = currentInFlight }
+            var matched: [CheckedContinuation<Void, Never>] = []
+            waiters.removeAll { waiter in
+                if startedCount >= waiter.target {
+                    matched.append(waiter.continuation)
+                    return true
+                }
+                return false
+            }
+            return matched
+        }
+        for continuation in ready { continuation.resume() }
+    }
+
+    func recordFinish() {
+        lock.withLock { currentInFlight -= 1 }
+    }
+
+    func recordFile(_ url: URL) {
+        lock.withLock { files.append(url) }
+    }
+
+    func waitForStarted(_ target: Int) async {
+        await withCheckedContinuation { continuation in
+            registerWaiter(target: target, continuation: continuation)
+        }
+    }
+
+    private func registerWaiter(target: Int, continuation: CheckedContinuation<Void, Never>) {
+        let ready = lock.withLock {
+            if startedCount >= target { return true }
+            waiters.append((target, continuation))
+            return false
+        }
+        if ready { continuation.resume() }
+    }
+}
+
+private struct DelayedBlobTransport: SyncTransport {
+    let base: MemoryTransport
+    let delay: Duration
+    let tracker: BlobDownloadTracker
+
+    func sync(_ request: SyncRequest) async throws -> SyncAnswer { try await base.sync(request) }
+
+    func putBlob(sha256: String, file: URL, type: String) async throws {
+        try await base.putBlob(sha256: sha256, file: file, type: type)
+    }
+
+    func getBlob(sha256: String) async throws -> URL {
+        tracker.recordStart()
+        defer { tracker.recordFinish() }
+        try await Task.sleep(for: delay)
+        let url = try await base.getBlob(sha256: sha256)
+        tracker.recordFile(url)
+        return url
+    }
+
+    func hasBlob(sha256: String) async throws -> Bool { try await base.hasBlob(sha256: sha256) }
+
+    func reportSyncState(device: String, seededAt: Date?, flippedAt: Date?, seeded: [String]?) async throws {
+        try await base.reportSyncState(device: device, seededAt: seededAt, flippedAt: flippedAt, seeded: seeded)
     }
 }
 
