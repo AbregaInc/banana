@@ -13,11 +13,47 @@ function prefers(a,b,own){const ar=sourceRank(a,own),br=sourceRank(b,own);if(ar!
 export function mergeWorkouts(records,payload,ownBundleID){
   const summaries=records.map(r=>({...r.fields,id:r.id})),hidden=new Set(payload?.hiddenWorkoutIDs??[]);
   const health=(payload?.workouts??[]).filter(w=>!hidden.has(w.id)).map(w=>({...w,start:swiftMillis(w.start),end:swiftMillis(w.end)}));
-  const buckets=[];
+  const buckets=[],bins=new Map(),bucketBins=[];
   const start=e=>e.health?.start??e.summary?.start;
-  const near=t=>buckets.map((e,i)=>({i,d:Math.abs(start(e)-t)})).filter(e=>e.d<90_000).sort((a,b)=>a.d-b.d)[0]?.i;
-  for(const s of summaries)if(near(s.start)==null)buckets.push({summary:s,health:null});
-  for(const w of health){const i=near(w.start);if(i==null)buckets.push({health:w,summary:null});else if(!buckets[i].health||prefers(w,buckets[i].health,ownBundleID))buckets[i].health=w;}
+  const binOf=t=>Number.isFinite(t)?Math.floor(t/90_000):undefined;
+  const indexBucket=i=>{
+    const nextKey=binOf(start(buckets[i])),prevKey=bucketBins[i];
+    if(prevKey===nextKey)return;
+    if(prevKey!==undefined){
+      const prev=bins.get(prevKey),at=prev.indexOf(i);
+      if(at!==-1){
+        const last=prev.pop();
+        if(at<prev.length)prev[at]=last;
+        if(!prev.length)bins.delete(prevKey);
+      }
+    }
+    bucketBins[i]=nextKey;
+    if(nextKey!==undefined){
+      let next=bins.get(nextKey);
+      if(!next){next=[];bins.set(nextKey,next);}
+      next.push(i);
+    }
+  };
+  const near=t=>{
+    const key=binOf(t);
+    if(key===undefined)return undefined;
+    let bestIndex,bestDistance=90_000;
+    for(const k of [key-1,key,key+1]){
+      const group=bins.get(k);
+      if(!group)continue;
+      for(let j=0;j<group.length;j++){
+        const i=group[j],d=Math.abs(start(buckets[i])-t);
+        if(d<90_000&&(d<bestDistance||(d===bestDistance&&i<bestIndex))){bestDistance=d;bestIndex=i;}
+      }
+    }
+    return bestIndex;
+  };
+  for(const s of summaries)if(near(s.start)==null){const i=buckets.push({summary:s,health:null})-1;indexBucket(i);}
+  for(const w of health){
+    const i=near(w.start);
+    if(i==null){const next=buckets.push({health:w,summary:null})-1;indexBucket(next);}
+    else if(!buckets[i].health||prefers(w,buckets[i].health,ownBundleID)){buckets[i].health=w;indexBucket(i);}
+  }
   return buckets.map(({health:h,summary:s})=>({id:s?.id??h.id,type:'workout.entry',summary:s,health:h,fields:{...s,
     activity:h?.activity??s?.activity??'Workout',start:h?.start??s?.start,end:h?.end??s?.end,
     durationSeconds:h?.duration??activeSeconds(s),totalDistance:h?.distanceMeters??s?.totalDistance,

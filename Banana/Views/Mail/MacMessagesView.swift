@@ -229,6 +229,7 @@ struct WhatsAppConversationView: View {
     private struct PageRequest: Hashable { let refresh: Int; let cursor: String?; let limit: Int?; var retry: Int = 0 }
     @State private var threadLoad = WhatsAppThreadLoadState()
     @State private var historyRetryTrigger = 0
+    @State private var unlockAfterRefresh: WhatsAppReply.ActionKind?
     @State private var newerRecords: [WhatsAppText] = []
     @State private var pageRecords: [WhatsAppText] = []
     private static let bottomAnchor = "__latest_anchor__"
@@ -630,7 +631,10 @@ struct WhatsAppConversationView: View {
             onReading?()
             if account.recordRead(chat: chat.id, through: boundary, account: accountID) != nil { onMarkRead?() }
         }
-        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit, retry: historyRetryTrigger)) { await load(page: earlierPage) }
+        .task(id: PageRequest(refresh: account.refreshID, cursor: earlierPage, limit: historyLimit, retry: historyRetryTrigger)) {
+            let checking = unlockAfterRefresh
+            await load(page: earlierPage, checking: checking)
+        }
     }
 
     @ViewBuilder private func sheetContent(_ selection: ComposeSheet) -> some View {
@@ -1003,18 +1007,12 @@ struct WhatsAppConversationView: View {
     }
 
     private func unlockUnconfirmedAction() {
-        let reply = WhatsAppReply(account: accountID, jid: chat.id)
-        reply.clearPending()
-        unconfirmed = false
-        unconfirmedActionRaw = ""
-        if sheet == nil {
-            jumpToLatest()
-        }
-        let targetPage = sheet == nil ? nil : earlierPage
-        Task { await load(page: targetPage) }
+        unlockAfterRefresh = unconfirmedActionKind
+        jumpToLatest()
+        historyRetryTrigger += 1
     }
 
-    private func load(page: String? = nil) async {
+    private func load(page: String? = nil, checking: WhatsAppReply.ActionKind? = nil) async {
         let kind: WhatsAppThreadLoadState.LoadKind = page != nil ? .earlierPage : (threadLoad.hasLoadedHistory ? .refresh : .initial)
         threadLoad.beginLoad(hasExistingMessages: !messages.isEmpty)
         do {
@@ -1040,9 +1038,15 @@ struct WhatsAppConversationView: View {
             if page == nil {
                 account.reconcileOutbox(with: history.messages, in: chat.id, account: accountID)
                 account.reconcileReactions(history.reactions, in: chat.id, account: accountID)
+                if let checking, unlockAfterRefresh == checking {
+                    unlockAfterRefresh = nil
+                    let reply = WhatsAppReply(account: accountID, jid: chat.id)
+                    reply.clearCheckedAction(checking)
+                }
             }
         } catch {
             if !Task.isCancelled && page == earlierPage {
+                if checking != nil { unlockAfterRefresh = nil }
                 threadLoad.failLoad(error, kind: kind, hasExistingMessages: !messages.isEmpty, isCancelled: Task.isCancelled)
             }
         }

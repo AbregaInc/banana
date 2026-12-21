@@ -831,6 +831,8 @@ targets:
       - path: BananaTests/SupplementLabelExtractorTests.swift
       - path: Banana/Model/SupplementCatalogSearch.swift
       - path: BananaTests/SupplementCatalogSearchTests.swift
+      - path: Banana/Model/SupplementEditorDraft.swift
+      - path: BananaTests/SupplementEditorDraftTests.swift
       - path: Banana/Model/GenericFoodCatalog.swift
       - path: Banana/Resources/GenericFoods.json
       - path: Banana/Model/FoodDatabase.swift

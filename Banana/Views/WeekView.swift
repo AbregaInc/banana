@@ -274,7 +274,6 @@ struct MacWeekView: View {
     }()
 
     @State private var visibleSmartRevision = 0
-    @State private var showSettings = false
     @State private var editing: Routine?
     @State private var movingOccurrence: Occurrence?
     @State private var inspectingCue: Occurrence?
@@ -307,13 +306,6 @@ struct MacWeekView: View {
     @State private var draftSelection: MacGridSelection?
     @State private var weekOffset = 0
     @State private var loading = CalendarPageLoading()
-    private static let nativeViewport: Bool = {
-        #if DEBUG
-        !ProcessInfo.processInfo.arguments.contains("--calendar-reference-mac")
-        #else
-        true
-        #endif
-    }()
     @State private var nativeInitialOffset: CGFloat?
     @State private var didSetInitialScroll = false
     @AppStorage("macDayScrollOffset") private var persistedDayScrollOffset: Double = -1
@@ -644,14 +636,6 @@ struct MacWeekView: View {
         visibleSmartRevision &+= 1
     }
 
-    private var headerLabel: String {
-        if dayMode { return weekOffset == 0 ? "TODAY" : "DAY OF" }
-        if weekSpan.isAlignedWeek {
-            return weekOffset == 0 ? "THIS WEEK" : "WEEK OF"
-        }
-        return weekOffset == 0 ? "NEXT \(weekSpan.rawValue) DAYS" : "\(weekSpan.rawValue) DAYS FROM"
-    }
-
     private var plannerPaging: some View {
         let dates = days.first.map { PlanPaging.dates(start: $0.date, days: visibleDayCount) } ?? ""
         return MacPeriodPagingControls(days: visibleDayCount, dates: dates, isCurrent: weekOffset == 0,
@@ -849,7 +833,7 @@ struct MacWeekView: View {
                                 }
                             }
                             if day.isToday, attention.count > 0 {
-                                PlanAttentionChips(desktop: true)
+                                PlanAttentionChips(desktop: true, onOpenRoutine: { inspectingCue = $0 })
                                     .frame(maxWidth: .infinity, minHeight: reminderRowHeight - 3, alignment: .leading)
                             }
                             if folded || (remindersExpanded && line.count > maxVisibleReminderRows) {
@@ -1308,7 +1292,7 @@ struct MacWeekView: View {
             .padding(.horizontal, DS.Space.s - 2)
             .frame(maxWidth: .infinity, minHeight: 18, alignment: .leading)
             .background(solid ? tint : outlined ? Color.clear : tint.opacity(DS.Event.fill), in: shape)
-            .overlay(shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1))
+            .overlay { shape.strokeBorder(tint.opacity(outlined ? 0.6 : 0), lineWidth: 1) }
         }
         .buttonStyle(.plain)
         .opacity(occurrence.completed || occurrence.skipped ? 0.48 : 1)
@@ -3653,7 +3637,6 @@ struct WeekView: View {
         false
         #endif
     }()
-    struct Geo: Equatable { var content: CGFloat; var container: CGFloat }
 
     var body: some View {
 
@@ -3664,7 +3647,7 @@ struct WeekView: View {
                 mobilePlanner
             }
             .dynamicTypeSize(...DS.Typeface.gridLargest)
-            .background(Color(.systemBackground).ignoresSafeArea())
+            .background(Color(.systemBackground), ignoresSafeAreaEdges: .all)
             .pageNavigationTitle("Plan")
             .modifier(CalendarMoveDialogsModifier(
                 pendingRecurringMove: $pendingRecurringMove,
@@ -4127,7 +4110,7 @@ struct WeekView: View {
             WrappingLayout(spacing: DS.Space.s, lineSpacing: DS.Space.xs + 2, fitsWidth: true) {
                 ForEach(moments) { untimedCueChip($0) }
                 ForEach(shown) { reminderChip($0) }
-                if attends { PlanAttentionChips(limit: Self.attentionLineLimit) }
+                if attends { PlanAttentionChips(limit: Self.attentionLineLimit, onOpenRoutine: { inspectingCue = $0 }) }
                 if reminders.count > Self.reminderLineLimit {
                     Button {
                         withAnimation(.snappy(duration: 0.2)) { showsEveryReminder.toggle() }
@@ -4168,7 +4151,7 @@ struct WeekView: View {
                     ForEach(events) { allDayEventChip($0) }
                     ForEach(moments) { untimedCueChip($0) }
                     ForEach(reminders) { reminderChip($0) }
-                    if attends { PlanAttentionChips() }
+                    if attends { PlanAttentionChips(onOpenRoutine: { inspectingCue = $0 }) }
                 }
                 .padding(.horizontal, DS.Space.m)
                 .padding(.vertical, DS.Space.xs + 2)
@@ -4245,8 +4228,8 @@ struct WeekView: View {
             .accessibilityLabel("Open \(reminder.title)")
             .accessibilityIdentifier("mobile.reminder.open.\(reminder.reminderID ?? reminder.id)")
         }
-        .background(Capsule().fill(Color(.systemBackground)))
-        .overlay(Capsule().strokeBorder(Color(.separator), lineWidth: 0.5))
+        .background(Color(.systemBackground), in: Capsule())
+        .overlay { Capsule().strokeBorder(Color(.separator), lineWidth: 0.5) }
         .contextMenu { taskMenu(reminder) }
     }
 
@@ -4885,14 +4868,6 @@ struct WeekView: View {
     ) {
         let top = min(startY, currentY)
         let bottom = max(startY, currentY)
-        func snappedDate(_ y: CGFloat, rounding: FloatingPointRoundingRule) -> Date {
-            let maximumMinutes = CGFloat(23 * 60 + 55 - startHour * 60)
-            let minutesAtPoint = y / hourHeight * 60
-            let raw = min(maximumMinutes, max(0, minutesAtPoint))
-            let minutes = Int((raw / 5).rounded(rounding)) * 5 + startHour * 60
-            return Calendar.current.date(byAdding: .minute, value: minutes,
-                                         to: Calendar.current.startOfDay(for: day)) ?? day
-        }
         let start = BookingGrid.snappedStart(
             on: day,
             atY: top + CGFloat(startHour * 60) / 60 * hourHeight,
@@ -5509,11 +5484,11 @@ private struct OfferedSlotsOverlay: View {
                 let height = max(14, CGFloat(slot.duration / 3600) * hourHeight - 2)
                 RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                     .fill(DS.Palette.accent.opacity(DS.Tint.subtle))
-                    .overlay(
+                    .overlay {
                         RoundedRectangle(cornerRadius: DS.Radius.block, style: .continuous)
                             .strokeBorder(DS.Palette.accent.opacity(0.8),
                                           style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                    )
+                    }
                     .overlay(alignment: .topLeading) {
                         Text(TimeRangeText.compact(slot.start, slot.end))
                             .font(DS.Typeface.eventMeta.weight(.semibold))

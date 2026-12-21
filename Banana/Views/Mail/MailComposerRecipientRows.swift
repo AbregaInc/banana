@@ -8,6 +8,7 @@ struct MailRecipientsView: View {
     @ObservedObject var model: MailComposerModel
     var focused: FocusState<MailComposerModel.Field?>.Binding
     var compact = false
+    @Environment(\.mailComposerBox) private var box
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Space.xs) {
@@ -21,7 +22,7 @@ struct MailRecipientsView: View {
                     }
                 }
             }
-            if model.showsFrom, !compact {
+            if model.showsFrom, box != .docked {
                 MailFromRow(model: model)
             }
         }
@@ -85,8 +86,6 @@ private struct MailRecipientRow: View {
         HStack(alignment: .firstTextBaseline, spacing: DS.Space.s) {
             if compact, field == .to, model.replyStyle != nil {
                 MailReplyStyleMenu(model: model)
-            } else if compact, field == .to, model.showsFrom {
-                MailFromInToMenu(model: model)
             } else {
                 MailRowLabel(text: field.label)
             }
@@ -175,25 +174,13 @@ struct MailReplyStyleMenu: View {
         let style = model.replyStyle ?? .replyAll
         let same = model.replyAllIsReply
         Menu {
-            Section {
-                if !same {
-                    choice("Reply all", .replyAll, current: style)
-                    choice("Reply", .reply, current: style)
-                } else {
-                    choice("Reply", style == .forward ? .replyAll : style, current: style == .forward ? .forward : style)
-                }
-                choice("Forward", .forward, current: style)
+            if !same {
+                choice("Reply all", .replyAll, current: style)
+                choice("Reply", .reply, current: style)
+            } else {
+                choice("Reply", style == .forward ? .replyAll : style, current: style == .forward ? .forward : style)
             }
-            if model.showsFrom {
-                Section("From") {
-                    ForEach(model.identities, id: \.address) { identity in
-                        Button { model.changeFrom(to: identity) } label: {
-                            if identity == model.from { Label(identity.address, systemImage: "checkmark") }
-                            else { Text(identity.address) }
-                        }
-                    }
-                }
-            }
+            choice("Forward", .forward, current: style)
         } label: {
             HStack(spacing: DS.Space.hair) {
                 Text(Self.label(style, same: same)).font(.subheadline.weight(.medium))
@@ -213,35 +200,6 @@ struct MailReplyStyleMenu: View {
             if value == current { Label(title, systemImage: "checkmark") } else { Text(title) }
         }
         .accessibilityIdentifier(MailID.composerReplyStyleChoice(title))
-    }
-}
-
-private struct MailFromInToMenu: View {
-    @ObservedObject var model: MailComposerModel
-
-    var body: some View {
-        Menu {
-            Section("From") {
-                ForEach(model.identities, id: \.address) { identity in
-                    Button { model.changeFrom(to: identity) } label: {
-                        if identity == model.from {
-                            Label(identity.address, systemImage: "checkmark")
-                        } else {
-                            Text(identity.address)
-                        }
-                    }
-                }
-            }
-        } label: {
-            HStack(spacing: DS.Space.hair) {
-                Text("To").font(.subheadline).foregroundStyle(.secondary)
-                Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
-            }
-        }
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .accessibilityLabel(model.from.map { "From \($0.address)" } ?? "From")
-        .accessibilityIdentifier(MailID.composerFrom)
     }
 }
 
@@ -356,7 +314,7 @@ private struct MailFromRow: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("From")
+                .accessibilityLabel(model.from.map { "From \($0.address)" } ?? "From")
                 .accessibilityIdentifier(MailID.composerFrom)
             }
             if model.isChoosingFrom {

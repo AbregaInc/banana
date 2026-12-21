@@ -268,6 +268,19 @@ import Testing
     #expect(defaults.object(forKey: reply.pendingActionKey) == nil)
 }
 
+@MainActor @Test func checkingAnOlderActionCannotUnlockADifferentPendingWrite() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let reply = WhatsAppReply(account: "one", jid: "123@g.us", defaults: defaults)
+    #expect(reply.begin(.poll))
+    reply.clearCheckedAction(.send)
+    #expect(reply.pendingActionKind == .poll)
+    #expect(!reply.begin(.poll))
+    reply.clearCheckedAction(.poll)
+    #expect(reply.pendingActionKind == nil)
+}
+
 @MainActor @Test func unconfirmedActionKindPersistsClearAndSupportsLegacyPendingFlag() throws {
     let suite = UUID().uuidString
     let defaults = try #require(UserDefaults(suiteName: suite))

@@ -46,7 +46,7 @@ struct MailRowView: View, Equatable {
             }
         }
         .frame(height: height, alignment: .top)
-        .background(MailRowCursor(mark: mark))
+        .background { MailRowCursor(mark: mark) }
         .overlay(alignment: .bottom) {
             DS.Palette.separator.frame(height: 1).padding(.leading, DS.Mail.gutter)
         }
