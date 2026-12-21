@@ -1383,3 +1383,29 @@ test('batched sync keep "latest" blob replacement handles mid-batch blob_missing
   assert.match(blobDelete.plan, /SEARCH blobs USING COVERING INDEX sqlite_autoindex_blobs_1/);
 });
 
+
+test("small edits to large records keep batched SQL parameters bounded and preserve each update", () => {
+  const p = port();
+  const body = "語".repeat(62000);
+  const changes = Array.from({ length: 12 }, (_, i) => ({
+    type: "notes.voiceNote", id: String(i), set: { body }, clocks: { body: clock(NOW, i) },
+  }));
+  for (const change of changes) assert.deepEqual(syncAs(p, [change]).answer.rejected, []);
+  const sizes = [];
+  const watched = {
+    transaction: p.transaction,
+    exec(sql, ...args) {
+      if (sql.includes("INSERT INTO records") && sql.includes("json_each(?)")) sizes.push(Buffer.byteLength(args[0]));
+      return p.exec(sql, ...args);
+    },
+  };
+  const result = syncAs(watched, changes.map(({ type, id }) => ({
+    type, id, set: { title: id }, clocks: { title: clock(NOW, 20) },
+  })));
+  assert.deepEqual(result.answer.rejected, []);
+  assert.ok(sizes.length > 1 && sizes.length < changes.length);
+  assert.ok(sizes.every(size => size <= 4 * space.MOST_FIELD_BYTES));
+  const saved = rows(p, "SELECT id, fields FROM records");
+  assert.equal(saved.length, changes.length);
+  for (const row of saved) assert.deepEqual(JSON.parse(row.fields), { body, title: row.id });
+});

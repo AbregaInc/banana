@@ -127,6 +127,24 @@ const parseRecord = (row) => row && { fields: JSON.parse(row.fields), clocks: JS
 const isBlobRef = (v) => v !== null && typeof v === "object" && !Array.isArray(v) && own(v, "$blob");
 const bytes = (text) => encoder.encode(text).length;
 
+function* jsonBatches(rows) {
+  let chunk = [];
+  let size = 2;
+  for (const row of rows) {
+    const text = JSON.stringify(row);
+    const length = bytes(text);
+    if (chunk.length && size + length + 1 > 4 * MOST_FIELD_BYTES) {
+      yield "[" + chunk.join(",") + "]";
+      chunk = [];
+      size = 2;
+    }
+    size += length + (chunk.length ? 1 : 0);
+    chunk.push(text);
+  }
+  if (chunk.length) yield "[" + chunk.join(",") + "]";
+}
+
+
 function refsIn(fields, into) {
   for (const v of Object.values(fields ?? {})) if (isBlobRef(v) && typeof v.$blob === "string") into.add(v.$blob);
   return into;
@@ -229,12 +247,12 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     }
 
     const recordMap = new Map();
-    if (wantedKeys.size) {
+    for (const batch of jsonBatches(wantedKeys.values())) {
       const rows = port.exec(
         `SELECT r.type, r.id, r.fields, r.clocks, r.deleted
          FROM json_each(?) j
          JOIN records r ON r.type = json_extract(j.value, '$[0]') AND r.id = json_extract(j.value, '$[1]')`,
-        JSON.stringify([...wantedKeys.values()]),
+        batch,
       );
       for (const row of rows) recordMap.set(`${row.type}\0${row.id}`, parseRecord(row));
     }
@@ -255,19 +273,19 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
     }
 
     const existingBlobs = new Set();
-    if (wantedBlobs.size) {
+    for (const batch of jsonBatches(wantedBlobs)) {
       const rows = port.exec(
         "SELECT b.sha FROM json_each(?) j JOIN blobs b ON b.sha = j.value",
-        JSON.stringify([...wantedBlobs]),
+        batch,
       );
       for (const row of rows) existingBlobs.add(row.sha);
     }
 
     const blobOwners = new Map();
-    if (candidateLatestShas.size) {
+    for (const batch of jsonBatches(candidateLatestShas)) {
       const rows = port.exec(
         "SELECT r.sha, r.type, r.id FROM json_each(?) j JOIN blob_refs r ON r.sha = j.value",
-        JSON.stringify([...candidateLatestShas]),
+        batch,
       );
       for (const row of rows) {
         let owners = blobOwners.get(row.sha);
@@ -352,7 +370,7 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
       applied.push({ ...key, clocks: after.clocks, deleted: after.deleted });
     }
 
-    if (pendingRecords.size) {
+    for (const batch of jsonBatches(pendingRecords.values())) {
       port.exec(
         `INSERT INTO records (type, id, fields, clocks, deleted, seq)
          SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
@@ -360,20 +378,20 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
          FROM json_each(?) j
          WHERE true
          ON CONFLICT (type, id) DO UPDATE SET fields = excluded.fields, clocks = excluded.clocks, deleted = excluded.deleted, seq = excluded.seq`,
-        JSON.stringify([...pendingRecords.values()]),
+        batch,
       );
     }
-    if (pendingHistory.length) {
+    for (const batch of jsonBatches(pendingHistory)) {
       port.exec(
         `INSERT INTO history (seq, type, id, device, at, before, after)
          SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'),
                 json_extract(j.value, '$[3]'), json_extract(j.value, '$[4]'), json_extract(j.value, '$[5]'),
                 json_extract(j.value, '$[6]')
          FROM json_each(?) j`,
-        JSON.stringify(pendingHistory),
+        batch,
       );
     }
-    if (removedBlobRefs.size) {
+    for (const batch of jsonBatches(removedBlobRefs.values())) {
       port.exec(
         `DELETE FROM blob_refs
          WHERE rowid IN (
@@ -383,22 +401,21 @@ export function sync(port, { device, platform, since = 0, changes = [], now, spa
             AND +r.type = json_extract(j.value, '$[1]')
             AND r.id = json_extract(j.value, '$[2]')
          )`,
-        JSON.stringify([...removedBlobRefs.values()]),
+        batch,
       );
     }
     const finalBlobRefs = deletedBlobRefSeq.size
       ? pendingBlobRefs.filter(([sha, type, id, seq]) => seq > (deletedBlobRefSeq.get(`${sha}\0${type}\0${id}`) ?? -1))
       : pendingBlobRefs;
-    if (finalBlobRefs.length) {
+    for (const batch of jsonBatches(finalBlobRefs)) {
       port.exec(
         `INSERT INTO blob_refs (sha, type, id, seq)
          SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]'), json_extract(j.value, '$[2]'), json_extract(j.value, '$[3]')
          FROM json_each(?) j`,
-        JSON.stringify(finalBlobRefs),
+        batch,
       );
     }
-    if (blobsToDelete.size) {
-      const shasJson = JSON.stringify([...blobsToDelete]);
+    for (const shasJson of jsonBatches(blobsToDelete)) {
       port.exec("DELETE FROM blobs WHERE sha IN (SELECT value FROM json_each(?))", shasJson);
       port.exec("INSERT OR IGNORE INTO trash (sha) SELECT value FROM json_each(?)", shasJson);
     }
