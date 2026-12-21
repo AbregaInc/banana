@@ -305,6 +305,29 @@ private actor BatchCollector {
     #expect(batchedBook.previews(chats, names: names) == serialBook.previews(chats, names: names))
 }
 
+@Test func previewHistoryCollectionPreservesInputOrderAndBoundsOversizedBatches() async throws {
+    let names = try linkedNames()
+    let chats = [chat(direct, lastMinute: 20), chat(group, kind: "group", lastMinute: 10)]
+    let first = chats[0].jid
+    let gate = CancellationGate(target: 1)
+    let book = WhatsAppPreviewBook()
+    let results = await book.histories(chats, names: names, concurrency: 2) { chat in
+        if chat.jid == first {
+            await gate.enterAndHold()
+        } else {
+            await gate.waitUntilStarted()
+            await gate.releaseAll()
+        }
+        return []
+    }
+    #expect(results.map { $0.chat.jid } == chats.map { $0.jid })
+    let collector = BatchCollector()
+    await book.histories(chats, names: names, batchSize: .max) { _ in [] } onBatch: { batch in
+        await collector.append(batch)
+    }
+    #expect(await collector.batches.map { $0.count } == [2])
+}
+
 @Test func previewBookStopsSchedulingHistoryReadsWhenCancelled() async throws {
     let names = try linkedNames()
     let total = 20
@@ -399,4 +422,24 @@ private actor BatchCollector {
     let alone = WhatsAppInbox.timeline(records: orphan, cursor: nil, in: direct, names: names).messages
     #expect(WhatsAppInbox.chatItems(alone, names: names).map(\.id) == ["hd"])
     #expect(WhatsAppInbox.previews(orphan, names: names)[direct]?.text == "Garden at noon")
+}
+
+@Test func cancelledPreviewReadsDoNotPublishCompletedBatches() async throws {
+    let names = try linkedNames()
+    let chats = [chat(direct, lastMinute: 1)]
+    let gate = CancellationGate(target: 1)
+    let collector = BatchCollector()
+    let task = Task {
+        await WhatsAppPreviewBook().histories(chats, names: names, batchSize: 1) { _ in
+            await gate.enterAndHold()
+            return []
+        } onBatch: { batch in
+            await collector.append(batch)
+        }
+    }
+    await gate.waitUntilStarted()
+    task.cancel()
+    await gate.releaseAll()
+    await task.value
+    #expect(await collector.batches.isEmpty)
 }

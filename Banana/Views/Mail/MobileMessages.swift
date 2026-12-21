@@ -742,10 +742,13 @@ private actor MobileWhatsAppTransport {
         let statusData = try await refreshStatus()
         guard let owner = ownerAccount, !isUsingMacHub else { return }
         let requested = max(listLimit, limit)
+        cancelPreviewHydration()
+        let generation = previewHydrationGeneration
         let (page, contacts) = try await directInbox(owner: owner, statusData: statusData, unread: unread,
                                                      requested: requested, limit: polling ? limit : requested,
                                                      current: activeInbox, previous: contactRefresh)
-        guard !Task.isCancelled, !isUsingMacHub, owner == ownerAccount, requested >= listLimit else { return }
+        guard !Task.isCancelled, isAccessAllowed, !isUsingMacHub, generation == previewHydrationGeneration,
+              owner == ownerAccount, requested >= listLimit else { return }
         contactRefresh = contacts
         publish(page)
         hydratePreviews(for: page)
