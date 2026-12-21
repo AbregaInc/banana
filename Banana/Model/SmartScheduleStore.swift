@@ -1286,7 +1286,9 @@ final class SmartScheduleStore: ObservableObject {
         func stayNear(_ airport: CLLocationCoordinate2D) -> (coord: CLLocationCoordinate2D, name: String)? {
             lodging.first { near(airport, $0.coord) }.map { ($0.coord, $0.name) }
         }
-        func legMinutes(from a: CLLocationCoordinate2D, to b: CLLocationCoordinate2D, arriveBy: Date?) async -> (min: Int, sec: TimeInterval)? {
+        @MainActor @Sendable
+        func legMinutes(from a: CLLocationCoordinate2D?, to b: CLLocationCoordinate2D?, arriveBy: Date?) async -> (min: Int, sec: TimeInterval)? {
+            guard let a, let b else { return nil }
             let km = AirportTable.haversineKm(a.latitude, a.longitude, b.latitude, b.longitude)
             guard km < 150 else { return nil }
             if let sec = await travel.groundTime(from: a, to: b, arriveBy: arriveBy, mode: mode), sec < 6 * 3600 {
@@ -1327,15 +1329,6 @@ final class SmartScheduleStore: ObservableObject {
             }
         }.value
 
-        func optionalLegMinutes(
-            from a: CLLocationCoordinate2D?,
-            to b: CLLocationCoordinate2D?,
-            arriveBy: Date?
-        ) async -> (min: Int, sec: TimeInterval)? {
-            guard let a, let b else { return nil }
-            return await legMinutes(from: a, to: b, arriveBy: arriveBy)
-        }
-
         let indexedFlights = Array(flights.enumerated())
         return await TravelConcurrency.map(
             indexedFlights,
@@ -1356,12 +1349,12 @@ final class SmartScheduleStore: ObservableObject {
             let dest: (coord: CLLocationCoordinate2D, name: String)? = (home.map { near(arrAirport, $0) } == true)
                 ? home.map { ($0, "home") } : stayNear(arrAirport)
 
-            async let departureLegTask = optionalLegMinutes(
+            async let departureLegTask = legMinutes(
                 from: depOrigin,
                 to: depAirport,
                 arriveBy: airportArrivalTarget
             )
-            async let arrivalLegTask = optionalLegMinutes(
+            async let arrivalLegTask = legMinutes(
                 from: dest == nil ? nil : arrAirport,
                 to: dest?.coord,
                 arriveBy: e.end
