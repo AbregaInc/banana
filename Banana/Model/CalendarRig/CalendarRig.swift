@@ -13,7 +13,7 @@ enum CalendarRig {
 
     static let outputURL: URL? = {
         guard let flag = arguments.firstIndex(of: "--calendar-rig"), arguments.indices.contains(flag + 1) else { return nil }
-        return URL(fileURLWithPath: arguments[flag + 1], isDirectory: true)
+        return URL(filePath: arguments[flag + 1], directoryHint: .isDirectory)
     }()
 
     static var isRequested: Bool { outputURL != nil }
@@ -45,7 +45,7 @@ enum CalendarRig {
             defaults.set(true, forKey: key)
         }
         defaults.set(personal, forKey: "calendarWriteBack.calendarID")
-        CalendarRigServer.shared.open(AppSupport.directory.appendingPathComponent("calendar-rig-google.json"))
+        CalendarRigServer.shared.open(AppSupport.directory.appending(path: "calendar-rig-google.json"))
         CalendarRigRecorder.shared.start()
         #if os(macOS)
         MainActor.assumeIsolated { _ = NSApplication.shared.setActivationPolicy(.accessory) }
@@ -165,7 +165,7 @@ final class CalendarRigDriver {
         report.timeline = recorder.all.map { .init(at: ($0.at - processStart.timeIntervalSinceReferenceDate) * 1000, name: $0.name) }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        try? encoder.encode(report).write(to: CalendarRig.outputURL!.appendingPathComponent("report.json"), options: .atomic)
+        try? encoder.encode(report).write(to: CalendarRig.outputURL!.appending(path: "report.json"), options: .atomic)
         exit(0)
     }
 
@@ -387,7 +387,7 @@ final class CalendarRigDriver {
 
     private func capture(_ name: String) {
         recorder.note("rig.capture." + name)
-        let url = CalendarRig.outputURL!.appendingPathComponent(name + ".png")
+        let url = CalendarRig.outputURL!.appending(path: name + ".png")
         #if os(macOS)
         guard let view = Self.window?.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: bitmap)

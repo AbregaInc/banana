@@ -85,7 +85,7 @@ enum MealPhotoNotifications {
         guard let photo = item.photos.first, let data = MealPhotoStore.shared.data(photo.id),
               let image = MealPhotoImage.downscaled(data, maxPixels: 600),
               let jpeg = MealPhotoImage.jpeg(image) else { return nil }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("meal-\(item.id.uuidString).jpg")
+        let url = FileManager.default.temporaryDirectory.appending(path: "meal-\(item.id.uuidString).jpg")
         do {
             try jpeg.write(to: url, options: .atomic)
             return try UNNotificationAttachment(

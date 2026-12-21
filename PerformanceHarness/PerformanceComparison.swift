@@ -432,11 +432,11 @@ private func runPodcastPersistenceComparison() {
     let fullData = try! encoder.encode(podcasts)
     let settingsData = try! encoder.encode(candidateRecords)
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("banana-performance-\(UUID().uuidString)", isDirectory: true)
+        .appending(path: "banana-performance-\(UUID().uuidString)", isDirectory: true)
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let fullURL = directory.appendingPathComponent("podcasts.json")
-    let settingsURL = directory.appendingPathComponent("podcast-settings.json")
+    let fullURL = directory.appending(path: "podcasts.json")
+    let settingsURL = directory.appending(path: "podcast-settings.json")
 
     let baseline = measure(iterations: 5) {
         let data = try! encoder.encode(podcasts)
@@ -505,11 +505,11 @@ private func runColdWakeComparison() {
     let catalogueData = try! encoder.encode(podcasts)
     let preparedData = try! encoder.encode(expected)
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("banana-wake-\(UUID().uuidString)", isDirectory: true)
+        .appending(path: "banana-wake-\(UUID().uuidString)", isDirectory: true)
     try! FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: directory) }
-    let catalogueURL = directory.appendingPathComponent("podcasts.json")
-    let preparedURL = directory.appendingPathComponent("prepared-wake.json")
+    let catalogueURL = directory.appending(path: "podcasts.json")
+    let preparedURL = directory.appending(path: "prepared-wake.json")
     try! catalogueData.write(to: catalogueURL, options: .atomic)
     try! preparedData.write(to: preparedURL, options: .atomic)
 

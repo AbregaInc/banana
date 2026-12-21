@@ -8,7 +8,7 @@ final class PlaybackDiagnostics: @unchecked Sendable {
     private let maxBytes = 512 * 1024
 
     static var logURL: URL? {
-        AppSupport.directory.appendingPathComponent("playback.log")
+        AppSupport.directory.appending(path: "playback.log")
     }
 
     private var exportStart: UInt64?
@@ -70,7 +70,7 @@ final class PlaybackDiagnostics: @unchecked Sendable {
     }
 
     private func trimIfNeeded(_ url: URL) {
-        guard let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int,
+        guard let size = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? Int,
               size > maxBytes,
               let data = try? Data(contentsOf: url) else { return }
         let tail = data.suffix(maxBytes / 2)

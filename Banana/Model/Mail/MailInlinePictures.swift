@@ -51,7 +51,7 @@ struct MailInlinePictures: Sendable {
             return (path, row[1])
         }
         guard let row, Self.isSafe(row.path) else { return nil }
-        let url = stores.directories.attachments.appendingPathComponent(row.path)
+        let url = stores.directories.attachments.appending(path: row.path)
         guard let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size <= Self.maximumBytes,
               let data = try? Data(contentsOf: url), let mime = Self.sniff(data) else { return nil }
         return MailResource(data: data, mimeType: mime)
@@ -67,7 +67,7 @@ struct MailInlinePictures: Sendable {
         let owner = SHA256.hash(data: Data(account.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
         let name = "inline-" + part.partID.map { $0.isNumber ? String($0) : "-" }.joined()
         let relative = owner + "/" + message + "/" + name
-        let destination = stores.directories.attachments.appendingPathComponent(relative)
+        let destination = stores.directories.attachments.appending(path: relative)
         try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
         try MailFiles.install(data, at: destination, protection: .complete, quarantine: MailQuarantine(), durability: .atomic)
         let now = Int64(Date().timeIntervalSince1970 * 1000)

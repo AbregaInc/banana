@@ -221,7 +221,7 @@ enum MailDiskReaderFixture {
     static func measureOpen(in session: MailSession, directory: URL) async {
         guard let run = ProcessInfo.processInfo.environment["STRESS_MAIL_RUN"].flatMap(UUID.init(uuidString:)) else { return }
         if ProcessInfo.processInfo.arguments.contains("--stress-mail-await-trace") {
-            let prefix = directory.appendingPathComponent("mail-command-" + run.uuidString)
+            let prefix = directory.appending(path: "mail-command-" + run.uuidString)
             let start = prefix.appendingPathExtension("start")
             let ready = prefix.appendingPathExtension("ready")
             do {
@@ -249,7 +249,7 @@ enum MailDiskReaderFixture {
             try? await Task.sleep(for: .milliseconds(20))
         }
         let report: [String: Any] = ["commandBegan": began, "commandReturned": returned, "diskReads": reads]
-        let url = directory.appendingPathComponent("mail-command-" + run.uuidString + ".json")
+        let url = directory.appending(path: "mail-command-" + run.uuidString + ".json")
         if let data = try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys]) {
             try? data.write(to: url, options: .atomic)
         }

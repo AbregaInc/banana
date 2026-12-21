@@ -183,8 +183,8 @@ final class Telemetry {
         #elseif os(iOS)
         if Bundle.main.path(forResource: "embedded", ofType: "mobileprovision") != nil { return "dev" }
         #else
-        if FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appendingPathComponent("Contents/embedded.provisionprofile").path),
-           Bundle.main.appStoreReceiptURL.map({ !FileManager.default.fileExists(atPath: $0.path) }) ?? true {
+        if FileManager.default.fileExists(atPath: Bundle.main.bundleURL.appending(path: "Contents/embedded.provisionprofile").path(percentEncoded: false)),
+           Bundle.main.appStoreReceiptURL.map({ !FileManager.default.fileExists(atPath: $0.path(percentEncoded: false)) }) ?? true {
             return "dev"
         }
         #endif

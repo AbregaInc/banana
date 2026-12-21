@@ -26,7 +26,7 @@ final class DictationRecoveryStore: ObservableObject {
             self.directory = directory
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.directory = appSupport.appendingPathComponent("DictationRecovery", isDirectory: true)
+            self.directory = appSupport.appending(path: "DictationRecovery", directoryHint: .isDirectory)
         }
         loadExisting()
     }
@@ -36,7 +36,7 @@ final class DictationRecoveryStore: ObservableObject {
     }
 
     func audioURL(for record: FailedDictation) -> URL {
-        sessionDirectory(for: record.id).appendingPathComponent("audio.wav")
+        sessionDirectory(for: record.id).appending(path: "audio.wav")
     }
 
     @discardableResult
@@ -48,14 +48,14 @@ final class DictationRecoveryStore: ObservableObject {
         partialTranscript: String? = nil,
         hints: [String] = []
     ) -> FailedDictation? {
-        guard FileManager.default.fileExists(atPath: wavURL.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: wavURL.path(percentEncoded: false)) else { return nil }
         let measuredDuration = durationSeconds ?? Self.wavDuration(at: wavURL)
         guard measuredDuration > Self.minimumDurationSeconds else { return nil }
 
         let id = UUID()
         let folder = sessionDirectory(for: id)
-        let destAudio = folder.appendingPathComponent("audio.wav")
-        let manifestURL = folder.appendingPathComponent("manifest.json")
+        let destAudio = folder.appending(path: "audio.wav")
+        let manifestURL = folder.appending(path: "manifest.json")
 
         let trimmedPartial = partialTranscript?.trimmingCharacters(in: .whitespacesAndNewlines)
         let item = FailedDictation(
@@ -71,7 +71,7 @@ final class DictationRecoveryStore: ObservableObject {
             Self.ensureExcludedDirectory(directory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             Self.excludeFromBackup(folder)
-            if FileManager.default.fileExists(atPath: destAudio.path) {
+            if FileManager.default.fileExists(atPath: destAudio.path(percentEncoded: false)) {
                 try FileManager.default.removeItem(at: destAudio)
             }
             try FileManager.default.copyItem(at: wavURL, to: destAudio)
@@ -100,7 +100,7 @@ final class DictationRecoveryStore: ObservableObject {
     func retry(_ id: UUID) async throws -> String {
         guard let item = record(for: id) else { throw VoiceFailure.empty }
         let url = audioURL(for: item)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             discard(id)
             throw VoiceFailure.empty
         }
@@ -120,7 +120,7 @@ final class DictationRecoveryStore: ObservableObject {
     }
 
     private func sessionDirectory(for id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString.lowercased(), isDirectory: true)
+        directory.appending(path: id.uuidString.lowercased(), directoryHint: .isDirectory)
     }
 
     private func pruneExcess() {
@@ -144,9 +144,9 @@ final class DictationRecoveryStore: ObservableObject {
         var loaded: [FailedDictation] = []
 
         for entry in entries {
-            let manifestURL = entry.appendingPathComponent("manifest.json")
-            let audioURL = entry.appendingPathComponent("audio.wav")
-            guard FileManager.default.fileExists(atPath: audioURL.path),
+            let manifestURL = entry.appending(path: "manifest.json")
+            let audioURL = entry.appending(path: "audio.wav")
+            guard FileManager.default.fileExists(atPath: audioURL.path(percentEncoded: false)),
                   let data = try? Data(contentsOf: manifestURL),
                   let item = try? decoder.decode(FailedDictation.self, from: data) else {
                 try? FileManager.default.removeItem(at: entry)

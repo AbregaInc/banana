@@ -1046,7 +1046,7 @@ private struct VoiceNoteDetailView: View {
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         #endif
         if audioPlayer == nil, let url = store.audioURL(for: note) {
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 Task { @MainActor in
                     guard let fetched = await store.ensureAudio(for: note) else { return }
                     audioPlayer = try? AVAudioPlayer(contentsOf: fetched)
@@ -1076,7 +1076,7 @@ private struct VoiceNoteDetailView: View {
         try? AVAudioSession.sharedInstance().setCategory(.playback)
         #endif
         if audioPlayer == nil, let url = store.audioURL(for: note) {
-            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path) {
+            if SpaceSyncFlag.isOn, !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 Task { @MainActor in
                     guard let fetched = await store.ensureAudio(for: note) else { return }
                     audioPlayer = try? AVAudioPlayer(contentsOf: fetched)

@@ -128,4 +128,27 @@ final class SnapshotPersistenceTests: XCTestCase {
             return XCTFail("expected .empty for a brand-new install, got \(result)")
         }
     }
+
+    func testSnapshotPersistence_roundTripsDirectoryNamesWithSpacesAndMultiSegmentRelativePaths() throws {
+        let root = try makeTempDirectory("Banana Pi Verification")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nestedDir = root.appending(path: "Banana Dev/Nested Store", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+        let url = root.appending(path: "Banana Dev/Nested Store/podcasts.json", directoryHint: .notDirectory)
+        let json = """
+        [{"id":"11111111-1111-1111-1111-111111111111","feedURL":"https://example.com/a.xml","title":"Acquired"}]
+        """
+        try HealthFileProtection.write(Data(json.utf8), to: url)
+
+        XCTAssertTrue(url.path(percentEncoded: false).contains("Banana Pi Verification"))
+        XCTAssertTrue(url.path(percentEncoded: false).contains("Banana Dev/Nested Store/podcasts.json"))
+        XCTAssertFalse(url.path(percentEncoded: false).contains("%20"))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+
+        guard case let .loaded(lossy) = SnapshotLoader.load(from: url, as: LossyArray<Podcast>.self) else {
+            return XCTFail("expected .loaded")
+        }
+        XCTAssertEqual(lossy.elements.map(\.title), ["Acquired"])
+        XCTAssertEqual(lossy.droppedCount, 0)
+    }
 }

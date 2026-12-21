@@ -26,10 +26,10 @@ struct WorkoutRecoveryCheckpoint: Codable, Equatable, Sendable {
 
 struct WorkoutRecoveryStore {
     let directory: URL
-    var url: URL { directory.appendingPathComponent("active-workout.json") }
+    var url: URL { directory.appending(path: "active-workout.json") }
 
     func load() throws -> WorkoutRecoveryCheckpoint? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
         return try JSONDecoder().decode(WorkoutRecoveryCheckpoint.self, from: Data(contentsOf: url))
     }
 
@@ -37,7 +37,7 @@ struct WorkoutRecoveryStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try HealthFileProtection.exclude(directory)
         if let previous = try load(), previous.sessionID != value.sessionID {
-            let archived = directory.appendingPathComponent(previous.sessionID.uuidString + ".interrupted.json")
+            let archived = directory.appending(path: previous.sessionID.uuidString + ".interrupted.json")
             try HealthFileProtection.write(try JSONEncoder().encode(previous), to: archived)
         }
         try HealthFileProtection.write(try JSONEncoder().encode(value), to: url)

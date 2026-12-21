@@ -122,13 +122,13 @@ enum MeetingLink {
         let ext = url.pathExtension.lowercased()
         if ["png", "jpg", "jpeg", "gif", "svg", "webp", "ico", "bmp", "tif", "tiff",
             "css", "js", "woff", "woff2", "ttf", "otf", "pdf", "mp4", "mov"].contains(ext) { return true }
-        let path = url.path.lowercased()
+        let path = url.path(percentEncoded: false).lowercased()
         return ["/static/", "/assets/", "/asset/", "/images/", "/image/", "/img/",
                 "/media/", "/logo", "/icon", "/favicon"].contains { path.contains($0) }
     }
 
     static func isUtilityPage(_ url: URL) -> Bool {
-        let path = url.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        let path = url.path(percentEncoded: false).lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let first = path.split(separator: "/").first.map(String.init) ?? ""
         return ["download", "test", "support", "signin", "sign-in", "login", "pricing", "about",
                 "privacy", "terms", "contact", "client", "docs", "help", "account", "profile",
@@ -136,7 +136,7 @@ enum MeetingLink {
     }
 
     static func hasJoinShapedPath(_ url: URL, _ platform: MeetingPlatform) -> Bool {
-        let path = url.path.lowercased()
+        let path = url.path(percentEncoded: false).lowercased()
         switch platform {
         case .zoom:
             return path.hasPrefix("/j/") || path.hasPrefix("/w/") || path.hasPrefix("/s/")
@@ -157,7 +157,7 @@ enum MeetingLink {
         }
     }
 
-    static func hasPath(_ u: URL) -> Bool { let p = u.path; return !p.isEmpty && p != "/" }
+    static func hasPath(_ u: URL) -> Bool { let p = u.path(percentEncoded: false); return !p.isEmpty && p != "/" }
 
     private static let linkDetector: NSDataDetector? = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 

@@ -8,7 +8,7 @@ enum ServiceUploads {
     private static var online: Bool?
 
     static let alertClears = AlertClearOutbox(
-        file: AppSupport.directory.appendingPathComponent("alert-clears.json"),
+        file: AppSupport.directory.appending(path: "alert-clears.json"),
         journal: { PlaybackDiagnostics.shared.log("🔔 alert clear", $0) })
 
     private static let alertClearRetry = UploadRetry {

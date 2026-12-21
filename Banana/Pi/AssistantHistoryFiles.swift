@@ -24,8 +24,8 @@ struct AssistantHistoryFiles {
     }
 
     func directory(for owner: String?) -> URL {
-        guard let name = namespace(owner) else { return root.appendingPathComponent("PiAssistant", isDirectory: true) }
-        return root.appendingPathComponent("PiAccounts").appendingPathComponent(name, isDirectory: true)
+        guard let name = namespace(owner) else { return root.appending(path: "PiAssistant", directoryHint: .isDirectory) }
+        return root.appending(path: "PiAccounts").appending(path: name, directoryHint: .isDirectory)
     }
 
     func key(_ key: String, for owner: String?) -> String {
@@ -49,7 +49,7 @@ struct AssistantHistoryFiles {
 
     func erase(_ owner: String?) throws {
         let url = directory(for: owner)
-        if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) { try FileManager.default.removeItem(at: url) }
         for setting in ["assistant.selection", "assistant.savedNotes"] {
             defaults.removeObject(forKey: key(setting, for: owner))
         }

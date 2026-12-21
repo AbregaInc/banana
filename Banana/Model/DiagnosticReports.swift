@@ -9,7 +9,7 @@ final class DiagnosticReports: NSObject, MXMetricManagerSubscriber {
     private var started = false
 
     nonisolated let outbox = DiagnosticOutbox(
-        file: AppSupport.directory.appendingPathComponent("diagnostics-outbox.json"),
+        file: AppSupport.directory.appending(path: "diagnostics-outbox.json"),
         journal: { PlaybackDiagnostics.shared.log("📊 diagnostics", $0) })
 
     private lazy var retry = UploadRetry { [outbox] in

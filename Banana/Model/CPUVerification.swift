@@ -40,7 +40,7 @@ enum CPUVerification {
 
         let args = ProcessInfo.processInfo.arguments
         if let i = args.firstIndex(of: "--cpu-audio"), i + 1 < args.count {
-            let src = URL(fileURLWithPath: args[i + 1])
+            let src = URL(filePath: args[i + 1])
             if downloads.debugRegisterDownload(episodeID: episode.id, file: src) != nil {
                 print("[cpu] registered a local file for \"\(episode.title)\"")
             }

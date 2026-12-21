@@ -35,7 +35,7 @@ final class ImageCache: @unchecked Sendable {
 
     private init() {
         directory = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Artwork", isDirectory: true)
+            .appending(path: "Artwork", directoryHint: .isDirectory)
         disk = ArtworkDisk(directory: directory, fileLimit: Self.originalLimit)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         memory.countLimit = 120
@@ -161,7 +161,7 @@ final class ImageCache: @unchecked Sendable {
     private func diskURL(for url: URL) -> URL {
         let digest = SHA256.hash(data: Data(url.absoluteString.utf8))
         let name = digest.map { String(format: "%02x", $0) }.joined()
-        return directory.appendingPathComponent(name)
+        return directory.appending(path: name)
     }
 
     private func variant(for url: URL, targetPixelSize: CGFloat?) -> Variant {

@@ -147,14 +147,14 @@ final class SnapshotFiles: @unchecked Sendable {
     }
 
     func file(sha: String) -> URL? {
-        let url = directory.appendingPathComponent("health-\(sha).packed")
-        return FileManager.default.fileExists(atPath: url.path) ? url : nil
+        let url = directory.appending(path: "health-\(sha).packed")
+        return FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) ? url : nil
     }
 
     func write(_ data: Data) -> BlobReference? {
         let sha = HealthFood.BlobHashes.sha256(of: data)
-        let url = directory.appendingPathComponent("health-\(sha).packed")
-        if !FileManager.default.fileExists(atPath: url.path) {
+        let url = directory.appending(path: "health-\(sha).packed")
+        if !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
             guard (try? data.write(to: url, options: .atomic)) != nil else { return nil }
         }
         lock.lock()
@@ -162,9 +162,9 @@ final class SnapshotFiles: @unchecked Sendable {
         newest = url
         lock.unlock()
         let keep = Set([url.lastPathComponent, previous?.lastPathComponent].compactMap { $0 })
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
         for name in names where name.hasPrefix("health-") && name.hasSuffix(".packed") && !keep.contains(name) {
-            try? FileManager.default.removeItem(at: directory.appendingPathComponent(name))
+            try? FileManager.default.removeItem(at: directory.appending(path: name))
         }
         return BlobReference(sha256: sha, size: Int64(data.count), ext: "packed")
     }
@@ -230,13 +230,13 @@ final class WorkoutAdapter: RecordAdapter {
         self.isHub = isHub
         self.hooks = hooks
         self.hashes = hashes
-        staging = directory.appendingPathComponent("staged", isDirectory: true)
-        refsFile = directory.appendingPathComponent("workout-samples.json")
+        staging = directory.appending(path: "staged", directoryHint: .isDirectory)
+        refsFile = directory.appending(path: "workout-samples.json")
         HealthFood.makeUnbackedDirectory(staging)
         known = refsFile.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode([String: KnownRef].self, from: $0) }?
             .mapValues { BlobReference(sha256: $0.sha, size: $0.size, ext: "samples") } ?? [:]
-        wantedFile = directory.appendingPathComponent("workout-samples-wanted.json")
+        wantedFile = directory.appending(path: "workout-samples-wanted.json")
         wanted = wantedFile.flatMap { try? Data(contentsOf: $0) }
             .flatMap { try? JSONDecoder().decode([String: Want].self, from: $0) } ?? [:]
         if isHub, !wanted.isEmpty { wakeUp(at: Date().addingTimeInterval(10)) }
@@ -422,7 +422,7 @@ final class WorkoutAdapter: RecordAdapter {
     func storeBlob(_ type: String, id: String, field: String, file: URL) {
         guard field == Self.samples, let uuid = UUID(uuidString: id) else { return }
         if replacing[id] != nil {
-            let kept = staging.appendingPathComponent("\(id).samples")
+            let kept = staging.appending(path: "\(id).samples")
             try? FileManager.default.removeItem(at: kept)
             guard (try? FileManager.default.moveItem(at: file, to: kept)) != nil
                     || (try? FileManager.default.copyItem(at: file, to: kept)) != nil else { return }

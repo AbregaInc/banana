@@ -348,7 +348,7 @@ enum MeetingNeuralAEC {
     }
 
     private static func writeMixedM4A(samples16k: [Float], to url: URL) throws {
-        let tmp = url.deletingLastPathComponent().appendingPathComponent("tmp-\(UUID().uuidString).m4a")
+        let tmp = url.deletingLastPathComponent().appending(path: "tmp-\(UUID().uuidString).m4a")
         try? FileManager.default.removeItem(at: tmp)
         guard let inFormat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
@@ -412,7 +412,7 @@ enum MeetingNeuralAEC {
                 }
             }
         }
-        if FileManager.default.fileExists(atPath: url.path) {
+        if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: url)
         }
         try FileManager.default.moveItem(at: tmp, to: url)

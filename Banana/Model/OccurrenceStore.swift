@@ -105,7 +105,7 @@ final class OccurrenceStore: ObservableObject {
     private static let snapshotURL: URL = {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("occurrences-snapshot.json")
+        return dir.appending(path: "occurrences-snapshot.json")
     }()
     private var lastTimelineSnapshot: [Occurrence]?
 
@@ -131,7 +131,7 @@ final class OccurrenceStore: ObservableObject {
     private static let planningWindowCacheURL: URL = {
         let dir = AppSupport.directory
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("planning-windows.json")
+        return dir.appending(path: "planning-windows.json")
     }()
     private var planningWindows: [String: PlanningWindowEntry] = [:]
     private var planningWindowTasks: [String: Task<Void, Never>] = [:]

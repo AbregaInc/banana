@@ -4,15 +4,15 @@ import Foundation
 enum MailIntake {
 
     nonisolated static var folder: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("BananaMailIntake", isDirectory: true)
+        FileManager.default.temporaryDirectory.appending(path: "BananaMailIntake", directoryHint: .isDirectory)
     }
 
     nonisolated static func copy(_ source: URL, into directory: URL, named: String? = nil,
                                  quarantine: MailQuarantine? = nil) throws -> (url: URL, name: String, bytes: Int) {
         let name = MailFileName.safe(named ?? source.lastPathComponent)
-        let own = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let own = directory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
-        let destination = own.appendingPathComponent(name)
+        let destination = own.appending(path: name)
         let temporary = try MailFiles.createTemporary(beside: destination)
         do {
             let reader = try FileHandle(forReadingFrom: source)
@@ -43,8 +43,8 @@ enum MailIntake {
 
     nonisolated static func keep(_ data: Data, named name: String) async -> URL? {
         await Task.detached { () -> URL? in
-            let directory = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            let destination = directory.appendingPathComponent(MailFileName.safe(name))
+            let directory = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            let destination = directory.appending(path: MailFileName.safe(name))
             do {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
                 try MailFiles.install(data, at: destination, protection: .completeUntilFirstUserAuthentication,
@@ -57,7 +57,7 @@ enum MailIntake {
     }
 
     nonisolated static func isKept(_ url: URL) -> Bool {
-        url.standardizedFileURL.path.hasPrefix(folder.standardizedFileURL.path + "/")
+        url.standardizedFileURL.path(percentEncoded: false).hasPrefix(folder.standardizedFileURL.path(percentEncoded: false) + "/")
     }
 
     nonisolated static func discard(_ kept: URL) async {

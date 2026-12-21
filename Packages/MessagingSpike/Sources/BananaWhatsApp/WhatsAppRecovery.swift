@@ -95,7 +95,7 @@ struct WhatsAppHistoryRepair {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
         let mode = writable ? SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE : SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
-        guard sqlite3_open_v2(writable ? file.path : WhatsAppDatabase.readOnlyURI(file), &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
+        guard sqlite3_open_v2(writable ? file.path(percentEncoded: false) : WhatsAppDatabase.readOnlyURI(file), &db, mode | SQLITE_OPEN_NOMUTEX, nil) == SQLITE_OK, let db else { return nil }
         sqlite3_busy_timeout(db, writable ? 2000 : 20)
         return body(db)
     }
@@ -148,8 +148,8 @@ struct WhatsAppHistoryRepair {
             guard (kind == "desktopPhoto" && type == 1) || (kind == "desktopSticker" && type == 15), !path.isEmpty else { return nil }
             let file = desktop.appending(path: "Message").appending(path: path).standardizedFileURL.resolvingSymlinksInPath()
             let media = desktop.appending(path: "Message/Media").resolvingSymlinksInPath()
-            guard file.path.hasPrefix(media.path + "/"), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
-            return ["MediaType": type == 1 ? "image" : "sticker", "MediaCaption": caption, "BananaMediaFile": file.path]
+            guard file.path(percentEncoded: false).hasPrefix(media.path(percentEncoded: false) + "/"), (try? file.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { return nil }
+            return ["MediaType": type == 1 ? "image" : "sticker", "MediaCaption": caption, "BananaMediaFile": file.path(percentEncoded: false)]
         }
         #else
         return nil
@@ -285,7 +285,7 @@ struct WhatsAppHistoryRepair {
 
     func applying(to data: Data, owner: String?) -> Data {
         let database = store.appending(path: "banana-history.sqlite")
-        guard FileManager.default.fileExists(atPath: database.path) else { return data }
+        guard FileManager.default.fileExists(atPath: database.path(percentEncoded: false)) else { return data }
         return withDatabase(database) { db -> Data? in
             var statement: OpaquePointer?
             defer { sqlite3_finalize(statement) }

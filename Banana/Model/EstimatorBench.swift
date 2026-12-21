@@ -27,7 +27,7 @@ extension EstimatorBench {
     private static func log(_ text: String) { PlaybackDiagnostics.shared.log("🔬 bench", text) }
 
     static var folder: URL {
-        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("bench")
+        FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appending(path: "bench")
     }
 
     @MainActor
@@ -47,11 +47,11 @@ extension EstimatorBench {
             save(results)
         }
 
-        let dishes = (try? Data(contentsOf: folder.appendingPathComponent("nutrition5k/manifest.json")))
+        let dishes = (try? Data(contentsOf: folder.appending(path: "nutrition5k/manifest.json")))
             .flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }?.dishes ?? []
         if dishes.isEmpty { log("no Nutrition5k dishes in Documents/bench (tools/bench/push.sh)") }
         for dish in dishes where results["n5k:" + dish.id] == nil {
-            guard let image = image(folder.appendingPathComponent("nutrition5k/" + dish.image)) else { continue }
+            guard let image = image(folder.appending(path: "nutrition5k/" + dish.image)) else { continue }
             let id = "n5k:" + dish.id
             let estimated = await estimate(id: id, images: [image], note: "", eatenAt: Date(), context: .init())
             guard let estimated else { continue }
@@ -140,7 +140,7 @@ extension EstimatorBench {
     private static var resultsName: String { "results-v\(GroundedFoodEstimate.version).json" }
 
     private static func loadResults() -> [String: Case] {
-        guard let data = try? Data(contentsOf: folder.appendingPathComponent(resultsName)),
+        guard let data = try? Data(contentsOf: folder.appending(path: resultsName)),
               let cases = try? JSONDecoder().decode([Case].self, from: data) else { return [:] }
         return Dictionary(cases.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
@@ -148,7 +148,7 @@ extension EstimatorBench {
     private static func save(_ results: [String: Case]) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let cases = results.values.sorted { $0.id < $1.id }
-        try? JSONEncoder().encode(cases).write(to: folder.appendingPathComponent(resultsName), options: .atomic)
+        try? JSONEncoder().encode(cases).write(to: folder.appending(path: resultsName), options: .atomic)
     }
 }
 #endif

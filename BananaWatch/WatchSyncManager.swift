@@ -16,7 +16,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     static let voiceNotes = VoiceNoteHandoff(
         folder: FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("VoiceNoteOutbox", isDirectory: true))
+            .appending(path: "VoiceNoteOutbox", directoryHint: .isDirectory))
 
     func sendVoiceNote(id: String, audio: URL, meta: [String: Any]) {
         do {
@@ -35,7 +35,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         })
         for item in Self.voiceNotes.items() where !inFlight.contains(item.id) {
             guard VoiceNoteHandoff.id(in: item.meta) != nil,
-                  FileManager.default.fileExists(atPath: item.audio.path) else { continue }
+                  FileManager.default.fileExists(atPath: item.audio.path(percentEncoded: false)) else { continue }
             var meta = item.meta
             meta["type"] = VoiceNoteHandoff.type
             syncLog.notice("watch: re-sending voice note \(item.id) the phone has not stored yet")
@@ -64,8 +64,8 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
     private var toResend: [WorkoutSummary] = []
     private func compressedURL(for id: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Sessions", isDirectory: true)
-            .appendingPathComponent("session-\(id).lz")
+            .appending(path: "Sessions", directoryHint: .isDirectory)
+            .appending(path: "session-\(id).lz")
     }
 
     func resendPending(_ summaries: [WorkoutSummary]) {
@@ -81,7 +81,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
             let idString = summary.id.uuidString
             guard !inFlight.contains(idString) else { continue }
             let url = compressedURL(for: idString)
-            if FileManager.default.fileExists(atPath: url.path) {
+            if FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) {
                 syncLog.notice("watch: re-sending un-acked workout \(idString)")
                 sendWorkout(fileURL: url, summary: summary)
             }
@@ -92,11 +92,11 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         guard let temporaryURL = DiagnosticJournal.shared.exportSnapshot() else { return }
         let id = UUID().uuidString.lowercased()
         let outbox = DiagnosticJournal.shared.directory
-            .appendingPathComponent("Outbox", isDirectory: true)
+            .appending(path: "Outbox", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(
             at: outbox,
             withIntermediateDirectories: true)
-        let url = outbox.appendingPathComponent(id).appendingPathExtension("txt")
+        let url = outbox.appending(path: id).appendingPathExtension("txt")
         do {
             try FileManager.default.moveItem(at: temporaryURL, to: url)
         } catch {
@@ -112,7 +112,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
 
     private func recoverDiagnosticOutbox() {
         let outbox = DiagnosticJournal.shared.directory
-            .appendingPathComponent("Outbox", isDirectory: true)
+            .appending(path: "Outbox", directoryHint: .isDirectory)
         let files = (try? FileManager.default.contentsOfDirectory(
             at: outbox,
             includingPropertiesForKeys: nil)) ?? []
@@ -187,7 +187,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         if !summary.lapDurations.isEmpty { meta["lapDurations"] = summary.lapDurations }
         if !summary.pauses.isEmpty { meta["pauses"] = WorkoutPauses.flat(summary.pauses) }
         if let traceparent = summary.traceparent { meta["traceparent"] = traceparent }
-        let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path)[.size] as? Int) ?? 0
+        let size = (try? FileManager.default.attributesOfItem(atPath: fileURL.path(percentEncoded: false))[.size] as? Int) ?? 0
         syncLog.notice("watch: transferring workout \(summary.id.uuidString) samples=\(summary.sampleCount) bytes=\(size) activated=\(WCSession.default.activationState == .activated)")
         WCSession.default.transferFile(fileURL, metadata: meta)
     }
@@ -480,7 +480,7 @@ final class WatchSyncManager: NSObject, WCSessionDelegate {
         let skipPlan = file.metadata?["skipPlan"] as? Data
         let ext = file.fileURL.pathExtension.isEmpty ? "mp3" : file.fileURL.pathExtension
 
-        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let staged = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         do { try FileManager.default.moveItem(at: file.fileURL, to: staged) } catch { return }
 
         Task { @MainActor in

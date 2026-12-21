@@ -10,7 +10,7 @@ final class TranscriptStore: ObservableObject {
 
     private let dir: URL = {
         let d = AppSupport.directory
-            .appendingPathComponent("Transcripts", isDirectory: true)
+            .appending(path: "Transcripts", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
@@ -19,11 +19,11 @@ final class TranscriptStore: ObservableObject {
         episodeID.replacingOccurrences(of: "/", with: "_")
     }
     private func url(_ episodeID: String) -> URL {
-        dir.appendingPathComponent("\(sanitized(episodeID)).json")
+        dir.appending(path: "\(sanitized(episodeID)).json")
     }
 
     private lazy var knownIDs: Set<String> = {
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? []
         return Set(names.filter { $0.hasSuffix(".json") && !$0.hasPrefix("partial-") }
             .map { String($0.dropLast(".json".count)) })
     }()
@@ -131,8 +131,8 @@ final class TranscriptStore: ObservableObject {
     func clearForAccountChange() {
         for task in spaceWrites.values { task.cancel() }
         spaceWrites = [:]
-        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
-        for name in names { try? FileManager.default.removeItem(at: dir.appendingPathComponent(name)) }
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path(percentEncoded: false))) ?? []
+        for name in names { try? FileManager.default.removeItem(at: dir.appending(path: name)) }
         knownIDs = []
         current = nil
         if syncIndex != nil { syncIndex = [:] }
@@ -142,10 +142,10 @@ final class TranscriptStore: ObservableObject {
 
     private var syncIndex: [String: Transcript.Source]?
     private nonisolated static var syncIndexURL: URL {
-        AppSupport.directory.appendingPathComponent("transcripts-sync-index.json")
+        AppSupport.directory.appending(path: "transcripts-sync-index.json")
     }
     nonisolated static var syncBlobDirectory: URL {
-        AppSupport.directory.appendingPathComponent("TranscriptBlobs", isDirectory: true)
+        AppSupport.directory.appending(path: "TranscriptBlobs", directoryHint: .isDirectory)
     }
     private var spaceWrites: [String: Task<Void, Never>] = [:]
 
@@ -159,9 +159,9 @@ final class TranscriptStore: ObservableObject {
             }
             struct Head: Decodable { var episodeID: String; var source: Transcript.Source }
             var index: [String: Transcript.Source] = [:]
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false))) ?? []
             for name in names where name.hasSuffix(".json") && !name.hasPrefix("partial-") {
-                guard let data = try? Data(contentsOf: directory.appendingPathComponent(name)),
+                guard let data = try? Data(contentsOf: directory.appending(path: name)),
                       let head = try? JSONDecoder().decode(Head.self, from: data) else { continue }
                 index[head.episodeID] = head.source
             }
@@ -201,7 +201,7 @@ extension TranscriptStore: TranscriptSyncSource {
     var syncBlobDirectory: URL { Self.syncBlobDirectory }
 
     func storeSyncedTranscript(_ episodeID: String, packed file: URL) {
-        let copy = FileManager.default.temporaryDirectory.appendingPathComponent("transcript-\(UUID().uuidString).lzfse")
+        let copy = FileManager.default.temporaryDirectory.appending(path: "transcript-\(UUID().uuidString).lzfse")
         guard (try? FileManager.default.copyItem(at: file, to: copy)) != nil else { return }
         let previous = spaceWrites[episodeID]
         spaceWrites[episodeID] = Task { @MainActor [weak self] in
@@ -223,8 +223,8 @@ private enum TranscriptCloudFiles {
         guard LegacyCloud.mayRead(.personal), let container = FileManager.default.url(
             forUbiquityContainerIdentifier: AppCloud.containerID) else { return nil }
         let directory = container
-            .appendingPathComponent("Documents", isDirectory: true)
-            .appendingPathComponent("Transcripts", isDirectory: true)
+            .appending(path: "Documents", directoryHint: .isDirectory)
+            .appending(path: "Transcripts", directoryHint: .isDirectory)
         if LegacyCloud.mayWrite(.personal) {
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
@@ -234,11 +234,11 @@ private enum TranscriptCloudFiles {
     private static func url(_ episodeID: String) -> URL? {
         let digest = SHA256.hash(data: Data(episodeID.utf8))
             .map { String(format: "%02x", $0) }.joined()
-        return root?.appendingPathComponent(digest).appendingPathExtension("lzfse")
+        return root?.appending(path: digest).appendingPathExtension("lzfse")
     }
 
     static func read(episodeID: String) -> Transcript? {
-        guard let file = url(episodeID), FileManager.default.fileExists(atPath: file.path) else { return nil }
+        guard let file = url(episodeID), FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return nil }
         try? FileManager.default.startDownloadingUbiquitousItem(at: file)
         guard let compressed = try? Data(contentsOf: file),
               let data = try? (compressed as NSData).decompressed(using: .lzfse) as Data,

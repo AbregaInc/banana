@@ -24,7 +24,7 @@ import Testing
 
 @Test func unfinishedSpanIsRecoveredByTheNextProcess() throws {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let firstProcess = UUID()
     let secondProcess = UUID()
@@ -60,7 +60,7 @@ import Testing
 
 @Test func completedSpanDoesNotBecomeAnIncident() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let clock = Date(timeIntervalSince1970: 2_000)
 
@@ -83,7 +83,7 @@ import Testing
 
 @Test func journalRotationStaysBoundedAndKeepsValidEvents() {
     let directory = FileManager.default.temporaryDirectory
-        .appendingPathComponent(UUID().uuidString, isDirectory: true)
+        .appending(path: UUID().uuidString, directoryHint: .isDirectory)
     defer { try? FileManager.default.removeItem(at: directory) }
     let journal = DiagnosticJournal(
         directory: directory,
@@ -101,7 +101,7 @@ import Testing
     }
 
     let size = (try? FileManager.default.attributesOfItem(
-        atPath: journal.journalURL.path)[.size] as? Int) ?? .max
+        atPath: journal.journalURL.path(percentEncoded: false))[.size] as? Int) ?? .max
     #expect(size <= 2_048)
     #expect(!journal.readEvents().isEmpty)
 }

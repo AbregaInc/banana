@@ -205,7 +205,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         didSet { if names != oldValue { chatsSubject.send() } }
     }
     private let chatsSubject = PassthroughSubject<Void, Never>()
-    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appendingPathComponent("pending-whatsapp-reads.json"),
+    private let readChanges = WhatsAppReadChanges(file: AppSupport.directory.appending(path: "pending-whatsapp-reads.json"),
                                                   journal: { PlaybackDiagnostics.shared.log("💬 read", $0) })
     private var accessObservation: AnyCancellable?
     private var isAccessAllowed: Bool { FeatureAccessStore.shared.whatsAppAvailable }
@@ -244,7 +244,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         panel.message = "Choose the WhatsApp Desktop folder containing ChatStorage.sqlite."
         panel.begin { result in
             guard result == .OK, let folder = panel.url, let id = self.accountID,
-                  FileManager.default.fileExists(atPath: folder.appending(path: "ChatStorage.sqlite").path),
+                  FileManager.default.fileExists(atPath: folder.appending(path: "ChatStorage.sqlite").path(percentEncoded: false)),
                   let bookmark = (try? folder.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil))
                     ?? (try? folder.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)) else { return }
             UserDefaults.standard.set(bookmark,forKey: "whatsAppDesktopFolder")
@@ -260,13 +260,13 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func addDesktopImportEnvironment(id: String, to env: inout [String:String]) {
         env["BANANA_AUTO_HISTORY"] = "1"
-        env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path
+        env["BANANA_ARCHIVE_PATH"] = root.appending(path: id).path(percentEncoded: false)
         var stale = false
         if let bookmark = UserDefaults.standard.data(forKey: "whatsAppDesktopFolder"),
            let folder = (try? URL(resolvingBookmarkData: bookmark, options: [.withSecurityScope,.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale))
                ?? (try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI], relativeTo: nil, bookmarkDataIsStale: &stale)) {
             if folder.startAccessingSecurityScopedResource() { desktopFolder = folder }
-            env["BANANA_DESKTOP_PATH"] = folder.path
+            env["BANANA_DESKTOP_PATH"] = folder.path(percentEncoded: false)
         }
     }
 
@@ -504,12 +504,12 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     private func removeStagedAttachment(at path: String?) {
         guard let path else { return }
-        let outboxRoot = FileManager.default.temporaryDirectory.appending(path: "whatsapp-outbox", directoryHint: .isDirectory).standardizedFileURL.path
-        let url = URL(fileURLWithPath: path).standardizedFileURL
-        guard url.path.hasPrefix(outboxRoot + "/") else { return }
+        let outboxRoot = FileManager.default.temporaryDirectory.appending(path: "whatsapp-outbox", directoryHint: .isDirectory).standardizedFileURL.path(percentEncoded: false)
+        let url = URL(filePath: path).standardizedFileURL
+        guard url.path(percentEncoded: false).hasPrefix(outboxRoot + "/") else { return }
         try? FileManager.default.removeItem(at: url)
         let parent = url.deletingLastPathComponent()
-        if parent.path != outboxRoot {
+        if parent.path(percentEncoded: false) != outboxRoot {
             try? FileManager.default.removeItem(at: parent)
         }
     }
@@ -691,7 +691,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         }
         let action: WhatsAppAction
         if let path = item.attachmentPath {
-            action = .attach(chat: item.chatJID, file: URL(fileURLWithPath: path), caption: item.wireText,
+            action = .attach(chat: item.chatJID, file: URL(filePath: path), caption: item.wireText,
                              quote: item.quoteID, sender: item.quoteSender, mentions: item.mentionJIDs)
         } else if !item.quoteID.isEmpty {
             action = .reply(chat: item.chatJID, message: item.quoteID, sender: item.quoteSender,
@@ -770,7 +770,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
 
     func inlineMedia(_ message: WhatsAppText, account: String, recover: Bool) async throws -> URL {
         guard isAccessAllowed, accountID == account, message.isSticker || message.isPhoto || message.canOpenAttachment else { throw WhatsAppInbox.Failure.invalidResponse }
-        if let path = message.BananaMediaFile { return URL(fileURLWithPath: path) }
+        if let path = message.BananaMediaFile { return URL(filePath: path) }
         let key = account + ":" + message.ChatJID + ":" + message.id
         if let pending = mediaLoads[key] { return try await pending.value }
         let lane = nextMediaLane
@@ -796,7 +796,7 @@ final class MacWhatsAppAccount: ObservableObject, MacWhatsAppChatDirectory {
         let receipt = try JSONDecoder().decode(Receipt.self, from: data)
         guard accountID == account, receipt.success, let file = receipt.data, file.chat == message.ChatJID,
               file.id == message.id, file.media_type == message.MediaType else { throw WhatsAppInbox.Failure.invalidResponse }
-        let saved = URL(filePath: file.path), mimeType = file.mime_type
+        let saved = URL(filePath: file.path(percentEncoded: false)), mimeType = file.mime_type
         return await Task.detached(priority: .userInitiated) { WhatsAppMediaFile.linked(saved, mimeType: mimeType) }.value
     }
 

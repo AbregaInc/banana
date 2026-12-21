@@ -503,7 +503,7 @@ final class GoogleCalendarService: ObservableObject {
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw GoogleCalendarError.malformedResponse }
             if http.statusCode == 401, attempt == 1 { tokenCache[account.id] = nil; continue }
-            if http.statusCode == 404, url.path.hasSuffix("/channels/stop") { return data }
+            if http.statusCode == 404, url.path(percentEncoded: false).hasSuffix("/channels/stop") { return data }
             guard (200..<300).contains(http.statusCode) else {
                 let message = (try? JSONDecoder().decode(GoogleAPIErrorEnvelope.self, from: data))?.error.message
                 throw GoogleCalendarError.api(status: http.statusCode, message: message)
@@ -2046,7 +2046,7 @@ final class GoogleCalendarService: ObservableObject {
         guard let credential = accounts.first(where: { $0.id == accountEmail.lowercased() }) else {
             throw GoogleCalendarError.notConnected
         }
-        let url = Self.eventsURL(calendarID: calendarID).appendingPathComponent("import")
+        let url = Self.eventsURL(calendarID: calendarID).appending(path: "import")
         let imported: GoogleEvent = try await request(url: url, method: "POST", body: body, account: credential)
         noteOwnWrite(imported.id)
         lastError = nil
@@ -2704,7 +2704,7 @@ final class GoogleCalendarService: ObservableObject {
 
     private func invalidateCachesAfterMutation(for url: URL) {
         invalidateEventCache(calendarID: GoogleRequestRouting.calendarID(fromRequestURL: url))
-        if url.path.hasSuffix("/move"),
+        if url.path(percentEncoded: false).hasSuffix("/move"),
            let destination = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first(where: { $0.name == "destination" })?.value {
             invalidateEventCache(calendarID: destination)

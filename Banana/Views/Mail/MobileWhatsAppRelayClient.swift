@@ -443,7 +443,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
     func media(_ row: WhatsAppText) async throws -> URL {
         guard let owner = ownerJID else { throw MobileWhatsAppRelayError.unavailable }
         if let cached = cachedMediaPath(chatJID: row.ChatJID, msgID: row.id) {
-            return openableCachedMedia(URL(fileURLWithPath: cached), chatJID: row.ChatJID, msgID: row.id, mimeType: nil)
+            return openableCachedMedia(URL(filePath: cached), chatJID: row.ChatJID, msgID: row.id, mimeType: nil)
         }
         #if BANANA_AI && !PI_DEVELOPMENT && !BANANA_DEVELOPMENT
         guard DesktopAssistantLink.shared.isPaired else {
@@ -860,7 +860,7 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
 
     private func saveCachedMedia(data: Data, filename: String, chatJID: String, msgID: String) throws -> URL {
         Self.ensureHubDirectories()
-        let ext = URL(fileURLWithPath: filename).pathExtension
+        let ext = URL(filePath: filename).pathExtension
             .trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
         guard let ownerJID else { throw MobileWhatsAppRelayError.unavailable }
         let key = Self.mediaKey(owner: ownerJID, chatJID: chatJID, msgID: msgID)
@@ -891,8 +891,8 @@ final class MobileWhatsAppRelayClient: ObservableObject, MessagingRelaySyncSourc
         let key = Self.mediaKey(owner: ownerJID, chatJID: chatJID, msgID: msgID)
         guard let stored = mediaIndex[key] else { return nil }
         let url = Self.mediaDirectory.appending(path: stored)
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return url.path
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
+        return url.path(percentEncoded: false)
     }
 
     private static func mediaKey(owner: String, chatJID: String, msgID: String) -> String {

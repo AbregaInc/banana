@@ -11,16 +11,16 @@ final class SampleWriter {
 
     init?(sessionID: UUID, start: Date, resuming: Bool = false, directory: URL? = nil) {
         let dir = directory ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Sessions", isDirectory: true)
+            .appending(path: "Sessions", directoryHint: .isDirectory)
         do { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
         catch { return nil }
-        url = dir.appendingPathComponent("session-\(sessionID.uuidString).bin")
+        url = dir.appending(path: "session-\(sessionID.uuidString).bin")
 
         if resuming {
-            guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+            guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
         } else {
-            guard !FileManager.default.fileExists(atPath: url.path),
-                  FileManager.default.createFile(atPath: url.path, contents: nil) else { return nil }
+            guard !FileManager.default.fileExists(atPath: url.path(percentEncoded: false)),
+                  FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil) else { return nil }
         }
         guard let h = try? FileHandle(forWritingTo: url) else { return nil }
         if resuming {
@@ -78,7 +78,7 @@ final class SampleWriter {
             let tempURL = out.appendingPathExtension("tmp")
             try? FileManager.default.removeItem(at: tempURL)
 
-            guard FileManager.default.createFile(atPath: tempURL.path, contents: nil),
+            guard FileManager.default.createFile(atPath: tempURL.path(percentEncoded: false), contents: nil),
                   let outHandle = try? FileHandle(forWritingTo: tempURL) else {
                 try? FileManager.default.removeItem(at: tempURL)
                 return url

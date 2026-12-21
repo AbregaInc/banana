@@ -11,11 +11,11 @@ final class WatchSkipPlanStore {
 
     private var dir: URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Episodes", isDirectory: true)
+            .appending(path: "Episodes", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
-    private var fileURL: URL { dir.appendingPathComponent("skip-plans.json") }
+    private var fileURL: URL { dir.appending(path: "skip-plans.json") }
 
     private init() { load() }
 

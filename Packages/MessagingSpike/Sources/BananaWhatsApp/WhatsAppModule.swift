@@ -102,11 +102,11 @@ public struct WhatsAppModule {
     }
 
     public static func socketStore(_ directory: URL) throws -> URL {
-        if directory.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
+        if directory.appending(path: ".send.sock").path(percentEncoded: false).utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
             return directory
         }
         var info = stat()
-        guard stat(directory.path, &info) == 0 else { throw CocoaError(.fileNoSuchFile) }
+        guard stat(directory.path(percentEncoded: false), &info) == 0 else { throw CocoaError(.fileNoSuchFile) }
         return URL(filePath: "/.vol/\(UInt32(bitPattern: info.st_dev))/\(info.st_ino)")
     }
 
@@ -131,7 +131,7 @@ public struct WhatsAppModule {
     }
 
     public func process(for action: WhatsAppAction) throws -> Process {
-        var arguments = ["--store", store.path]
+        var arguments = ["--store", store.path(percentEncoded: false)]
         switch action {
         case .pair: arguments += ["auth"]
         case .pairInApp: arguments += ["--events", "auth", "--qr-format", "text", "--idle-exit", "3s"]
@@ -206,7 +206,7 @@ public struct WhatsAppModule {
         case let .attach(chat, file, caption, quote, sender, mentions):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
-            arguments += ["--json","send","file","--to",chat,"--file",file.path]
+            arguments += ["--json","send","file","--to",chat,"--file",file.path(percentEncoded: false)]
             if !caption.isEmpty { arguments += ["--caption",caption] }
             if !quote.isEmpty {
                 arguments += ["--reply-to", quote]
@@ -216,7 +216,7 @@ public struct WhatsAppModule {
         case let .voice(chat,file):
             try validate(chat)
             guard file.isFileURL else { throw WhatsAppFailure.invalidConversation }
-            arguments += ["--json","send","voice","--to",chat,"--file",file.path]
+            arguments += ["--json","send","voice","--to",chat,"--file",file.path(percentEncoded: false)]
         case let .reply(chat, message, sender, text, mentions):
             try validate(chat)
             guard !message.isEmpty, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw WhatsAppFailure.emptyReply }

@@ -990,10 +990,10 @@ enum MailHTMLPreparer {
         guard text.count > 40, let url = URL(string: text), let host = url.host else { return text }
         var target = url
         if let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems,
-           host.hasSuffix("google.com"), url.path == "/url",
+           host.hasSuffix("google.com"), url.path(percentEncoded: false) == "/url",
            let value = items.first(where: { $0.name == "q" || $0.name == "url" })?.value, let inner = URL(string: value), inner.host != nil { target = inner }
         var shown = (target.host ?? host).replacingOccurrences(of: "www.", with: "", options: .anchored)
-        let path = target.path
+        let path = target.path(percentEncoded: false)
         if path.count > 1 { shown += path }
         if shown.count > 36 { shown = String(shown.prefix(35)) + "\u{2026}" }
         return shown
@@ -1278,7 +1278,7 @@ enum MailHTMLPreparer {
             let neighbours = [index - 1, index + 1].filter { out.indices.contains($0) }
             let alt = picture.alt.lowercased()
             func same(_ other: URL) -> Bool {
-                other == link || (other.host != nil && other.host == link.host && other.path.count > 1 && other.path == link.path)
+                other == link || (other.host != nil && other.host == link.host && other.path(percentEncoded: false).count > 1 && other.path(percentEncoded: false) == link.path(percentEncoded: false))
             }
             func named(_ run: MailTextRun) -> Bool {
                 let words = run.text.trimmingCharacters(in: .whitespaces).lowercased()

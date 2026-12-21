@@ -96,7 +96,7 @@ final class ProblemReportCenter: ObservableObject {
         let screenshot = Self.captureScreen()
         #if DEBUG
         if let screenshot, let jpeg = Self.jpeg(screenshot) {
-            try? jpeg.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("report-capture.jpg"))
+            try? jpeg.write(to: FileManager.default.temporaryDirectory.appending(path: "report-capture.jpg"))
         }
         #endif
         let captured = DispatchTime.now().uptimeNanoseconds

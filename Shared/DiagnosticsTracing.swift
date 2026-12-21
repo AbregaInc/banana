@@ -200,9 +200,9 @@ public final class DiagnosticJournal: @unchecked Sendable {
         uptime: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     ) {
         self.directory = directory
-        journalURL = directory.appendingPathComponent("events.ndjson")
-        activeURL = directory.appendingPathComponent("active-spans.json")
-        peersDirectory = directory.appendingPathComponent("Peers", isDirectory: true)
+        journalURL = directory.appending(path: "events.ndjson")
+        activeURL = directory.appending(path: "active-spans.json")
+        peersDirectory = directory.appending(path: "Peers", directoryHint: .isDirectory)
         self.maxBytes = max(1_024, maxBytes)
         self.processSessionID = processSessionID
         self.now = now
@@ -218,8 +218,8 @@ public final class DiagnosticJournal: @unchecked Sendable {
 
         prepareDirectory(directory)
         prepareDirectory(peersDirectory)
-        if !FileManager.default.fileExists(atPath: journalURL.path) {
-            FileManager.default.createFile(atPath: journalURL.path, contents: nil)
+        if !FileManager.default.fileExists(atPath: journalURL.path(percentEncoded: false)) {
+            FileManager.default.createFile(atPath: journalURL.path(percentEncoded: false), contents: nil)
         }
         active = loadActiveRecords()
     }
@@ -445,7 +445,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
 
     public func exportSnapshot(additionalFiles: [URL] = []) -> URL? {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("banana-diagnostics-\(UUID().uuidString.lowercased()).txt")
+            .appending(path: "banana-diagnostics-\(UUID().uuidString.lowercased()).txt")
         guard let data = readExportText(additionalFiles: additionalFiles).data(using: .utf8),
               (try? data.write(to: url, options: .atomic)) != nil
         else { return nil }
@@ -461,8 +461,8 @@ public final class DiagnosticJournal: @unchecked Sendable {
             }
         }
         let safeSource = source.map { $0.isLetter || $0.isNumber ? $0 : "-" }
-        let destination = peersDirectory.appendingPathComponent(
-            "\(String(safeSource))-\(Int(now().timeIntervalSince1970))-\(UUID().uuidString.lowercased()).ndjson")
+        let destination = peersDirectory.appending(
+            path: "\(String(safeSource))-\(Int(now().timeIntervalSince1970))-\(UUID().uuidString.lowercased()).ndjson")
 
         lock.lock()
         defer { lock.unlock() }
@@ -540,7 +540,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
             try? data.write(to: journalURL)
         }
         guard let size = try? FileManager.default.attributesOfItem(
-            atPath: journalURL.path)[.size] as? Int,
+            atPath: journalURL.path(percentEncoded: false))[.size] as? Int,
               size > maxBytes,
               let contents = try? Data(contentsOf: journalURL)
         else { return }
@@ -578,7 +578,7 @@ public final class DiagnosticJournal: @unchecked Sendable {
         #if os(iOS) || os(watchOS)
         try? FileManager.default.setAttributes(
             [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
-            ofItemAtPath: url.path)
+            ofItemAtPath: url.path(percentEncoded: false))
         #endif
     }
 
@@ -587,8 +587,8 @@ public final class DiagnosticJournal: @unchecked Sendable {
             for: .applicationSupportDirectory,
             in: .userDomainMask).first ?? FileManager.default.temporaryDirectory
         let app = Bundle.main.bundleIdentifier ?? "Banana"
-        return root.appendingPathComponent(app, isDirectory: true)
-            .appendingPathComponent("Diagnostics", isDirectory: true)
+        return root.appending(path: app, directoryHint: .isDirectory)
+            .appending(path: "Diagnostics", directoryHint: .isDirectory)
     }
 
     private static func sanitized(_ attributes: [String: String]) -> [String: String] {

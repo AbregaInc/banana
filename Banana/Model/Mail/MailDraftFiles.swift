@@ -8,7 +8,7 @@ enum MailDraftFiles {
     static let maximumBytes = 25 * 1024 * 1024
     static func keep(_ source: URL, directory: URL) throws -> MailDraftAttachment {
         let id = UUID().uuidString.lowercased(), name = MailFileName.safe(source.lastPathComponent)
-        let destination = directory.appendingPathComponent(id)
+        let destination = directory.appending(path: id)
         let temporary = try MailFiles.createTemporary(beside: destination)
         defer { try? FileManager.default.removeItem(at: temporary) }
         let input = try FileHandle(forReadingFrom: source), output = try FileHandle(forWritingTo: temporary)
@@ -23,7 +23,7 @@ enum MailDraftFiles {
         try MailFiles.install(temporary: temporary, at: destination, protection: .completeUntilFirstUserAuthentication,
                               quarantine: MailQuarantine(), durability: .synced)
         return MailDraftAttachment(id: id, name: name, bytes: bytes, file: destination,
-                                   isExecutable: FileManager.default.isExecutableFile(atPath: source.path))
+                                   isExecutable: FileManager.default.isExecutableFile(atPath: source.path(percentEncoded: false)))
     }
     static func describe(_ file: MailDraftAttachment) throws -> GmailDraftComposition.Attachment {
         guard let url = file.file else { throw MailDraftDriver.Failure.attachmentsNotReady }
@@ -73,7 +73,7 @@ enum MailDraftFiles {
                 guard let data = Data(base64Encoded: base64), data.count <= maximumBytes - total,
                       body.size == nil || body.size == data.count else { throw GmailError.malformed }
                 total += data.count
-                let id = UUID().uuidString.lowercased(), destination = directory.appendingPathComponent(id)
+                let id = UUID().uuidString.lowercased(), destination = directory.appending(path: id)
                 try MailFiles.install(data, at: destination, protection: .completeUntilFirstUserAuthentication,
                                       quarantine: MailQuarantine(), durability: .synced)
                 files.append(.init(id: attachment.partID, name: attachment.name, bytes: data.count,

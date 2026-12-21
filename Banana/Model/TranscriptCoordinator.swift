@@ -46,9 +46,9 @@ final class TranscriptCoordinator: ObservableObject {
     private func sweepOrphanedSegments() {
         Task.detached(priority: .utility) {
             let tmp = FileManager.default.temporaryDirectory
-            let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path)) ?? []
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: tmp.path(percentEncoded: false))) ?? []
             for name in names where name.hasPrefix("seg-") && name.hasSuffix(".caf") {
-                try? FileManager.default.removeItem(at: tmp.appendingPathComponent(name))
+                try? FileManager.default.removeItem(at: tmp.appending(path: name))
             }
         }
     }
@@ -334,19 +334,19 @@ final class TranscriptCoordinator: ObservableObject {
 
     private nonisolated static let partialsDir: URL = {
         let dir = AppSupport.directory
-            .appendingPathComponent("Transcripts", isDirectory: true)
+            .appending(path: "Transcripts", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }()
 
     private nonisolated static func partialURL(_ id: String) -> URL {
-        Self.partialsDir.appendingPathComponent("partial-\(id.replacingOccurrences(of: "/", with: "_")).json")
+        Self.partialsDir.appending(path: "partial-\(id.replacingOccurrences(of: "/", with: "_")).json")
     }
     private nonisolated static let partialIO =
         DispatchQueue(label: "com.boris.banana.partialio", qos: .utility)
 
     private nonisolated static func partialNDJSONURL(_ id: String) -> URL {
-        Self.partialsDir.appendingPathComponent("partial-\(id.replacingOccurrences(of: "/", with: "_")).ndjson")
+        Self.partialsDir.appending(path: "partial-\(id.replacingOccurrences(of: "/", with: "_")).ndjson")
     }
 
     private nonisolated static func loadPartialWords(_ id: String) -> [TranscriptWord] {
@@ -397,7 +397,7 @@ final class TranscriptCoordinator: ObservableObject {
                 defer { try? handle.close() }
                 _ = try? handle.seekToEnd()
                 try? handle.write(contentsOf: data)
-            } else if !FileManager.default.fileExists(atPath: partialURL(id).path) {
+            } else if !FileManager.default.fileExists(atPath: partialURL(id).path(percentEncoded: false)) {
                 try? data.write(to: url, options: .atomic)
             }
         }
@@ -581,12 +581,12 @@ final class TranscriptCoordinator: ObservableObject {
 private enum CreditsCache {
     private static let dir: URL = {
         let d = AppSupport.directory
-            .appendingPathComponent("Credits", isDirectory: true)
+            .appending(path: "Credits", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }()
     private static func url(_ id: String) -> URL {
-        dir.appendingPathComponent("\(id.replacingOccurrences(of: "/", with: "_")).json")
+        dir.appending(path: "\(id.replacingOccurrences(of: "/", with: "_")).json")
     }
     static func load(_ id: String) -> EpisodeCredits? {
         guard let data = try? Data(contentsOf: url(id)) else { return nil }

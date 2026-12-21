@@ -55,7 +55,7 @@ final class MailWriter: @unchecked Sendable {
         self.stores = stores
         self.sink = sink
         self.checkpointer = MailLogCheckpointer(
-            logPath: stores.directories.indexDatabase.path + "-wal")
+            logPath: stores.directories.indexDatabase.path(percentEncoded: false) + "-wal")
         queue.setSpecific(key: Self.queueKey, value: ())
     }
 

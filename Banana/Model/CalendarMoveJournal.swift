@@ -94,11 +94,11 @@ actor CalendarMoveJournal {
 
     private let directory: URL
     init(directory: URL) {
-        self.directory = directory.appendingPathComponent("pending-calendar-moves", isDirectory: true)
+        self.directory = directory.appending(path: "pending-calendar-moves", directoryHint: .isDirectory)
     }
 
     private func url(_ id: UUID) -> URL {
-        directory.appendingPathComponent(id.uuidString).appendingPathExtension("json")
+        directory.appending(path: id.uuidString).appendingPathExtension("json")
     }
 
     private func read(_ file: URL) throws -> CalendarMoveIntent {
@@ -115,7 +115,7 @@ actor CalendarMoveJournal {
         guard !intent.eventID.isEmpty else { throw JournalError.malformedRecord(intent.id.uuidString) }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = url(intent.id)
-        if FileManager.default.fileExists(atPath: file.path) {
+        if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
             guard try read(file) == intent else { throw JournalError.conflictingIntent }
             return
         }
@@ -149,7 +149,7 @@ actor CalendarMoveJournal {
     }
 
     func pending() throws -> [CalendarMoveIntent] {
-        guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
+        guard FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) else { return [] }
         let files = try FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: nil)
         let entries = try files.filter { $0.pathExtension == "json" }.map(read)
@@ -160,7 +160,7 @@ actor CalendarMoveJournal {
 
     func acknowledge(_ id: UUID) throws {
         let file = url(id)
-        guard FileManager.default.fileExists(atPath: file.path) else { return }
+        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { return }
         _ = try read(file)
         try FileManager.default.removeItem(at: file)
     }

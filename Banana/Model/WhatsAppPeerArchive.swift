@@ -159,11 +159,11 @@ struct WhatsAppPeerArchive {
 
     private func database(_ name: String, writable: Bool = false) throws -> DatabaseQueue {
         let file = directory.appending(path: name)
-        guard FileManager.default.fileExists(atPath: file.path) else { throw Failure.unavailable }
+        guard FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) else { throw Failure.unavailable }
         var config = Configuration()
         config.readonly = !writable
         config.busyMode = .timeout(1)
-        return try DatabaseQueue(path: file.path, configuration: config)
+        return try DatabaseQueue(path: file.path(percentEncoded: false), configuration: config)
     }
 
     func identity() throws -> Identity {
@@ -185,7 +185,7 @@ struct WhatsAppPeerArchive {
     }
 
     func linkedDevices() throws -> Int {
-        guard FileManager.default.fileExists(atPath: directory.appending(path: "session.db").path) else { return 0 }
+        guard FileManager.default.fileExists(atPath: directory.appending(path: "session.db").path(percentEncoded: false)) else { return 0 }
         return try database("session.db").read { db in
             guard try Int.fetchOne(db, sql: Self.deviceTableSQL) != nil else { return 0 }
             return try String.fetchAll(db, sql: Self.ownerSQL).count
@@ -204,7 +204,7 @@ struct WhatsAppPeerArchive {
 
     private func transferable(_ records: [Record]) throws -> [Record] {
         let visible = records.filter { $0.fields.count == Self.text.count && $0.fields[Self.text.firstIndex(of: "banana_payload_kind")!] != "viewOnce" }
-        guard !visible.isEmpty, FileManager.default.fileExists(atPath: directory.appending(path: "banana-history.sqlite").path) else { return visible }
+        guard !visible.isEmpty, FileManager.default.fileExists(atPath: directory.appending(path: "banana-history.sqlite").path(percentEncoded: false)) else { return visible }
         return try database("banana-history.sqlite").read { db in
             try visible.filter { try Int.fetchOne(db, sql: Self.restrictedSQL, arguments: [$0.chat,$0.id]) == nil }
         }

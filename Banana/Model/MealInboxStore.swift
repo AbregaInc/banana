@@ -13,7 +13,7 @@ final class MealInboxStore: ObservableObject {
     private let fileURL: URL
     private let photos: MealPhotoStore
 
-    init(fileURL: URL = AppSupport.directory.appendingPathComponent("meal-inbox.json"),
+    init(fileURL: URL = AppSupport.directory.appending(path: "meal-inbox.json"),
          photos: MealPhotoStore = .shared) {
         self.fileURL = fileURL
         self.photos = photos

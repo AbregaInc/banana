@@ -1154,7 +1154,7 @@ enum AssistantCapabilities {
                     if let remoteURL = remote?.link.absoluteString {
                         urlString = remoteURL
                     } else if let handle, let baseLink = BookingHandle.link(base: booking.site, handle: handle) {
-                        urlString = baseLink.appendingPathComponent(entry.type.slug).absoluteString
+                        urlString = baseLink.appending(path: entry.type.slug).absoluteString
                     } else {
                         urlString = nil
                     }

@@ -172,7 +172,7 @@ enum TranscriptionService {
                                   stage: (@Sendable (Stage) -> Void)? = nil,
                                   checkpoint: (@Sendable ([TranscriptWord]) -> Void)? = nil) async throws -> [TranscriptWord] {
         let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("seg-\(UUID().uuidString).caf")
+            .appending(path: "seg-\(UUID().uuidString).caf")
         defer { try? FileManager.default.removeItem(at: tmp) }
 
         try AudioSegmentWriter.write(from: fileURL, startSeconds: startSeconds, seconds: seconds, to: tmp)

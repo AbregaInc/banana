@@ -5,24 +5,24 @@ struct MailDirectories: Sendable {
 
     let root: URL
 
-    var intent: URL { root.appendingPathComponent("Intent", isDirectory: true) }
-    var intentAttachments: URL { intent.appendingPathComponent("Attachments", isDirectory: true) }
-    var cache: URL { root.appendingPathComponent("Cache", isDirectory: true) }
-    var attachments: URL { cache.appendingPathComponent("Attachments.noindex", isDirectory: true) }
-    var remote: URL { cache.appendingPathComponent("Remote.noindex", isDirectory: true) }
+    var intent: URL { root.appending(path: "Intent", directoryHint: .isDirectory) }
+    var intentAttachments: URL { intent.appending(path: "Attachments", directoryHint: .isDirectory) }
+    var cache: URL { root.appending(path: "Cache", directoryHint: .isDirectory) }
+    var attachments: URL { cache.appending(path: "Attachments.noindex", directoryHint: .isDirectory) }
+    var remote: URL { cache.appending(path: "Remote.noindex", directoryHint: .isDirectory) }
 
-    var intentDatabase: URL { intent.appendingPathComponent("intent.sqlite") }
-    var indexDatabase: URL { cache.appendingPathComponent("index.sqlite") }
-    var searchDatabase: URL { cache.appendingPathComponent("search.sqlite") }
-    var blobsDatabase: URL { cache.appendingPathComponent("blobs.sqlite") }
+    var intentDatabase: URL { intent.appending(path: "intent.sqlite") }
+    var indexDatabase: URL { cache.appending(path: "index.sqlite") }
+    var searchDatabase: URL { cache.appending(path: "search.sqlite") }
+    var blobsDatabase: URL { cache.appending(path: "blobs.sqlite") }
     var firstPage: URL { Self.firstPage(under: root) }
 
     static func indexDatabase(under root: URL) -> URL {
-        root.appendingPathComponent("Cache", isDirectory: true).appendingPathComponent("index.sqlite")
+        root.appending(path: "Cache", directoryHint: .isDirectory).appending(path: "index.sqlite")
     }
 
     static func firstPage(under root: URL) -> URL {
-        root.appendingPathComponent("Cache", isDirectory: true).appendingPathComponent("first-page.json")
+        root.appending(path: "Cache", directoryHint: .isDirectory).appending(path: "first-page.json")
     }
 
     init(root: URL, attributes: MailFileAttributes = .live) throws {

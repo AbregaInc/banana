@@ -34,16 +34,16 @@ struct DictationAssets: Decodable, PinnedModelManifest {
     private func removeObsoleteFiles(in folder: URL) {
         let storage = FileManager.default
         let base = folder.resolvingSymlinksInPath().standardizedFileURL
-        let basePath = base.path
-        let expectedFiles = Set(files.keys.map { base.appending(path: $0).standardizedFileURL.path })
-            .union([base.appending(path: ".checked").standardizedFileURL.path])
+        let basePath = base.path(percentEncoded: false)
+        let expectedFiles = Set(files.keys.map { base.appending(path: $0).standardizedFileURL.path(percentEncoded: false) })
+            .union([base.appending(path: ".checked").standardizedFileURL.path(percentEncoded: false)])
         var expectedDirs: Set<String> = [basePath]
         for key in files.keys {
             var dir = base.appending(path: key).standardizedFileURL.deletingLastPathComponent()
-            while dir.path.count > basePath.count {
-                expectedDirs.insert(dir.path)
+            while dir.path(percentEncoded: false).count > basePath.count {
+                expectedDirs.insert(dir.path(percentEncoded: false))
                 let parent = dir.deletingLastPathComponent()
-                if parent.path == dir.path { break }
+                if parent.path(percentEncoded: false) == dir.path(percentEncoded: false) { break }
                 dir = parent
             }
         }
@@ -55,7 +55,7 @@ struct DictationAssets: Decodable, PinnedModelManifest {
             ) else { return }
             for child in children {
                 let resolved = child.resolvingSymlinksInPath().standardizedFileURL
-                let path = resolved.path
+                let path = resolved.path(percentEncoded: false)
                 let isDirectory = (try? resolved.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
                 if isDirectory {
                     if expectedDirs.contains(path) {
@@ -230,7 +230,7 @@ actor DictationModel {
     private func deleteFiles() throws {
         unload()
         let folder = PinnedModelFiles.folder(for: try DictationAssets.load())
-        if FileManager.default.fileExists(atPath: folder.path) {
+        if FileManager.default.fileExists(atPath: folder.path(percentEncoded: false)) {
             try FileManager.default.removeItem(at: folder)
         }
     }

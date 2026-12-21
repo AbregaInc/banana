@@ -74,11 +74,11 @@ final class WatchEpisodeStore: ObservableObject {
 
     private var dir: URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Episodes", isDirectory: true)
+            .appending(path: "Episodes", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
     }
-    private var indexURL: URL { dir.appendingPathComponent("index.json") }
+    private var indexURL: URL { dir.appending(path: "index.json") }
 
     init() {
         load()
@@ -107,7 +107,7 @@ final class WatchEpisodeStore: ObservableObject {
     }
 
     func localURL(for episode: WatchEpisode) -> URL {
-        dir.appendingPathComponent(episode.filename)
+        dir.appending(path: episode.filename)
     }
 
     func position(for episodeID: String) -> Double { positions[episodeID] ?? 0 }
@@ -213,7 +213,7 @@ final class WatchEpisodeStore: ObservableObject {
     @discardableResult
     func add(episodeID: String, title: String, podcast: String, from tempURL: URL, ext: String) -> Bool {
         let filename = "\(UUID().uuidString).\(ext)"
-        let dest = dir.appendingPathComponent(filename)
+        let dest = dir.appending(path: filename)
         do {
             try FileManager.default.moveItem(at: tempURL, to: dest)
         } catch { return false }

@@ -225,7 +225,7 @@ import Testing
     defer { try? FileManager.default.removeItem(at: root) }
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let store = try WhatsAppModule.socketStore(directory)
-    #expect(store.appending(path: ".send.sock").path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
+    #expect(store.appending(path: ".send.sock").path(percentEncoded: false).utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path))
     try Data("fixture".utf8).write(to: store.appending(path: "marker"))
     #expect(try Data(contentsOf: directory.appending(path: "marker")) == Data("fixture".utf8))
 }

@@ -36,7 +36,7 @@ struct MacAppStoreSnapshotHarness: View {
                         withIntermediateDirectories: true
                     )
                     try png.write(to: outputURL, options: .atomic)
-                    fputs("App Store snapshot: \(outputURL.path)\n", stderr)
+                    fputs("App Store snapshot: \(outputURL.path(percentEncoded: false))\n", stderr)
                     exit(EXIT_SUCCESS)
                 } catch {
                     fputs("App Store snapshot failed: \(error)\n", stderr)

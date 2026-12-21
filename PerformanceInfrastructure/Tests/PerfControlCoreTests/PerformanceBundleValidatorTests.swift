@@ -52,7 +52,7 @@ struct PerformanceBundleValidatorTests {
         events: [String]
     ) throws -> URL {
         let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("perf-bundle-\(UUID().uuidString)", isDirectory: true)
+            .appending(path: "perf-bundle-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let manifest = """
         {
@@ -103,10 +103,10 @@ struct PerformanceBundleValidatorTests {
           "measurements": {"cpuSeconds": 1.25}
         }
         """
-        try Data(manifest.utf8).write(to: root.appendingPathComponent("manifest.json"))
-        try Data(result.utf8).write(to: root.appendingPathComponent("result.json"))
+        try Data(manifest.utf8).write(to: root.appending(path: "manifest.json"))
+        try Data(result.utf8).write(to: root.appending(path: "result.json"))
         try Data((events.joined(separator: "\n") + "\n").utf8)
-            .write(to: root.appendingPathComponent("events.ndjson"))
+            .write(to: root.appending(path: "events.ndjson"))
         return root
     }
 

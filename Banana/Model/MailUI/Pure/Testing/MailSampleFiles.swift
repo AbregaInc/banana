@@ -11,27 +11,27 @@ enum MailSampleFiles {
     nonisolated static let launchID = UUID().uuidString
 
     nonisolated static var root: URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("BananaMailSample", isDirectory: true)
+        FileManager.default.temporaryDirectory.appending(path: "BananaMailSample", directoryHint: .isDirectory)
     }
 
     nonisolated static var launchFolder: URL {
-        root.appendingPathComponent(launchID, isDirectory: true)
+        root.appending(path: launchID, directoryHint: .isDirectory)
     }
 
     nonisolated static func folder(forDraft draft: MailDraftID) -> URL {
-        launchFolder.appendingPathComponent("draft-" + draft.raw, isDirectory: true)
+        launchFolder.appending(path: "draft-" + draft.raw, directoryHint: .isDirectory)
     }
 
     nonisolated static func folder(forMessage message: MailMessageID) -> URL {
-        launchFolder.appendingPathComponent("message-" + message.message, isDirectory: true)
+        launchFolder.appending(path: "message-" + message.message, directoryHint: .isDirectory)
     }
 
     nonisolated static func sweepPreviousLaunches() async {
         await Task.detached {
             let keep = launchID
-            let folders = (try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []
+            let folders = (try? FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false))) ?? []
             for name in folders where name != keep {
-                try? FileManager.default.removeItem(at: root.appendingPathComponent(name))
+                try? FileManager.default.removeItem(at: root.appending(path: name))
             }
         }.value
     }
@@ -197,9 +197,9 @@ enum MailSampleFiles {
         await Task.detached { () -> URL? in
             let name = corrected(MailFileName.safe(name), for: type)
             do {
-                let directory = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+                let directory = folder.appending(path: UUID().uuidString, directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                let destination = directory.appendingPathComponent(name)
+                let destination = directory.appending(path: name)
                 try MailFiles.install(data, at: destination, protection: .completeUntilFirstUserAuthentication,
                                       quarantine: MailQuarantine(origin: sender.flatMap { URL(string: "mailto:" + $0) }),
                                       durability: .atomic)

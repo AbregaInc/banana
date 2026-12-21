@@ -100,8 +100,8 @@ public enum PerformanceBundleValidator {
         directory: URL,
         decoder: JSONDecoder
     ) throws -> Value {
-        let url = directory.appendingPathComponent(name)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let url = directory.appending(path: name)
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             throw PerformanceBundleValidationError.missingFile(name)
         }
         do {
@@ -118,8 +118,8 @@ public enum PerformanceBundleValidator {
         decoder: JSONDecoder
     ) throws -> [PerformanceEvent] {
         let name = "events.ndjson"
-        let url = directory.appendingPathComponent(name)
-        guard FileManager.default.fileExists(atPath: url.path) else {
+        let url = directory.appending(path: name)
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else {
             throw PerformanceBundleValidationError.missingFile(name)
         }
         let text: String

@@ -98,7 +98,7 @@ final class AlertClearOutbox: @unchecked Sendable {
         let manager = FileManager.default
         if all.isEmpty {
             try? manager.removeItem(at: file)
-            return !manager.fileExists(atPath: file.path)
+            return !manager.fileExists(atPath: file.path(percentEncoded: false))
         }
         do {
             try manager.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)

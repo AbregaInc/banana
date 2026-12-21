@@ -522,7 +522,7 @@ final class MessagingRelayDeliveries {
     }
 
     func settled(_ action: MessagingRelayAction) -> MessagingRelayAction? {
-        if receipts == nil, FileManager.default.fileExists(atPath: file.path),
+        if receipts == nil, FileManager.default.fileExists(atPath: file.path(percentEncoded: false)),
            let data = try? Data(contentsOf: file),
            let stored = try? JSONDecoder().decode([String: MessagingRelayAction].self, from: data) {
             receipts = Dictionary(stored.values.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
@@ -540,7 +540,7 @@ final class MessagingRelayDeliveries {
         if let task = running[key] { return try await task.value }
         if receipts == nil {
             var loaded: [String: MessagingRelayAction] = [:]
-            if FileManager.default.fileExists(atPath: file.path) {
+            if FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) {
                 let data = try Data(contentsOf: file)
                 for receipt in try JSONDecoder().decode([String: MessagingRelayAction].self, from: data).values {
                     loaded[receipt.identity] = receipt

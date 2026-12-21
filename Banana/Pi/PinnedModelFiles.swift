@@ -46,24 +46,24 @@ enum PinnedModelFiles {
 
     static func folder(for manifest: some PinnedModelManifest, base: URL = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]) -> URL {
         let name = manifest.repo.split(separator: "/").last.map(String.init) ?? "model"
-        return base.appendingPathComponent("Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", isDirectory: true)
+        return base.appending(path: "Banana Pi/Models/\(name)@\(manifest.revision.prefix(12))", isDirectory: true)
     }
 
     static func isChecked(_ manifest: some PinnedModelManifest, in folder: URL) -> Bool {
-        guard let stamp = try? String(contentsOf: folder.appendingPathComponent(".checked"), encoding: .utf8),
+        guard let stamp = try? String(contentsOf: folder.appending(path: ".checked"), encoding: .utf8),
               stamp == manifest.revision else { return false }
-        return manifest.files.allSatisfy { name, file in size(of: folder.appendingPathComponent(name)) == file.bytes }
+        return manifest.files.allSatisfy { name, file in size(of: folder.appending(path: name)) == file.bytes }
     }
 
     static func stamp(_ manifest: some PinnedModelManifest, in folder: URL) throws {
-        try Data(manifest.revision.utf8).write(to: folder.appendingPathComponent(".checked"), options: .atomic)
+        try Data(manifest.revision.utf8).write(to: folder.appending(path: ".checked"), options: .atomic)
     }
 
     static func verify(_ manifest: some PinnedModelManifest, in folder: URL) async throws {
         let worker = Task.detached(priority: .utility) {
             for (name, file) in manifest.files {
                 try Task.checkCancellation()
-                let url = folder.appendingPathComponent(name)
+                let url = folder.appending(path: name)
                 guard size(of: url) == file.bytes else { throw PinnedModelFailure("\(name) is incomplete") }
                 let handle = try FileHandle(forReadingFrom: url)
                 defer { try? handle.close() }
@@ -94,7 +94,7 @@ enum PinnedModelFiles {
         try Task.checkCancellation()
         let storage = FileManager.default
         let stamp = folder.appending(path: ".checked")
-        if storage.fileExists(atPath: stamp.path) { try storage.removeItem(at: stamp) }
+        if storage.fileExists(atPath: stamp.path(percentEncoded: false)) { try storage.removeItem(at: stamp) }
         var done = LocalModelDownloadPolicy.completedBytes(manifest, in: folder)
         report(done)
         for (name, file) in manifest.files.sorted(by: { $0.value.bytes < $1.value.bytes }) {
@@ -111,7 +111,7 @@ enum PinnedModelFiles {
                 throw PinnedModelFailure("\(name) is incomplete")
             }
             try storage.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if storage.fileExists(atPath: target.path) { try storage.removeItem(at: target) }
+            if storage.fileExists(atPath: target.path(percentEncoded: false)) { try storage.removeItem(at: target) }
             try storage.moveItem(at: temporary, to: target)
             done += file.bytes
             try await completed(done)
@@ -127,7 +127,7 @@ enum PinnedModelFiles {
     }
 
     static func size(of url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        (try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? NSNumber)?.int64Value
     }
 }
 
@@ -199,7 +199,7 @@ enum LocalModelDownloadPolicy {
 
     static func completedBytes(_ manifest: some PinnedModelManifest, in folder: URL) -> Int64 {
         manifest.files.reduce(0) { sum, entry in
-            PinnedModelFiles.size(of: folder.appendingPathComponent(entry.key)) == entry.value.bytes
+            PinnedModelFiles.size(of: folder.appending(path: entry.key)) == entry.value.bytes
                 ? sum + entry.value.bytes : sum
         }
     }

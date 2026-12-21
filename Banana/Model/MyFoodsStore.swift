@@ -13,7 +13,7 @@ final class MyFoodsStore: ObservableObject {
     private let fileURL: URL
     private var mealsWatch: AnyCancellable?
 
-    init(fileURL: URL = AppSupport.directory.appendingPathComponent("my-foods.json")) {
+    init(fileURL: URL = AppSupport.directory.appending(path: "my-foods.json")) {
         self.fileURL = fileURL
         load()
         publish()

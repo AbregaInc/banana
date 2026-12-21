@@ -71,19 +71,19 @@ final class MacLocalInference: ObservableObject {
         self.currentMemory = currentMemory
         self.now = now
     }
-    static let directory = AppSupport.directory.appendingPathComponent("LocalInference", isDirectory: true)
+    static let directory = AppSupport.directory.appending(path: "LocalInference", directoryHint: .isDirectory)
     static var verificationConfigurationURL: URL? {
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if AppSupport.isPiVerification, let index = args.firstIndex(of: "--assistant-inference-configuration"), index + 1 < args.count {
-            return URL(fileURLWithPath: args[index + 1])
+            return URL(filePath: args[index + 1])
         }
         #endif
         return nil
     }
     static var mlxServeExecutable: URL? {
-        guard let url = Bundle.main.resourceURL?.appendingPathComponent("MlxServe/mlx-serve"),
-              FileManager.default.isExecutableFile(atPath: url.path) else { return nil }
+        guard let url = Bundle.main.resourceURL?.appending(path: "MlxServe/mlx-serve"),
+              FileManager.default.isExecutableFile(atPath: url.path(percentEncoded: false)) else { return nil }
         return url
     }
     static var supportsMlxServe: Bool {
@@ -98,10 +98,10 @@ final class MacLocalInference: ObservableObject {
         if let override = loraSupportProbeOverride {
             return override(executable)
         }
-        let attrs = try? FileManager.default.attributesOfItem(atPath: executable.path)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: executable.path(percentEncoded: false))
         let size = (attrs?[.size] as? NSNumber)?.uint64Value ?? 0
         let mtime = (attrs?[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
-        let cacheKey = "\(executable.path)|\(mtime)|\(size)"
+        let cacheKey = "\(executable.path(percentEncoded: false))|\(mtime)|\(size)"
         if let cached = loraSupportCache[cacheKey] {
             return cached
         }
@@ -177,7 +177,7 @@ final class MacLocalInference: ObservableObject {
             "--prefix-cache-mem", prefixCacheMem,
             "--no-pld",
         ]
-        let configURL = URL(fileURLWithPath: config.modelDirectory).appendingPathComponent("config.json")
+        let configURL = URL(filePath: config.modelDirectory).appending(path: "config.json")
         if let data = try? Data(contentsOf: configURL),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
            let modelType = json["model_type"] as? String {
@@ -190,7 +190,7 @@ final class MacLocalInference: ObservableObject {
         return args
     }
 
-    static var runtimePython: URL? { Bundle.main.resourceURL?.appendingPathComponent("PiRuntime/bin/python3") }
+    static var runtimePython: URL? { Bundle.main.resourceURL?.appending(path: "PiRuntime/bin/python3") }
 
     func resolvedConfiguration() -> Configuration? {
         if let configuration { return configuration }
@@ -204,7 +204,7 @@ final class MacLocalInference: ObservableObject {
         let python: URL
         var serverModel = profile.serverModel
         if Self.supportsMlxServe, let executable = Self.mlxServeExecutable {
-            server = executable.path
+            server = executable.path(percentEncoded: false)
             python = executable
             if let suffix = serverModel.split(separator: "/", maxSplits: 1).dropFirst().first {
                 serverModel = "mlxserve/\(suffix)"
@@ -212,10 +212,10 @@ final class MacLocalInference: ObservableObject {
         } else {
             guard store.tier == .compact,
                   let runtime = Self.runtimePython,
-                  FileManager.default.isExecutableFile(atPath: runtime.path) else { return nil }
+                  FileManager.default.isExecutableFile(atPath: runtime.path(percentEncoded: false)) else { return nil }
             python = runtime
         }
-        var configuration = Configuration(python: python.path, modelDirectory: PinnedModelFiles.folder(for: manifest).path,
+        var configuration = Configuration(python: python.path(percentEncoded: false), modelDirectory: PinnedModelFiles.folder(for: manifest).path(percentEncoded: false),
                              modelId: profile.modelId, serverModel: serverModel, name: profile.name,
                              revision: manifest.revision, port: profile.macWorkerPort, contextWindow: profile.contextWindow,
                              maxTokens: profile.maxTokens, thinkingLevel: profile.thinkingLevel,
@@ -258,7 +258,7 @@ final class MacLocalInference: ObservableObject {
             bytes = manifest.files.filter { $0.key.hasSuffix(".safetensors") }
                 .reduce(0) { $0 + UInt64($1.value.bytes) }
         } else {
-            let dir = URL(fileURLWithPath: config.modelDirectory)
+            let dir = URL(filePath: config.modelDirectory)
             guard let files = try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
             var total: UInt64 = 0
             for file in files where file.pathExtension == "safetensors" {
@@ -311,10 +311,10 @@ final class MacLocalInference: ObservableObject {
         let line = parts.joined(separator: " ")
         Self.memoryLogger.notice("\(line, privacy: .public)")
 
-        let logURL = Self.directory.appendingPathComponent("memory.log")
+        let logURL = Self.directory.appending(path: "memory.log")
         do {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            if let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path),
+            if let attrs = try? FileManager.default.attributesOfItem(atPath: logURL.path(percentEncoded: false)),
                let size = (attrs[.size] as? NSNumber)?.uint64Value,
                size > 256 * 1024 {
                 if let existing = try? Data(contentsOf: logURL), existing.count > 128 * 1024 {
@@ -325,8 +325,8 @@ final class MacLocalInference: ObservableObject {
                     try? FileManager.default.removeItem(at: logURL)
                 }
             }
-            if !FileManager.default.fileExists(atPath: logURL.path) {
-                FileManager.default.createFile(atPath: logURL.path, contents: nil)
+            if !FileManager.default.fileExists(atPath: logURL.path(percentEncoded: false)) {
+                FileManager.default.createFile(atPath: logURL.path(percentEncoded: false), contents: nil)
             }
             let handle = try FileHandle(forWritingTo: logURL)
             defer { try? handle.close() }
@@ -771,7 +771,7 @@ final class MacLocalInference: ObservableObject {
     }
 
     private func recentEngineLogExcerpt() -> String {
-        let logURL = Self.directory.appendingPathComponent("engine.log")
+        let logURL = Self.directory.appending(path: "engine.log")
         guard let data = try? Data(contentsOf: logURL), !data.isEmpty else {
             return "mlx-serve failed to start with voice adapter"
         }
@@ -799,28 +799,28 @@ final class MacLocalInference: ObservableObject {
         try checkMemory(config)
         if process?.isRunning != true {
             try FileManager.default.createDirectory(at: Self.directory, withIntermediateDirectories: true)
-            let log = Self.directory.appendingPathComponent("engine.log")
-            FileManager.default.createFile(atPath: log.path, contents: nil)
+            let log = Self.directory.appending(path: "engine.log")
+            FileManager.default.createFile(atPath: log.path(percentEncoded: false), contents: nil)
             let output = try FileHandle(forWritingTo: log)
             defer { try? output.close() }
             let child = Process()
             if config.usesMlxServe, let server = config.server {
-                let home = Self.directory.appendingPathComponent("mlx-serve-home", isDirectory: true)
+                let home = Self.directory.appending(path: "mlx-serve-home", directoryHint: .isDirectory)
                 try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
-                child.executableURL = URL(fileURLWithPath: server)
+                child.executableURL = URL(filePath: server)
                 child.arguments = Self.mlxServeArguments(for: config)
-                child.environment = ["BANANA_WORKER_TOKEN": workerToken, "HOME": home.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
+                child.environment = ["BANANA_WORKER_TOKEN": workerToken, "HOME": home.path(percentEncoded: false), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "TMPDIR": NSTemporaryDirectory()]
             } else {
                 guard let worker = Bundle.main.url(forResource: "pi-inference-worker", withExtension: "py") else {
                     throw AssistantFailure(message: "The local inference worker is missing from this build.")
                 }
-                child.executableURL = URL(fileURLWithPath: config.python)
-                child.arguments = ["-I", "-B", worker.path, String(ProcessInfo.processInfo.processIdentifier), "--model", config.modelDirectory,
+                child.executableURL = URL(filePath: config.python)
+                child.arguments = ["-I", "-B", worker.path(percentEncoded: false), String(ProcessInfo.processInfo.processIdentifier), "--model", config.modelDirectory,
                     "--engines", config.engine, "--preload", config.engine, "--host", "127.0.0.1", "--port", String(config.port),
                     "--slots", "1", "--cache-gb", config.promptCacheArgument, "--max-context", String(config.contextWindow), "--max-tokens", String(config.maxTokens),
                     "--temp", String(config.temperature ?? 0.6), "--top-p", String(config.topP ?? 0.95), "--top-k", String(config.topK ?? 20)]
                 child.environment = ["BANANA_WORKER_TOKEN": workerToken,
-                    "HOME": FileManager.default.homeDirectoryForCurrentUser.path, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                    "HOME": FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
                     "TMPDIR": NSTemporaryDirectory(), "PYTHONUNBUFFERED": "1", "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"]
             }
             child.standardOutput = output; child.standardError = output
@@ -985,7 +985,7 @@ final class MacLocalInference: ObservableObject {
             PerformanceTelemetry.shared.record(summary)
             #if DEBUG
             if AppSupport.isPiVerification {
-                let trace = AppSupport.directory.appendingPathComponent("model-turns.jsonl")
+                let trace = AppSupport.directory.appending(path: "model-turns.jsonl")
                 let elapsed = started.duration(to: .now).components
                 let record: [String: Any] = ["request": input, "response": json,
                     "verificationRun": AssistantVerification.runIdentifier,
@@ -993,7 +993,7 @@ final class MacLocalInference: ObservableObject {
                     "requestBytes": requestBytes]
                 var line = try JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
                 line.append(10)
-                if !FileManager.default.fileExists(atPath: trace.path) { FileManager.default.createFile(atPath: trace.path, contents: nil) }
+                if !FileManager.default.fileExists(atPath: trace.path(percentEncoded: false)) { FileManager.default.createFile(atPath: trace.path(percentEncoded: false), contents: nil) }
                 let file = try FileHandle(forWritingTo: trace)
                 try file.seekToEnd(); try file.write(contentsOf: line); try file.close()
             }
@@ -1011,7 +1011,7 @@ final class MacLocalInference: ObservableObject {
 
     private static let telemetryRuntime: String = {
         guard let root = Bundle.main.resourceURL,
-              let stamp = try? String(contentsOf: root.appendingPathComponent("MlxServe/.mlx-serve"), encoding: .utf8),
+              let stamp = try? String(contentsOf: root.appending(path: "MlxServe/.mlx-serve"), encoding: .utf8),
               stamp.split(separator: " ").first == "26.11.4" else { return "unknown" }
         return "26.11.4"
     }()
@@ -1251,7 +1251,7 @@ final class MacLocalInference: ObservableObject {
         return active.count
     }
     #endif
-    static let serverPIDFile = directory.appendingPathComponent("mlx-serve.pid")
+    static let serverPIDFile = directory.appending(path: "mlx-serve.pid")
     private static func stopOrphanedServer(_ config: Configuration) async {
         guard let server = config.server,
               let text = try? String(contentsOf: serverPIDFile, encoding: .utf8),
@@ -1260,7 +1260,7 @@ final class MacLocalInference: ObservableObject {
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return }
         let path = String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-        guard URL(fileURLWithPath: path).resolvingSymlinksInPath().path == URL(fileURLWithPath: server).resolvingSymlinksInPath().path else { return }
+        guard URL(filePath: path).resolvingSymlinksInPath().path(percentEncoded: false) == URL(filePath: server).resolvingSymlinksInPath().path(percentEncoded: false) else { return }
         kill(pid, SIGKILL)
         for _ in 0..<40 where kill(pid, 0) == 0 { try? await Task.sleep(for: .milliseconds(50)) }
     }

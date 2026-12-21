@@ -197,7 +197,7 @@ struct DemoFileIO: Sendable {
     var write: @Sendable (Data, URL) throws -> Void
 
     static let live = Self(read: { url in
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        guard FileManager.default.fileExists(atPath: url.path(percentEncoded: false)) else { return nil }
         return try Data(contentsOf: url)
     }, write: { data, url in try data.write(to: url, options: [.atomic]) })
 }
@@ -218,7 +218,7 @@ actor DemoRepository {
         var excluded = directory, values = URLResourceValues()
         values.isExcludedFromBackup = true
         try excluded.setResourceValues(values)
-        file = directory.appendingPathComponent("workspace.json")
+        file = directory.appending(path: "workspace.json")
         guard (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink != true else { throw DemoFailure.unsafeDirectory }
         self.initial = initial
         self.io = io

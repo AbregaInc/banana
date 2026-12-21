@@ -348,7 +348,7 @@ struct MailComposerEvidenceReader: Sendable {
         let kind = MailAttachmentKind.of(name: filename, mimeType: mime)
         guard !kind.isProgram, kind.nameSays == nil, MailInlinePictures.isSafe(path), !path.utf8.contains(0), pieces.count == 4,
               pieces[0] == owner, pieces[1] == message, pieces[2].hasPrefix("part-"), pieces[3] == filename else { return nil }
-        var fd = open(root.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        var fd = open(root.path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { return nil }
         defer { close(fd) }
         for (index, part) in pieces.enumerated() {

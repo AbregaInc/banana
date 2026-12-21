@@ -135,7 +135,7 @@ enum BlobFiles {
         guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
               let size = values.fileSize, size > 0 else { return nil }
         let modified = values.contentModificationDate ?? .distantPast
-        let path = url.standardizedFileURL.path
+        let path = url.standardizedFileURL.path(percentEncoded: false)
         lock.lock()
         let known = cache[path]
         lock.unlock()

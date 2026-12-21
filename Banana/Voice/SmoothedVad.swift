@@ -315,7 +315,7 @@ actor SpeechVadEngine {
             self.baseDirectory = baseDirectory
         } else {
             let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.baseDirectory = appSupport.appendingPathComponent("FluidAudio", isDirectory: true)
+            self.baseDirectory = appSupport.appending(path: "FluidAudio", directoryHint: .isDirectory)
         }
         self.allowDownload = allowDownload
     }
@@ -323,12 +323,12 @@ actor SpeechVadEngine {
     nonisolated static func isCachedLocally(in baseDirectory: URL? = nil) -> Bool {
         let base = baseDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
             .first!
-            .appendingPathComponent("FluidAudio", isDirectory: true)
+            .appending(path: "FluidAudio", directoryHint: .isDirectory)
         let modelFolder = base
-            .appendingPathComponent("Models", isDirectory: true)
-            .appendingPathComponent(Repo.vad.folderName, isDirectory: true)
-            .appendingPathComponent(ModelNames.VAD.sileroVadFile, isDirectory: true)
-        return FileManager.default.fileExists(atPath: modelFolder.path)
+            .appending(path: "Models", directoryHint: .isDirectory)
+            .appending(path: Repo.vad.folderName, directoryHint: .isDirectory)
+            .appending(path: ModelNames.VAD.sileroVadFile, directoryHint: .isDirectory)
+        return FileManager.default.fileExists(atPath: modelFolder.path(percentEncoded: false))
     }
 
     func unload() {
@@ -389,8 +389,8 @@ actor SpeechVadEngine {
             guard let loaded = try? await VadManager(config: config, modelDirectory: dir) else {
                 return nil
             }
-            Self.excludeFromBackup(dir.appendingPathComponent("Models", isDirectory: true)
-                .appendingPathComponent(Repo.vad.folderName, isDirectory: true))
+            Self.excludeFromBackup(dir.appending(path: "Models", directoryHint: .isDirectory)
+                .appending(path: Repo.vad.folderName, directoryHint: .isDirectory))
             return loaded
         }
         loadTask = task

@@ -63,7 +63,7 @@ import Foundation
             let copy = MealEntry(id: operation, date: try AssistantNutrition.date(tomorrow), items: meal.items, source: .manual, name: meal.name)
             try WellnessStore.shared.addAssistantMeal(copy)
             try WellnessStore.shared.addAssistantMeal(copy)
-            let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appendingPathComponent("wellness.json")))
+            let stored = try JSONDecoder().decode(WellnessSnapshot.self, from: Data(contentsOf: AppSupport.directory.appending(path: "wellness.json")))
             guard stored.meals.filter({ $0.id == operation }).count == 1,
                   WellnessStore.shared.meals.filter({ $0.id == operation }).count == 1 else {
                 throw AssistantFailure(message: "The meal save was not persisted exactly once for its draft ID")

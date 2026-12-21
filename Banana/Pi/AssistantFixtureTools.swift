@@ -10,7 +10,7 @@ enum AssistantFixtureTools {
               let name = request["name"] as? String, let args = request["arguments"] as? [String: Any] else {
             throw AssistantFailure(message: "Invalid diagnostic action")
         }
-        let file = directory.appendingPathComponent("fixture-notes.json")
+        let file = directory.appending(path: "fixture-notes.json")
         var notes = (try? JSONDecoder().decode([VoiceNote].self, from: Data(contentsOf: file))) ?? []
         let value: Any
         switch name {
