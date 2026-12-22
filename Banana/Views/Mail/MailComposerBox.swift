@@ -193,14 +193,16 @@ struct MailComposerBox: View {
                 }
             } else {
                 ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 0) {
+                    HStack(spacing: DS.Space.xs) {
+                        discardButton
                         writingTools
                         Spacer(minLength: DS.Space.s)
                         MailSendSplitButton(session: session, model: model)
                     }
                     VStack(alignment: .leading, spacing: DS.Space.xs) {
                         HStack(spacing: 0) { writingTools; Spacer(minLength: 0) }
-                        HStack(spacing: 0) {
+                        HStack(spacing: DS.Space.s) {
+                            discardButton
                             Spacer(minLength: 0)
                             MailSendSplitButton(session: session, model: model)
                         }
@@ -242,14 +244,25 @@ struct MailComposerBox: View {
         }
     }
 
-    private var keys: some View {
-        Group {
-            Button("", action: { actions.escape() }).keyboardShortcut(.cancelAction)
-            Button("") { session.discardComposer() }.composerShortcut(",", [.command, .shift])
+    private var discardButton: some View {
+        Button { session.discardComposer() } label: {
+            Image(systemName: "trash")
+                .frame(width: DS.Row.minHeight, height: DS.Mail.header)
+                .contentShape(Rectangle())
         }
-        .opacity(0)
-        .frame(width: 0, height: 0)
-        .accessibilityHidden(true)
+        .buttonStyle(.borderless)
+        .composerShortcut(",", [.command, .shift])
+        .accessibilityLabel("Discard draft")
+        .accessibilityIdentifier(MailID.discard)
+        .help("Discard draft (\u{21E7}\u{2318},)")
+    }
+
+    private var keys: some View {
+        Button("", action: { actions.escape() })
+            .keyboardShortcut(.cancelAction)
+            .opacity(0)
+            .frame(width: 0, height: 0)
+            .accessibilityHidden(true)
     }
 }
 
@@ -317,6 +330,7 @@ struct MailSendSplitButton: View {
             }
             .buttonStyle(MailSendCapsulePartStyle())
             .composerShortcut(.return, .command)
+            .disabled(!canSend)
             .accessibilityLabel(Text(sendTitle))
             .accessibilityIdentifier(sendIdentifier)
             .help("\(sendTitle) (⌘Return)")
@@ -341,12 +355,14 @@ struct MailSendSplitButton: View {
                     .menuOrder(.fixed)
                     .menuIndicator(.hidden)
                     .buttonStyle(.plain)
+                    .disabled(!model.isReady)
                     .accessibilityLabel("Send options")
                     .accessibilityValue(Text(sendTitle))
                     .accessibilityIdentifier(sendIdentifier + ".options")
                 } else {
                     Button(action: schedule) { chevron }
                         .buttonStyle(.plain)
+                        .disabled(!model.isReady)
                         .accessibilityLabel(MailScheduleCopy.sendLater)
                         .accessibilityIdentifier(laterIdentifier)
                 }
@@ -361,6 +377,7 @@ struct MailSendSplitButton: View {
             if canChooseArchive {
                 Button("") { session.sendComposer(thenDone: true) }
                     .composerShortcut(.return, [.command, .shift])
+                    .disabled(!canSend)
                     .frame(width: 0, height: 0)
                     .opacity(0)
                     .accessibilityHidden(true)
@@ -368,18 +385,24 @@ struct MailSendSplitButton: View {
             if model.allowsScheduling {
                 Button("", action: schedule)
                     .composerShortcut("l", [.command, .shift])
+                    .disabled(!model.isReady)
                     .frame(width: 0, height: 0)
                     .opacity(0)
                     .accessibilityHidden(true)
             }
         }
         .fixedSize()
-        .disabled(!canSend)
+    }
+
+    private var chevronForeground: Color {
+        if canSend { return .white }
+        return model.isReady ? .primary : DS.Palette.quietText
     }
 
     private var chevron: some View {
         Image(systemName: "chevron.down")
             .font(.footnote.weight(.bold))
+            .foregroundStyle(chevronForeground)
             .frame(minWidth: DS.Row.minHeight, minHeight: DS.Mail.header)
             .contentShape(Rectangle())
     }
