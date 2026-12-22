@@ -546,11 +546,12 @@ export function codePart() {
       if (ok(r)) return location.replace(K.samePath(U.ret || "") ? U.ret : "/");
       i.value = "";
       put();
+      i.setAttribute("aria-invalid", "true");
       i.focus();
       err.textContent = r.s === 400 ? "Wrong code" : oops(r);
     });
   }
-  i.addEventListener("input", put);
+  i.addEventListener("input", () => { i.removeAttribute("aria-invalid"); err.textContent = ""; put(); });
   put();
   if (ce) ce.addEventListener("input", () => { ce.removeAttribute("aria-invalid"); err.textContent = ""; });
   let ts = null, tsId = null, tok = null;
@@ -617,6 +618,7 @@ export function codePart() {
       if (i.disabled || $("#resend").disabled) return 1;
       i.value = "";
       put();
+      i.removeAttribute("aria-invalid");
       $("#cstep").hidden = true;
       rq.hidden = false;
       doc.title = $("#ct").textContent = title;
@@ -628,6 +630,7 @@ export function codePart() {
     if (t.id !== "resend") return;
     if (i.disabled || t.disabled) return 1;
     t.disabled = true;
+    i.removeAttribute("aria-invalid");
     err.textContent = "";
     postCode(em, false).then((r) => {
       t.disabled = false;
