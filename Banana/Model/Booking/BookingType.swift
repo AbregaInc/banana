@@ -108,8 +108,6 @@ struct BookingType: Codable, Equatable, Sendable {
         init(from decoder: Decoder) throws { place = try? BookingPlace(from: decoder) }
     }
 
-    var openDays: [Int] { (0..<7).filter { !hours[$0].isEmpty } }
-
     func place(_ kind: BookingPlace.Kind) -> BookingPlace? {
         locations.first { $0.kind == kind || ($0.kind.isPhone && kind.isPhone) }
     }
@@ -123,8 +121,6 @@ struct BookingType: Codable, Equatable, Sendable {
         case (nil, nil): break
         }
     }
-
-    var usablePlaces: [BookingPlace] { locations.filter(\.isUsable) }
 }
 
 struct BookingSpan: Codable, Hashable, Sendable {

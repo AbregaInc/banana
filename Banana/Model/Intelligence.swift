@@ -81,17 +81,6 @@ extension Intelligence {
         return .nothing
         #endif
     }
-
-    static var cloudApproachingLimit: Bool {
-        #if canImport(FoundationModels)
-        if #available(iOS 27.0, macOS 27.0, visionOS 27.0, watchOS 27.0, *) {
-            if case .belowLimit(let below) = PrivateCloudComputeLanguageModel().quotaUsage.status {
-                return below.isApproachingLimit
-            }
-        }
-        #endif
-        return false
-    }
 }
 
 #if canImport(FoundationModels)

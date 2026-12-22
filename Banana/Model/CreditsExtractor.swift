@@ -26,8 +26,6 @@ struct EpisodeCredits: Codable, Hashable {
 
     var isEmpty: Bool { host == nil && guests.isEmpty && narrators.isEmpty && others.isEmpty }
 
-    var narratorNames: [String] { narrators.map(\.name) }
-
     private enum CodingKeys: String, CodingKey { case host, guests, narrators, narrator, others }
 
     init(host: String? = nil, guests: [String] = [], narrators: [EpisodeNarrator] = [], others: [String] = []) {

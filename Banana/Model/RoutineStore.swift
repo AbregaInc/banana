@@ -81,8 +81,6 @@ final class RoutineStore: ObservableObject {
         ControlChangeReporter.changed(.routine, removed.item.id.uuidString)
     }
 
-    var manualRoutines: [Routine] { routines.filter { $0.enabled && $0.triggerKind == .manual } }
-
     func grouped(in choice: ModuleChoice) -> [(group: RoutineGroup, items: [Routine])] {
         RoutineGroup.allCases.compactMap { g in
             let items = routines.filter { $0.group == g && $0.triggerKind.isOn(in: choice) }.sorted { $0.nominalMinutes < $1.nominalMinutes }

@@ -24,20 +24,6 @@ enum SkipSource: String, Codable, Sendable, CaseIterable {
     case taglineBoundary
     case silenceExtension
     case sponsorRead
-
-    var requiresTranscript: Bool {
-        switch self {
-        case .declaredByHost, .encoderSeam: return false
-        case .repeatedBoilerplate, .taglineBoundary, .silenceExtension, .sponsorRead: return true
-        }
-    }
-
-    var runsOnPartialAudio: Bool {
-        switch self {
-        case .declaredByHost, .encoderSeam: return true
-        case .repeatedBoilerplate, .taglineBoundary, .silenceExtension, .sponsorRead: return false
-        }
-    }
 }
 
 enum SkipConfidence: String, Codable, Sendable {

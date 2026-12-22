@@ -367,18 +367,6 @@ final class AlarmStore: ObservableObject {
         }
     }
 
-    private static func localeWeekday(_ component: Int) -> Locale.Weekday {
-        switch component {
-        case 1: return .sunday
-        case 2: return .monday
-        case 3: return .tuesday
-        case 4: return .wednesday
-        case 5: return .thursday
-        case 6: return .friday
-        default: return .saturday
-        }
-    }
-
     private func ensureAuthorized() async -> Bool {
         guard DeviceRole.current.isHub else { return false }
         switch manager.authorizationState {

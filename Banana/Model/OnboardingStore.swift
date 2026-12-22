@@ -312,7 +312,6 @@ final class OnboardingStore: NSObject, ObservableObject {
         GoogleCalendarService.shared.isConnected
     }
     var remindersGranted: Bool { remindersStatus == .fullAccess }
-    var locationDenied: Bool { locationStatus == .denied || locationStatus == .restricted }
     var locationGranted: Bool {
         #if os(iOS)
         return locationStatus == .authorizedWhenInUse || locationStatus == .authorizedAlways
